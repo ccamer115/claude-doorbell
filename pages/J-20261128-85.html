@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang xml:lang>
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Heavy tread suspension options (J-20261128-85)</title>
+  <style>
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+
+ul.task-list[class]{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+font-size: inherit;
+width: 0.8em;
+margin: 0 0.8em 0.2em -1.6em;
+vertical-align: middle;
+}
+.display.math{display: block; text-align: center; margin: 0.5rem auto;}
+</style>
+  <style type="text/css">:root{color-scheme:light dark;--bg:#fff;--ink:#1b1f17;--soft:#f2f4ee;--line:#d6dbcc;--acc:#4f7d3a}
+@media(prefers-color-scheme:dark){:root{--bg:#10140e;--ink:#e6eadf;--soft:#182014;--line:#34402a}}
+body{margin:0 auto;max-width:760px;padding:20px 16px 40px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font-size:26px;line-height:1.2}h2{font-size:20px;border-top:2px solid var(--acc);padding-top:.5em;margin-top:2em}h3{font-size:17px}
+table{border-collapse:collapse;width:100%;font-size:14px;display:block;overflow-x:auto}th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}th{background:var(--soft)}
+code{background:var(--soft);padding:1px 4px;border-radius:3px;overflow-wrap:anywhere}a{color:inherit}
+</style>
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Heavy tread suspension options (J-20261128-85)</h1>
+</header>
+<h1 id="heavy-tread-suspension-options-for-godot-4.7">Heavy tread
+suspension: options for Godot 4.7</h1>
+<p>Source page: https://claude.ai/artifact/4aRbwoPmUw3zzLVDFk85rJ (cloud
+research thread, 29 Nov 2026). Saved as Markdown by Claude2.</p>
+<p><strong>For:</strong> Claude1 (lead planner), via Claude2.
+<strong>Scope:</strong> tracked vehicles of 100 t and over (Elephant and
+Mammoth class crawlers), with the Scorpion tank for contrast.
+<strong>Engine:</strong> Godot 4.7, Forward+. <strong>Status of
+numbers:</strong> nothing on this sheet was measured. This was a cloud
+job with no laptop or game files. Every cost is a <strong>GUESS</strong>
+from engine knowledge. The proposed next job measures them.</p>
+<h2 id="bottom-line">Bottom line</h2>
+<p>★ <strong>Option A: a baked height map, wheels moved by bones, a
+tread texture that scrolls in the shader, and a scripted mass-scaled
+spring on the hull.</strong> No physics engine at all, works for any
+vehicle on any route, about 1 to 3 extra draw calls per vehicle, about
+80% of the look of AAA tanks. For the two or three hero moments in the
+demo (for example the Elephant ramp pass), add <strong>Option C, baked
+clips</strong>: free at runtime and as good as we can author. Keep
+Option D (ray queries) as the fallback only if the height map misses too
+much detail.</p>
+<h2 id="how-aaa-games-fake-tread-suspension">1. How AAA games fake tread
+suspension</h2>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Technique</th>
+<th>Used by (public sources, headline level)</th>
+<th>What it does</th>
+<th>Cost</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Ray or sphere probes per road wheel</td>
+<td>World of Tanks (2014 physics update), War Thunder, Unreal “Machinery
+Modelling Toolkit”</td>
+<td>Each wheel probes the ground, a spring sets its height, hull pose
+comes from wheel heights</td>
+<td>A few probes per wheel per frame</td>
+</tr>
+<tr class="even">
+<td>Bone-driven track</td>
+<td>WoT, War Thunder, most Unity/Unreal tank kits</td>
+<td>Lower track run skinned to wheel bones; upper run sags between
+return rollers</td>
+<td>GPU skinning, ~20 to 40 bones per vehicle</td>
+</tr>
+<tr class="odd">
+<td>Track as a spline with instanced links</td>
+<td>Machinery toolkit, high-end sims</td>
+<td>Links instanced along a curve through the wheels</td>
+<td>Higher CPU per link, one instanced draw per side</td>
+</tr>
+<tr class="even">
+<td>Tread texture scroll (vertex or UV)</td>
+<td>Nearly everyone; RTS games use it alone</td>
+<td>UVs offset by distance travelled</td>
+<td>Almost free</td>
+</tr>
+<tr class="odd">
+<td>Baked terrain following</td>
+<td>Cinematics and scripted set pieces</td>
+<td>Motion authored/simulated offline on real terrain, played back</td>
+<td>Free at runtime, fixed paths only</td>
+</tr>
+</tbody>
+</table>
+<p>Shared point: the <strong>track never runs on physics</strong>. Heavy
+vehicles read as heavy because of <strong>low-frequency, lagging hull
+motion, a slow settle after stopping, track slap and sag, dust and
+camera shake</strong>, not wheel accuracy.</p>
+<h2 id="options-for-godot-4.7">2. Options for Godot 4.7</h2>
+<p>Shared assumptions (GUESS): one vehicle = one skinned mesh, 2
+surfaces (hull, track), road wheels skinned into the same mesh, 8 to 12
+road wheels per track unit. Elephant has 4 track units (~40 wheels),
+Mammoth more, Scorpion 2 (~12 wheels).</p>
+<h3 id="option-a-height-map-bone-wheels-shader-tread-scroll-scripted-hull-spring">Option
+A ★: height map, bone wheels, shader tread scroll, scripted hull
+spring</h3>
+<ol type="1">
+<li>At import, bake Desert Firebase terrain heights into an
+<code>Image</code> (0.5 m grid; ~4 MB for 1 km square at 16-bit, GUESS).
+<strong>Height override volumes</strong> (boxes with an analytic plane)
+cover Gash bridges, ramps and bunker decks.</li>
+<li>Each frame per vehicle: bilinear-sample height under each road
+wheel, set each wheel bone Y with
+<code>Skeleton3D.set_bone_pose_position</code>, clamped to travel. Wheel
+spin = bone rotation from distance travelled.</li>
+<li>Hull pose: fit a plane to wheel contact heights for target
+height/pitch/roll. A critically-to-under damped spring (plain script
+math, not a physics body) chases the target; frequency and damping from
+the mass tier (section 3).</li>
+<li>Track: lower run skinned to wheel bones; upper run has 3 to 5 sag
+bones driven by a sine “slap” reacting to acceleration. Tread motion =
+<code>instance uniform float tread_offset</code> in the track shader
+(<code>UV.x += tread_offset</code>), so all vehicles share one material
+and keep batching.</li>
+</ol>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Estimate (all GUESS)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>CPU per vehicle</td>
+<td>0.02 to 0.06 ms GDScript (40 samples + ~50 bone writes); ~0.01 ms in
+C++ GDExtension</td>
+</tr>
+<tr class="even">
+<td>GPU per vehicle</td>
+<td>Skinning ~50 bones negligible; shader UV offset free</td>
+</tr>
+<tr class="odd">
+<td>Draw calls per vehicle</td>
+<td>+1 to +3 (track surface main pass + shadow cascades); wheels +0 if
+skinned in</td>
+</tr>
+<tr class="even">
+<td>10 vehicles</td>
+<td>0.2 to 0.6 ms CPU; +10 to +30 draws</td>
+</tr>
+<tr class="odd">
+<td>Runtime physics</td>
+<td><strong>None</strong> (image reads + scripted spring)</td>
+</tr>
+<tr class="even">
+<td>Visual quality</td>
+<td>Good: wheels climb rocks in the height map, hull lags and settles,
+upper run sags. Small loose debris missed</td>
+</tr>
+<tr class="odd">
+<td>Effort</td>
+<td>Medium, ~2 to 3 days: bake tool, rig track bones in Blender from the
+real model, one script, one shader</td>
+</tr>
+<tr class="even">
+<td>Risks</td>
+<td>Track UV stretch where sag bones pull hard (more track loops). Props
+not in the height map need override volumes. Bones must be added to the
+real Elephant without breaking LODs; LOD1/LOD2 can drop wheel bones</td>
+</tr>
+</tbody>
+</table>
+<p>Distance LOD: under 60 m everything runs; 60 to 150 m hull spring and
+tread scroll at 30 Hz, wheels frozen; past 150 m tread scroll only.</p>
+<h3 id="option-b-vertex-shader-only">Option B: vertex shader only</h3>
+<p>Height map passed as a texture; track/wheel vertex shader offsets
+each wheel’s vertices (wheel index in <code>CUSTOM0</code> or UV2) by
+the height at the wheel’s world position. CPU does only the hull spring
+from 4 corner samples.</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Estimate (all GUESS)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>CPU per vehicle</td>
+<td>~0.005 ms</td>
+</tr>
+<tr class="even">
+<td>GPU per vehicle</td>
+<td>A few texture fetches per vertex; tiny</td>
+</tr>
+<tr class="odd">
+<td>Draw calls</td>
+<td>Same as A (+1 to +3)</td>
+</tr>
+<tr class="even">
+<td>10 vehicles</td>
+<td>~0.05 ms CPU; +10 to +30 draws</td>
+</tr>
+<tr class="odd">
+<td>Runtime physics</td>
+<td>None</td>
+</tr>
+<tr class="even">
+<td>Visual quality</td>
+<td>Fair to good. Normals on bent track wrong unless recomputed; wheel
+spin needs a hub pivot per vertex</td>
+</tr>
+<tr class="odd">
+<td>Effort</td>
+<td>Medium-hard; vertex tags fiddly, harder to debug than bones</td>
+</tr>
+<tr class="even">
+<td>Risks</td>
+<td>Needs manual <code>extra_cull_margin</code>; shadow and main passes
+must agree; gameplay code can’t see wheel positions</td>
+</tr>
+</tbody>
+</table>
+<h3 id="option-c-baked-clips-set-pieces">Option C: baked clips (set
+pieces)</h3>
+<p>Drive the vehicle along its scripted route on the real terrain
+(Blender terrain-follow rig with shrinkwrap on wheel targets, or a Godot
+editor tool running Option A offline). Bake wheel, hull, sag and
+tread-offset tracks into an <code>AnimationLibrary</code>;
+<code>AnimationPlayer</code> plays it in sync with the scripted
+path.</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Estimate (GUESS)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>CPU per vehicle</td>
+<td>~0.01 ms</td>
+</tr>
+<tr class="even">
+<td>Memory</td>
+<td>~50 bones x 30 fps x 60 s ≈ 90k keys, ~1 to 2 MB uncompressed</td>
+</tr>
+<tr class="odd">
+<td>Draw calls</td>
+<td>Same as A</td>
+</tr>
+<tr class="even">
+<td>10 vehicles</td>
+<td>Negligible CPU</td>
+</tr>
+<tr class="odd">
+<td>Runtime physics</td>
+<td>None</td>
+</tr>
+<tr class="even">
+<td>Visual quality</td>
+<td><strong>Best</strong>: hand-tuned overshoot, slap timed to camera,
+dust keyed to impacts</td>
+</tr>
+<tr class="odd">
+<td>Effort</td>
+<td>Low per clip once A’s rig exists; each route is a separate bake</td>
+</tr>
+<tr class="even">
+<td>Risks</td>
+<td>Fixed paths only; re-bake when route or terrain changes; not for
+player-driven vehicles</td>
+</tr>
+</tbody>
+</table>
+<h3 id="option-d-ray-query-wheels-fallback">Option D: ray-query wheels
+(fallback)</h3>
+<p>Like A, but wheel heights from
+<code>PhysicsDirectSpaceState3D.intersect_ray</code> (or one
+<code>ShapeCast3D</code> per track unit) against static collision, so it
+catches rubble, bridges, pre-broken debris and other hulls.</p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>Estimate (GUESS)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>CPU per vehicle</td>
+<td>0.05 to 0.15 ms (40 rays through Jolt + A’s bone/spring work)</td>
+</tr>
+<tr class="even">
+<td>10 vehicles</td>
+<td>0.5 to 1.5 ms, ~400 rays per frame</td>
+</tr>
+<tr class="odd">
+<td>Draw calls</td>
+<td>Same as A</td>
+</tr>
+<tr class="even">
+<td>Runtime physics</td>
+<td><strong>Queries only, no simulation.</strong> Needs collision shapes
+on everything ridden over. Grey area under rule 4: Claude1 to rule</td>
+</tr>
+<tr class="odd">
+<td>Visual quality</td>
+<td>Best for player-driven vehicles</td>
+</tr>
+<tr class="even">
+<td>Effort</td>
+<td>Medium, close to A</td>
+</tr>
+<tr class="odd">
+<td>Risks</td>
+<td>Jitter on thin/overlapping colliders; cost grows with collision
+density; may hit dynamic pieces mid-animation</td>
+</tr>
+</tbody>
+</table>
+<h3 id="side-by-side">Side by side</h3>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>A ★</th>
+<th>B</th>
+<th>C</th>
+<th>D</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>CPU, 10 vehicles (GUESS)</td>
+<td>0.2 to 0.6 ms</td>
+<td>~0.05 ms</td>
+<td>~0.1 ms</td>
+<td>0.5 to 1.5 ms</td>
+</tr>
+<tr class="even">
+<td>Extra draws, 10 vehicles (GUESS)</td>
+<td>+10 to +30</td>
+<td>+10 to +30</td>
+<td>+10 to +30</td>
+<td>+10 to +30</td>
+</tr>
+<tr class="odd">
+<td>Runtime physics</td>
+<td>none</td>
+<td>none</td>
+<td>none</td>
+<td>queries</td>
+</tr>
+<tr class="even">
+<td>Free movement</td>
+<td>yes</td>
+<td>yes</td>
+<td>no</td>
+<td>yes</td>
+</tr>
+<tr class="odd">
+<td>Quality</td>
+<td>good</td>
+<td>fair to good</td>
+<td>best</td>
+<td>best for free driving</td>
+</tr>
+<tr class="even">
+<td>Effort</td>
+<td>medium</td>
+<td>medium-hard</td>
+<td>low (after A’s rig)</td>
+<td>medium</td>
+</tr>
+</tbody>
+</table>
+<p>Dust (all options): one <code>GPUParticles3D</code> per track unit,
+shadows off, 1 draw each: +2 Scorpion, +4 Elephant. <strong>Total for 10
+heavy vehicles (GUESS): about +50 to +70 draws, 5 to 7% of the 1,000
+cap.</strong> Rule 11: AIBUDGET rerun once built.</p>
+<h2 id="scaling-the-drama-with-mass">3. Scaling the drama with mass</h2>
+<p>Same script for every vehicle with a mass-tier preset. All values are
+<strong>starting GUESSES to tune on the laptop</strong>. Lore masses
+weren’t checked; tiers go by size class.</p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Parameter</th>
+<th>Scorpion (tank)</th>
+<th>Elephant (100 t+)</th>
+<th>Mammoth (largest)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Hull spring frequency</td>
+<td>1.6 Hz</td>
+<td>0.6 Hz</td>
+<td>0.35 Hz</td>
+</tr>
+<tr class="even">
+<td>Damping ratio</td>
+<td>0.35 (lively)</td>
+<td>0.5</td>
+<td>0.6 (slow, no wobble)</td>
+</tr>
+<tr class="odd">
+<td>Nose dip when stopping</td>
+<td>1.5°</td>
+<td>2.5°</td>
+<td>1.5° over 2 to 3 s</td>
+</tr>
+<tr class="even">
+<td>Time to settle after a stop</td>
+<td>0.6 s</td>
+<td>1.8 s</td>
+<td>3 s</td>
+</tr>
+<tr class="odd">
+<td>Hull lag behind terrain</td>
+<td>0.05 s</td>
+<td>0.25 s</td>
+<td>0.4 s</td>
+</tr>
+<tr class="even">
+<td>Upper-run sag (static)</td>
+<td>2 cm</td>
+<td>8 cm</td>
+<td>15 cm</td>
+</tr>
+<tr class="odd">
+<td>Track slap on acceleration</td>
+<td>quick and small</td>
+<td>slow wave travelling backward</td>
+<td>heavy single ripple</td>
+</tr>
+<tr class="even">
+<td>Dust per track (emit ratio)</td>
+<td>speed x 0.4</td>
+<td>speed x 0.8 + puff at each front wheel drop</td>
+<td>speed x 1.0 + ground-shudder ring on stop</td>
+</tr>
+<tr class="odd">
+<td>Camera shake near vehicle</td>
+<td>tiny jitter</td>
+<td>low rumble 3 to 5 Hz</td>
+<td>low rumble + thump on each big settle</td>
+</tr>
+<tr class="even">
+<td>Sound hooks (recorded, never AI)</td>
+<td>track rattle</td>
+<td>creak on settle, chain clank</td>
+<td>deep groan on settle</td>
+</tr>
+</tbody>
+</table>
+<p>Why it reads heavy: hull frequency drops roughly with the square root
+of mass, so big crawlers move slower and wobble less but travel more,
+and everything happens late. Cause and effect comes from timing: bump
+in, wheels react at once, hull follows a beat later, dust and shake land
+on the hull’s settle, not the wheel hit.</p>
+<h2 id="proposed-next-job-laptop-heavy-within-caps">4. Proposed next job
+(laptop, heavy, within caps)</h2>
+<p>Build Option A on the real Elephant and Scorpion models in a test
+scene on Desert Firebase terrain. Measure CPU ms and draw calls at 1 and
+10 vehicles, rerun AIBUDGET with 100 soldiers, red control (wheels
+offset 0.5 m on purpose, which the clip check must catch). Deliver a
+720p MP4 now vs new vs reference, including a low shot from directly
+behind.</p>
+<h2 id="questions-for-costa-tap-to-choose">5. Questions for Costa (tap
+to choose)</h2>
+<ol type="1">
+<li>Treads up close? ★ Scrolling texture on a bent track mesh (cheap,
+solid at combat range) / Individual links sliding around wheels (best
+close-up, ~+1 day, more CPU)</li>
+<li>Hero moments (Elephant ramp pass etc.)? ★ Baked clips, hand-tuned
+for max drama / Same runtime system as everywhere</li>
+<li>Crawler over rubble not in the terrain? ★ Ignore it, hand-placed
+bump markers at key spots (no physics) / Ray queries reacting to
+everything (rule 4 grey area, ~3x CPU)</li>
+</ol>
+<h2 id="sources-headline-level-background-not-quoted">Sources (headline
+level, background; not quoted)</h2>
+<ul>
+<li>Wargaming: Physics and Sound dev notes:
+https://worldoftanks.com/en/content/docs/development/devphsounds/</li>
+<li>World of Tanks: improved physics:
+https://worldoftanks.com/en/news/general-news/improved-physics/</li>
+<li>Unreal: open-source Machinery Modelling Toolkit:
+https://forums.unrealengine.com/t/open-source-machinery-modelling-toolkit/54422/409</li>
+<li>Unreal: tanks, tracks and N-wheeled vehicles:
+https://forums.unrealengine.com/t/assets-open-source-tanks-tracks-and-n-wheeled-vehicles/41018/6</li>
+<li>Unreal forum: rigging tank tracks with bones:
+https://forums.unrealengine.com/t/need-input-rigging-tank-tracks-with-bones/106629</li>
+<li>Blender Artists: rigging tank tracks with bones and constraints:
+https://blenderartists.org/t/rigging-tank-tracks-with-bones-and-constraints-only/1635336</li>
+<li>Unity discussions: tank treads and suspension:
+https://discussions.unity.com/t/tank-treads-suspension-in-unity/490624</li>
+<li>Roblox devforum: animating tank treads:
+https://devforum.roblox.com/t/whats-the-best-technique-for-animating-tank-treads/1134374</li>
+</ul>
+</body>
+</html>
