@@ -4,7 +4,7 @@
   python -I reach_build.py <manifest.json> cut             build the folder (hard links, bats, pck copy + overlay)
   python -I reach_build.py <manifest.json> firewall        kick the firewall allow task (warning only)
   python -I reach_build.py <manifest.json> smoke           headless launch check per bat, drop-in cleared, 0 script errors
-  python -I reach_build.py <manifest.json> perf            perf gate: build vs control arm, alternating, one exclusive hold each
+  python -I reach_build.py <manifest.json> perf            perf gate: control, build, control in one exclusive hold on a quiet PC
   python -I reach_build.py <manifest.json> report          README + the "play THIS one" line from BUILD_RESULT.json
   python -I reach_build.py <manifest.json> all             plan, cut, firewall, smoke, perf, report; stops at the first red
   python -I reach_build.py selftest                        every gate fails once on purpose (no game needed)
@@ -259,36 +259,64 @@ class Build:
             raise Red("launch check red")
 
     def perf(self):
+        """Perf gate = the PC queue's PLAY walk: control, candidate(s), control in ONE exclusive hold, after the PC is quiet."""
         g = self.m["perf"]
         logs = os.path.join(self.out, "_logs")
         os.makedirs(logs, exist_ok=True)
-        arms = {"control": self.p(g["control_build"]), "build": self.out}
-        vals = {"control": [], "build": []}
-        notes = []
-        busy = busy_check(g.get("busy_processes", []), g.get("busy_cmd"))
-        if busy:
-            self.save_stage("perf", {"verdict": "CONTENDED", "why": busy})
-            raise Red("PC is busy, perf gate not run: " + busy)
-        for rep in range(1, g.get("reps", 3) + 1):
-            for arm in ("control", "build"):
-                bat = g.get("bat", "PLAY.bat")
-                env = self.bat_env(open(os.path.join(arms[arm], bat), encoding="utf-8", errors="replace").read())
-                env.update(g.get("env", {}))
-                env["REACH_SETTINGS_DIR"] = os.path.join(logs, "_settings")
-                env["REACH_SAVES_ROOT_V53"] = os.path.join(logs, "_saves")
-                label = "perf_%s_r%d" % (arm, rep)
-                log = os.path.join(logs, label + ".txt")
-                rc, txt = self.run_game("exclusive", label, arms[arm], env, list(g["args"]), log, g.get("timeout_s", 900))
-                mt = re.findall(g["metric_regex"], txt)
-                if not mt:
-                    notes.append("%s: no metric line (rc=%s)" % (label, rc))
-                    continue
-                vals[arm].append(float(mt[-1]))
-                print("PERF %s %.3f" % (label, vals[arm][-1]), flush=True)
-        v = perf_verdict(vals["control"], vals["build"], g.get("tolerance", 0.05), g.get("min_reps", 2))
-        v.update({"control_runs": vals["control"], "build_runs": vals["build"], "notes": notes, "metric": g.get("metric_name", "frame ms")})
+        ctl = self.p(g["control_build"])
+        bat = g.get("bat", "PLAY.bat")
+        arms = [("ctl1", ctl)] + [("cand%d" % i, self.out) for i in range(1, g.get("reps", 1) + 1)] + [("ctl2", ctl)]
+        runner = self.p(g["runner"])
+        q = g.get("quiet", {})
+        sh = ["#!/usr/bin/env bash", "# written by reach_build.py perf: one exclusive hold for every arm",
+              'R=$(cygpath -u "%s")' % self.root, 'L=$(cygpath -u "%s")' % logs,
+              'quiet() { powershell -NoProfile -ExecutionPolicy Bypass -File "%s" -Cpu %d -Gpu %d -Idle %d -Procs "%s"; }'
+              % (os.path.join(HERE, "quiet.ps1"), q.get("cpu_pct", 12), q.get("gpu_pct", 10), q.get("idle_s", 600),
+                 q.get("procs", "blender|ffmpeg|ProjectReach|godot")),
+              "waitq() { local end=$((SECONDS+%d)); while [ $SECONDS -lt $end ]; do" % q.get("max_wait_s", 1800),
+              '  a=$(quiet); if [ "${a%% *}" = QUIET ]; then sleep 20; b=$(quiet); [ "${b%% *}" = QUIET ] && return 0; a=$b; fi',
+              '  echo "waiting: $a"; sleep 60; done; echo "CONTENDED $a"; return 1; }',
+              "waitq || exit 8", "export GODOT_LOCK_OWNER_PID=$$",
+              'bash "$R/godot_lock.sh" take exclusive perfgate >/dev/null 2>&1 || { echo "lock refused"; exit 9; }',
+              'waitq || { bash "$R/godot_lock.sh" free perfgate >/dev/null 2>&1; exit 8; }',
+              'export PCWALK_EXTRA="%s"' % g.get("extra_game_args", "--screen 1"), 'cd "$(cygpath -u "%s")"' % os.path.dirname(os.path.dirname(runner))]
+        for name, folder in arms:
+            cmd = ["python", "-I", "tools/" + os.path.basename(runner), "--exe", os.path.join(folder, self.exe), "--play-bat",
+                   os.path.join(folder, bat), "--probe-root", self.p(g["probe_root"]), "--arms", "base", "--out",
+                   "gate_%s_%s" % (self.m["name"], name)] + [str(x).replace("{root}", self.root) for x in g.get("runner_args", [])]
+            sh.append(" ".join('"%s"' % c for c in cmd) + ' > "$L/perf_%s.txt" 2>&1; echo "arm %s rc=$?"' % (name, name))
+        sh.append('bash "$R/godot_lock.sh" free perfgate >/dev/null 2>&1')
+        hold = os.path.join(logs, "perf_hold.sh")
+        open(hold, "w", encoding="utf-8", newline="\n").write("\n".join(sh) + "\n")
+        r = subprocess.run([self.m.get("bash", "bash"), hold], capture_output=True, text=True)
+        print(r.stdout[-1500:])
+        if r.returncode == 8:
+            self.save_stage("perf", {"verdict": "CONTENDED", "why": r.stdout.strip().splitlines()[-1][:200]})
+            raise Red("PC never went quiet, perf gate not run")
+        if r.returncode == 9:
+            self.save_stage("perf", {"verdict": "INCOMPLETE", "why": "exclusive lock refused"})
+            raise Red("exclusive lock refused")
+        runs = {}
+        for name, _ in arms:
+            f = os.path.join(logs, "perf_%s.txt" % name)
+            runs[name] = walk_metric(open(f, encoding="utf-8", errors="replace").read() if os.path.exists(f) else "",
+                                     g.get("metric_regex", r"median frame ([\d.]+) ms"), g.get("frames_regex", r"(\d+) frames"),
+                                     g.get("min_frames", 1000))
+            print("PERF %s %s" % (name, runs[name]))
+        v = perf_verdict([runs[n]["ms"] for n, _ in arms if n.startswith("ctl") and runs[n]["ok"]],
+                         [runs[n]["ms"] for n, _ in arms if n.startswith("cand") and runs[n]["ok"]], g.get("tolerance", 0.05),
+                         min_ctl=2, min_build=1)
+        v.update({"runs": runs, "metric": "PLAY walk median frame ms, ultrawide", "control": os.path.basename(ctl)})
+        ref = g.get("reference_ms")
+        if ref and v.get("control_median") and abs(v["control_median"] / ref - 1) > g.get("drift_note_pct", 10) / 100.0:
+            v["drift_note"] = "control read %.2f ms vs stored %.2f: the PC itself is off today (verdict still uses the same-hold control)" \
+                % (v["control_median"], ref)
         self.save_stage("perf", v)
-        print("PERF %s: %s" % (v["verdict"], v["why"]))
+        if g.get("gate_log"):
+            with open(self.p(g["gate_log"]), "a", encoding="utf-8") as f:
+                f.write("- %s %s: %s %s %s\n" % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), self.m["name"], v["verdict"],
+                                                v["why"], v.get("drift_note", "")))
+        print("PERF %s: %s %s" % (v["verdict"], v["why"], v.get("drift_note", "")))
         if v["verdict"] != "GREEN":
             raise Red("perf gate " + v["verdict"])
 
@@ -326,10 +354,27 @@ def smoke_verdict(log, rc, pass_regex=None):
     return row
 
 
-def perf_verdict(control, build, tol, min_reps=2):
-    if len(control) < min_reps or len(build) < min_reps:
-        return {"verdict": "INCOMPLETE", "why": "need %d runs per arm, got control %d build %d" % (min_reps, len(control), len(build))}
-    c, b = statistics.median(control), statistics.median(build)
+def walk_metric(text, metric_regex, frames_regex, min_frames):
+    lines = [l for l in text.splitlines() if "WALK-SUMMARY" in l] or text.splitlines()
+    ms = fr = None
+    for l in lines:
+        m1 = re.search(metric_regex, l)
+        if m1:
+            ms = float(m1.group(1))
+            m2 = re.search(frames_regex, l)
+            fr = int(m2.group(1)) if m2 else None
+    if ms is None:
+        return {"ok": False, "why": "no median frame line"}
+    if fr is not None and fr <= min_frames:
+        return {"ok": False, "ms": ms, "frames": fr, "why": "only %d frames (need more than %d)" % (fr, min_frames)}
+    return {"ok": True, "ms": ms, "frames": fr}
+
+
+def perf_verdict(control, build, tol, min_ctl=2, min_build=2):
+    if len(control) < min_ctl or len(build) < min_build:
+        return {"verdict": "INCOMPLETE", "why": "need %d control and %d candidate arms that count, got %d and %d"
+                % (min_ctl, min_build, len(control), len(build))}
+    c, b = statistics.mean(control), statistics.median(build)
     ratio = b / c
     ok = ratio <= 1 + tol
     return {"verdict": "GREEN" if ok else "RED", "control_median": c, "build_median": b, "ratio": round(ratio, 4),
@@ -402,6 +447,10 @@ def selftest():
     assert perf_verdict([5.0, 5.1, 5.0], [5.4, 5.5, 5.6], 0.05)["verdict"] == "RED"
     print("red as meant: perf +10 %")
     assert perf_verdict([5.0], [5.0, 5.1], 0.05)["verdict"] == "INCOMPLETE"
+    assert walk_metric("WALK-SUMMARY base: median frame 5.21 ms (192 fps) 11520 frames", r"median frame ([\d.]+) ms", r"(\d+) frames", 1000) == {"ok": True, "ms": 5.21, "frames": 11520}
+    assert not walk_metric("WALK-SUMMARY base: median frame 5.21 ms (192 fps) 640 frames", r"median frame ([\d.]+) ms", r"(\d+) frames", 1000)["ok"]
+    assert not walk_metric("crashed", r"median frame ([\d.]+) ms", r"(\d+) frames", 1000)["ok"]
+    print("red as meant: perf arm with too few frames / no summary line")
     print("red as meant: perf too few runs")
     assert busy_check(["codex"], [sys.executable, "-c", "print('Codex.exe')"]).startswith("running")
     print("red as meant: busy PC")
