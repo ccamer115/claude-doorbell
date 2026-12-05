@@ -249,6 +249,14 @@ NEW RULING for normal (healthy) flight, same message: "you shouldn't be able to 
 - Measured: hands off at 185 m/s holds level; full throttle level 217 m/s after 60 s (heading to 225); throttle 0 level: stalls at about 57 m/s after ~26 s, nose drops, recovers speed; 30 deg dive full throttle 282 m/s; hard pull to vertical at 185 m/s stalls in ~5 s.
 - For the game this is a much bigger change than the crash port (it replaces tick_plane's throttle-sets-speed model for flight mode). NOT scoped or scheduled; needs Costa's go and a switch. VTOL/hover mode is exempt from the stall; the lab has no VTOL mode.
 
+### Update 22:55Z: healthy stall recovery (lab v16, rev still 15: no tuning numbers changed)
+Costa 22:51Z: stalled before the hit and could not get speed back. Cause: `weathervane_past_stall_only` left the nose hanging at the stall edge (highest drag). Fix: NEW `healthy.stall_swing` true and `healthy.stall_swing_until` 0.35: once |aoa| exceeds the stall, the pitch weathervane uses the FULL aoa (nose swings onto the fall) until |aoa| drops below 0.35 x stall, then goes back to holding the stick's attitude.
+```js
+if (Math.abs(aoa) > stallR) s.swing = true; else if (Math.abs(aoa) < stallR * hl.stall_swing_until) s.swing = false;
+const aoaPull = healthy && hl.weathervane_past_stall_only ? (hl.stall_swing && s.swing ? aoa : Math.sign(aoa) * Math.max(0, Math.abs(aoa) - stallR)) : aoa;
+```
+Measured height lost from stall to level flight (rev 15 numbers): healthy hands off then gentle pull at 150 m/s about 1,100 m; healthy push then pull at 160 m/s about 440 m; after the hit at full throttle about 3,200 m.
+
 ### Still open (do not hard-code)
 - Numbers will change again today. Read them from the data file, never inline them.
 
