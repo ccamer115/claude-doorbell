@@ -241,6 +241,14 @@ if (sp0 > 0.01 && sp1 > 0.01) {
 - HUD line in this mode shows nose angle, flight path angle and nose-vs-path (Costa read "angle of attack 0" in a dive as a bug).
 - Measured (robot, heading held, full throttle, weathervane 1): from 4000 m, 45 deg dive 201 m/s at 20 s, 60 deg 214 m/s; 30 deg dive after 8 s level 154 m/s at 20 s and rising. From 400 m / 150 m/s: longest float 26 s fatal; nose level 33 s hard (sink 20); dive 30 deg + pull at 240 m = belly, sink 11.
 
+### Update 21:50Z: COSTA'S TUNING + healthy flight on the same physics (lab v15, rev 15). CURRENT. Read this section first.
+Costa 21:44Z: "This is what I'm liking for the drawbridge right now. It feels like a good weight to it. I like the crashing mechanics." His numbers are now the defaults in crash_lab.json (rev 15): deadstick.pitch_x 1.15; free.induced 3.2, acc_x 1, lift_roll_dps 40, thrust_g 0.4, thrust_yaw_dps 6, soft_full_mps 110. Everything else as the 21:36Z section (lift_g 2.0, drag_g 0.08, damage_drag_g 0.02, weathervane 1.0, side_loss 0.25, soft_min 0.3, vref_mps 90, q_cap 12).
+
+NEW RULING for normal (healthy) flight, same message: "you shouldn't be able to fully stop while you're in the flight mode ... There should be a stall speed, even when you have all your engines. Even for VTOL ships, like you need to specifically be in the VTOL mode, not to stall." and "gravity is a thing. So you gain a lot more speed going down, and then if you're flying straight up, you start losing speed slowly until you stall. And then you like turn around jet style."
+- Lab: before the hit the craft now runs the SAME step (`tickDeadFree(dt, inp, healthy=true)`), with these differences: no jam (full yaw/roll rates, `healthy.turn_x` / `roll_x` 1.0), no jam bias, no thrust yaw, no lift roll-off, no buffet, no damage drag; thrust at full lever = `healthyThrustG()` = drag of level 1 g flight at craft.top_mps (0.63 g with these numbers), so full throttle tops out at top speed; pitch weathervane acts only on the part of the angle of attack beyond the stall (`healthy.weathervane_past_stall_only`), so the nose holds where the stick left it until the wing stalls (keeps the 30 Nov "strictly on input" rule). Yaw weathervane is unchanged.
+- Measured: hands off at 185 m/s holds level; full throttle level 217 m/s after 60 s (heading to 225); throttle 0 level: stalls at about 57 m/s after ~26 s, nose drops, recovers speed; 30 deg dive full throttle 282 m/s; hard pull to vertical at 185 m/s stalls in ~5 s.
+- For the game this is a much bigger change than the crash port (it replaces tick_plane's throttle-sets-speed model for flight mode). NOT scoped or scheduled; needs Costa's go and a switch. VTOL/hover mode is exempt from the stall; the lab has no VTOL mode.
+
 ### Still open (do not hard-code)
 - Numbers will change again today. Read them from the data file, never inline them.
 
