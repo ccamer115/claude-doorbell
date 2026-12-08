@@ -1,0 +1,47 @@
+--- master/fps/systems/effects.gd
++++ fold/fps/systems/effects.gd
+@@ -129,6 +129,15 @@
+ 			plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+ 			holder.add_child(plume)
+ 			var eng := {"craft":craft,"socket":Vector3(row[0],row[1],row[2]),"holder":holder,"plume":plume,"burn":0.0,"id":id}
++			var EG = load("res://fps/v68/engglow/engglow.gd")   # V68 ENGGLOW (engglow_sockets_v68): the plume rides the model's own nozzle node (off: the rest point on the body)
++			EG.register(craft, holder, Vector3(0, 0, 1), "effects")
++			if EG.on():
++				var sock: Node3D = EG.socket(craft, eng.socket)
++				if sock != null:
++					eng["sock"] = sock
++					eng["rel"] = sock.global_basis.orthonormalized().inverse() * craft.global_basis.orthonormalized()   # the plume's rest turn in the node's frame
++					if EG.socket_z(craft):
++						eng["rel"] = Basis.IDENTITY   # ENGSOCK_3CRAFT: this node's own +Z is the exhaust (the Falcon's nacelles), so the plume points along it
+ 			var astra := astra_trail(craft.actor_id)   # V58 WORLD (astra_trails3d_v58): Astra's D06-T2 3D trail, a candidate (R-P572-50)
+ 			if astra!=null:
+ 				eng["trail"]=astra
+@@ -404,7 +413,7 @@
+ 		var target: float = 1.6 if craft.boost_active else 0.2+demand*0.8 if active else 0.035
+ 		if active and craft.actor_id=="pelican" and not craft.plane_mode():target=0.65 if not craft.boost_active else 1.15
+ 		e.burn=lerpf(e.burn,target,1-exp(-9*dt))
+-		var p: Vector3 = craft.to_global(e.socket)
++		var p: Vector3 = (e.sock as Node3D).global_position if e.has("sock") and is_instance_valid(e.sock) else craft.to_global(e.socket)   # V68 ENGGLOW: the trail starts at the drawn nozzle
+ 		var key: int = 100000+index
+ 		live[key]=true
+ 		if e.has("trail"):
+@@ -503,11 +512,17 @@
+ 	for e in engines:
+ 		if not is_instance_valid(e.craft):continue
+ 		var pose: Transform3D = e.craft.get_global_transform_interpolated()
+-		e.holder.global_transform = pose*Transform3D(Basis.IDENTITY,e.socket)
++		var on_sock: bool = e.has("sock") and is_instance_valid(e.sock)
++		if on_sock:   # V68 ENGGLOW: on the drawn nozzle, turned the way the node turns (its pivot's tilt included: no extra hover turn)
++			var sk: Node3D = e.sock
++			e.holder.global_transform = Transform3D(sk.global_basis.orthonormalized() * (e.rel as Basis), sk.global_position)
++		else:
++			e.holder.global_transform = pose*Transform3D(Basis.IDENTITY,e.socket)
+ 		var length_m := 11.0 if e.craft.actor_id=="longsword" else 7.0 if e.craft.actor_id=="pelican" else 12.0
+ 		var width_m := 4.8 if e.craft.actor_id=="longsword" else 2.6 if e.craft.actor_id=="pelican" else 2.2
+ 		e.plume.scale = Vector3(width_m,width_m,length_m)*maxf(0.035,float(e.burn))
+-		if load("res://fps/v66/pelmode/pelmode.gd").owns(e.craft):e.holder.rotate_object_local(Vector3.RIGHT,load("res://fps/v66/pelmode/pelmode.gd").plume_turn(e.craft))   # V66 PELMODE (pelmodefx_v66, #91): the plumes turn with the nacelles (dropmode tilt_b)
++		if on_sock:pass
++		elif load("res://fps/v66/pelmode/pelmode.gd").owns(e.craft):e.holder.rotate_object_local(Vector3.RIGHT,load("res://fps/v66/pelmode/pelmode.gd").plume_turn(e.craft))   # V66 PELMODE (pelmodefx_v66, #91): the plumes turn with the nacelles (dropmode tilt_b)
+ 		elif e.craft.actor_id=="pelican" and not e.craft.plane_mode():e.holder.rotate_object_local(Vector3.RIGHT,PI/2)
+ 	for id in materials:
+ 		materials[id].set_shader_parameter("clock",time)

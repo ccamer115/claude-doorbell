@@ -1,0 +1,43 @@
+--- master/fps/v66/bfflight/jetstall.gd
++++ fold/fps/v66/bfflight/jetstall.gd
+@@ -29,7 +29,7 @@
+ 
+ 
+ static func applies(c) -> bool:
+-	if not on() or c == null or not c.plane_mode() or bool(c.get("in_space")) or c.get("dropmode_v65") != null:
++	if not on() or c == null or not c.plane_mode() or bool(c.get("in_space")) or (c.get("dropmode_v65") != null and not load("res://fps/v68/nohandover/nohandover.gd").flies_jet(c)):   # V68 NOHANDOVER: a jet with HOVER/FLIGHT stalls in FLIGHT only
+ 		return false
+ 	var id := String(c.get("actor_id"))
+ 	if SliceFlight.class_of(id) == "dropship":
+@@ -37,6 +37,31 @@
+ 	if load("res://fps/v66/craftw1/loader.gd").hover(id):
+ 		return false
+ 	return true
++
++
++## V68 JETSTALL NODOUBLE (jetstall_nodouble_v68, Claude2 7 Dec; Claude1 14:14Z GO on option A): tick() sets velocity = nose x plane_speed + DOWN x sink;
++## after the move the controller re-reads plane_speed = velocity . nose, which folded sink x sin(nose-down) into the airspeed EVERY TICK (and added the
++## sink again on the next): a stalled jet's dive gained 158-297 m/s2 (measured, Banshee, 60 Hz), growing with the tick rate. On: the sink's share of the
++## re-read is taken back out, so along the path only gravity x path_k x sin(pitch) per second changes the speed (dive gains, climb loses). Off: as before.
++static func nodouble() -> bool:
++	return L.flag("jetstall_nodouble_v68")
++
++
++static func airspeed_after(c, along: float) -> float:
++	if not nodouble() or not applies(c) or String(c.flight_state) != "flight" or not (c as Object).has_meta("jetstall_v66"):
++		return along
++	var sink := float((c as Object).get_meta("jetstall_v66"))
++	var fwd: Vector3 = -(c as Node3D).global_basis.orthonormalized().z
++	return maxf(0.0, along - sink * Vector3.DOWN.dot(fwd))
++
++
++## OLDMODEL put-back (jetstall_nodouble_v68): off whatever file/env say; reset reads them again.
++static func force_v66() -> void:
++	L.force("jetstall_nodouble_v68", false)
++
++
++static func reset() -> void:
++	L.reset()
+ 
+ 
+ ## The controller's minimum speed: none for a jet with the switch on, the old floor otherwise.
