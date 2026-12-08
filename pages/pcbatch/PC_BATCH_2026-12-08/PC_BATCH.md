@@ -34,8 +34,8 @@ The #95 switches are `REACH_PELSITE_V66`, `REACH_PELSITE_WALK56_V66`, `REACH_PEL
 
 | # | .bat | what | how it runs (env / command) | expected (green) | red / control | log line to read |
 |---|---|---|---|---|---|---|
-| 01 | 01_rear95_on | **#95 walks, edge caps ON. PLACEHOLDER: HOLD for edgecaps 95d** | windowed `--script res://tests/v68wreck/probe_rear95.gd`; #95 switches on + `REACH_EDGECAPS_V68=on`; dump `user://edgecaps_95_on.json` | all 5 walks reach the rear bay; no `REAR95-OUT` line other than "by jumping"; caps line counts the 95d caps | row 02 | `REAR95-WALK: N of 5`, `REAR95-OUT`, `EDGECAPS_V68 pelsite95: N caps added` |
-| 02 | 02_rear95_off | #95 walks, caps OFF (red for 01). **HOLD for 95d** | as 01 with `REACH_EDGECAPS_V68=off`; dump `user://edgecaps_95_off.json` | (this is the red) | expect 3-4 of 5 and no caps line | same as 01 |
+| 01 | 01_rear95_on | **#95 walks, edge caps ON. REPLACED by 95d\bat\01d: do not run** | windowed `--script res://tests/v68wreck/probe_rear95.gd`; #95 switches on + `REACH_EDGECAPS_V68=on`; dump `user://edgecaps_95_on.json` | all 5 walks reach the rear bay; no `REAR95-OUT` line other than "by jumping"; caps line counts the 95d caps | row 02 | `REAR95-WALK: N of 5`, `REAR95-OUT`, `EDGECAPS_V68 pelsite95: N caps added` |
+| 02 | 02_rear95_off | #95 walks, caps OFF (red for 01). **REPLACED by 95d\bat\02d** | as 01 with `REACH_EDGECAPS_V68=off`; dump `user://edgecaps_95_off.json` | (this is the red) | expect 3-4 of 5 and no caps line | same as 01 |
 | 03 | 03_anvil_dump | Anvil collision gate + edge dump | headless `--script res://tests/v66desert/anvil_coll_gate.gd`; `EDGECAPS_DUMP=1`; dump `user://edgecaps_anvil.json` | `ANVILGATE PASS (control=none)` + the json copied to logs | row 04 | `ANVILGATE` |
 | 04 | 04_anvil_red_off | Anvil gate red | as 03, `-- --control=off`, no dump | must FAIL | `ANVILGATE FAIL` naming COUNT, ARTBOX, SPAWN | `ANVILGATE` |
 | 05 | 05_e2_screens_look | **TRB E2 cockpit screens, in-game look** | desert row + `FRIENDPROBE_TRBE2=on`, `REACH_FFX02_TREBUCHET_E2_V66=on`, `TRBE2_SHOTS=logs\e2shots` | `TRBE2 VERDICT PASS` and the `TRBE2 PIT` line; `logs\e2shots\pit_drawn.png` shows the lit cockpit displays | row 06 | `TRBE2 VERDICT`, `TRBE2 PIT`, `FRIENDPROBE VERDICT` |
@@ -61,13 +61,31 @@ Timeouts:
 
 A row killed on timeout says `killed=timeout` in batch_summary.txt.
 
-## 95d placeholder
-Rows 01 and 02 are held. 95c is being replaced because its lip cone makes the game's unstick fire on standing players. When EDGECAPS_V68 95d lands, I'll add it here as a new subfolder, `PC_BATCH_2026-12-08\95d\`, holding:
-- the new `data/v68/edgecaps/pelsite95.json` (and any changed hook)
-- its loader gate
-- the PASS/red lines
+## 95d (added 8 Dec 05:10Z): use rows 01d/02d and 16-21 in `95d\`
+EDGECAPS_V68 95d is in `95d\`, which has its own `bat\`, `tree\`, `patches\` and `logs\`. **Read `95d\ROWS_95d.md`** for its rows; `95d\APPLY_EDGECAPS95d.md` has the fold steps.
+- 95d = the 95c caps unchanged (pelsite95.json is still 07ad3eaa, same as `tree\` here) + `unstickdepth_v68`: one fix in `fps/v61/veh/unstick.gd` so leaning on a wall (overlap of 5 mm or less) no longer sets the player down 5 cm. Red/put-back `REACH_UNSTICKDEPTH_V68=off`.
+- **Rows 01 and 02 above are replaced by `95d\bat\01d` and `02d`** (same probe, plus `REACH_UNSTICKDEPTH_V68=on`). Do not run 01/02.
+- New rows: 16/17 #95 standing walks (set-downs 0 vs red > 0), 18/19 r7 rescue still works (headless, `--fixed-fps 60`; red = unstick off), 20/21 a 2-minute Firebase walk counting set-downs (on far lower than the red).
+- Order: run `95d\bat\00d_preflight.bat`, copy in the three files it flags (unstick.gd + `tests/v68/unstick/*.gd`), then `95d\bat\99d_run_95d.bat` (or one row at a time). Every row sets the switch itself; add `"unstickdepth_v68": true` to `data/v61/veh.json` only after 16, 18 and 20 pass and 17, 19 and 21 show their red.
+- `95d\bat\run_row.ps1` is this batch's runner plus `-Extra` (engine args before `--script`).
+- `99_run_all_but_95d.bat` above still skips 01/02 and runs rows 03-14 only.
 
-`tree\data\v68\edgecaps\pelsite95.json` in this folder is **95c** (sha 07ad3eaa). Don't run 01/02 with it. `99_run_all_but_95d.bat` skips them.
+## Anvil (added 8 Dec 06:10Z): rows 22-24 in `anvil\`: SUPERSEDED by ANVIL_b below. Do not run 22-24 and do not switch ANVIL's caps on (its rail posts close the 0.76 m rail gaps to 0.645 m)
+EDGECAPS_V68 Anvil (walkable stair ramps + rounded edges on the Firebase Anvil) is in `anvil\`, with its own `bat\`, `tree\`, `patches\` and `logs\`. **Read `anvil\ROWS_ANVIL.md`** for the rows; `anvil\APPLY_EDGECAPS_ANVIL.md` has the fold steps.
+- **Fold 95d first** (its `unstick.gd`): the Anvil rows set `REACH_UNSTICKDEPTH_V68=on`.
+- Then copy the 4 files in `anvil\tree\` (edgecaps.gd CHANGED, anvil_v68.json, probe_anvil68.gd, tools/patch_anvil_edgecaps68.py) and hook the Anvil: `python "%TREE%\tools\patch_anvil_edgecaps68.py" "%TREE%" --check`, then `--apply` (+5 lines in fps/v66/desert/anvil_layout.gd, backup `.pre_edgecaps68`; `--remove` is byte-exact).
+- Run `anvil\bat\00a_preflight.bat`, then rows 22 (caps on, box collision), 23 (red: caps off) and 24 (caps on, merged wall chunks), or `anvil\bat\99a_run_anvil.bat`. All three are desert rows (7.2 GB).
+- Green: `ANVIL68: PASS (edgecaps_v68 on) CAPS 1618/1618, STAIRS up 14 of 14 down 14 of 14, LOCKS 0 of 30, unstick set-downs 0` on 22 and 24; red 23: `ANVIL68: FAIL (edgecaps_v68 off) CAPS 0/1618, STAIRS up 0 of 14 ...`.
+- Only after 22 and 24 PASS and 23 FAILs: set `"edgecaps_v68": true` in data/v68/edgecaps/edgecaps.json (turns on the #95 and Anvil caps together).
+- Order across the batch: this folder's rows 03-14, then `95d\` (01d, 02d, 16-21), then `anvil_b\` (25-27; ANVIL_b replaces these rows).
+
+## ANVIL_b (added 8 Dec 07:25Z): rows 25-27 in `anvil_b\` REPLACE 22-24
+ANVIL_b replaces ANVIL's caps file and probe: 37 caps, 287 shapes (7 stair ramps + 5 firing-step walk-ups, walk-only layer 512; 21 rounded box corners; 4 gate-guide posts; the 32 rail end posts are gone). The loader `edgecaps.gd` and the hook `tools/patch_anvil_edgecaps68.py` are identical to ANVIL's. **Read `anvil_b\ROWS_ANVIL_b.md`** and `anvil_b\APPLY_EDGECAPS_ANVIL_b.md`.
+- If ANVIL is folded: copy `anvil_b\tree\data\v68\edgecaps\anvil_v68.json` and `anvil_b\tree\tests\v68\edgecaps\probe_anvil68.gd` over it. If not: fold 95d, copy all 4 `anvil_b\tree\` files, run the patcher --check then --apply.
+- Run `anvil_b\bat\00a_preflight.bat`, then 25 (caps on, box collision), 26 (red: caps off), 27 (caps on, merged wall chunks), or `anvil_b\bat\99a_run_anvil_b.bat`. Desert rows (7.2 GB).
+- Green 25 and 27: `ANVIL68: PASS (edgecaps_v68 on) CAPS 287/287, STAIRS up 14 of 14 down 14 of 14, DECK up+down 10 of 10, ALONG 6 of 6, LOCKS 0 of 30, unstick set-downs 0`. Red 26: `ANVIL68: FAIL (edgecaps_v68 off) CAPS 0/287, STAIRS up 0 of 14 ..., DECK up+down 0 of 10 ...`.
+- Only after 25 and 27 PASS and 26 FAILs: `"edgecaps_v68": true` in data/v68/edgecaps/edgecaps.json (#95 and Anvil caps together).
+- Order across the batch: rows 03-14 here, then `95d\` (01d, 02d, 16-21), then `anvil_b\` (25-27). Skip `anvil\` rows 22-24.
 
 ## Checked on the laptop before sending (8 Dec 04:32Z)
 - **Preflight against the laptop fold copy:** `PREFLIGHT: 55 SAME, 0 DIFF, 0 MISSING`.
@@ -75,6 +93,9 @@ Rows 01 and 02 are held. 95c is being replaced because its lip cone makes the ga
 - **Reds for the runner:**
   - a TREE with no project.godot gives `NOT RUN: no project.godot` (exit 2)
   - a missing Godot exe gives `NOT RUN: no Godot exe` (exit 5)
+- **95d (05:10Z):** `95d\bat\00d_preflight.bat` against the fold copy with 95d applied gives `PREFLIGHT: 4 SAME, 0 DIFF, 0 MISSING`; DRYRUN of 01d, 02d and 16-21 built every command line.
+- **Anvil (06:10Z):** the Anvil applied on the laptop fold copy (95d already in): patcher --check OK (4 anchors), --apply 5 lines, --remove byte-exact on a copy, --check on a wrong file exits 2 (red); `anvil\bat\00a_preflight.bat` and DRYRUN of 22-24 against the fold copy: `PREFLIGHT: 4 SAME, 0 DIFF, 0 MISSING` + `already patched: 5 tagged lines`; DRYRUN of 22-24 built every command line with the Anvil env.
+- **ANVIL_b (07:25Z):** applied on the laptop fold copy over ANVIL (2 files; edgecaps.gd and the patcher byte-identical to ANVIL's); `anvil_b\bat\00a_preflight.bat` and DRYRUN of 25-27 against the fold copy: `PREFLIGHT: 4 SAME, 0 DIFF, 0 MISSING` + `already patched: 5 tagged lines`; DRYRUN of 25-27 built every command line with the Anvil env.
 - **Not run on the laptop:** the rows themselves. Free RAM is 3.5-4.6 GB (Costa's apps), below the 7.2 GB desert floor and the 4.5 GB light-run floor. Their expected lines come from the laptop's earlier runs of the same scripts (ENGMODEL, TRBE2 smoke, ANVILGATE, gauges) and from each script's own red arms.
 
 ## Files
@@ -83,4 +104,7 @@ Rows 01 and 02 are held. 95c is being replaced because its lip cone makes the ga
 - `patches\`: 14 diffs, fold copy vs laptop master, for the CHANGED text files
 - `FILES.md`: per file, its rows, sha and status
 - `SHA256.txt`: every file
+- `95d\`: EDGECAPS_V68 95d as sent (84 files with its own SHA256.txt and READY.txt)
+- `anvil\`: EDGECAPS_V68 Anvil as sent (111 files with its own SHA256.txt and READY.txt)
+- `anvil_b\`: EDGECAPS_V68 ANVIL_b as sent (66 files with its own SHA256.txt and READY.txt); replaces `anvil\`'s rows
 - `READY.txt`: written last
