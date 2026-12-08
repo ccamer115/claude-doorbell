@@ -1,0 +1,1109 @@
+## V68 CORNERSOCKET (cornersocket_v68; CS-1 corner-socket standard, Costa APPROVED 8 Dec 17:40Z: Q1-B slim gate column, Q2-A no wall between side-by-side
+## buildings, Q3-A walk-round collar deck). Claude2, job from Claude1 17:42Z. Fiction: a video game.
+## One node under the Anvil layout (one marked line at the end of anvil_layout.gd setup):
+##  - SOCKET TABLE at load: one socket per hex corner of every wall ring (anvil_layout.json "vertices"), merged by x/z, so rings that touch share it.
+##    Each socket: its rings and wall edges, gate flag, rest yaw (outward bisector), and its CORNER SET: the kit pieces standing on the corner (turret,
+##    nest, post, sockets, landings) and the 2.75 m END of every wall / walkway / firing-step piece whose joint is on the corner. The R4 art already has
+##    those ends as their own meshes (RETURN_E/W + TIP_E/W beside CORE) and their own boxes (BOX_RETURN_* / BOX_TIP_*), so the cut needs no new art.
+##  - OCCUPY (a turret on the socket): the corner set is hidden (its MultiMesh instances shrunk to nothing; a cut edge piece is redrawn from its own
+##    scene without the RETURN/TIP on that side; its boxes taken out of the wall collision, merged chunks included; edge caps standing on hidden boxes
+##    disabled), the Q3-A collar deck STAND-IN is built (plain boxes until Astra's collar lands) and, at a gate corner, the Q1-B slim column STAND-IN.
+##  - BUILD ANY TIME: the build key opens a ghost that snaps to the nearest free socket and shows the firing-arc fan; the same key places a CTR-01
+##    there (fortturret.gd add_at_socket). Refused only when the socket holds a live turret or a building is inside the keep-out.
+## Corners without a turret keep the corner set: they look and collide exactly as today. Off: no node, nothing changes.
+extends Node3D
+
+const CS := preload("res://fps/v68/cornersocket/loader.gd")
+const DLoader := preload("res://sim/v66/desert/loader.gd")
+const Terrain := preload("res://sim/v66/desert/terrain.gd")
+const FTC := "res://fps/v68/fortturret/fortturret.gd"
+const NODE := "CornerSocketsV68"
+const ACTION := "cornersocket_build_v68"
+const META := "cornersocket_v68"
+
+static var current: WeakRef = null
+
+var layout: Node3D
+var cfg: Dictionary = {}
+var coll: Dictionary = {}
+var xfs: Array = []            ## per wall row: its transform in the layout's frame (as anvil_layout.gd builds it)
+var grank: Array = []          ## per wall row: its instance index in its kit piece's MultiMesh (rows grouped by GLB in file order)
+var sockets: Array = []
+var by_key: Dictionary = {}
+var by_vertex: Dictionary = {}  ## "ring|vid" -> socket
+var stats := {"sockets": 0, "rings_corners": 0, "shared": 0, "gate": 0, "occupied": 0, "hidden_instances": 0, "cut_pieces": 0, "boxes_removed": 0,
+	"boxes_missing": 0, "caps_disabled": 0, "collar_boxes": 0, "columns": 0, "placed": 0, "refused": 0, "ms": 0}
+# build ghost
+var building := false
+var ghost: Node3D = null
+var fan: MeshInstance3D = null
+var ghost_sock = null           ## the socket the ghost stands on (null: none in reach)
+var ghost_at := Vector3.ZERO
+var ghost_ok := ""              ## "" = can place; else the reason
+var ghost_arc: Dictionary = {}
+var _caps_by_piece: Dictionary = {}
+var all_openings: Array = []    ## CS1 ADD2: every gate's clear opening (layout frame), see _gate_openings
+var walls_built := true          ## false: the layout built no wall kit (PC V67S4g s4gstart_v67, or REACH_ANVIL_LAYOUT_ONLY=buildings)
+const S4G := "res://fps/v67/s4g/s4g.gd"
+
+
+## anvil_layout.gd setup (one marked line, last): the socket table, or null when off
+static func attach(lay: Node3D) -> Node:
+	if not CS.on() or lay == null:
+		return null
+	var n = load("res://fps/v68/cornersocket/cornersocket.gd").new()
+	n.name = NODE
+	lay.add_child(n)
+	n.setup(lay)
+	current = weakref(n)
+	return n
+
+
+static func get_current():
+	var n = current.get_ref() if current != null else null
+	return n if n != null and is_instance_valid(n) else null
+
+
+# ---- socket table ---------------------------------------------------------------------------------------------------------------------------------------
+
+func setup(lay: Node3D) -> void:
+	var t0 := Time.get_ticks_usec()
+	layout = lay
+	cfg = DLoader.json("anvil_layout.json")
+	coll = DLoader.json("anvil_collision_art.json")
+	var org: Vector3 = lay.position
+	var ranks := {}
+	for w in cfg.get("walls", []):
+		var p: Dictionary = w["pos"]
+		var gy := Terrain.height_at(org.x + float(p["x"]), org.z + float(p["z"]))
+		var bas := Basis(Vector3.UP, deg_to_rad(float(w["godot_rotation_y_deg"])))
+		var hs := float(w.get("height_scale", 1.0))
+		if hs != 1.0:
+			bas = bas * Basis.from_scale(Vector3(1, hs, 1))
+		xfs.append(Transform3D(bas, Vector3(float(p["x"]), gy, float(p["z"]))))
+		var key := String(w["glb"]).get_file()
+		grank.append(int(ranks.get(key, 0)))
+		ranks[key] = int(ranks.get(key, 0)) + 1
+	var merge := float(CS.val("merge_m", 0.05))
+	# CS1 ADD2: the PC's anvil_layout (12b131e4, V67S4g s4gstart_v67) can build only some buildings and no wall kit at all. A ring whose building
+	# is not built has no sockets; with no wall kit there is nothing to hide and no gate (no column).
+	walls_built = int((lay.get("stats") as Dictionary).get("parts", 0)) > 0 if lay.get("stats") is Dictionary else true
+	var s4g = load(S4G) if ResourceLoader.exists(S4G) else null
+	stats["walls_built"] = walls_built
+	stats["rings_skipped"] = []
+	for v in cfg.get("vertices", []):
+		if s4g != null and s4g.has_method("keep_building") and not bool(s4g.keep_building(String(v["ring"]))):
+			if not (stats.rings_skipped as Array).has(String(v["ring"])):
+				(stats.rings_skipped as Array).append(String(v["ring"]))
+			continue
+		stats.rings_corners += 1
+		var x := float(v["x"])
+		var z := float(v["z"])
+		var sk = null
+		for s in sockets:   # merged by x/z: rings that touch share the corner (Q2-A)
+			if Vector2(float(s.x), float(s.z)).distance_to(Vector2(x, z)) <= merge:
+				sk = s
+		if sk == null:
+			sk = {"key": "%.2f,%.2f" % [x, z], "x": x, "z": z, "rings": [], "incident": [], "gate": false, "set": [], "turret": -1, "collar": null, "column": null, "cut": false,
+				"collar_polys": [], "nav_ids": []}
+			sockets.append(sk)
+			by_key[sk.key] = sk
+		else:
+			stats.shared += 1
+		sk.rings.append([String(v["ring"]), String(v["id"])])
+		by_vertex[String(v["ring"]) + "|" + String(v["id"])] = sk
+		for b in (v.get("incident", {}) as Dictionary):
+			var kind := String(v["incident"][b])
+			sk.incident.append([float(b), kind, String(v["ring"])])
+			if kind.begins_with("gate") and walls_built:
+				sk.gate = true
+	var at_m := float(CS.val("at_corner_m", 0.5))
+	var ck: Array = CS.val("corner_kinds", [])
+	var ek: Array = CS.val("edge_kinds", [])
+	var walls: Array = cfg.get("walls", [])
+	var centres := {}   ## ring -> its building's hex cell centres (layout frame; axial q, r -> 27 q, 31.177 (r + q/2), as the CS-1 audit)
+	for b in cfg.get("buildings", []):
+		var cs_: Array = []
+		for ca in b.get("cells_axial", []):
+			cs_.append(Vector2(27.0 * float(ca[0]), 31.177 * (float(ca[1]) + float(ca[0]) / 2.0)))
+		centres[String(b["id"])] = cs_
+	for sk in sockets:
+		var c := Vector2(float(sk.x), float(sk.z))
+		# rest yaw: away from the inside hex centres (one at a convex corner, two at a reflex one), as the CS-1 audit
+		var s := Vector2.ZERO
+		var inside := 0
+		for rv in sk.rings:
+			for a in range(0, 360, 60):
+				var p := c + Vector2(cos(deg_to_rad(a)), sin(deg_to_rad(a))) * 18.0
+				for hc in centres.get(String(rv[0]), []):
+					if (hc as Vector2).distance_to(p) < 0.05:
+						s += Vector2(cos(deg_to_rad(a)), sin(deg_to_rad(a)))
+						inside += 1
+		sk["inside_sectors"] = inside
+		var o := -s
+		sk["rest_yaw_deg"] = rad_to_deg(atan2(o.x, o.y)) if o.length() > 0.01 else 0.0   # Godot yaw: local +Z (the turret's front) to the outward direction
+		if sk.gate:
+			stats.gate += 1
+		if sk.gate:
+			_gate_openings(sk, walls)
+		if CS.control() == "nocut" or not walls_built:
+			continue   # red control only: no corner set (the turret will clip the kit)
+		for i in walls.size():
+			var w: Dictionary = walls[i]
+			var kind := String(w["kind"])
+			var xf: Transform3D = xfs[i]
+			if kind.begins_with("gate"):
+				continue   # CS-1: the gate stays (Q1-B: the slim column stands beside it)
+			if ck.has(kind) and Vector2(xf.origin.x, xf.origin.z).distance_to(c) <= at_m:
+				sk.set.append([i, "whole"])
+			elif ek.has(kind):
+				for side in ["E", "W"]:
+					var j: Vector3 = xf * Vector3(9.0 if side == "E" else -9.0, 0, 0)
+					if Vector2(j.x, j.z).distance_to(c) <= at_m:
+						sk.set.append([i, side])
+	stats.sockets = sockets.size()
+	stats.ms = (Time.get_ticks_usec() - t0) / 1000
+	_bind_key()
+	print("CORNERSOCKET: %d sockets (%d ring corners, %d shared, %d gate corners), table %d ms" % [stats.sockets, stats.rings_corners, stats.shared, stats.gate, stats.ms])
+
+
+func socket_of(ring: String, vid: String):
+	return by_vertex.get(ring + "|" + vid)
+
+
+## the socket's corner on the ground, in the world
+func socket_world(sk: Dictionary) -> Vector3:
+	var org: Vector3 = layout.position
+	return Vector3(org.x + float(sk.x), Terrain.height_at(org.x + float(sk.x), org.z + float(sk.z)), org.z + float(sk.z))
+
+
+## the turret's base height above the ground: the Q1-B column at a gate corner
+func base_lift(sk: Dictionary) -> float:
+	if bool(sk.gate) and CS.control() != "nocolumn":
+		return float(CS.val("column_h_m", 7.0))
+	return 0.0
+
+
+## the kinds in the socket's corner set (for gauges and the audit compare): sorted, cut pieces by their kind
+func set_kinds(sk: Dictionary) -> Array:
+	var out: Array = []
+	for e in sk.set:
+		var k := String(cfg.walls[int(e[0])]["kind"])
+		if not out.has(k):
+			out.append(k)
+	out.sort()
+	return out
+
+
+# ---- occupy: hide the corner set, the collar, the column ------------------------------------------------------------------------------------------------
+
+func occupy(sk: Dictionary, turret_idx: int) -> void:
+	sk.turret = turret_idx
+	stats.occupied += 1
+	if not bool(sk.cut):
+		sk.cut = true
+		_hide_set(sk)
+	if sk.collar == null and CS.control() != "nocollar":
+		sk.collar = _collar(sk)
+	if bool(sk.gate) and sk.column == null and CS.control() != "nocolumn":
+		sk.column = _column(sk)
+	nav_block(sk)
+
+
+# ---- CS1 ADD1 (Claude1 review 6247569971): the soldier grid ----------------------------------------------------------------------------------------------
+## The desert's walk grids are baked (nav_<class>.bin); a turret, its collar and a gate column built at run time go in as nav obstacles, the same
+## add_obstacle / remove_obstacle path wrecks (crash mgr.gd wrecknav_v66) and parked craft (craftw1) use: cells close at once, sectors re-link over ticks.
+## Place and rebuild: blocked. A wreck: stays blocked (its footprint is the same base). Vacate: unblocked. Ids "cs68_<socket>_<part>".
+var _nav_pending: Array = []   ## sockets to block once the director's nav exists
+
+
+func _nav():
+	var n: Node = layout
+	while n != null:
+		for k in ["soldiers", "director"]:
+			var d = n.get(k)
+			if d != null and is_instance_valid(d) and d.get("nav") != null and (d.nav as Object).has_method("add_obstacle"):
+				return d.nav
+		if n.has_meta("cs68_nav"):   # gauges hand a nav here (the desert API's shape), as crash mgr.gd's cr66_nav
+			var t = n.get_meta("cs68_nav")
+			if t != null and (t as Object).has_method("add_obstacle"):
+				return t
+		n = n.get_parent()
+	var f = _ft()
+	if f != null and f.get("game") != null and f.game.get("soldiers") != null and f.game.soldiers.get("nav") != null:
+		return f.game.soldiers.nav
+	return null
+
+
+## the footprints (world x/z): the turret base circle (or the gate column), and each collar sector
+func nav_polys(sk: Dictionary) -> Dictionary:
+	var org: Vector3 = layout.position
+	var c := Vector2(org.x + float(sk.x), org.z + float(sk.z))
+	var out := {}
+	var r := float(CS.val("column_r_m", 0.9)) if bool(sk.gate) else float((CS.val("classes", {}) as Dictionary).get("ctr01", {}).get("base_r_m", 2.72))
+	var circ := PackedVector2Array()
+	for k in 16:
+		var a := TAU * float(k) / 16.0
+		circ.append(c + Vector2(cos(a), sin(a)) * r / cos(PI / 16.0))   # the 16-gon round the circle
+	out["base"] = circ
+	var i := 0
+	for p in sk.collar_polys:
+		var wp := PackedVector2Array()
+		for q in p:
+			wp.append(q + Vector2(org.x, org.z))
+		out["collar%d" % i] = wp
+		i += 1
+	return out
+
+
+func nav_block(sk: Dictionary) -> int:
+	if CS.control() == "nonav":   # red control only: no nav obstacles (squads path through the turret)
+		return 0
+	var nv = _nav()
+	if nv == null:
+		if not _nav_pending.has(sk):
+			_nav_pending.append(sk)
+		stats.nav_waiting = int(stats.get("nav_waiting", 0)) + 1
+		return 0
+	var key := "cs68_" + String(sk.key).replace(",", "_")
+	var polys := nav_polys(sk)
+	var ids: Array = []
+	var margin := float(CS.val("nav_margin_m", 0.2))
+	var can := _can_stamp(nv)
+	for part in polys:
+		var id := key + "_" + String(part)
+		if can:
+			var wide: bool = bool(sk.gate) and CS.control() == "widecolumn"   # red control only: the column stamped too wide (the Elephant's gate closes)
+			var spoly: PackedVector2Array = _soldier_disc(sk, nv) if String(part) == "base" and not bool(sk.gate) and CS.control() != "deckblocked" else PackedVector2Array()
+			_stamp(nv, id, polys[part], margin, [] if wide else all_openings, _inflates(nv, sk, String(part), margin), spoly)
+		else:
+			stats.stamp_fallback = int(stats.get("stamp_fallback", 0)) + 1   # a nav without add_obstacle's members: the plain stamp (the deck closes for soldiers)
+			nv.add_obstacle(id, polys[part], margin)   # replaces an obstacle of the same id (rebuild)
+		ids.append(id)
+	sk.nav_ids = ids
+	stats.nav_obstacles = int(stats.get("nav_obstacles", 0)) + ids.size()
+	return ids.size()
+
+
+# ---- CS1 ADD2 (Claude1 review 6247805563): a gate column never closes a vehicle-grid cell inside the gate's clear opening -------------------------------
+## CS-1 puts the column outside the clear opening (16.01 m; the column's inner face is 0.095 m beyond it), but the grid inflates every obstacle by the
+## class radius (Elephant = wraith 4.5 m), so the plain stamp can close opening cells. On the vehicle grids (not soldier) a gate socket's footprints
+## skip every cell whose centre lies inside a clear opening (along +-clear/2, across +-(sill half depth + half a cell)), unless the centre lies inside
+## the footprint itself. Outside the opening the stamp is the normal one: the column stays solid and vehicles path round it. The rule holds for every
+## socket's footprints against every gate's opening (a Scarab's 24 m stamp from one corner reaches the next gate).
+func _gate_openings(sk: Dictionary, walls: Array) -> void:
+	var ops: Array = []
+	var c := Vector2(float(sk.x), float(sk.z))
+	var at_m := float(CS.val("at_corner_m", 0.5))
+	for i in walls.size():
+		var w: Dictionary = walls[i]
+		if not String(w["kind"]).begins_with("gate"):
+			continue
+		var xf: Transform3D = xfs[i]
+		var near := false
+		for sx in [-9.0, 9.0]:
+			var j: Vector3 = xf * Vector3(sx, 0, 0)
+			if Vector2(j.x, j.z).distance_to(c) <= at_m:
+				near = true
+		if not near:
+			continue
+		var clear := float(CS.val("gate_clear_m", 16.01))
+		for g in cfg.get("gates", []):
+			if String(g.get("edge_id", "")) == String(w.get("edge_id", "-")):
+				clear = float(g.get("clear_opening_m", clear))
+		var u := Vector2(xf.basis.x.x, xf.basis.x.z).normalized()
+		var op := {"c": Vector2(xf.origin.x, xf.origin.z), "u": u, "n": Vector2(-u.y, u.x), "hw": clear * 0.5, "hd": float(CS.val("gate_sill_half_m", 0.33)),
+				"edge_id": String(w.get("edge_id", ""))}
+		ops.append(op)
+		var dup := false
+		for o in all_openings:
+			if String(o.edge_id) == String(op.edge_id) and (o.c as Vector2).distance_to(op.c) < 0.05:
+				dup = true
+		if not dup:
+			all_openings.append(op)
+	sk["openings"] = ops
+
+
+func in_opening(q: Vector2, ops: Array, cell: float) -> bool:
+	var org: Vector3 = layout.position
+	for op in ops:
+		var l: Vector2 = q - (op.c as Vector2) - Vector2(org.x, org.z)
+		if absf(l.dot(op.u)) <= float(op.hw) and absf(l.dot(op.n)) <= float(op.hd) + cell * 0.5:
+			return true
+	return false
+
+
+func _can_stamp(nv) -> bool:
+	return nv.get("cls") is Dictionary and nv.get("obstacles") is Dictionary and nv.has_method("_cells_in_poly") and nv.has_method("_queue_sectors") \
+		and nv.get_script() != null and nv.get_script().get_script_constant_map().has("RADIUS")
+
+
+## CS1 ADD3 (Claude1 review 6248057349, Costa's Q3-A): soldiers, AI squads included, walk round the turret ON the collar deck. Per class, the inflate
+## a footprint gets (< 0: not stamped on that grid):
+##   soldier  turret base: cells whose centre lies within nav_soldier_close_r_m of the corner (+ nav_soldier_base_pad_m); collar sectors: not
+##            stamped (the deck ring stays open);
+##            gate column: margin + class radius (the column is solid). Red deckblocked: ADD1/ADD2's stamp (base + collar, margin + radius).
+##   vehicles margin + class radius for base, column and collar (a vehicle does not drive onto the deck); widecolumn red: + red_wide_extra_m at gates.
+func _inflates(nv, sk: Dictionary, part: String, margin: float) -> Dictionary:
+	var radius: Dictionary = nv.get_script().get_script_constant_map()["RADIUS"]
+	var out := {}
+	var blocked := CS.control() == "deckblocked"
+	for name in nv.cls:
+		var r := margin + float(radius.get(name, 0.0))
+		if name == "soldier":
+			if part.begins_with("collar"):
+				r = r if blocked else -1.0
+			elif not bool(sk.gate) and not blocked:
+				r = float(CS.val("nav_soldier_base_pad_m", 0.0))
+		elif bool(sk.gate) and CS.control() == "widecolumn":
+			r += float(CS.val("red_wide_extra_m", 1.5))
+		out[name] = r
+	return out
+
+
+## add_obstacle's own steps (nav_desert.gd) with a per-class inflate, and (vehicle grids) the gate-opening cells left out; remove_obstacle undoes it
+## the soldier grid's base footprint: a disc round the corner, cell-centre test. The 2 m soldier cells cannot draw the 0.85 m deck ring exactly
+## (cloud sweep over all 102 corners: only 37 have a radius that leaves all 8 deck points at r 3.2 open AND lets no open-cell line of sight pass
+## inside r 2.6: a grid-resolution limit, Claude1 6248346410). Per socket, from nav_soldier_close_r_steps, the radius that opens the most deck
+## samples among those whose open cells give no line of sight inside nav_soldier_min_line_r_m: squads never path across the base. The later fix
+## is a finer local stamp or edge-exact blocking, never opening the base.
+func _soldier_disc(sk: Dictionary, nv) -> PackedVector2Array:
+	var org: Vector3 = layout.position
+	var c := Vector2(org.x + float(sk.x), org.z + float(sk.z))
+	var steps: Array = CS.val("nav_soldier_close_r_steps", [3.15, 3.0, 2.9, 2.75, 2.6, 2.4, 2.2, 2.0])
+	var g = nv.cls.get("soldier") if nv.get("cls") is Dictionary else null
+	var r := 2.75
+	if g != null:
+		var best := -1
+		var best_line := -1.0
+		for cand in steps:
+			var cr := float(cand) / cos(PI / 16.0)
+			var deck := _deck_open(c, g, cr)
+			var line := _min_line(c, g, cr)
+			if line >= float(CS.val("nav_soldier_min_line_r_m", 2.6)) and deck > best:
+				best = deck
+				r = float(cand)
+			if best < 0 and line > best_line:   # nothing safe yet: keep the radius whose lines stay farthest out
+				best_line = line
+				r = float(cand)
+		sk["soldier_deck_open"] = best
+	sk["soldier_close_r"] = r
+	var out := PackedVector2Array()
+	for k in 16:
+		var a := TAU * float(k) / 16.0
+		out.append(c + Vector2(cos(a), sin(a)) * r / cos(PI / 16.0))
+	return out
+
+
+static func _cell_c(g, q: Vector2) -> Vector2:
+	return Vector2(-float(g.half) + (floor((q.x + float(g.half)) / float(g.cell)) + 0.5) * float(g.cell), -float(g.half) + (floor((q.y + float(g.half)) / float(g.cell)) + 0.5) * float(g.cell))
+
+
+func _deck_open(c: Vector2, g, cr: float) -> int:
+	var n := int(CS.val("deck_probe_n", 8))
+	var k_open := 0
+	for k in n:
+		var a := TAU * float(k) / float(n)
+		if _cell_c(g, c + Vector2(cos(a), sin(a)) * float(CS.val("deck_probe_r_m", 3.2))).distance_to(c) > cr:
+			k_open += 1
+	return k_open
+
+
+## the closest any straight line between two open cell centres (within 7 m) comes to c while crossing only open cells (0.1 m samples)
+func _min_line(c: Vector2, g, cr: float) -> float:
+	var cell := float(g.cell)
+	var cells: Array = []
+	var c0 := _cell_c(g, c)
+	for ix in range(-4, 5):
+		for iz in range(-4, 5):
+			var q := c0 + Vector2(ix, iz) * cell
+			if q.distance_to(c) > cr and q.distance_to(c) < 7.0:
+				cells.append(q)
+	var m := 99.0
+	for i in cells.size():
+		for j in range(i + 1, cells.size()):
+			var a: Vector2 = cells[i]
+			var b: Vector2 = cells[j]
+			var d := Geometry2D.get_closest_point_to_segment(c, a, b).distance_to(c)
+			if d >= m:
+				continue
+			var n := int(a.distance_to(b) / 0.1) + 1
+			var ok := true
+			for t in n + 1:
+				if _cell_c(g, a.lerp(b, float(t) / float(n))).distance_to(c) <= cr:
+					ok = false
+					break
+			if ok:
+				m = d
+	return m
+
+
+func _stamp(nv, id: String, poly: PackedVector2Array, margin: float, ops: Array, inflate: Dictionary, soldier_poly := PackedVector2Array()) -> void:
+	if (nv.obstacles as Dictionary).has(id):
+		nv.remove_obstacle(id)
+	var rec := {"poly": poly, "margin": margin, "cells": {}}
+	for name in nv.cls:
+		var c = nv.cls[name]
+		var keep := PackedInt32Array()
+		var inf := float(inflate.get(name, -1.0))
+		if inf >= 0.0:
+			for i in nv._cells_in_poly(c, soldier_poly if name == "soldier" and not soldier_poly.is_empty() else poly, inf):
+				if name != "soldier" and not ops.is_empty():
+					var q := Vector2(-float(c.half) + (float(i % int(c.n)) + 0.5) * float(c.cell), -float(c.half) + (float(i / int(c.n)) + 0.5) * float(c.cell))
+					if in_opening(q, ops, float(c.cell)) and not Geometry2D.is_point_in_polygon(q, poly):
+						stats.gate_cells_spared = int(stats.get("gate_cells_spared", 0)) + 1
+						continue
+				keep.append(i)
+		for i in keep:
+			c.closed[i] = int(c.closed.get(i, 0)) + 1
+		rec.cells[name] = keep
+		if name == "soldier" and nv.get("kern") != null:
+			nv.kern.grid_set_solid(keep, true)
+		var ng = nv.get("ngrid")
+		if ng is Dictionary and (ng as Dictionary).has(name):
+			ng[name].set_closed(keep, true)
+		if not keep.is_empty():
+			nv._queue_sectors(name, c, keep)
+	nv.obstacles[id] = rec
+
+
+func nav_unblock(sk: Dictionary) -> int:
+	var nv = _nav()
+	var n := 0
+	if nv != null:
+		for id in sk.get("nav_ids", []):
+			if nv.remove_obstacle(String(id)):
+				n += 1
+	sk.nav_ids = []
+	_nav_pending.erase(sk)
+	return n
+
+
+## the socket emptied (no sell / demolish action calls it today; kept for one and for the gauge): nav cells open, collar and column go, the kit stays cut
+func vacate(sk: Dictionary) -> void:
+	nav_unblock(sk)
+	for k in ["collar", "column"]:
+		if sk[k] != null and is_instance_valid(sk[k]):
+			(sk[k] as Node).queue_free()
+		sk[k] = null
+	sk.collar_polys = []
+	sk.turret = -1
+	stats.vacated = int(stats.get("vacated", 0)) + 1
+
+
+func _hide_set(sk: Dictionary) -> void:
+	var walls: Array = cfg.walls
+	var remove: Array = []   ## [row, box index] in anvil_collision_art.json order
+	for e in sk.set:
+		var i := int(e[0])
+		var mode := String(e[1])
+		var w: Dictionary = walls[i]
+		var glb := String(w["glb"]).get_file()
+		_mm_hide(glb, int(grank[i]))
+		if mode != "whole":
+			_cut_mesh(i, glb, mode)
+		var rows: Array = coll.get("pieces", {}).get(glb, [])
+		for b in rows.size():
+			var nm := String(rows[b].get("n", ""))
+			if mode == "whole" or nm.begins_with("BOX_RETURN_" + mode) or nm.begins_with("BOX_TIP_" + mode):
+				remove.append([i, b])
+	_coll_remove(remove)
+	_caps_off_set(sk)
+
+
+func _local(r: Dictionary) -> Transform3D:
+	var x: Array = r["x"]
+	var c: Array = r["c"]
+	return Transform3D(Basis(Vector3(float(x[0]), float(x[1]), float(x[2])), Vector3(float(x[3]), float(x[4]), float(x[5])), Vector3(float(x[6]), float(x[7]), float(x[8]))),
+			Vector3(float(c[0]), float(c[1]), float(c[2])))
+
+
+## a kit piece's instance in its MultiMesh(es) shrunk to nothing (the merged one, or one per mesh in mmraw mode)
+func _mm_hide(glb: String, rank: int) -> void:
+	var base := "MM_" + glb.get_basename()
+	for c in layout.get_children():
+		if not (c is MultiMeshInstance3D):
+			continue
+		var nm := String(c.name)
+		if nm != base and not nm.begins_with(base + "_"):
+			continue
+		var mm: MultiMesh = (c as MultiMeshInstance3D).multimesh
+		if mm == null or rank >= mm.instance_count:
+			continue
+		var t := mm.get_instance_transform(rank)
+		mm.set_instance_transform(rank, Transform3D(Basis.from_scale(Vector3.ONE * 0.0001), t.origin))
+		stats.hidden_instances += 1
+
+
+## a cut edge piece drawn again from its own scene, without the RETURN and TIP meshes on the corner side (the layout's own tip rule and bake)
+func _cut_mesh(i: int, glb: String, side: String) -> void:
+	var ps: PackedScene = layout._scene(glb)
+	if ps == null:
+		return
+	var w: Dictionary = cfg.walls[i]
+	var src := ps.instantiate() as Node3D
+	layout._tips(src, w.get("connected_ends", {}), String(w["kind"]).begins_with("gate"))
+	for nm in ["RETURN_" + side, "TIP_" + side]:
+		var n := src.find_child(nm, true, false) as Node3D
+		if n != null:
+			n.visible = false
+	var shown: Array = []
+	for mi in src.find_children("*", "MeshInstance3D", true, false):
+		if (mi as MeshInstance3D).mesh != null and layout._shown(src, mi):
+			shown.append(mi)
+	var mesh: ArrayMesh = layout._bake(src, shown)
+	src.free()
+	var m := MeshInstance3D.new()
+	m.name = "CutV68_%d_%s" % [i, side]
+	m.mesh = mesh
+	m.transform = xfs[i]
+	add_child(m)
+	stats.cut_pieces += 1
+
+
+## the removed boxes out of the wall collision: merged chunks (anvilcollmerge_v67: each box is 36 face vertices in its chunk, found and cut) or the
+## ring bodies' shape owners (one per box)
+func _coll_remove(remove: Array) -> void:
+	if remove.is_empty() or not bool(layout.stats.get("coll", false)):
+		return
+	var merged: bool = layout.merge_on() and (layout.merge_stats as Dictionary).has("chunks")
+	var ch := float(OS.get_environment("REACH_ANVILCOLLMERGE_CHUNK")) if OS.get_environment("REACH_ANVILCOLLMERGE_CHUNK") != "" else 40.0
+	var by_chunk := {}
+	for rb in remove:
+		var i := int(rb[0])
+		var w: Dictionary = cfg.walls[i]
+		var r: Dictionary = coll.pieces[String(w["glb"]).get_file()][int(rb[1])]
+		if not r.has("x"):
+			continue
+		var xf: Transform3D = xfs[i]
+		var t := xf * _local(r)
+		var h := Vector3(float(r["s"][0]), float(r["s"][1]), float(r["s"][2])) * 0.5
+		if merged:
+			var cell := Vector2i(floori(xf.origin.x / ch), floori(xf.origin.z / ch))
+			if not by_chunk.has(cell):
+				by_chunk[cell] = []
+			by_chunk[cell].append([t * Vector3(-h.x, -h.y, -h.z), t * Vector3(h.x, -h.y, -h.z), t * Vector3(h.x, h.y, -h.z)])   # the box's first triangle (v0, v1, v3)
+		else:
+			var body = layout.ring_bodies.get(String(w["ring"]))
+			var found := false
+			if body != null:
+				for ow in (body as StaticBody3D).get_shape_owners():
+					var ot: Transform3D = body.shape_owner_get_transform(ow)
+					if ot.origin.distance_to(t.origin) < 0.002 and (ot.basis.x - t.basis.x).length() < 0.002 and (ot.basis.z - t.basis.z).length() < 0.002:
+						body.remove_shape_owner(ow)
+						found = true
+						break
+			if found:
+				stats.boxes_removed += 1
+			else:
+				stats.boxes_missing += 1
+	for cell in by_chunk:
+		var b := layout.get_node_or_null("AnvilWallChunk_%d_%d" % [cell.x, cell.y]) as StaticBody3D
+		if b == null:
+			stats.boxes_missing += (by_chunk[cell] as Array).size()
+			continue
+		var ow: int = b.get_shape_owners()[0]
+		var sh := b.shape_owner_get_shape(ow, 0) as ConcavePolygonShape3D
+		var f: PackedVector3Array = sh.get_faces()
+		var cut := {}
+		for tri in by_chunk[cell]:
+			var hit := -1
+			for k in range(0, f.size() - 35, 36):
+				if f[k].distance_to(tri[0]) < 0.002 and f[k + 1].distance_to(tri[1]) < 0.002 and f[k + 2].distance_to(tri[2]) < 0.002 and not cut.has(k):
+					hit = k
+					break
+			if hit >= 0:
+				cut[hit] = true
+				stats.boxes_removed += 1
+			else:
+				stats.boxes_missing += 1
+		var nf := PackedVector3Array()
+		for k in range(0, f.size(), 36):
+			if not cut.has(k):
+				nf.append_array(f.slice(k, k + 36))
+		sh.set_faces(nf)
+
+
+## edge caps (EDGECAPS_V68) of the hidden kit: every cap of a whole piece, and the caps of a cut piece whose centre is in the cut end (piece-local
+## |x| >= 9 - end_m on that side). Caps are found by name: EdgeCapV68_<cap index>_<place index> (edgecaps.gd _piece_cap; place index = the row's rank
+## in its GLB group, or its position in the cap's "only" list). No invisible collision stays where the kit is gone.
+func _caps_off_set(sk: Dictionary) -> void:
+	if _caps_by_piece.is_empty():
+		var f := FileAccess.open("res://data/v68/edgecaps/anvil_v68.json", FileAccess.READ)
+		var d = JSON.parse_string(f.get_as_text()) if f != null else null
+		var caps: Array = d.get("caps", []) if d is Dictionary else []
+		for i in caps.size():
+			var pc := String((caps[i] as Dictionary).get("piece", "")).get_file()
+			if not _caps_by_piece.has(pc):
+				_caps_by_piece[pc] = []
+			_caps_by_piece[pc].append([i + 1, (caps[i] as Dictionary).get("only", null)])   # edgecaps.gd counts caps from 1; "only" = the places it uses
+		_caps_by_piece["_read"] = []
+	var holders: Array = []
+	for h in layout.get_children():
+		if String(h.name).begins_with("EdgeCapV68_L"):
+			holders.append(h)
+	var end_x := 9.0 - float(CS.val("end_m", 2.75)) - 0.01
+	for e in sk.set:
+		var i := int(e[0])
+		var mode := String(e[1])
+		var glb := String(cfg.walls[i]["glb"]).get_file()
+		var inv: Transform3D = (xfs[i] as Transform3D).affine_inverse()
+		for ci in _caps_by_piece.get(glb, []):
+			var place := int(grank[i])
+			if ci[1] is Array:   # an ANVIL_c cap on only some places: its node index is the place's position in that list
+				place = -1
+				for k in (ci[1] as Array).size():
+					if int(ci[1][k]) == int(grank[i]):
+						place = k
+				if place < 0:
+					continue
+			var nm := "EdgeCapV68_%d_%d" % [int(ci[0]), place]
+			for h in holders:
+				var c := (h as Node).get_node_or_null(NodePath(nm)) as CollisionShape3D
+				if c == null or c.disabled:
+					continue
+				if mode != "whole":
+					var at := c.transform.origin
+					if c.shape is ConvexPolygonShape3D:
+						var pts := (c.shape as ConvexPolygonShape3D).points
+						var sum := Vector3.ZERO
+						for q in pts:
+							sum += q
+						at = c.transform * (sum / maxf(1.0, float(pts.size())))
+					var lx := (inv * at).x
+					if not ((mode == "E" and lx >= end_x) or (mode == "W" and lx <= -end_x)):
+						continue
+				c.set_deferred("disabled", true)
+				stats.caps_disabled += 1
+
+
+## Q3-A collar deck STAND-IN, per built hex at the corner: its inner sector between its two wall edges, r 2.75-3.6 m, solid plinth segments blended
+## from one edge's deck height to the other's, an outer rail on round posts. Shapes are plain boxes and cylinders (no slivers).
+func _collar(sk: Dictionary) -> Node3D:
+	var edges := {}   ## ring -> [[dir2, deck_top, side2]]
+	var c := Vector2(float(sk.x), float(sk.z))
+	var tops: Dictionary = CS.val("deck_top_m", {})
+	for e in sk.set:
+		if String(e[1]) == "whole":
+			continue
+		var i := int(e[0])
+		var w: Dictionary = cfg.walls[i]
+		var kind := String(w["kind"])
+		if not tops.has(kind):
+			continue   # the wall itself: the deck piece on the same edge carries the height and side
+		var xf: Transform3D = xfs[i]
+		var d := (Vector2(xf.origin.x, xf.origin.z) - c).normalized()
+		var n3: Vector3 = xf.basis * Vector3(0, 0, -1)   # the deck lies at the piece's local -z (BOX_CORE_WALK_DECK c z -0.69)
+		var ring := String(w["ring"])
+		if not edges.has(ring):
+			edges[ring] = []
+		edges[ring].append([d, float(tops[kind]), Vector2(n3.x, n3.z).normalized()])
+	var r0 := float((CS.val("collar_r", [2.75, 3.6]) as Array)[0])
+	var r1 := float((CS.val("collar_r", [2.75, 3.6]) as Array)[1])
+	var seg := deg_to_rad(float(CS.val("collar_seg_deg", 15.0)))
+	var clear := deg_to_rad(float(CS.val("collar_edge_clear_deg", 5.5)))
+	var rail_h := float(CS.val("collar_rail_h_m", 1.0))
+	var rail_t := float(CS.val("collar_rail_t_m", 0.06))
+	var post_r := float(CS.val("collar_post_r_m", 0.06))
+	var shroud_h := float(CS.val("collar_shroud_h_m", 2.45))
+	var gy: float = socket_world(sk).y
+	var root := Node3D.new()
+	root.name = "CollarV68_" + String(sk.key).replace(",", "_").replace(".", "p").replace("-", "m")
+	add_child(root)
+	var body := StaticBody3D.new()
+	body.name = "CollarBody"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.set_meta(META, "collar")
+	root.add_child(body)
+	var boxes: Array = []   ## [Transform3D, size] (the rail)
+	var posts: Array = []   ## [Vector3 centre, height]
+	var ramp := PackedVector3Array()   ## the walk surface triangles
+	for ring in edges:
+		var es: Array = edges[ring]
+		if es.size() != 2:
+			continue
+		var a: Array = es[0]
+		var b: Array = es[1]
+		var s := signf((a[0] as Vector2).x * (a[2] as Vector2).y - (a[0] as Vector2).y * (a[2] as Vector2).x)   # sweep from edge a toward its deck side
+		var ang_a := atan2((a[0] as Vector2).y, (a[0] as Vector2).x)
+		var ang_b := atan2((b[0] as Vector2).y, (b[0] as Vector2).x)
+		var span := fposmod((ang_b - ang_a) * s, TAU)
+		var usable := span - 2.0 * clear
+		if usable <= 0.0:
+			continue
+		# CS1 ADD1 nav: the collar's footprint (the whole inner sector, turret base edge to the rail) for the soldier grid
+		var np := PackedVector2Array()
+		var nk := maxi(2, ceili(rad_to_deg(span) / 10.0))
+		var rin := float((CS.val("classes", {}) as Dictionary).get("ctr01", {}).get("base_r_m", 2.72))
+		for k in nk + 1:
+			var an := ang_a + s * span * float(k) / float(nk)
+			np.append(c + Vector2(cos(an), sin(an)) * (r1 + rail_t))
+		for k in range(nk, -1, -1):
+			var an := ang_a + s * span * float(k) / float(nk)
+			np.append(c + Vector2(cos(an), sin(an)) * rin)
+		(sk["collar_polys"] as Array).append(np)
+		# the walk surface: ONE smooth ramp (a trimesh: top, inner and outer sides, two ends), height straight from one deck to the other along
+		# the arc. Stepped plinth boxes locked the capsule against the turret base at their riser corners (3 of 64 walks, cloud CS-WALK).
+		var nst := maxi(2, ceili(rad_to_deg(usable) / 3.0))
+		var pts: Array = []   ## per step: [inner top, outer top, inner foot, outer foot]
+		for k in nst + 1:
+			var f := float(k) / float(nst)
+			var an := ang_a + s * (clear + f * usable)
+			var dv := Vector3(cos(an), 0, sin(an))
+			var h := lerpf(float(a[1]), float(b[1]), f)
+			var base := Vector3(c.x, gy, c.y)
+			pts.append([base + dv * r0 + Vector3(0, h, 0), base + dv * (r1 + rail_t) + Vector3(0, h, 0), base + dv * r0, base + dv * (r1 + rail_t), base + dv * r0 + Vector3(0, shroud_h, 0)])
+		for k in nst:
+			var p0: Array = pts[k]
+			var p1: Array = pts[k + 1]
+			ramp.append_array([p0[0], p0[1], p1[1], p0[0], p1[1], p1[0]])   # top
+			ramp.append_array([p0[2], p0[4], p1[4], p0[2], p1[4], p1[2]])   # inner side: the shroud, ground to shroud_h (keeps heads out from under the turret's head ring)
+			ramp.append_array([p0[1], p0[3], p1[3], p0[1], p1[3], p1[1]])   # outer side
+		for e2 in [pts[0], pts[nst]]:
+			ramp.append_array([e2[2], e2[3], e2[1], e2[2], e2[1], e2[0]])   # ends
+			posts.append([Vector3((e2[2] as Vector3).x, gy + shroud_h * 0.5, (e2[2] as Vector3).z), shroud_h])   # the shroud's upright end edge: a true cylinder (sharp upright edges lock)
+		# the outer rail: only where no deck comes in (a deck crosses the ring up to its own rail line, deck_rail_lat_m from the wall, MEASURED
+		# BOX_CORE_WALK_RAIL z -1.07): from that angle on each side, so the deck rails and the collar rail meet and the decks walk straight in
+		var skip := maxf(clear, asin(clampf(float(CS.val("deck_rail_lat_m", 1.07)) / r1, 0.0, 1.0)))
+		var rspan := span - 2.0 * skip
+		if rspan > 0.0:
+			var nr := maxi(1, ceili(rspan / seg))
+			var wr := rspan / float(nr)
+			for k in nr:
+				var am := ang_a + s * (skip + (float(k) + 0.5) * wr)
+				var hr := lerpf(float(a[1]), float(b[1]), clampf((skip + (float(k) + 0.5) * wr - clear) / usable, 0.0, 1.0))
+				var rad2 := Vector3(cos(am), 0, sin(am))
+				var tan2 := Vector3(-sin(am), 0, cos(am))
+				var rail_at := Vector3(c.x, gy, c.y) + rad2 * (r1 + rail_t * 0.5)   # the rail stands just outside the walk ring (r0..r1 stays walkable)
+				boxes.append([Transform3D(Basis(rad2, Vector3.UP, tan2), rail_at + Vector3(0, hr + rail_h * 0.5, 0)), Vector3(rail_t, rail_h, 2.0 * r1 * sin(wr * 0.5))])
+			for k in nr + 1:
+				var ap := ang_a + s * (skip + float(k) * wr)
+				var hp := lerpf(float(a[1]), float(b[1]), clampf((skip + float(k) * wr - clear) / usable, 0.0, 1.0))
+				posts.append([Vector3(c.x, gy, c.y) + Vector3(cos(ap), 0, sin(ap)) * (r1 + rail_t * 0.5) + Vector3(0, hp + rail_h * 0.5, 0), rail_h])
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	var bm := BoxMesh.new()
+	bm.size = Vector3.ONE
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.42, 0.44, 0.42)   # stand-in grey (Astra's collar replaces it)
+	bm.material = mat
+	mm.mesh = bm
+	mm.instance_count = boxes.size()
+	for k in boxes.size():
+		var bx: Array = boxes[k]
+		var sh := BoxShape3D.new()
+		sh.size = bx[1]
+		var ow := body.create_shape_owner(body)
+		body.shape_owner_add_shape(ow, sh)
+		body.shape_owner_set_transform(ow, bx[0])
+		mm.set_instance_transform(k, (bx[0] as Transform3D) * Transform3D(Basis.from_scale(bx[1]), Vector3.ZERO))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	root.add_child(mmi)
+	if not ramp.is_empty():
+		var cc := ConcavePolygonShape3D.new()
+		cc.backface_collision = true   # both sides solid (as the Anvil wall chunks)
+		cc.set_faces(ramp)
+		var owr := body.create_shape_owner(body)
+		body.shape_owner_add_shape(owr, cc)
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for v in ramp:
+			st.add_vertex(v)
+		st.generate_normals()
+		st.set_material(mat)
+		var rm := MeshInstance3D.new()
+		rm.name = "CollarRamp"
+		rm.mesh = st.commit()
+		root.add_child(rm)
+		stats.collar_ramps = int(stats.get("collar_ramps", 0)) + 1
+	for p in posts:
+		var cy := CylinderShape3D.new()   # a true cylinder: an upright sharp edge locks the player capsule (CTR01_FORT / GB3c lesson)
+		cy.radius = post_r
+		cy.height = float(p[1])
+		var ow := body.create_shape_owner(body)
+		body.shape_owner_add_shape(ow, cy)
+		body.shape_owner_set_transform(ow, Transform3D(Basis.IDENTITY, p[0]))
+	stats.collar_boxes += boxes.size()
+	return root
+
+
+## Q1-B slim gate-corner column STAND-IN: r 0.9 m, the CTR-01 on top
+func _column(sk: Dictionary) -> Node3D:
+	var at := socket_world(sk) - layout.position
+	var h := float(CS.val("column_h_m", 7.0))
+	var r := float(CS.val("column_r_m", 0.9))
+	var root := StaticBody3D.new()
+	root.name = "ColumnV68_" + String(sk.key).replace(",", "_").replace(".", "p").replace("-", "m")
+	root.collision_layer = 1
+	root.collision_mask = 0
+	root.set_meta(META, "column")
+	add_child(root)
+	root.position = at + Vector3(0, h * 0.5, 0)
+	var cy := CylinderShape3D.new()
+	cy.radius = r
+	cy.height = h
+	var ow := root.create_shape_owner(root)
+	root.shape_owner_add_shape(ow, cy)
+	var cm := CylinderMesh.new()
+	cm.top_radius = r
+	cm.bottom_radius = r
+	cm.height = h
+	var mi := MeshInstance3D.new()
+	mi.mesh = cm
+	root.add_child(mi)
+	stats.columns += 1
+	return root
+
+
+# ---- build any time: ghost, arc fan, snap, place --------------------------------------------------------------------------------------------------------
+
+func _bind_key() -> void:
+	if InputMap.has_action(ACTION):
+		return
+	var key := String(CS.val("build_key", "B"))
+	var code := OS.find_keycode_from_string(key)
+	if code == KEY_NONE:
+		return
+	InputMap.add_action(ACTION)
+	var ev := InputEventKey.new()
+	ev.physical_keycode = code
+	InputMap.action_add_event(ACTION, ev)
+
+
+## the nearest socket to a point (xz) within snap_m that can take a CTR-01 now (free, or holding a wreck); null if none
+func nearest_free(p: Vector3):
+	var best = null
+	var bd := float(CS.val("snap_m", 10.0))
+	var org: Vector3 = layout.position
+	for sk in sockets:
+		var d := Vector2(org.x + float(sk.x) - p.x, org.z + float(sk.z) - p.z).length()
+		if d <= bd and _free(sk):
+			bd = d
+			best = sk
+	return best
+
+
+func _free(sk: Dictionary) -> bool:
+	var i := int(sk.turret)
+	if i < 0:
+		return true
+	var ft = _ft()
+	return ft != null and i < ft.turrets.size() and String(ft.turrets[i].state) == "wreck"
+
+
+func _ft():
+	var n: Node = layout
+	while n != null:
+		if n.has_meta("fortturret_v68_node"):
+			var f = n.get_meta("fortturret_v68_node")
+			return f if f != null and is_instance_valid(f) else null
+		n = n.get_parent()
+	var w = load(FTC).cur_ref   # the live turret node (fortturret.gd ADD2), when the layout is not under the game survival tagged
+	var f2 = w.get_ref() if w != null else null
+	return f2 if f2 != null and is_instance_valid(f2) else null
+
+
+## why a socket can't take a CTR-01 now ("" = it can)
+func refuse_reason(sk) -> String:
+	if sk == null:
+		return "no free corner in reach"
+	if not _free(sk):
+		return "taken"
+	if _keepout_hit(sk):
+		return "building inside the keep-out"
+	return ""
+
+
+func _keepout_hit(sk: Dictionary) -> bool:
+	var at := socket_world(sk)
+	var q := PhysicsShapeQueryParameters3D.new()
+	var cy := CylinderShape3D.new()
+	cy.radius = float(CS.val("keepout_r_m", 3.85))
+	cy.height = float(CS.val("keepout_h_m", 6.0))
+	q.shape = cy
+	q.transform = Transform3D(Basis.IDENTITY, at + Vector3(0, cy.height * 0.5 + 0.05, 0))
+	q.collision_mask = 1
+	for h in get_world_3d().direct_space_state.intersect_shape(q, 32):
+		var c = h.get("collider")
+		if c is Node and String((c as Node).name) == "AnvilBody":   # a building's own collision (anvil_layout.gd)
+			return true
+	return false
+
+
+## the firing arc at a socket: rays every arc_step_deg at the class muzzle height to arc_range_m against the world (layer 1). {clear_deg, widest_deg, rays}
+func arc_at(sk: Dictionary, exclude: Array = []) -> Dictionary:
+	var at := socket_world(sk)
+	at.y += base_lift(sk) + float((CS.val("classes", {}) as Dictionary).get("ctr01", {}).get("muzzle_y_m", 3.94))
+	var step := float(CS.val("arc_step_deg", 2.0))
+	var rng := float(CS.val("arc_range_m", 150.0))
+	var sp := get_world_3d().direct_space_state
+	var rays: Array = []
+	var n := int(round(360.0 / step))
+	var clear := 0
+	for k in n:
+		var a := deg_to_rad(float(k) * step)
+		var d := Vector3(cos(a), 0, sin(a))
+		var q := PhysicsRayQueryParameters3D.create(at + d * 3.1, at + d * rng, 1, exclude)   # from just outside the head swing (r 3.0)
+		var h := sp.intersect_ray(q)
+		var dist := rng if h.is_empty() else (h.position as Vector3).distance_to(at)
+		rays.append(dist)
+		if h.is_empty():
+			clear += 1
+	var widest := 0
+	var run := 0
+	for k in n * 2:
+		if float(rays[k % n]) >= rng:
+			run += 1
+			widest = maxi(widest, mini(run, n))
+		else:
+			run = 0
+	return {"clear_deg": clear * step, "widest_deg": widest * step, "rays": rays, "at": at}
+
+
+func begin_build() -> void:
+	building = true
+	if ghost == null:
+		ghost = Node3D.new()
+		ghost.name = "BuildGhostV68"
+		add_child(ghost)
+		var art: Dictionary = load("res://fps/v68/fortturret/loader.gd").val("art", {})
+		var dir := String(load("res://fps/v68/fortturret/loader.gd").val("art_dir", "res://assets/c2/ctr01_v68/"))
+		if ResourceLoader.exists(dir + String(art.get("far", ""))):
+			var m: Node3D = (load(dir + String(art.far)) as PackedScene).instantiate()
+			ghost.add_child(m)
+		fan = MeshInstance3D.new()
+		fan.name = "ArcFan"
+		fan.mesh = ImmediateMesh.new()
+		add_child(fan)
+	ghost.visible = true
+	fan.visible = true
+	ghost_sock = null
+
+
+func end_build() -> void:
+	building = false
+	if ghost != null:
+		ghost.visible = false
+		fan.visible = false
+
+
+## move the ghost for an aim point (world): snap to the nearest free socket (nosnap red: the raw point), refresh the fan when the socket changes
+func update_ghost(aim: Vector3) -> void:
+	if not building:
+		return
+	var sk = nearest_free(aim)
+	if CS.control() == "nosnap":
+		ghost_at = aim   # red control only: no snap
+		ghost_ok = "" if sk != null else "no free corner in reach"
+		if ghost != null:
+			ghost.global_position = aim
+		ghost_sock = sk
+		return
+	if sk == null or sk != ghost_sock:
+		ghost_sock = sk
+		ghost_ok = refuse_reason(sk)
+		if sk != null:
+			ghost_at = socket_world(sk) + Vector3(0, base_lift(sk), 0)
+			ghost.global_transform = Transform3D(Basis(Vector3.UP, deg_to_rad(float(sk.rest_yaw_deg))), ghost_at)
+			ghost_arc = arc_at(sk)
+			_draw_fan(ghost_arc, ghost_ok == "")
+		else:
+			ghost_arc = {}
+			(fan.mesh as ImmediateMesh).clear_surfaces()
+	if ghost != null:
+		ghost.visible = sk != null
+
+
+func _draw_fan(arc: Dictionary, ok: bool) -> void:
+	var im := fan.mesh as ImmediateMesh
+	im.clear_surfaces()
+	var rays: Array = arc.get("rays", [])
+	if rays.is_empty():
+		return
+	var at: Vector3 = arc.at
+	var n := rays.size()
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.vertex_color_use_as_albedo = true
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES, mat)
+	var rng := float(CS.val("arc_range_m", 150.0))
+	var fan_r := 25.0   # the fan drawn to 25 m (readable from the ghost); a ray stopped nearer shows its stop
+	for k in n:
+		var a0 := TAU * float(k) / float(n)
+		var a1 := TAU * float(k + 1) / float(n)
+		var clear := float(rays[k]) >= rng
+		var r := fan_r if clear else minf(fan_r, float(rays[k]))
+		var col := (Color(0.2, 0.9, 0.3, 0.35) if ok else Color(0.9, 0.6, 0.2, 0.35)) if clear else Color(0.9, 0.15, 0.1, 0.35)
+		for v in [at, at + Vector3(cos(a0), 0, sin(a0)) * r, at + Vector3(cos(a1), 0, sin(a1)) * r]:
+			im.surface_set_color(col)
+			im.surface_add_vertex(v - fan.global_position)
+	im.surface_end()
+
+
+## place a CTR-01 where the ghost stands; returns the turret index or -1 (refused: the reason in ghost_ok)
+func confirm_build() -> int:
+	if not building:
+		return -1
+	if CS.control() == "nosnap":   # red control only: a turret at the raw aim point, on no socket
+		var ft0 = _ft()
+		if ft0 == null:
+			return -1
+		var t0: Dictionary = ft0._build(ft0.turrets.size(), "nosnap", Vector3.ZERO, {}, ghost_at, 0.0)
+		if t0.is_empty():
+			return -1
+		ft0._add(t0)
+		stats.placed += 1
+		end_build()
+		return int(t0.idx)
+	if ghost_sock == null or ghost_ok != "":
+		stats.refused += 1
+		return -1
+	var ft = _ft()
+	if ft == null:
+		stats.refused += 1
+		return -1
+	var idx: int = ft.add_at_socket(ghost_sock)
+	if idx < 0:
+		stats.refused += 1
+		return -1
+	stats.placed += 1
+	end_build()
+	return idx
+
+
+func _process(_dt: float) -> void:
+	if not _nav_pending.is_empty() and _nav() != null:   # CS1 ADD1: the director's nav came after the sockets were filled
+		var w: Array = _nav_pending.duplicate()
+		_nav_pending.clear()
+		for sk in w:
+			nav_block(sk)
+	if not InputMap.has_action(ACTION):
+		return
+	if Input.is_action_just_pressed(ACTION):
+		if not building:
+			begin_build()
+		else:
+			confirm_build()
+			end_build()
+	if building:
+		var cam := get_viewport().get_camera_3d() if get_viewport() != null else null
+		if cam != null:
+			var from := cam.global_position
+			var dir := -cam.global_basis.z
+			var rng := float(CS.val("aim_range_m", 250.0))
+			var h := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + dir * rng, 1))
+			update_ghost(h.position if not h.is_empty() else from + dir * rng)
+
+
+func summary() -> Dictionary:
+	var s := stats.duplicate()
+	var occ: Array = []
+	for sk in sockets:
+		if int(sk.turret) >= 0:
+			occ.append(String(sk.key))
+	s["occupied_keys"] = occ
+	return s
