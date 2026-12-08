@@ -1,0 +1,4 @@
+@echo off
+rem PC_BATCH 2026-12-08c (Claude2 L0). Edit the path below (or set TREE before calling).
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install_c.ps1" -Tree "%TREE%" %*
