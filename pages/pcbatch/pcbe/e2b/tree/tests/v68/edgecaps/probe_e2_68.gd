@@ -1,0 +1,466 @@
+extends SceneTree
+## EDGECAPS_V68 Trebuchet E2 probe (Claude2, 8 Dec 2026). Fiction: a video game. Test code only.
+## The E2's walk floor (fps/v66/craftw1/aboard.gd, the craft's collision json "walk": 71 convex pieces on the walk-only layer 512) has two faults:
+##   DOOR  the cockpit door's cap plates (ceiling_pit_cap_0 / _L_0) are each ONE convex wrap of a plate with the door's notch, so the wrap fills the
+##         door's top corners: a standing player (1.9 m) cannot get through the door into the cockpit; crouched (1.15 m) can.
+##   LOCK  beside the cockpit stair wedge (+x side), the console's sharp corners (t1_28, t1_29) stop a standing player dead (cloud: 8 of 8 dead).
+##   EDGE  walking along the wedge's side on the bay floor, a standing player stopped dead where the wedge's sharp top side edge is 0.35 m up
+##         (the capsule's sphere centre): (-1.05, 4.0, -9.8), 1 of 24 craft headings, switch on or off (cloud bare mode).
+## edgecaps_v68 (data/v68/edgecaps/vulture_v68.json through edgecaps.gd walk_fix + walk_caps, two hook lines in aboard.gd setup()): each cap plate
+## is replaced by a header over the door + the plate beside the door (both in the plate's plane); the 0.55 m slot between the wedge and the console
+## (narrower than the 0.70 m body) is filled up to the wedge's slope beside the console; true cylinders r 0.04 m round the wedge's top side edges,
+## the console's 2 corners and the door jamb's 4 inner edges. All on the walk body (walk-only layer 512).
+## Modes (user arg mode=bare|desert, default bare):
+##   bare    headless, any machine, under a minute (yaw=<deg>: the stand-in turned and moved, as a parked craft stands in the desert): a flat ground, a parked Vulture stand-in (tests/v68/edgecaps/e2_fakecraft.gd: the file's hull
+##           parts on layer 4) with the REAL walk floor (fps/v66/craftw1/loader.gd attach() -> the REAL aboard.gd setup() with the hook), the E2
+##           collision file put in the loader's cache (no binding switch needed), and a player running the controller's tick
+##           (tests/v68/edgecaps/ptick.gd) + the REAL unstick (PT_REAL=1). The probe sets the craftw1 switches on and vulfix/vulengines off.
+##   desert  windowed desert row (the TESTS menu row v66_desert_play_medium env first), the REAL player through game.test_command, the REAL Vulture
+##           (VOID if its collision file is not the E2's: the row needs the V68 fold's E2 binding switch on).
+## Checks (all positions in the craft's frame: front -Z, ramp +Z; the waypoints of the E2 collision markers):
+##   WALK    shapes in the craft's WalkFloorV66 body: 83 with the switch on (71 - 2 + 4 + 1 piece + 9 cylinders), 71 off; edgecaps walk_changed 16 / 0;
+##           refused none
+##   ROUTES  23 routes standing and crouched (ground -> ramp -> bay -> cockpit door -> pilot seat front and back, the cockpit aisle, both ramp edges,
+##           both bay sides, the 16 troop seats); ok = within 0.3 m flat and 0.3 m height of each waypoint in time. DOOR = the in and out routes.
+##   LOCK    the cloud's locking walks beside the stair wedge replayed (start, heading, 1.5 s; standing and crouched), and walk-ins from 1.2 m in 8
+##           directions to the lock pose (2.5 s); each stop is probed in 8 directions for 0.5 s: dead = moved under 5 cm, LOCKED = 6 or more dead.
+##   REFUSE  (switch on) walk_fix + walk_caps on a copy of the file with one cap plate moved 1 cm and the console piece t1_28 taken out: that plate
+##           and every entry that needs t1_28 are refused by name, the other plate is still replaced and the other entries still added (a rebuilt
+##           collision file never takes stale pieces)
+##   UNSTICK fps/v61/veh/unstick.gd set-downs during all of it: 0
+##   SWEEP   (e2b, Claude1 review 6238479681: the PC desert row 34 caught a standing lock at (1.25, 4.0, -10.5) on the 292.5 deg replay; the cloud's
+##           24 craft headings had missed it) walks into the wedge / console / slot-fill corner from starts round the wedge's front, both sides,
+##           in 7.5 deg heading steps (+x side 247.5..337.5 deg, 292.5 included; -x side mirrored 202.5..292.5), 1.5 s, standing and crouched.
+##           Every stop is probed as LOCK does, stopping early once 3 directions move (it can no longer reach 6 dead). sweep=full (bare
+##           default): 15 starts a side; sweep=lite (desert default): 3 starts a side (the PC's start (0.3, 4.0, -8.9) first).
+##           The walks run 6.7 m, past the wedge: a lock in the wedge zone (|x| <= 1.6 m, z -11.6..-8.0 m: the stairs, the slot fill, the
+##           console corners by the stairs, the door's bay side) fails the row; a lock outside it (the bay corners past the console, the
+##           cockpit) is printed as a finding ("SWEEP outside the wedge zone") and counted on the verdict line, not in the verdict.
+##           LOCK's walks use the same zone (some of its replays run on through the door into the cockpit).
+## PASS (switch on): WALK 95, ROUTES 23 of 23 both heights, LOCK 0, SWEEP 0 (in the wedge zone), REFUSE ok, set-downs 0.
+## RED (switch off): WALK 71 -> FAIL; ROUTES standing 20 of 23 (the 2 door routes + the aisle; measured in the cloud at 24 headings), LOCK > 0
+## (measured in the cloud bare mode at every heading tried; guessed for the desert: contact order in the full game may differ).
+##   godot --headless --fixed-fps 60 --path <tree> --script res://tests/v68/edgecaps/probe_e2_68.gd -- mode=bare      (PT_REAL=1 set by the .bat)
+##   godot --path <tree> --script res://tests/v68/edgecaps/probe_e2_68.gd -- mode=desert                             (windowed 1280x720)
+## Lines: E2EDGE68 CRAFT ..., E2EDGE68 WALK ..., E2EDGE68 ROUTE ..., E2EDGE68 ROUTES ..., E2EDGE68 LOCK ..., E2EDGE68 SWEEP ..., E2EDGE68 REFUSE ..., E2EDGE68: <verdict>
+const U := preload("res://fps/v61/veh/unstick.gd")
+const EC := preload("res://fps/v68/edgecaps/edgecaps.gd")
+const L := preload("res://fps/v66/craftw1/loader.gd")
+const FIX := "res://data/v68/edgecaps/vulture_v68.json"
+const LIFT := 0.08
+const REACH_M := 0.3   ## a waypoint is reached within this (flat); the seat waypoints sit 5 cm past where a crouched body stops at the seat front
+const LOCK_POSE := Vector3(1.05, 4.46, -10.67)
+## the cloud fan walks (craft frame start on the floor, heading in degrees: direction (cos, 0, sin)) whose stop locked with the switch off
+const LOCK_WALKS := [   # [floor point, heading deg, crouched]: cloud fan walks that ended LOCKED (lab_e2_ground = switch off, and the fix variants tried)
+	[Vector3(-0.5, 4.0, -6.9), 292.5, false], [Vector3(-0.5, 4.0, -7.3), 292.5, false], [Vector3(-0.1, 4.0, -8.1), 292.5, false],
+	[Vector3(0.3, 4.0, -8.9), 292.5, false], [Vector3(0.3, 4.08, -9.3), 292.5, false],
+	[Vector3(-0.9, 4.0, -8.9), 315.0, true], [Vector3(-0.1, 4.0, -8.1), 292.5, true], [Vector3(0.3, 4.08, -9.3), 292.5, true], [Vector3(-0.6, 4.0, -9.1), 315.0, true],
+	[Vector3(0.2, 4.4, -9.9), 315.0, true], [Vector3(-0.5, 4.51, -10.1), -22.5, true], [Vector3(0.3, 4.0, -8.9), 292.5, true], [Vector3(-0.6, 4.83, -10.7), 0.0, true],
+	[Vector3(-0.2, 4.83, -10.7), 0.0, true], [Vector3(0.6, 4.83, -10.7), 0.0, true], [Vector3(-0.1, 4.0, -8.5), 292.5, true],
+	[Vector3(0.7, 4.34, -9.7), 270.0, true], [Vector3(0.7, 4.0, -8.9), 270.0, true], [Vector3(0.6, 4.4, -9.9), 225.0, false]]   # + walks that locked on fix variants tried (door jamb head-on, the doorway)
+var game
+var mode := "bare"
+var craft
+var ab
+var pl
+
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		if String(a).begins_with("mode="):
+			mode = String(a).substr(5)
+	if mode == "desert":
+		var menu = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
+		var env := _row_env(menu, "v66_desert_play_medium")
+		for k in env:
+			if OS.get_environment(k) == "":
+				OS.set_environment(k, str(env[k]))
+		root.size = Vector2i(1280, 720)
+		game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
+	else:
+		for kv in [["REACH_CRAFTW1_V66", "on"], ["REACH_CRAFTW1_ROSTER_V66", "on"], ["REACH_CRAFTW1_WALK_V66", "on"], ["REACH_VULFIX_V66", "off"], ["REACH_VULENGINES_V66", "off"]]:
+			if OS.get_environment(kv[0]) == "":
+				OS.set_environment(kv[0], kv[1])
+		game = load("res://tests/v68/edgecaps/e2_bare_game.gd").new()
+		for a in OS.get_cmdline_user_args():   # bare mode: yaw=<deg> turns the stand-in (and its ground) about +Y at (40, 3, -20); the default is unturned at the origin
+			if String(a).begins_with("yaw="):
+				game.craft_yaw_deg = float(String(a).substr(4))
+				game.craft_at = Vector3(40.0, 3.0, -20.0)
+	root.add_child(game)
+	create_timer(7200.0).timeout.connect(func(): print("E2EDGE68: FAIL watchdog"); quit(3))   # game time (e2b: the sweep adds about 45 min of game time in bare mode, under a minute of wall time)
+	_run.call_deferred()
+
+
+func _row_env(o, id: String) -> Dictionary:
+	if o is Dictionary:
+		if String(o.get("id", "")) == id:
+			return o.get("env", {})
+		for x in o.values():
+			var r := _row_env(x, id)
+			if not r.is_empty():
+				return r
+	elif o is Array:
+		for x in o:
+			var r := _row_env(x, id)
+			if not r.is_empty():
+				return r
+	return {}
+
+
+func _f(n: int) -> void:
+	for i in n:
+		await physics_frame
+
+
+func _g(local: Vector3) -> Vector3:
+	return craft.to_global(local)
+
+
+func _l(world: Vector3) -> Vector3:
+	return craft.to_local(world)
+
+
+## the floor under a craft-frame point (the first floor below `local` + 1 m, normal up), world; the aboard exception is honoured by excluding the shell
+func _floor_w(local: Vector3) -> Vector3:
+	var at := _g(local)
+	var q := PhysicsRayQueryParameters3D.create(at + craft.global_basis.y * 1.0, at - craft.global_basis.y * 2.0, 1 | 512)
+	q.exclude = [craft.get_rid()]
+	var r := root.get_world_3d().direct_space_state.intersect_ray(q)
+	return at if r.is_empty() else (r.position as Vector3)
+
+
+func _put(world: Vector3, crouch: bool) -> void:
+	game.test_command = {"lower": crouch}
+	pl.global_position = world + craft.global_basis.y * LIFT
+	pl.velocity = Vector3.ZERO
+	ab.set_aboard(pl, ab.inside(pl.global_position))   # the real aboard rule, before the first tick (else the shell shoves the body out)
+	await _f(6)
+
+
+func _head(dir_w: Vector3) -> void:
+	pl.rotation.y = atan2(-dir_w.x, -dir_w.z)
+
+
+## hold W in a fixed world direction for n ticks; returns the end position
+func _hold(dir_w: Vector3, n: int, crouch: bool) -> Vector3:
+	for k in n:
+		_head(dir_w)
+		game.test_command = {"move": Vector2(0, -1), "lower": crouch}
+		await physics_frame
+	game.test_command = {"lower": crouch}
+	return pl.global_position
+
+
+## from a stop (world), walk 0.5 s in each of 8 directions (craft frame); dead = moved under 5 cm
+func _dead8(stop: Vector3, crouch: bool) -> int:
+	var dead := 0
+	for k8 in 8:
+		var an := deg_to_rad(k8 * 45.0)
+		game.test_command = {"lower": crouch}
+		pl.global_position = stop
+		pl.velocity = Vector3.ZERO
+		ab.set_aboard(pl, ab.inside(pl.global_position))
+		await physics_frame
+		var e: Vector3 = await _hold(craft.global_basis * Vector3(cos(an), 0, sin(an)), 30, crouch)
+		if e.distance_to(stop) < 0.05:
+			dead += 1
+	return dead
+
+
+## the wedge zone (e2b): the stairs, the slot fill, the console corners by the stairs and the door's bay side, craft frame; LOCK and SWEEP
+## stops outside it (the bay corners past the console, the cockpit past the door) are findings, printed and counted, not in the verdict
+func _in_zone(le: Vector3) -> bool:
+	return absf(le.x) <= 1.6 and le.z >= -11.6 and le.z <= -8.0
+
+
+## as _dead8, but stops as soon as 3 directions have moved (6 dead can no longer be reached); returns the dead count so far (3 = not a lock)
+func _dead8_fast(stop: Vector3, crouch: bool) -> int:
+	var dead := 0
+	var moved := 0
+	for k8 in 8:
+		var an := deg_to_rad(k8 * 45.0)
+		game.test_command = {"lower": crouch}
+		pl.global_position = stop
+		pl.velocity = Vector3.ZERO
+		ab.set_aboard(pl, ab.inside(pl.global_position))
+		await physics_frame
+		var e: Vector3 = await _hold(craft.global_basis * Vector3(cos(an), 0, sin(an)), 30, crouch)
+		if e.distance_to(stop) < 0.05:
+			dead += 1
+		else:
+			moved += 1
+			if moved >= 3:
+				return mini(dead, 5)
+	return dead
+
+
+func _route(name: String, wps: Array, crouch: bool) -> Dictionary:
+	var spd := 2.4 if crouch else 4.5
+	await _put(_floor_w(wps[0]), crouch)
+	var ok := true
+	var reached := 0
+	var stop := Vector3.INF
+	for i in range(1, wps.size()):
+		var to: Vector3 = wps[i]
+		var lim := int((Vector2(to.x - _l(pl.global_position).x, to.z - _l(pl.global_position).z).length() / spd * 2.0 + 2.0) * 60.0)
+		var last: Vector3 = pl.global_position
+		var still := 0
+		var got := false
+		for k in lim:
+			var p := _l(pl.global_position)
+			var d := Vector3(to.x - p.x, 0, to.z - p.z)
+			if d.length() < REACH_M:
+				got = true
+				break
+			_head(craft.global_basis * d.normalized())
+			game.test_command = {"move": Vector2(0, -1), "lower": crouch}
+			await physics_frame
+			if pl.global_position.distance_to(last) < 0.002: still += 1
+			else: still = 0
+			last = pl.global_position
+			if still > 30: break
+		game.test_command = {"lower": crouch}
+		# the height check: craft-frame y of the waypoint; a ground waypoint (y < 0.1) is checked against the ground under it (desert terrain)
+		var want_y: float = to.y if to.y >= 0.1 else _l(_floor_w(to)).y
+		if not got or absf(_l(pl.global_position).y - want_y) > 0.3:
+			ok = false
+			stop = pl.global_position
+			break
+		reached += 1
+	var dead := 0
+	if not ok:
+		dead = await _dead8(stop, crouch)
+	return {"name": name, "ok": ok, "reached": reached, "legs": wps.size() - 1, "end": _l(stop) if not ok else _l(pl.global_position), "dead": dead}
+
+
+func _routes() -> Array:
+	var G := Vector3(0, 0, 11.0)
+	var TOE := Vector3(0, 0.2, 8.6)
+	var RTOP := Vector3(0, 4.0, -3.2)
+	var CAB := Vector3(0, 4.0, -6.5)
+	var WEDGE := Vector3(0, 4.0, -8.6)
+	var DOOR := Vector3(0, 5.2, -11.8)
+	var PIL := Vector3(0, 5.2, -12.95)
+	var R := []
+	R.append(["in: ground -> ramp -> bay -> cockpit door -> pilot seat front", [G, TOE, RTOP, CAB, WEDGE, DOOR, PIL]])
+	R.append(["out: pilot seat front -> door -> bay -> ramp -> ground", [PIL, DOOR, WEDGE, CAB, RTOP, TOE, G]])
+	R.append(["cockpit aisle: door -> between the side seats -> centre seat front -> door", [Vector3(0, 5.2, -11.5), Vector3(0, 5.2, -13.15), Vector3(0, 5.2, -11.5)]])
+	for side in [-1.0, 1.0]:
+		R.append(["ramp edge x %+.2f up and down" % (1.15 * side), [Vector3(1.15 * side, 0, 11.0), Vector3(1.15 * side, 0.2, 8.6), Vector3(1.15 * side, 4.0, -3.1), Vector3(1.15 * side, 0.2, 8.6), Vector3(1.15 * side, 0, 11.0)]])
+		R.append(["bay x %+.1f end to end (beside the benches)" % (1.95 * side), [Vector3(0, 4.0, -4.0), Vector3(1.95 * side, 4.0, -4.0), Vector3(1.95 * side, 4.0, -10.45), Vector3(1.0 * side, 4.0, -10.45), Vector3(1.0 * side, 4.0, -4.0), Vector3(0, 4.0, -4.0)]])
+	for z in [-3.55, -4.43, -5.31, -6.19, -7.07, -7.95, -8.83, -9.71]:
+		for side in [-1.0, 1.0]:
+			var x0: float = 0.0 if float(z) > -9.0 else 0.95 * float(side)   # the cockpit wedge (x +-0.7) starts at z -9.14
+			R.append(["seat x %+.2f z %.2f" % [1.95 * side, z], [Vector3(x0, 4.0, z), Vector3(1.95 * side, 4.0, z), Vector3(x0, 4.0, z)]])
+	return R
+
+
+func _run() -> void:
+	if mode == "desert":
+		var LS = load("res://client/v60/loadscreen/loadscreen.gd") if ResourceLoader.exists("res://client/v60/loadscreen/loadscreen.gd") else null
+		await process_frame
+		var wt := 0.0
+		while LS != null and LS.active() and wt < 180.0:
+			await create_timer(0.5, true, false, true).timeout
+			wt += 0.5
+		load("res://tests/v66common/unpause_v66.gd").unpause(game)
+		await _f(120)
+	else:
+		await _f(10)
+	for n in root.find_children("CraftW1", "", true, false):
+		if n.get("craft") != null and String(n.craft.actor_id) == "vulture":
+			ab = n
+	if ab == null or ab.walk_body == null:
+		print("E2EDGE68: VOID no Vulture with a walk floor in this run (mode %s; needs REACH_CRAFTW1_V66, _ROSTER_V66, _WALK_V66 on%s)" % [mode, "" if mode == "bare" else " and the Vulture in the desert"])
+		quit(1)
+		return
+	craft = ab.craft
+	print("E2EDGE68 CRAFT: %s at %s, yaw %.1f deg (bare yaw=<this> replays the desert heading)" % [String(craft.name), str(craft.global_position.snapped(Vector3.ONE * 0.01)), fposmod(rad_to_deg(craft.global_rotation.y), 360.0)])
+	var col: Dictionary = L.collision("vulture")
+	var names: Array = col.get("walk_names", [])
+	if not (names.has("ceiling_pit_cap_0") and names.has("t1_29")):
+		print("E2EDGE68: VOID the Vulture's collision file is not the Trebuchet E2's (%d walk pieces, no ceiling_pit_cap_0): bind the E2 (V68 fold switch) for this row" % (col.get("walk", []) as Array).size())
+		quit(1)
+		return
+	var on := EC.on()
+	pl = game.player
+	game.qa_mode = true
+	var n0: int = U.nudges
+	var t0 := Time.get_ticks_msec()
+	# WALK
+	var have := 0
+	for c in ab.walk_body.get_children():
+		if c is CollisionShape3D: have += 1
+	var file_n := (col.get("walk", []) as Array).size()
+	var F = JSON.parse_string(FileAccess.get_file_as_string(FIX))
+	var n_rep := 0
+	var n_new := 0
+	var add_names := []
+	if F is Dictionary:
+		for r in F.get("walk_replace", []):
+			n_rep += 1
+			n_new += (r["pieces"] as Array).size()
+		for r in F.get("walk_add", []):
+			n_new += (r["pieces"] as Array).size()
+			add_names.append(String(r["name"]))
+		for r in F.get("walk_caps", []):
+			n_new += (r["caps"] as Array).size()
+			add_names.append(String(r["name"]))
+	var fixed_n := file_n - n_rep + n_new
+	var walk_ok: bool = on and n_rep > 0 and have == fixed_n and EC.walk_changed == n_rep + n_new and EC.refused.is_empty()
+	print("E2EDGE68 WALK: %d walk pieces in WalkFloorV66 (file %d; with the fix %d: %d replaced by %d pieces + %s), edgecaps walk_changed %d, refused %s, edgecaps_v68 %s -> %s" % [
+		have, file_n, fixed_n, n_rep, n_new, str(add_names), EC.walk_changed, str(EC.refused), "on" if on else "off", "PASS" if walk_ok else "FAIL"])
+	# ROUTES
+	var R := _routes()
+	var res := {}
+	var door := {}
+	for crouch in [false, true]:
+		var n_ok := 0
+		for r in R:
+			var o: Dictionary = await _route(r[0], r[1], crouch)
+			if o.ok: n_ok += 1
+			else: print("E2EDGE68 ROUTE %s %s: stopped after %d of %d legs at %s (%d of 8 directions dead)" % ["crouched" if crouch else "standing", o.name, o.reached, o.legs, str((o.end as Vector3).snapped(Vector3.ONE * 0.01)), o.dead])
+			if String(r[0]).begins_with("in:") or String(r[0]).begins_with("out:"):
+				door[crouch] = int(door.get(crouch, 0)) + (1 if o.ok else 0)
+		res[crouch] = n_ok
+		print("E2EDGE68 ROUTES %s: %d of %d walked end to end" % ["crouched" if crouch else "standing", n_ok, R.size()])
+	# LOCK
+	var walks := 0
+	var locked := []
+	var lk_out := []   # LOCK walks that end outside the wedge zone (in the cockpit past the door): findings, as SWEEP's
+	for w in LOCK_WALKS:
+		var crouch: bool = bool(w[2])
+		await _put(_floor_w(w[0]), crouch)
+		var an := deg_to_rad(float(w[1]))
+		var e: Vector3 = await _hold(craft.global_basis * Vector3(cos(an), 0, sin(an)), 90, crouch)
+		var d := await _dead8(e, crouch)
+		walks += 1
+		if d >= 6: (locked if _in_zone(_l(e)) else lk_out).append("replay %s %.1f deg %s -> stop %s, %d of 8 dead" % [str(w[0]), float(w[1]), "crouched" if crouch else "standing", str(_l(e).snapped(Vector3.ONE * 0.01)), d])
+	for crouch in [false, true]:
+		for k8 in 8:
+			var an := deg_to_rad(k8 * 45.0)
+			var from := LOCK_POSE + Vector3(cos(an), 0, sin(an)) * 1.2
+			var fw := _floor_w(Vector3(from.x, LOCK_POSE.y + 0.8, from.z))
+			if absf(_l(fw).y - LOCK_POSE.y) > 1.0 or not _clear(fw, crouch):
+				continue
+			await _put(fw, crouch)
+			var dir := LOCK_POSE - from
+			dir.y = 0.0
+			var e: Vector3 = await _hold(craft.global_basis * dir.normalized(), 150, crouch)
+			walks += 1
+			if _l(e).distance_to(LOCK_POSE) > 0.4:
+				continue
+			var d := await _dead8(e, crouch)
+			if d >= 6: (locked if _in_zone(_l(e)) else lk_out).append("walk-in from %.0f deg %s -> stop %s, %d of 8 dead" % [k8 * 45.0, "crouched" if crouch else "standing", str(_l(e).snapped(Vector3.ONE * 0.01)), d])
+	for s in locked:
+		print("E2EDGE68 LOCK " + s)
+	for s in lk_out:
+		print("E2EDGE68 LOCK outside the wedge zone (finding, not in the verdict): " + s)
+	print("E2EDGE68 LOCK: %d walks beside the cockpit stair wedge, %d LOCKED in the wedge zone, %d outside it (findings)" % [walks, locked.size(), lk_out.size()])
+	# SWEEP (e2b)
+	var sw_mode := "lite" if mode == "desert" else "full"
+	for a2 in OS.get_cmdline_user_args():
+		if String(a2).begins_with("sweep="):
+			sw_mode = String(a2).substr(6)
+	var sw_starts := [Vector3(0.3, 4.0, -8.9), Vector3(0.7, 4.0, -9.3), Vector3(-0.1, 4.0, -8.5)]
+	if sw_mode == "full":
+		sw_starts = []
+		for zz in [-8.9, -8.5, -9.3]:
+			for xx in [0.3, 0.7, -0.1, 1.1, 1.5]:
+				sw_starts.append(Vector3(xx, 4.0, zz))
+	var sw_walks := 0
+	var sw_locked := []   # in the wedge zone: the verdict
+	var sw_out := []      # outside it (the bay corners past the console, the cockpit): printed as findings, not in the verdict
+	var sw_hist := {}
+	if sw_mode != "off":
+		for crouch in [false, true]:
+			for side in [1.0, -1.0]:
+				for st0 in sw_starts:
+					var st := Vector3(st0.x * side, st0.y, st0.z)
+					var fw := _floor_w(st)
+					if absf(_l(fw).y - 4.0) > 0.3 or not _clear(fw, crouch):
+						continue
+					for k in 13:
+						var hd := 247.5 + 7.5 * k
+						if side < 0.0:
+							hd = 180.0 - hd + 360.0
+						await _put(fw, crouch)
+						var an := deg_to_rad(hd)
+						var e: Vector3 = await _hold(craft.global_basis * Vector3(cos(an), 0, sin(an)), 90, crouch)
+						var d := await _dead8_fast(e, crouch)
+						sw_walks += 1
+						sw_hist[d] = int(sw_hist.get(d, 0)) + 1
+						if d >= 6:
+							var le: Vector3 = _l(e)
+							var ln := "sweep %s %.1f deg %s -> stop %s, %d of 8 dead" % [str(st), hd, "crouched" if crouch else "standing", str(le.snapped(Vector3.ONE * 0.01)), d]
+							if _in_zone(le):
+								sw_locked.append(ln)
+							else:
+								sw_out.append(ln)
+	for s2 in sw_locked:
+		print("E2EDGE68 SWEEP " + s2)
+	for s2 in sw_out:
+		print("E2EDGE68 SWEEP outside the wedge zone (finding, not in the verdict): " + s2)
+	print("E2EDGE68 SWEEP (%s): %d walks round the wedge in 7.5 deg steps, %d LOCKED in the wedge zone (|x| <= 1.6 m, z -11.6..-8.0 m), %d LOCKED outside it (findings); dead-count histogram %s (3 = moved 3 ways, stopped early)" % [sw_mode, sw_walks, sw_locked.size(), sw_out.size(), JSON.stringify(sw_hist)])
+	# REFUSE
+	var refuse_ok := true
+	var refuse_s := "skipped (switch off)"
+	if on:
+		var c2: Dictionary = col.duplicate(true)
+		var w2: Array = c2["walk"]
+		var n2: Array = c2["walk_names"]
+		var ic := n2.find("ceiling_pit_cap_0")
+		for p in w2[ic]:
+			p[0] = float(p[0]) + 0.01
+		var it := n2.find("t1_28")
+		w2.remove_at(it)
+		n2.remove_at(it)
+		var r0: int = EC.refused.size()
+		var c0: int = EC.walk_changed
+		var out: Dictionary = EC.walk_fix("vulture_v68", c2)
+		var tmp := StaticBody3D.new()
+		var ncap: int = EC.walk_caps(tmp, "vulture_v68", out)
+		var capn := []
+		for c in tmp.get_children():
+			capn.append(String(c.name))
+		tmp.free()
+		EC.added -= ncap
+		var got: Array = EC.refused.slice(r0)
+		var outn: Array = out.get("walk_names", [])
+		var want_ref := ["vulture_v68:ceiling_pit_cap_0"]
+		var want_add := []
+		for r in F.get("walk_add", []) + F.get("walk_caps", []):
+			var needs28 := false
+			for bx in r.get("needs", []):
+				if EC._box_is(col["walk"][(col["walk_names"] as Array).find("t1_28")], bx): needs28 = true
+			if needs28: want_ref.append("vulture_v68:" + String(r["name"]))
+			else: want_add.append(String(r["name"]) + "_0")
+		var adds_ok := true
+		for nm in want_add:
+			if not outn.has(nm) and not capn.has("EdgeCapV68_" + nm): adds_ok = false
+		want_ref.sort()
+		got.sort()
+		refuse_ok = got == want_ref and outn.has("ceiling_pit_cap_0") and not outn.has("ceiling_pit_cap_L_0") and outn.has("ceiling_pit_cap_L_0_edgecap1") and adds_ok and want_ref.size() >= 2
+		refuse_s = "refused %s (expected %s); the other plate replaced: %s; still added: %s -> %s" % [str(got), str(want_ref), str(outn.has("ceiling_pit_cap_L_0_edgecap1")), str(want_add), "PASS" if refuse_ok else "FAIL"]
+		EC.refused.resize(r0)
+		EC.walk_changed = c0
+	print("E2EDGE68 REFUSE: " + refuse_s)
+	var sd: int = U.nudges - n0
+	var pass_all: bool = on and walk_ok and res[false] == R.size() and res[true] == R.size() and locked.is_empty() and sw_locked.is_empty() and refuse_ok and sd == 0
+	print("E2EDGE68: %s (edgecaps_v68 %s, mode %s) WALK %d/%d, ROUTES standing %d of %d crouched %d of %d (DOOR in+out standing %d of 2, crouched %d of 2), LOCK %d of %d walks, SWEEP %d of %d walks (outside the zone: LOCK %d, SWEEP %d), REFUSE %s, unstick set-downs %d; %.0f s" % [
+		"PASS" if pass_all else "FAIL", "on" if on else "off", mode, have, fixed_n, res[false], R.size(), res[true], R.size(), int(door.get(false, 0)), int(door.get(true, 0)),
+		locked.size(), walks, sw_locked.size(), sw_walks, lk_out.size(), sw_out.size(), "ok" if refuse_ok and on else ("-" if not on else "FAIL"), sd, (Time.get_ticks_msec() - t0) / 1000.0])
+	quit(0 if pass_all else 1)
+
+
+func _clear(w: Vector3, crouch: bool) -> bool:
+	var q := PhysicsShapeQueryParameters3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.35
+	cap.height = 1.15 if crouch else 1.9
+	q.shape = cap
+	q.collision_mask = 1 | 512
+	q.margin = 0.0
+	q.transform = Transform3D(craft.global_basis, w + craft.global_basis.y * (cap.height / 2.0 + LIFT))
+	q.exclude = [pl.get_rid(), craft.get_rid()]
+	return root.get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty()

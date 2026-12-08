@@ -1,0 +1,96 @@
+--- a/tests/trbe2_smoke/smoke.gd
++++ b/tests/trbe2_smoke/smoke.gd
+@@ -167,6 +167,38 @@
+ 	out["draws_view"] = d_on
+ 	out["draws_craft"] = d_on - d_off
+ 	L("draws view %d, model hidden %d, the craft's own %d" % [int(d_on), int(d_off), int(d_on - d_off)])
++	# TRBE2 PIT v2 (Claude2 cloud thread, 8 Dec): the cockpit view (V, the game's own toggle) through the glass, measured by tests/trbe2_smoke/pitview.gd
++	# while the craft is still parked (a still world; the 7 Dec measure sat after the missiles, in flight). The 7 Dec rule (one frame drawn against
++	# one hidden, same within 0.06) counted the canopy's 9 % inside tint as cockpit wherever the world behind it was bright, so its number followed
++	# the world, not the cockpit (PC 8 Dec: 35.2 %). v2 reads the open view with the panes made clear (the sight-line figure), the light the glass
++	# lets through, and the camera's height against the approved camera point in the sockets file.
++	# PIT = craft drawn, open 50..99 %, glass light >= 0.75. PITEYE = camera height within 0.05 m of cockpit.camera_point_model_m. PITREDS = the
++	# three controls (craft hidden, dark glass, camera 0.45 m low), taken in the same sitting, all fail; TRBE2_PITREDS=off skips them.
++	# TRBE2_PITRED=1 | darkglass | eye makes the whole row that control (PIT or PITEYE must FAIL).
++	if is_e2:
++		var aim_n = null
++		for n in get_tree().root.find_children("*", "", true, false):
++			if n.has_method("cockpit_active") and n.get("view_mode") != null:
++				aim_n = n
++				break
++		await RI.tap(get_tree(), KEY_V)
++		await _wait(1.0)
++		var act: bool = aim_n != null and bool(aim_n.cockpit_active())
++		var PV = load("res://tests/trbe2_smoke/pitview.gd")
++		var pv: Dictionary = await PV.run(get_viewport(), m, c as Node3D, {"red": OS.get_environment("TRBE2_PITRED"), "shots": OS.get_environment("TRBE2_SHOTS"), "reds": OS.get_environment("TRBE2_PITREDS") != "off"})
++		for ln in pv.lines:
++			L(String(ln))
++		out["pit_open_pct"] = pv.open
++		out["pit_as_drawn_pct"] = pv.as_drawn
++		out["pit_glass_light"] = pv.light
++		out["pit_noise_pct"] = pv.noise
++		out["pit_eye_y"] = pv.eye_y
++		if pv.has("reds_ok"):
++			check("PITREDS", bool(pv.reds_ok), String(pv.reds_msg))
++		check("PIT", act and bool(pv.ok), "cockpit view %s, %s" % ["on" if act else "NOT on", String(pv.msg)])
++		check("PITEYE", bool(pv.eye_ok), String(pv.eye_msg))
++		await RI.tap(get_tree(), KEY_V)
++		await _wait(0.5)
+ 	# take off: Space held 4 s (HOVER climb)
+ 	RI.key(KEY_SPACE, true)
+ 	var amax := 0.0
+@@ -288,54 +320,6 @@
+ 				worst_txt += " %s az%d el%d hits the hull at %.2f m;" % [String(mz.name), int(rad_to_deg(az)), int(rad_to_deg(el)), first]
+ 			L("sweep %d %s az %d el %d via %s: %s" % [k, String(mz.name), int(rad_to_deg(az)), int(rad_to_deg(el)), str(cn.to_local(bp[1])), ("HULL at %.2f m" % first) if first >= 0.0 else "clear 8 m"])
+ 		check("CLEAR", hits == 0, "%d of 20 launches touch the hull in their first 8 m (sphere %.2f m)%s" % [hits, rr, worst_txt])
+-	# TRB_E2_COCKPIT gauge (Claude2 7 Dec): the cockpit view (V, the game's own toggle) through the glass. Two frames from the cockpit camera, one with
+-	# the craft drawn, one with its model hidden for that frame: a pixel that is the same in both is open (the world shows through glass or an opening);
+-	# a pixel that changes is the cockpit (panel, frame, pillars). Gate: the craft is drawn in the cockpit view (aim_v58 no longer hides it: some
+-	# pixels change) and open >= 40 % (APPLY.md: 56 % at +0.30 m). Red TRBE2_PITRED=1: the probe hides the model in the first frame too (the old
+-	# aim_v58 behaviour): nothing changes, the "drawn" half FAILS.
+-	if is_e2:
+-		var aim_n = null
+-		for n in get_tree().root.find_children("*", "", true, false):
+-			if n.has_method("cockpit_active") and n.get("view_mode") != null:
+-				aim_n = n
+-				break
+-		await RI.tap(get_tree(), KEY_V)
+-		await _wait(1.0)
+-		var act: bool = aim_n != null and bool(aim_n.cockpit_active())
+-		var vis0 := (m as Node3D).visible
+-		var pr := OS.get_environment("TRBE2_PITRED") == "1"
+-		var cam := get_viewport().get_camera_3d()
+-		if pr:
+-			(m as Node3D).visible = false
+-		await RenderingServer.frame_post_draw
+-		await RenderingServer.frame_post_draw
+-		var ia := get_viewport().get_texture().get_image()
+-		(m as Node3D).visible = false
+-		await RenderingServer.frame_post_draw
+-		await RenderingServer.frame_post_draw
+-		var ib := get_viewport().get_texture().get_image()
+-		(m as Node3D).visible = vis0
+-		var w := mini(ia.get_width(), ib.get_width())
+-		var h := mini(ia.get_height(), ib.get_height())
+-		var same := 0
+-		var tot := 0
+-		for y in range(0, h, 4):
+-			for x in range(0, w, 4):
+-				var ca := ia.get_pixel(x, y)
+-				var cb := ib.get_pixel(x, y)
+-				tot += 1
+-				if absf(ca.r - cb.r) + absf(ca.g - cb.g) + absf(ca.b - cb.b) < 0.06:
+-					same += 1
+-		var open := 100.0 * float(same) / maxf(1.0, float(tot))
+-		out["pit_open_pct"] = snappedf(open, 0.1)
+-		var shots_dir := OS.get_environment("TRBE2_SHOTS")
+-		if shots_dir != "":
+-			ia.save_png(shots_dir.path_join("pit_drawn%s.png" % ("_red" if pr else "")))
+-			ib.save_png(shots_dir.path_join("pit_hidden%s.png" % ("_red" if pr else "")))
+-		L("pit view: cockpit active %s, model visible at start %s, camera %s, eye y %.2f above the craft origin, %d px sampled, %.1f %% open%s" % [str(act), str(vis0), str(cam.name) if cam != null else "-", (cam.global_position - (c as Node3D).global_position).dot((c as Node3D).global_basis.y) if cam != null else -1.0, tot, open, " (red: model hidden in both frames)" if pr else ""])
+-		check("PIT", act and open < 99.0 and open >= 40.0, "cockpit view %s, %.1f %% of the frame open through the glass (gate 40..99 %%: below 99 = the cockpit is drawn)" % ["on" if act else "NOT on", open])
+-		await RI.tap(get_tree(), KEY_V)
+-		await _wait(0.5)
+ 	# engine glows: each vulengines jet sits on a model nozzle (FLIGHT now, HOVER after Z below); gate <= 0.3 m in both, jets along the socket's +Z
+ 	var gf: Dictionary = _glows(c, m, "FLIGHT")
+ 	out["glow_off_m"] = gf.worst
