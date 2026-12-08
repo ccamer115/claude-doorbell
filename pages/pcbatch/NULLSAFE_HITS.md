@@ -1,4 +1,4 @@
-# NULLSAFE extra hits in fps/ (laptop master, after the 3 fixes, 8 Dec 07:40Z). Listed only, nothing changed. Fiction: a video game.
+# NULLSAFE extra hits in fps/ (laptop master, after NULLSAFE 1 + 2, 8 Dec 07:55Z). Listed only, nothing changed. Fiction: a video game.
 
 KPoss (fps/v58/kerel_arms_v58.gd:44) has only `mode` (always ON_FOOT). A `.seat` read that is NOT short-circuited by a mode check errors on it.
 
@@ -483,3 +483,79 @@ fps/v66/floorwalk/vehfoot.gd:90:				if d.nav != null and d.nav.has_method("resta
 425:		v.chip = "HOVER · VTOL" if seat.has_method("plane_mode") and not bool(seat.plane_mode()) else "FLIGHT · " + String(seat.get("flight_state")).to_upper()
 429:			if String(plan.get("gun", "")) != "":
 ```
+
+## NULLSAFE-2 (Claude1 review 6236118409, 07:50Z): fixed on the master and the fold copy
+- fps/v581/f8body/keep.gd:25 `poss.seat` -> `poss.get("seat")`
+- fps/v66/aggro/aggro.gd:138 `pos.seat` -> `pos.get("seat")` (both on the line; :143 `return pos.seat` is reached only when the seat exists)
+- fps/v67/hudimp/hudimp.gd:269 `String(pos.message)` -> `str(pos.get("message"))`. Note: on a KPoss game this reads `<null>` (str(null)), so the toast shows `<NULL>` for 3 s instead of an error; `""` would need `str(m) if m != null else ""`.
+So section A's keep.gd:25 and aggro.gd:138 are done; the rest of A-C is left alone (Claude1).
+
+## D. Other copies of the 4 changed files under the laptop folder (outside fold_backups)
+The fold tree (x_sync/scratch/v68fold_copy) holds one copy of each, the new bytes; it shares no hardlink with anything. Master (x_sync/source) = fold.
+Old master inodes (link count now 3) are shared by x_sync/scratch/j50r2_copy, x_sync/scratch/wallred and x_sync/scratch_psq2/source: they keep the old bytes (not changed).
+Everything else is a separate copy (link count 1). New = the NULLSAFE 1+2 bytes.
+
+| path | sha16 | links | new? |
+|---|---|---|---|
+| c2_work/J-20261128-41/source/fps/merge02/brain.gd | 21ab17ee604fcc5e | 1 | old |
+| c2_work/J-20261128-41/source/fps/v581/f8body/keep.gd | bff389109d24765d | 1 | old |
+| c2_work/J-20261128-50/source/fps/merge02/brain.gd | 21ab17ee604fcc5e | 1 | old |
+| c2_work/J-20261128-50/source/fps/v581/f8body/keep.gd | bff389109d24765d | 1 | old |
+| c2_work/J-20261128-86/source/fps/merge02/brain.gd | 21ab17ee604fcc5e | 1 | old |
+| c2_work/J-20261128-86/source/fps/v581/f8body/keep.gd | bff389109d24765d | 1 | old |
+| source/fps/merge02/brain.gd | 21ab17ee604fcc5e | 1 | old |
+| source/fps/v581/f8body/keep.gd | bff389109d24765d | 1 | old |
+| x_sync/runs/S4E_SRC_stage/files/fps/merge02/brain.gd | 041d0b8b8558879b | 1 | old |
+| x_sync/scratch/engglow_copy/fps/merge02/brain.gd | 041d0b8b8558879b | 1 | old |
+| x_sync/scratch/engglow_copy/fps/v581/f8body/keep.gd | bff389109d24765d | 1 | old |
+| x_sync/scratch/engglow_copy/fps/v66/aggro/aggro.gd | 142452993b2e9870 | 1 | old |
+| x_sync/scratch/engglow_copy/fps/v67/hudimp/hudimp.gd | 50f6aebaef8d772a | 1 | old |
+| x_sync/scratch/j101/pack/fps/merge02/brain.gd | 21ab17ee604fcc5e | 1 | old |
+| x_sync/scratch/j50r2_copy/fps/merge02/brain.gd | 041d0b8b8558879b | 3 | old |
+| x_sync/scratch/j50r2_copy/fps/v581/f8body/keep.gd | bff389109d24765d | 3 | old |
+| x_sync/scratch/j50r2_copy/fps/v66/aggro/aggro.gd | 142452993b2e9870 | 3 | old |
+| x_sync/scratch/j50r2_copy/fps/v67/hudimp/hudimp.gd | 50f6aebaef8d772a | 3 | old |
+| x_sync/scratch/j80_copy/fps/merge02/brain.gd | 041d0b8b8558879b | 1 | old |
+| x_sync/scratch/j80_copy/fps/v581/f8body/keep.gd | bff389109d24765d | 1 | old |
+| x_sync/scratch/j80_copy/fps/v66/aggro/aggro.gd | 142452993b2e9870 | 1 | old |
+| x_sync/scratch/j80_copy/fps/v67/hudimp/hudimp.gd | 50f6aebaef8d772a | 1 | old |
+| x_sync/scratch/j80b_copy/fps/merge02/brain.gd | 041d0b8b8558879b | 1 | old |
+| x_sync/scratch/j80b_copy/fps/v581/f8body/keep.gd | bff389109d24765d | 1 | old |
+| x_sync/scratch/j80b_copy/fps/v66/aggro/aggro.gd | 142452993b2e9870 | 1 | old |
+| x_sync/scratch/j80b_copy/fps/v67/hudimp/hudimp.gd | 50f6aebaef8d772a | 1 | old |
+| x_sync/scratch/lan_copy/fps/merge02/brain.gd | 041d0b8b8558879b | 1 | old |
+| x_sync/scratch/lan_copy/fps/v581/f8body/keep.gd | bff389109d24765d | 1 | old |
+| x_sync/scratch/lan_copy/fps/v66/aggro/aggro.gd | 142452993b2e9870 | 1 | old |
+| x_sync/scratch/lan_copy/fps/v67/hudimp/hudimp.gd | 50f6aebaef8d772a | 1 | old |
+| x_sync/scratch/snap118/fps/merge02/brain.gd | 21ab17ee604fcc5e | 1 | old |
+| x_sync/scratch/trb_e2_copy/fps/merge02/brain.gd | 041d0b8b8558879b | 1 | old |
+| x_sync/scratch/trb_e2_copy/fps/v581/f8body/keep.gd | bff389109d24765d | 1 | old |
+| x_sync/scratch/trb_e2_copy/fps/v66/aggro/aggro.gd | 142452993b2e9870 | 1 | old |
+| x_sync/scratch/trb_e2_copy/fps/v67/hudimp/hudimp.gd | 50f6aebaef8d772a | 1 | old |
+| x_sync/scratch/v68apply_test/fps/merge02/brain.gd | 041d0b8b8558879b | 1 | old |
+| x_sync/scratch/v68apply_test/fps/v581/f8body/keep.gd | bff389109d24765d | 1 | old |
+| x_sync/scratch/v68apply_test/fps/v66/aggro/aggro.gd | 142452993b2e9870 | 1 | old |
+| x_sync/scratch/v68apply_test/fps/v67/hudimp/hudimp.gd | 50f6aebaef8d772a | 1 | old |
+| x_sync/scratch/v68fold_copy/fps/merge02/brain.gd | 739ce7a04a5993e6 | 1 | NEW |
+| x_sync/scratch/v68fold_copy/fps/v581/f8body/keep.gd | 5f7cf0766ada5910 | 1 | NEW |
+| x_sync/scratch/v68fold_copy/fps/v66/aggro/aggro.gd | bf29783e26537b72 | 1 | NEW |
+| x_sync/scratch/v68fold_copy/fps/v67/hudimp/hudimp.gd | be4670bc6c5db2eb | 1 | NEW |
+| x_sync/scratch/v68ft_copy/fps/merge02/brain.gd | 041d0b8b8558879b | 1 | old |
+| x_sync/scratch/v68ft_copy/fps/v581/f8body/keep.gd | bff389109d24765d | 1 | old |
+| x_sync/scratch/v68ft_copy/fps/v66/aggro/aggro.gd | 142452993b2e9870 | 1 | old |
+| x_sync/scratch/v68ft_copy/fps/v67/hudimp/hudimp.gd | 50f6aebaef8d772a | 1 | old |
+| x_sync/scratch/wallred/fps/merge02/brain.gd | 041d0b8b8558879b | 3 | old |
+| x_sync/scratch/wallred/fps/v581/f8body/keep.gd | bff389109d24765d | 3 | old |
+| x_sync/scratch/wallred/fps/v66/aggro/aggro.gd | 142452993b2e9870 | 3 | old |
+| x_sync/scratch/wallred/fps/v67/hudimp/hudimp.gd | 50f6aebaef8d772a | 3 | old |
+| x_sync/scratch_psq2/source/fps/merge02/brain.gd | 041d0b8b8558879b | 3 | old |
+| x_sync/scratch_psq2/source/fps/v581/f8body/keep.gd | bff389109d24765d | 3 | old |
+| x_sync/scratch_psq2/source/fps/v66/aggro/aggro.gd | 142452993b2e9870 | 3 | old |
+| x_sync/scratch_psq2/source/fps/v67/hudimp/hudimp.gd | 50f6aebaef8d772a | 3 | old |
+| x_sync/source/fps/merge02/brain.gd | 739ce7a04a5993e6 | 1 | NEW |
+| x_sync/source/fps/v581/f8body/keep.gd | 5f7cf0766ada5910 | 1 | NEW |
+| x_sync/source/fps/v66/aggro/aggro.gd | bf29783e26537b72 | 1 | NEW |
+| x_sync/source/fps/v67/hudimp/hudimp.gd | be4670bc6c5db2eb | 1 | NEW |
+| x_sync/stage_hudimp/source/fps/v67/hudimp/hudimp.gd | 48192f6e9eff78ee | 1 | old |
+| x_sync/stage_hudimp3/source/fps/v67/hudimp/hudimp.gd | 50f6aebaef8d772a | 1 | old |
+| x_sync/stage_j96/fps/v66/aggro/aggro.gd | 142452993b2e9870 | 1 | old |
