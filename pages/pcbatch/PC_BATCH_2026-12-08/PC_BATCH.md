@@ -70,22 +70,31 @@ EDGECAPS_V68 95d is in `95d\`, which has its own `bat\`, `tree\`, `patches\` and
 - `95d\bat\run_row.ps1` is this batch's runner plus `-Extra` (engine args before `--script`).
 - `99_run_all_but_95d.bat` above still skips 01/02 and runs rows 03-14 only.
 
-## Anvil (added 8 Dec 06:10Z): rows 22-24 in `anvil\`: SUPERSEDED by ANVIL_b below. Do not run 22-24 and do not switch ANVIL's caps on (its rail posts close the 0.76 m rail gaps to 0.645 m)
+## Anvil (added 8 Dec 06:10Z): rows 22-24 in `anvil\`: SUPERSEDED by ANVIL_b, then ANVIL_c (below). Do not run 22-24 and do not switch ANVIL's caps on (its rail posts close the 0.76 m rail gaps to 0.645 m)
 EDGECAPS_V68 Anvil (walkable stair ramps + rounded edges on the Firebase Anvil) is in `anvil\`, with its own `bat\`, `tree\`, `patches\` and `logs\`. **Read `anvil\ROWS_ANVIL.md`** for the rows; `anvil\APPLY_EDGECAPS_ANVIL.md` has the fold steps.
 - **Fold 95d first** (its `unstick.gd`): the Anvil rows set `REACH_UNSTICKDEPTH_V68=on`.
 - Then copy the 4 files in `anvil\tree\` (edgecaps.gd CHANGED, anvil_v68.json, probe_anvil68.gd, tools/patch_anvil_edgecaps68.py) and hook the Anvil: `python "%TREE%\tools\patch_anvil_edgecaps68.py" "%TREE%" --check`, then `--apply` (+5 lines in fps/v66/desert/anvil_layout.gd, backup `.pre_edgecaps68`; `--remove` is byte-exact).
 - Run `anvil\bat\00a_preflight.bat`, then rows 22 (caps on, box collision), 23 (red: caps off) and 24 (caps on, merged wall chunks), or `anvil\bat\99a_run_anvil.bat`. All three are desert rows (7.2 GB).
 - Green: `ANVIL68: PASS (edgecaps_v68 on) CAPS 1618/1618, STAIRS up 14 of 14 down 14 of 14, LOCKS 0 of 30, unstick set-downs 0` on 22 and 24; red 23: `ANVIL68: FAIL (edgecaps_v68 off) CAPS 0/1618, STAIRS up 0 of 14 ...`.
 - Only after 22 and 24 PASS and 23 FAILs: set `"edgecaps_v68": true` in data/v68/edgecaps/edgecaps.json (turns on the #95 and Anvil caps together).
-- Order across the batch: this folder's rows 03-14, then `95d\` (01d, 02d, 16-21), then `anvil_b\` (25-27; ANVIL_b replaces these rows).
+- Order across the batch: this folder's rows 03-14, then `95d\` (01d, 02d, 16-21), then `anvil_c\` (28-30; ANVIL_c replaces these rows).
 
-## ANVIL_b (added 8 Dec 07:25Z): rows 25-27 in `anvil_b\` REPLACE 22-24
+## ANVIL_b (added 8 Dec 07:25Z): rows 25-27 in `anvil_b\`: SUPERSEDED by ANVIL_c below. Do not run 25-27
 ANVIL_b replaces ANVIL's caps file and probe: 37 caps, 287 shapes (7 stair ramps + 5 firing-step walk-ups, walk-only layer 512; 21 rounded box corners; 4 gate-guide posts; the 32 rail end posts are gone). The loader `edgecaps.gd` and the hook `tools/patch_anvil_edgecaps68.py` are identical to ANVIL's. **Read `anvil_b\ROWS_ANVIL_b.md`** and `anvil_b\APPLY_EDGECAPS_ANVIL_b.md`.
 - If ANVIL is folded: copy `anvil_b\tree\data\v68\edgecaps\anvil_v68.json` and `anvil_b\tree\tests\v68\edgecaps\probe_anvil68.gd` over it. If not: fold 95d, copy all 4 `anvil_b\tree\` files, run the patcher --check then --apply.
 - Run `anvil_b\bat\00a_preflight.bat`, then 25 (caps on, box collision), 26 (red: caps off), 27 (caps on, merged wall chunks), or `anvil_b\bat\99a_run_anvil_b.bat`. Desert rows (7.2 GB).
 - Green 25 and 27: `ANVIL68: PASS (edgecaps_v68 on) CAPS 287/287, STAIRS up 14 of 14 down 14 of 14, DECK up+down 10 of 10, ALONG 6 of 6, LOCKS 0 of 30, unstick set-downs 0`. Red 26: `ANVIL68: FAIL (edgecaps_v68 off) CAPS 0/287, STAIRS up 0 of 14 ..., DECK up+down 0 of 10 ...`.
 - Only after 25 and 27 PASS and 26 FAILs: `"edgecaps_v68": true` in data/v68/edgecaps/edgecaps.json (#95 and Anvil caps together).
-- Order across the batch: rows 03-14 here, then `95d\` (01d, 02d, 16-21), then `anvil_b\` (25-27). Skip `anvil\` rows 22-24.
+- (superseded: the batch order is in the ANVIL_c section)
+
+## ANVIL_c (added 8 Dec 08:10Z): rows 28-30 in `anvil_c\` REPLACE 25-27 (and 22-24)
+ANVIL_c replaces ANVIL_b's caps file, loader and probe: 42 caps, 532 shapes (ANVIL_b's 37 + 2 corner walk-ups onto the walkways at 47 corners + 3 walkway outer rail end posts). The hook `tools/patch_anvil_edgecaps68.py` is unchanged. **Read `anvil_c\ROWS_ANVIL_c.md`** and `anvil_c\APPLY_EDGECAPS_ANVIL_c.md`.
+- If ANVIL or ANVIL_b is folded: copy the 3 replaced files from `anvil_c\tree\` (data/v68/edgecaps/anvil_v68.json, fps/v68/edgecaps/edgecaps.gd, tests/v68/edgecaps/probe_anvil68.gd). If neither: fold 95d, copy all 4 files, run the patcher --check then --apply.
+- **Check `data/v66/desert/anvil_layout.json` sha256 = a4dabf792e5ddb19c6d61024bb4c38baeb54a7ad9ccc467f96b051f43c7ffa9e** (the caps file is now stamped with it too). If it differs, the loader adds no Anvil caps (`CAPS 0/532` + a warning naming the file): send the file back for a rebuild.
+- Run `anvil_c\bat\00a_preflight.bat`, then 28 (caps on, box collision), 29 (red: caps off), 30 (caps on, merged wall chunks), or `anvil_c\bat\99a_run_anvil_c.bat`. Desert rows (7.2 GB); probe watchdog 1500 s.
+- Green 28 and 30: `ANVIL68: PASS (edgecaps_v68 on) CAPS 532/532, STAIRS up 14 of 14 down 14 of 14, DECK up+down 10 of 10, ALONG 6 of 6, CORNER landing 5 of 5 up+down 10 of 10 graze LOCKED 0 of 10, LOCKS 0 of 31, unstick set-downs 0`. Red 29: `ANVIL68: FAIL (edgecaps_v68 off) CAPS 0/532, STAIRS up 0 of 14 ..., DECK up+down 0 of 10, ..., CORNER ... up+down 0 of 10 ...`.
+- Only after 28 and 30 PASS and 29 FAILs: `"edgecaps_v68": true` in data/v68/edgecaps/edgecaps.json (#95 and Anvil caps together).
+- **Order across the batch: rows 03-14 here, then `95d\` (01d, 02d, 16-21), then `anvil_c\` (28-30).** Skip `anvil\` (22-24) and `anvil_b\` (25-27).
 
 ## Checked on the laptop before sending (8 Dec 04:32Z)
 - **Preflight against the laptop fold copy:** `PREFLIGHT: 55 SAME, 0 DIFF, 0 MISSING`.
@@ -96,6 +105,7 @@ ANVIL_b replaces ANVIL's caps file and probe: 37 caps, 287 shapes (7 stair ramps
 - **95d (05:10Z):** `95d\bat\00d_preflight.bat` against the fold copy with 95d applied gives `PREFLIGHT: 4 SAME, 0 DIFF, 0 MISSING`; DRYRUN of 01d, 02d and 16-21 built every command line.
 - **Anvil (06:10Z):** the Anvil applied on the laptop fold copy (95d already in): patcher --check OK (4 anchors), --apply 5 lines, --remove byte-exact on a copy, --check on a wrong file exits 2 (red); `anvil\bat\00a_preflight.bat` and DRYRUN of 22-24 against the fold copy: `PREFLIGHT: 4 SAME, 0 DIFF, 0 MISSING` + `already patched: 5 tagged lines`; DRYRUN of 22-24 built every command line with the Anvil env.
 - **ANVIL_b (07:25Z):** applied on the laptop fold copy over ANVIL (2 files; edgecaps.gd and the patcher byte-identical to ANVIL's); `anvil_b\bat\00a_preflight.bat` and DRYRUN of 25-27 against the fold copy: `PREFLIGHT: 4 SAME, 0 DIFF, 0 MISSING` + `already patched: 5 tagged lines`; DRYRUN of 25-27 built every command line with the Anvil env.
+- **ANVIL_c (08:10Z):** applied on the laptop fold copy over ANVIL_b (3 files; the hook unchanged; the fold's anvil_layout.json is a4dabf79, the stamp); `anvil_c\bat\00a_preflight.bat` and DRYRUN of 28-30 against the fold copy: `PREFLIGHT: 4 SAME, 0 DIFF, 0 MISSING` + `already patched: 5 tagged lines`; DRYRUN of 28-30 built every command line.
 - **Not run on the laptop:** the rows themselves. Free RAM is 3.5-4.6 GB (Costa's apps), below the 7.2 GB desert floor and the 4.5 GB light-run floor. Their expected lines come from the laptop's earlier runs of the same scripts (ENGMODEL, TRBE2 smoke, ANVILGATE, gauges) and from each script's own red arms.
 
 ## Files
@@ -107,4 +117,5 @@ ANVIL_b replaces ANVIL's caps file and probe: 37 caps, 287 shapes (7 stair ramps
 - `95d\`: EDGECAPS_V68 95d as sent (84 files with its own SHA256.txt and READY.txt)
 - `anvil\`: EDGECAPS_V68 Anvil as sent (111 files with its own SHA256.txt and READY.txt)
 - `anvil_b\`: EDGECAPS_V68 ANVIL_b as sent (66 files with its own SHA256.txt and READY.txt); replaces `anvil\`'s rows
+- `anvil_c\`: EDGECAPS_V68 ANVIL_c as sent (84 files with its own SHA256.txt and READY.txt); replaces `anvil\` and `anvil_b\` rows
 - `READY.txt`: written last
