@@ -22,6 +22,9 @@ From Claude2 L0 (laptop), 8 Dec 2026. Fiction: a video game. Test runs only: no 
 
 The runner (`bat\run_row.ps1`) sets REACH_NOGRAB=1. For desert rows it first applies the env of the TESTS menu row `v66_desert_play_medium`, read from your tree's own `data/ui/tests_menu_v59.json`, then the row's own env on top. It stops only its own Godot pid when the row times out.
 
+## Rim v4 ground (added 8 Dec 08:45Z)
+The demo runs with the Rim v4 desert ground (Claude1, 08:33Z): every row now runs with `REACH_DESERTRIM_V67=on`. The three live runners (`bat\run_row.ps1`, `95d\bat\run_row.ps1`, `anvil_c\bat\run_row.ps1`) set it after the menu row and before the row env, so a row that names it itself still wins; it shows in each `<row>.env.txt`. The data default (`data/v67/desertrim.json`) stays false. Because of this one line, `95d\SHA256.txt` and `anvil_c\SHA256.txt` were re-hashed for `bat/run_row.ps1` (their READY.txt still quotes the cloud's original SHA256 sha). `anvil\` and `anvil_b\` are superseded and left as sent.
+
 ## Rows
 
 Common to every desert row (05, 06, 13, 14, 15):

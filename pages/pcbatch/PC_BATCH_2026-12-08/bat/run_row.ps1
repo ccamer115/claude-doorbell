@@ -33,6 +33,7 @@ if ($MenuRow) {
 }
 foreach ($kv in ($Env -split ';')) { if ($kv -match '^\s*([^=]+)=(.*)$') { $set[$Matches[1].Trim()] = $Matches[2] } }
 $set['REACH_NOGRAB'] = '1'
+if (-not $set.ContainsKey('REACH_DESERTRIM_V67')) { $set['REACH_DESERTRIM_V67'] = 'on' }   # 8 Dec 08:33Z: the demo runs Rim v4 (Claude1); a row's own env still wins
 foreach ($k in $set.Keys) { [Environment]::SetEnvironmentVariable($k, $set[$k], 'Process') }
 $ud = Join-Path $env:APPDATA 'Godot\app_userdata\Project Reach'
 foreach ($o in ($Outputs -split ';' | ? { $_ })) { $f = Join-Path $ud $o; if (Test-Path $f) { Move-Item $f "$f.before_$Row" -Force } }
