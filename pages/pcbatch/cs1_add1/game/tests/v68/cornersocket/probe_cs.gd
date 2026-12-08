@@ -1,0 +1,349 @@
+extends SceneTree
+## V68 CORNERSOCKET real-game gate (CS-1, Claude2 8 Dec 2026). The real game, desert play row, survival on, Rim ON (REACH_DESERTRIM_V67=on).
+## Lines: CS-OFF / CS-TABLE / CS-FORT / CS-GROUND / CS-WALK / CS-BUILD / CS-NAV / CS-DRAW (+ CS-SUMMARY). Exit 0 only if every line passes.
+##   godot [--fixed-fps 60] --path . --script res://tests/v68/cornersocket/probe_cs.gd [-- --want=off]
+## Green: REACH_CORNERSOCKET_V68=on REACH_FORTTURRET_V68=on. Switch-off run: neither set (data false) + --want=off -> CS-OFF PASS only when no socket
+##   node exists, the build key is unbound and the fortress turrets (if on) keep CTR01_FORT_b's 2.75 m spots.
+## Reds (each must FAIL its line): REACH_CORNERSOCKET_V68=on with --want=off -> CS-OFF; REACH_CORNERSOCKET_CONTROL=nocut -> CS-FORT (clips the kit);
+##   =offset / =wrongsocket -> CS-FORT; =nocollar -> CS-WALK; =nosnap / =nocolumn -> CS-BUILD; =nonav -> CS-NAV (CS1 ADD1).
+## Expected values come from the layout file and the CS-1 audit numbers (102 corners, 22 gate corners), not from the code under test.
+## Fiction: a video game.
+const Surv := preload("res://fps/v67/survival/surv.gd")
+const DropInWait := preload("res://tests/v67surv/dropin_wait.gd")
+const CSL := preload("res://fps/v68/cornersocket/loader.gd")
+const CSN := preload("res://fps/v68/cornersocket/cornersocket.gd")
+const FT := preload("res://fps/v68/fortturret/loader.gd")
+const DLoader := preload("res://sim/v66/desert/loader.gd")
+const Terrain := preload("res://sim/v66/desert/terrain.gd")
+var game: Node
+var want := "on"
+var fails := 0
+
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--want="): want = a.substr(7)
+	if OS.get_environment("REACH_SURVIVAL_V67") == "": OS.set_environment("REACH_SURVIVAL_V67", "on")
+	if OS.get_environment("REACH_DESERTRIM_V67") == "": OS.set_environment("REACH_DESERTRIM_V67", "on")   # demo ground = Rim ON
+	create_timer(1500.0).timeout.connect(func():
+		print("CS: FAIL (watchdog)")
+		quit(3))
+	root.size = Vector2i(1600, 900)
+	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
+	DropInWait.quiet(game)
+	root.add_child(game)
+	_run.call_deferred()
+
+
+func _line(tag: String, ok: bool, body: String) -> void:
+	if not ok: fails += 1
+	print("%s: %s (%s)" % [tag, "PASS" if ok else "FAIL", body])
+
+
+func _org() -> Vector3:
+	var fb: Dictionary = Terrain.pois().get("firebase_anvil", {"x": 0.0, "z": 0.0})
+	return Vector3(float(fb["x"]), 0.0, float(fb["z"]))
+
+
+func _vertex(ring: String, vid: String) -> Vector3:
+	for v in DLoader.json("anvil_layout.json").get("vertices", []):
+		if String(v.ring) == ring and String(v.id) == vid:
+			return _org() + Vector3(float(v.x), 0, float(v.z))
+	return Vector3.INF
+
+
+func _run() -> void:
+	var LS = load("res://client/v60/loadscreen/loadscreen.gd") if ResourceLoader.exists("res://client/v60/loadscreen/loadscreen.gd") else null
+	for i in 20: await process_frame
+	var w := 0.0
+	while LS != null and LS.active() and w < 240.0:
+		await create_timer(0.5, true, false, true).timeout
+		w += 0.5
+	load("res://tests/v66common/unpause_v66.gd").unpause(game)
+	print("CS start: ", await DropInWait.clear(self, game), "; rim env '%s', sockets %s, fortturret %s, control '%s'" % [OS.get_environment("REACH_DESERTRIM_V67"), CSL.flag(), FT.flag(), CSL.control()])
+	var cs = CSN.get_current()
+	var ftn = game.get_meta("fortturret_v68_node") if game.has_meta("fortturret_v68_node") else null
+	if want == "off":
+		var named := game.find_children("CornerSocketsV68", "", true, false).size()
+		var spots: Array = []
+		var at_b := true
+		if ftn != null:
+			for t in ftn.turrets:
+				var v := _vertex("firebase_command", String(t.vid))
+				var p: Vector3 = (t.root as Node3D).global_position
+				var dd := Vector2(p.x - v.x, p.z - v.z).length()
+				spots.append("%s %.3f m from its corner" % [String(t.vid), dd])
+				if absf(dd - 2.75) > 0.01: at_b = false
+		_line("CS-OFF", cs == null and named == 0 and not InputMap.has_action(CSN.ACTION) and at_b, "socket node %s (%d named), build key bound %s, fortress turrets %s" % [cs != null, named, InputMap.has_action(CSN.ACTION), ", ".join(spots) if not spots.is_empty() else "off"])
+		quit(0 if fails == 0 else 1)
+		return
+	if cs == null:
+		_line("CS-TABLE", false, "no socket node (switch %s, Anvil on %s)" % [CSL.flag(), load("res://fps/v66/desert/anvil_layout.gd").on()])
+		quit(1)
+		return
+	_table(cs)
+	await _fort(cs, ftn)
+	_ground(cs)
+	await _walk(cs)
+	await _build(cs, ftn)
+	_navrow(cs)
+	_draw()
+	print("CS-SUMMARY: ", JSON.stringify(cs.summary()))
+	print("CS: %s (%d lines failed)" % ["PASS" if fails == 0 else "FAIL", fails])
+	quit(0 if fails == 0 else 1)
+
+
+func _table(cs) -> void:
+	var st: Dictionary = cs.stats
+	var gate := 0
+	var set0 := ""
+	for sk in cs.sockets:
+		if bool(sk.gate): gate += 1
+	var v0 = cs.socket_of("firebase_command", "v0")
+	if v0 != null: set0 = "+".join(cs.set_kinds(v0))
+	var want0 := "firing_step+landing_firing_step_right+landing_walkway_left+socket_titanium+titanium+turret+walkway"   # CS-1 audit, firebase_command v0
+	_line("CS-TABLE", int(st.sockets) == 102 and gate == 22 and set0 == want0 and v0 != null and absf(float(v0.rest_yaw_deg) - 90.0) < 0.5,
+		"%d sockets (102), %d gate corners (22), table %d ms, v0 set %s, v0 rest yaw %.1f (90)" % [int(st.sockets), gate, int(st.ms), set0, float(v0.rest_yaw_deg) if v0 != null else -1.0])
+
+
+func _fort(cs, ftn) -> void:
+	if ftn == null:
+		_line("CS-FORT", false, "no fortress turret node (REACH_FORTTURRET_V68=on?)")
+		return
+	var space := root.find_world_3d().direct_space_state
+	var notes: Array = []
+	var ok: bool = ftn.turrets.size() >= 2
+	for vid in ["v0", "v16"]:
+		var t = null
+		for tt in ftn.turrets:
+			if String(tt.vid) == vid: t = tt
+		if t == null:
+			notes.append(vid + " MISSING")
+			ok = false
+			continue
+		var v := _vertex("firebase_command", vid)
+		var p: Vector3 = (t.root as Node3D).global_position
+		var d := Vector2(p.x - v.x, p.z - v.z).length()
+		var ex: Array = [(t.body as CollisionObject3D).get_rid(), (t.head_body as CollisionObject3D).get_rid()]
+		var hits: Array = []
+		var yn: Node3D = t.yaw_n
+		var y0 := yn.rotation.y
+		for k in 12:   # pedestal once, the head through a full turn (12 yaws)
+			yn.rotation.y = deg_to_rad(float(k) * 30.0)
+			await physics_frame
+			for b in ([t.body, t.head_body] if k == 0 else [t.head_body]):
+				var sb := b as StaticBody3D
+				for ow in sb.get_shape_owners():
+					for s in sb.shape_owner_get_shape_count(ow):
+						var q := PhysicsShapeQueryParameters3D.new()
+						q.shape = sb.shape_owner_get_shape(ow, s)
+						q.transform = sb.global_transform * sb.shape_owner_get_transform(ow)
+						q.exclude = ex
+						q.collision_mask = 1 | 4 | 512
+						for h in space.intersect_shape(q, 16):
+							var c: Node = h.collider
+							var path := String(c.get_path())
+							if path.contains("Anvil") or path.contains("EdgeCap") or path.contains("CornerSockets"):   # the kit, its caps, the collar
+								var nm := "%s:%s#%d" % [vid, c.name, int(h.shape)]
+								if not hits.has(nm): hits.append(nm)
+		yn.rotation.y = y0
+		notes.append("%s %.3f m from its corner, yaw %.1f, kit/collar clips %d %s" % [vid, d, rad_to_deg((t.root as Node3D).rotation.y), hits.size(), str(hits.slice(0, 3))])
+		if d > 0.01 or absf(rad_to_deg((t.root as Node3D).rotation.y) - 90.0) > 0.5 or not hits.is_empty():
+			ok = false
+	var st: Dictionary = cs.stats
+	ok = ok and int(st.boxes_missing) == 0 and int(st.boxes_removed) > 0 and int(st.hidden_instances) > 0
+	_line("CS-FORT", ok, "%s; hidden %d, cut %d, boxes removed %d (missing %d), caps off %d; control '%s'" % ["; ".join(notes), int(st.hidden_instances), int(st.cut_pieces), int(st.boxes_removed), int(st.boxes_missing), int(st.caps_disabled), CSL.control()])
+
+
+## the collar ramp's foot on the Rim ground: its foot is laid at the corner's ground height; the gap to the terrain under its 4 outer foot points
+func _ground(cs) -> void:
+	var worst := 0.0
+	var notes: Array = []
+	for vid in ["v0", "v16"]:
+		var sk = cs.socket_of("firebase_command", vid)
+		if sk == null or sk.collar == null:
+			notes.append(vid + " no collar")
+			worst = 99.0
+			continue
+		var c := _vertex("firebase_command", vid)
+		var gy := Terrain.height_at(c.x, c.z)
+		for a in range(0, 360, 30):
+			var pp := c + Vector3(cos(deg_to_rad(a)), 0, sin(deg_to_rad(a))) * 3.6
+			worst = maxf(worst, absf(Terrain.height_at(pp.x, pp.z) - gy))
+		notes.append(vid)
+	_line("CS-GROUND", worst <= 0.15, "terrain under the collar ring (r 3.6, 12 points) differs from the corner by at most %.3f m (want <= 0.15: else the ramp foot floats or sinks) at %s" % [worst, ", ".join(notes)])
+
+
+func _capsule() -> CharacterBody3D:
+	var body := CharacterBody3D.new()
+	var c := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.35
+	cap.height = 1.9
+	c.shape = cap
+	c.position = Vector3(0, 0.95, 0)
+	body.add_child(c)
+	body.floor_max_angle = deg_to_rad(45.0)
+	body.floor_snap_length = 0.5
+	game.add_child(body)
+	return body
+
+
+func _walk_to(body: CharacterBody3D, tg: Vector3, frames: int) -> void:
+	for f in frames:
+		var to: Vector3 = tg - body.global_position
+		to.y = 0
+		if to.length() < 0.15:
+			break
+		var hv := to.normalized() * 2.4
+		body.velocity = Vector3(hv.x, body.velocity.y - 9.8 / 60.0 if not body.is_on_floor() else 0.0, hv.z)
+		body.move_and_slide()
+		await physics_frame
+
+
+## the walk-round: from each deck, round the turret on the collar, onto the other deck (stand-in capsule r 0.35, h 1.9, crouch speed)
+func _walk(cs) -> void:
+	var body := _capsule()
+	var tops: Dictionary = CSL.val("deck_top_m", {})
+	var notes: Array = []
+	var ok := true
+	var org := _org()
+	for vid in ["v0", "v16"]:
+		var sk = cs.socket_of("firebase_command", vid)
+		var c := _vertex("firebase_command", vid)
+		var gy := Terrain.height_at(c.x, c.z)
+		var decks: Array = []
+		for e in sk.set:
+			if String(e[1]) == "whole" or not tops.has(String(cs.cfg.walls[int(e[0])].kind)):
+				continue
+			var xf: Transform3D = cs.xfs[int(e[0])]
+			var p: Vector3 = org + xf * Vector3(4.5 if String(e[1]) == "E" else -4.5, 0, -0.69)
+			p.y = Terrain.height_at(p.x, p.z) + float(tops[String(cs.cfg.walls[int(e[0])].kind)])
+			decks.append([p, String(cs.cfg.walls[int(e[0])].kind)])
+		if decks.size() != 2:
+			notes.append("%s decks %d" % [vid, decks.size()])
+			ok = false
+			continue
+		for dirn in [0, 1]:
+			var a: Array = decks[dirn]
+			var b: Array = decks[1 - dirn]
+			body.global_position = (a[0] as Vector3) + Vector3(0, 0.1, 0)
+			body.velocity = Vector3.ZERO
+			var aa := atan2((a[0] as Vector3).z - c.z, (a[0] as Vector3).x - c.x)
+			var ab := atan2((b[0] as Vector3).z - c.z, (b[0] as Vector3).x - c.x)
+			var span := wrapf(ab - aa, -PI, PI)
+			var low := 99.0
+			for k in 10:
+				var tg: Vector3 = c + Vector3(cos(aa + span * float(k) / 8.0), 0, sin(aa + span * float(k) / 8.0)) * 3.2 if k < 9 else b[0]
+				await _walk_to(body, tg, 240)
+				low = minf(low, body.global_position.y - gy)
+			var end := body.global_position
+			var reach := Vector2(end.x - (b[0] as Vector3).x, end.z - (b[0] as Vector3).z).length()
+			notes.append("%s %s->%s reached %.2f m, end %.2f m up (deck %.2f), lowest %.2f" % [vid, a[1], b[1], reach, end.y - gy, (b[0] as Vector3).y - gy, low])
+			if reach > 0.3 or absf(end.y - (b[0] as Vector3).y) > 0.1 or low < 0.3:
+				ok = false
+	body.queue_free()
+	_line("CS-WALK", ok, "%s; control '%s'" % ["; ".join(notes), CSL.control()])
+
+
+## build any time on the real Anvil (buildings loaded): snap + fan on a free corner, place, taken, the gate column; keep-out refusals across all corners
+func _build(cs, ftn) -> void:
+	var notes: Array = []
+	var ok := true
+	var org := _org()
+	var refused: Array = []
+	var arcs: Array = []
+	for sk in cs.sockets:
+		var why: String = cs.refuse_reason(sk)
+		if why != "" and why != "taken":
+			refused.append("%s %s" % [String(sk.rings[0][0]) + "/" + String(sk.rings[0][1]), why])
+	notes.append("keep-out refusals over all free corners %d (CS-1 audit: nearest building 3.90 m > 3.85, so 0) %s" % [refused.size(), str(refused.slice(0, 3))])
+	if not refused.is_empty(): ok = false
+	var sk = cs.socket_of("barracks", "v0")
+	var corner := _vertex("barracks", "v0")
+	cs.begin_build()
+	cs.update_ghost(corner + Vector3(3.0, 0, 2.6))
+	var g := Vector2(cs.ghost_at.x - corner.x, cs.ghost_at.z - corner.z).length()
+	var arc: Dictionary = cs.ghost_arc
+	notes.append("snap %.3f m from barracks/v0, fan rays %d, clear %d deg" % [g, (arc.get("rays", []) as Array).size(), int(arc.get("clear_deg", -1))])
+	if g > 0.01 or (arc.get("rays", []) as Array).size() != 180: ok = false
+	var idx: int = cs.confirm_build()
+	if ftn == null: ftn = game.get_meta("fortturret_v68_node") if game.has_meta("fortturret_v68_node") else null
+	var t = ftn.turrets[idx] if ftn != null and idx >= 0 else null
+	var p: Vector3 = (t.root as Node3D).global_position if t != null else Vector3.INF
+	notes.append("placed %d at %.3f m from the corner" % [idx, Vector2(p.x - corner.x, p.z - corner.z).length()])
+	if t == null or Vector2(p.x - corner.x, p.z - corner.z).length() > 0.01: ok = false
+	cs.begin_build()
+	cs.update_ghost(corner)
+	var again: int = cs.confirm_build()
+	notes.append("same corner again %d ('%s')" % [again, cs.ghost_ok])
+	if again != -1: ok = false
+	var gk = cs.socket_of("firebase_command", "v3")   # a gate corner (CS-1 audit)
+	var gc := _vertex("firebase_command", "v3")
+	cs.begin_build()
+	cs.update_ghost(gc)
+	var ig: int = cs.confirm_build()
+	var tg = ftn.turrets[ig] if ftn != null and ig >= 0 else null
+	var lift := ((tg.root as Node3D).global_position.y - Terrain.height_at(gc.x, gc.z)) if tg != null else -1.0
+	notes.append("gate corner v3: turret %d base %.2f m up (column 7.0), column %s" % [ig, lift, str(gk != null and gk.column != null)])
+	if tg == null or absf(lift - 7.0) > 0.05 or gk == null or gk.column == null: ok = false
+	_line("CS-BUILD", ok, "%s; control '%s'" % ["; ".join(notes), CSL.control()])
+
+
+func _draw() -> void:
+	var dc := RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME)
+	var cs = CSN.get_current()
+	_line("CS-DRAW", dc <= 2000, "draw calls this frame %d (ceiling 2,000; this probe's camera, not the perf walk); socket nodes: cut ends %d, collar ramps %d, columns %d" % [dc, int(cs.stats.cut_pieces), int(cs.stats.get("collar_ramps", 0)), int(cs.stats.columns)])
+
+
+## CS1 ADD1: the turrets, collars and the gate column built above are closed on the soldier grid (game.soldiers.nav = the desert nav): a 15 m path
+## across each (4 headings through the corner) goes round, no point within the base radius (gate: the column) or inside a collar sector.
+## The baked kit walls also close cells, so paths that the walls already force round are reported, not failed: a FAIL needs a THROUGH.
+func _navrow(cs) -> void:
+	var d = game.get("soldiers")
+	var nav = d.get("nav") if d != null else null
+	if nav == null or not (nav as Object).has_method("add_obstacle"):
+		_line("CS-NAV", false, "no desert nav on game.soldiers")
+		return
+	var notes: Array = []
+	var ok := true
+	var n_ids := 0
+	for spec in [["firebase_command", "v0"], ["firebase_command", "v16"], ["barracks", "v0"], ["firebase_command", "v3"]]:
+		var sk = cs.socket_of(spec[0], spec[1])
+		if sk == null or int(sk.turret) < 0:
+			notes.append("%s/%s no turret" % spec)
+			ok = false
+			continue
+		var ids: Array = sk.get("nav_ids", [])
+		n_ids += ids.size()
+		var have := 0
+		for id in ids:
+			if (nav.obstacles as Dictionary).has(String(id)): have += 1
+		var c := _vertex(spec[0], spec[1])
+		var r := 0.9 if bool(sk.gate) else 2.72
+		var polys: Dictionary = cs.nav_polys(sk)
+		var res: Array = []
+		for h in [0, 45, 90, 135]:
+			var dv := Vector3(cos(deg_to_rad(h)), 0, sin(deg_to_rad(h)))
+			var a := c + dv * 7.5
+			var b := c - dv * 7.5
+			var path: PackedVector3Array = nav.find_path(a, b)
+			if path.is_empty():
+				res.append("%d none" % h)
+				continue
+			var pts: Array = [Vector2(a.x, a.z)]
+			for q in path: pts.append(Vector2(q.x, q.z))
+			var L := 0.0
+			var through := false
+			for k in pts.size() - 1:
+				L += (pts[k] as Vector2).distance_to(pts[k + 1])
+				for t in 21:
+					var pp: Vector2 = (pts[k] as Vector2).lerp(pts[k + 1], float(t) / 20.0)
+					if pp.distance_to(Vector2(c.x, c.z)) < r: through = true
+					for part in polys:
+						if String(part).begins_with("collar") and Geometry2D.is_point_in_polygon(pp, polys[part]): through = true
+			if through: ok = false
+			res.append("%d %.1f m%s" % [h, L, " THROUGH" if through else ""])
+		if have != ids.size() or ids.is_empty(): ok = false
+		notes.append("%s/%s obstacles %d/%d: %s" % [spec[0], spec[1], have, ids.size(), ", ".join(res)])
+	_line("CS-NAV", ok, "%s; control '%s'" % ["; ".join(notes), CSL.control()])

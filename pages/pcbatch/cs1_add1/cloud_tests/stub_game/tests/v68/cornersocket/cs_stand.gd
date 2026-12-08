@@ -1,0 +1,745 @@
+extends SceneTree
+## V68 CORNERSOCKET cloud gates (CS-1, Claude2 8 Dec 2026). The world is the REAL fps/v66/desert/anvil_layout.gd (kit only, merged collision, edge
+## caps on) with the R4 kit models, on the flat stand-in ground; the code under test is the REAL fps/v68/cornersocket/*.gd and fps/v68/fortturret/*.gd.
+## Expected values come from the CS-1 audit (/mnt/project-files/CORNER_SOCKET/CORNER_SOCKET_audit.csv), not from the code under test.
+##   env REACH_ANVIL_SURVONLY=off REACH_ANVIL_LAYOUT_ONLY=kit REACH_EDGECAPS_V68=on
+##   godot --headless --path . --script res://tests/v68/cornersocket/cs_stand.gd -- --gate=off|table|fort|walk|build --audit=<csv>
+## Reds (each must FAIL): off with REACH_CORNERSOCKET_V68=on; table with REACH_CORNERSOCKET_CONTROL=nocut; fort with ...=offset / wrongsocket / nocut;
+##   walk with ...=nocollar; build with ...=nosnap / nocolumn.
+## Fiction: a video game.
+
+const CSL := preload("res://fps/v68/cornersocket/loader.gd")
+const CSN := preload("res://fps/v68/cornersocket/cornersocket.gd")
+const FTL := preload("res://fps/v68/fortturret/loader.gd")
+
+var gate := "table"
+var audit_path := ""
+var game: Node3D
+var surv: Node
+var ft: Node = null
+var lay: Node3D
+var cs: Node = null
+var audit: Array = []
+var nav = null
+
+
+class FxStub extends Node:
+	var muzzles := 0
+	var impacts := 0
+	var at: Array = []
+	func muzzle(_xf, _k) -> void: muzzles += 1
+	func impact(a, _b = null, _c = null, _d = null, _e = null) -> void:
+		impacts += 1
+	func recoil_turret(_n) -> void: pass
+
+
+class SoldierDir extends RefCounted:
+	var soldiers: Array = []
+
+
+class Soldier extends Node3D:
+	var alive := true
+	var team := "cov"
+	var hp := 100.0
+	var id := 77
+	var taken := 0.0
+	func take_damage(amount: float, _part: String, _at: Vector3, _sid: int, _gun: String = "") -> float:
+		if not alive: return 0.0
+		taken += amount
+		hp -= amount
+		if hp <= 0.0: alive = false
+		return amount
+
+
+class SurvStub extends Node:
+	var game: Node = null
+	var ships: Array = []
+	var bombers: Array = []
+	var beetles: Array = []
+	var clock := 0.0
+	var lines: Array = []
+	var _doc: Dictionary = {}
+	func sec(k: String, _d = null):
+		if _doc.is_empty():
+			_doc = JSON.parse_string(FileAccess.open("res://data/v67/survival_waves.json", FileAccess.READ).get_as_text())
+		var v = (_doc.get("values", {}) as Dictionary).get(k, {})
+		return v if v is Dictionary else {}
+	func paused() -> bool: return false
+	func say(l: String) -> void:
+		lines.append(l)
+		print(l)
+	static func mmss(t: float) -> String: return "%d:%02d" % [int(t) / 60, int(t) % 60]
+	func _physics_process(dt: float) -> void: clock += dt
+
+
+class GameStub extends Node3D:
+	var fx: Node = null
+	var soldiers = null
+	var veh58: Array = []
+	var player = null
+	var combat = null
+	var possession = null
+	var paused := false
+
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		var s := String(a)
+		if s.begins_with("--gate="): gate = s.substr(7)
+		elif s.begins_with("--audit="): audit_path = s.substr(8)
+	_run.call_deferred()
+
+
+func _run() -> void:
+	_read_audit()
+	match gate:
+		"off": await _gate_off()
+		"table": await _gate_table()
+		"fort": await _gate_fort()
+		"walk": await _gate_walk()
+		"build": await _gate_build()
+		"nav": await _gate_nav()
+		_: print("CS-STAND: unknown gate " + gate)
+	quit(0)
+
+
+func _read_audit() -> void:
+	if audit_path == "":
+		return
+	var f := FileAccess.open(audit_path, FileAccess.READ)
+	var head := f.get_csv_line()
+	while not f.eof_reached():
+		var row := f.get_csv_line()
+		if row.size() < head.size():
+			continue
+		var d := {}
+		for i in head.size():
+			d[head[i]] = row[i]
+		audit.append(d)
+
+
+func _audit_row(ring: String, vid: String) -> Dictionary:
+	for r in audit:
+		if String(r.building) == ring and String(r.corner) == vid:
+			return r
+	return {}
+
+
+func _setup() -> void:
+	game = GameStub.new()
+	game.name = "Game"
+	root.add_child(game)
+	var fx := FxStub.new()
+	fx.name = "Fx"
+	game.add_child(fx)
+	game.fx = fx
+	game.soldiers = SoldierDir.new()
+	var ground := StaticBody3D.new()
+	ground.name = "Ground"
+	var gs := CollisionShape3D.new()
+	var gb := BoxShape3D.new()
+	gb.size = Vector3(1200, 2, 1200)
+	gs.shape = gb
+	gs.position = Vector3(0, -1, 0)
+	ground.add_child(gs)
+	game.add_child(ground)
+	if gate == "nav":   # CS1 ADD1: the REAL nav_desert.gd on a synthetic all-open 600 m grid (stand-in bins), handed over as crash mgr.gd's gauges do
+		nav = load("res://fps/v66/desert/nav_desert.gd").new()
+		nav.build_all()
+		game.set_meta("cs68_nav", nav)
+	lay = load("res://fps/v66/desert/anvil_layout.gd").new()
+	game.add_child(lay)
+	lay.setup(game)
+	cs = CSN.get_current()
+	surv = SurvStub.new()
+	surv.name = "SurvivalV67"
+	surv.game = game
+	game.add_child(surv)
+	ft = load("res://fps/v68/fortturret/fortturret.gd").attach_ft(surv)
+	for i in 3:
+		await physics_frame
+
+
+func _tri_count() -> int:
+	var n := 0
+	for c in lay.get_children():
+		if String(c.name).begins_with("AnvilWallChunk_"):
+			var sb := c as StaticBody3D
+			n += (sb.shape_owner_get_shape(sb.get_shape_owners()[0], 0) as ConcavePolygonShape3D).get_faces().size() / 3
+	return n
+
+
+func _shrunk() -> int:
+	var n := 0
+	for c in lay.get_children():
+		if c is MultiMeshInstance3D:
+			var mm: MultiMesh = (c as MultiMeshInstance3D).multimesh
+			for i in mm.instance_count:
+				if OS.get_environment("CS_DEBUG") != "" and i == 0: print("MM ", c.name, " ", mm.get_instance_transform(i).basis.get_scale())
+				if mm.get_instance_transform(i).basis.get_scale().x < 0.01:
+					n += 1
+	return n
+
+
+func _caps_off() -> int:
+	var n := 0
+	for h in lay.get_children():
+		if String(h.name).begins_with("EdgeCapV68_L"):
+			for c in h.get_children():
+				if c is CollisionShape3D and (c as CollisionShape3D).disabled:
+					n += 1
+	return n
+
+
+## the fortress spots as CTR01_FORT_b put them (2.75 m out along the corner bisector), from the layout here
+func _offset_spot(vid: String) -> Vector3:
+	var L: Dictionary = load("res://sim/v66/desert/loader.gd").json("anvil_layout.json")
+	for v in L.vertices:
+		if String(v.ring) == "firebase_command" and String(v.id) == vid:
+			var s := Vector2.ZERO
+			for b in (v.incident as Dictionary).keys():
+				s += Vector2(cos(deg_to_rad(float(b))), sin(deg_to_rad(float(b))))
+			var o := -s.normalized()
+			return Vector3(float(v.x) + o.x * 2.75, 0, float(v.z) + o.y * 2.75)
+	return Vector3.INF
+
+
+func _vertex(ring: String, vid: String) -> Vector3:
+	var L: Dictionary = load("res://sim/v66/desert/loader.gd").json("anvil_layout.json")
+	for v in L.vertices:
+		if String(v.ring) == ring and String(v.id) == vid:
+			return Vector3(float(v.x), 0, float(v.z))
+	return Vector3.INF
+
+
+# ---- CS-OFF: switch off = today -------------------------------------------------------------------------------------------------------------------------
+
+func _gate_off() -> void:
+	await _setup()
+	var node := lay.get_node_or_null("CornerSocketsV68")
+	var tri := _tri_count()
+	var shr := _shrunk()
+	var spots: Array = []
+	var at_b := true
+	if ft != null:
+		for t in ft.turrets:
+			var p: Vector3 = (t.root as Node3D).global_position
+			var e := _offset_spot(String(t.vid))
+			spots.append("%s %.3f m from the FORT_b spot" % [String(t.vid), Vector2(p.x - e.x, p.z - e.z).length()])
+			if Vector2(p.x - e.x, p.z - e.z).length() > 0.01:
+				at_b = false
+	var ok := node == null and tri == 82236 and shr == 0 and at_b and InputMap.has_action(CSN.ACTION) == false
+	print("CS-OFF: %s (socket node %s; wall-chunk triangles %d (today 82,236); shrunk kit instances %d; fortturret %s: %s; build key bound %s; switch %s)" % [
+		"PASS" if ok else "FAIL", "none" if node == null else "PRESENT", tri, shr, "on" if FTL.flag() else "off", ", ".join(spots), str(InputMap.has_action(CSN.ACTION)), str(CSL.flag())])
+
+
+# ---- CS-TABLE: one socket per hex corner, sets vs the audit ---------------------------------------------------------------------------------------------
+
+func _gate_table() -> void:
+	await _setup()
+	if cs == null:
+		print("CS-TABLE: FAIL (no socket table)")
+		return
+	var bad: Array = []
+	var yaw_bad := 0
+	var gate_n := 0
+	var matched := 0
+	for r in audit:
+		var sk = cs.socket_of(String(r.building), String(r.corner))
+		if sk == null:
+			bad.append("%s/%s no socket" % [r.building, r.corner])
+			continue
+		if absf(float(sk.x) - float(r.x)) > 0.01 or absf(float(sk.z) - float(r.z)) > 0.01:
+			bad.append("%s/%s at %s" % [r.building, r.corner, sk.key])
+		var want: Array = Array(String(r.corner_set_out).split("+")).filter(func(k): return not String(k).begins_with("gate"))   # CS-1 section 4: the gate stays
+		want.sort()
+		var got: Array = cs.set_kinds(sk)
+		if got != want:
+			bad.append("%s/%s set %s want %s" % [r.building, r.corner, "+".join(got), "+".join(want)])
+		else:
+			matched += 1
+		if bool(sk.gate) != (String(r.gate_corner) == "yes"):
+			bad.append("%s/%s gate %s" % [r.building, r.corner, str(sk.gate)])
+		if bool(sk.gate):
+			gate_n += 1
+		if absf(wrapf(float(sk.rest_yaw_deg) - float(r.rest_yaw_deg), -180.0, 180.0)) > 0.5:
+			yaw_bad += 1
+	var st: Dictionary = cs.stats
+	var ok := bad.is_empty() and yaw_bad == 0 and int(st.sockets) == 102 and gate_n == 22 and audit.size() == 102
+	print("CS-TABLE: %s (%d sockets from %d ring corners (%d shared); gate corners %d (audit 22); corner sets matching the audit %d/%d; rest yaw off by > 0.5 deg %d; table built in %d ms; bad %d %s; control '%s')" % [
+		"PASS" if ok else "FAIL", int(st.sockets), int(st.rings_corners), int(st.shared), gate_n, matched, audit.size(), yaw_bad, int(st.ms), bad.size(), str(bad.slice(0, 4)), CSL.control()])
+
+
+# ---- CS-FORT: the two fortress turrets ON their sockets, corner sets gone, nothing overlaps --------------------------------------------------------------
+
+func _overlaps(t: Dictionary) -> Array:
+	var out: Array = []
+	var sp := game.get_world_3d().direct_space_state
+	var ex: Array = [(t.body as StaticBody3D).get_rid(), (t.head_body as StaticBody3D).get_rid()]
+	for b in [t.body]:
+		var sb := b as StaticBody3D
+		for ow in sb.get_shape_owners():
+			for k in sb.shape_owner_get_shape_count(ow):
+				var q := PhysicsShapeQueryParameters3D.new()
+				q.shape = sb.shape_owner_get_shape(ow, k)
+				q.transform = sb.global_transform * sb.shape_owner_get_transform(ow)
+				q.exclude = ex
+				q.collision_mask = 0xFFFFFFFF
+				q.margin = 0.0
+				for h in sp.intersect_shape(q, 16):
+					var c: Node = h.collider
+					if String(c.name) == "Ground":
+						continue
+					var nm := String(c.name) + "#" + str(h.shape)
+					if c is CollisionObject3D:
+						var own = (c as CollisionObject3D).shape_owner_get_owner((c as CollisionObject3D).shape_find_owner(int(h.shape)))
+						if own is Node3D and own != c:
+							nm = String((own as Node).name) + "@" + str(((own as Node3D).global_position - (t.root as Node3D).global_position).snapped(Vector3(0.01, 0.01, 0.01)))
+					if not out.has(nm):
+						out.append(nm)
+	return out
+
+
+func _gate_fort() -> void:
+	await _setup()
+	if ft == null or cs == null:
+		print("CS-FORT: FAIL (turret node %s, socket table %s)" % [str(ft != null), str(cs != null)])
+		return
+	var rows: Array = []
+	var ok: bool = ft.turrets.size() == 2
+	for want in ["v0", "v16"]:
+		var t = null
+		for tt in ft.turrets:
+			if String(tt.vid) == want:
+				t = tt
+		if t == null:
+			rows.append(want + " MISSING")
+			ok = false
+			continue
+		var v := _vertex("firebase_command", want)   # the hex corner itself (from the layout, not the code under test)
+		var p: Vector3 = (t.root as Node3D).global_position
+		var d := Vector2(p.x - v.x, p.z - v.z).length()
+		var yaw := rad_to_deg((t.root as Node3D).rotation.y)
+		var ay := float(_audit_row("firebase_command", want).get("rest_yaw_deg", 999))
+		var ov := _overlaps(t)
+		# the head through a full turn (36 yaws): its hulls against everything but the turret itself (collar shroud and rail included)
+		var yn: Node3D = t.yaw_n
+		var y0 := yn.rotation.y
+		var hb := t.head_body as StaticBody3D
+		for k in 36:
+			yn.rotation.y = deg_to_rad(float(k) * 10.0)
+			await physics_frame
+			for ow in hb.get_shape_owners():
+				for kk in hb.shape_owner_get_shape_count(ow):
+					var q := PhysicsShapeQueryParameters3D.new()
+					q.shape = hb.shape_owner_get_shape(ow, kk)
+					q.transform = hb.global_transform * hb.shape_owner_get_transform(ow)
+					q.exclude = [(t.body as StaticBody3D).get_rid(), hb.get_rid()]
+					q.collision_mask = 0xFFFFFFFF
+					for h in game.get_world_3d().direct_space_state.intersect_shape(q, 8):
+						if String((h.collider as Node).name) == "Ground":
+							continue
+						var nm := "head@%d deg: %s" % [k * 10, (h.collider as Node).name]
+						if not ov.has(nm):
+							ov.append(nm)
+		yn.rotation.y = y0
+		rows.append("%s %.3f m from its corner, yaw %.1f (audit %.1f), overlaps %d %s" % [want, d, yaw, ay, ov.size(), str(ov.slice(0, 3))])
+		if d > 0.01 or absf(wrapf(yaw - ay, -180, 180)) > 0.5 or not ov.is_empty() or absf(p.y) > 0.01:
+			ok = false
+	var st: Dictionary = cs.stats
+	var want_sets := 0
+	var want_whole := 0   ## every kit piece in the two corner sets (whole or cut) leaves its MultiMesh (a cut one is drawn again without its end)
+	for vid in ["v0", "v16"]:
+		var sk = cs.socket_of("firebase_command", vid)
+		if sk != null:
+			want_sets += (sk.set as Array).size()
+			want_whole += (sk.set as Array).size()
+	var tri := _tri_count()
+	ok = ok and int(st.boxes_missing) == 0 and int(st.boxes_removed) > 0 and int(st.hidden_instances) > 0 and tri < 82236 and int(st.collar_boxes) > 0 and _shrunk() == want_whole
+	print("CS-FORT: %s (%s; kit pieces in the two corner sets %d: instances hidden %d, ends cut %d, boxes removed %d (missing %d), wall-chunk triangles %d -> %d, edge caps off %d; collar stand-in boxes %d; kit instances shrunk out of their MultiMesh %d; control '%s')" % [
+		"PASS" if ok else "FAIL", "; ".join(rows), want_sets, int(st.hidden_instances), int(st.cut_pieces), int(st.boxes_removed), int(st.boxes_missing), 82236, tri, _caps_off(), int(st.collar_boxes), _shrunk(), CSL.control()])
+
+
+# ---- CS-WALK: the walk-round collar, walkway deck <-> firing-step deck round the turret ------------------------------------------------------------------
+
+func _capsule() -> CharacterBody3D:
+	var body := CharacterBody3D.new()
+	var c := CollisionShape3D.new()
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.35
+	cap.height = 1.9
+	c.shape = cap
+	c.position = Vector3(0, 0.95, 0)
+	body.add_child(c)
+	body.floor_max_angle = deg_to_rad(45.0)
+	body.floor_snap_length = 0.5
+	game.add_child(body)
+	return body
+
+
+func _walk_to(body: CharacterBody3D, tg: Vector3, frames: int) -> void:
+	for f in frames:
+		var to: Vector3 = tg - body.global_position
+		to.y = 0
+		if to.length() < 0.15:
+			break
+		var hv := to.normalized() * 2.4   # crouch-walk speed (slowest: the most contact frames)
+		body.velocity = Vector3(hv.x, body.velocity.y - 9.8 / 60.0 if not body.is_on_floor() else 0.0, hv.z)
+		body.move_and_slide()
+		await physics_frame
+
+
+func _gate_walk() -> void:
+	await _setup()
+	if ft == null or cs == null:
+		print("CS-WALK: FAIL (no turret / socket node)")
+		return
+	var body := _capsule()
+	var tops: Dictionary = CSL.val("deck_top_m", {})
+	var rows: Array = []
+	var ok := true
+	for vid in ["v0", "v16"]:
+		var sk = cs.socket_of("firebase_command", vid)
+		var c := Vector3(float(sk.x), 0, float(sk.z))
+		var decks: Array = []   ## [point on the deck 4.5 m from the corner, top, angle]
+		for e in sk.set:
+			if String(e[1]) == "whole":
+				continue
+			var w: Dictionary = cs.cfg.walls[int(e[0])]
+			if not tops.has(String(w.kind)):
+				continue
+			var xf: Transform3D = cs.xfs[int(e[0])]
+			var lx := 4.5 if String(e[1]) == "E" else -4.5
+			var p: Vector3 = xf * Vector3(lx, 0, -0.69)
+			p.y = float(tops[String(w.kind)])
+			decks.append([p, float(tops[String(w.kind)]), String(w.kind)])
+		if decks.size() != 2:
+			rows.append("%s decks %d" % [vid, decks.size()])
+			ok = false
+			continue
+		for dirn in [0, 1]:
+			var a: Array = decks[dirn]
+			var b: Array = decks[1 - dirn]
+			body.global_position = (a[0] as Vector3) + Vector3(0, 0.05, 0)
+			body.velocity = Vector3.ZERO
+			for f in 10:
+				body.velocity.y -= 9.8 / 60.0
+				body.move_and_slide()
+				await physics_frame
+			# waypoints round the collar: from deck a's line at r 3.2 m, through the inner sector to deck b's
+			var aa := atan2((a[0] as Vector3).z - c.z, (a[0] as Vector3).x - c.x)
+			var ab := atan2((b[0] as Vector3).z - c.z, (b[0] as Vector3).x - c.x)
+			var span := wrapf(ab - aa, -PI, PI)
+			var path: Array = []
+			for k in 9:
+				var an := aa + span * float(k) / 8.0
+				path.append(c + Vector3(cos(an), 0, sin(an)) * 3.2)
+			path.append(b[0])
+			var low := 9.0
+			for wp in path:
+				await _walk_to(body, wp, 240)
+				low = minf(low, body.global_position.y)
+				if OS.get_environment("CS_DEBUG") != "":
+					print("  wp ", (wp as Vector3).snapped(Vector3(0.01, 0.01, 0.01)), " at ", body.global_position.snapped(Vector3(0.01, 0.01, 0.01)), " r ", snappedf(Vector2(body.global_position.x - c.x, body.global_position.z - c.z).length(), 0.01), " floor ", body.is_on_floor())
+			var end := body.global_position
+			var reach := Vector2(end.x - (b[0] as Vector3).x, end.z - (b[0] as Vector3).z).length()
+			var on_deck := absf(end.y - float(b[1])) < 0.08
+			var never_fell := low > 0.3   # the lowest point on the way stays on the collar (the decks are 0.385 / 0.755 m up)
+			rows.append("%s %s->%s: reached %.2f m from the target, y %.3f (deck %.3f), lowest %.3f" % [vid, a[2], b[2], reach, end.y, b[1], low])
+			if reach > 0.3 or not on_deck or not never_fell:
+				ok = false
+	# lock sweep: from each deck to 16 spots on the collar (4 radii x 4 angles) and the rail ends; a stop with 2 or fewer of 8 directions free = a lock
+	var locks: Array = []
+	var walks := 0
+	if CSL.control() != "nocollar":
+		for vid in ["v0", "v16"]:
+			var sk = cs.socket_of("firebase_command", vid)
+			var c := Vector3(float(sk.x), 0, float(sk.z))
+			var starts: Array = []
+			for e in sk.set:
+				if String(e[1]) == "whole" or not tops.has(String(cs.cfg.walls[int(e[0])].kind)):
+					continue
+				var xf: Transform3D = cs.xfs[int(e[0])]
+				var lx := 4.5 if String(e[1]) == "E" else -4.5
+				var p0: Vector3 = xf * Vector3(lx, 0, -0.69)
+				p0.y = float(tops[String(cs.cfg.walls[int(e[0])].kind)]) + 0.05
+				starts.append(p0)
+			var a0 := atan2((starts[0] as Vector3).z - c.z, (starts[0] as Vector3).x - c.x)
+			var a1 := atan2((starts[1] as Vector3).z - c.z, (starts[1] as Vector3).x - c.x)
+			var sp := wrapf(a1 - a0, -PI, PI)
+			var tgs: Array = []
+			for rr in [2.95, 3.15, 3.35, 3.55]:
+				for f in [0.1, 0.35, 0.65, 0.9]:
+					var an: float = a0 + sp * f
+					tgs.append(c + Vector3(cos(an), 0, sin(an)) * rr)
+			for st in starts:
+				for tg in tgs:
+					walks += 1
+					body.global_position = st
+					body.velocity = Vector3.ZERO
+					await _walk_to(body, tg, 200)
+					var stop := body.global_transform
+					var free := 0
+					for k2 in 8:
+						var a2 := TAU * float(k2) / 8.0
+						body.global_transform = stop
+						body.velocity = Vector3.ZERO
+						for f2 in 30:
+							body.velocity = Vector3(cos(a2) * 2.4, body.velocity.y - 9.8 / 60.0 if not body.is_on_floor() else 0.0, sin(a2) * 2.4)
+							body.move_and_slide()
+						if Vector2(body.global_position.x - stop.origin.x, body.global_position.z - stop.origin.z).length() >= 0.15:
+							free += 1
+					body.global_transform = stop
+					if free <= 2 and OS.get_environment("CS_DEBUG") != "":
+						var q := PhysicsShapeQueryParameters3D.new()
+						var cap2 := CapsuleShape3D.new()
+						cap2.radius = 0.37
+						cap2.height = 1.94
+						q.shape = cap2
+						q.transform = Transform3D(Basis(), stop.origin + Vector3(0, 0.95, 0))
+						q.exclude = [body.get_rid()]
+						var who: Array = []
+						for h in game.get_world_3d().direct_space_state.intersect_shape(q, 16):
+							var co := h.collider as CollisionObject3D
+							var own = co.shape_owner_get_owner(co.shape_find_owner(int(h.shape)))
+							who.append("%s/%s#%d" % [co.name, (own as Node).name if own is Node else "?", int(h.shape)])
+						print("  LOCK at ", (stop.origin - c).snapped(Vector3(0.01, 0.01, 0.01)), " touching ", who)
+					if free <= 2:
+						locks.append("%s to %s: free %d/8 at r %.2f" % [vid, str(((tg as Vector3) - c).snapped(Vector3(0.01, 0.01, 0.01))), free, Vector2(stop.origin.x - c.x, stop.origin.z - c.z).length()])
+		if not locks.is_empty():
+			ok = false
+	print("CS-WALK: %s (%s; lock sweep %d walks, locks %d %s; collar boxes %d; control '%s')" % ["PASS" if ok else "FAIL", "; ".join(rows), walks, locks.size(), str(locks.slice(0, 4)), int(cs.stats.collar_boxes), CSL.control()])
+
+
+# ---- CS-BUILD: build any time: snap, fan, place, taken, keep-out, gate column, wreck rebuilt, it fires ------------------------------------------------
+
+func _gate_build() -> void:
+	await _setup()
+	if ft == null or cs == null:
+		print("CS-BUILD: FAIL (no turret / socket node)")
+		return
+	var rows: Array = []
+	var ok := true
+	var org: Vector3 = lay.position
+	# 1. snap: aim 4 m off a free non-gate corner (barracks v0 in the audit) -> the ghost stands on that corner
+	var r0 := {}
+	for r in audit:
+		if String(r.gate_corner) == "no" and String(r.building) != "firebase_command":
+			r0 = r
+			break
+	var sk = cs.socket_of(String(r0.building), String(r0.corner))
+	var corner := Vector3(org.x + float(r0.x), 0, org.z + float(r0.z))
+	cs.begin_build()
+	cs.update_ghost(corner + Vector3(3.0, 0, 2.6))
+	var g_d := Vector2(cs.ghost_at.x - corner.x, cs.ghost_at.z - corner.z).length()
+	var arc: Dictionary = cs.ghost_arc
+	rows.append("snap: ghost %.3f m from %s/%s, fan %d rays, clear %d deg (audit %s), reason '%s'" % [g_d, r0.building, r0.corner, (arc.get("rays", []) as Array).size(), int(arc.get("clear_deg", -1)), r0.clear_arc_deg, cs.ghost_ok])
+	if g_d > 0.01 or (arc.get("rays", []) as Array).size() != 180 or cs.ghost_ok != "":
+		ok = false
+	# the fan sees what is there: a 10 m wide wall box 20 m out along the rest yaw stops about 2 x atan(5/20) = 28 deg of rays
+	var wb := StaticBody3D.new()
+	var wcs := CollisionShape3D.new()
+	var wbx := BoxShape3D.new()
+	wbx.size = Vector3(10, 12, 1)
+	wcs.shape = wbx
+	wb.add_child(wcs)
+	game.add_child(wb)
+	var ry := deg_to_rad(float(sk.rest_yaw_deg))
+	wb.global_transform = Transform3D(Basis(Vector3.UP, ry), corner + Vector3(sin(ry), 0, cos(ry)) * 20.0 + Vector3(0, 6, 0))
+	await physics_frame
+	await physics_frame
+	var arc2: Dictionary = cs.arc_at(sk)
+	var blocked := 360 - int(arc2.clear_deg)
+	rows.append("fan vs a 10 m box 20 m out: %d deg stopped (want 24-32)" % blocked)
+	if blocked < 24 or blocked > 32:
+		ok = false
+	wb.queue_free()
+	await physics_frame
+	var idx: int = cs.confirm_build()
+	var t = ft.turrets[idx] if idx >= 0 else null
+	var tp: Vector3 = (t.root as Node3D).global_position if t != null else Vector3.INF
+	rows.append("place: turret %d at %.3f m from the corner, yaw %.1f (audit %s)" % [idx, Vector2(tp.x - corner.x, tp.z - corner.z).length(), rad_to_deg((t.root as Node3D).rotation.y) if t != null else -1.0, r0.rest_yaw_deg])
+	if t == null or Vector2(tp.x - corner.x, tp.z - corner.z).length() > 0.01 or int(sk.turret) != idx:
+		ok = false
+	# 2. taken: the same corner again -> no ghost there (the nearest free one is another), and a direct add refused
+	cs.begin_build()
+	cs.update_ghost(corner)
+	var again: int = ft.add_at_socket(sk)
+	var gs_taken = cs.ghost_sock
+	var conf_taken: int = cs.confirm_build()
+	rows.append("taken: direct add %d; ghost on that corner %s (reason '%s'); confirm %d" % [again, str(gs_taken == sk), cs.ghost_ok, conf_taken])
+	if again != -1 or gs_taken == sk or conf_taken != -1:
+		ok = false
+	cs.end_build()
+	# 3. keep-out: a building box (stand-in AnvilBody, 2 m from a free corner) -> refused
+	var r1 := {}
+	for r in audit:
+		if String(r.gate_corner) == "no" and String(r.building) != String(r0.building) and String(r.building) != "firebase_command":
+			r1 = r
+			break
+	var sk1 = cs.socket_of(String(r1.building), String(r1.corner))
+	var c1 := Vector3(org.x + float(r1.x), 0, org.z + float(r1.z))
+	var bn := Node3D.new()
+	bn.name = "B_standin"
+	game.add_child(bn)
+	var ab := StaticBody3D.new()
+	ab.name = "AnvilBody"
+	var abs_ := CollisionShape3D.new()
+	var bb := BoxShape3D.new()
+	bb.size = Vector3(2, 4, 2)
+	abs_.shape = bb
+	ab.add_child(abs_)
+	bn.add_child(ab)
+	ab.global_position = c1 + Vector3(2.5, 2, 0)
+	await physics_frame
+	await physics_frame
+	var why: String = cs.refuse_reason(sk1)
+	rows.append("keep-out: building box 1.5 m inside %s/%s -> '%s'" % [r1.building, r1.corner, why])
+	if why == "":
+		ok = false
+	bn.queue_free()
+	await physics_frame
+	await physics_frame
+	var why2: String = cs.refuse_reason(sk1)
+	rows.append("box gone -> '%s'" % why2)
+	if why2 != "":
+		ok = false
+	# 4. gate corner (Q1-B): the CTR-01 on the slim column
+	var rg := {}
+	for r in audit:
+		if String(r.gate_corner) == "yes":
+			rg = r
+			break
+	var skg = cs.socket_of(String(rg.building), String(rg.corner))
+	var cg := Vector3(org.x + float(rg.x), 0, org.z + float(rg.z))
+	cs.begin_build()
+	cs.update_ghost(cg)
+	var ig: int = cs.confirm_build()
+	var tg = ft.turrets[ig] if ig >= 0 else null
+	var pg: Vector3 = (tg.root as Node3D).global_position if tg != null else Vector3.INF
+	var col: Node3D = skg.column
+	var col_r := -1.0
+	if col != null:
+		var sb := col as StaticBody3D
+		col_r = (sb.shape_owner_get_shape(sb.get_shape_owners()[0], 0) as CylinderShape3D).radius
+	rows.append("gate corner %s/%s: turret %d at %.3f m from the corner, base %.2f m up, column r %.2f" % [rg.building, rg.corner, ig, Vector2(pg.x - cg.x, pg.z - cg.z).length(), pg.y, col_r])
+	if tg == null or absf(pg.y - 7.0) > 0.01 or col == null or col_r > 0.9 or Vector2(pg.x - cg.x, pg.z - cg.z).length() > 0.01:
+		ok = false
+	# 5. it fires: an Amalgam soldier 60 m out along the first turret's rest yaw
+	var s := Soldier.new()
+	game.add_child(s)
+	var yaw := deg_to_rad(float(sk.rest_yaw_deg))
+	s.global_position = corner + Vector3(sin(yaw), 0, cos(yaw)) * 60.0
+	game.soldiers.soldiers.append(s)
+	for f in 60 * 6:
+		await physics_frame
+	rows.append("fires: %d shots, soldier took %.0f" % [int(t.shots) if t != null else 0, s.taken])
+	if t == null or int(t.shots) < 1:
+		ok = false
+	# 6. wreck rebuilt in place (same index: the AI target and kill records keep their turret)
+	if t != null:
+		ft.take(idx, 1.0e9, "explosive", {})
+	await physics_frame
+	var st_w := String(ft.turrets[idx].state) if idx >= 0 else "?"
+	var tri0 := _tri_count()
+	cs.begin_build()
+	cs.update_ghost(corner)
+	var ir: int = cs.confirm_build()
+	rows.append("wreck (%s) rebuilt: index %d (was %d), state %s, collision unchanged %s" % [st_w, ir, idx, String(ft.turrets[ir].state) if ir >= 0 else "?", str(_tri_count() == tri0)])
+	if st_w != "wreck" or ir != idx or String(ft.turrets[ir].state) == "wreck" or _tri_count() != tri0:
+		ok = false
+	print("CS-BUILD: %s (%s; placed %d, refused %d; control '%s')" % ["PASS" if ok else "FAIL", "; ".join(rows), int(cs.stats.placed), int(cs.stats.refused), CSL.control()])
+
+
+# ---- CS-NAV (CS1 ADD1): runtime turrets, collars and gate columns close their cells on the soldier grid ----------------------------------------------------
+
+## a 15 m path across the socket (4 headings through the corner): the path must go round: no waypoint segment within the base radius of the corner and
+## none through a collar sector. Returns [ok, note]
+func _round(cs_, sk, label: String) -> Array:
+	var org: Vector3 = lay.position
+	var c := Vector2(org.x + float(sk.x), org.z + float(sk.z))
+	var r := 0.9 if bool(sk.gate) else 2.72
+	var bad := 0
+	var lens: Array = []
+	var polys: Dictionary = cs_.nav_polys(sk)
+	for h in [0, 45, 90, 135]:
+		var d := Vector2(cos(deg_to_rad(h)), sin(deg_to_rad(h)))
+		var a := c + d * 7.5
+		var b := c - d * 7.5
+		var path: PackedVector3Array = nav.find_path(Vector3(a.x, 0, a.y), Vector3(b.x, 0, b.y))
+		if path.size() < 1:
+			bad += 1
+			lens.append("none")
+			continue
+		var L := 0.0
+		var through := false
+		var pts: Array = [Vector2(a.x, a.y)]
+		for q in path:
+			pts.append(Vector2(q.x, q.z))
+		for k in pts.size() - 1:
+			var p0: Vector2 = pts[k]
+			var p1: Vector2 = pts[k + 1]
+			L += p0.distance_to(p1)
+			for t in 21:
+				var pp := p0.lerp(p1, float(t) / 20.0)
+				if pp.distance_to(c) < r:
+					through = true
+				for part in polys:
+					if String(part).begins_with("collar") and Geometry2D.is_point_in_polygon(pp, polys[part]):
+						through = true
+		if through:
+			bad += 1
+		lens.append("%d deg %.1f m%s" % [h, L, " THROUGH" if through else ""])
+	return [bad == 0, "%s: %s" % [label, ", ".join(lens)]]
+
+
+func _closed() -> int:
+	return (nav.cls["soldier"].closed as Dictionary).size()
+
+
+func _gate_nav() -> void:
+	await _setup()
+	if ft == null or cs == null or nav == null:
+		print("CS-NAV: FAIL (turret %s, sockets %s, nav %s)" % [str(ft != null), str(cs != null), str(nav != null)])
+		return
+	var rows: Array = []
+	var ok := true
+	for vid in ["v0", "v16"]:
+		var rr := _round(cs, cs.socket_of("firebase_command", vid), "fortress " + vid)
+		rows.append(rr[1])
+		if not rr[0]: ok = false
+	var c0 := _closed()
+	# a turret built at run time on a free corner, then a gate corner (column only)
+	var r0 := {}
+	for r in audit:
+		if String(r.gate_corner) == "no" and String(r.building) == "barracks":
+			r0 = r
+			break
+	var sk = cs.socket_of(String(r0.building), String(r0.corner))
+	var idx: int = ft.add_at_socket(sk)
+	var rb := _round(cs, sk, "built %s/%s" % [r0.building, r0.corner])
+	rows.append(rb[1])
+	if idx < 0 or not rb[0]: ok = false
+	var skg = cs.socket_of("firebase_command", "v3")
+	var ig: int = ft.add_at_socket(skg)
+	var rg := _round(cs, skg, "gate column v3")
+	rows.append(rg[1])
+	if ig < 0 or not rg[0]: ok = false
+	var c1 := _closed()
+	# wreck keeps its cells; the rebuild replaces its obstacles (same ids: the closed count does not grow)
+	ft.take(idx, 1.0e9, "explosive", {})
+	await physics_frame
+	var c_w := _closed()
+	var again: int = ft.add_at_socket(sk)
+	var c_r := _closed()
+	rows.append("soldier cells closed: fortress %d, + built + gate %d, after the wreck %d, after the rebuild %d (index %d -> %d)" % [c0, c1, c_w, c_r, idx, again])
+	if c0 <= 0 or c1 <= c0 or c_w != c1 or c_r != c1 or again != idx: ok = false
+	# vacate: its cells open again and the straight line is back
+	cs.vacate(sk)
+	var c_v := _closed()
+	var org: Vector3 = lay.position
+	var cc := Vector2(org.x + float(sk.x), org.z + float(sk.z))
+	var straight: bool = nav.line_free(Vector3(cc.x + 7.5, 0, cc.y), Vector3(cc.x - 7.5, 0, cc.y))
+	rows.append("vacated: closed %d, straight line across free %s" % [c_v, str(straight)])
+	if c_v >= c_r or not straight: ok = false
+	print("CS-NAV: %s (%s; obstacles %d; control '%s')" % ["PASS" if ok else "FAIL", "; ".join(rows), (nav.obstacles as Dictionary).size(), CSL.control()])
