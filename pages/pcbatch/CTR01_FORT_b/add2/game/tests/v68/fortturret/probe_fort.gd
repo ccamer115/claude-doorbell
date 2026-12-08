@@ -1,0 +1,345 @@
+extends SceneTree
+## V68 FORTTURRET real-game gate (CTR01-FORT, Claude2 8 Dec 2026). The real game, desert play row, survival on, Rim ON (REACH_DESERTRIM_V67=on).
+## Lines: FORT-OFF / FORT-HOOKS / FORT-PLACE / FORT-GROUND / FORT-LOS / FORT-AITARGET / FORT-FIRE / FORT-AIR / FORT-CREDIT / FORT-DAMAGE / FORT-DAMAGE-LOW (+ FORT-SUMMARY). Exit 0 only if every line passes.
+##   godot [--headless --fixed-fps 60] --path . --script res://tests/v68/fortturret/probe_fort.gd [-- --want=off] [--air_s=240]
+## Switch off run: REACH_FORTTURRET_V68 unset (data false) + --want=off -> FORT-OFF PASS only when no turret node exists (today's behaviour).
+## Reds (each must FAIL its line): REACH_FORTTURRET_V68=on with --want=off -> FORT-OFF FAIL; REACH_FORTTURRET_CONTROL=count3 / shift -> FORT-PLACE FAIL;
+##   =center -> FORT-PLACE FAIL (hull overlaps); =nofire -> FORT-FIRE FAIL; =nodamage -> FORT-DAMAGE FAIL; =quiet -> FORT-DAMAGE-LOW FAIL;
+##   =noaitarget -> FORT-AITARGET FAIL; =onecredit -> FORT-CREDIT FAIL.
+const Surv := preload("res://fps/v67/survival/surv.gd")
+const DropInWait := preload("res://tests/v67surv/dropin_wait.gd")
+const FTC := preload("res://fps/v68/fortturret/fortturret.gd")
+const FT := preload("res://fps/v68/fortturret/loader.gd")
+const DLoader := preload("res://sim/v66/desert/loader.gd")
+const Terrain := preload("res://sim/v66/desert/terrain.gd")
+var game: Node
+var want := "on"
+var air_s := 240.0
+var fails := 0
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--want="): want = a.substr(7)
+		if a.begins_with("--air_s="): air_s = float(a.substr(8))
+	if OS.get_environment("REACH_SURVIVAL_V67") == "": OS.set_environment("REACH_SURVIVAL_V67", "on")
+	if OS.get_environment("REACH_DESERTRIM_V67") == "": OS.set_environment("REACH_DESERTRIM_V67", "on")   # demo ground = Rim ON
+	create_timer(1500.0).timeout.connect(func():
+		print("FORT: FAIL (watchdog)")
+		quit(3))
+	root.size = Vector2i(1600, 900)
+	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
+	DropInWait.quiet(game)
+	root.add_child(game)
+	_run.call_deferred()
+
+func _line(tag: String, ok: bool, body: String) -> void:
+	if not ok: fails += 1
+	print("%s: %s (%s)" % [tag, "PASS" if ok else "FAIL", body])
+
+func _run() -> void:
+	var LS = load("res://client/v60/loadscreen/loadscreen.gd") if ResourceLoader.exists("res://client/v60/loadscreen/loadscreen.gd") else null
+	for i in 20: await process_frame
+	var w := 0.0
+	while LS != null and LS.active() and w < 240.0:
+		await create_timer(0.5, true, false, true).timeout
+		w += 0.5
+	load("res://tests/v66common/unpause_v66.gd").unpause(game)
+	print("FORT start: ", await DropInWait.clear(self, game), "; rim env '%s', flag %s, control '%s'" % [OS.get_environment("REACH_DESERTRIM_V67"), FT.flag(), FT.control()])
+	var surv = Surv.get_for(game)
+	var node = game.get_meta("fortturret_v68_node") if game.has_meta("fortturret_v68_node") else null
+	if want == "off":
+		var n_named := 0
+		for n in game.find_children("CTR01_*", "Node3D", true, false): n_named += 1
+		_line("FORT-OFF", node == null and n_named == 0, "turret node %s, CTR01_ nodes %d, survival node %s" % [node != null, n_named, surv != null])
+		quit(0 if fails == 0 else 1)
+		return
+	if surv == null or node == null:
+		_line("FORT-PLACE", false, "survival node %s, turret node %s (flag %s)" % [surv != null, node != null, FT.flag()])
+		quit(1)
+		return
+	_hooks()
+	await _place(node)
+	await _aitarget(node)
+	await _fire(node, surv)
+	await _credit(node, surv)
+	await _damage(node)
+	print("FORT-SUMMARY: ", JSON.stringify(node.summary()))
+	print("FORT: %s (%d lines failed)" % ["PASS" if fails == 0 else "FAIL", fails])
+	quit(0 if fails == 0 else 1)
+
+## ADD2: the 6 marked AI / kill-credit hook lines, each inside the function it belongs to, in the tree this probe runs on (source tree; a packed build
+## can't read its .gd text: the row says so and passes on the counters in FORT-AITARGET instead).
+func _hooks() -> void:
+	var want := [
+		["res://fps/merge02/director.gd", "_enemies_of_build", ".ai_targets(game, team)"],
+		["res://fps/merge02/director.gd", "target_by_id", ".ai_target(game, tid)"],
+		["res://fps/merge02/brain.gd", "_can_see", "e.ft_sees(d, eye)"],
+		["res://fps/merge02/brain.gd", "_perceive", ".near_add(d, s, near)"],
+		["res://fps/v67/survival/survend.gd", "", ".end_kills("],
+		["res://fps/v67/survival/survend.gd", "", ".end_line("]]
+	var notes: Array = []
+	var ok := true
+	var readable := true
+	for w in want:
+		if not FileAccess.file_exists(String(w[0])):
+			readable = false
+			notes.append("%s not readable" % String(w[0]).get_file())
+			continue
+		var lines := FileAccess.get_file_as_string(String(w[0])).split("\n")
+		var found := ""
+		var cur := ""
+		for i in lines.size():
+			var l := lines[i]
+			if l.begins_with("func ") or l.begins_with("static func "):
+				cur = l.get_slice("func ", 1).get_slice("(", 0)
+			if l.contains(String(w[2])) and not l.strip_edges().begins_with("#"):
+				found = "%s:%d in %s" % [String(w[0]).get_file(), i + 1, cur]
+				if String(w[1]) != "" and cur != String(w[1]):
+					found += " (WRONG FUNCTION, want %s)" % String(w[1])
+					ok = false
+		if found == "":
+			found = "%s MISSING %s" % [String(w[0]).get_file(), String(w[2])]
+			ok = false
+		notes.append(found)
+	# brain.gd _perceive: the near_add line must come before the sight loop ("var checked := 0") and after the near list is built
+	if readable:
+		var bl := FileAccess.get_file_as_string("res://fps/merge02/brain.gd")
+		var a := bl.find(".near_add(d, s, near)")
+		var b := bl.find("var checked := 0")
+		if a < 0 or b < 0 or a > b:
+			ok = false
+			notes.append("near_add not before the sight loop (at %d, loop at %d)" % [a, b])
+	_line("FORT-HOOKS", ok, "; ".join(notes))
+
+
+func _own(node) -> Array:
+	var r: Array = []
+	for t in node.turrets:
+		r.append((t.body as CollisionObject3D).get_rid())
+		r.append((t.head_body as CollisionObject3D).get_rid())
+	return r
+
+func _place(node) -> void:
+	var lay: Dictionary = DLoader.json("anvil_layout.json")
+	var fb: Dictionary = Terrain.pois().get("firebase_anvil", {"x": 0.0, "z": 0.0})
+	var org := Vector3(float(fb["x"]), 0.0, float(fb["z"]))
+	var ids: Array = []
+	var worst := 0.0
+	var notes: Array = []
+	for t in node.turrets:
+		ids.append(String(t.vid))
+		var v: Dictionary = {}
+		for row in lay.get("vertices", []):
+			if String(row.get("ring", "")) == "firebase_command" and String(row.get("id", "")) == String(t.vid): v = row
+		var o: Vector2 = FTC.outward(v)
+		var d := 2.75   # the measured stand-off (data offset_m); a change in data must change this line too
+		var want_p := org + Vector3(float(v.get("x", 0.0)) + o.x * d, 0.0, float(v.get("z", 0.0)) + o.y * d)
+		var p: Vector3 = (t.root as Node3D).global_position
+		var off := Vector2(p.x - want_p.x, p.z - want_p.z).length()
+		worst = maxf(worst, off)
+		notes.append("%s (%.2f, %.2f, %.2f) off %.3f m yaw %.1f" % [t.vid, p.x, p.y, p.z, off, rad_to_deg((t.root as Node3D).rotation.y)])
+	var crew := 0
+	for n in node.find_children("*", "", true, false):
+		var nm := String(n.name).to_lower()
+		if nm.contains("seat") or nm.contains("crew") or nm.contains("chair"): crew += 1
+	ids.sort()
+	# overlap with the real world collision (layer 1), every pedestal hull of each turret
+	var space := root.find_world_3d().direct_space_state   # ADD2: the turret node is not a Node3D (PC 17:57Z: PLACE/GROUND/LOS never printed)
+	var own := _own(node)
+	var hits: Array = []
+	for t in node.turrets:
+		var b: StaticBody3D = t.body
+		for o in b.get_shape_owners():
+			for s in b.shape_owner_get_shape_count(o):
+				var q := PhysicsShapeQueryParameters3D.new()
+				q.shape = b.shape_owner_get_shape(o, s)
+				q.transform = b.global_transform * b.shape_owner_get_transform(o)
+				q.collision_mask = 1
+				q.margin = -0.03   # touching the floor/grade is not a clip
+				q.exclude = own
+				for h in space.intersect_shape(q, 16):
+					var c = h.get("collider")
+					var nm2 := String((c as Node).name) if c is Node else "?"
+					if nm2.to_lower().contains("terrain") or nm2.to_lower().contains("ground") or c is not Node: continue
+					hits.append("%s:%s" % [t.vid, (c as Node).get_path()])
+	var ok: bool = ids == ["v0", "v16"] and node.turrets.size() == 2 and worst < 0.05 and crew == 0 and hits.is_empty()
+	_line("FORT-PLACE", ok, "count %d %s; %s; crew/seat nodes %d; clips with world bodies %d %s; control '%s'" % [node.turrets.size(), str(ids), " | ".join(notes), crew, hits.size(), str(hits.slice(0, 6)), FT.control()])
+	# ground: the pedestal foot corners sit on the real ground (Rim ON), within 0.15 m
+	var gnotes: Array = []
+	var gworst := 0.0
+	var foot: Array = FT.hulls().get("intact_pedestal", [[]])[0]
+	var mn := Vector2(INF, INF)
+	var mx := Vector2(-INF, -INF)
+	for pt in foot:
+		mn = Vector2(minf(mn.x, float(pt[0])), minf(mn.y, float(pt[2])))
+		mx = Vector2(maxf(mx.x, float(pt[0])), maxf(mx.y, float(pt[2])))
+	for t in node.turrets:
+		var tr: Transform3D = (t.root as Node3D).global_transform
+		var gaps: Array = []
+		for c in [Vector3(mn.x, 0, mn.y), Vector3(mx.x, 0, mn.y), Vector3(mn.x, 0, mx.y), Vector3(mx.x, 0, mx.y)]:
+			var p: Vector3 = tr * c
+			var rq := PhysicsRayQueryParameters3D.create(p + Vector3(0, 4, 0), p - Vector3(0, 6, 0), 1, own)
+			var hit := space.intersect_ray(rq)
+			var gap: float = (p.y - (hit.position as Vector3).y) if hit.has("position") else 99.0
+			gworst = maxf(gworst, absf(gap))
+			gaps.append("%.2f" % gap)
+		gnotes.append("%s foot gaps %s" % [t.vid, ", ".join(gaps)])
+	_line("FORT-GROUND", gworst <= 0.15, "want |gap| <= 0.15 m under the 4 foot corners: %s; worst %.2f m (rim env '%s')" % [" | ".join(gnotes), gworst, OS.get_environment("REACH_DESERTRIM_V67")])
+	# line of fire: 36 rays per turret from the muzzle height, 60 m out, every 10 deg of azimuth (layout frame, +X = east); own ring stops none to the east half
+	var lnotes: Array = []
+	var own_block := 0
+	var arc_min := 999
+	for t in node.turrets:
+		var m: Vector3 = (t.muzzle as Node3D).global_position
+		var p0: Vector3 = (t.root as Node3D).global_position
+		var from := Vector3(p0.x, m.y, p0.z)
+		var clear := 0
+		var run := 0
+		var best := 0
+		for k in range(-9, 10):   # -90..+90 deg round east
+			var a := deg_to_rad(float(k) * 10.0)
+			var to := from + Vector3(cos(a), 0, sin(a)) * 60.0
+			var h := space.intersect_ray(PhysicsRayQueryParameters3D.create(from, to, 1, own))
+			if h.is_empty():
+				clear += 1
+				run += 1
+				best = maxi(best, run)
+			else:
+				run = 0
+				if (h.position as Vector3).distance_to(from) < 20.0: own_block += 1
+		arc_min = mini(arc_min, best * 10)
+		lnotes.append("%s clear %d/19, widest clear arc %d deg" % [t.vid, clear, best * 10])
+	_line("FORT-LOS", own_block == 0 and arc_min >= 45, "muzzle-height rays 60 m round east: %s; stopped within 20 m (own walls) %d" % [" | ".join(lnotes), own_block])
+
+## Claude1 ruling 8 Dec 12:28Z: Amalgam ground units in range pick a turret as a target at least once. The turrets hold fire during this row
+## (physics off) so the grunts live long enough to choose; 4 grunts 100 m east of v0, 30 s.
+func _aitarget(node) -> void:
+	node.set_physics_process(false)
+	var d = game.soldiers
+	var p: Vector3 = (node.turrets[0].root as Node3D).global_position
+	var grunts: Array = []
+	for i in 4:
+		var at := p + Vector3(100.0, 0.0, (float(i) - 1.5) * 4.0)
+		at.y = Surv.ground(at)
+		var s = d.spawn("cov_grunt", "plasma_rifle", at, -PI / 2.0, "fortturret_ai_probe", i == 0)
+		if s != null: grunts.append(s)
+	var picked := {}
+	var t := 0.0
+	var hp0: float = float(node.turrets[0].hp) + float(node.turrets[1].hp)
+	for k in FTC.ai_diag.keys():   # ADD2 hook gauge from here on
+		FTC.ai_diag[k] = -1.0 if k == "first_far_m" else 0
+	var think0: Array = []
+	for s in grunts:
+		think0.append(float(s.brain.get("last_think")) if s.get("brain") != null and s.brain.get("last_think") != null else -1.0)
+	var in_enemies := 0
+	for e in d.enemies_of("cov"):
+		if e is FTC.AiTarget: in_enemies += 1
+	while t < 30.0 and picked.is_empty():
+		await create_timer(0.25, true, false, true).timeout
+		t += 0.25
+		for s in grunts:
+			if is_instance_valid(s) and s.alive and s.get("brain") != null:
+				var tid := int(s.brain.target_id)
+				if tid <= -1100 and tid > -1200:
+					picked[int(s.id)] = tid
+	var thinking := 0
+	var gnote: Array = []
+	for i in grunts.size():
+		var s = grunts[i]
+		if not is_instance_valid(s):
+			gnote.append("gone")
+			continue
+		var lt: float = float(s.brain.get("last_think")) if s.get("brain") != null and s.brain.get("last_think") != null else -1.0
+		if lt > float(think0[i]): thinking += 1
+		gnote.append("id %s team %s alive %s at %.0f m, target %s, beliefs %d" % [str(s.id), str(s.team), str(s.alive), (s.global_position as Vector3).distance_to(p),
+			str(s.brain.target_id) if s.get("brain") != null else "?", (s.brain.beliefs as Dictionary).size() if s.get("brain") != null and s.brain.get("beliefs") != null else -1])
+	var diag := "grunts thinking %d/%d; turrets in enemies_of(cov) %d; hook calls %s; grunts [%s]" % [thinking, grunts.size(), in_enemies, JSON.stringify(FTC.ai_diag), " | ".join(gnote)]
+	await create_timer(3.0, true, false, true).timeout   # a few rounds at the turret
+	var hit: float = hp0 - float(node.turrets[0].hp) - float(node.turrets[1].hp)
+	node.set_physics_process(true)
+	_line("FORT-AITARGET", grunts.size() > 0 and not picked.is_empty(), "Amalgam grunts spawned %d (100 m east of v0, turrets holding fire); picked a turret %s after %.2f s; turret hp lost in the next 3 s %.0f; offered %d; control '%s'; %s" % [grunts.size(), str(picked), t, hit, int(node.fstats.get("ai_offered", 0)), FT.control(), diag])
+
+
+func _fire(node, surv) -> void:
+	var d = game.soldiers
+	var targets: Array = []
+	for t in node.turrets:
+		var p: Vector3 = (t.root as Node3D).global_position
+		for i in 3:
+			var at := p + Vector3(220.0, 0.0, (float(i) - 1.0) * 5.0)
+			at.y = Surv.ground(at)
+			var s = d.spawn("cov_grunt", "plasma_rifle", at, -PI / 2.0, "fortturret_probe_%s" % t.vid, i == 0)
+			if s != null: targets.append(s)
+	var g0 := int(node.fstats.shots_ground)
+	var k0 := int(node.stats.get("kills", 0))
+	var hurt := 0
+	var t := 0.0
+	while t < 45.0:
+		await create_timer(0.5, true, false, true).timeout
+		t += 0.5
+		hurt = 0
+		for s in targets:
+			if not is_instance_valid(s) or not s.alive or float(s.get("hp") if s.get("hp") != null else 100.0) < float(s.get("max_hp") if s.get("max_hp") != null else 100.0): hurt += 1
+		if hurt == targets.size(): break
+	var shots := int(node.fstats.shots_ground) - g0
+	var per: Array = []
+	for tt in node.turrets: per.append("%s %d" % [tt.vid, int(tt.shots)])
+	_line("FORT-FIRE", targets.size() > 0 and shots > 0 and hurt >= 1, "Amalgam grunts spawned %d (220 m east); ground shots %d in %.1f s; hurt or dead %d; kills %d; per turret %s; control '%s'" % [targets.size(), shots, t, hurt, int(node.stats.get("kills", 0)) - k0, ", ".join(per), FT.control()])
+	var a0 := int(node.fstats.shots_air)
+	t = 0.0
+	while t < air_s and int(node.fstats.shots_air) == a0:
+		await create_timer(1.0, true, false, true).timeout
+		t += 1.0
+	_line("FORT-AIR", int(node.fstats.shots_air) > a0, "flak shots at Amalgam craft %d within %.0f s (survival clock %.1f; air targets seen %d)" % [int(node.fstats.shots_air) - a0, t, float(surv.clock), int(node.fstats.targets_air)])
+
+## Claude1 8 Dec 12:36Z: each kill goes to the turret that made it. Scan held; one v16 heavy round at a grunt 200 m east of it, stepped through the
+## real _tick_rounds -> _hit -> _explode. The kill must be v16's: its count, the director's kill record (killer -1101), the end-screen line.
+func _credit(node, surv) -> void:
+	node.set_physics_process(false)
+	var t1: Dictionary = node.turrets[1]
+	var at: Vector3 = (t1.root as Node3D).global_position + Vector3(200.0, 0.0, 0.0)
+	at.y = Surv.ground(at)
+	var g = game.soldiers.spawn("cov_grunt", "plasma_rifle", at, -PI / 2.0, "fortturret_credit_probe", true)
+	for i in 3: await physics_frame
+	var k0 := [int(node.turrets[0].kills), int(t1.kills)]
+	var dk0: int = game.soldiers.kills.size()
+	if g != null:
+		var mz: Vector3 = (t1.muzzle as Node3D).global_position
+		var c: Dictionary = FT.val("ground", {})
+		var aim: Vector3 = (g as Node3D).global_position + Vector3(-2.0, 0.0, 0.0)
+		node.rounds.append({"p": mz, "v": (aim - mz).normalized() * float(c.get("speed_mps", 420.0)), "left": 2.0, "kind": "heavy", "cfg": c, "ft": 1})
+		for f in 180:
+			node._tick_rounds(1.0 / 60.0)
+			await physics_frame
+			if not is_instance_valid(g) or not g.alive:
+				break
+	var by16 := 0
+	var by0 := 0
+	for k in range(dk0, game.soldiers.kills.size()):
+		if int(game.soldiers.kills[k][1]) == -1101: by16 += 1
+		if int(game.soldiers.kills[k][1]) == -1100: by0 += 1
+	var out := PackedStringArray()
+	FTC.end_line(surv, out)
+	var line := out[0] if out.size() > 0 else ""
+	node.set_physics_process(true)
+	var dead: bool = g != null and (not is_instance_valid(g) or not g.alive)
+	_line("FORT-CREDIT", dead and int(t1.kills) - k0[1] == 1 and int(node.turrets[0].kills) == k0[0] and by16 == 1 and by0 == 0, "one v16 heavy round at a grunt 200 m east: dead %s; kills v0 +%d, v16 +%d; director kill records killer -1101 %d, -1100 %d; end screen '%s'; control '%s'" % [str(dead), int(node.turrets[0].kills) - k0[0], int(t1.kills) - k0[1], by16, by0, line, FT.control()])
+
+
+func _damage(node) -> void:
+	var VD = load("res://fps/v58/vehdmg_v58.gd")
+	var t1: Dictionary = node.turrets[1]
+	var hp0 := float(t1.hp)
+	var took: float = VD.damage(game, t1.body, 300.0, "heavy", {"team": "cov", "id": -1, "label": "probe"})
+	var friendly: float = VD.damage(game, t1.body, 300.0, "heavy", {"team": "unsc", "id": -1, "label": "probe"})
+	var hp1 := float(t1.hp)
+	var other := String(node.turrets[0].state)
+	_line("FORT-DAMAGE", took > 0.0 and absf(hp0 - hp1 - took) < 0.01 and friendly == 0.0 and other == "intact", "VEHDMG.damage 300 heavy on %s -> %.1f taken (hp %.0f -> %.0f); friendly %.1f; other turret %s; control '%s'" % [t1.vid, took, hp0, hp1, friendly, other, FT.control()])
+	# down to 25%: it must keep firing (Claude1 ruling 8 Dec 12:28Z: no partial-disable state); a fresh grunt 200 m east of it gives it a target
+	VD.damage(game, t1.body, float(t1.hp) - float(t1.max) * 0.25, "heavy", {"team": "cov", "id": -1, "label": "probe"})
+	var at: Vector3 = (t1.root as Node3D).global_position + Vector3(200.0, 0.0, 0.0)
+	at.y = Surv.ground(at)
+	game.soldiers.spawn("cov_grunt", "plasma_rifle", at, -PI / 2.0, "fortturret_low_probe", true)
+	var s0 := int(t1.shots)
+	await create_timer(10.0, true, false, true).timeout
+	_line("FORT-DAMAGE-LOW", String(t1.state) == "intact" and int(t1.shots) > s0, "%s at %.0f / %.0f hp: state %s (want intact), shots in 10 s %d (want > 0); control '%s'" % [t1.vid, float(t1.hp), float(t1.max), t1.state, int(t1.shots) - s0, FT.control()])
