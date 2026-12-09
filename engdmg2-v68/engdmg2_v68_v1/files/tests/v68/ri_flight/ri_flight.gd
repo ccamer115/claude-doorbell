@@ -17,6 +17,9 @@ var clip := false
 var mix := ""
 var alt_arg := -1.0
 var walk_arg := false
+var bat_arg := ""
+var crawl_t := -1.0   # v1.6: seconds since the craft last entered CRAWL (-1 = not in crawl)
+var crawl_n := 0
 var start_pos := Vector3.ZERO
 var wd_s := 240.0
 var done := false
@@ -61,6 +64,7 @@ func _initialize() -> void:
 		elif s.begins_with("--control="): control = s.substr(10).to_lower()
 		elif s.begins_with("--mix="): mix = s.substr(6).to_lower()
 		elif s.begins_with("--alt="): alt_arg = float(s.substr(6))
+		elif s.begins_with("--bat="): bat_arg = s.substr(6)
 		elif s == "--walk": walk_arg = true
 		elif s.begins_with("--watchdog="): wd_s = float(s.substr(11))
 		elif s == "--clip": clip = true
@@ -104,6 +108,26 @@ func _env() -> void:
 	for k in ["REACH_DESERTGAME_V66", "REACH_AIRDMG_V66", "REACH_ENGINEDMG_V66", "REACH_FLIGHTDMG_V67", "REACH_CRAFTW1_ROSTER_V66", "REACH_CRAFTW1_V66", "REACH_CRAFTW1_ZONES_V66", "REACH_CRAFTW1_WALK_V66", "REACH_VEHSWEEP_FLIGHT_V66"]:   # v1.4: V67S4h PLAY.bat sets VEHSWEEP_FLIGHT (dropmode open_air(): Z works in the desert sky)
 		OS.set_environment(k, "on")
 	OS.set_environment("REACH_DESERT_SOLDIERS", "4")   # the fewest the desert allows: nobody should be shooting at the craft while it is measured
+	# v1.6: --bat=<PLAY.bat path> sets every `set REACH_*=...` line of the bat Costa plays, so the flags match real play (the row's own switches
+	# and REACH_DESERT_SOLDIERS below still win). Logged: how many and which.
+	if bat_arg != "":
+		var f := FileAccess.open(bat_arg, FileAccess.READ)
+		if f == null:
+			print("ri_flight: --bat %s could not be read" % bat_arg)
+		else:
+			var got: PackedStringArray = []
+			for line in f.get_as_text().split("\n"):
+				var l := line.strip_edges()
+				var low := l.to_lower()
+				if low.begins_with("set "):
+					l = l.substr(4).strip_edges().trim_prefix("\"").trim_suffix("\"")
+				if l.to_upper().begins_with("REACH_") and l.contains("="):
+					var k := l.get_slice("=", 0).strip_edges().to_upper()
+					var v := l.substr(l.find("=") + 1).strip_edges()
+					if k != "REACH_DESERT_SOLDIERS":
+						OS.set_environment(k, v)
+						got.append("%s=%s" % [k, v])
+			print("ri_flight: --bat set %d REACH_ vars: %s" % [got.size(), " ".join(got)])
 	match row:
 		"e2_recover":
 			OS.set_environment("REACH_ENGDMG2_V68", "on")
@@ -172,7 +196,15 @@ func eng(id: String) -> Dictionary:
 func poll() -> void:
 	min_agl = minf(min_agl, agl())
 	if String(craft.get("crash_state")) == "crawl":
+		if crawl_t < 0.0:
+			crawl_n += 1
+			_log("CRAWL entered (%d): msg '%s' speed %.1f AGL %.1f closing %.2f last gscrape %s" % [crawl_n, str(craft.get("flight_message")), speed(), agl(), float(craft.get("crash_closing")) if craft.get("crash_closing") != null else -1.0, str(gs_seen[gs_seen.size() - 1]) if not gs_seen.is_empty() else "none"])
+			crawl_t = 0.0
+		crawl_t += 1.0 / 60.0
 		crawl_seen = true
+	elif crawl_t >= 0.0:
+		_log("CRAWL cleared after %.1f s: msg '%s'" % [crawl_t, str(craft.get("flight_message"))])
+		crawl_t = -1.0
 	if GS != null:
 		var rows: Array = GS.log_rows
 		if rows.size() > gs_last:
@@ -418,6 +450,14 @@ func calibrate_pitch() -> void:
 	await physics_frame
 	await physics_frame
 	var d := float(craft.pitch_pending) - p0
+	if absf(d) < 1e-5:   # v1.6: this build's FLIGHT may not keep pitch_pending: measure the nose itself over half a second instead
+		var r0 := pitch_rad()
+		RI.look(Vector2(0, -30.0))
+		await RI.frames(self, 30)
+		var dr := pitch_rad() - r0
+		_log("pitch_pending did not move; the nose moved %.4f rad for 30 px (pitch_velocity %s)" % [dr, str(craft.get("pitch_velocity"))])
+		if absf(dr) > 1e-4:
+			d = absf(dr)
 	if d > 1e-5:
 		gain = d / 30.0
 	else:
@@ -481,6 +521,10 @@ func to_flight(want: float, hold_agl: float) -> bool:
 		await physics_frame
 		poll()
 		f += 1
+		if f % 60 == 0:   # v1.6 (PC: 4.4 m/s after 40 s of W without flyfeel): what the plane tick is being asked and doing
+			var cmd: Dictionary = load("res://fps/systems/input_router.gd").command(false)
+			var tu: Dictionary = craft.tuning
+			_log("flight t %.0f s: speed %.1f real %.1f throttle %.2f move %s flight_state %s crash_state '%s' mode %s max %.0f acc %.2f dec %.2f boost %s W %s msg '%s'" % [f / 60.0, speed(), float(craft.get("real_speed")) if craft.get("real_speed") != null else -1.0, float(craft.get("throttle")), str(cmd.get("move", "?")), str(craft.get("flight_state")), str(craft.get("crash_state")), str(craft.dropmode_v65.mode) if craft.get("dropmode_v65") != null else "-", float(tu.get("maximum", -1)), float(tu.get("acceleration", -1)), float(tu.get("deceleration", -1)), str(craft.get("boost_active")), str(Input.is_key_pressed(KEY_W)), str(craft.get("flight_message"))])
 		if cstate() != "ok":
 			return false
 	_log("FLIGHT at %.1f m/s, %.0f m AGL after %.1f s" % [speed(), agl(), f / 60.0])
@@ -745,7 +789,7 @@ func _row_strike_recover() -> void:
 		await physics_frame
 		poll()
 		f += 1
-		if cstate() == "ok" and not crawl_seen and float((craft.velocity as Vector3).y) > 1.0 and agl() > agl0 + 12.0 and speed() > 25.0:
+		if cstate() == "ok" and crawl_t < 0.0 and float((craft.velocity as Vector3).y) > 1.0 and agl() > agl0 + 12.0 and speed() > 25.0:   # v1.6: crawl judged NOW (the game clears it after free_s); crawl_n says if it happened
 			climb_ok += 1
 			if climb_ok > 30 and t_ok < 0.0:
 				t_ok = f / 60.0
@@ -754,7 +798,7 @@ func _row_strike_recover() -> void:
 			climb_ok = 0
 		if cstate() in ["down", "gone"]:
 			break
-	var txt := "bands %s | state %s crawl %s | AGL %.0f -> %.0f m, vy %.1f, speed %.1f | %s | recovered %s%s" % [",".join(bands()), cstate(), str(crawl_seen), agl0, agl(), float((craft.velocity as Vector3).y), speed(), " / ".join(tried), "at %.1f s" % t_ok if t_ok >= 0.0 else "NO", " (no mouse pull-up sent)" if not real else ""]
+	var txt := "bands %s | state %s crawl now %s (entered %d times) | AGL %.0f -> %.0f m, vy %.1f, speed %.1f | %s | recovered %s%s" % [",".join(bands()), cstate(), str(crawl_t >= 0.0), crawl_n, agl0, agl(), float((craft.velocity as Vector3).y), speed(), " / ".join(tried), "at %.1f s" % t_ok if t_ok >= 0.0 else "NO", " (no mouse pull-up sent)" if not real else ""]
 	_finish("PASS" if t_ok >= 0.0 else "FAIL", txt)
 
 

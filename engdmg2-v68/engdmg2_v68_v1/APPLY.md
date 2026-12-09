@@ -4,6 +4,9 @@ Fiction: Project Reach is a video game. Built 9 Dec 2026 by the cloud thread "Bu
 (claude-doorbell `pages`: pages/pcbatch/engdmg_handoff/ENGDMG_HANDOFF_20261209T1146Z.md) and the F1 v3 files, which are byte-identical to the laptop master.
 **Gauged in cloud Godot 4.7.2 on the 28 Nov snapshot + ENGDMG hooks + F1 v3 (no art: a box stands in). Not run in the real game yet.**
 
+## v1.6 (9 Dec ~15:20Z, driver only)
+- `--bat=<PLAY.bat>` imports the bat's REACH_ env (run every row with it). Diagnostics for FLIGHT speed, pitch gain and CRAWL cause. The recover verdict judges crawl as it is at the end, not "ever".
+
 ## v1.5 (9 Dec ~14:50Z)
 - Driver: e2_recover diagnostics every 0.5 s after K; a stuck pause names the visible menus. engdmg2.gd gets a diagnostic counter (e2_ticks, the down_tick calls while going down), and nothing else changes. The driver works without it (it prints -1), so fold2 can keep its engdmg2.gd for the cut.
 
