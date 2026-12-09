@@ -4,11 +4,13 @@
 param([Parameter(Mandatory=$true)][string]$Tree, [ValidateSet('apply', 'putback')][string]$Mode = 'apply', [switch]$DryRun)
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $pkg = Join-Path $root 'tree'; $pb = Join-Path $root 'putback'
-function H($p) { (Get-FileHash $p -Algorithm SHA256).Hash.ToLower() }
+## MOTH_V68b (Claude1 9 Dec): the old helper was named H, but PowerShell's built-in alias h (Get-History) wins over a function, so every hash call
+## ran Get-History with a path (type-conversion error, 0 MASTER). Renamed; -LiteralPath so [ ] in paths are not wildcards.
+function Get-Sha256Lc([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() }
 $bad = @()
 foreach ($f in Get-ChildItem $pb -Recurse -File) {
   $rel = $f.FullName.Substring($pb.Length + 1); $t = Join-Path $Tree $rel
-  if (Test-Path $t) { $h = H $t; if ($h -ne (H $f.FullName) -and $h -ne (H (Join-Path $pkg $rel))) { $bad += $rel } }
+  if (Test-Path -LiteralPath $t) { $h = Get-Sha256Lc $t; if ($h -ne (Get-Sha256Lc $f.FullName) -and $h -ne (Get-Sha256Lc (Join-Path $pkg $rel))) { $bad += $rel } }
 }
 if ($bad.Count -gt 0) { "APPLY_MO $Mode REFUSED: OTHER (changed since MOTH_IN): $($bad -join ', ')"; exit 2 }
 $src = if ($Mode -eq 'apply') { $pkg } else { $pb }
@@ -18,6 +20,6 @@ foreach ($f in Get-ChildItem $src -Recurse -File) {
   if ($DryRun -or $env:DRYRUN -eq '1') { "DRYRUN copy $rel"; continue }
   New-Item -ItemType Directory -Force (Split-Path $t) | Out-Null
   Copy-Item -LiteralPath $f.FullName -Destination $t -Force
-  if ((H $t) -eq (H $f.FullName)) { $ok++ } else { "COPY BAD $rel" }
+  if ((Get-Sha256Lc $t) -eq (Get-Sha256Lc $f.FullName)) { $ok++ } else { "COPY BAD $rel" }
 }
 "APPLY_MO ${Mode}: $ok of $n files copied and sha-checked"

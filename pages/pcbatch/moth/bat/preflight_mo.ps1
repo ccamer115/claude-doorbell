@@ -6,15 +6,17 @@ param([Parameter(Mandatory=$true)][string]$Tree)
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $pkg = Join-Path $root 'tree'; $pb = Join-Path $root 'putback'
 $out = Join-Path $root 'logs'; New-Item -ItemType Directory -Force $out | Out-Null
-function H($p) { (Get-FileHash $p -Algorithm SHA256).Hash.ToLower() }
+## MOTH_V68b (Claude1 9 Dec): the old helper was named H, but PowerShell's built-in alias h (Get-History) wins over a function, so every hash call
+## ran Get-History with a path (type-conversion error, 0 MASTER). Renamed; -LiteralPath so [ ] in paths are not wildcards.
+function Get-Sha256Lc([string]$p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLower() }
 $rows = foreach ($f in Get-ChildItem $pkg -Recurse -File) {
   $rel = $f.FullName.Substring($pkg.Length + 1); $t = Join-Path $Tree $rel
-  $st = if (-not (Test-Path $t)) { 'MISSING' } elseif ((H $t) -eq (H $f.FullName)) { 'SAME' } else { 'DIFF' }
+  $st = if (-not (Test-Path -LiteralPath $t)) { 'MISSING' } elseif ((Get-Sha256Lc $t) -eq (Get-Sha256Lc $f.FullName)) { 'SAME' } else { 'DIFF' }
   '{0,-8} {1}' -f $st, ($rel -replace '\\', '/')
 }
 foreach ($f in Get-ChildItem $pb -Recurse -File) {
   $rel = $f.FullName.Substring($pb.Length + 1); $t = Join-Path $Tree $rel; $m = Join-Path $pkg $rel
-  $st = if (-not (Test-Path $t)) { 'MISSING' } else { $h = H $t; if ($h -eq (H $f.FullName)) { 'MASTER (not applied)' } elseif ($h -eq (H $m)) { 'MOTH (applied)' } else { 'OTHER (changed since MOTH_IN: stop, ask)' } }
+  $st = if (-not (Test-Path -LiteralPath $t)) { 'MISSING' } else { $h = Get-Sha256Lc $t; if ($h -eq (Get-Sha256Lc $f.FullName)) { 'MASTER (not applied)' } elseif ($h -eq (Get-Sha256Lc $m)) { 'MOTH (applied)' } else { 'OTHER (changed since MOTH_IN: stop, ask)' } }
   $rows += ('STATE {0} {1}' -f ($rel -replace '\\', '/'), $st)
 }
 $need = @('fps/v68/nohandover/nohandover.gd', 'fps/v65/dropmode/loader.gd', 'fps/v67/flightctl', 'fps/v66/names/names.gd', 'fps/v66/names/names_translation.gd',

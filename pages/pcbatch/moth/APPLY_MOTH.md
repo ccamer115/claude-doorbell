@@ -29,3 +29,8 @@ New test files (change nothing in play): tests/v68moth/gauge_moth.gd, flylab_gam
 ## Needs
 
 The rows use the desert play row's env (`v66_desert_play_medium`, applied by the gauge itself) plus `REACH_DESERTRIM_V67=on` (demo ground rule). No other package needed. Not tied to SHELLOPEN / BLASTCOVER / EDGECAPS.
+
+
+## MOTH_V68b (Claude 1, 9 Dec 2026)
+
+Only the three PowerShell helpers changed (preflight_mo.ps1, apply_mo.ps1, names_putback_row.ps1): their hash helper was named `H`, which PowerShell's built-in alias `h` (Get-History) overrides, so every hash call failed with a type-conversion error and preflight read 0 MASTER. Renamed to `Get-Sha256Lc`, with -LiteralPath. Tested with pwsh 7.4 on a fake tree: preflight 4 MASTER, apply 9 of 9, preflight 4 MOTH, putback refuses an OTHER file. Game files and rows are unchanged.
