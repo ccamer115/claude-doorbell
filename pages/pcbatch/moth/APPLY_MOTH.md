@@ -34,3 +34,13 @@ The rows use the desert play row's env (`v66_desert_play_medium`, applied by the
 ## MOTH_V68b (Claude 1, 9 Dec 2026)
 
 Only the three PowerShell helpers changed (preflight_mo.ps1, apply_mo.ps1, names_putback_row.ps1): their hash helper was named `H`, which PowerShell's built-in alias `h` (Get-History) overrides, so every hash call failed with a type-conversion error and preflight read 0 MASTER. Renamed to `Get-Sha256Lc`, with -LiteralPath. Tested with pwsh 7.4 on a fake tree: preflight 4 MASTER, apply 9 of 9, preflight 4 MOTH, putback refuses an OTHER file. Game files and rows are unchanged.
+
+## MOTH_V68c (Claude 1, 9 Dec 2026): test-setup fixes after the PC's V68b run, plus one game fix
+
+The V68b run applied cleanly but every flight, dive and names row failed for setup reasons:
+- **Paused game.** demo.gd pauses itself when the window loses focus (unattended runs) and the desert loads behind the Esc menu. New `tests/v68moth/pause_guard.gd` resumes the game every frame it finds it paused (close_menu(), then set_paused(false), as engdmg2 driver v2.2; no Esc taps) and logs each resume (`... pause guard: ...`). Used by gauge_moth.gd and the new `tests/v68moth/gauge_dive_moth.gd`.
+- **One seat per run.** gauge_moth.gd: if release() leaves the seat, the body is put back on foot (setup, logged). probe_moth_names.gd: release() after a refused exit, so the second Moth seats.
+- **JSDIVE.** mo10/mo11 now run `tests/v68moth/gauge_dive_moth.gd`: the 7 Dec master gauge unchanged, plus the guard and FLIGHT mode for a dropmode craft before each window (with nohandover on the Moth stays in HOVER until Z, so jetstall did not apply).
+- **Game fix (names leak, real):** the Esc menu's review-start list (fps/ui/hud.gd) showed raw ids `banshee` / `space_banshee`. With names on it now draws them through names (Moth, Space Moth; other ids get their player names too). hud.gd master sha a4387b31 -> 8796cecc; it is now the 5th game file (MASTER/MOTH/OTHER check and put-back cover it).
+
+Preflight before apply: 5 MASTER. After: 5 MOTH. Rows as before (ROWS_MOTH.md).
