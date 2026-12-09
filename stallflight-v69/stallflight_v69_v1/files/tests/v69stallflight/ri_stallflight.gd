@@ -168,17 +168,44 @@ func _enter_nohelp(vs_guess: float) -> bool:
 		return false
 	_where = "sf first pull-out"
 	f = 0
+	var low := agl()
 	while f < 3600 and cstate() == "ok" and not crawl_seen and agl() > 30.0:
-		ease_to(4.0)
+		ease_to(0.0)
 		await physics_frame
 		poll()
 		f += 1
-		if pitch_rad() >= 0.0 and float((craft.velocity as Vector3).y) > -2.0:
+		low = minf(low, agl())
+		if f % 120 == 0:
+			_log("sf pull-out t %.0f s: %.0f m/s, nose %+.0f deg, AoA %+.0f, sink %.0f m/s, AGL %.0f" % [f / 60.0, air(), rad_to_deg(pitch_rad()), aoa(), -float((craft.velocity as Vector3).y), agl()])
+		if rad_to_deg(pitch_rad()) >= -5.0:
 			break
-	enter_drop = agl0 - min_agl
+	_log("sf pull-out: nose up to %+.0f deg after %.1f s more at %.0f m/s, AGL %.0f" % [rad_to_deg(pitch_rad()), f / 60.0, air(), agl()])
+	# the Drawbridge on the lab numbers cannot hold level under about 1.8 x stall speed even at full throttle: a pilot keeps the nose a little down until the speed is there
+	_where = "sf settle"
+	f = 0
+	while f < 3600 and cstate() == "ok" and not crawl_seen and agl() > 150.0 and air() < 2.6 * vs:   # a 6 deg dive to 2.6 x stall speed (cloud arm `entry` flies this same law)
+		ease_to(-6.0)
+		await physics_frame
+		poll()
+		f += 1
+		low = minf(low, agl())
+		if f % 300 == 0:
+			_log("sf settle t %.0f s: %.0f m/s, nose %+.0f deg, AoA %+.0f, sink %.0f m/s, AGL %.0f" % [f / 60.0, air(), rad_to_deg(pitch_rad()), aoa(), -float((craft.velocity as Vector3).y), agl()])
+	enter_agl = agl() - 40.0
+	var g := 0
+	while g < 1800 and cstate() == "ok" and not crawl_seen and agl() > 30.0:
+		fly_level(enter_agl, vs)
+		await physics_frame
+		poll()
+		g += 1
+		low = minf(low, agl())
+		if absf(float((craft.velocity as Vector3).y)) < 4.0 and absf(agl() - enter_agl) < 15.0:
+			break
+	f += g
+	enter_drop = agl0 - low
 	enter_agl = agl()
-	_log("sf pull-out: level after %.1f s more at %.0f m/s, AGL %.0f; the whole entry cost %.0f m" % [f / 60.0, air(), agl(), enter_drop])
-	return cstate() == "ok" and not crawl_seen and pitch_rad() >= -0.05 and air() >= vs
+	_log("sf entry: flying level after %.1f s more at %.0f m/s, AGL %.0f; the whole entry cost %.0f m" % [f / 60.0, air(), agl(), enter_drop])
+	return cstate() == "ok" and not crawl_seen and air() >= 1.8 * vs and not bool(sfs().get("stalled", false))
 
 
 ## --jets: the optional transition. The driver's own to_flight (Z, W, height held by the mouse) while the lift jets carry it, then a shallow dive
@@ -220,12 +247,22 @@ func _more_height(want: float) -> void:
 
 
 ## Level flight at full throttle (W stays held from to_flight) for `secs`, the height held by the mouse. Returns the mean airspeed of the last 3 s.
+## Level flight the way a pilot flies a heavy craft: hold the height by the stick, but under 2 x stall speed the nose goes 6 deg down to buy
+## speed first (the Drawbridge cannot hold level there at all). Never pulls past the eased angle of attack.
+func fly_level(hold_agl: float, vs: float) -> void:
+	var tgt := alt_pitch(hold_agl)
+	if air() < 2.0 * vs:
+		tgt = minf(tgt, -6.0)
+	ease_to(tgt)
+
+
 func _cruise(secs: float, hold_agl: float) -> float:
 	var sum := 0.0
 	var n := 0
 	var total := int(secs * 60.0)
+	var vs := float(sfs().get("vs", 64.0))
 	for f in total:
-		servo(alt_pitch(hold_agl))
+		fly_level(hold_agl, vs)
 		await physics_frame
 		poll()
 		if f >= total - 180:

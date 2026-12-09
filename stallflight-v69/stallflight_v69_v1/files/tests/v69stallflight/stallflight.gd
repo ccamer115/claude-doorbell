@@ -48,6 +48,8 @@ class Rig extends Node3D:
 	var craft = null
 	var pull := 0.0
 	var ease := 0.0
+	var tgt_on := false
+	var tgt := 0.0
 	var shift := false   # the pilot holds the Shift boost key
 	var lever := -1.0   # >= 0: the throttle lever is held here (the W/S keys are not pressed in these arms)
 	var rec: Array = []
@@ -57,6 +59,11 @@ class Rig extends Node3D:
 		craft.in_space = false
 		if lever >= 0.0:
 			craft.throttle = lever
+		if tgt_on:   # the in-game rows' pilot: steer the nose to tgt (at most 4 deg ahead), no pull past 12 deg of angle of attack
+			var now := rad_to_deg(asin(clampf((-craft.global_basis.z).y, -1.0, 1.0)))
+			var a := float(craft.get_meta("sf69", {}).get("aoa", 0.0))
+			if not ((tgt > now and a > 12.0) or (tgt < now and a < -12.0)):
+				craft.request_pitch((deg_to_rad(clampf(tgt, now - 4.0, now + 4.0) - now) - float(craft.pitch_pending)) * 0.5)
 		if pull != 0.0 and (ease <= 0.0 or float(craft.get_meta("sf69", {}).get("aoa", 0.0)) < ease):   # ease: the pilot lets go of the pull above this angle of attack (deg)
 			craft.request_pitch(pull)
 		var cmd: Dictionary = Inputs.command(false)
@@ -87,7 +94,7 @@ const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "lon
 var sets: Dictionary = {}
 const MUST := {"unit": ["UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
 	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
-	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
+	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
 
 
 func _initialize() -> void:
@@ -185,6 +192,7 @@ func _run() -> void:
 		"transition": await arm_transition()
 		"nohelp": await arm_nohelp()
 		"boost": await arm_boost()
+		"entry": await arm_entry()
 		"trace": await arm_trace()
 		_:
 			print("STALLFLIGHT-%s: FAIL (unknown arm)" % arm.to_upper())
@@ -422,6 +430,65 @@ func arm_boost() -> void:
 	_check("BOOST-CAP", n_bo > 0 and v_bo_max <= 0.8 * vs + 0.5 and v_at_end >= 0.7 * vs, "fastest while boosting %.1f m/s, %.1f m/s when it cut (80 %% of the %.0f m/s stall speed is %.1f)" % [v_bo_max, v_at_end, vs, 0.8 * vs])
 	_check("BOOST-STILL-STALLS", stalled_after, "after the boost it is still under flying speed: stalled %s" % str(stalled_after))
 	_check("BOOST-FLY", t_fly > 0 and out, "flying speed after %.1f s, %.0f m lower, nose %+.0f deg; level again %.1f s after the start, %.0f m under where it began (measured pull, never past 10 deg of angle of attack)" % [t_fly / 60.0, 6000.0 - y_fly, nose_fly, rig.rec.size() / 60.0, 6000.0 - low])
+
+
+## The in-game rows' pilot, flown here so its flying is proven before the game boots: Shift at once, hands off to 2.4 x stall speed, nose up to
+## -5 deg, then a 6 deg dive to 2.6 x stall speed, level off, then 20 s holding that height.
+func arm_entry() -> void:
+	await spawn(6000.0, 0.0, 0.0, 0.0, 1.0)
+	var vs := 64.0
+	var phase := 0
+	var low := 6000.0
+	var hold_y := 0.0
+	var t1 := 0
+	var t2 := 0
+	var t3 := 0
+	var y_hold0 := 0.0
+	var v_min_hold := 1e9
+	var stalled_hold := false
+	for i in 7200:
+		await physics_frame
+		var r: Dictionary = rig.rec[-1]
+		var vy: float = float((rig.craft.velocity as Vector3).y)
+		vs = float(rig.craft.get_meta("sf69", {}).get("vs", vs))
+		low = minf(low, float(r.y))
+		rig.shift = float(r.v) < vs
+		if i % 300 == 0 and arg.secs < 0.0:
+			print("TRACE t %3.0f s phase %d: %.0f m/s nose %+.0f aoa %+.0f sink %.0f y %.0f" % [i / 60.0, phase, float(r.v), float(r.nose), float(r.aoa), -vy, float(r.y)])
+		if phase == 0 and float(r.v) >= 2.4 * vs and not bool(r.stalled):
+			phase = 1
+			t1 = i
+			rig.tgt_on = true
+			rig.tgt = 0.0
+		elif phase == 1 and float(r.nose) >= -5.0:
+			phase = 2
+			t2 = i
+			hold_y = float(r.y)
+		if phase == 2:   # a shallow dive to 2.6 x stall speed: under about 1.8 x this craft cannot hold level at all
+			rig.tgt = -6.0
+			if float(r.v) >= 2.6 * vs:
+				phase = 25
+				hold_y = float(r.y) - 40.0
+		if phase == 25 or phase == 3:
+			var tgt := clampf((hold_y - float(r.y)) * 0.10 - vy * 0.35, -9.0, 11.0)
+			if float(r.v) < 2.0 * vs:
+				tgt = minf(tgt, -6.0)
+			rig.tgt = tgt
+		if phase == 25:
+			if absf(vy) < 4.0 and absf(hold_y - float(r.y)) < 15.0:
+				phase = 3
+				t3 = i
+				y_hold0 = float(r.y)
+		elif phase == 3:
+			v_min_hold = minf(v_min_hold, float(r.v))
+			stalled_hold = stalled_hold or bool(r.stalled)
+			if i - t3 >= 1200:
+				phase = 4
+				break
+	var r9: Dictionary = rig.rec[-1]
+	_check("ENTRY-PULL", phase >= 2, "2.4 x stall speed %.1f s in; nose up to -5 deg %.1f s later" % [t1 / 60.0, (t2 - t1) / 60.0])
+	_check("ENTRY-LEVEL", phase >= 3, "flying level %.1f s after the start, %.0f m under where it began (lowest %.0f m under)" % [t3 / 60.0, 6000.0 - y_hold0, 6000.0 - low])
+	_check("ENTRY-HOLD", phase == 4 and not stalled_hold and v_min_hold >= 1.8 * vs and absf(float(r9.y) - y_hold0) < 60.0, "20 s more: slowest %.0f m/s, ends at %.0f m/s, height %+.0f m, stalled %s" % [v_min_hold, float(r9.v), float(r9.y) - y_hold0, str(stalled_hold)])
 
 
 func arm_nohelp() -> void:

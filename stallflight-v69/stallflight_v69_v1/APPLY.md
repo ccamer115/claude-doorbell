@@ -129,6 +129,13 @@ never levelled). The logic arm shows the same thing: a pull begun at 1.8 x stall
 - Logic arms `nohelp` and `boost` pull from 2.4 x; `--at=` and `--ease=` sweep the pull.
 - FINDING for Costa's feel pass: the Drawbridge pulls out of a dive slowly on the lab numbers (about 15 s and 1 km from a 65 deg dive).
 
+## v1.3b (9 Dec 23:15Z: after the cloud runner's v1.3a in-game run)
+v1.3a's entry levelled the nose at once and then tried to hold height; the Drawbridge cannot hold level under about 1.8 x stall speed, so
+it mushed down to 54 m/s. The rows' pilot now flies it the way the craft needs: nose up to -5 deg, a 6 deg dive to 2.6 x stall speed,
+then level off; `_cruise` holds height but puts the nose 6 deg down under 2 x stall speed. "Entry cost" is now measured from the entry's
+own lowest point. New cloud arm `entry` flies this same pilot law in the logic rig: PASS (level 41.5 s after the start at 160 m/s,
+1,551 m down, then holds height for 20 s while speeding up to 183 m/s). In-game rows UNRUN in this form.
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.
