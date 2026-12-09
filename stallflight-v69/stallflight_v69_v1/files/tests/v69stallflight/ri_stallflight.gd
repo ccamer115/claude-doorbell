@@ -109,7 +109,7 @@ func ease_to(target_deg: float) -> void:
 
 var enter_drop := 0.0
 var enter_agl := 0.0
-## HOVER at height -> FLIGHT with no help: Z, W held, hands off the mouse until 1.5 x stall speed, then the measured pull-out to level.
+## HOVER at height -> FLIGHT with no lift jets: Z, W and Shift held (the Shift boost kicks to 80 % of stall speed), hands off the mouse until 1.5 x stall speed, then the measured pull-out to level.
 func _enter_nohelp(vs_guess: float) -> bool:
 	if jets_arg:
 		return await _enter_jets(vs_guess)
@@ -136,17 +136,36 @@ func _enter_nohelp(vs_guess: float) -> bool:
 	_where = "sf drop"
 	var f := 0
 	var vs := vs_guess
+	var shift := true   # Costa 9 Dec 22:05Z: the pilot's own Shift boost kicks a dropship to 80 % of stall speed, never past it
+	var n_bo := 0
+	var v_bo := 0.0
+	RI.key(KEY_SHIFT, true)
+	held.append(KEY_SHIFT)
 	while f < 2400 and cstate() == "ok" and not crawl_seen and agl() > 250.0:
 		await physics_frame
 		poll()
 		f += 1
 		if not sfs().is_empty():
 			vs = float(sfs().get("vs", vs))
+		if bool(sfs().get("bo", false)):
+			n_bo += 1
+			v_bo = maxf(v_bo, air())
+		if shift and air() >= vs:   # let go of Shift at flying speed (it is the old top-speed boost from there)
+			shift = false
+			RI.key(KEY_SHIFT, false)
+			held.erase(KEY_SHIFT)
 		if air() >= 2.0 * vs and not bool(sfs().get("stalled", false)):   # 2 x stall speed: under about 1.8 x the Drawbridge cannot hold level flight even at full throttle (drag from lift beats its engines)
 			break
 		if f % 120 == 0:
 			_log("sf drop t %.0f s: %.0f m/s, nose %+.0f deg, AGL %.0f, lift jets %d %%, msg '%s'" % [f / 60.0, air(), rad_to_deg(pitch_rad()), agl(), int(float(sfs().get("sup", 0.0)) * 100.0), str(craft.get("flight_message"))])
 	_log("sf drop: %.0f m/s after %.1f s, %.0f m lower, nose %+.0f deg, lift jets max %d %%" % [air(), f / 60.0, agl0 - agl(), rad_to_deg(pitch_rad()), int(sf_sup_max * 100.0)])
+	if shift:
+		RI.key(KEY_SHIFT, false)
+		held.erase(KEY_SHIFT)
+	_log("sf shift boost: fired %.1f s, fastest while boosting %.1f m/s (80 %% of the %.0f m/s stall speed is %.1f)" % [n_bo / 60.0, v_bo, vs, 0.8 * vs])
+	if v_bo > 0.8 * vs + 1.0:
+		_log("sf shift boost: PAST THE CAP")
+		return false
 	_where = "sf first pull-out"
 	f = 0
 	while f < 3600 and cstate() == "ok" and not crawl_seen and agl() > 30.0:

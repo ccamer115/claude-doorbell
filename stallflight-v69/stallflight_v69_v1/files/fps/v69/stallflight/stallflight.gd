@@ -195,6 +195,7 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
 		s.tr = val("transition_max_s", 12.0) > 0.0 and vel.length() < val("transition_exit_frac", 1.15) * vs
 		s.tr_t = 0.0
 		s.tr_k = 1.0 if bool(s.tr) else 0.0
+		s.bo = false
 	stats.ticks = int(stats.ticks) + 1
 	var braking: bool = bool(cmd.get("brake", false))
 	var spd := vel.length()
@@ -226,7 +227,11 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
 			c.rotate_local_safe(Vector3.UP, -cut * float(c.yaw_velocity) * dt)
 	b = (c as Node3D).global_basis.orthonormalized()
 	# --- thrust: the lever, spooled; all engines = the drag of level flight at the table's top speed (ENGDMG's cut is already in tuning.maximum)
-	var top := tops.z if bool(c.boost_active) else tops.y
+	# SHIFT BOOST (Costa 9 Dec 22:05Z): the pilot's own Shift boost (the controller's boost_active: key held, charge left, lever up). On a craft with a
+	# HOVER mode, under flying speed it is the entry kick (below) and gives no extra top speed; at flying speed it is the old boost (the boost top).
+	var shift: bool = bool(c.boost_active) or ctl("autoboost")   # autoboost = the red control: the kick fires with no key
+	var kick: bool = shift and val("boost_to_stall_frac", 0.8) > 0.0 and c.get("dropmode_v65") != null and spd < vs
+	var top := tops.z if (shift and not kick) else tops.y
 	var f_fwd := clampf(tops.y / tops.x, 0.0, 1.0)
 	s.thr = float(s.thr) + ((0.0 if braking else float(c.throttle)) - float(s.thr)) * (1.0 - exp(-dt / maxf(0.01, val("spool_s", 0.8))))
 	var base := level_drag_g(top, vr, lift_g, drag_g, induced)
@@ -257,6 +262,17 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
 		sup = support_share(float((r.acc as Vector3).y), float(s.tr_k))
 		vel.y += G * sup * dt
 		stats.transition = int(stats.transition) + 1
+	# the entry kick: while Shift boost burns and the craft is under 80 % of stall speed, push along the nose, never past the 80 %: the rest is the pilot's dive
+	s.bo = false
+	if kick:
+		var cap := val("boost_to_stall_frac", 0.8) * vs
+		if vel.length() < cap:
+			var nv := vel + (-b.z) * (val("boost_g", 2.0) * G * dt)
+			if nv.length() > cap:   # never past the cap: the last push only tops it up
+				nv = nv.normalized() * cap
+			vel = nv
+			s.bo = true
+			stats.boost = int(stats.get("boost", 0)) + 1
 	c.velocity = vel
 	c.plane_speed = maxf(0.0, vel.dot(-b.z))
 	s.v = vel
@@ -264,7 +280,7 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
 	s.dt = dt
 	s.frame = frame
 	s.aoa = float(r.aoa)
-	s.stalled = (bool(r.stalled) or bool(s.swing)) and sup < 0.05   # stalled: past the stall angle, or the nose still swinging onto the fall from one (a quick craft swings before the angle shows again)
+	s.stalled = (bool(r.stalled) or bool(s.swing)) and sup < 0.05 and spd > 1.0   # stalled: past the stall angle, or the nose still swinging onto the fall from one (a quick craft swings before the angle shows again)
 	s.sup = sup
 	s.vs = vs
 	s.tg = tg
@@ -275,9 +291,11 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
 	var path := rad_to_deg(asin(clampf(vel.y / vel.length(), -1.0, 1.0))) if vel.length() > 0.01 else 0.0
 	if bool(s.stalled):
 		c.flight_message = "STALL · %d m/s · nose %+.0f° path %+.0f°" % [int(vel.length()), nose, path]
+	elif bool(s.get("bo", false)):
+		c.flight_message = "BOOST · %d of %d m/s · flying speed is %d: dive for the rest" % [int(vel.length()), int(val("boost_to_stall_frac", 0.8) * vs), int(ceil(vs))]
 	elif sup >= 0.05:
 		c.flight_message = "TRANSITION · lift jets carrying %d %% · %d of %d m/s" % [int(round(sup * 100.0)), int(vel.length()), int(ceil(val("transition_exit_frac", 1.15) * vs))]
-	elif String(c.flight_message).begins_with("STALL") or String(c.flight_message).begins_with("TRANSITION"):
+	elif String(c.flight_message).begins_with("STALL") or String(c.flight_message).begins_with("TRANSITION") or String(c.flight_message).begins_with("BOOST"):
 		c.flight_message = "FLIGHT · W/S throttle · A/D roll"
 
 

@@ -106,8 +106,22 @@ climb's fall-through ends in a 35 degree dive that reaches 282 m/s if nobody pul
   the same tick as the shots. Watchdog default 1200 s (the HOVER climb to 2500 m is over 8 minutes). STILL UNRUN in this form.
 - New gauge-only env `REACH_STALLFLIGHT_SET="key=value,..."` lays numbers over the data file.
 
+## v1.3 (9 Dec 22:30Z: Costa's entry ruling, 22:05Z)
+Costa: "have a boost effect that can get you to 80% of stall speed, but not all the way. So you still need speed" and "make the boost the
+shift thing where the player has to activate it". Fixed-wing craft get a rolling wheeled takeoff instead: NOT in this package (see
+`ROLLING_TAKEOFF_HANDOFF_2026-12-09.md` next to this folder).
+- Nothing is automatic. On a craft with a HOVER mode, while the game's own Shift boost burns (`boost_active`: key held, lever up, charge
+  left; drains over `boostDuration`, recharges as before) and the airspeed is under `boost_to_stall_frac` (0.8) x stall speed, the engines
+  push along the nose at `boost_g` (2.0), never past the 0.8. From there to stall speed Shift adds nothing (no boost top either); at
+  flying speed Shift is the old top-speed boost. `flight_message` shows a BOOST line. `transition_max_s` stays 0.
+- Cloud arm `boost` (5 checks; reds `--set=boost_to_stall_frac=0` and `--control=autoboost`): PASS, both reds FAIL. Drawbridge from a
+  standstill: Shift kick 1.0 to 1.4 s to 50.9 m/s, still stalled, flying speed about 5 s in. Level again 520 m below the start with Shift
+  held from the first tick, 1,446 m when pressed a second late, 2,139 m with no boost.
+- In-game rows: the entry holds Shift with W, lets go at stall speed, logs the boost and fails if it passed the cap. UNRUN.
+- Unchecked: FLYFEEL's own boost bar with this switch on (the module reads the controller's `boost_active` only).
+
 ## Rows still owed
-PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; R8 the 7 arms with `--craft=sabre`, `--craft=bombard`,
+PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.
 Still open from R3: `gscrape_v68` was not in the tree, so the bounce misfit (this hook overwrites the velocity gscrape sets during a hop) is unchecked.
 

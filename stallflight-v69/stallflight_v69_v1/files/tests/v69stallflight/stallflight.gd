@@ -11,6 +11,8 @@ extends SceneTree
 ##   topspeed    full throttle, shallow: settles within 12 % of the table's top speed and never 5 % past it.                         red: --control=freethrust
 ##   nohelp      THE DEFAULT (Costa 9 Dec: "No help at all"): into FLIGHT from a standstill nothing carries the craft: it drops, the nose falls,
 ##               the dive buys flying speed, the pilot pulls out; the height that cost is printed.                                   red: --set=transition_max_s=25
+##   boost       Costa 9 Dec (dropships): from a standstill in FLIGHT nothing boosts until the pilot holds Shift; then the boost pushes to 80 % of stall
+##               speed and stops there; the craft still stalls and has to dive for the rest; the height the entry costs is printed. reds: --set=boost_to_stall_frac=0, --control=autoboost
 ##   transition  the optional lift-jet transition (transition_max_s 25, off by default): from a standstill at full throttle the lift jets carry it (under 15 m lost) until flying speed, then are OFF:
 ##               shut the throttle afterwards and it stalls.                                                                         red: --control=holdup
 ##   trace       no verdict: one flight (--speed= m/s, --pitch= deg nose up, --bank= deg, --lever= 0..1, --pull= held stick, --ease= deg: the pull is let go above this angle of attack, --secs=), printed twice a second.
@@ -46,6 +48,7 @@ class Rig extends Node3D:
 	var craft = null
 	var pull := 0.0
 	var ease := 0.0
+	var shift := false   # the pilot holds the Shift boost key
 	var lever := -1.0   # >= 0: the throttle lever is held here (the W/S keys are not pressed in these arms)
 	var rec: Array = []
 	func _physics_process(dt: float) -> void:
@@ -56,13 +59,16 @@ class Rig extends Node3D:
 			craft.throttle = lever
 		if pull != 0.0 and (ease <= 0.0 or float(craft.get_meta("sf69", {}).get("aoa", 0.0)) < ease):   # ease: the pilot lets go of the pull above this angle of attack (deg)
 			craft.request_pitch(pull)
-		craft.tick(dt, Inputs.command(false))
+		var cmd: Dictionary = Inputs.command(false)
+		if shift:
+			cmd["boost"] = true
+		craft.tick(dt, cmd)
 		var f: Vector3 = -craft.global_basis.z
 		var s: Dictionary = craft.get_meta("sf69", {})
 		var up: Vector3 = craft.global_basis.y
 		rec.append({"y": craft.global_position.y, "nose": rad_to_deg(asin(clampf(f.y, -1.0, 1.0))), "bank": rad_to_deg(atan2(craft.global_basis.x.y, up.y)), "v": (craft.velocity as Vector3).length(),
 			"ps": float(craft.plane_speed), "stalled": bool(s.get("stalled", false)), "sup": float(s.get("sup", 0.0)), "aoa": float(s.get("aoa", 0.0)), "has": craft.has_meta("sf69"),
-			"crawl": String(craft.crash_state), "msg": String(craft.flight_message)})
+			"bo": bool(s.get("bo", false)), "crawl": String(craft.crash_state), "msg": String(craft.flight_message)})
 
 
 var arm := ""
@@ -81,7 +87,7 @@ const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "lon
 var sets: Dictionary = {}
 const MUST := {"unit": ["UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
 	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
-	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"]}
+	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
 
 
 func _initialize() -> void:
@@ -178,6 +184,7 @@ func _run() -> void:
 		"topspeed": await arm_topspeed()
 		"transition": await arm_transition()
 		"nohelp": await arm_nohelp()
+		"boost": await arm_boost()
 		"trace": await arm_trace()
 		_:
 			print("STALLFLIGHT-%s: FAIL (unknown arm)" % arm.to_upper())
@@ -368,7 +375,58 @@ func arm_topspeed() -> void:
 	_check("TOP-CAP", vmax < 1.05 * top(), "fastest %.0f m/s" % vmax)
 
 
+func arm_boost() -> void:
+	await spawn(6000.0, 0.0, 0.0, 0.0, 1.0)
+	var n_bo := 0
+	var n_free := 0
+	var v_bo_max := 0.0
+	var v_at_end := -1.0
+	var stalled_after := false
+	var low := 6000.0
+	var t_fly := -1
+	var y_fly := 0.0
+	var nose_fly := 0.0
+	var out := false
+	var pulling := false
+	var vs := 60.0
+	for i in 3600:
+		await physics_frame
+		var r: Dictionary = rig.rec[-1]
+		vs = float(rig.craft.get_meta("sf69", {}).get("vs", vs))
+		low = minf(low, float(r.y))
+		if i < 60:
+			if bool(r.bo):
+				n_free += 1
+			continue
+		rig.shift = float(r.v) < vs   # the pilot holds Shift from 1 s in, and lets go at flying speed
+		if bool(r.bo):
+			n_bo += 1
+			v_bo_max = maxf(v_bo_max, float(r.v))
+		elif n_bo > 0 and v_at_end < 0.0:
+			v_at_end = float(r.v)
+		if v_at_end >= 0.0 and bool(r.stalled):
+			stalled_after = true
+		if t_fly < 0 and i > 30 and float(r.v) >= 1.2 * vs and not bool(r.stalled):
+			t_fly = i
+			y_fly = float(r.y)
+			nose_fly = float(r.nose)
+		if t_fly >= 0 and not pulling and float(r.v) >= 1.8 * vs:
+			pulling = true
+			rig.pull = 0.01
+			rig.ease = 10.0
+		if pulling and float(r.nose) >= 0.0 and float(r.v) >= vs and not bool(r.stalled):
+			out = true
+			break
+	_check("BOOST-NEEDS-SHIFT", n_free == 0, "first second, Shift not held: the boost fired on %d ticks" % n_free)
+	_check("BOOST-ON", n_bo > 10, "with Shift held the boost ran for %.1f s" % (n_bo / 60.0))
+	_check("BOOST-CAP", n_bo > 0 and v_bo_max <= 0.8 * vs + 0.5 and v_at_end >= 0.7 * vs, "fastest while boosting %.1f m/s, %.1f m/s when it cut (80 %% of the %.0f m/s stall speed is %.1f)" % [v_bo_max, v_at_end, vs, 0.8 * vs])
+	_check("BOOST-STILL-STALLS", stalled_after, "after the boost it is still under flying speed: stalled %s" % str(stalled_after))
+	_check("BOOST-FLY", t_fly > 0 and out, "flying speed after %.1f s, %.0f m lower, nose %+.0f deg; level again %.1f s after the start, %.0f m under where it began (measured pull, never past 10 deg of angle of attack)" % [t_fly / 60.0, 6000.0 - y_fly, nose_fly, rig.rec.size() / 60.0, 6000.0 - low])
+
+
 func arm_nohelp() -> void:
+	if not sets.has("boost_to_stall_frac"):
+		SF.override["boost_to_stall_frac"] = 0.0   # this arm is the bare rule (a craft with no boost)
 	await spawn(6000.0, 0.0, 0.0, 0.0, 1.0)
 	var sup_max := 0.0
 	var low := 6000.0
