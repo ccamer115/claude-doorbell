@@ -1,0 +1,21 @@
+@echo off
+rem SHELLOPEN_V68 ADD2b (Claude2, 9 Dec 2026: the E2's SHOT-ONLY drawn hull (switch shottri_v68) + VehFix.shot_exclusions() in every shot query (19 hook points, 14 files); on top of SHELLOPEN_V68 + ADD1 + ADD2 (hook v2 applied)). Edit the two paths below (or set TREE / GODOT before calling). One Godot at a time.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem the whole set in order (copy the tree files in first: APPLY_ST_ADD2b.md). About 4 min bare + 2 min perf + 2 desert loads + 34w (about 25 min).
+call "%~dp0st00_preflight_add2b.bat"
+call "%~dp0st01_hook_apply_add2b.bat"
+call "%~dp0st11_bare_on.bat"
+call "%~dp0st12_bare_on_yaw45.bat"
+call "%~dp0st13_bare_red_off.bat"
+call "%~dp0st14_bare_red_noback.bat"
+call "%~dp0st15_bare_red_noexclude.bat"
+call "%~dp0st16_bare_red_zoneshift.bat"
+call "%~dp0st17_bare_add2_rows.bat"
+call "%~dp0st18_red_one_hook_out.bat"
+call "%~dp0st19_putback_hooks_out.bat"
+call "%~dp0st21_desert_on.bat"
+call "%~dp0st22_desert_red_off.bat"
+call "%~dp0st31_perf_3e2.bat"
+call "%~dp034w_e2e_desert_on_shottri.bat"
+type "%~dp0..\logs\batch_summary.txt"

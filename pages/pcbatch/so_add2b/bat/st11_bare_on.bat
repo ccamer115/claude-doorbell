@@ -1,0 +1,6 @@
+@echo off
+rem SHELLOPEN_V68 ADD2b (Claude2, 9 Dec 2026: the E2's SHOT-ONLY drawn hull (switch shottri_v68) + VehFix.shot_exclusions() in every shot query (19 hook points, 14 files); on top of SHELLOPEN_V68 + ADD1 + ADD2 (hook v2 applied)). Edit the two paths below (or set TREE / GODOT before calling). One Godot at a time.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem GATE: bare E2 stand-in, shottri on. Expect SHELLOPEN68: PASS; SHOTTRI 160 shapes (132 convex hulls), 18489 triangles ramp up / down, convex shapes on 88 down / 31 up; MOUTH 874/874 (opening 0, other 0), out 574/574; BAY 22/22, 11/11; PODS 8/8 (up 8/8); PLATE through 0 of 324 / 0 of 144; REGIONS FAIL 0 (every region 0 air stops, 0 through); NEW HOLES 0; ZONES >= 98% (cloud 1307/1317); MOVING lag 0.00; OWNGUN 8+8/16; SHOTPATHS 15/15 (cloud: same).
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_row.ps1" -Tree "%TREE%" -Godot "%GODOT%" -Row st11_bare_on -Script res://tests/v68/shellopen/probe_shellopen_68.gd -Headless -Extra "--fixed-fps 60" -Env "REACH_CRAFTW1_V66=on;REACH_CRAFTW1_ROSTER_V66=on;REACH_CRAFTW1_WALK_V66=on;REACH_EDGECAPS_V68=on;REACH_SHELLOPEN_V68=on;REACH_SHOTTRI_V68=on" -Grep "^SHELLOPEN68" -TimeoutS 600
