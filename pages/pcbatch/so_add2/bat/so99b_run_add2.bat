@@ -1,0 +1,22 @@
+@echo off
+rem SHELLOPEN_V68 ADD2 (Claude2, 9 Dec 2026: the E2 shell's remaining open air: the side pods cut in both ramp states, parts 7/8 notched under the shut ramp, part 7 re-cut at the hinge and the cockpit stair; behind shellopen_v68, one new hook line; SHELLOPEN_V68 and ADD1 applied first). Edit the two paths below (or set TREE / GODOT before calling). One Godot at a time.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem the whole set in order (copy the tree files in first: APPLY_SO_ADD2.md). About 4 min bare + 3 desert loads (34v about 25 min).
+call "%~dp0so00b_preflight_add2.bat"
+call "%~dp0so01b_hook_apply_add2.bat"
+call "%~dp0so71_bare_on.bat"
+call "%~dp0so72_bare_red_off.bat"
+call "%~dp0so73_bare_on_yaw45.bat"
+call "%~dp0so74_bare_red_nopods.bat"
+call "%~dp0so75_bare_red_add1pods.bat"
+call "%~dp0so76_bare_red_noup.bat"
+call "%~dp0so77_bare_red_oldhinge.bat"
+call "%~dp0so78_bare_red_oldp7.bat"
+call "%~dp0so79_bare_red_nosetup.bat"
+call "%~dp0so65b_bare_red_noplate.bat"
+call "%~dp0so80_putback_hooks_out.bat"
+call "%~dp0so81_desert_on.bat"
+call "%~dp0so82_desert_red_off.bat"
+call "%~dp034v_e2e_desert_on_shellopen_add2.bat"
+type "%~dp0..\logs\batch_summary.txt"

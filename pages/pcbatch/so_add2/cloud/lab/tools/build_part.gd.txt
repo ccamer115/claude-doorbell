@@ -1,0 +1,90 @@
+static func _piece(craft, like: CollisionShape3D, piece: Array, nm: String, off: bool) -> CollisionShape3D:
+	var v := PackedVector3Array()
+	for q in piece:
+		v.append(Vector3(float(q[0]), float(q[1]), float(q[2])))
+	var s := ConvexPolygonShape3D.new()
+	s.points = v
+	var c := CollisionShape3D.new()
+	c.name = nm
+	c.shape = s
+	c.transform = like.transform
+	c.disabled = off
+	if like.has_meta("dmgzone_v66"):
+		c.set_meta("dmgzone_v66", like.get_meta("dmgzone_v66"))
+	(craft as Node).add_child(c)
+	return c
+
+
+static func _build(craft):
+	if String(craft.get("actor_id")) != "vulture":
+		return null
+	if not FileAccess.file_exists(SHAPES):
+		return _refuse("no " + SHAPES)
+	var d = JSON.parse_string(FileAccess.get_file_as_string(SHAPES))
+	if not (d is Dictionary):
+		return _refuse("unreadable " + SHAPES)
+	var shells := _shells(craft)
+	var st := {"open": false, "seq": 0, "orig": [], "pieces": [], "orig_up": [], "up": [], "orig_always": [], "always": []}
+	var ctl := OS.get_environment("REACH_SHELLOPEN_CONTROL").to_lower()   # lab reds only: noplate (ADD1) and the data file's "lab" entries (ADD2)
+	var lab: Dictionary = ((d.get("lab", {}) as Dictionary).get(ctl, {}) as Dictionary) if ctl != "" else {}
+	var rep: Array = (d.get("replace", []) as Array).duplicate(true) + (lab.get("replace_add", []) as Array)
+	for sw in lab.get("replace_swap", []):   # lab: a part's ramp-down pieces with some taken out and others put in (ADD1's stair / hinge piece)
+		for want in rep:
+			if int(want.part) == int(sw.part):
+				var keep := []
+				for i in (want.pieces as Array).size():
+					if not (float(i) in (sw.drop as Array)):
+						keep.append(want.pieces[i])
+				want.pieces = keep + (sw.add as Array)
+	var alw: Array = []
+	for want in d.get("always", []):
+		if not (float(want.part) in (lab.get("always_off", []) as Array)):
+			alw.append(want)
+	var upl: Array = []
+	for want in d.get("replace_up", []):
+		if not (float(want.part) in (lab.get("up_off", []) as Array)):
+			upl.append(want)
+	for want in (d.get("shut", []) as Array) + rep + alw + upl:
+		var i := int(want.part)
+		if i >= shells.size() or not _matches(shells[i], want):
+			return _refuse("part %d does not match the file (another collision file than %s)" % [i, String(d.get("collision_sha256", "?")).left(8)])
+	for want in d.get("add", []):   # ADD1: the part an added shape copies (transform, damage zone) must be there
+		if int(want.like) >= shells.size() or not (shells[int(want.like)] is CollisionShape3D):
+			return _refuse("add %s: no part %d" % [String(want.get("name", "?")), int(want.like)])
+	for want in d.get("shut", []):
+		st.orig.append(shells[int(want.part)])
+	for want in rep:
+		var orig: CollisionShape3D = shells[int(want.part)]
+		st.orig.append(orig)
+		var k := 0
+		for piece in want.pieces:
+			st.pieces.append(_piece(craft, orig, piece, "ShellOpenV68_%d_%d" % [int(want.part), k], true))
+			k += 1
+	var n_rep: int = st.pieces.size()
+	for want in ([] if ctl == "noplate" else d.get("add", [])):   # ADD1: shapes ON while the ramp is down (the lowered ramp plate), like part `like`
+		var like: CollisionShape3D = shells[int(want.like)]
+		var k2 := 0
+		for piece in want.pieces:
+			st.pieces.append(_piece(craft, like, piece, "ShellOpenV68_add_%s_%d" % [String(want.get("name", "shape")), k2], true))
+			k2 += 1
+	for want in upl:   # ADD2: ON while the ramp is up (parts 7/8 cut to the shut ramp's top face)
+		var ou: CollisionShape3D = shells[int(want.part)]
+		st.orig_up.append(ou)
+		var k3 := 0
+		for piece in want.pieces:
+			st.up.append(_piece(craft, ou, piece, "ShellOpenV68_up_%d_%d" % [int(want.part), k3], false))
+			k3 += 1
+	for want in alw:   # ADD2: ON in both ramp states (the side pods 22/23)
+		var oa: CollisionShape3D = shells[int(want.part)]
+		st.orig_always.append(oa)
+		var k4 := 0
+		for piece in want.pieces:
+			st.always.append(_piece(craft, oa, piece, "ShellOpenV68_always_%d_%d" % [int(want.part), k4], false))
+			k4 += 1
+	_flags(st, false)   # the ramp starts up (aboard.gd ramp_open = false): the ramp-up set and the always pieces on from now
+	stats.built = int(stats.built) + 1
+	stats.pieces = int(stats.pieces) + n_rep
+	stats.added = int(stats.added) + st.pieces.size() - n_rep
+	stats.always = int(stats.always) + (st.always as Array).size()
+	stats.up = int(stats.up) + (st.up as Array).size()
+	return st
