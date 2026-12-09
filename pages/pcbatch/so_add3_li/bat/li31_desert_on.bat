@@ -1,0 +1,6 @@
+@echo off
+rem SHELLOPEN_V68 ADD3 LICH (Claude2, 9 Dec 2026: the craftw1 Lich's SHOT-ONLY drawn hull, following its engines, boarding bridge and lift (switch shottri_lich_v68); + the Drawbridge and Bombard hulls rebuilt (closed bits up to 4 m as hulls, welded) and the corrected Drawbridge probe; on top of SHELLOPEN_V68 + ADD1 + ADD2 + ADD2b + ADD3 DRAWBRIDGE + ADD3 BOMBARD). Edit the two paths below (or set TREE / GODOT before calling). Fiction: a video game.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem GATE (real game, windowed): desert, the REAL parked Lich on its stand (the game's craftw1 set-up builds its shot body; its aboard node and AnimationPlayers held while the probe poses the model; hits on other bodies stepped past). Expect W1SHOT: PASS as li11 (MOVING n/a). VOID (exit 4) = no package Lich in this game: send logs.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_row.ps1" -Tree "%TREE%" -Godot "%GODOT%" -Row li31_desert_on -Script res://tests/v68/shottri/probe_shottri_w1.gd -Windowed -MenuRow v66_desert_play_medium -UserArgs "craft=lich mode=desert" -Env "REACH_DESERTRIM_V67=on;REACH_CRAFTW1_V66=on;REACH_CRAFTW1_ROSTER_V66=on;REACH_CRAFTW1_WALK_V66=on;REACH_EDGECAPS_V68=on;REACH_SHOTTRI_LICH_V68=on" -Grep "^W1SHOT" -TimeoutS 900

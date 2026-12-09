@@ -1,0 +1,6 @@
+@echo off
+rem SHELLOPEN_V68 ADD3 LICH (Claude2, 9 Dec 2026: the craftw1 Lich's SHOT-ONLY drawn hull, following its engines, boarding bridge and lift (switch shottri_lich_v68); + the Drawbridge and Bombard hulls rebuilt (closed bits up to 4 m as hulls, welded) and the corrected Drawbridge probe; on top of SHELLOPEN_V68 + ADD1 + ADD2 + ADD2b + ADD3 DRAWBRIDGE + ADD3 BOMBARD). Edit the two paths below (or set TREE / GODOT before calling). Fiction: a video game.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem RED (probe): the left pod's shapes switched off after the build. Expect D77SHOT: FAIL (cloud 12 rows).
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_row.ps1" -Tree "%TREE%" -Godot "%GODOT%" -Row li62_d77_recheck_red_droppod -Script res://tests/v68/shottri/probe_shottri_d77.gd -Headless -Extra "--fixed-fps 60" -Env "REACH_SHOTTRI_PELICAN_V68=on;REACH_SHOTPROBE_RED=dropgroup:PIVOT_POD_L" -Grep "^D77SHOT" -TimeoutS 900

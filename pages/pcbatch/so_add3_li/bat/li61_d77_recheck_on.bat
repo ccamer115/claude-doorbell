@@ -1,0 +1,6 @@
+@echo off
+rem SHELLOPEN_V68 ADD3 LICH (Claude2, 9 Dec 2026: the craftw1 Lich's SHOT-ONLY drawn hull, following its engines, boarding bridge and lift (switch shottri_lich_v68); + the Drawbridge and Bombard hulls rebuilt (closed bits up to 4 m as hulls, welded) and the corrected Drawbridge probe; on top of SHELLOPEN_V68 + ADD1 + ADD2 + ADD2b + ADD3 DRAWBRIDGE + ADD3 BOMBARD). Edit the two paths below (or set TREE / GODOT before calling). Fiction: a video game.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem GATE (Drawbridge recheck: the rebuilt hull + the corrected probe, its clip players hold only their own clip). Expect D77SHOT: PASS; BUILT 213 shapes, 105 hulls, 19298 triangles, 44 groups; every pose AIR STOP 0, THROUGH 0, DEEP 0, EARLY 0, NEW HOLES 0, CRACK 0 (the old hull: OUT M25 DEEP 1 at the launcher journal); MOUTH PARKED 1377 of 1377; ZONES 614 of 620; TICK about 101 a moving tick (wings and engines now move).
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_row.ps1" -Tree "%TREE%" -Godot "%GODOT%" -Row li61_d77_recheck_on -Script res://tests/v68/shottri/probe_shottri_d77.gd -Headless -Extra "--fixed-fps 60" -Env "REACH_SHOTTRI_PELICAN_V68=on" -Grep "^D77SHOT" -TimeoutS 900
