@@ -90,8 +90,8 @@ extends SceneTree
 ##   killat=<n>,<n>,... forces one death (game.vitals.damage) at the start of those walks (first try only): the PC's three, killat=309,324,339.
 ##   RED --redcount: the gate marks but does not pause (ADD6 counting, "counted through"); with killat=309,324,339 the row must FAIL with
 ##   LOCKED on exactly walks 309, 324 and 339.
-## E2WEDGE (Claude1, 9 Dec ~21:45Z): with e2wedge_v68 on, WALK counts the add-on file data/v68/edgecaps/vulture_e2wedge_v68.json (+2 pieces: the console
-##   skirt and the slot landing), REFUSE expects its t1_28-anchored entry refused too, and a line `E2EDGE68 E2WEDGE: ...` says whether both pieces are in.
+## E2WEDGE (Claude1, 9 Dec ~21:45Z): with e2wedge_v68 on, WALK counts the add-on file data/v68/edgecaps/vulture_e2wedge_v68.json (+2 pieces: v2 the
+##   jamb chamfer and the ledge cover), REFUSE expects its t1_28-anchored entry refused too, and a line `E2EDGE68 E2WEDGE: ...` says whether both pieces are in.
 ## Lines: E2EDGE68 CRAFT ..., E2EDGE68 WALK ..., E2EDGE68 ROUTE ..., E2EDGE68 ROUTES ..., E2EDGE68 LOCK ..., E2EDGE68 SWEEP ..., E2EDGE68 JAMB34C ..., E2EDGE68 REFUSE ..., E2EDGE68 DEATHGATE ..., E2HOLD ..., E2EDGE68: <verdict>
 const U := preload("res://fps/v61/veh/unstick.gd")
 const EC := preload("res://fps/v68/edgecaps/edgecaps.gd")
@@ -542,9 +542,9 @@ func _run() -> void:
 		if c is CollisionShape3D and c.shape is ConvexPolygonShape3D:
 			var bb := AABB((c.shape as ConvexPolygonShape3D).points[0], Vector3.ZERO)
 			for v in (c.shape as ConvexPolygonShape3D).points: bb = bb.expand(v)
-			if absf(bb.position.z - (-11.4)) < 0.002 and absf(bb.end.z - (-10.919)) < 0.002 and absf(bb.end.y - 5.2) < 0.002: wedge_have += 1   # the landing
-			elif absf(bb.position.x - 1.25) < 0.002 and absf(bb.end.x - 3.1) < 0.002 and absf(bb.end.z - (-10.919)) < 0.002: wedge_have += 1   # the skirt
-	print("E2EDGE68 E2WEDGE: e2wedge_v68 %s (file %s), add-on pieces %d expected, %d found in WalkFloorV66 (landing + skirt)" % ["on" if wedge_on else "off", "present" if FW is Dictionary else "absent", n_wedge, wedge_have])
+			if absf(bb.position.x - 0.70) < 0.002 and absf(bb.end.x - 1.25) < 0.002 and absf(bb.end.z - (-10.92)) < 0.002 and absf(bb.end.y - 6.5) < 0.002: wedge_have += 1   # v2: the jamb chamfer
+			elif absf(bb.position.x - (-2.34)) < 0.002 and absf(bb.end.x - (-0.70)) < 0.002 and absf(bb.end.y - 5.6) < 0.002: wedge_have += 1   # v2: the ledge cover
+	print("E2EDGE68 E2WEDGE: e2wedge_v68 %s (file %s), add-on pieces %d expected, %d found in WalkFloorV66 (jamb chamfer + ledge cover)" % ["on" if wedge_on else "off", "present" if FW is Dictionary else "absent", n_wedge, wedge_have])
 	var walk_ok: bool = on and n_rep > 0 and have == fixed_n and EC.walk_changed == n_rep + n_new and EC.refused.is_empty()
 	if not FileAccess.file_exists(FIX):
 		print("E2HOLD 34p: %s is absent: the E2 caps are off (the proof row), edgecaps_v68 %s for the other craft; WALK and the verdict fail as the switch-off red, read the E2HOLD tags" % [FIX, "on" if on else "off"])
