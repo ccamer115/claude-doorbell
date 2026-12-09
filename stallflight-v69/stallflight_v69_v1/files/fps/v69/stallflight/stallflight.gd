@@ -259,13 +259,13 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
 	s.dt = dt
 	s.frame = frame
 	s.aoa = float(r.aoa)
-	s.stalled = bool(r.stalled) and sup < 0.05
+	s.stalled = (bool(r.stalled) or bool(s.swing)) and sup < 0.05   # stalled: past the stall angle, or the nose still swinging onto the fall from one (a quick craft swings before the angle shows again)
 	s.sup = sup
 	s.vs = vs
 	s.tg = tg
 	if bool(s.stalled):
 		stats.stalled = int(stats.stalled) + 1
-	FF.warn_hud(c, FF.stall_level(float(r.aoa), bool(r.stalled)) if sup < 0.05 and spd > 1.0 else 0)
+	FF.warn_hud(c, FF.stall_level(float(r.aoa), bool(s.stalled)) if sup < 0.05 and spd > 1.0 else 0)
 	var nose := rad_to_deg(asin(clampf((-b.z).y, -1.0, 1.0)))
 	var path := rad_to_deg(asin(clampf(vel.y / vel.length(), -1.0, 1.0))) if vel.length() > 0.01 else 0.0
 	if bool(s.stalled):

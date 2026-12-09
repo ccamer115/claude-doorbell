@@ -1,4 +1,4 @@
-# stallflight_v69 v1: stall-speed flight physics (package for Claude 1)
+# stallflight_v69 v1.1: stall-speed flight physics (package for Claude 1)
 
 Fiction: Project Reach is a video game. Ruling (Costa, 5 Dec 2026 21:44Z): in FLIGHT mode every craft has a stall speed even with all
 engines (only HOVER / VTOL mode is safe), and gravity changes speed: a dive gains it, a climb loses it until the wing stalls and the nose
@@ -35,7 +35,7 @@ Design calls made here, not ruled by Costa (all in the data file):
 Red controls: env `REACH_STALLFLIGHT_CONTROL=nogravity|nolift|noswing|freethrust|holdup`. Per-craft numbers: `values.craft.<actor id>`.
 
 ## Files
-- New: `fps/v69/stallflight/stallflight.gd`, `data/v69/stallflight.json`, `tests/v69stallflight/stallflight.gd`, `tests/v69stallflight/stub_model.tscn`.
+- New: `fps/v69/stallflight/stallflight.gd`, `data/v69/stallflight.json`, `tests/v69stallflight/stallflight.gd`, `tests/v69stallflight/ri_stallflight.gd`, `tests/v69stallflight/stub_model.tscn`.
 - Hooks: 2 anchored one-line edits in `fps/actors/dropship/controller.gd` (the preload; `StallV69.travel(self,dt,cmd)` after the
   gscrape / jetstall / FLYFEEL travel line in `tick_plane`). The call returns at once while OFF.
 - Needs `fps/v68/freefall/freefall.gd` and `data/v68/freefall.json` (in V68). `freefall_v68` itself may be on or off.
@@ -66,15 +66,31 @@ Feel traces (`--arm=trace`): full pull held from 185 m/s level costs 100 m/s in 
 pull is down to 65 m/s in 14 s; hands off nose level at 150 m/s sinks about 8 m/s (level flight needs the nose about 3 degrees up); the steep
 climb's fall-through ends in a 35 degree dive that reaches 282 m/s if nobody pulls (the lab's own figure).
 
+## v1.1 (9 Dec, after the cloud runner passed R1 to R3)
+- `stallflight.gd --craft=sabre|bombard|trebuchet|<tuning id>` (R8): that craft's own tuning row; every speed in the arms scales with its top speed.
+  Without `--top` the build's own speed table is used (a table under 150 m/s, the 28 Nov snapshot, is flown at the 29 Nov tops and says so).
+  Cloud: Sabre and Bombard pass off, handsoff, dive, climb, nostop, topspeed, transition (7 of 7 each). Sabre: stall 85 m/s, 30 deg dive 331 of
+  300, 75 deg climb stalls at 43 s. Bombard (0.9 g engines): stall 69 m/s, climb stalls only after 62 s and ends in an 18 deg dive.
+  Trebuchet (`vulture`) prints SKIP in this tree: it is a hover craft with no fast-flight mode here, so stall flight never runs on it. If the
+  PC tree gives it a FLIGHT mode the arms run; if it still SKIPs, that is the answer for R8.
+- A swinging nose now counts as stalled (a quick craft swung its nose down before the stall angle showed again, so the flag and the STALL label never came on).
+- `ri_stallflight.gd` (R4 to R7): three in-game rows on top of the real-input flight driver. It `extends res://tests/v68/ri_flight/ri_flight.gd`
+  (driver v2.4, doorbell f7d8a00 `engdmg2-v68/driver_v2_4/`), so that file must be in the tree at that path. Windowed, desert:
+  `godot --audio-driver Dummy --path . --script res://tests/v69stallflight/ri_stallflight.gd -- --row=sf_fly|sf_engine|sf_handover [--control=<red>] [--bat=<PLAY.bat>]`
+  - `sf_fly` (R4 + R7): lift jets carry it out of HOVER and switch off; a real mouse pull to +70 degrees stalls it; hands off the nose falls
+    through; a held 40 degree dive passes the table's top speed; a mouse pull-out. Reds `--control=off` and `--control=noswing` must FAIL.
+  - `sf_engine` (R5): level at full throttle, WING L shot out: thrust and level speed drop, it still flies. Red `--control=nohit` must FAIL.
+  - `sf_handover` (R6): four engines out in level flight: the velocity over the 3 ticks after Disabled is within 6 m/s and 4 degrees of the
+    tick before. No red (reported with numbers).
+  **UNRUN.** The desert game cannot boot in the cloud. Checked here only: it parses, an unknown row is refused, and a known row reaches the
+  driver's own file check. The first PC run is its first run; expect a round or two of fixes like the driver itself needed.
+  Likely trouble: the map edge (the climb and dive are steep to stay close; the result line prints the distance from the start), and `to_flight`
+  holding height by pitch while the lift jets still carry the craft.
+
 ## Rows still owed
-Cloud runner (logic only, no timing): R1 `--check` + apply in a copy of the current V68/V69 tree; R2 all 8 arms PASS and all 8 reds FAIL
-there on Godot 4.7 (drop `--top` so the build's own speed table is used); R3 with `flyfeel_v65`, `bfjet_v66`, `bfspeed_v66`, `jetstall_v66`,
-`zkeep2_v67`, `flightdmg_v67`, `freefall_v68`, `gscrape_v68` each on: the 8 arms again (soft stick with FLYFEEL's turn and the gscrape bounce
-are the two most likely misfits: this hook overwrites the velocity gscrape sets during a hop).
-PC: R4 in the game on the desert with `REACH_STALLFLIGHT_V69=on`: take off, HOVER to FLIGHT, a climb to the stall, a dive, a landing; R5 an
-engine shot out in FLIGHT (enginedmg on): top speed and thrust drop, yaw pull still there; R6 shot down mid-flight: the hand-over to the
-dead-stick fall keeps the velocity (no jump); R7 real mouse and keys for the pull (the cloud arms call `request_pitch`); R8 Sabre, Bombard and
-Trebuchet rows of the 8 arms; R9 frame time on and off (no physics queries were added; expect no change); R10 core gate with the switch off.
+PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; R8 the 7 arms with `--craft=sabre`, `--craft=bombard`,
+`--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.
+Still open from R3: `gscrape_v68` was not in the tree, so the bounce misfit (this hook overwrites the velocity gscrape sets during a hop) is unchecked.
 
 ## Gaps
 - Every number that is not the lab's is a guess until Costa flies it. One airframe (the Drawbridge's lab block) scaled by top speed for every

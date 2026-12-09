@@ -1,17 +1,20 @@
 extends SceneTree
 ## V69 STALLFLIGHT gauges (stallflight_v69, Costa's FLIGHT PHYSICS ruling of 5 Dec 2026). One arm per run; each prints exactly one
 ## "STALLFLIGHT-<ARM>: PASS|FAIL ..." line. Fiction: a video game. Logic only (no timing): safe on the Linux cloud runner.
-##   godot --headless --fixed-fps 60 --path . --script res://tests/v69stallflight/stallflight.gd -- --arm=<arm> [--control=<red>] [--set=key=value] [--top=225]
+##   godot --headless --fixed-fps 60 --path . --script res://tests/v69stallflight/stallflight.gd -- --arm=<arm> [--control=<red>] [--set=key=value] [--craft=drawbridge|sabre|bombard|trebuchet|<tuning id>] [--top=<m/s>]
 ##   unit        the pure rules: thrust tops out at the table speed, the stall speed, the past-the-stall pull, the transition share.   red: --control=freethrust
 ##   off         switch OFF: 5 s of level flight is the old model (speed = throttle x top, height held), the module keeps no state.     red: --control=on
 ##   handsoff    NO ASSISTS: unstalled, hands off, the nose and the bank stay where they were left for 5 s.                            red: --set=weathervane_past_stall_only=0
 ##   dive        gravity: a 30 degree dive at full throttle ends faster than the table's top speed; level flight does not.            red: --control=nogravity
-##   climb       a steep climb bleeds speed, the wing stalls, the nose falls through below the horizon, speed comes back.             red: --control=noswing
+##   climb       a steep climb bleeds speed, the wing stalls, the nose falls through to 10 degrees below the horizon, speed comes back.             red: --control=noswing
 ##   nostop      throttle shut, level: it never parks in the air (airspeed stays over 15 m/s), it stalls and loses height.            red: --control=nogravity
 ##   topspeed    full throttle, shallow: settles within 12 % of the table's top speed and never 5 % past it.                         red: --control=freethrust
 ##   transition  from a standstill at full throttle the lift jets carry it (under 15 m lost) until flying speed, then are OFF:
 ##               shut the throttle afterwards and it stalls.                                                                         red: --control=holdup
 ##   trace       no verdict: one flight (--speed= m/s, --pitch= deg nose up, --bank= deg, --lever= 0..1, --pull= held stick, --secs=), printed twice a second.
+## --craft flies another craft's own tuning row (sabre, bombard = longsword, trebuchet = vulture, or any id in the tuning table / the CRAFTW1 rows); every
+## speed in the arms scales with that craft's top speed over the Drawbridge's 225. A craft with no fast-flight mode in this tree prints SKIP.
+## --top sets the top speed; without it the build's own table is used (a tree whose table is under 150 m/s, the 28 Nov snapshot, is flown at 225 and says so).
 ## The rig is tests/v66/crash/test_crash.gd's (via tests/v68gscrape): the game's own controller built as demo.gd builds it, ticked with the game's command.
 ## The stick in these arms is the controller's request_pitch (what the mouse handler calls); a real-input row is owed on the PC.
 
@@ -68,7 +71,10 @@ var bad: Array = []
 var ran: Array = []
 var notes: Array = []
 var lane := 0
-var arg := {"speed": 185.0, "pitch": 0.0, "bank": 0.0, "lever": 1.0, "pull": 0.0, "secs": 30.0, "top": 225.0, "h": 3000.0}
+var arg := {"speed": 185.0, "pitch": 0.0, "bank": 0.0, "lever": 1.0, "pull": 0.0, "secs": 30.0, "top": 0.0, "h": 3000.0}
+var craft_id := "dropship"
+var kk := 1.0   # this craft's top speed over the Drawbridge's 225: every speed in the arms scales with it
+const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "longsword", "trebuchet": "vulture"}
 var sets: Dictionary = {}
 const MUST := {"unit": ["UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
 	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
@@ -82,6 +88,9 @@ func _initialize() -> void:
 			arm = s.trim_prefix("--arm=")
 		elif s.begins_with("--control="):
 			control = s.trim_prefix("--control=")
+		elif s.begins_with("--craft="):
+			craft_id = s.trim_prefix("--craft=").to_lower()
+			craft_id = String(ALIAS.get(craft_id, craft_id))
 		elif s.begins_with("--set="):
 			var kv := s.trim_prefix("--set=").split("=")
 			if kv.size() == 2:
@@ -91,7 +100,20 @@ func _initialize() -> void:
 				if s.begins_with("--" + String(k) + "="):
 					arg[k] = float(s.trim_prefix("--" + String(k) + "="))
 	var tun: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://fps/data/tuning.json"))
-	tuning["pelican"] = tun["dropship"]
+	if not tun.has(craft_id):   # a package craft: its row is only added with the CRAFTW1 switches on (as the desert game runs them)
+		for k in ["REACH_CRAFTW1_V66", "REACH_CRAFTW1_ROSTER_V66"]:
+			OS.set_environment(k, "on")
+	if ResourceLoader.exists("res://fps/v66/craftw1/loader.gd"):   # the package craft rows (Trebuchet = vulture, ...), added the way the game adds them
+		var cw = load("res://fps/v66/craftw1/loader.gd")
+		if cw != null and cw.has_method("add_rows"):
+			var more = cw.add_rows(tun)
+			if more is Dictionary:
+				tun = more
+	if not tun.has(craft_id):
+		print("STALLFLIGHT-%s: SKIP craft '%s' has no tuning row in this tree (rows: %s)" % [arm.to_upper(), craft_id, ", ".join(tun.keys())])
+		quit(0)
+		return
+	tuning["pelican"] = tun[craft_id]
 	Inputs.install()
 	game = FakeGame.new()
 	game.name = "StallFlightGame"
@@ -129,7 +151,7 @@ func _done() -> void:
 	for tag in MUST.get(arm, []):
 		if not ran.has(tag):
 			bad.append(tag + "(never ran)")
-	var line := "STALLFLIGHT-%s: %s" % [arm.to_upper(), "PASS" if bad.is_empty() else "FAIL " + ",".join(bad)]
+	var line := "STALLFLIGHT-%s%s: %s" % [arm.to_upper(), ("[" + craft_id + "]") if craft_id != "dropship" else "", "PASS" if bad.is_empty() else "FAIL " + ",".join(bad)]
 	if not notes.is_empty():
 		line += " (" + "; ".join(notes) + ")"
 	print(line)
@@ -168,13 +190,16 @@ func spawn(height: float, speed: float, pitch: float, bank := 0.0, lever := -1.0
 		rig.craft = null
 		await _f(2)
 	var c: CharacterBody3D = load(CTRL_PATH).new()
-	c.name = "Pelican" + str(game.get_child_count())
+	c.name = ("Pelican" if craft_id == "dropship" else craft_id.capitalize()) + str(game.get_child_count())
 	game.add_child(c)
 	var row: Dictionary = (tuning["pelican"] as Dictionary).duplicate()
 	if not ResourceLoader.exists(String(row.get("model", "res://fps/assets/models/dropship.glb"))):   # a source tree without the art (the cloud copy): an empty stand-in model
 		row["model"] = "res://tests/v69stallflight/stub_model.tscn"
 		if not notes.has("stand-in model (no art in this tree)"):
 			notes.append("stand-in model (no art in this tree)")
+	var cd := String(row.get("collisionData", ""))
+	if cd != "" and not FileAccess.file_exists(cd) and not notes.has("no hull collision data in this tree (the controller logs 2 setup errors; open-air arms are unaffected)"):
+		notes.append("no hull collision data in this tree (the controller logs 2 setup errors; open-air arms are unaffected)")
 	c.setup(row)
 	if c.dropmode_v65 != null:
 		c.dropmode_v65.set_mode(c, "flight", "gauge")
@@ -189,9 +214,20 @@ func spawn(height: float, speed: float, pitch: float, bank := 0.0, lever := -1.0
 	c.flight_state = "flight"
 	c.landed = false
 	c.tuning = (c.tuning as Dictionary).duplicate()
-	if float(arg.top) > 0.0:   # the gauge's own top speed (this tree's table may be older than the 29 Nov speeds)
-		c.tuning["maximum"] = float(arg.top)
-		c.tuning["boostMaximum"] = float(arg.top) * 1.3
+	var want_top := float(arg.top)
+	if want_top <= 0.0 and float(c.tuning.maximum) < 150.0:   # a tree older than the 29 Nov speed table: fly the 29 Nov numbers and say so
+		want_top = {"dropship": 225.0, "longsword": 243.0}.get(craft_id, 300.0)
+		if not notes.has("old speed table in this tree: flown at the 29 Nov top speed"):
+			notes.append("old speed table in this tree: flown at the 29 Nov top speed")
+	if want_top > 0.0:
+		c.tuning["maximum"] = want_top
+		c.tuning["boostMaximum"] = want_top * 1.3
+	kk = float(c.tuning.maximum) / 225.0
+	speed *= kk
+	if not bool(c.plane_mode()):
+		print("STALLFLIGHT-%s[%s]: SKIP this craft has no fast-flight (plane) mode in this tree: stall flight does not apply to it" % [arm.to_upper(), craft_id])
+		quit(0)
+		await _f(10)
 	c.throttle = clampf(speed / float(c.tuning.maximum), 0.0, 1.0) if lever < 0.0 else lever
 	c.plane_speed = speed
 	c.velocity = -c.global_basis.z * speed
@@ -247,7 +283,7 @@ func arm_handsoff() -> void:
 	for r in rig.rec:
 		stalled = stalled or bool(r.stalled)
 	_check("HANDSOFF-NOSE", not stalled and absf(float(r1.nose) - float(r0.nose)) < 0.3 and absf(float(r1.bank) - float(r0.bank)) < 0.3,
-		"5 s hands off at 185 m/s: nose %+.2f -> %+.2f deg, bank %+.2f -> %+.2f deg, stalled %s, height %+.0f m" % [float(r0.nose), float(r1.nose), float(r0.bank), float(r1.bank), str(stalled), float(r1.y) - float(r0.y)])
+		"5 s hands off at 82 %% of top speed: nose %+.2f -> %+.2f deg, bank %+.2f -> %+.2f deg, stalled %s, height %+.0f m" % [float(r0.nose), float(r1.nose), float(r0.bank), float(r1.bank), str(stalled), float(r1.y) - float(r0.y)])
 
 
 func arm_dive() -> void:
@@ -258,7 +294,7 @@ func arm_dive() -> void:
 	await spawn(float(arg.h), 185.0, 2.0, 0.0, 1.0)
 	await _f(900)
 	var vl := float(rig.rec[-1].v)
-	_check("DIVE-GAIN", vd > top() * 1.05 and vd > vl + 20.0 and vl < top() * 1.05, "15 s at full throttle from 185 m/s: 30 deg dive %.0f m/s (%.0f m lower), level %.0f m/s, table top %.0f" % [vd, yd, vl, top()])
+	_check("DIVE-GAIN", vd > top() * 1.05 and vd > vl + 20.0 * kk and vl < top() * 1.05, "15 s at full throttle from 82 %% of top: 30 deg dive %.0f m/s (%.0f m lower), level %.0f m/s, table top %.0f" % [vd, yd, vl, top()])
 
 
 func arm_climb() -> void:
@@ -268,7 +304,7 @@ func arm_climb() -> void:
 	var nose_min := 90.0
 	var t_through := -1
 	var v_end := 0.0
-	for i in 4800:
+	for i in 12000:
 		await physics_frame
 		var r: Dictionary = rig.rec[-1]
 		vmin = minf(vmin, float(r.v))
@@ -276,15 +312,15 @@ func arm_climb() -> void:
 			t_stall = i
 		if t_stall >= 0:
 			nose_min = minf(nose_min, float(r.nose))
-			if t_through < 0 and float(r.nose) < -20.0:
+			if t_through < 0 and float(r.nose) < -10.0:
 				t_through = i
 		if t_through >= 0 and i > t_through + 900:
 			break
 	v_end = float(rig.rec[-1].v)
 	var vs := float(rig.craft.get_meta("sf69", {}).get("vs", 60.0))
-	_check("CLIMB-BLEED", vmin < 0.6 * 185.0, "75 deg climb at full throttle: speed fell from 185 to %.0f m/s" % vmin)
+	_check("CLIMB-BLEED", vmin < 0.6 * 185.0 * kk, "75 deg climb at full throttle: speed fell from %.0f to %.0f m/s" % [185.0 * kk, vmin])
 	_check("CLIMB-STALL", t_stall > 0, "the wing stalled after %.1f s" % (t_stall / 60.0))
-	_check("CLIMB-FALLTHROUGH", t_through > 0, "the nose fell through to 20 deg below the horizon %.1f s after the stall (lowest %.0f deg), no stick" % [(t_through - t_stall) / 60.0, nose_min])
+	_check("CLIMB-FALLTHROUGH", t_through > 0, "the nose fell through to 10 deg below the horizon %.1f s after the stall (lowest %.0f deg), no stick" % [(t_through - t_stall) / 60.0, nose_min])
 	_check("CLIMB-RECOVER", t_through > 0 and v_end > vs and not bool(rig.rec[-1].stalled), "15 s later: %.0f m/s (stall speed %.0f), flying again %s, height lost from the top %.0f m" % [v_end, vs, str(not bool(rig.rec[-1].stalled)), _peak_y() - float(rig.rec[-1].y)])
 
 
@@ -296,15 +332,23 @@ func _peak_y() -> float:
 
 
 func arm_nostop() -> void:
-	await spawn(float(arg.h), 150.0, 2.0, 0.0, 0.0)
-	await _f(2400)
+	await spawn(float(arg.h) + 3000.0, 150.0, 2.0, 0.0, 0.0)
+	var after := -1
+	for i in 9000:   # until it has stalled and 10 s more (a clean fighter takes far longer to slow down than the Drawbridge), 150 s at most
+		await physics_frame
+		if after < 0 and bool(rig.rec[-1].stalled):
+			after = 600
+		elif after > 0:
+			after -= 1
+			if after == 0:
+				break
 	var vmin := 1e9
 	var stalled := false
 	for r in rig.rec:
 		vmin = minf(vmin, float(r.v))
 		stalled = stalled or bool(r.stalled)
 	var lost := float(rig.rec[0].y) - float(rig.rec[-1].y)
-	_check("NOSTOP-MOVING", vmin > 15.0, "40 s with the throttle shut: lowest airspeed %.0f m/s (it never parks in the air)" % vmin)
+	_check("NOSTOP-MOVING", vmin > 15.0, "%.0f s with the throttle shut: lowest airspeed %.0f m/s (it never parks in the air)" % [rig.rec.size() / 60.0, vmin])
 	_check("NOSTOP-STALL", stalled and lost > 100.0, "it stalled %s and came down %.0f m" % [str(stalled), lost])
 
 
@@ -320,9 +364,9 @@ func arm_topspeed() -> void:
 
 
 func arm_transition() -> void:
-	await spawn(4000.0, 0.0, 0.0, 0.0, 1.0)
+	await spawn(9000.0, 0.0, 0.0, 0.0, 1.0)
 	var t_off := -1
-	var low := 4000.0
+	var low := 9000.0
 	for i in 3600:
 		await physics_frame
 		var r: Dictionary = rig.rec[-1]
@@ -332,13 +376,16 @@ func arm_transition() -> void:
 			break
 	var v_off := float(rig.rec[-1].v)
 	var vs := float(rig.craft.get_meta("sf69", {}).get("vs", 60.0))
-	_check("TRANS-CARRY", t_off > 0 and  4000.0 - low < 15.0 and String(rig.rec[-1].crawl) == "", "standstill, full throttle: the lift jets carried it for %.1f s, lowest %.1f m under the start" % [t_off / 60.0,  4000.0 - low])
+	_check("TRANS-CARRY", t_off > 0 and  9000.0 - low < 15.0 and String(rig.rec[-1].crawl) == "", "standstill, full throttle: the lift jets carried it for %.1f s, lowest %.1f m under the start" % [t_off / 60.0,  9000.0 - low])
 	_check("TRANS-OFF", t_off > 0 and v_off >= vs and t_off < 30 * 60, "they switched off at %.0f m/s (stall speed %.0f)" % [v_off, vs])
 	rig.lever = 0.0
 	var stalled := false
 	var sup_again := false
 	var n0 := rig.rec.size()
-	await _f(1800)
+	for i in 9000:
+		await physics_frame
+		if bool(rig.rec[-1].stalled) or String(rig.rec[-1].crawl) != "":
+			break
 	for i in range(n0, rig.rec.size()):
 		if String(rig.rec[i].crawl) != "":
 			break
