@@ -16,6 +16,7 @@ var control := ""
 var clip := false
 var mix := ""
 var alt_arg := -1.0
+var walk_arg := false
 var wd_s := 240.0
 var done := false
 var game = null
@@ -59,6 +60,7 @@ func _initialize() -> void:
 		elif s.begins_with("--control="): control = s.substr(10).to_lower()
 		elif s.begins_with("--mix="): mix = s.substr(6).to_lower()
 		elif s.begins_with("--alt="): alt_arg = float(s.substr(6))
+		elif s == "--walk": walk_arg = true
 		elif s.begins_with("--watchdog="): wd_s = float(s.substr(11))
 		elif s == "--clip": clip = true
 	var req := _requirements(row)
@@ -205,19 +207,37 @@ func _run() -> void:
 	await RI.frames(self, 60)
 	await RI.tap(self, KEY_ESCAPE, 4)   # the game opens on its Esc menu: Esc closes it
 	await RI.frames(self, 120)
-	craft = game.get("dropship")
-	if craft == null:
-		for a in game.aircraft:
-			if String(a.get("actor_id")) == "pelican":
-				craft = a
-	if craft == null:
+	# PC 9 Dec: game.dropship can be a scripted Drawbridge (drop-in / base drop) that never takes off. Every pelican is a candidate, logged;
+	# the first one that seats the player as pilot AND leaves the ground on Space is used.
+	var cands: Array = []
+	var gd = game.get("dropship")
+	if gd != null:
+		cands.append(gd)
+	for a in game.get("aircraft") if game.get("aircraft") != null else []:
+		if a != null and is_instance_valid(a) and String(a.get("actor_id")) == "pelican" and not cands.has(a):
+			cands.append(a)
+	if cands.is_empty():
 		_finish("FAIL", "no Drawbridge (actor id pelican) in the desert game")
 		return
+	for a in cands:
+		_log("candidate %s flight_state %s occupied %s plane_mode %s %.0f m from the player" % [String(a.name), str(a.get("flight_state")), str(a.get("occupied")), str(a.plane_mode()) if a.has_method("plane_mode") else "-", (a as Node3D).global_position.distance_to(game.player.global_position)])
+	craft = cands[0]
 	if clip:
 		print("ri_flight: CLIP - run the PC with Godot's  --write-movie <path>.avi --fixed-fps 60  (not implemented here). The dropship seat's own chase camera (CameraDirector spring arm) is the view; nothing else is switched.")
 	_where = "board"
-	if not await _board():
-		_finish("FAIL", "could not board the Drawbridge by walking + E (seat %s, message '%s')" % [str(game.possession.seat), str(game.possession.message)])
+	var flying := false
+	for a in cands:
+		craft = a
+		if not await _board():
+			_log("board %s failed: seat %s mode %s message '%s'" % [String(a.name), str(game.possession.seat), str(game.possession.mode), str(game.possession.message)])
+			continue
+		if await _lift_off():
+			flying = true
+			break
+		_log("%s never left the ground; getting out and trying the next" % String(a.name))
+		_unseat()
+	if not flying:
+		_finish("FAIL", "no candidate Drawbridge both seated the player as pilot and left the ground (%d tried; see the ri_flight: lines)" % cands.size())
 		return
 	_where = "takeoff"
 	var alt := alt_arg
@@ -257,32 +277,69 @@ func _place_body(at: Vector3) -> void:   # SETUP ONLY (as ri_desert.gd): the bod
 	game.player.reset_physics_interpolation()
 
 
+## Boarding is SETUP, not the thing under test (PC 9 Dec: body.gd's hangar walker does not know the desert nav, and E at a walk-in door can
+## leave the body in the cabin). Tier 1: the game's own seat entry, possession.enter(craft, false), the same mechanics E calls. Tier 2: the body at
+## the boarding point and a real E (ri_desert.gd). --walk adds the old body.gd walk first. Seated = possession.seat is the craft AND mode DROPSHIP.
+func _seated() -> bool:
+	return game.possession.seat == craft and String(game.possession.mode) == "DROPSHIP"
+
+
 func _board() -> bool:
-	var b: Vector3 = craft.to_global(craft.board_anchor)
-	var d0: float = Vector2(game.player.global_position.x - b.x, game.player.global_position.z - b.z).length()
-	_log("player %.0f m from the boarding point" % d0)
-	if d0 > 3.0:
+	if walk_arg:
+		var b0: Vector3 = craft.to_global(craft.board_anchor)
+		_log("player %.0f m from the boarding point (--walk)" % Vector2(game.player.global_position.x - b0.x, game.player.global_position.z - b0.z).length())
 		await _walk_to_door(1.8, 3000)
-		if await _try_e():
-			board_tier = "walked-from-start"
+		if await _try_e() and _seated():
+			board_tier = "walked"
 			return true
-	if game.possession.seat == craft:
-		board_tier = "walked-from-start"
-		return true
-	var away: Vector3 = b - craft.global_position
-	away.y = 0
-	var out_dir: Vector3 = away.normalized() if away.length() > 0.1 else Vector3.RIGHT
-	_place_body(b + out_dir * 14.0)   # setup: 14 m out on the sand, then real W + mouse to the door
-	await RI.frames(self, 30)
-	await _walk_to_door(1.8, 1500)
-	if await _try_e():
-		board_tier = "placed-14m-then-walked"
-		return true
-	_place_body(b)   # last tier = ri_desert.gd's own: the body at the boarding point, then a real E
+	if game.possession.seat != null and game.possession.seat != craft:
+		_unseat()
+	if game.possession.has_method("enter") and bool(game.possession.enter(craft, false)):
+		await RI.frames(self, 20)
+		if _seated():
+			board_tier = "seat-entry"
+			return true
+	_log("seat entry: seat %s mode %s message '%s'" % [str(game.possession.seat), str(game.possession.mode), str(game.possession.message)])
+	_place_body(craft.to_global(craft.board_anchor))
 	await RI.frames(self, 20)
-	if await _try_e():
-		board_tier = "placed-at-door"
+	if await _try_e() and _seated():
+		board_tier = "placed-at-door+E"
 		return true
+	return false
+
+
+func _unseat() -> void:   # setup only: put the body back on foot so the next candidate gets a clean try
+	if game.possession.seat != null:
+		game.possession.seat.occupied = false
+		game.possession.seat = null
+		game.possession.mode = "ON_FOOT"
+		if game.player.has_method("set_active"):
+			game.player.set_active(true)
+
+
+## Leaves the ground by real keys, logging what the craft does every second: Space tapped then held 4 s; if still down, the DROPMODE key (Z) and
+## Space again (a parked craft in FLIGHT mode takes off on a Space edge; in HOVER Space is the climb). True when AGL > 3 m.
+func _lift_off() -> bool:
+	var key_z: int = int(load("res://fps/v65/dropmode/loader.gd").key_code()) if ResourceLoader.exists("res://fps/v65/dropmode/loader.gd") else KEY_Z
+	for attempt in 3:
+		if attempt == 1:
+			await RI.tap(self, key_z, 4)
+			await RI.frames(self, 60)
+		if attempt == 2:
+			await RI.tap(self, KEY_W, 4)   # some builds want a throttle touch before the takeoff hop
+		await RI.tap(self, KEY_SPACE, 4)
+		RI.key(KEY_SPACE, true)
+		for f in 240:
+			await physics_frame
+			if f % 60 == 0:
+				var cmd: Dictionary = load("res://fps/systems/input_router.gd").command(false) if ResourceLoader.exists("res://fps/systems/input_router.gd") else {}
+				_log("lift try %d t %.0f s: AGL %.1f flight_state %s plane_mode %s dropmode %s landed %s rise %s msg '%s'" % [attempt, f / 60.0, agl(), str(craft.get("flight_state")), str(craft.plane_mode()) if craft.has_method("plane_mode") else "-", str(craft.get("dropmode_v65").mode) if craft.get("dropmode_v65") != null else "-", str(craft.get("landed")), str(cmd.get("rise", "?")), str(craft.get("flight_message"))])
+			if agl() > 3.0:
+				RI.key(KEY_SPACE, false)
+				_log("off the ground on try %d (%s)" % [attempt, ["Space", "Z then Space", "W, Space"][attempt]])
+				return true
+		RI.key(KEY_SPACE, false)
+		await RI.frames(self, 20)
 	return false
 
 

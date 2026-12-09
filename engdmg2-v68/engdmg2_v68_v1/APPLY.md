@@ -4,6 +4,19 @@ Fiction: Project Reach is a video game. Built 9 Dec 2026 by the cloud thread "Bu
 (claude-doorbell `pages`: pages/pcbatch/engdmg_handoff/ENGDMG_HANDOFF_20261209T1146Z.md) and the F1 v3 files, which are byte-identical to the laptop master.
 **Gauged in cloud Godot 4.7.2 on the 28 Nov snapshot + ENGDMG hooks + F1 v3 (no art: a box stands in). Not run in the real game yet.**
 
+## v1.1 (9 Dec ~13:30Z, after the first PC run x_j125)
+- **E4 verdict: stale test setup, not game bugs.** The master's data has `flightdmg_v67` ON (since 3 Dec). The delta-2 arms (hover, repair, flight, and the new three arm) never forced it OFF, so on the PC they ran with F1 on and were checked against delta-2 numbers. Reproduced in the cloud with F1 ON in data: FLIGHT-SPEED 32.5 vs 42 to the decimal (F1's balanced split puts 0.458 on each wing, so one wing out leaves 54 %, not 70 %). Fix: the gauge sets `FL.override["flightdmg_v67"] = arm.begins_with("f_")` for every arm. With F1 ON in data, hover, repair, flight, three, same, pool, zones and off all PASS again. The f_ arms are the live config, and they passed on the PC.
+- **three's 6.45 s "pitched over"** had the same cause (F1 has no lift rule). With F1 forced OFF it is Disabled for lift at 2.0 s as designed. F1 three-out is `f_three` (passed on the PC).
+- Stale "R pressed" text in the repair arm now says K.
+- **Driver:**
+  - Boarding is now setup through the game's own seat entry `possession.enter(craft, false)`, falling back to the body at the door plus a real E. body.gd's walk runs only with `--walk`, because it doesn't know the desert nav.
+  - "Seated" means `possession.mode == DROPSHIP`, not just the seat.
+  - Every pelican in the game is a candidate, logged, because `game.dropship` can be a scripted drop-in craft.
+  - Take-off logs flight_state, plane_mode, dropmode, landed and the rise command every second, and tries Space, then Z + Space, then W + Space. If a candidate never leaves the ground, the driver gets out and tries the next one.
+  - Still never flown: send the `ri_flight:` lines back if it stops again.
+- Live-play note with F1 on: in fast flight, WING L + REAR L does not spiral the Drawbridge, because F1 puts only 4 % of thrust on each rear engine. It behaves much like one wing out. That's a numbers question for Costa's flight, not a bug.
+- PC rows for v1.1: E2 three, E4 hover/repair/flight, then E7/E8 again.
+
 ## Rulings it carries
 - **Costa 9 Dec 11:54Z (decision card):** a repair that finishes while the craft is going down gives the pilot control back, and physics decides whether it recovers. Hull at zero stays final.
 - Standing rules: engine damage is driven by physics and input, K repairs (5 s, with a cooldown), no flight assists, nothing is immune to damage.

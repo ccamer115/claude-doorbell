@@ -12,7 +12,7 @@ extends SceneTree
 ##           going with it (A) it rolls over sooner; fighting it (D/A as a person would) it stays within a few degrees; fought down from 25 m it is a belly-in at worst,
 ##           hands off from 40 m it is not survivable-soft.
 ##           WING L + REAR L rolls over and is Disabled jammed left; WING L + REAR R (diagonal) stays near level and is Disabled for lift.  red: --control=nothrust; --control=nopilotroll (A/D cannot fight the bank)
-##   repair  WING L out, R pressed: after 5 s the engine is back and the sink stops; R again inside the cooldown is refused.          red: --control=norepair
+##   repair  WING L out, K pressed: after 5 s the engine is back and the sink stops; K again inside the cooldown is refused.          red: --control=norepair
 ##   flight  FLIGHT at speed: WING L out cuts the top speed to the thrust left and pulls the nose left; full right mouse yaw holds the heading
 ##           with one out and cannot with WING L + REAR L (the spiral).                                                                     red: --control=nothrust
 ##   same    the switch ON with nothing hit flies the same path as the switch OFF, to the bit, by the same real keys.                       red: --control=perturb
@@ -181,6 +181,8 @@ func _initialize() -> void:
 	floor_body.position = Vector3(0, -1, 0)
 	E2.override["engdmg2_v68"] = E2_ARMS.has(arm) or OS.get_environment("ENG_E2_ALL") == "1"   # V68 ENGDMG v2: ON only for its own arms (every older arm runs as before)
 	E2.override["control"] = control
+	# PC 9 Dec: flightdmg_v67 is ON in the master's data since 3 Dec, so arms written for delta 2 (F1 OFF) must say so, not inherit the file
+	FL.override["flightdmg_v67"] = arm.begins_with("f_")
 	if arm.begins_with("f_"):
 		FL.override["flightdmg_v67"] = true
 		FL.override["control"] = control
@@ -555,7 +557,7 @@ func arm_repair() -> void:
 	await _f(30)
 	_kill(c, "wing_l")
 	var r1 := await _fly(c, [], 60)
-	_trace("repair · before R", r1)
+	_trace("repair · before K", r1)
 	var vy_before := float((r1[r1.size() - 1].vel as Vector3).y)
 	rig.craft = c
 	RI.key(KEY_K, true)
@@ -565,13 +567,13 @@ func arm_repair() -> void:
 	RI.key(KEY_SPACE, true)   # hold climb through the repair and 2 s after, fighting the bank with D/A
 	var r2 := await _fly_fight(c, 420)
 	RI.key(KEY_SPACE, false)
-	_trace("repair · R pressed, Space held, fighting the bank", r2)
+	_trace("repair · K pressed, Space held, fighting the bank", r2)
 	if OS.has_environment("ENG_DEBUG"):
 		for i in range(0, r2.size(), (3 if OS.has_environment("ENG_FINE") else 30)):
 			print("t %.1f y %.2f vy %.2f xy %.3f" % [i / 60.0, (r2[i].pos as Vector3).y, (r2[i].vel as Vector3).y, float(r2[i].xy)])
 	var e := _eng(c, "wing_l")
 	var vy_after := float((r2[r2.size() - 1].vel as Vector3).y)
-	_check("REPAIR-BACK", started and not bool(e.out) and float(e.hp) == float(e.max) and AirDmg.state(c) == "ok", "R pressed: repair started %s; 7 s later WING L out=%s hp %.0f/%.0f" % [str(started), str(e.out), float(e.hp), float(e.max)])
+	_check("REPAIR-BACK", started and not bool(e.out) and float(e.hp) == float(e.max) and AirDmg.state(c) == "ok", "K pressed: repair started %s; 7 s later WING L out=%s hp %.0f/%.0f" % [str(started), str(e.out), float(e.hp), float(e.max)])
 	_check("REPAIR-SINK-STOPS", vy_before < -0.3 and vy_after > 0.5, "vertical speed %.2f m/s before, %.2f m/s after (Space held: climbing again)" % [vy_before, vy_after])
 	_kill(c, "rear_r")
 	rig.craft = c
@@ -579,7 +581,7 @@ func arm_repair() -> void:
 	await _f(3)
 	RI.key(KEY_K, false)
 	rig.craft = null
-	_check("REPAIR-COOLDOWN", float(Eng.st(c).rep_t) == 0.0 and bool(_eng(c, "rear_r").out), "R again at once: refused (cooldown %.0f s left), REAR R still out" % float(Eng.st(c).rep_cd))
+	_check("REPAIR-COOLDOWN", float(Eng.st(c).rep_t) == 0.0 and bool(_eng(c, "rear_r").out), "K again at once: refused (cooldown %.0f s left), REAR R still out" % float(Eng.st(c).rep_cd))
 
 
 # ---- flight -----------------------------------------------------------------------------------------------------------------------------------------------------------
