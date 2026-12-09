@@ -4,6 +4,12 @@ Fiction: Project Reach is a video game. Built 9 Dec 2026 by the cloud thread "Bu
 (claude-doorbell `pages`: pages/pcbatch/engdmg_handoff/ENGDMG_HANDOFF_20261209T1146Z.md) and the F1 v3 files, which are byte-identical to the laptop master.
 **Gauged in cloud Godot 4.7.2 on the 28 Nov snapshot + ENGDMG hooks + F1 v3 (no art: a box stands in). Not run in the real game yet.**
 
+## v1.2 (9 Dec ~13:40Z, driver only; game code and gauges unchanged from v1.1, which the PC passed E2-E4)
+- Take-off: a 3 s settle after boarding, then up to 6 spaced tries (fresh Space edge each), logged every second. The climb re-presses Space when it stalls.
+- FLIGHT key refused in the start pad's no-fly volume: the driver hovers forward and retries the key every 2 s for up to 60 s.
+- rot_r6: engdmg2 is on, so the wind-down keeps running through a Disable, and the bank is fought with D/A after the first second (v1.1 froze at 0.49 when it rolled over at 4 s).
+- If take-off is still flaky, the logged lines (flight_state, landed, rise, vy, msg) will show what the controller wants; send them back.
+
 ## v1.1 (9 Dec ~13:30Z, after the first PC run x_j125)
 - **E4 verdict: stale test setup, not game bugs.** The master's data has `flightdmg_v67` ON (since 3 Dec). The delta-2 arms (hover, repair, flight, and the new three arm) never forced it OFF, so on the PC they ran with F1 on and were checked against delta-2 numbers. Reproduced in the cloud with F1 ON in data: FLIGHT-SPEED 32.5 vs 42 to the decimal (F1's balanced split puts 0.458 on each wing, so one wing out leaves 54 %, not 70 %). Fix: the gauge sets `FL.override["flightdmg_v67"] = arm.begins_with("f_")` for every arm. With F1 ON in data, hover, repair, flight, three, same, pool, zones and off all PASS again. The f_ arms are the live config, and they passed on the PC.
 - **three's 6.45 s "pitched over"** had the same cause (F1 has no lift rule). With F1 forced OFF it is Disabled for lift at 2.0 s as designed. F1 three-out is `f_three` (passed on the PC).

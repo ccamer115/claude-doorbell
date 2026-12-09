@@ -45,3 +45,9 @@ The output notes, per flag, whether its name occurs anywhere in `data/` or `fps/
 - `rot_r6`: `RIFLIGHT-ROT_R6: SKIP missing file in this tree: res://fps/v68/rotorspool/rotorspool.gd`.
 - `e2_recover`: the desert game cannot boot here (terrain heightmap missing: `terrain.gd:31/44` errors, null nodes in controller/rifle, then a heap-corruption crash in Godot before the driver reaches boarding; `probe_craft.gd` dies the same way). No result line. Everything past the boot is unrun, in the cloud: boarding, take-off, shooting, pitch servo, all gs rows.
 - gs_* rows would SKIP here (gscrape files are on a branch, not in the tree).
+
+## v1.2 (9 Dec, after PC run 2)
+- Take-off: 3 s seat settle, then up to 6 tries 1 s apart (fresh Space edge + 3 s hold; Z on try 3, a W touch on try 4), each second logged with vy.
+- Climb: logged every 2 s; a 3 s stall lets go of Space and presses it again (up to 4 times).
+- FLIGHT key refused in a no-fly volume ("no room to fly in the hangar"): hover forward on W, height held with Space/Ctrl, the key retried every 2 s for up to 60 s.
+- rot_r6: also turns on engdmg2_v68, so the wind-down keeps running while the craft is going down. After the first second the bank is fought with D/A, and "banks toward the dead side" is read in that first second.

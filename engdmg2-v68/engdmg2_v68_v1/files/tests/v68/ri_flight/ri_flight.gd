@@ -17,6 +17,7 @@ var clip := false
 var mix := ""
 var alt_arg := -1.0
 var walk_arg := false
+var start_pos := Vector3.ZERO
 var wd_s := 240.0
 var done := false
 var game = null
@@ -109,6 +110,7 @@ func _env() -> void:
 			if control != "": OS.set_environment("REACH_ENGDMG2_CONTROL", control)
 		"rot_r6":
 			OS.set_environment("REACH_ROTORSPOOL_V68", "on")
+			OS.set_environment("REACH_ENGDMG2_V68", "on")   # v1.2: v2's down_tick keeps the wind-down running if the craft goes down mid-sample (v1.1 froze at 0.49)
 			if control != "": OS.set_environment("REACH_ROTORSPOOL_CONTROL", control)
 		_:
 			OS.set_environment("REACH_GSCRAPE_V68", "off" if control == "off" else "on")
@@ -240,6 +242,7 @@ func _run() -> void:
 		_finish("FAIL", "no candidate Drawbridge both seated the player as pilot and left the ground (%d tried; see the ri_flight: lines)" % cands.size())
 		return
 	_where = "takeoff"
+	start_pos = (craft as Node3D).global_position
 	var alt := alt_arg
 	match row:
 		"e2_recover": alt = alt if alt > 0 else 250.0   # free fall ~7 s from here; the repair takes 5 s
@@ -320,37 +323,65 @@ func _unseat() -> void:   # setup only: put the body back on foot so the next ca
 ## Leaves the ground by real keys, logging what the craft does every second: Space tapped then held 4 s; if still down, the DROPMODE key (Z) and
 ## Space again (a parked craft in FLIGHT mode takes off on a Space edge; in HOVER Space is the climb). True when AGL > 3 m.
 func _lift_off() -> bool:
+	# v1.2 (PC: the same inputs lifted some runs and not others, "parked, hover, landed, rise true, msg 'Space · take off'"): let the seat settle 3 s,
+	# then up to 6 tries 1 s apart, each a fresh Space edge then Space held 3 s; Z on try 3, a W touch on try 4. Every second logged.
 	var key_z: int = int(load("res://fps/v65/dropmode/loader.gd").key_code()) if ResourceLoader.exists("res://fps/v65/dropmode/loader.gd") else KEY_Z
-	for attempt in 3:
-		if attempt == 1:
+	_release_all_keys()
+	await RI.frames(self, 180)
+	for attempt in 6:
+		if attempt == 3:
 			await RI.tap(self, key_z, 4)
 			await RI.frames(self, 60)
-		if attempt == 2:
-			await RI.tap(self, KEY_W, 4)   # some builds want a throttle touch before the takeoff hop
-		await RI.tap(self, KEY_SPACE, 4)
+		if attempt == 4:
+			await RI.tap(self, KEY_W, 6)
+		await RI.frames(self, 6)
 		RI.key(KEY_SPACE, true)
-		for f in 240:
+		for f in 180:
 			await physics_frame
 			if f % 60 == 0:
 				var cmd: Dictionary = load("res://fps/systems/input_router.gd").command(false) if ResourceLoader.exists("res://fps/systems/input_router.gd") else {}
-				_log("lift try %d t %.0f s: AGL %.1f flight_state %s plane_mode %s dropmode %s landed %s rise %s msg '%s'" % [attempt, f / 60.0, agl(), str(craft.get("flight_state")), str(craft.plane_mode()) if craft.has_method("plane_mode") else "-", str(craft.get("dropmode_v65").mode) if craft.get("dropmode_v65") != null else "-", str(craft.get("landed")), str(cmd.get("rise", "?")), str(craft.get("flight_message"))])
+				_log("lift try %d t %.0f s: AGL %.1f flight_state %s plane_mode %s dropmode %s landed %s rise %s vy %.2f msg '%s'" % [attempt, f / 60.0, agl(), str(craft.get("flight_state")), str(craft.plane_mode()) if craft.has_method("plane_mode") else "-", str(craft.get("dropmode_v65").mode) if craft.get("dropmode_v65") != null else "-", str(craft.get("landed")), str(cmd.get("rise", "?")), float((craft.velocity as Vector3).y), str(craft.get("flight_message"))])
 			if agl() > 3.0:
 				RI.key(KEY_SPACE, false)
-				_log("off the ground on try %d (%s)" % [attempt, ["Space", "Z then Space", "W, Space"][attempt]])
+				_log("off the ground on try %d" % attempt)
 				return true
 		RI.key(KEY_SPACE, false)
-		await RI.frames(self, 20)
+		await RI.frames(self, 60)
 	return false
 
 
+func _release_all_keys() -> void:
+	for k in [KEY_W, KEY_S, KEY_A, KEY_D, KEY_Q, KEY_E, KEY_Z, KEY_C, KEY_K, KEY_SHIFT, KEY_SPACE, KEY_CTRL]:
+		RI.key(k, false)
+
+
+
 func _rise(alt: float) -> bool:
+	# v1.2: logs every 2 s; if the climb stalls for 3 s Space is let go and pressed again (a fresh edge), up to 4 times
 	RI.key(KEY_SPACE, true)
 	held.append(KEY_SPACE)
 	var f := 0
+	var best := agl()
+	var stall := 0
+	var redo := 0
 	while agl() < alt and f < 3600:
 		await physics_frame
 		poll()
 		f += 1
+		if agl() > best + 0.5:
+			best = agl()
+			stall = 0
+		else:
+			stall += 1
+		if f % 120 == 0:
+			_log("rise t %.0f s: AGL %.1f vy %.2f flight_state %s dropmode %s msg '%s'" % [f / 60.0, agl(), float((craft.velocity as Vector3).y), str(craft.get("flight_state")), str(craft.get("dropmode_v65").mode) if craft.get("dropmode_v65") != null else "-", str(craft.get("flight_message"))])
+		if stall > 180 and redo < 4:
+			redo += 1
+			stall = 0
+			_log("climb stalled at %.1f m: Space again (%d)" % [agl(), redo])
+			RI.key(KEY_SPACE, false)
+			await RI.frames(self, 10)
+			RI.key(KEY_SPACE, true)
 	RI.key(KEY_SPACE, false)
 	await RI.frames(self, 90)   # the hover holds; let the climb coast out
 	return agl() > alt * 0.8
@@ -396,6 +427,24 @@ func to_flight(want: float, hold_agl: float) -> bool:
 	elif String(dm.mode) != "flight":
 		await RI.tap(self, key, 4)
 		await RI.frames(self, 30)
+		# v1.2 (PC: "Mode change refused · no room to fly in the hangar" at 105 m: the pad is inside a no-fly volume): hover forward on W
+		# (holding height by Space/Ctrl) and try the key again every 2 s, up to 60 s
+		var tries := 0
+		while String(dm.mode) != "flight" and tries < 30 and cstate() == "ok":
+			tries += 1
+			RI.key(KEY_W, true)
+			for k in 120:
+				RI.key(KEY_SPACE, agl() < hold_agl - 5.0)
+				RI.key(KEY_CTRL, agl() > hold_agl + 15.0)
+				await physics_frame
+				poll()
+			RI.key(KEY_W, false)
+			RI.key(KEY_SPACE, false)
+			RI.key(KEY_CTRL, false)
+			await RI.tap(self, key, 4)
+			await RI.frames(self, 30)
+			if tries % 5 == 0:
+				_log("mode key retry %d: mode %s, %.0f m from the start, AGL %.0f, note '%s'" % [tries, str(dm.mode), (craft as Node3D).global_position.distance_to(start_pos), agl(), str(dm.get("note"))])
 		if String(dm.mode) != "flight":
 			_log("mode key %s did not switch: mode %s note '%s'" % [OS.get_keycode_string(key), str(dm.mode), str(dm.note)])
 			return false
@@ -531,11 +580,21 @@ func _row_rot() -> void:
 	var bad: PackedStringArray = []
 	var roll_max := -9.0
 	var nxt := 0
+	var fight := 0
 	while nxt <= 14 and cstate() != "down":
 		await physics_frame
 		poll()
 		var t := float(Engine.get_physics_frames() - t0) / float(Engine.physics_ticks_per_second)
 		roll_max = maxf(roll_max, rad_to_deg(asin(clampf(roll_xy(), -1.0, 1.0))))
+		# v1.2: after the first second (the bank toward the dead side is measured there), fight it with D/A as a pilot would (the gauge's _fly_fight)
+		var want_k := 0
+		if t > 1.0 and cstate() == "ok":
+			var xy := roll_xy()
+			want_k = 1 if xy > 0.035 else (-1 if xy < -0.035 else 0)
+		if want_k != fight:
+			RI.key(KEY_D, want_k == 1)
+			RI.key(KEY_A, want_k == -1)
+			fight = want_k
 		if t >= 0.5 * nxt:
 			var a := float(eng("wing_l").get("a", -1.0))
 			var want := maxf(0.2, 1.0 - 0.16 * t)
@@ -543,11 +602,13 @@ func _row_rot() -> void:
 			if absf(a - want) > 0.08:
 				bad.append("t%.1f a%.2f want%.2f" % [t, a, want])
 			nxt += 1
+	RI.key(KEY_D, false)
+	RI.key(KEY_A, false)
 	var roll_end := rad_to_deg(asin(clampf(roll_xy(), -1.0, 1.0)))
-	var bank_ok := roll_max > 1.5 and roll_end > 0.0   # +: the left (dead) side is down
+	var bank_ok := roll_max > 1.5   # +: the left (dead) side is down (measured in the first second, before the D/A fight)
 	_log("a samples " + " ".join(samples))
 	if nxt > 14 and bad.is_empty() and bank_ok:
-		_finish("PASS", "wing-down linear 1.0 -> 0.2 over 5 s, holds 0.2 at 7 s; banks left (dead side) max %.1f deg, end %.1f deg; state %s" % [roll_max, roll_end, cstate()])
+		_finish("PASS", "wing-down linear 1.0 -> 0.2 over 5 s, holds 0.2 at 7 s; banks left (dead side) max %.1f deg, end %.1f deg after the D/A fight; state %s" % [roll_max, roll_end, cstate()])
 	else:
 		_finish("FAIL", "samples %d/15, off the line: %s; bank max %.1f deg end %.1f deg (want > 1.5 toward the dead LEFT side); state %s" % [nxt, "; ".join(bad.slice(0, 5)), roll_max, roll_end, cstate()])
 
