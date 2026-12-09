@@ -1,0 +1,7 @@
+@echo off
+rem PC_BATCH 2026-12-09 \ full_add6 (Claude2 EDGECAPS_V68 FULL ADDENDUM 6: the E2HOLD walk-hold monitor in the E2 probe, proof row 34p, death camera A/B 34u, reds). Edit the two paths below (or set TREE / GODOT before calling). One Godot at a time.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem Claude1 6252419325 proof row: 34e (live survival, the 34d spots) with data\v68\edgecaps\vulture_v68.json moved aside for the row (aside_row.ps1 puts it back and checks its SHA-256): E2 caps off, edgecaps_v68 on for the rest. Expect FAIL (WALK 71, the switch-off locks, tagged "game hold: none"); a lock tagged with a game hold here is not the caps.
+if not defined E2BIND set "E2BIND=REACH_FFX02_TREBUCHET_E2_V66=on"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0aside_row.ps1" -Tree "%TREE%" -Godot "%GODOT%" -Row 34p_e2e_desert_noe2caps -Aside "data\v68\edgecaps\vulture_v68.json" -Sha cb514fd8722ad7665d5cd3329d4f7431a12ad1dece161e63389f4e234c8e9bc0 -Script res://tests/v68/edgecaps/probe_e2_68.gd -Windowed -MenuRow v66_desert_play_medium -UserArgs "mode=desert" -Env "REACH_DESERTRIM_V67=on;REACH_UNSTICK_V61=on;REACH_UNSTICKDEPTH_V68=on;REACH_CRAFTW1_V66=on;REACH_CRAFTW1_ROSTER_V66=on;REACH_CRAFTW1_WALK_V66=on;%E2BIND%;REACH_EDGECAPS_V68=on" -Grep "^E2EDGE68|^E2HOLD:|^E2HOLD LOCKS|^E2HOLD DEATH|^E2HOLD 34p" -TimeoutS 2400

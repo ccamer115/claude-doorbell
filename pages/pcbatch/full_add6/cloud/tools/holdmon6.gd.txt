@@ -1,0 +1,286 @@
+
+
+## ADD6: the tag on a stop line (the walk, its time, the holds seen during it); counts LOCKED walks (6+ dead) for the E2HOLD LOCKS line
+func _ht(d: int) -> String:
+	if hm == null:
+		return ""
+	return hm.tag(d >= 6)
+
+
+## ADD6 RED --redhold (see the header): the open bay floor, 8 directions; one forced death; 8 directions while the death camera runs; after it
+func _redhold(on: bool) -> void:
+	phase = "RED"
+	var vit = game.get("vitals")
+	if vit == null or not (vit is Object) or not vit.has_method("damage") or vit.get("deaths") == null:
+		print("E2EDGE68: VOID --redhold: this game has no vitals.damage / deaths (mode %s; the red needs the desert game)" % mode)
+		quit(1)
+		return
+	var spot := _floor_w(Vector3(0.0, 4.0, -6.5))   # the bay floor between the benches (CAB): open, no edge within 1 m
+	await _put(spot, false)
+	var d_before := await _dead8(spot, false)
+	var t_before := _ht(d_before)
+	walk_no += 1
+	if hm != null:
+		hm.new_walk(walk_no, "RED forced death")
+	var dn0 := int(vit.get("deaths"))
+	var tries := 0
+	while int(vit.get("deaths")) == dn0 and tries < 10:
+		vit.damage(1000.0, "E2HOLD red: forced death")
+		tries += 1
+		await physics_frame
+	var dn1 := int(vit.get("deaths"))
+	var cam_on: bool = game.get_node_or_null("C1DeathCam") != null
+	var d_hold := await _dead8(spot, false)
+	var t_hold := _ht(d_hold)
+	var k := 0
+	while game.get_node_or_null("C1DeathCam") != null and k < 900:
+		await physics_frame
+		k += 1
+	await _f(30)
+	await _put(spot, false)
+	var d_after := await _dead8(spot, false)
+	var t_after := _ht(d_after)
+	var named: bool = d_hold >= 6 and t_hold.contains("deathcam")
+	print("E2HOLD RED --redhold: before: %d of 8 dead%s" % [d_before, t_before])
+	print("E2HOLD RED --redhold: forced death %s (deaths %d -> %d after %d calls; the death camera %s) -> %d of 8 dead%s" % ["yes" if dn1 > dn0 else "NO", dn0, dn1, tries, "running" if cam_on else "not running", d_hold, t_hold])
+	print("E2HOLD RED --redhold: after the camera (it ran %.1f s more): %d of 8 dead%s" % [k / 60.0, d_after, t_after])
+	if hm != null:
+		hm.summary()
+	print("E2EDGE68: FAIL (red --redhold, edgecaps_v68 %s, mode %s): before %d, during the death camera %d, after it %d of 8 dead; the monitor names the hold: %s" % ["on" if on else "off", mode, d_before, d_hold, d_after, "yes" if named else "NO"])
+	quit(1)
+
+
+## ADD6 E2HOLD monitor (see the header): one Node under the root, run after the game every physics tick (process_physics_priority 100000).
+## It reads the game and prints; it changes nothing in the game.
+class HoldMon extends Node:
+	const HOLDS := ["deathcam", "paused", "inactive", "notfoot", "menu:map", "menu:shop", "menu:req", "menu:squad", "menu:esc", "cleared"]
+	var P              ## the probe (SceneTree)
+	var game
+	var pl
+	var craft
+	var held := false  ## the probe holds W this tick (set by _hold and _route)
+	var vit = null
+	var surv = null
+	var tac = null
+	var squad = null
+	var pointer = null
+	var dcs = null
+	var t0 := 0        ## wall clock at the start, ms
+	var f0 := 0        ## physics frame at the start
+	var hp_prev := -1.0
+	var dn_prev := -1
+	var has_lp := false
+	var prev_lp := Vector3.ZERO
+	var prev_xf := Transform3D.IDENTITY
+	var has_xf := false
+	var w := {}        ## the current walk
+	var st := {}       ## the current game-hold stretch ({} = none)
+	var n := {"walks": 0, "stretches": 0, "st_lines": 0, "hurt": 0, "hurt_lines": 0, "deaths": 0, "blasts": 0, "blasts_near": 0, "blast_lines": 0, "moved": 0, "moved_lines": 0, "frozen_hold": 0, "frozen_plain": 0, "cleared": 0, "locks": 0, "locks_hold": 0}
+	var by_cause := {}
+	var lock_causes := {}
+	var moved_max := 0.0
+	var turn_max := 0.0
+
+	func setup(p, g, body, c) -> void:
+		P = p
+		game = g
+		pl = body
+		craft = c
+		name = "E2HoldMonV68"
+		process_physics_priority = 100000
+		t0 = Time.get_ticks_msec()
+		f0 = Engine.get_physics_frames()
+		vit = game.get("vitals")
+		if vit != null and vit.get("health") != null and vit.get("deaths") != null:
+			hp_prev = float(vit.get("health"))
+			dn_prev = int(vit.get("deaths"))
+		else:
+			vit = null
+		for c2 in ProjectSettings.get_global_class_list():
+			var cn := String(c2.get("class", ""))
+			if cn == "SquadV58":
+				squad = load(String(c2["path"]))
+			elif cn == "PointerV59":
+				pointer = load(String(c2["path"]))
+		if ResourceLoader.exists("res://fps/v66/desert/tacmap.gd"):
+			tac = load("res://fps/v66/desert/tacmap.gd")
+		if ResourceLoader.exists("res://fps/v66/c1/deathcam.gd"):
+			dcs = load("res://fps/v66/c1/deathcam.gd")
+		for nd in P.root.find_children("*", "", true, false):
+			if nd.has_signal("run_lost") and nd.has_signal("blast"):
+				surv = nd
+				break
+		if surv != null:
+			surv.connect("blast", _on_blast)
+		print("E2HOLD MONITOR: on (after the game every physics tick, reads only); vitals %s, survival %s, death camera %s, squad menu %s, Esc menu pointer %s, desert map %s" % [
+			"hp %s deaths %s" % [_hp(), _dn()] if vit != null else "none", "found (clock %s)" % _sv() if surv != null else "none",
+			("on" if dcs.on() else "off") if dcs != null else "none", "yes" if squad != null else "none", "yes" if pointer != null else "none", "yes" if tac != null else "none"])
+
+	func _ts() -> float:   ## game time (physics ticks) since the monitor started, s
+		return (Engine.get_physics_frames() - f0) / float(Engine.physics_ticks_per_second)
+
+	func _sv() -> String:
+		if surv == null or surv.get("clock") == null:
+			return "-"
+		var c := float(surv.get("clock"))
+		return "%d:%04.1f%s" % [int(c) / 60, fmod(c, 60.0), " lost" if surv.get("lost") == true else ""]
+
+	func _hp() -> String:
+		return "-" if vit == null else "%.1f" % float(vit.get("health"))
+
+	func _dn() -> String:
+		return "-" if vit == null else str(int(vit.get("deaths")))
+
+	func _at() -> String:
+		return str(craft.to_local(pl.global_position).snapped(Vector3.ONE * 0.01))
+
+	func new_walk(k: int, ph: String) -> void:
+		n.walks = int(n.walks) + 1
+		w = {"n": k, "ph": ph, "t": _ts(), "sv": _sv(), "flags": {}, "deaths": 0, "hurt": 0, "dmg": "", "blasts": 0, "moved": 0.0, "held": 0, "frozen": 0}
+		print("E2HOLD W %d %s t %.2f wall %.1f surv %s hp %s deaths %s" % [k, ph, float(w.t), (Time.get_ticks_msec() - t0) / 1000.0, String(w.sv), _hp(), _dn()])
+
+	func _flags() -> Array:
+		var f := []
+		if game.get_node_or_null("C1DeathCam") != null: f.append("deathcam")
+		if game.get("paused") == true or P.paused: f.append("paused")
+		if pl.get("active") == false: f.append("inactive")
+		var ps = game.get("possession")
+		if ps != null and ps.get("mode") != null and String(ps.get("mode")) != "ON_FOOT": f.append("notfoot")
+		if tac != null and game.get("desert_v66") == true and tac.is_open(): f.append("menu:map")
+		var pts = game.get("points_v58")
+		if pts != null and is_instance_valid(pts) and pts.get("shop_open") == true: f.append("menu:shop")
+		var rq = game.get("req_v58")
+		if rq != null and is_instance_valid(rq) and rq.has_method("is_open") and rq.is_open() == true: f.append("menu:req")
+		if squad != null and squad.menu_open(game) == true: f.append("menu:squad")
+		if pointer != null:
+			var ow = pointer.get("owners")
+			if (ow is Dictionary or ow is Array) and ow.has("esc_menu") and pointer.get("control_walk") != true: f.append("menu:esc")
+		if held:
+			var tc = game.get("test_command")
+			if not (tc is Dictionary and (tc as Dictionary).has("move")): f.append("cleared")
+		return f
+
+	func _physics_process(_dt: float) -> void:
+		if pl == null or not is_instance_valid(pl) or craft == null or not is_instance_valid(craft):
+			return
+		var f := _flags()
+		var dd := 0            ## deaths this tick
+		var hurt_now := false  ## a hit this tick
+		if vit != null:
+			var hp := float(vit.get("health"))
+			var dn := int(vit.get("deaths"))
+			if dn > dn_prev:
+				dd = dn - dn_prev
+				n.deaths = int(n.deaths) + dn - dn_prev
+				if not w.is_empty():
+					w.deaths = int(w.deaths) + dn - dn_prev
+					w.dmg = str(vit.get("last_damage"))
+				print("E2HOLD DEATH t %.2f surv %s deaths %d -> %d, last damage '%s', the death camera %s, walk %d %s, body at %s (craft frame)" % [_ts(), _sv(), dn_prev, dn, str(vit.get("last_damage")), "running" if game.get_node_or_null("C1DeathCam") != null else "not running", int(w.get("n", 0)), String(w.get("ph", "")), _at()])
+			elif hp < hp_prev - 0.01:
+				hurt_now = true
+				n.hurt = int(n.hurt) + 1
+				if not w.is_empty():
+					w.hurt = int(w.hurt) + 1
+					w.dmg = str(vit.get("last_damage"))
+				if int(n.hurt_lines) < 200:
+					n.hurt_lines = int(n.hurt_lines) + 1
+					print("E2HOLD HURT t %.2f surv %s hp %.1f -> %.1f '%s', walk %d %s, body at %s (craft frame)" % [_ts(), _sv(), hp_prev, hp, str(vit.get("last_damage")), int(w.get("n", 0)), String(w.get("ph", "")), _at()])
+			hp_prev = hp
+			dn_prev = dn
+		var xf: Transform3D = craft.global_transform
+		if has_xf:
+			var dp := xf.origin.distance_to(prev_xf.origin)
+			var da := rad_to_deg((prev_xf.basis.get_rotation_quaternion().inverse() * xf.basis.get_rotation_quaternion()).get_angle())
+			if dp > 0.001 or da > 0.05:
+				n.moved = int(n.moved) + 1
+				moved_max = maxf(moved_max, dp)
+				turn_max = maxf(turn_max, da)
+				if not w.is_empty(): w.moved = maxf(float(w.moved), dp)
+				if not st.is_empty(): st.moved = maxf(float(st.moved), dp)
+				if int(n.moved_lines) < 30:
+					n.moved_lines = int(n.moved_lines) + 1
+					print("E2HOLD CRAFT moved t %.2f surv %s by %.4f m / %.3f deg in one tick, walk %d %s" % [_ts(), _sv(), dp, da, int(w.get("n", 0)), String(w.get("ph", ""))])
+		prev_xf = xf
+		has_xf = true
+		var lp: Vector3 = craft.to_local(pl.global_position)
+		var frozen := held and has_lp and Vector2(lp.x - prev_lp.x, lp.z - prev_lp.z).length() < 0.0005
+		prev_lp = lp
+		has_lp = true
+		var hold := []
+		for x in f:
+			if HOLDS.has(x): hold.append(x)
+		if not w.is_empty():
+			for x in f:
+				w.flags[x] = int(w.flags.get(x, 0)) + 1
+			if held: w.held = int(w.held) + 1
+			if frozen: w.frozen = int(w.frozen) + 1
+		if frozen:
+			if hold.is_empty(): n.frozen_plain = int(n.frozen_plain) + 1
+			else: n.frozen_hold = int(n.frozen_hold) + 1
+		if hold.has("cleared"): n.cleared = int(n.cleared) + 1
+		if not hold.is_empty():
+			if st.is_empty():
+				n.stretches = int(n.stretches) + 1
+				st = {"k": int(n.stretches), "t0": _ts(), "sv0": _sv(), "walk": int(w.get("n", 0)), "ph": String(w.get("ph", "")), "ticks": 0, "held": 0, "frozen": 0, "flags": {}, "deaths": 0, "hurt": 0, "blasts": 0, "moved": 0.0, "at": str(lp.snapped(Vector3.ONE * 0.01)), "hp0": _hp()}
+			st.ticks = int(st.ticks) + 1
+			if held: st.held = int(st.held) + 1
+			if frozen: st.frozen = int(st.frozen) + 1
+			for x in hold:
+				st.flags[x] = int(st.flags.get(x, 0)) + 1
+		elif not st.is_empty():
+			_close()
+		if not st.is_empty():   # a death or hit this tick belongs to the stretch it opened or runs in
+			st.deaths = int(st.deaths) + dd
+			if hurt_now: st.hurt = int(st.hurt) + 1
+
+	func _close() -> void:
+		for x in st.flags:
+			by_cause[x] = int(by_cause.get(x, 0)) + 1
+		if int(n.st_lines) < 300:
+			n.st_lines = int(n.st_lines) + 1
+			print("E2HOLD STRETCH %d: walk %d %s, t %.2f-%.2f s (%d ticks; W held %d, frozen %d), surv %s -> %s; holds %s; deaths %d, hits %d, blasts near %d, craft moved max %.4f m; hp %s -> %s; body at %s (craft frame) at the start" % [
+				int(st.k), int(st.walk), String(st.ph), float(st.t0), _ts(), int(st.ticks), int(st.held), int(st.frozen), String(st.sv0), _sv(), JSON.stringify(st.flags), int(st.deaths), int(st.hurt), int(st.blasts), float(st.moved), String(st.hp0), _hp(), String(st.at)])
+		st = {}
+
+	func _on_blast(at, R, D, label) -> void:
+		n.blasts = int(n.blasts) + 1
+		if pl == null or not is_instance_valid(pl):
+			return
+		var d: float = (at as Vector3).distance_to(pl.global_position)
+		if d <= 40.0:
+			n.blasts_near = int(n.blasts_near) + 1
+			if not w.is_empty(): w.blasts = int(w.blasts) + 1
+			if not st.is_empty(): st.blasts = int(st.blasts) + 1
+			if int(n.blast_lines) < 100:
+				n.blast_lines = int(n.blast_lines) + 1
+				print("E2HOLD BLAST t %.2f surv %s '%s' %.1f m from the body (radius %.1f, damage %.0f), walk %d %s, body at %s (craft frame)" % [_ts(), _sv(), str(label), d, float(R), float(D), int(w.get("n", 0)), String(w.get("ph", "")), _at()])
+
+	func tag(locked: bool) -> String:
+		if w.is_empty():
+			return ""
+		var hs := []
+		for x in HOLDS:
+			if int(w.flags.get(x, 0)) > 0:
+				hs.append("%s %d ticks" % [x, int(w.flags[x])])
+		var ev := []
+		if int(w.deaths) > 0: ev.append("deaths +%d" % int(w.deaths))
+		if int(w.hurt) > 0: ev.append("hits %d" % int(w.hurt))
+		if String(w.dmg) != "": ev.append("last damage '%s'" % String(w.dmg))
+		if int(w.blasts) > 0: ev.append("blasts near %d" % int(w.blasts))
+		if float(w.moved) > 0.0: ev.append("craft moved %.4f m" % float(w.moved))
+		if locked:
+			n.locks = int(n.locks) + 1
+			if not hs.is_empty():
+				n.locks_hold = int(n.locks_hold) + 1
+				for x in HOLDS:
+					if int(w.flags.get(x, 0)) > 0:
+						lock_causes[x] = int(lock_causes.get(x, 0)) + 1
+		return " [E2HOLD walk %d %s t %.2f s surv %s; W held %d ticks, frozen %d; game hold: %s%s]" % [int(w.n), String(w.ph), float(w.t), String(w.sv), int(w.held), int(w.frozen), "none" if hs.is_empty() else ", ".join(hs), "" if ev.is_empty() else "; " + ", ".join(ev)]
+
+	func summary() -> void:
+		if not st.is_empty():
+			_close()
+		var dstats = dcs.get("stats") if dcs != null else null
+		print("E2HOLD: %d walks in %.0f s of game time (%.0f s wall); %d game-hold stretches %s (%d printed); W-held ticks frozen during a game hold %d, frozen with none (the walks' own stops at walls) %d; move command cleared under the probe %d ticks; deaths %d (death camera stats %s), hits %d, survival blasts %d (within 40 m of the body %d), craft moved on %d ticks (max %.4f m, %.3f deg in one tick)" % [
+			int(n.walks), _ts(), (Time.get_ticks_msec() - t0) / 1000.0, int(n.stretches), JSON.stringify(by_cause), int(n.st_lines), int(n.frozen_hold), int(n.frozen_plain), int(n.cleared), int(n.deaths), JSON.stringify(dstats) if dstats != null else "-", int(n.hurt), int(n.blasts), int(n.blasts_near), int(n.moved), moved_max, turn_max])
+		print("E2HOLD LOCKS: %d LOCKED walks (6+ of 8 dead), %d of them during a game hold %s, %d with none (a cap or geometry lock)" % [int(n.locks), int(n.locks_hold), JSON.stringify(lock_causes), int(n.locks) - int(n.locks_hold)])
