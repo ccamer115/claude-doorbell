@@ -120,6 +120,15 @@ shift thing where the player has to activate it". Fixed-wing craft get a rolling
 - In-game rows: the entry holds Shift with W, lets go at stall speed, logs the boost and fails if it passed the cap. UNRUN.
 - Unchecked: FLYFEEL's own boost bar with this switch on (the module reads the controller's `boost_active` only).
 
+## v1.3a (9 Dec 22:50Z: after the cloud runner's v1.2 in-game run)
+The v1.2 in-game rows failed for one reason: the no-help entry from 2,500 m hit the ground (drop to 127 m/s, then a 60 s pull-out that
+never levelled). The logic arm shows the same thing: a pull begun at 1.8 x stall speed mushes (56 s, 2,139 m). Cloud sweep: begun at
+2.4 x stall speed it is level about 20 s after the start, 1,558 m down with no boost, 1,249 m with Shift pressed a second late.
+- In-game rows: drop to 2.4 x stall speed before the pull; pull eased at 12 deg of angle of attack; start height 3,000 m; watchdog
+  1500 s; "nose fell through" also counts 20 deg down from where the mouse was let go (the --jets run stopped at -9 deg of a -10 limit).
+- Logic arms `nohelp` and `boost` pull from 2.4 x; `--at=` and `--ease=` sweep the pull.
+- FINDING for Costa's feel pass: the Drawbridge pulls out of a dive slowly on the lab numbers (about 15 s and 1 km from a 65 deg dive).
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.

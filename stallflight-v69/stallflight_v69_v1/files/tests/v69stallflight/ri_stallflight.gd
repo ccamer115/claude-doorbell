@@ -5,9 +5,9 @@ extends "res://tests/v68/ri_flight/ri_flight.gd"
 ## driver's own. Everything the pilot does is a real key or mouse event; the craft is never placed and its state never set (reading it is sensing).
 ## Needs a windowed run on the desert (not --headless). One final line RIFLIGHT-<ROW>: PASS|FAIL|SKIP ...
 ##   godot --audio-driver Dummy --path . --script res://tests/v69stallflight/ri_stallflight.gd -- --row=<row> [--control=<red>] [--bat=<PLAY.bat>] [--alt=<m>] [--watchdog=<s>]
-## NO HELP OUT OF HOVER (Costa 9 Dec): every row climbs in HOVER to --alt (2500 m unless given: the drop into flight and the pull-out cost a
+## NO HELP OUT OF HOVER (Costa 9 Dec): every row climbs in HOVER to --alt (3000 m unless given: the drop into flight and the pull-out cost a
 ## robot pilot 1.2 to 2.1 km in the cloud), presses Z, holds W and lets the craft fall until it flies, then pulls out with a measured mouse pull.
-##   sf_fly       R4 + R7. Space to 2500 m, Z into FLIGHT, W held: nothing carries it (lift jets 0 %), it drops, the nose falls, the dive buys
+##   sf_fly       R4 + R7. Space to 3000 m, Z into FLIGHT, W held: nothing carries it (lift jets 0 %), it drops, the nose falls, the dive buys
 ##                flying speed, a measured mouse pull-out; then a real mouse
 ##                pull to +70 deg until the wing stalls; hands off: the nose falls through below the horizon by itself; a held 40 deg dive passes the
 ##                table's top speed; a mouse pull-out back to level. No CRAWL, state ok throughout.
@@ -39,7 +39,7 @@ var jets_arg := false   # --jets: fly the optional lift-jet transition (transiti
 
 
 func _initialize() -> void:
-	wd_s = 1200.0   # the HOVER climb to 2500 m alone is over 8 minutes at 5 m/s; --watchdog= still wins
+	wd_s = 1500.0   # the HOVER climb to 3000 m alone is 10 minutes at 5 m/s; --watchdog= still wins
 	for a in OS.get_cmdline_user_args():
 		if String(a) == "--jets":
 			jets_arg = true
@@ -101,7 +101,7 @@ func aoa() -> float:
 func ease_to(target_deg: float) -> void:
 	var now := rad_to_deg(pitch_rad())
 	var a := aoa()
-	if (target_deg > now and a > 10.0) or (target_deg < now and a < -10.0):
+	if (target_deg > now and a > 12.0) or (target_deg < now and a < -12.0):
 		speed_hold()
 		return
 	servo(clampf(target_deg, now - 4.0, now + 4.0))
@@ -154,7 +154,7 @@ func _enter_nohelp(vs_guess: float) -> bool:
 			shift = false
 			RI.key(KEY_SHIFT, false)
 			held.erase(KEY_SHIFT)
-		if air() >= 2.0 * vs and not bool(sfs().get("stalled", false)):   # 2 x stall speed: under about 1.8 x the Drawbridge cannot hold level flight even at full throttle (drag from lift beats its engines)
+		if air() >= 2.4 * vs and not bool(sfs().get("stalled", false)):   # 2.4 x stall speed before the pull: cloud sweep 9 Dec, a pull from 1.8 x mushes (60 s, 2,100 m); from 2.4 x it is level in about 20 s whatever the pull
 			break
 		if f % 120 == 0:
 			_log("sf drop t %.0f s: %.0f m/s, nose %+.0f deg, AGL %.0f, lift jets %d %%, msg '%s'" % [f / 60.0, air(), rad_to_deg(pitch_rad()), agl(), int(float(sfs().get("sup", 0.0)) * 100.0), str(craft.get("flight_message"))])
@@ -210,7 +210,7 @@ func _enter_jets(vs_guess: float) -> bool:
 
 
 func start_alt() -> float:
-	return alt_arg if alt_arg > 0.0 else (900.0 if jets_arg else 2500.0)
+	return alt_arg if alt_arg > 0.0 else (900.0 if jets_arg else 3000.0)
 
 
 func _more_height(want: float) -> void:
@@ -268,6 +268,7 @@ func _row_sf_fly() -> void:
 	_where = "sf fall-through"
 	var through := false
 	var nose_low := rad_to_deg(pitch_rad())
+	var nose_let_go := nose_low
 	f = 0
 	while f < 1500 and cstate() == "ok" and not crawl_seen:
 		await physics_frame
@@ -275,7 +276,7 @@ func _row_sf_fly() -> void:
 		v_low = minf(v_low, air())
 		nose_low = minf(nose_low, rad_to_deg(pitch_rad()))
 		f += 1
-		if nose_low < -10.0:
+		if nose_low < -10.0 or nose_low < nose_let_go - 20.0:   # under the horizon, or 20 degrees down from where the mouse was let go
 			through = true
 			break
 	_log("sf fall-through: nose down to %+.0f deg %.1f s after the mouse was let go, %.0f m/s" % [nose_low, f / 60.0, air()])

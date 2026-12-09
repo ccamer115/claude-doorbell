@@ -80,7 +80,7 @@ var bad: Array = []
 var ran: Array = []
 var notes: Array = []
 var lane := 0
-var arg := {"speed": 185.0, "pitch": 0.0, "bank": 0.0, "lever": 1.0, "pull": 0.0, "secs": 30.0, "top": 0.0, "h": 3000.0, "ease": 0.0}
+var arg := {"speed": 185.0, "pitch": 0.0, "bank": 0.0, "lever": 1.0, "pull": 0.0, "secs": 30.0, "top": 0.0, "h": 3000.0, "ease": 0.0, "at": 0.0}
 var craft_id := "dropship"
 var kk := 1.0   # this craft's top speed over the Drawbridge's 225: every speed in the arms scales with it
 const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "longsword", "trebuchet": "vulture"}
@@ -410,10 +410,10 @@ func arm_boost() -> void:
 			t_fly = i
 			y_fly = float(r.y)
 			nose_fly = float(r.nose)
-		if t_fly >= 0 and not pulling and float(r.v) >= 1.8 * vs:
+		if t_fly >= 0 and not pulling and float(r.v) >= (float(arg.at) if float(arg.at) > 0.0 else 2.4) * vs:
 			pulling = true
 			rig.pull = 0.01
-			rig.ease = 10.0
+			rig.ease = float(arg.ease) if float(arg.ease) > 0.0 else 10.0
 		if pulling and float(r.nose) >= 0.0 and float(r.v) >= vs and not bool(r.stalled):
 			out = true
 			break
@@ -441,17 +441,17 @@ func arm_nohelp() -> void:
 		var vs := float(rig.craft.get_meta("sf69", {}).get("vs", 60.0))
 		if t_fly < 0 and float(r.v) >= 1.2 * vs and not bool(r.stalled):
 			t_fly = i
-		if t_fly >= 0 and not pulling and float(r.v) >= 1.8 * vs:
+		if t_fly >= 0 and not pulling and float(r.v) >= (float(arg.at) if float(arg.at) > 0.0 else 2.4) * vs:
 			pulling = true   # speed in hand (a pull at bare flying speed stalls it again): the pilot pulls out
 		if pulling and rig.pull == 0.0:
-			rig.pull = 0.01   # a measured pull, let go above 10 degrees of angle of attack: a full pull held through stalls the wing again (a fighter's stick is far quicker than its lift)
-			rig.ease = 10.0
+			rig.pull = float(arg.pull) if float(arg.pull) > 0.0 else 0.01   # a measured pull, let go above 10 degrees of angle of attack: a full pull held through stalls the wing again (a fighter's stick is far quicker than its lift)
+			rig.ease = float(arg.ease) if float(arg.ease) > 0.0 else 10.0
 		if pulling and float(r.nose) >= 0.0 and float(r.v) >= vs and not bool(r.stalled):
 			out = true
 			break
 	var r1: Dictionary = rig.rec[minf(60, rig.rec.size() - 1)]
 	_check("NOHELP-DROP", sup_max <= 0.0 and 6000.0 - float(r1.y) > 3.0, "standstill, full throttle, FLIGHT mode: lift jets carried %d %%, %.1f m lost in the first second" % [int(sup_max * 100.0), 6000.0 - float(r1.y)])
-	_check("NOHELP-FLY", t_fly > 0 and out and String(rig.rec[-1].crawl) == "", "flying speed after %.1f s (hands off, the nose fell by itself), nose back to level %.1f s after the start (a measured pull from 1.8 x stall speed, never past 10 deg of angle of attack), %.0f m under where it began" % [t_fly / 60.0, rig.rec.size() / 60.0, 6000.0 - low])
+	_check("NOHELP-FLY", t_fly > 0 and out and String(rig.rec[-1].crawl) == "", "flying speed after %.1f s (hands off, the nose fell by itself), nose back to level %.1f s after the start (a measured pull from 2.4 x stall speed, never past 10 deg of angle of attack), %.0f m under where it began" % [t_fly / 60.0, rig.rec.size() / 60.0, 6000.0 - low])
 
 
 func arm_transition() -> void:
