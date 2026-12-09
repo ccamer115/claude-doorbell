@@ -1,0 +1,6 @@
+@echo off
+rem SHELLOPEN_V68 ADD3 DRAWBRIDGE (Claude2, 9 Dec 2026: the D77 Pelican's SHOT-ONLY drawn hull, following its ramp, gear and wings (switch shottri_pelican_v68), + the E2 tail-deck split (ZONETAIL); on top of SHELLOPEN_V68 + ADD1 + ADD2 + ADD2b with ADD2b's 19 hooks in). Edit the two paths below (or set TREE / GODOT before calling). One Godot at a time.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem GATE: bare D77 stand-in (the 40-part hitbox + the drawn model), shot body on. Expect D77SHOT: PASS; BUILT 205 shapes, 97 hulls, 19729 triangles, 44 groups; every pose (REST, FLIGHT, PARKED, M25, M50, M75): AIR STOP 0, THROUGH 0, DEEP 0, EARLY 0, NEW HOLES 0; MOUTH PARKED 1377/1377 clear lines get in (today stops 1377); ZONES >= 98% (cloud 614/620); OWNGUN 8/8; MOVING ok; TICK 0 sets still, about 76 a moving tick.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_row.ps1" -Tree "%TREE%" -Godot "%GODOT%" -Row db11_bare_on -Script res://tests/v68/shottri/probe_shottri_d77.gd -Headless -Extra "--fixed-fps 60" -Env "REACH_SHOTTRI_PELICAN_V68=on" -Grep "^D77SHOT" -TimeoutS 900
