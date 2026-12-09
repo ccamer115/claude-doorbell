@@ -1,0 +1,104 @@
+--- /mnt/project-files/CS1_ADD9e/put_back/probe_fort_ADD9d.gd	2026-12-09 21:50:30.366114718 +0000
++++ /mnt/project-files/CS1_ADD9e/game/tests/v68/fortturret/probe_fort.gd	2026-12-09 21:50:30.085327939 +0000
+@@ -245,7 +245,7 @@
+ 		spots = []
+ 		var all_open := true
+ 		for i in 4:
+-			var at := p + dir * 80.0 + side * ((float(i) - 1.5) * 4.0 + (16.0 if red else 0.0))   # CS1 ADD7: 80 m, inside the soldiers' own sight (soldiers.json ai.sight.max_m 90; brain.gd _can_see turns down anything past it before any ray)
++			var at := p + dir * (120.0 if red else 80.0) + side * ((float(i) - 1.5) * 4.0)   # CS1 ADD9e: the red arm stands 120 m out (past the 90 m sight), facing the fort   # CS1 ADD7: 80 m, inside the soldiers' own sight (soldiers.json ai.sight.max_m 90; brain.gd _can_see turns down anything past it before any ray)
+ 			if nv != null and nv.has_method("is_free_pos") and not nv.is_free_pos(at):
+ 				all_open = false
+ 			spots.append(at)
+@@ -255,7 +255,7 @@
+ 	for i in 4:
+ 		var at: Vector3 = spots[i]
+ 		at.y = Surv.ground(at)
+-		var yaw := atan2(-(at - p).x, -(at - p).z) if red else atan2((at - p).x, (at - p).z)   # CS1 ADD7b: face the fortress (red: the ADD4-7 yaw, facing away)
++		var yaw := atan2((at - p).x, (at - p).z)   # CS1 ADD7b: face the fortress. ADD9e: the red faces it too (Claude1 21:47Z: a grunt facing away turned and picked it after 2.5 s, so facing was no red)
+ 		var s = d.spawn("cov_grunt", "plasma_rifle", at, yaw, "fortturret_ai_red" if red else "fortturret_ai_probe", i == 0)
+ 		if s != null:
+ 			grunts.append(s)
+@@ -314,7 +314,7 @@
+ 	await create_timer(3.0, true, false, true).timeout   # a few rounds at the turret
+ 	var hit: float = hp0 - float(node.turrets[0].hp) - float(node.turrets[1].hp)
+ 	node.set_physics_process(true)
+-	var dist_ok: bool = d_max > 0.0 and d_min >= 70.0 and d_max <= FTC.sight_m() - 2.0   # CS1 ADD7: 70 m to 2 m inside the soldiers' sight
++	var dist_ok: bool = (d_max > 0.0 and d_min >= FTC.sight_m() + 10.0) if red else (d_max > 0.0 and d_min >= 70.0 and d_max <= FTC.sight_m() - 2.0)   # CS1 ADD7: 70 m to 2 m inside the soldiers' sight; ADD9e red: 10 m or more past it
+ 	var face: Array = []   # CS1 ADD7b: each grunt's facing vs the direction to v0 at the end (the brain's cone is +-35 deg at this range)
+ 	for s in grunts:
+ 		if is_instance_valid(s) and s.has_method("forward"):
+@@ -325,7 +325,7 @@
+ 		print("  ai5%s %s" % [" red" if red else "", str(l)])
+ 	var ok: bool = grunts.size() > 0 and not picked.is_empty() and dist_ok
+ 	var tag := "FORT-AITARGET-RED" if red else "FORT-AITARGET"
+-	var pre := ("red arm forced (grunts face AWAY from the fortress, the ADD4-7 yaw, 16 m to the side): must not pick a turret, the AITARGET test %s; " % ("FAILED as it must" if not ok else "PASSED (the red did not bite)")) if red else ""
++	var pre := ("red arm forced (ADD9e: grunts 120 m out, past the soldiers' %.0f m sight, facing the fort, turrets holding fire): must not pick a turret, the AITARGET test %s; " % [FTC.sight_m(), "FAILED as it must" if not ok else "PASSED (the red did not bite)"]) if red else ""
+ 	_line(tag, (not ok and grunts.size() > 0 and dist_ok) if red else ok, pre + "Amalgam grunts spawned %d, measured from v0 (horizontal): at spawn %s m, held %.1f-%.1f m (re-placed %d times; offered inside %.0f m = the soldiers\' sight), turrets holding fire; picked a turret %s after %.2f s; turret hp lost in the next 3 s %.0f; offered %d; control '%s'; %s" % [grunts.size(), ", ".join(d_spawn), d_min, d_max, replaced, FTC.sight_m(), str(picked), t, hit, int(node.fstats.get("ai_offered", 0)), FT.control(), diag])
+ 
+ 
+@@ -411,6 +411,10 @@
+ ##     ~0.7 s), so a pre-existing advance counted. Now: cover only if he was not already in cover; advance only with a goal >= 5 m from his pre-shot goal.
+ ##  c. range step: put at 80 m, his old legs (to a goal ~300 m out) are cleared so he is not still running his pre-teleport route; a 1 Hz trace per grunt
+ ##     (state, target, moving, squad, belief age) is printed so a 0-shot result says why.
++## CS1 ADD9e (Claude2, 9 Dec; Claude1 21:47Z full-chain run): (1) "acted" = ENGAGED: within 2 s of the underfire belief the turret is his LIVE target
++##   (target_id -1100, brain._has_target) and he is in a fight state. A squad already on ADVANCE (goal 304 m, OPEN) now counts when it takes the turret as
++##   its target; the nostate red cannot (a stale belief is never chosen: brain._choose_target skips beliefs older than stale_s). New cover/advance is printed.
++##   (2) FORT-AITARGET-RED: past the sight (120 m), facing the fort: facing away did not bite (they turned and saw it within 2.5 s).
+ ## CS1 ADD9d (Claude2, 9 Dec; Claude1 6267866720, PC F9c: ON and the nostate red failed the same way). Test change plus one bookkeeping table in underfire.gd.
+ ## Why ADD9c could not separate ON from red2 (code read, J-96 fps/v66/aggro/aggro.gd 14245299):
+ ##  - the hit arm: the burst DAMAGES him, so aggro_v66 on_damaged learns the turret's true position (src "aggro", held aggro_s 20 s) and shares it to
+@@ -522,8 +526,10 @@
+ 		r.o = mz
+ 		var shot_clock: float = float(d.clock)
+ 		node.rounds.append(r)
+-		var t_act := -1.0
++		var t_act := -1.0   # ADD9e: ENGAGED = the turret became his live target, in a fight state (gate)
+ 		var act := ""
++		var t_mv := -1.0    # ADD9d's new cover / new advance (printed only: a squad already advancing does not show a new move)
++		var mv := ""
+ 		var seen_states: Array = [st0]
+ 		var trace: Array = []
+ 		var t_made := -1.0
+@@ -537,24 +543,27 @@
+ 			var stn := String(g.brain.state)
+ 			if seen_states.back() != stn: seen_states.append(stn)
+ 			if f % 30 == 29: trace.append(_uf_diag(d, g, p))
+-			if t_act < 0.0 and t_made >= 0.0:
++			if t_act < 0.0 and t_made >= 0.0 and int(g.brain.target_id) == -1100 and g.brain._has_target(float(d.clock)) and stn in ["OPEN", "ADVANCE", "MOVE_COVER", "COVER", "REGAIN_LOS", "SEARCH"]:
++				t_act = float(d.clock) - shot_clock
++				act = "engaged (%s, %s, target turret, belief age %.1f s)" % [stn, String(g.brain.get("move_reason")) if bool(g.brain.get("moving")) else "standing", float(d.clock) - float(((g.brain.beliefs as Dictionary).get(-1100, {}) as Dictionary).get("t_seen", -99.0))]
++			if t_mv < 0.0 and t_made >= 0.0:
+ 				var here: float = Vector2(gp2.x - p.x, gp2.z - p.z).length()
+ 				var goal = null
+ 				if bool(g.brain.get("moving")) and g.brain.get("legs") is Array and not (g.brain.legs as Array).is_empty():
+ 					goal = (g.brain.legs as Array).back()
+ 				if (stn == "MOVE_COVER" or stn == "COVER") and not (st0 == "MOVE_COVER" or st0 == "COVER"):
+-					t_act = float(d.clock) - shot_clock
+-					act = "cover (%s)" % stn
++					t_mv = float(d.clock) - shot_clock
++					mv = "cover (%s)" % stn
+ 				elif goal is Vector3 and Vector2((goal as Vector3).x - p.x, (goal as Vector3).z - p.z).length() <= here - 2.0 and (not (pre_goal is Vector3) or (goal as Vector3).distance_to(pre_goal as Vector3) >= 5.0):
+-					t_act = float(d.clock) - shot_clock
+-					act = "advance (%s, %s, goal %.0f m from v0, he is at %.0f m)" % [stn, String(g.brain.get("move_reason")), Vector2((goal as Vector3).x - p.x, (goal as Vector3).z - p.z).length(), here]
++					t_mv = float(d.clock) - shot_clock
++					mv = "advance (%s, %s, goal %.0f m from v0, he is at %.0f m)" % [stn, String(g.brain.get("move_reason")), Vector2((goal as Vector3).x - p.x, (goal as Vector3).z - p.z).length(), here]
+ 		var mk2: Dictionary = UF.made.get(int(g.id), {})
+ 		var bel: Dictionary = (g.brain.beliefs as Dictionary).get(-1100, {})
+ 		res.append({"arm": "near" if i == 0 else "hit", "squad": String(g.squad), "dist_m": snappedf((g.global_position as Vector3).distance_to(p), 0.1),
+ 			"uf_belief_s": snappedf(t_made, 0.01), "uf_why": String(mk2.get("why", "")), "uf_stale": bool(mk2.get("stale", false)),
+ 			"uf_off_turret_m": snappedf((mk2.pos as Vector3).distance_to(tp), 0.1) if mk2.has("pos") else -1.0,
+ 			"end_src": String(bel.get("src", "")), "pre_state": st0, "pre_goal_m": snappedf(Vector2((pre_goal as Vector3).x - p.x, (pre_goal as Vector3).z - p.z).length(), 1.0) if pre_goal is Vector3 else -1.0,
+-			"acted": act, "acted_s": snappedf(t_act, 0.01), "states": " > ".join(seen_states), "trace_2hz": " ".join(trace)})
++			"acted": act, "acted_s": snappedf(t_act, 0.01), "new_move": mv, "new_move_s": snappedf(t_mv, 0.01), "end_target": int(g.brain.target_id), "states": " > ".join(seen_states), "trace_2hz": " ".join(trace)})
+ 	# 2. held 10 s at 300 m: no shots
+ 	var seen_ev := {}
+ 	for ev in d.shot_events: seen_ev[str(ev)] = true
+@@ -634,7 +643,7 @@
+ 	var ok_in: bool = inn.size() == 2 and in_shots >= 1 and in_beyond == 0 and hits >= 1
+ 	var red_far_as_in: bool = far_early >= 1   # forced red arm: 3b's "fires" rule on the 80 m pair over its first 3 s must FAIL (past gun range)
+ 	var ok: bool = ok_bel and ok_act and ok_hitmade and ok_hold and ok_far and ok_in and not red_far_as_in
+-	_line("FORT-UNDERFIRE", ok, "switch %s, control '%s', fortturret control '%s'; sight %.0f m, plasma rifle range %.0f m; NEAR arm (no damage, no aggro): underfire belief within 2 s %s, took cover or advanced within 2 s %s; HIT arm: underfire belief made %s (info: aggro_v66 owns a hit); held fire at 300 m %s (%d shots); 80 m pair (past gun range, inside sight): sees it %s, 0 shots from past gun range in 15 s %s (%d); %.0f m pair: fired %s (%d shots, first after %.1f s, %d past gun range; distances [%s]), turret hits taken %d, hp lost %.0f (given back), state %s (shootable %s); forced red (80 m pair judged as in range) %s; per arm %s; trace 80 m %s; trace %.0f m %s; underfire stats %s" % [
++	_line("FORT-UNDERFIRE", ok, "switch %s, control '%s', fortturret control '%s'; sight %.0f m, plasma rifle range %.0f m; NEAR arm (no damage, no aggro): underfire belief within 2 s %s, engaged it within 2 s (live target, fight state) %s; HIT arm: underfire belief made %s (info: aggro_v66 owns a hit); held fire at 300 m %s (%d shots); 80 m pair (past gun range, inside sight): sees it %s, 0 shots from past gun range in 15 s %s (%d); %.0f m pair: fired %s (%d shots, first after %.1f s, %d past gun range; distances [%s]), turret hits taken %d, hp lost %.0f (given back), state %s (shootable %s); forced red (80 m pair judged as in range) %s; per arm %s; trace 80 m %s; trace %.0f m %s; underfire stats %s" % [
+ 		"on" if UF.on() else "off", UF.control(), FT.control(), FTC.sight_m(), gun_r, str(ok_bel), str(ok_act), str(ok_hitmade), str(ok_hold), held_shots,
+ 		str(far_seen), str(far_shots == 0), far_shots, in_r, str(in_shots >= 1 and in_beyond == 0), in_shots, t_first, in_beyond, ", ".join(shot_d), hits, hp_lost, st_after, str(hits >= 1),
+ 		"FAIL (as it must)" if not red_far_as_in else "PASSED (wrong)", JSON.stringify(res), " ".join(rtrace[0]), in_r, " ".join(rtrace[1]), JSON.stringify(UF.stats)])
