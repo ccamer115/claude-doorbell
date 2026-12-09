@@ -1,0 +1,20 @@
+@echo off
+rem SHELLOPEN_V68 ADD3 BOMBARD (Claude2, 9 Dec 2026: the craftw1 Longsword's SHOT-ONLY drawn hull, following its ramp and bay doors (switch shottri_longsword_v68); on top of SHELLOPEN_V68 + ADD1 + ADD2 + ADD2b + ADD3 DRAWBRIDGE). Edit the two paths below (or set TREE / GODOT before calling). Fiction: a video game.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem the whole set in order (copy the tree files in first: APPLY_BM_ADD3.md). About 4 min bare + 1 min perf + 2 desert probe loads + 6 fire runs (about 25 min).
+call "%~dp0bm00_preflight_add3bm.bat"
+call "%~dp0bm11_bare_on.bat"
+call "%~dp0bm12_bare_red_off.bat"
+call "%~dp0bm13_bare_red_noback.bat"
+call "%~dp0bm14_bare_red_noexclude.bat"
+call "%~dp0bm15_bare_red_nofollow.bat"
+call "%~dp0bm16_bare_red_zoneshift.bat"
+call "%~dp0bm21_realctl_on.bat"
+call "%~dp0bm22_realctl_switch_off.bat"
+call "%~dp0bm23_realctl_red_off.bat"
+call "%~dp0bm31_desert_on.bat"
+call "%~dp0bm32_desert_red_off.bat"
+call "%~dp0bm41_perf_moving_longsword.bat"
+call "%~dp0bm51_firedesert_longsword.bat"
+type "%~dp0..\logs\batch_summary.txt"

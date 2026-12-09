@@ -1,0 +1,6 @@
+@echo off
+rem SHELLOPEN_V68 ADD3 BOMBARD (Claude2, 9 Dec 2026: the craftw1 Longsword's SHOT-ONLY drawn hull, following its ramp and bay doors (switch shottri_longsword_v68); on top of SHELLOPEN_V68 + ADD1 + ADD2 + ADD2b + ADD3 DRAWBRIDGE). Edit the two paths below (or set TREE / GODOT before calling). Fiction: a video game.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem GATE: the REAL dropship controller set up with the game's Longsword row (empty world): its craftw1 aboard set-up runs shellopen.gd ensure -> shottri ensure. Expect W1REAL: PASS (want built) 23 parts, shot body built: 196 shapes, 16269 triangles, 173 hulls, 4 groups; set-up line true; switch true; aboard ramp_open true.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_row.ps1" -Tree "%TREE%" -Godot "%GODOT%" -Row bm21_realctl_on -Script res://tests/v68/shottri/probe_w1_realctl.gd -Headless -Extra "--fixed-fps 60" -UserArgs "craft=longsword want=built" -Env "REACH_CRAFTW1_V66=on;REACH_CRAFTW1_ROSTER_V66=on;REACH_CRAFTW1_WALK_V66=on;REACH_EDGECAPS_V68=on;REACH_SHOTTRI_LONGSWORD_V68=on" -Grep "^W1REAL" -TimeoutS 400

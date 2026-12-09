@@ -1,0 +1,6 @@
+@echo off
+rem SHELLOPEN_V68 ADD3 BOMBARD (Claude2, 9 Dec 2026: the craftw1 Longsword's SHOT-ONLY drawn hull, following its ramp and bay doors (switch shottri_longsword_v68); on top of SHELLOPEN_V68 + ADD1 + ADD2 + ADD2b + ADD3 DRAWBRIDGE). Edit the two paths below (or set TREE / GODOT before calling). Fiction: a video game.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem GATE: bare Longsword stand-in (its 19 hitbox parts + the drawn model; set up as aboard.gd does: shellopen.gd ensure), shot body on. Expect W1SHOT: PASS; BUILT 196 shapes, 173 hulls, 16269 triangles, 4 groups; every pose (REST, PARKED, BAYOPEN, OPEN, M25, M50, M75): AIR STOP 0, THROUGH 0, DEEP 0, EARLY 0, NEW HOLES 0; MOUTH PARKED clear 175 (today 175 stopped); EYE PARKED through 0 (today 119); ZONES >= 98%; OWNGUN 8 of 8; MOVING 192 of 192 after one tick; TICK 6 a moving tick.
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_row.ps1" -Tree "%TREE%" -Godot "%GODOT%" -Row bm11_bare_on -Script res://tests/v68/shottri/probe_shottri_w1.gd -Headless -Extra "--fixed-fps 60" -UserArgs "craft=longsword" -Env "REACH_CRAFTW1_V66=on;REACH_CRAFTW1_ROSTER_V66=on;REACH_CRAFTW1_WALK_V66=on;REACH_EDGECAPS_V68=on;REACH_SHOTTRI_LONGSWORD_V68=on" -Grep "^W1SHOT" -TimeoutS 900
