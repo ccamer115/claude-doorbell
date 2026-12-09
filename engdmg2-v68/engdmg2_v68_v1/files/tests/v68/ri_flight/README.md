@@ -51,3 +51,8 @@ The output notes, per flag, whether its name occurs anywhere in `data/` or `fps/
 - Climb: logged every 2 s; a 3 s stall lets go of Space and presses it again (up to 4 times).
 - FLIGHT key refused in a no-fly volume ("no room to fly in the hangar"): hover forward on W, height held with Space/Ctrl, the key retried every 2 s for up to 60 s.
 - rot_r6: also turns on engdmg2_v68, so the wind-down keeps running while the craft is going down. After the first second the bank is fought with D/A, and "banks toward the dead side" is read in that first second.
+
+## v1.3 (9 Dec, after PC run 3)
+- Take-off race: the game opens PAUSED behind its Esc menu, and the old blind Esc tap could open the menu instead of closing it, so the craft was never ticked (vy 0.00 with rise true). Esc is now tapped only while game.paused is true, checked afterwards, and checked again before every take-off try. The lift lines log `paused`.
+- e2_recover rises to 450 m by default. From 255 m it touched down before the repair finished.
+- "flight_state parked" while hovering is normal: only the FLIGHT tick (tick_plane) moves flight_state off parked. The Z refusal comes from dropmode's hangar rule `not craft.in_space`, and exterior.gd is_space() returns false for the whole desert ("the desert has sky, not space"), at least in the 28 Nov snapshot. See APPLY v1.3.

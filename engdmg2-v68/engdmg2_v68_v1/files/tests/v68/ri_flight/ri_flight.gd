@@ -207,8 +207,7 @@ func _run() -> void:
 		GS = load("res://fps/v68/gscrape/gscrape.gd")
 		GS.log_rows.clear()
 	await RI.frames(self, 60)
-	await RI.tap(self, KEY_ESCAPE, 4)   # the game opens on its Esc menu: Esc closes it
-	await RI.frames(self, 120)
+	await _unpause("boot")
 	# PC 9 Dec: game.dropship can be a scripted Drawbridge (drop-in / base drop) that never takes off. Every pelican is a candidate, logged;
 	# the first one that seats the player as pilot AND leaves the ground on Space is used.
 	var cands: Array = []
@@ -245,7 +244,7 @@ func _run() -> void:
 	start_pos = (craft as Node3D).global_position
 	var alt := alt_arg
 	match row:
-		"e2_recover": alt = alt if alt > 0 else 250.0   # free fall ~7 s from here; the repair takes 5 s
+		"e2_recover": alt = alt if alt > 0 else 450.0   # PC v1.2: from 255 m it touched down 2 s before the 5 s repair finished
 		"rot_r6": alt = alt if alt > 0 else 80.0
 		"gs_hard": alt = alt if alt > 0 else 150.0
 		_: alt = alt if alt > 0 else 100.0
@@ -322,6 +321,24 @@ func _unseat() -> void:   # setup only: put the body back on foot so the next ca
 
 ## Leaves the ground by real keys, logging what the craft does every second: Space tapped then held 4 s; if still down, the DROPMODE key (Z) and
 ## Space again (a parked craft in FLIGHT mode takes off on a Space edge; in HOVER Space is the climb). True when AGL > 3 m.
+## v1.3 (PC 9 Dec: 8 runs "parked, landed, rise true, vy 0.00" on every try): the game opens PAUSED behind its Esc menu (demo.gd paused := true)
+## and the old blind Esc tap could land before the menu was up and open it instead, so nothing was ticked. Esc is now tapped only while the
+## game says it is paused, and checked after; every take-off try checks it again.
+func _is_paused() -> bool:
+	if game != null and game.get("paused") != null and bool(game.get("paused")):
+		return true
+	return paused
+func _unpause(where: String) -> void:
+	for i in 6:
+		await RI.frames(self, 60)
+		if not _is_paused():
+			if i > 0:
+				_log("%s: game running after %d Esc tap(s)" % [where, i])
+			return
+		await RI.tap(self, KEY_ESCAPE, 4)
+	_log("%s: still paused after 6 Esc taps (game.paused %s, tree paused %s)" % [where, str(game.get("paused")) if game != null else "-", str(paused)])
+
+
 func _lift_off() -> bool:
 	# v1.2 (PC: the same inputs lifted some runs and not others, "parked, hover, landed, rise true, msg 'Space · take off'"): let the seat settle 3 s,
 	# then up to 6 tries 1 s apart, each a fresh Space edge then Space held 3 s; Z on try 3, a W touch on try 4. Every second logged.
@@ -329,6 +346,7 @@ func _lift_off() -> bool:
 	_release_all_keys()
 	await RI.frames(self, 180)
 	for attempt in 6:
+		await _unpause("lift try %d" % attempt)
 		if attempt == 3:
 			await RI.tap(self, key_z, 4)
 			await RI.frames(self, 60)
@@ -340,7 +358,7 @@ func _lift_off() -> bool:
 			await physics_frame
 			if f % 60 == 0:
 				var cmd: Dictionary = load("res://fps/systems/input_router.gd").command(false) if ResourceLoader.exists("res://fps/systems/input_router.gd") else {}
-				_log("lift try %d t %.0f s: AGL %.1f flight_state %s plane_mode %s dropmode %s landed %s rise %s vy %.2f msg '%s'" % [attempt, f / 60.0, agl(), str(craft.get("flight_state")), str(craft.plane_mode()) if craft.has_method("plane_mode") else "-", str(craft.get("dropmode_v65").mode) if craft.get("dropmode_v65") != null else "-", str(craft.get("landed")), str(cmd.get("rise", "?")), float((craft.velocity as Vector3).y), str(craft.get("flight_message"))])
+				_log("lift try %d t %.0f s: paused %s AGL %.1f flight_state %s plane_mode %s dropmode %s landed %s rise %s vy %.2f msg '%s'" % [attempt, f / 60.0, str(_is_paused()), agl(), str(craft.get("flight_state")), str(craft.plane_mode()) if craft.has_method("plane_mode") else "-", str(craft.get("dropmode_v65").mode) if craft.get("dropmode_v65") != null else "-", str(craft.get("landed")), str(cmd.get("rise", "?")), float((craft.velocity as Vector3).y), str(craft.get("flight_message"))])
 			if agl() > 3.0:
 				RI.key(KEY_SPACE, false)
 				_log("off the ground on try %d" % attempt)
