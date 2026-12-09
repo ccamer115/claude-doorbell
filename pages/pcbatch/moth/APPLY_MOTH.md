@@ -44,3 +44,11 @@ The V68b run applied cleanly but every flight, dive and names row failed for set
 - **Game fix (names leak, real):** the Esc menu's review-start list (fps/ui/hud.gd) showed raw ids `banshee` / `space_banshee`. With names on it now draws them through names (Moth, Space Moth; other ids get their player names too). hud.gd master sha a4387b31 -> 8796cecc; it is now the 5th game file (MASTER/MOTH/OTHER check and put-back cover it).
 
 Preflight before apply: 5 MASTER. After: 5 MOTH. Rows as before (ROWS_MOTH.md).
+
+## MOTH_V68d (Claude 1, 9 Dec 2026): gauge only (tests/v68moth/gauge_moth.gd); game files identical to V68c
+
+No hook fold is needed: the PC tree x_pcbatch already holds every PC_BATCH 08/08c flight hook (dropmode.gd 313f4636 and nohandover.gd b4ac4285 = 08c; flight.gd d505de52 = 08; controller.gd has the after_takeoff, airspeed_after and jetstall hooks).
+- **Settle gate:** the desert re-opens the Esc menu for its first ~600 frames after load, and V68c's 60 Hz first arms ran inside that (W 0 m/s, the climb did nothing). The gauge now waits until the game has run 3 s with no pause (90 s cap, printed as `MOTHFLY settle:`).
+- **zspeed:** the pilot levels the nose in HOVER (S, Space holds the height) before Z, as 08c's gauge_handover does (V68c pressed Z at -43/-46 deg with vy -30/-38 m/s). Bars unchanged. If the level costs enough speed to fall under the 44 m/s stall, that is a real finding for Costa's stall call.
+- **drop40 VOID:** a drop that ends in its first second for a non-flight reason (mo09: "not occupied at 0.03 s") now FAILs as VOID instead of a hollow PASS.
+Reading the V68c reds: mo03 (nohandover off) reproduces the 7 Dec crawl and crash, so its later "not seated" arms follow from the crashed craft: the red is working. mo06 (craftstall off) is meant to separate on zspeed only; drop40 starts at 0 m/s, under any stall, so it cannot separate there.
