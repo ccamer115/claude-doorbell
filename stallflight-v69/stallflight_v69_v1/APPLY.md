@@ -1,4 +1,4 @@
-# stallflight_v69 v1.1: stall-speed flight physics (package for Claude 1)
+# stallflight_v69 v1.2: stall-speed flight physics (package for Claude 1)
 
 Fiction: Project Reach is a video game. Ruling (Costa, 5 Dec 2026 21:44Z): in FLIGHT mode every craft has a stall speed even with all
 engines (only HOVER / VTOL mode is safe), and gravity changes speed: a dive gains it, a climb loses it until the wing stalls and the nose
@@ -24,9 +24,9 @@ numbers come from `data/v68/freefall.json` (Costa's signed-off rev 15 block); no
   `jetstall_v66`, `zkeep2_v67`'s path bend, BFFLIGHT `shape_accel`, FLYFEEL's travel.
 
 Design calls made here, not ruled by Costa (all in the data file):
-1. TRANSITION. Hover tops out far below stall speed (64 m/s for the Drawbridge), so leaving the takeoff hop or HOVER mode the lift jets carry
-   what the wings cannot, only until the craft first passes 1.3 x stall speed (or 25 s), then fade over 3 s and stay off until the pilot lands or
-   goes back to HOVER. `transition_max_s = 0` removes it (then FLIGHT mode needs height to dive for speed).
+1. NO HELP OUT OF HOVER (Costa's pick, 9 Dec 21:24Z): `transition_max_s` is 0. Going to FLIGHT below flying speed nothing carries the craft:
+   it drops, the nose falls onto the fall, the dive buys speed, the pilot pulls out. The lift-jet TRANSITION (jets carry what the wings cannot
+   until 1.3 x stall speed, once) is still in the code behind `transition_max_s = 25` and is OFF.
 2. `stall_nose_drop` 0.6: once stalled the nose-heavy hull drops toward the fall even with no airspeed (not in the lab; without it a craft
    stalled near zero speed hung nose-up for 20 s and more).
 3. `vref_top_frac` 0.4: stall speed scales with each craft's top speed (0.4 x 225 = the lab's 90 m/s for the Drawbridge; stall about 28 % of top).
@@ -86,6 +86,25 @@ climb's fall-through ends in a 35 degree dive that reaches 282 m/s if nobody pul
   driver's own file check. The first PC run is its first run; expect a round or two of fixes like the driver itself needed.
   Likely trouble: the map edge (the climb and dive are steep to stay close; the result line prints the distance from the start), and `to_flight`
   holding height by pitch while the lift jets still carry the craft.
+
+## v1.2 (9 Dec 21:45Z: Costa's "No help at all", and the cloud runner's first in-game run)
+- Default `transition_max_s` 0. New arm `nohelp` (red `--set=transition_max_s=25`); the `transition` arm now turns the option on itself.
+  Cloud, standstill at full throttle, robot pilot (hands off until 1.8 x stall speed, then a pull never past 10 deg of angle of attack):
+  Drawbridge flying speed after 6 s, level again 2,139 m lower; Sabre 2,489 m; Bombard about 1,200 m. Flying speed alone costs about 210 m
+  and leaves the nose 64 degrees down; the rest is the pull-out. A human will do better than this robot, not ten times better.
+  CONSEQUENCES for Costa (told 9 Dec): HOVER climbs at 5 m/s, so a Drawbridge needs minutes of climbing before FLIGHT; a jet's 4 m takeoff hop
+  cannot get it flying at all.
+- FINDING: on its lab numbers the Drawbridge cannot hold level flight under about 114 m/s (1.8 x stall speed) even at full throttle: drag from
+  lift (0.8 g at 95 m/s) beats its 0.63 g engines. That is why the first in-game runs mushed down from 95 to 58 m/s into the ground.
+  `thrust_static_g` (the lab's "engine push at low speed") is the lever; it is Costa's to tune.
+- FINDING: a full-rate pull stalls a fighter at once (its stick is far quicker than its lift), and a stalled nose keeps swinging until the angle is
+  back under 6 degrees. Fighters need their own numbers before this is pleasant.
+- In-game rows fixed from the runner's logs: every row now enters FLIGHT the no-help way from `--alt` (2500 m default; `--jets` flies the
+  lift-jet option from 900 m via `REACH_STALLFLIGHT_SET=transition_max_s=25`), reaches 2 x stall speed before levelling, reads the table top
+  in FLIGHT mode (HOVER carries its own 60 m/s row), skips the dive under 900 m, pulls with a measured mouse move (`ease_to`, never past
+  10 deg of angle of attack); `sf_engine` judges thrust (speeds reported); `sf_handover` no longer misses a craft that reads Disabled in
+  the same tick as the shots. Watchdog default 1200 s (the HOVER climb to 2500 m is over 8 minutes). STILL UNRUN in this form.
+- New gauge-only env `REACH_STALLFLIGHT_SET="key=value,..."` lays numbers over the data file.
 
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; R8 the 7 arms with `--craft=sabre`, `--craft=bombard`,

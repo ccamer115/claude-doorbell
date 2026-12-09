@@ -32,6 +32,11 @@ static func data() -> Dictionary:
 	if _data == null:
 		var d = JSON.parse_string(FileAccess.get_file_as_string(DATA)) if FileAccess.file_exists(DATA) else null
 		_data = d if d is Dictionary else {}
+		# gauges only (never set in the game): REACH_STALLFLIGHT_SET="key=value,key=value" lays numbers over the file, so an in-game probe can fly a variant
+		for kv in OS.get_environment("REACH_STALLFLIGHT_SET").split(",", false):
+			var p := String(kv).split("=")
+			if p.size() == 2 and not override.has(p[0].strip_edges()):
+				override[p[0].strip_edges()] = float(p[1])
 	return _data
 
 

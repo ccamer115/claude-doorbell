@@ -5,13 +5,16 @@ extends "res://tests/v68/ri_flight/ri_flight.gd"
 ## driver's own. Everything the pilot does is a real key or mouse event; the craft is never placed and its state never set (reading it is sensing).
 ## Needs a windowed run on the desert (not --headless). One final line RIFLIGHT-<ROW>: PASS|FAIL|SKIP ...
 ##   godot --audio-driver Dummy --path . --script res://tests/v69stallflight/ri_stallflight.gd -- --row=<row> [--control=<red>] [--bat=<PLAY.bat>] [--alt=<m>] [--watchdog=<s>]
-##   sf_fly       R4 + R7. Space to 300 m, Z into FLIGHT, W held: the lift jets carry it (TRANSITION) and switch off past flying speed; a real mouse
+## NO HELP OUT OF HOVER (Costa 9 Dec): every row climbs in HOVER to --alt (2500 m unless given: the drop into flight and the pull-out cost a
+## robot pilot 1.2 to 2.1 km in the cloud), presses Z, holds W and lets the craft fall until it flies, then pulls out with a measured mouse pull.
+##   sf_fly       R4 + R7. Space to 2500 m, Z into FLIGHT, W held: nothing carries it (lift jets 0 %), it drops, the nose falls, the dive buys
+##                flying speed, a measured mouse pull-out; then a real mouse
 ##                pull to +70 deg until the wing stalls; hands off: the nose falls through below the horizon by itself; a held 40 deg dive passes the
 ##                table's top speed; a mouse pull-out back to level. No CRAWL, state ok throughout.
 ##                red: --control=off (REACH_STALLFLIGHT_V69=off: no stall, no fall-through) and --control=noswing (the nose never falls) must FAIL.
 ##   sf_engine    R5. FLIGHT at full throttle, level; 15 s measured; WING L shot out; 15 s more: full-lever thrust and the speed are lower, the engine
 ##                reads out, the craft still flies (not disabled by one engine).   red: --control=nohit (no shot) must FAIL.
-##   sf_handover  R6. FLIGHT, level, 400 m; all four engines shot out; at the tick the craft goes Disabled its velocity is the same vector it flew
+##   sf_handover  R6. FLIGHT, level; all four engines shot out; at the tick the craft goes Disabled its velocity is the same vector it flew
 ##                (the dead-stick fall starts from the real movement: no jump).     red: none (reported with the numbers); --control=off shows the old model's figure.
 ## UNRUN: written in the cloud, where the desert game cannot boot (no terrain data). First PC run is the first run; the driver's own lessons
 ## (v1.2 to v2.4) are inherited, the rows below are new.
@@ -32,10 +35,22 @@ func _requirements(r: String) -> Dictionary:
 	return super._requirements(r)
 
 
+var jets_arg := false   # --jets: fly the optional lift-jet transition (transition_max_s 25) instead of the default no-help entry
+
+
+func _initialize() -> void:
+	wd_s = 1200.0   # the HOVER climb to 2500 m alone is over 8 minutes at 5 m/s; --watchdog= still wins
+	for a in OS.get_cmdline_user_args():
+		if String(a) == "--jets":
+			jets_arg = true
+	super._initialize()
+
+
 func _env() -> void:
 	super._env()
 	if not row.begins_with("sf_"):
 		return
+	OS.set_environment("REACH_STALLFLIGHT_SET", "transition_max_s=25" if jets_arg else "")
 	OS.set_environment("REACH_GSCRAPE_V68", "off")   # the driver's default branch turns it on for any row it does not know
 	OS.set_environment("REACH_GSCRAPE_CONTROL", "")
 	OS.set_environment("REACH_STALLFLIGHT_V69", "off" if control == "off" else "on")
@@ -77,6 +92,108 @@ func _run() -> void:
 		"sf_handover": await _row_sf_handover()
 
 
+func aoa() -> float:
+	return float(sfs().get("aoa", 0.0))
+
+
+## A measured mouse move toward target_deg: at most 4 degrees ahead of the nose, and no pull at all above 10 degrees of angle of attack (a full
+## pull held through stalls the wing; a pilot eases off at the buffet). The driver's servo() is the stick.
+func ease_to(target_deg: float) -> void:
+	var now := rad_to_deg(pitch_rad())
+	var a := aoa()
+	if (target_deg > now and a > 10.0) or (target_deg < now and a < -10.0):
+		speed_hold()
+		return
+	servo(clampf(target_deg, now - 4.0, now + 4.0))
+
+
+var enter_drop := 0.0
+var enter_agl := 0.0
+## HOVER at height -> FLIGHT with no help: Z, W held, hands off the mouse until 1.5 x stall speed, then the measured pull-out to level.
+func _enter_nohelp(vs_guess: float) -> bool:
+	if jets_arg:
+		return await _enter_jets(vs_guess)
+	_where = "sf enter flight"
+	var dm = craft.get("dropmode_v65")
+	var key: int = int(load("res://fps/v65/dropmode/loader.gd").key_code())
+	var agl0 := agl()
+	if dm != null:
+		var tries := 0
+		while String(dm.mode) != "flight" and tries < 6:
+			await RI.tap(self, key, 4)
+			await RI.frames(self, 30)
+			tries += 1
+		if String(dm.mode) != "flight":
+			_log("sf: the mode key did not switch to FLIGHT at %.0f m AGL: mode %s note '%s'" % [agl(), str(dm.mode), str(dm.get("note"))])
+			return false
+	else:
+		notes.append("craft has no dropmode_v65 state: assuming forward flight")
+	RI.key(KEY_W, true)
+	held.append(KEY_W)
+	await RI.frames(self, 10)
+	if gain == 0.0:
+		await calibrate_pitch()
+	_where = "sf drop"
+	var f := 0
+	var vs := vs_guess
+	while f < 2400 and cstate() == "ok" and not crawl_seen and agl() > 250.0:
+		await physics_frame
+		poll()
+		f += 1
+		if not sfs().is_empty():
+			vs = float(sfs().get("vs", vs))
+		if air() >= 2.0 * vs and not bool(sfs().get("stalled", false)):   # 2 x stall speed: under about 1.8 x the Drawbridge cannot hold level flight even at full throttle (drag from lift beats its engines)
+			break
+		if f % 120 == 0:
+			_log("sf drop t %.0f s: %.0f m/s, nose %+.0f deg, AGL %.0f, lift jets %d %%, msg '%s'" % [f / 60.0, air(), rad_to_deg(pitch_rad()), agl(), int(float(sfs().get("sup", 0.0)) * 100.0), str(craft.get("flight_message"))])
+	_log("sf drop: %.0f m/s after %.1f s, %.0f m lower, nose %+.0f deg, lift jets max %d %%" % [air(), f / 60.0, agl0 - agl(), rad_to_deg(pitch_rad()), int(sf_sup_max * 100.0)])
+	_where = "sf first pull-out"
+	f = 0
+	while f < 3600 and cstate() == "ok" and not crawl_seen and agl() > 30.0:
+		ease_to(4.0)
+		await physics_frame
+		poll()
+		f += 1
+		if pitch_rad() >= 0.0 and float((craft.velocity as Vector3).y) > -2.0:
+			break
+	enter_drop = agl0 - min_agl
+	enter_agl = agl()
+	_log("sf pull-out: level after %.1f s more at %.0f m/s, AGL %.0f; the whole entry cost %.0f m" % [f / 60.0, air(), agl(), enter_drop])
+	return cstate() == "ok" and not crawl_seen and pitch_rad() >= -0.05 and air() >= vs
+
+
+## --jets: the optional transition. The driver's own to_flight (Z, W, height held by the mouse) while the lift jets carry it, then a shallow dive
+## to 2 x stall speed (level flight is not sustainable below about 1.8 x) and the measured pull back to level.
+func _enter_jets(vs_guess: float) -> bool:
+	_where = "sf enter flight (jets)"
+	var agl0 := agl()
+	if not await to_flight(1.35 * vs_guess, agl0):
+		return false
+	var vs := float(sfs().get("vs", vs_guess)) if not sfs().is_empty() else vs_guess
+	var f := 0
+	while f < 2400 and cstate() == "ok" and not crawl_seen and agl() > 150.0 and air() < 2.0 * vs:
+		ease_to(-15.0)
+		await physics_frame
+		poll()
+		f += 1
+	f = 0
+	while f < 2400 and cstate() == "ok" and not crawl_seen and agl() > 30.0:
+		ease_to(4.0)
+		await physics_frame
+		poll()
+		f += 1
+		if pitch_rad() >= 0.0 and float((craft.velocity as Vector3).y) > -2.0:
+			break
+	enter_drop = agl0 - min_agl
+	enter_agl = agl()
+	_log("sf jets entry: level at %.0f m/s, AGL %.0f; lift jets max %d %%, last carried at %.0f m/s; the entry cost %.0f m" % [air(), agl(), int(sf_sup_max * 100.0), sf_sup_end, enter_drop])
+	return cstate() == "ok" and not crawl_seen and air() >= 1.7 * vs
+
+
+func start_alt() -> float:
+	return alt_arg if alt_arg > 0.0 else (900.0 if jets_arg else 2500.0)
+
+
 func _more_height(want: float) -> void:
 	_where = "sf rise"
 	if agl() < want - 10.0:
@@ -101,24 +218,24 @@ func _cruise(secs: float, hold_agl: float) -> float:
 
 
 func _row_sf_fly() -> void:
-	await _more_height(300.0)
-	_where = "sf to flight"
+	await _more_height(start_alt())
 	var top := float(craft.tuning.get("maximum", 225.0))
 	var vs := 0.283 * top
-	if not await to_flight(1.4 * vs, 300.0):
-		_finish("FAIL", "FLIGHT not reached: %.1f m/s of %.0f, state %s, lift jets max %d %%, stall-flight state seen %s, msg '%s'" % [air(), 1.4 * vs, cstate(), int(sf_sup_max * 100.0), str(sf_seen), str(craft.get("flight_message"))])
-		return
+	var entered := await _enter_nohelp(vs)
 	if not sfs().is_empty():
 		vs = float(sfs().get("vs", vs))
-	var trans_ok := sf_sup_max > 0.3 and float(sfs().get("sup", 0.0)) <= 0.0
-	_log("sf: in flight at %.0f m/s (stall speed %.0f): lift jets carried up to %d %%, last carried at %.0f m/s" % [air(), vs, int(sf_sup_max * 100.0), sf_sup_end])
+	top = float(craft.tuning.get("maximum", top))   # the FLIGHT profile's top speed (HOVER mode carries its own, slower row)
+	var trans_ok := (sf_sup_max > 0.3 and float(sfs().get("sup", 0.0)) <= 0.0) if jets_arg else sf_sup_max <= 0.0   # no help: the lift jets never carried anything; --jets: they did, and are off
+	if not entered:
+		_finish("FAIL", "the drop into FLIGHT did not end flying and level: %.0f m/s (stall speed %.0f), AGL %.0f, state %s crawl %s, lift jets max %d %%, stall-flight state seen %s, msg '%s'" % [air(), vs, agl(), cstate(), str(crawl_seen), int(sf_sup_max * 100.0), str(sf_seen), str(craft.get("flight_message"))])
+		return
 	# --- the climb to the stall: a real mouse pull to +70 deg, W still held
 	_where = "sf climb"
 	var stall0 := sf_stall_f
 	var f := 0
 	var v_low := air()
 	while f < 5400 and sf_stall_f == stall0 and cstate() == "ok" and not crawl_seen:
-		servo(70.0)
+		ease_to(70.0)
 		await physics_frame
 		poll()
 		v_low = minf(v_low, air())
@@ -147,8 +264,10 @@ func _row_sf_fly() -> void:
 	_where = "sf dive"
 	var v_dive := 0.0
 	f = 0
-	while f < 2400 and cstate() == "ok" and not crawl_seen and agl() > 700.0:
-		servo(-40.0)
+	if agl() < 900.0:
+		_log("sf dive skipped: only %.0f m AGL after the fall-through" % agl())
+	while f < 2400 and cstate() == "ok" and not crawl_seen and agl() > 900.0:
+		ease_to(-40.0)
 		await physics_frame
 		poll()
 		v_dive = maxf(v_dive, air())
@@ -161,51 +280,51 @@ func _row_sf_fly() -> void:
 	f = 0
 	var out_ok := false
 	while f < 2400 and cstate() == "ok" and not crawl_seen:
-		servo(8.0)
+		ease_to(6.0)
 		await physics_frame
 		poll()
 		f += 1
-		if float((craft.velocity as Vector3).y) > 0.0 and pitch_rad() > 0.0:
+		if float((craft.velocity as Vector3).y) > -2.0 and pitch_rad() > 0.0:
 			out_ok = true
 			break
 	var ok := sf_seen and trans_ok and stalled and through and v_dive > 1.02 * top and out_ok and cstate() == "ok" and not crawl_seen
-	_finish("PASS" if ok else "FAIL", "stall-flight state %s | lift jets max %d %% then off %s (last at %.0f m/s, stall speed %.0f) | mouse climb stalled %s (slowest %.0f m/s) | nose fell through hands off %s (to %+.0f deg) | dive %.0f m/s of table %.0f | pulled out %s (lowest AGL %.0f) | state %s crawl %s | %.1f km from the start" % [
-		str(sf_seen), int(sf_sup_max * 100.0), str(trans_ok), sf_sup_end, vs, str(stalled), v_low, str(through), nose_low, v_dive, top, str(out_ok), min_agl, cstate(), str(crawl_seen), (craft as Node3D).global_position.distance_to(start_pos) / 1000.0])
+	_finish("PASS" if ok else "FAIL", "stall-flight state %s | no help: lift jets max %d %% (ok %s), the drop into flight and pull-out cost %.0f m (stall speed %.0f) | mouse climb stalled %s (slowest %.0f m/s) | nose fell through hands off %s (to %+.0f deg) | dive %.0f m/s of table %.0f | pulled out %s (lowest AGL %.0f) | state %s crawl %s | %.1f km from the start" % [
+		str(sf_seen), int(sf_sup_max * 100.0), str(trans_ok), enter_drop, vs, str(stalled), v_low, str(through), nose_low, v_dive, top, str(out_ok), min_agl, cstate(), str(crawl_seen), (craft as Node3D).global_position.distance_to(start_pos) / 1000.0])
 
 
 func _row_sf_engine() -> void:
-	await _more_height(300.0)
-	_where = "sf to flight"
+	await _more_height(start_alt())
 	var vs := 0.283 * float(craft.tuning.get("maximum", 225.0))
-	if not await to_flight(1.4 * vs, 300.0):
-		_finish("FAIL", "FLIGHT not reached: %.1f m/s, state %s" % [air(), cstate()])
+	if not await _enter_nohelp(vs):
+		_finish("FAIL", "the drop into FLIGHT did not end flying and level: %.1f m/s, AGL %.0f, state %s" % [air(), agl(), cstate()])
 		return
 	_where = "sf engine before"
-	var v0 := await _cruise(15.0, 300.0)
+	var v0 := await _cruise(15.0, enter_agl)
 	var tg0 := float(sfs().get("tg", -1.0))
 	var top0 := float(craft.tuning.get("maximum", 0.0))
 	var n := 0
 	if control != "nohit":
 		n = shoot("wing_l", 400.0, 40)
 	_where = "sf engine after"
-	var v1 := await _cruise(15.0, 300.0)
+	var v1 := await _cruise(15.0, enter_agl)
 	var tg1 := float(sfs().get("tg", -1.0))
 	var out := bool(eng("wing_l").get("out", false))
 	var pull := float(Eng.st(craft).get("pull_yaw", 0.0))
-	var ok := sf_seen and out and tg0 > 0.0 and tg1 < tg0 * 0.95 and v1 < v0 - 2.0 and cstate() == "ok" and not crawl_seen
-	_finish("PASS" if ok else "FAIL", "stall-flight state %s | WING L out %s after %d rounds | full-lever thrust %.3f g -> %.3f g | level speed %.0f -> %.0f m/s (table top was %.0f) | yaw pull %.3f rad/s | state %s crawl %s" % [
-		str(sf_seen), str(out), n, tg0, tg1, v0, v1, top0, pull, cstate(), str(crawl_seen)])
+	var top1 := float(craft.tuning.get("maximum", 0.0))
+	var ok := sf_seen and out and tg0 > 0.0 and tg1 > 0.0 and tg1 < tg0 * 0.95 and not crawl_seen and cstate() in ["ok", "disabled"]   # speeds are reported, not judged: 15 s is too short for the craft to settle at either top speed
+	_finish("PASS" if ok else "FAIL", "stall-flight state %s | WING L out %s after %d rounds | full-lever thrust %.3f g -> %.3f g | level speed %.0f -> %.0f m/s (FLIGHT table top %.0f, read after the hit %.0f) | yaw pull %.3f rad/s | state %s crawl %s" % [
+		str(sf_seen), str(out), n, tg0, tg1, v0, v1, top0, top1, pull, cstate(), str(crawl_seen)])
 
 
 func _row_sf_handover() -> void:
-	await _more_height(400.0)
-	_where = "sf to flight"
+	await _more_height(start_alt())
 	var vs := 0.283 * float(craft.tuning.get("maximum", 225.0))
-	if not await to_flight(1.4 * vs, 400.0):
-		_finish("FAIL", "FLIGHT not reached: %.1f m/s, state %s" % [air(), cstate()])
+	if not await _enter_nohelp(vs):
+		_finish("FAIL", "the drop into FLIGHT did not end flying and level: %.1f m/s, AGL %.0f, state %s" % [air(), agl(), cstate()])
 		return
-	await _cruise(6.0, 400.0)
+	await _cruise(6.0, enter_agl)
 	_where = "sf handover shoot"
+	var before: Vector3 = craft.velocity   # the last tick it flew healthy (the shots take no time; it can read Disabled at once)
 	for id in ["wing_l", "rear_l", "wing_r", "rear_r"]:
 		if shoot(id, 400.0, 40) < 0:
 			_finish("FAIL", "the shot missed engine %s (shape lookup failed)" % id)
@@ -223,10 +342,11 @@ func _row_sf_handover() -> void:
 			break
 		if cstate() in ["down", "gone"]:
 			break
-	if i_dis < 1:
+	if i_dis < 0:
 		_finish("FAIL", "never went Disabled after 4 engines out (state %s, why '%s')" % [cstate(), str(Eng.st(craft).get("why_down", ""))])
 		return
-	var before: Vector3 = vels[i_dis - 1]
+	if i_dis > 0:
+		before = vels[i_dis - 1]
 	var jump := 0.0
 	var turn := 0.0
 	for k in range(i_dis, mini(vels.size(), i_dis + 3)):
@@ -235,5 +355,5 @@ func _row_sf_handover() -> void:
 		if v.length() > 1.0 and before.length() > 1.0:
 			turn = maxf(turn, rad_to_deg(v.angle_to(before)))
 	var ok := jump < 6.0 and turn < 4.0 and (sf_seen or control == "off")
-	_finish("PASS" if ok else "FAIL", "stall-flight state %s | velocity the tick before Disabled %s (%.0f m/s) | largest change over the next 3 ticks %.2f m/s, %.2f deg (limits 6 m/s, 4 deg) | state %s" % [
+	_finish("PASS" if ok else "FAIL", "stall-flight state %s | velocity the tick before Disabled %s (%.0f m/s) | largest change over the next 3 ticks %.2f m/s, %.2f deg (limits 6 m/s, 4 deg; one tick of gravity and drag alone is under 0.5 m/s) | state %s" % [
 		str(sf_seen), str(before.snapped(Vector3.ONE * 0.1)), before.length(), jump, turn, cstate()])

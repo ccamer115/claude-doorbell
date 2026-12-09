@@ -9,9 +9,11 @@ extends SceneTree
 ##   climb       a steep climb bleeds speed, the wing stalls, the nose falls through to 10 degrees below the horizon, speed comes back.             red: --control=noswing
 ##   nostop      throttle shut, level: it never parks in the air (airspeed stays over 15 m/s), it stalls and loses height.            red: --control=nogravity
 ##   topspeed    full throttle, shallow: settles within 12 % of the table's top speed and never 5 % past it.                         red: --control=freethrust
-##   transition  from a standstill at full throttle the lift jets carry it (under 15 m lost) until flying speed, then are OFF:
+##   nohelp      THE DEFAULT (Costa 9 Dec: "No help at all"): into FLIGHT from a standstill nothing carries the craft: it drops, the nose falls,
+##               the dive buys flying speed, the pilot pulls out; the height that cost is printed.                                   red: --set=transition_max_s=25
+##   transition  the optional lift-jet transition (transition_max_s 25, off by default): from a standstill at full throttle the lift jets carry it (under 15 m lost) until flying speed, then are OFF:
 ##               shut the throttle afterwards and it stalls.                                                                         red: --control=holdup
-##   trace       no verdict: one flight (--speed= m/s, --pitch= deg nose up, --bank= deg, --lever= 0..1, --pull= held stick, --secs=), printed twice a second.
+##   trace       no verdict: one flight (--speed= m/s, --pitch= deg nose up, --bank= deg, --lever= 0..1, --pull= held stick, --ease= deg: the pull is let go above this angle of attack, --secs=), printed twice a second.
 ## --craft flies another craft's own tuning row (sabre, bombard = longsword, trebuchet = vulture, or any id in the tuning table / the CRAFTW1 rows); every
 ## speed in the arms scales with that craft's top speed over the Drawbridge's 225. A craft with no fast-flight mode in this tree prints SKIP.
 ## --top sets the top speed; without it the build's own table is used (a tree whose table is under 150 m/s, the 28 Nov snapshot, is flown at 225 and says so).
@@ -43,6 +45,7 @@ class FakeGame extends Node3D:
 class Rig extends Node3D:
 	var craft = null
 	var pull := 0.0
+	var ease := 0.0
 	var lever := -1.0   # >= 0: the throttle lever is held here (the W/S keys are not pressed in these arms)
 	var rec: Array = []
 	func _physics_process(dt: float) -> void:
@@ -51,7 +54,7 @@ class Rig extends Node3D:
 		craft.in_space = false
 		if lever >= 0.0:
 			craft.throttle = lever
-		if pull != 0.0:
+		if pull != 0.0 and (ease <= 0.0 or float(craft.get_meta("sf69", {}).get("aoa", 0.0)) < ease):   # ease: the pilot lets go of the pull above this angle of attack (deg)
 			craft.request_pitch(pull)
 		craft.tick(dt, Inputs.command(false))
 		var f: Vector3 = -craft.global_basis.z
@@ -71,14 +74,14 @@ var bad: Array = []
 var ran: Array = []
 var notes: Array = []
 var lane := 0
-var arg := {"speed": 185.0, "pitch": 0.0, "bank": 0.0, "lever": 1.0, "pull": 0.0, "secs": 30.0, "top": 0.0, "h": 3000.0}
+var arg := {"speed": 185.0, "pitch": 0.0, "bank": 0.0, "lever": 1.0, "pull": 0.0, "secs": 30.0, "top": 0.0, "h": 3000.0, "ease": 0.0}
 var craft_id := "dropship"
 var kk := 1.0   # this craft's top speed over the Drawbridge's 225: every speed in the arms scales with it
 const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "longsword", "trebuchet": "vulture"}
 var sets: Dictionary = {}
 const MUST := {"unit": ["UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
 	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
-	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"]}
+	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"]}
 
 
 func _initialize() -> void:
@@ -174,6 +177,7 @@ func _run() -> void:
 		"nostop": await arm_nostop()
 		"topspeed": await arm_topspeed()
 		"transition": await arm_transition()
+		"nohelp": await arm_nohelp()
 		"trace": await arm_trace()
 		_:
 			print("STALLFLIGHT-%s: FAIL (unknown arm)" % arm.to_upper())
@@ -236,6 +240,7 @@ func spawn(height: float, speed: float, pitch: float, bank := 0.0, lever := -1.0
 	game.possession.seat = c
 	rig.rec = []
 	rig.pull = 0.0
+	rig.ease = 0.0
 	rig.lever = c.throttle
 	rig.craft = c
 	return c
@@ -363,7 +368,37 @@ func arm_topspeed() -> void:
 	_check("TOP-CAP", vmax < 1.05 * top(), "fastest %.0f m/s" % vmax)
 
 
+func arm_nohelp() -> void:
+	await spawn(6000.0, 0.0, 0.0, 0.0, 1.0)
+	var sup_max := 0.0
+	var low := 6000.0
+	var t_fly := -1
+	var out := false
+	var pulling := false
+	for i in 3600:
+		await physics_frame
+		var r: Dictionary = rig.rec[-1]
+		sup_max = maxf(sup_max, float(r.sup))
+		low = minf(low, float(r.y))
+		var vs := float(rig.craft.get_meta("sf69", {}).get("vs", 60.0))
+		if t_fly < 0 and float(r.v) >= 1.2 * vs and not bool(r.stalled):
+			t_fly = i
+		if t_fly >= 0 and not pulling and float(r.v) >= 1.8 * vs:
+			pulling = true   # speed in hand (a pull at bare flying speed stalls it again): the pilot pulls out
+		if pulling and rig.pull == 0.0:
+			rig.pull = 0.01   # a measured pull, let go above 10 degrees of angle of attack: a full pull held through stalls the wing again (a fighter's stick is far quicker than its lift)
+			rig.ease = 10.0
+		if pulling and float(r.nose) >= 0.0 and float(r.v) >= vs and not bool(r.stalled):
+			out = true
+			break
+	var r1: Dictionary = rig.rec[minf(60, rig.rec.size() - 1)]
+	_check("NOHELP-DROP", sup_max <= 0.0 and 6000.0 - float(r1.y) > 3.0, "standstill, full throttle, FLIGHT mode: lift jets carried %d %%, %.1f m lost in the first second" % [int(sup_max * 100.0), 6000.0 - float(r1.y)])
+	_check("NOHELP-FLY", t_fly > 0 and out and String(rig.rec[-1].crawl) == "", "flying speed after %.1f s (hands off, the nose fell by itself), nose back to level %.1f s after the start (a measured pull from 1.8 x stall speed, never past 10 deg of angle of attack), %.0f m under where it began" % [t_fly / 60.0, rig.rec.size() / 60.0, 6000.0 - low])
+
+
 func arm_transition() -> void:
+	if not sets.has("transition_max_s"):
+		SF.override["transition_max_s"] = 25.0
 	await spawn(9000.0, 0.0, 0.0, 0.0, 1.0)
 	var t_off := -1
 	var low := 9000.0
@@ -397,6 +432,7 @@ func arm_transition() -> void:
 func arm_trace() -> void:
 	await spawn(float(arg.h), float(arg.speed), float(arg.pitch), float(arg.bank), float(arg.lever))
 	rig.pull = float(arg.pull)
+	rig.ease = float(arg.ease)
 	await _f(int(float(arg.secs) * 60.0))
 	for i in range(0, rig.rec.size(), 30):
 		var r: Dictionary = rig.rec[i]
