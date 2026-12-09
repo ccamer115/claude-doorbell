@@ -39,7 +39,7 @@ var jets_arg := false   # --jets: fly the optional lift-jet transition (transiti
 
 
 func _initialize() -> void:
-	wd_s = 1500.0   # the HOVER climb to 3000 m alone is 10 minutes at 5 m/s; --watchdog= still wins
+	wd_s = 1800.0   # the HOVER climb to 3000 m alone is 10 minutes at 5 m/s; --watchdog= still wins
 	for a in OS.get_cmdline_user_args():
 		if String(a) == "--jets":
 			jets_arg = true
@@ -274,7 +274,7 @@ func _cruise(secs: float, hold_agl: float) -> float:
 
 
 func _row_sf_fly() -> void:
-	await _more_height(start_alt())
+	await _more_height(start_alt() if (alt_arg > 0.0 or jets_arg) else 4800.0)   # the entry costs about 1,800 m and the dive past top speed with its pull-out 2,400 m under the stall (cloud arm `flyseq`)
 	var top := float(craft.tuning.get("maximum", 225.0))
 	var vs := 0.283 * top
 	var entered := await _enter_nohelp(vs)
@@ -321,9 +321,9 @@ func _row_sf_fly() -> void:
 	_where = "sf dive"
 	var v_dive := 0.0
 	f = 0
-	if agl() < 900.0:
+	if agl() < 700.0:
 		_log("sf dive skipped: only %.0f m AGL after the fall-through" % agl())
-	while f < 2400 and cstate() == "ok" and not crawl_seen and agl() > 900.0:
+	while f < 2400 and cstate() == "ok" and not crawl_seen and agl() > 700.0:
 		ease_to(-40.0)
 		await physics_frame
 		poll()
@@ -337,13 +337,14 @@ func _row_sf_fly() -> void:
 	f = 0
 	var out_ok := false
 	while f < 2400 and cstate() == "ok" and not crawl_seen:
-		ease_to(6.0)
+		ease_to(0.0)
 		await physics_frame
 		poll()
 		f += 1
-		if float((craft.velocity as Vector3).y) > -2.0 and pitch_rad() > 0.0:
+		if rad_to_deg(pitch_rad()) >= -5.0 and air() >= 1.2 * vs and not bool(sfs().get("stalled", false)):   # nose back up and still flying (holding height after it is the entry's and _cruise's job: a pull to level bleeds this craft under its level speed)
 			out_ok = true
 			break
+	_log("sf pull-out: nose up %s after %.1f s at %.0f m/s, AGL %.0f" % [str(out_ok), f / 60.0, air(), agl()])
 	var ok := sf_seen and trans_ok and stalled and through and v_dive > 1.02 * top and out_ok and cstate() == "ok" and not crawl_seen
 	_finish("PASS" if ok else "FAIL", "stall-flight state %s | no help: lift jets max %d %% (ok %s), the drop into flight and pull-out cost %.0f m (stall speed %.0f) | mouse climb stalled %s (slowest %.0f m/s) | nose fell through hands off %s (to %+.0f deg) | dive %.0f m/s of table %.0f | pulled out %s (lowest AGL %.0f) | state %s crawl %s | %.1f km from the start" % [
 		str(sf_seen), int(sf_sup_max * 100.0), str(trans_ok), enter_drop, vs, str(stalled), v_low, str(through), nose_low, v_dive, top, str(out_ok), min_agl, cstate(), str(crawl_seen), (craft as Node3D).global_position.distance_to(start_pos) / 1000.0])

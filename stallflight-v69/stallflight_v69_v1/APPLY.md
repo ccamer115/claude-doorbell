@@ -136,6 +136,13 @@ then level off; `_cruise` holds height but puts the nose 6 deg down under 2 x st
 own lowest point. New cloud arm `entry` flies this same pilot law in the logic rig: PASS (level 41.5 s after the start at 160 m/s,
 1,551 m down, then holds height for 20 s while speeding up to 183 m/s). In-game rows UNRUN in this form.
 
+## v1.3c (9 Dec 23:35Z: after the cloud runner's v1.3b run: sf_engine and sf_handover PASS, sf_fly failed at its last step)
+sf_fly ran out of height: its dive reached only 143 m/s by 900 m, and the pull-out then asked for level flight with no sink, which this
+craft cannot give after a pull (it bled from 144 to 80 m/s in 5 s, mushed and stalled again). New cloud arm `flyseq` flies the row's
+pilot after the entry and reproduced the game's numbers (stall after 10.7 s, 144 m/s after 12.8 s). Fix: sf_fly starts at 4,800 m
+(the dive past top speed and its pull-out need 2,412 m under the stall), dive floor 700 m, the pull-out ends at nose -5 deg while still
+flying. Watchdog 1800 s. `flyseq`: PASS (234 m/s after 24 s; nose up 4.2 s later at 188 m/s).
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.

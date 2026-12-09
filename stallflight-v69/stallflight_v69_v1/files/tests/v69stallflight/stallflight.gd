@@ -94,7 +94,7 @@ const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "lon
 var sets: Dictionary = {}
 const MUST := {"unit": ["UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
 	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
-	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
+	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
 
 
 func _initialize() -> void:
@@ -193,6 +193,7 @@ func _run() -> void:
 		"nohelp": await arm_nohelp()
 		"boost": await arm_boost()
 		"entry": await arm_entry()
+		"flyseq": await arm_flyseq()
 		"trace": await arm_trace()
 		_:
 			print("STALLFLIGHT-%s: FAIL (unknown arm)" % arm.to_upper())
@@ -489,6 +490,61 @@ func arm_entry() -> void:
 	_check("ENTRY-PULL", phase >= 2, "2.4 x stall speed %.1f s in; nose up to -5 deg %.1f s later" % [t1 / 60.0, (t2 - t1) / 60.0])
 	_check("ENTRY-LEVEL", phase >= 3, "flying level %.1f s after the start, %.0f m under where it began (lowest %.0f m under)" % [t3 / 60.0, 6000.0 - y_hold0, 6000.0 - low])
 	_check("ENTRY-HOLD", phase == 4 and not stalled_hold and v_min_hold >= 1.8 * vs and absf(float(r9.y) - y_hold0) < 60.0, "20 s more: slowest %.0f m/s, ends at %.0f m/s, height %+.0f m, stalled %s" % [v_min_hold, float(r9.v), float(r9.y) - y_hold0, str(stalled_hold)])
+
+
+## The in-game row sf_fly's pilot after the entry, flown here: from level flight a pull to +70 until the stall, hands off until the nose has
+## fallen 20 deg, a 40 deg dive past the table's top speed (or --h metres of height used, if given under 6000), then the pull-out.
+func arm_flyseq() -> void:
+	await spawn(9000.0, 160.0 * kk, 0.0, 0.0, 1.0)
+	var vs := 64.0
+	var phase := 0
+	var y_stall := 0.0
+	var nose0 := 0.0
+	var t := [0, 0, 0, 0]
+	var v_dive := 0.0
+	var y_dive_end := 0.0
+	var low := 9000.0
+	var budget := float(arg.h) if float(arg.h) != 3000.0 else 1e9
+	rig.tgt_on = true
+	rig.tgt = 70.0
+	for i in 9000:
+		await physics_frame
+		var r: Dictionary = rig.rec[-1]
+		var vy: float = float((rig.craft.velocity as Vector3).y)
+		var s: Dictionary = rig.craft.get_meta("sf69", {})
+		vs = float(s.get("vs", vs))
+		low = minf(low, float(r.y))
+		if arg.secs < 0.0 and (i % 300 == 0 or (phase == 3 and i % 60 == 0)):
+			print("TRACE t %3.0f s phase %d: %.0f m/s nose %+.0f aoa %+.0f sink %.0f y %.0f swing %s stalled %s" % [i / 60.0, phase, float(r.v), float(r.nose), float(r.aoa), -vy, float(r.y), str(s.get("swing")), str(r.stalled)])
+		if phase == 0 and bool(r.stalled):
+			phase = 1
+			t[0] = i
+			y_stall = float(r.y)
+			nose0 = float(r.nose)
+			rig.tgt_on = false
+		elif phase == 1 and (float(r.nose) < -10.0 or float(r.nose) < nose0 - 20.0):
+			phase = 2
+			t[1] = i
+			rig.tgt_on = true
+			rig.tgt = -40.0
+		elif phase == 2:
+			v_dive = maxf(v_dive, float(r.v))
+			if v_dive > 1.04 * top() or y_stall - float(r.y) > budget:
+				phase = 3
+				t[2] = i
+				y_dive_end = float(r.y)
+				rig.tgt = 0.0
+		elif phase == 3 and float(r.nose) >= -5.0 and not bool(r.stalled) and float(r.v) >= 1.2 * vs:
+			phase = 4
+			t[3] = i
+			break
+		if i - t[2] > 2400 and phase == 3:
+			break
+	var r9: Dictionary = rig.rec[-1]
+	_check("SEQ-STALL", phase >= 1, "pull to +70: stalled after %.1f s, %.0f m up" % [t[0] / 60.0, y_stall - 9000.0])
+	_check("SEQ-THROUGH", phase >= 2, "hands off: nose 20 deg down after %.1f s" % ((t[1] - t[0]) / 60.0))
+	_check("SEQ-DIVE", phase >= 3 and (v_dive > 1.02 * top() or budget < 1e8), "40 deg dive: %.0f m/s (table top %.0f) after %.1f s and %.0f m under the stall" % [v_dive, top(), (t[2] - t[1]) / 60.0, y_stall - y_dive_end])
+	_check("SEQ-OUT", phase == 4, "pull-out: nose up to -5 deg %.1f s later at %.0f m/s, %.0f m under the dive's end (%.0f m under the stall)" % [(rig.rec.size() - t[2]) / 60.0, float(r9.v), y_dive_end - low, y_stall - low])
 
 
 func arm_nohelp() -> void:
