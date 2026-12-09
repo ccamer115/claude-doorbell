@@ -4,6 +4,9 @@ Fiction: Project Reach is a video game. Built 9 Dec 2026 by the cloud thread "Bu
 (claude-doorbell `pages`: pages/pcbatch/engdmg_handoff/ENGDMG_HANDOFF_20261209T1146Z.md) and the F1 v3 files, which are byte-identical to the laptop master.
 **Gauged in cloud Godot 4.7.2 on the 28 Nov snapshot + ENGDMG hooks + F1 v3 (no art: a box stands in). Not run in the real game yet.**
 
+## v1.4 (9 Dec ~14:05Z, driver only)
+- REACH_VEHSWEEP_FLIGHT_V66=on in the driver defaults, as V67S4h PLAY.bat sets it (dropmode open_air(): Z works in the desert). The Z refusal was the driver missing this env, not a game bug.
+
 ## v1.3 (9 Dec ~14:20Z, driver only)
 - Take-off: the game opens paused behind its Esc menu, and the blind Esc tap could re-open it, which is the start-up race. Esc is now tapped only while paused, and paused is checked before every take-off try. e2_recover now rises to 450 m.
 - Z refused: not the driver, and not flight_state (it stays "parked" in hover by design). dropmode refuses hover-to-flight when `not craft.in_space` unless modes.json `bay_flight` is true, and in the 28 Nov snapshot `exterior.is_space()` returns false for the whole desert. The PC tree needs a check before anyone changes the game (see the coordinator message).

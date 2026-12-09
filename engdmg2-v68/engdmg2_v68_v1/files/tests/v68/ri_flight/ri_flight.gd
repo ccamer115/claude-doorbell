@@ -101,7 +101,7 @@ func _requirements(r: String) -> Dictionary:
 
 
 func _env() -> void:
-	for k in ["REACH_DESERTGAME_V66", "REACH_AIRDMG_V66", "REACH_ENGINEDMG_V66", "REACH_FLIGHTDMG_V67", "REACH_CRAFTW1_ROSTER_V66", "REACH_CRAFTW1_V66", "REACH_CRAFTW1_ZONES_V66", "REACH_CRAFTW1_WALK_V66"]:
+	for k in ["REACH_DESERTGAME_V66", "REACH_AIRDMG_V66", "REACH_ENGINEDMG_V66", "REACH_FLIGHTDMG_V67", "REACH_CRAFTW1_ROSTER_V66", "REACH_CRAFTW1_V66", "REACH_CRAFTW1_ZONES_V66", "REACH_CRAFTW1_WALK_V66", "REACH_VEHSWEEP_FLIGHT_V66"]:   # v1.4: V67S4h PLAY.bat sets VEHSWEEP_FLIGHT (dropmode open_air(): Z works in the desert sky)
 		OS.set_environment(k, "on")
 	OS.set_environment("REACH_DESERT_SOLDIERS", "4")   # the fewest the desert allows: nobody should be shooting at the craft while it is measured
 	match row:
