@@ -65,7 +65,7 @@ var arg_bank := 0.0
 var arg_pull := 0.0
 var arg_top := 0.0
 const MUST := {"rule": ["RULE-TABLE", "RULE-PART", "RULE-SPIN", "RULE-BOUNCE"], "off": ["OFF-SAME"], "bands": ["BANDS-KISS", "BANDS-SCRAPE", "BANDS-STRIKE", "BANDS-HARD", "BANDS-ORDER"],
-	"recover": ["RECOVER-BOUNCE", "RECOVER-PULL"], "handoff": ["HANDOFF-DOWN"], "stuck": ["STUCK-GATE", "STUCK-FREE"]}
+	"recover": ["RECOVER-BOUNCE", "RECOVER-PULL"], "handoff": ["HANDOFF-DOWN"], "stuck": ["STUCK-GATE", "STUCK-STRIKE", "STUCK-FREE"]}
 
 
 func _initialize() -> void:
@@ -435,6 +435,19 @@ func arm_stuck() -> void:
 		if String(c.crash_state) == "crawl" and crawl_a == "":
 			crawl_a = String(c.flight_message)
 	_check("STUCK-GATE", crawl_a == "", "real touch band '%s' (sink %s slide %s); 1 s of blocked pitch while the kiss slides at 60 m/s -> crawl '%s'" % [row.get("band", "none"), row.get("sink", "-"), row.get("slide", "-"), crawl_a.left(48)])
+	c.crash_state = ""
+	c.stuck_t = 0.0
+	var crawl_s := ""
+	for i in 60:   # v2: the same after a strike (the touch keeps the strike band while it slides on)
+		s.touch = true
+		s.band = GS.STRIKE
+		s.slide_now = 30.0
+		c.rotation_blocked = true
+		c.v58_crash_tick(1.0 / 60.0, 0.0, 1, 60.0)
+		await physics_frame
+		if String(c.crash_state) == "crawl" and crawl_s == "":
+			crawl_s = String(c.flight_message)
+	_check("STUCK-STRIKE", crawl_s == "", "1 s of blocked pitch while a strike slides on at 30 m/s -> crawl '%s'" % crawl_s.left(48))
 	c.crash_state = ""
 	c.stuck_t = 0.0
 	s.touch = false

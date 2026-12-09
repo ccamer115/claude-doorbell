@@ -495,9 +495,9 @@ static func _slide_fx(game, c, pos: Vector3, b: int, sand: bool, seed_i: int) ->
 ## V68 GSSTUCK (switch gsstuck_v68 in data/v68/gscrape.json, needs gscrape_v68). Costa's band ruling (4 Dec): a light kiss is sparks, a little speed
 ## and hull, never a crawl. The V58 stuck rule (controller.gd v58_crash_tick: flight + rotation_blocked, 0.5 s) fired during a kiss because the belly on
 ## the sand blocks the pull-up's pitch (cloud ri_flight 9 Dec: kiss sink 2.4 slide 90, then "STUCK · CRAWL" at 77.8 m/s). While this module holds a
-## KISS or SCRAPE touch with the slide above min_slide_mps, the stuck rule waits. Red: REACH_GSCRAPE_CONTROL=stuckcrawl (the old rule).
+## KISS, SCRAPE or STRIKE touch with the slide above min_slide_mps, the stuck rule waits. Red: REACH_GSCRAPE_CONTROL=stuckcrawl (the old rule).
 static func holds_slide(c) -> bool:
 	if not on() or not flag("gsstuck_v68") or ctl("stuckcrawl"):
 		return false
 	var s := st(c)
-	return bool(s.get("touch", false)) and int(s.get("band", -1)) in [KISS, SCRAPE] and float(s.get("slide_now", 0.0)) >= val("min_slide_mps", 12.0)
+	return bool(s.get("touch", false)) and int(s.get("band", -1)) in [KISS, SCRAPE, STRIKE] and float(s.get("slide_now", 0.0)) >= val("min_slide_mps", 12.0)   # v2 (cloud ri_flight v2.13: STUCK crawl at 21.6 m/s right after a belly strike): a strike is "recoverable" (Costa 4 Dec), so it is covered too
