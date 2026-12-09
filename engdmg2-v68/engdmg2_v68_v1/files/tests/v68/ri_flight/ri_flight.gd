@@ -1,0 +1,637 @@
+## V68 REAL-INPUT FLIGHT DRIVER (Rule 12). Fiction: a video game. One row per run, one final line  RIFLIGHT-<ROW>: PASS|FAIL|SKIP <numbers>.
+## The pilot acts only through Input.parse_input_event (tools/realinput/ri.gd: RI.key / tap / hold / look). The craft is never placed, its state is never set.
+## Reading the craft (position, pose, speed, AirDmg state, engine rows, GScrape log) is sensing only. Enemy damage uses the game's own entry point
+## VehDmg.soldier_round on the shape a real ray met (as tests/v66/enginedmg/test_enginedmg.gd round_on / shoot do).
+## Setup only (as ri_desert.gd does): the BODY may be placed near the boarding point when the walk from the start does not reach it.
+##
+##   godot --audio-driver Dummy --path . --script res://tests/v68/ri_flight/ri_flight.gd -- --row=<row> [--control=<red>] [--clip] [--mix=<flag>] [--alt=<m>] [--watchdog=<s>]
+## rows: e2_recover | rot_r6 | gs_bands | gs_hard | gs_mix | gs_recover      (see README.md in this folder)
+extends SceneTree
+
+const RI := preload("res://tools/realinput/ri.gd")
+const MIX_FLAGS := ["flyfeel_v65", "jetstall_v66", "zkeep2_v67", "flightdmg_v67", "freefall_v68"]
+
+var row := ""
+var control := ""
+var clip := false
+var mix := ""
+var alt_arg := -1.0
+var wd_s := 240.0
+var done := false
+var game = null
+var craft = null
+var AirDmg = null
+var Eng = null
+var VehDmg = null
+var Terrain = null
+var GS = null
+var gain := 0.0                 # rad of stick demand per mouse pixel, measured in flight
+var gs_seen: Array = []         # every GScrape band row seen, in order
+var gs_last := 0
+var crawl_seen := false
+var min_agl := 1e9
+var held: Array = []            # keys this run holds down (released at the end)
+var notes: PackedStringArray = []
+var board_tier := ""
+var _hits := 0
+
+
+class Foe:
+	extends RefCounted
+	var team := "cov"
+	var id := 7
+
+
+class Dir:
+	extends RefCounted
+	var game = null
+	var stats: Dictionary = {}
+
+
+var foe := Foe.new()
+var dir := Dir.new()
+
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		var s := String(a)
+		if s.begins_with("--row="): row = s.substr(6).to_lower()
+		elif s.begins_with("--control="): control = s.substr(10).to_lower()
+		elif s.begins_with("--mix="): mix = s.substr(6).to_lower()
+		elif s.begins_with("--alt="): alt_arg = float(s.substr(6))
+		elif s.begins_with("--watchdog="): wd_s = float(s.substr(11))
+		elif s == "--clip": clip = true
+	var req := _requirements(row)
+	if req.is_empty():
+		_finish("FAIL", "unknown row '%s' (rows: e2_recover rot_r6 gs_bands gs_hard gs_mix gs_recover)" % row)
+		return
+	for p in req.files:
+		if not (ResourceLoader.exists(p) or FileAccess.file_exists(p)):
+			_finish("SKIP", "missing file in this tree: %s" % p)
+			return
+	for h in req.hooks:   # [file, needle (case-insensitive)]: the module is there but its hook edit is not applied
+		var txt := FileAccess.get_file_as_string(String(h[0])).to_lower()
+		if txt.find(String(h[1]).to_lower()) < 0:
+			_finish("SKIP", "%s has no '%s' hook (module present, patch not applied)" % [h[0], h[1]])
+			return
+	_env()
+	root.size = Vector2i(1280, 720)
+	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
+	root.add_child(game)
+	create_timer(wd_s).timeout.connect(func(): _finish("FAIL", "watchdog (%.0f s) at '%s'" % [wd_s, _where]))
+	_run.call_deferred()
+
+
+var _where := "boot"
+
+
+func _requirements(r: String) -> Dictionary:
+	var base := ["res://fps/scenes/main.tscn", "res://tools/realinput/ri.gd", "res://fps/v66/crash/airdmg.gd", "res://fps/v66/enginedmg/engines.gd", "res://fps/v58/vehdmg_v58.gd"]
+	match r:
+		"e2_recover":
+			return {"files": base + ["res://fps/v68/engdmg2/engdmg2.gd"], "hooks": [["res://fps/v66/enginedmg/engines.gd", "engdmg2"]]}
+		"rot_r6":
+			return {"files": base + ["res://fps/v68/rotorspool/rotorspool.gd", "res://fps/v68/rotorspool/loader.gd"], "hooks": [["res://fps/v66/enginedmg/engines.gd", "rotorspool"]]}
+		"gs_bands", "gs_hard", "gs_mix", "gs_recover":
+			return {"files": base + ["res://fps/v68/gscrape/gscrape.gd", "res://data/v68/gscrape.json", "res://fps/v65/dropmode/loader.gd"], "hooks": [["res://fps/actors/dropship/controller.gd", "gscrape"]]}
+	return {}
+
+
+func _env() -> void:
+	for k in ["REACH_DESERTGAME_V66", "REACH_AIRDMG_V66", "REACH_ENGINEDMG_V66", "REACH_FLIGHTDMG_V67", "REACH_CRAFTW1_ROSTER_V66", "REACH_CRAFTW1_V66", "REACH_CRAFTW1_ZONES_V66", "REACH_CRAFTW1_WALK_V66"]:
+		OS.set_environment(k, "on")
+	OS.set_environment("REACH_DESERT_SOLDIERS", "4")   # the fewest the desert allows: nobody should be shooting at the craft while it is measured
+	match row:
+		"e2_recover":
+			OS.set_environment("REACH_ENGDMG2_V68", "on")
+			if control != "": OS.set_environment("REACH_ENGDMG2_CONTROL", control)
+		"rot_r6":
+			OS.set_environment("REACH_ROTORSPOOL_V68", "on")
+			if control != "": OS.set_environment("REACH_ROTORSPOOL_CONTROL", control)
+		_:
+			OS.set_environment("REACH_GSCRAPE_V68", "off" if control == "off" else "on")
+			if control != "" and control not in ["off", "nomouse"]:
+				OS.set_environment("REACH_GSCRAPE_CONTROL", control)   # flat | nobounce | nohandoff (gscrape.gd's own reds)
+			if row == "gs_mix":
+				for f in (MIX_FLAGS if mix == "" else [mix]):
+					OS.set_environment("REACH_" + String(f).to_upper(), "on")
+
+
+func _finish(verdict: String, text: String) -> void:
+	if done:
+		return
+	done = true
+	if game != null:
+		RI.release_all(held + [KEY_W, KEY_SPACE, KEY_K, KEY_Z, KEY_E])
+	var extra := ""
+	if control != "": extra += " control=" + control
+	if board_tier != "": extra += " board=" + board_tier
+	if not notes.is_empty(): extra += " | notes: " + "; ".join(notes)
+	print("RIFLIGHT-%s: %s %s%s" % [row.to_upper(), verdict, text, extra])
+	quit(0 if verdict != "FAIL" else 1)
+
+
+func _log(s: String) -> void:
+	print("ri_flight: " + s)
+
+
+# ---- sensing ---------------------------------------------------------------------------------------------------------------------------------------------
+
+func agl() -> float:
+	var p: Vector3 = craft.global_position
+	return p.y - float(Terrain.height_at(p.x, p.z))
+
+
+func pitch_rad() -> float:
+	return asin(clampf(-(craft.global_basis.z as Vector3).y, -1.0, 1.0))
+
+
+func roll_xy() -> float:
+	return (craft.global_basis.x as Vector3).y   # > 0: the LEFT side is down
+
+
+func cstate() -> String:
+	return String(AirDmg.state(craft))
+
+
+func speed() -> float:
+	return float(craft.plane_speed) if craft.get("plane_speed") != null else (craft.velocity as Vector3).length()
+
+
+func eng(id: String) -> Dictionary:
+	for e in Eng.st(craft).engines:
+		if String(e.id) == id:
+			return e
+	return {}
+
+
+func poll() -> void:
+	min_agl = minf(min_agl, agl())
+	if String(craft.get("crash_state")) == "crawl":
+		crawl_seen = true
+	if GS != null:
+		var rows: Array = GS.log_rows
+		if rows.size() > gs_last:
+			for i in range(gs_last, rows.size()):
+				gs_seen.append(rows[i])
+				_log("GSCRAPE %s sink %.1f slide %.1f tilt %.0f agl %.1f" % [rows[i].get("band", "?"), float(rows[i].get("sink", 0)), float(rows[i].get("slide", 0)), float(rows[i].get("tilt", 0)), agl()])
+		elif rows.size() == gs_last and gs_last >= 64 and not gs_seen.is_empty() and str(rows[rows.size() - 1]) != str(gs_seen[gs_seen.size() - 1]):
+			gs_seen.append(rows[rows.size() - 1])
+		gs_last = rows.size()
+
+
+func bands() -> Array:
+	var out: Array = []
+	for r in gs_seen:
+		out.append(String(r.get("band", "?")))
+	return out
+
+
+func band_n(b: String) -> int:
+	return bands().count(b)
+
+
+# ---- boarding and take-off (real keys) -------------------------------------------------------------------------------------------------------------
+
+func _run() -> void:
+	_where = "settle"
+	AirDmg = load("res://fps/v66/crash/airdmg.gd")
+	Eng = load("res://fps/v66/enginedmg/engines.gd")
+	VehDmg = load("res://fps/v58/vehdmg_v58.gd")
+	Terrain = load("res://sim/v66/desert/terrain.gd")
+	if row.begins_with("gs_"):
+		GS = load("res://fps/v68/gscrape/gscrape.gd")
+		GS.log_rows.clear()
+	await RI.frames(self, 60)
+	await RI.tap(self, KEY_ESCAPE, 4)   # the game opens on its Esc menu: Esc closes it
+	await RI.frames(self, 120)
+	craft = game.get("dropship")
+	if craft == null:
+		for a in game.aircraft:
+			if String(a.get("actor_id")) == "pelican":
+				craft = a
+	if craft == null:
+		_finish("FAIL", "no Drawbridge (actor id pelican) in the desert game")
+		return
+	if clip:
+		print("ri_flight: CLIP - run the PC with Godot's  --write-movie <path>.avi --fixed-fps 60  (not implemented here). The dropship seat's own chase camera (CameraDirector spring arm) is the view; nothing else is switched.")
+	_where = "board"
+	if not await _board():
+		_finish("FAIL", "could not board the Drawbridge by walking + E (seat %s, message '%s')" % [str(game.possession.seat), str(game.possession.message)])
+		return
+	_where = "takeoff"
+	var alt := alt_arg
+	match row:
+		"e2_recover": alt = alt if alt > 0 else 250.0   # free fall ~7 s from here; the repair takes 5 s
+		"rot_r6": alt = alt if alt > 0 else 80.0
+		"gs_hard": alt = alt if alt > 0 else 150.0
+		_: alt = alt if alt > 0 else 100.0
+	if not await _rise(alt):
+		_finish("FAIL", "no take-off: Space held 60 s, AGL only %.1f m of %.0f, state %s, flight_state %s" % [agl(), alt, cstate(), str(craft.get("flight_state"))])
+		return
+	_log("airborne at %.1f m AGL" % agl())
+	match row:
+		"e2_recover": await _row_e2()
+		"rot_r6": await _row_rot()
+		"gs_bands": await _row_bands()
+		"gs_hard": await _row_hard()
+		"gs_mix", "gs_recover": await _row_strike_recover()
+
+
+func _walk_to_door(stop_m: float, frames: int) -> bool:
+	var Body = load("res://tools/realinput/body.gd")
+	var bot = Body.new(self, game)
+	var fn := func() -> Vector3: return craft.to_global(craft.board_anchor)
+	return await bot.walk_to(fn, stop_m, frames)
+
+
+func _try_e() -> bool:
+	await RI.tap(self, KEY_E, 4)
+	await RI.frames(self, 40)
+	return game.possession.seat == craft
+
+
+func _place_body(at: Vector3) -> void:   # SETUP ONLY (as ri_desert.gd): the body, never the craft
+	game.player.global_position = Vector3(at.x, float(Terrain.height_at(at.x, at.z)) + 1.0, at.z)
+	game.player.velocity = Vector3.ZERO
+	game.player.reset_physics_interpolation()
+
+
+func _board() -> bool:
+	var b: Vector3 = craft.to_global(craft.board_anchor)
+	var d0: float = Vector2(game.player.global_position.x - b.x, game.player.global_position.z - b.z).length()
+	_log("player %.0f m from the boarding point" % d0)
+	if d0 > 3.0:
+		await _walk_to_door(1.8, 3000)
+		if await _try_e():
+			board_tier = "walked-from-start"
+			return true
+	if game.possession.seat == craft:
+		board_tier = "walked-from-start"
+		return true
+	var away: Vector3 = b - craft.global_position
+	away.y = 0
+	var out_dir: Vector3 = away.normalized() if away.length() > 0.1 else Vector3.RIGHT
+	_place_body(b + out_dir * 14.0)   # setup: 14 m out on the sand, then real W + mouse to the door
+	await RI.frames(self, 30)
+	await _walk_to_door(1.8, 1500)
+	if await _try_e():
+		board_tier = "placed-14m-then-walked"
+		return true
+	_place_body(b)   # last tier = ri_desert.gd's own: the body at the boarding point, then a real E
+	await RI.frames(self, 20)
+	if await _try_e():
+		board_tier = "placed-at-door"
+		return true
+	return false
+
+
+func _rise(alt: float) -> bool:
+	RI.key(KEY_SPACE, true)
+	held.append(KEY_SPACE)
+	var f := 0
+	while agl() < alt and f < 3600:
+		await physics_frame
+		poll()
+		f += 1
+	RI.key(KEY_SPACE, false)
+	await RI.frames(self, 90)   # the hover holds; let the climb coast out
+	return agl() > alt * 0.8
+
+
+# ---- stick (real mouse) ----------------------------------------------------------------------------------------------------------------------------
+
+## Mouse down = nose down (RI.look +y), mouse up = pull up (-y): request_pitch(-rel.y x sensitivity). pitch_pending is the remaining angle the stick still owes, read as a sensor.
+func calibrate_pitch() -> void:
+	var p0 := float(craft.pitch_pending)
+	RI.look(Vector2(0, -30.0))
+	await physics_frame
+	await physics_frame
+	var d := float(craft.pitch_pending) - p0
+	if d > 1e-5:
+		gain = d / 30.0
+	else:
+		var vw := float(ProjectSettings.get_setting("display/window/size/viewport_width", 1600))
+		gain = float(game.sensitivity) * vw / maxf(float(root.size.x), 1.0)
+		notes.append("pitch gain not measured (pending moved %.5f), used the window-scale estimate" % d)
+	_log("pitch stick gain %.5f rad/px" % gain)
+
+
+## One mouse event per physics frame steering the nose to target_deg (closed loop on the pose; pitch_pending, the demand not yet flown, is counted).
+func servo(target_deg: float) -> void:
+	var err := deg_to_rad(target_deg) - pitch_rad()
+	var add := err - float(craft.pitch_pending)
+	var px := clampf(-add * 0.5 / maxf(gain, 1e-5), -60.0, 60.0)
+	if absf(px) > 0.3:
+		RI.look(Vector2(0, px))
+
+
+func alt_pitch(target_agl: float) -> float:
+	return clampf((target_agl - agl()) * 0.10 - float((craft.velocity as Vector3).y) * 0.35, -9.0, 11.0)
+
+
+## Z (the DROPMODE key) into FLIGHT, W held for throttle until `want` m/s, holding `hold_agl` by the stick.
+func to_flight(want: float, hold_agl: float) -> bool:
+	var dm = craft.get("dropmode_v65")
+	var key: int = int(load("res://fps/v65/dropmode/loader.gd").key_code())
+	if dm == null:
+		notes.append("craft has no dropmode_v65 state: assuming it is already in forward flight")
+	elif String(dm.mode) != "flight":
+		await RI.tap(self, key, 4)
+		await RI.frames(self, 30)
+		if String(dm.mode) != "flight":
+			_log("mode key %s did not switch: mode %s note '%s'" % [OS.get_keycode_string(key), str(dm.mode), str(dm.note)])
+			return false
+	RI.key(KEY_W, true)
+	held.append(KEY_W)
+	await RI.frames(self, 20)
+	if gain == 0.0:
+		await calibrate_pitch()
+	var f := 0
+	while (speed() < want or absf(agl() - hold_agl) > 25.0) and f < 2400:
+		servo(alt_pitch(hold_agl))
+		await physics_frame
+		poll()
+		f += 1
+		if cstate() != "ok":
+			return false
+	_log("FLIGHT at %.1f m/s, %.0f m AGL after %.1f s" % [speed(), agl(), f / 60.0])
+	return speed() >= want * 0.9
+
+
+func level_off(target_agl: float, max_s: float, min_speed: float) -> bool:
+	var f := 0
+	var ok_f := 0
+	while f < int(max_s * 60.0):
+		servo(alt_pitch(target_agl))
+		await physics_frame
+		poll()
+		f += 1
+		if cstate() != "ok" or crawl_seen:
+			return false
+		if absf(agl() - target_agl) < 8.0 and speed() >= min_speed and absf(float((craft.velocity as Vector3).y)) < 3.0:
+			ok_f += 1
+			if ok_f > 45:
+				return true
+		else:
+			ok_f = 0
+	return false
+
+
+## Dive at dive_deg until a new GScrape row, a state change, a crawl or the timeout. Returns the rows seen at the end.
+func dive(dive_deg: float, max_s: float) -> void:
+	var n0 := gs_seen.size()
+	var f := 0
+	while f < int(max_s * 60.0):
+		servo(dive_deg)
+		await physics_frame
+		poll()
+		f += 1
+		if gs_seen.size() > n0 or cstate() != "ok" or crawl_seen or agl() < 0.4:
+			return
+
+
+func pull_up(deg: float, seconds: float, real_mouse: bool) -> void:
+	for i in int(seconds * 60.0):
+		if real_mouse:
+			servo(deg)
+		await physics_frame
+		poll()
+
+
+# ---- rows ------------------------------------------------------------------------------------------------------------------------------------------------
+
+func shoot(id: String, raw: float, n: int) -> int:
+	dir.game = game
+	var q := PhysicsRayQueryParameters3D.create(Vector3.ZERO, Vector3.ZERO, 4)
+	var rays := {
+		"wing_l": [Vector3(-9.5, 30, 0.1), Vector3(-9.5, -5, 0.1)], "wing_r": [Vector3(9.5, 30, 0.1), Vector3(9.5, -5, 0.1)],
+		"rear_l": [Vector3(-4.6, 30, 12.0), Vector3(-4.6, -5, 12.0)], "rear_r": [Vector3(4.6, 30, 12.0), Vector3(4.6, -5, 12.0)]}
+	q.from = (craft as Node3D).to_global(rays[id][0])
+	q.to = (craft as Node3D).to_global(rays[id][1])
+	var hit := (craft as Node3D).get_world_3d().direct_space_state.intersect_ray(q)
+	if hit.is_empty() or hit.collider != craft:
+		_log("ray on %s missed the craft (hit %s)" % [id, str(hit.get("collider", "nothing"))])
+		return -1
+	var zone := String(AirDmg.zone_of(craft, int(hit.shape)))
+	var k := 0
+	for i in n:
+		VehDmg.soldier_round(dir, craft, raw, foe, false, int(hit.shape))
+		k += 1
+		if bool(eng(id).get("out", false)):
+			break
+	_log("shot %s: %d rounds on zone '%s', out %s" % [id, k, zone, str(eng(id).get("out", false))])
+	return k
+
+
+## ROW 1  e2_recover: all four out, disabled, one K, then nothing: back to ok before touchdown.
+func _row_e2() -> void:
+	_where = "e2 shoot"
+	for id in ["wing_l", "rear_l", "wing_r", "rear_r"]:
+		if shoot(id, 400.0, 40) < 0:
+			_finish("FAIL", "a ray from above missed engine %s (shape lookup failed)" % id)
+			return
+	var f := 0
+	while cstate() != "disabled" and f < 360:
+		await physics_frame
+		f += 1
+		if cstate() in ["down", "gone"]:
+			break
+	if cstate() != "disabled":
+		_finish("FAIL", "never went Disabled after 4 engines out (state %s after %.1f s, why '%s')" % [cstate(), f / 60.0, str(Eng.st(craft).get("why_down", ""))])
+		return
+	var agl_k := agl()
+	_log("disabled at %.0f m AGL after %.2f s; pressing K" % [agl_k, f / 60.0])
+	_where = "e2 K"
+	await RI.tap(self, KEY_K, 3)
+	var rep_ran: bool = float(Eng.st(craft).get("rep_t", 0.0)) > 0.0
+	var t := 0.0
+	var ok_at := -1.0
+	for i in 420:
+		await physics_frame
+		t += 1.0 / 60.0
+		poll()
+		if cstate() == "ok" and int(AirDmg.st(craft).get("recovered_n", 0)) >= 1:
+			ok_at = t
+			break
+		if cstate() in ["down", "gone"] or agl() < 1.0:
+			break
+	var alive: int = Eng.st(craft).engines.filter(func(e): return not e.out).size()
+	if ok_at >= 0.0:
+		_finish("PASS", "state ok %.2f s after K at %.0f m AGL (K at %.0f m), recovered_n %d, %d engine(s) back, repair ran %s" % [ok_at, agl(), agl_k, int(AirDmg.st(craft).get("recovered_n", 0)), alive, str(rep_ran)])
+	else:
+		_finish("FAIL", "no recovery: state %s after %.2f s, AGL %.0f m (K at %.0f m), repair started %s, recovered_n %d (touchdown before 5 s repair? try --alt=250)" % [cstate(), t, agl(), agl_k, str(rep_ran), int(AirDmg.st(craft).get("recovered_n", 0))])
+
+
+## ROW 2  rot_r6: WING L out at ~80 m in HOVER, hands off, e.a every 0.5 s for 7 s.
+func _row_rot() -> void:
+	_where = "rot shoot"
+	if shoot("wing_l", 400.0, 60) < 0 or not bool(eng("wing_l").get("out", false)):
+		_finish("FAIL", "WING L did not go out (ray or damage path)")
+		return
+	var t0 := Engine.get_physics_frames()
+	var samples: Array = []
+	var bad: PackedStringArray = []
+	var roll_max := -9.0
+	var nxt := 0
+	while nxt <= 14 and cstate() != "down":
+		await physics_frame
+		poll()
+		var t := float(Engine.get_physics_frames() - t0) / float(Engine.physics_ticks_per_second)
+		roll_max = maxf(roll_max, rad_to_deg(asin(clampf(roll_xy(), -1.0, 1.0))))
+		if t >= 0.5 * nxt:
+			var a := float(eng("wing_l").get("a", -1.0))
+			var want := maxf(0.2, 1.0 - 0.16 * t)
+			samples.append("%.1f:%.2f" % [t, a])
+			if absf(a - want) > 0.08:
+				bad.append("t%.1f a%.2f want%.2f" % [t, a, want])
+			nxt += 1
+	var roll_end := rad_to_deg(asin(clampf(roll_xy(), -1.0, 1.0)))
+	var bank_ok := roll_max > 1.5 and roll_end > 0.0   # +: the left (dead) side is down
+	_log("a samples " + " ".join(samples))
+	if nxt > 14 and bad.is_empty() and bank_ok:
+		_finish("PASS", "wing-down linear 1.0 -> 0.2 over 5 s, holds 0.2 at 7 s; banks left (dead side) max %.1f deg, end %.1f deg; state %s" % [roll_max, roll_end, cstate()])
+	else:
+		_finish("FAIL", "samples %d/15, off the line: %s; bank max %.1f deg end %.1f deg (want > 1.5 toward the dead LEFT side); state %s" % [nxt, "; ".join(bad.slice(0, 5)), roll_max, roll_end, cstate()])
+
+
+## ROW 3  gs_bands: shallow-to-steep passes at ~60 m/s over the dunes.
+func _row_bands() -> void:
+	_where = "gs flight"
+	if not await to_flight(52.0, 100.0):
+		_finish("FAIL", "FLIGHT not reached (speed %.1f, state %s, mode %s)" % [speed(), cstate(), str(craft.dropmode_v65.mode) if craft.get("dropmode_v65") != null else "?"])
+		return
+	var angles := [-2.0, -5.0, -8.0, -12.0, -16.0]
+	var log_a: PackedStringArray = []
+	for a in angles:
+		_where = "gs pass %.0f" % a
+		var start_agl := clampf(10.0 + 5.0 * absf(a), 20.0, 70.0)
+		if not await level_off(start_agl, 40.0, 48.0):
+			log_a.append("%.0f deg: could not level at %.0f m (state %s crawl %s)" % [a, start_agl, cstate(), str(crawl_seen)])
+			break
+		var n0 := gs_seen.size()
+		await dive(a, 45.0)
+		log_a.append("%.0f deg -> %s" % [a, ",".join(bands().slice(n0))])
+		if cstate() != "ok" or crawl_seen:
+			break
+		await pull_up(14.0, 2.5, control != "nomouse")
+		if cstate() != "ok" or crawl_seen:
+			break
+		if band_n("strike") > 0 and band_n("kiss") > 0 and band_n("scrape") > 0:
+			break
+	var verdict_ok := band_n("kiss") > 0 and band_n("scrape") > 0 and not crawl_seen
+	var txt := "bands %s | kiss %d scrape %d strike %d hard %d (strike %s) crawl %s state %s | passes: %s" % [",".join(bands()), band_n("kiss"), band_n("scrape"), band_n("strike"), band_n("hard"), "reached" if band_n("strike") > 0 else "NOT reached", str(crawl_seen), cstate(), " / ".join(log_a)]
+	_finish("PASS" if verdict_ok else "FAIL", txt)
+
+
+## ROW 4  gs_hard: full-speed steep dive; the crash system must take it as it takes a shot-down craft.
+func _row_hard() -> void:
+	_where = "gs flight"
+	if not await to_flight(52.0, 150.0):
+		_finish("FAIL", "FLIGHT not reached (speed %.1f, state %s)" % [speed(), cstate()])
+		return
+	_where = "gs dive"
+	var f := 0
+	while f < 3000:
+		servo(-38.0)
+		await physics_frame
+		poll()
+		f += 1
+		if band_n("hard") > 0 or cstate() != "ok" or crawl_seen or agl() < 0.4:
+			break
+	var v0 := (craft.velocity as Vector3).length()
+	_log("dive ended after %.1f s at %.1f m/s, state %s, bands %s" % [f / 60.0, v0, cstate(), ",".join(bands())])
+	var w := 0
+	while w < 900 and cstate() not in ["down", "gone"]:   # no input at all: the crash system owns the craft
+		await physics_frame
+		poll()
+		w += 1
+	var touch: Dictionary = AirDmg.st(craft).get("touch", {})
+	var ok := band_n("hard") > 0 and cstate() in ["down", "gone"] and not touch.is_empty()
+	_finish("PASS" if ok else "FAIL", "bands %s | state %s %.1f s after the hit | crash-system touchdown record %s | crawl %s" % [",".join(bands()), cstate(), w / 60.0, str(touch.get("outcome", "none")) if not touch.is_empty() else "none", str(crawl_seen)])
+
+
+## ROWS 5 and 6  gs_mix / gs_recover: a strike (bounce), then a real mouse pull-up; recovered = state ok, no crawl, climbing again within 10 s.
+func _row_strike_recover() -> void:
+	if row == "gs_mix":
+		_mix_report()
+	_where = "gs flight"
+	if not await to_flight(52.0, 100.0):
+		_finish("FAIL", "FLIGHT not reached (speed %.1f, state %s)" % [speed(), cstate()])
+		return
+	var tried: PackedStringArray = []
+	var struck := false
+	for a in [-13.0, -15.0, -11.0, -17.0]:
+		_where = "gs pass %.0f" % a
+		var start_agl := clampf(10.0 + 5.0 * absf(a), 20.0, 70.0)
+		if not await level_off(start_agl, 40.0, 48.0):
+			tried.append("%.0f: could not level (state %s)" % [a, cstate()])
+			break
+		var n0 := gs_seen.size()
+		await dive(a, 45.0)
+		tried.append("%.0f -> %s" % [a, ",".join(bands().slice(n0))])
+		if band_n("strike") > 0:
+			struck = true
+			break
+		if cstate() != "ok" or crawl_seen:
+			break
+		await pull_up(14.0, 2.5, true)
+	if not struck:
+		_finish("FAIL", "no strike band reached (passes: %s; bands %s; state %s crawl %s)" % [" / ".join(tried), ",".join(bands()), cstate(), str(crawl_seen)])
+		return
+	_where = "recover"
+	var agl0 := agl()
+	var real := control != "nomouse"
+	var f := 0
+	var climb_ok := 0
+	var t_ok := -1.0
+	var N := 10.0
+	while f < int(N * 60.0):
+		if real:
+			servo(12.0 if agl() < agl0 + 60.0 else alt_pitch(agl0 + 60.0))   # pull up by the mouse, then ease out
+		await physics_frame
+		poll()
+		f += 1
+		if cstate() == "ok" and not crawl_seen and float((craft.velocity as Vector3).y) > 1.0 and agl() > agl0 + 12.0 and speed() > 25.0:
+			climb_ok += 1
+			if climb_ok > 30 and t_ok < 0.0:
+				t_ok = f / 60.0
+				break
+		else:
+			climb_ok = 0
+		if cstate() in ["down", "gone"]:
+			break
+	var txt := "bands %s | state %s crawl %s | AGL %.0f -> %.0f m, vy %.1f, speed %.1f | %s | recovered %s%s" % [",".join(bands()), cstate(), str(crawl_seen), agl0, agl(), float((craft.velocity as Vector3).y), speed(), " / ".join(tried), "at %.1f s" % t_ok if t_ok >= 0.0 else "NO", " (no mouse pull-up sent)" if not real else ""]
+	_finish("PASS" if t_ok >= 0.0 else "FAIL", txt)
+
+
+func _mix_report() -> void:
+	var names: PackedStringArray = []
+	for f in (MIX_FLAGS if mix == "" else [mix]):
+		names.append("REACH_%s=%s" % [String(f).to_upper(), "found" if _flag_known(String(f)) else "NOT-IN-TREE"])
+	notes.append("mix flags: " + ", ".join(names))
+	_log("mix flags: " + ", ".join(names))
+
+
+## Is the flag name anywhere in the tree's data/*.json or fps/**/*.gd? (cached directory scan, text contains)
+func _flag_known(flag: String) -> bool:
+	for root_dir in ["res://data", "res://fps"]:
+		if _scan(root_dir, flag, 0):
+			return true
+	return false
+
+
+func _scan(path: String, needle: String, depth: int) -> bool:
+	if depth > 6:
+		return false
+	var d := DirAccess.open(path)
+	if d == null:
+		return false
+	for sub in d.get_directories():
+		if _scan(path + "/" + sub, needle, depth + 1):
+			return true
+	for fn in d.get_files():
+		if fn.ends_with(".gd") or fn.ends_with(".json"):
+			if FileAccess.get_file_as_string(path + "/" + fn).find(needle) >= 0:
+				return true
+	return false

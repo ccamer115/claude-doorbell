@@ -1,0 +1,47 @@
+# tests/v68/ri_flight: real-input flight driver (fiction: a video game)
+
+One script, one row per run: `ri_flight.gd`. Pilot actions only through `Input.parse_input_event` (`tools/realinput/ri.gd`: `RI.key/tap/hold/look`).
+The craft is never placed and its state never set. Enemy damage goes through the game's own `VehDmg.soldier_round` on the shape a real ray met.
+Each run prints one final line `RIFLIGHT-<ROW>: PASS|FAIL|SKIP <numbers>` (other lines start `ri_flight:`), then quits. Watchdog 240 s (`--watchdog=<s>`).
+Needs a windowed run (the game reads real key events), not `--headless`.
+
+```
+godot --audio-driver Dummy --path . --script res://tests/v68/ri_flight/ri_flight.gd -- --row=<row> [--control=<red>] [--clip] [--mix=<flag>] [--alt=<m>] [--watchdog=<s>]
+```
+
+Common env set by the driver before the game boots: `REACH_DESERTGAME_V66`, `REACH_AIRDMG_V66`, `REACH_ENGINEDMG_V66`, `REACH_FLIGHTDMG_V67`, the CRAFTW1 roster/walk
+switches (as ri_desert.gd), `REACH_DESERT_SOLDIERS=4` (fewest allowed, so nobody shoots the craft). Plus each row's own (below).
+
+Boarding: the Drawbridge is `game.dropship` (actor id `pelican`). Tier 1 walks from the start with `body.gd` (W + mouse) and presses E; tier 2 places the BODY
+14 m from the door (setup, as ri_desert.gd) and walks; tier 3 places the body at the door and presses E. The tier used is printed (`board=`). Then Space held to the
+row's altitude (hover).
+
+| row | switches | needs in the tree (else SKIP) | PASS | red |
+|---|---|---|---|---|
+| `e2_recover` | `REACH_ENGDMG2_V68=on` | `fps/v68/engdmg2/engdmg2.gd`, `engines.gd` mentions engdmg2 | 250 m (`--alt`), all four engines shot out (wing_l, rear_l, wing_r, rear_r), AirDmg `disabled`, one K tap, hands off up to 7 s: state `ok` and `recovered_n >= 1` before touchdown | `--control=norecover` (`REACH_ENGDMG2_CONTROL`) must FAIL |
+| `rot_r6` | `REACH_ROTORSPOOL_V68=on` | `fps/v68/rotorspool/{rotorspool,loader}.gd`, `engines.gd` mentions rotorspool | 80 m hover, WING L out, `e.a` every 0.5 s for 7 s on the line `max(0.2, 1-0.16 t)` +-0.08 (0.84 @1 s, 0.2 @5 s, holds @7 s), and the hull rolls toward the dead (left) side: roll max > 1.5 deg, ends > 0 | `--control=instant` must FAIL |
+| `gs_bands` | `REACH_GSCRAPE_V68=on` | `fps/v68/gscrape/gscrape.gd`, `data/v68/gscrape.json`, `controller.gd` mentions gscrape | Z to FLIGHT, W held to 52+ m/s, passes at -2, -5, -8, -12, -16 deg (level at 10+5|a| m AGL, then mouse pitch-down, pull-up between): `GScrape.log_rows` has kiss and scrape (strike reported, not required), no `crash_state == "crawl"` | `--control=off` (`REACH_GSCRAPE_V68=off`) must FAIL |
+| `gs_hard` | same | same | dive at -38 deg from 150 m: a `hard` row, AirDmg `down`/`gone` within 15 s, `AirDmg.st(c).touch` (the crash system's touchdown record) present | `--control=nohandoff` (`REACH_GSCRAPE_CONTROL`; the hard row is logged but the crash system never gets it) must FAIL; `off` also FAILs |
+| `gs_mix` | the five flags on: `REACH_FLYFEEL_V65`, `REACH_JETSTALL_V66`, `REACH_ZKEEP2_V67`, `REACH_FLIGHTDMG_V67`, `REACH_FREEFALL_V68` | same as gs_bands | a strike row (passes -13, -15, -11, -17 deg), then a real mouse pull-up: state `ok`, no crawl, vy > 1 m/s, 12 m above the strike height, 25+ m/s, for 0.5 s, within 10 s | `--control=nobounce` or `nomouse` |
+| `gs_recover` | gscrape on | same | the same strike then pull-up (RI.look negative y, closed loop to +12 deg) | `--control=nomouse` (no pull-up sent) must FAIL |
+
+`gs_mix` default is all five flags at once. `--mix=<flag>` (e.g. `--mix=flyfeel_v65`) turns on that one only, so five sub-runs isolate a culprit.
+The output notes, per flag, whether its name occurs anywhere in `data/` or `fps/`. In the 28 Nov snapshot tree (/tmp/eng2) `jetstall_v66`, `zkeep2_v67` and
+`freefall_v68` do NOT occur (no gate, no env reader); the driver still sets the env var (harmless) and says so in the output. Not invented: nothing is simulated for them.
+
+`--clip`: prints a reminder to run the PC with `--write-movie <path>.avi --fixed-fps 60`. No capture is implemented. The craft seat already uses the game's chase camera
+(CameraDirector spring arm), which is left as is.
+
+## Assumptions to check on the PC
+- Keys: Space rise, W throttle, K = `engine_repair`, Z = DROPMODE hover/flight (`fps/v65/dropmode/loader.gd key_code()`, read at run time), E use. Mouse down (+y) = nose down.
+- Pitch is closed-loop: one `RI.look` per physics frame toward a target pitch, using the craft's pose and `pitch_pending` as sensors; the stick gain (rad/px) is measured once in FLIGHT (`pitch stick gain` line). If it prints the "window-scale estimate" note the measurement failed.
+- Bank sign: `basis.x.y > 0` means the left side is down (as `_fly_fight` in test_enginedmg.gd).
+- e2_recover rises to 250 m by default (free fall ~7 s, the repair 5 s); `--alt=400` if touchdown still comes first.
+- The strike passes need ~60 m/s (the measured top speed); thresholds assume the data's bands (score = sink + 0.015 (slide - 60)).
+- Dune terrain height is read from `sim/v66/desert/terrain.gd height_at` for AGL (sensor only).
+
+## What ran in the cloud (Godot 4.7.2, headless, snapshot tree without desert terrain data)
+- `--check-only`: clean.
+- `rot_r6`: `RIFLIGHT-ROT_R6: SKIP missing file in this tree: res://fps/v68/rotorspool/rotorspool.gd`.
+- `e2_recover`: the desert game cannot boot here (terrain heightmap missing: `terrain.gd:31/44` errors, null nodes in controller/rifle, then a heap-corruption crash in Godot before the driver reaches boarding; `probe_craft.gd` dies the same way). No result line. Everything past the boot is unrun, in the cloud: boarding, take-off, shooting, pitch servo, all gs rows.
+- gs_* rows would SKIP here (gscrape files are on a branch, not in the tree).
