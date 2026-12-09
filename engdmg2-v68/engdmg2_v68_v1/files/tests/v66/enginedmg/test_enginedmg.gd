@@ -179,7 +179,11 @@ func _initialize() -> void:
 	floor_body.add_child(cs)
 	game.add_child(floor_body)
 	floor_body.position = Vector3(0, -1, 0)
-	E2.override["engdmg2_v68"] = E2_ARMS.has(arm) or OS.get_environment("ENG_E2_ALL") == "1"   # V68 ENGDMG v2: ON only for its own arms (every older arm runs as before)
+	E2.override["engdmg2_v68"] = E2_ARMS.has(arm) or OS.get_environment("ENG_E2_ALL") == "1"
+	# fold2 9 Dec: rotorspool_v68 is ON in the data now; these arms measure ENGDMG / F1's own curves, so it is forced OFF here
+	# (tests/v68/rotorspool/rotorspool.gd extends this rig and sets its own override in its _run, after this)
+	if ResourceLoader.exists("res://fps/v68/rotorspool/loader.gd"):
+		load("res://fps/v68/rotorspool/loader.gd").override["rotorspool_v68"] = false   # V68 ENGDMG v2: ON only for its own arms (every older arm runs as before)
 	E2.override["control"] = control
 	# PC 9 Dec: flightdmg_v67 is ON in the master's data since 3 Dec, so arms written for delta 2 (F1 OFF) must say so, not inherit the file
 	FL.override["flightdmg_v67"] = arm.begins_with("f_")
