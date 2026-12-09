@@ -7,14 +7,19 @@ extends RefCounted
 ## The test (as blastcover_v68): rays from 5 points of the player's capsule to 2 points of the crashing craft (its box centre, and its box's top face right
 ## over the player, both in the craft's own frame). A ray is blocked when it meets ANOTHER vehicle's or craft's hull first (the crashing craft's own
 ## colliders and the player are left out); the player is spared only when ALL 10 rays are blocked. A ramp mouth, a doorway or open sky = crushed as before.
-## Hull pieces: layer 4 (vehicles, craft, turret stations), EXCEPT a walk-in craft's outer shell (it has a WalkFloorV66 child: a convex wrap over its open
-## ramp too), whose walk floor (layer 512, owned by that craft) stands for its hull. Soldiers are not covered here (the ask is the player's).
+## Hull pieces (Claude1 05:02Z 9 Dec): only drawn, damageable hull = layer 4 (vehicles, craft, turret stations). Walk-only layer 512 (WalkFloorV66) is never
+## looked at (the ray mask is layer 4 alone). A walk-in craft's outer shell (it has a WalkFloorV66 child) wraps the open air of its ramp mouth and bay
+## when uncut, so it counts ONLY in shellopen_v68's drawn form: the craft carries shellopen's state (meta "shellopen_v68", built when shellopen_v68 is on;
+## ramp down = the shell cut to the drawn opening, ramp up = the whole closed shell). Without shellopen_v68 a walk-in shell is not counted: that craft
+## shields nobody (crushed as before). So crushcover_v68 needs shellopen_v68 (+ADD1) ON to spare anyone inside an E2. Soldiers are not covered here.
+## Lab red only: REACH_CRUSHCOVER_CONTROL=walk512 = the walk floor (512) counted as hull (the rejected first cut; the lab's ramp-foot arm must FAIL).
 ## Switch crushcover_v68 (data/v68/crushcover/crushcover_v68.json "on", default false; env REACH_CRUSHCOVER_V68=on|off wins). Off: spared() is false.
 ## REACH_CRUSHCOVER_LOG=1 prints one line per question, starting "CRUSHCOVER" (upper case).
 const PATH := "res://data/v68/crushcover/crushcover_v68.json"
 const HULL_LAYER := 4
 const WALK_LAYER := 512
 const WALK_FLOOR := "WalkFloorV66"
+const SHELLOPEN_META := "shellopen_v68"
 static var _cfg = null
 static var stats := {"asked": 0, "spared": 0, "crushed": 0, "rays": 0, "skips": 0, "us": 0}
 static var last := {}
@@ -57,11 +62,13 @@ static func spared(game, c, box: AABB, pl) -> bool:
 	stats.asked = int(stats.asked) + 1
 	var hits := []
 	var clear_i := -1
+	var clear_at := Vector3.ZERO
 	for j in targets.size():
 		for i in pts.size():
 			var h := _first_hull(space, pts[i], targets[j], ex)
 			if h == "":
 				clear_i = i + j * pts.size()
+				clear_at = pts[i]
 				break
 			hits.append(h)
 		if clear_i >= 0:
@@ -69,7 +76,7 @@ static func spared(game, c, box: AABB, pl) -> bool:
 	var out := clear_i < 0
 	stats["spared" if out else "crushed"] = int(stats["spared" if out else "crushed"]) + 1
 	stats.us = int(stats.us) + (Time.get_ticks_usec() - t0)
-	last = {"craft": String(cn.name), "spared": out, "clear_ray": clear_i, "hull": hits, "body": body.global_position}
+	last = {"craft": String(cn.name), "spared": out, "clear_ray": clear_i, "hull": hits, "body": body.global_position, "clear_from": clear_at, "to": targets}
 	if OS.get_environment("REACH_CRUSHCOVER_LOG") == "1":
 		print("CRUSHCOVER %s over body %s: %s" % [String(cn.name), str(body.global_position.snapped(Vector3.ONE * 0.01)),
 			("SPARED, all %d rays meet a hull (%s)" % [hits.size(), str(hits[0])]) if out else ("crushed, ray %d clear" % clear_i)])
@@ -109,8 +116,8 @@ static func samples(body: Node3D, at: Vector3) -> Array:
 static func _first_hull(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vector3, ex: Array[RID]) -> String:
 	var skip: Array[RID] = ex.duplicate()
 	for k in int(cfg().get("max_skips", 8)) + 1:
-		var q := PhysicsRayQueryParameters3D.create(from, to, HULL_LAYER | WALK_LAYER, skip)
-		q.hit_from_inside = false
+		var q := PhysicsRayQueryParameters3D.create(from, to, HULL_LAYER | (WALK_LAYER if _walk512() else 0), skip)
+		q.hit_from_inside = true   # a body point inside a drawn hull solid (the E2 cockpit, which shellopen leaves uncut; the bay with the ramp up) is behind that hull
 		q.collide_with_areas = false
 		stats.rays = int(stats.rays) + 1
 		var h := space.intersect_ray(q)
@@ -118,18 +125,25 @@ static func _first_hull(space: PhysicsDirectSpaceState3D, from: Vector3, to: Vec
 			return ""
 		var v = hull_of(h.collider)
 		if v != null:
-			return String((v as Node).name) if v == h.collider else "%s/%s" % [(v as Node).name, (h.collider as Node).name]
+			var nm := String((v as Node).name) if v == h.collider else "%s/%s" % [(v as Node).name, (h.collider as Node).name]
+			var so := (h.collider as CollisionObject3D).shape_find_owner(int(h.shape))
+			var sn = (h.collider as CollisionObject3D).shape_owner_get_owner(so) if so >= 0 else null
+			return nm + (":" + String((sn as Node).name) if sn is Node and sn != h.collider else "")
 		stats.skips = int(stats.skips) + 1
 		skip.append(h.rid)
 	return ""
 
 
-## the vehicle or craft whose hull this collider is, or null (blastcover_v68's rule)
+static func _walk512() -> bool:
+	return OS.get_environment("REACH_CRUSHCOVER_CONTROL") == "walk512"
+
+
+## the vehicle or craft whose drawn hull this collider is, or null. Layer 4 only; a walk-in craft's shell only in shellopen_v68's drawn form.
 static func hull_of(col):
 	if col == null or not is_instance_valid(col) or not (col is CollisionObject3D):
 		return null
 	var co := col as CollisionObject3D
-	if co.collision_layer & WALK_LAYER:
+	if _walk512() and (co.collision_layer & WALK_LAYER):   # lab red only: the rejected rule (walk floor stands for its craft's hull)
 		var n := co.get_parent()
 		for i in 6:
 			if n == null:
@@ -138,8 +152,10 @@ static func hull_of(col):
 				return n
 			n = n.get_parent()
 		return null
-	if co.collision_layer & HULL_LAYER:
-		if co.get_node_or_null(WALK_FLOOR) != null:
+	if not (co.collision_layer & HULL_LAYER):
+		return null
+	if co.get_node_or_null(WALK_FLOOR) != null:
+		if _walk512():
 			return null
-		return co
-	return null
+		return co if (co.has_meta(SHELLOPEN_META) and co.get_meta(SHELLOPEN_META) is Dictionary) else null
+	return co

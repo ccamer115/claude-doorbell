@@ -1,6 +1,6 @@
 extends SceneTree
 ## CRUSHCOVER_V68: the REAL fps/v66/crash/mgr.gd _crush (with the hook line) on the lab E2 (built from its collision file as aboard.gd does): the 34e
-## walk 324 / 340 positions with a crashing craft box over them, switch on and off; plus the open-ramp case. Counts the player's crush deaths
+## walk 324 / 340 positions (E2 shell in shellopen_v68's drawn form, ramp down: the REAL shellopen.gd + data must be in the tree) with a crashing craft box over them, switch on and off; plus the open-ramp case. Counts the player's crush deaths
 ## (game.vitals.damage "Crushed by a falling craft"). Fiction: a video game.
 const MGR := "res://fps/v66/crash/mgr.gd"
 var e2: StaticBody3D
@@ -32,6 +32,7 @@ func _convex(pts: Array) -> ConvexPolygonShape3D:
 func _build_e2(parent: Node, json: String) -> void:
 	var d: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(json))
 	e2 = StaticBody3D.new()
+	e2.set_script(load("res://tests/v68/crushcover/e2_stand.gd"))
 	e2.name = "Vulture"
 	e2.collision_layer = 4
 	parent.add_child(e2)
@@ -47,6 +48,8 @@ func _build_e2(parent: Node, json: String) -> void:
 		var cs := CollisionShape3D.new()
 		cs.shape = _convex(p)
 		w.add_child(cs)
+	OS.set_environment("REACH_SHELLOPEN_V68", "on")
+	load("res://fps/v68/shellopen/shellopen.gd").ramp(e2, true)   # as aboard.gd's shellopen hook: ramp down, shell cut to the drawn opening
 
 func _run() -> void:
 	var json: String = OS.get_environment("CRUSH_E2_JSON") if OS.get_environment("CRUSH_E2_JSON") != "" else "res://assets/v66/ffx02/trebuchet_e2/trebuchet_e2-collision.json"
@@ -75,7 +78,7 @@ func _run() -> void:
 	var m = load(MGR).new()
 	m.game = g
 	var arms := [["walk324", Vector3(-1.1, 4.0, -9.94), Vector3(0, 8.5, -9), Vector3(16, 9, 18), false], ["walk340", Vector3(-0.32, 5.2, -11.93), Vector3(0, 8.5, -9), Vector3(16, 9, 18), false],
-		["open ramp", Vector3(0.0, 1.2, 5.0), Vector3(0, 6.0, 9), Vector3(16, 12, 12), true]]
+		["open ramp mouth (craft low behind)", Vector3(0.0, 1.2, 5.0), Vector3(0, 2.0, 16), Vector3(16, 6, 30), true]]
 	var fails := 0
 	for a in arms:
 		pl.global_position = a[1]
