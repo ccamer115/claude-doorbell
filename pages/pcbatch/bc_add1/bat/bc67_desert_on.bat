@@ -1,0 +1,7 @@
+@echo off
+rem BLASTCOVER_V68 ADD1 (Claude2, 9 Dec 2026: walk-only pieces are never blast cover; the E2's shell counts only in shellopen_v68's drawn form, so these rows need SHELLOPEN_V68 + ADD1 applied and set REACH_SHELLOPEN_V68=on). Edit the two paths below (or set TREE / GODOT before calling). One Godot at a time.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem GATE (real game): desert, the REAL parked E2 (bound), real vitals, survival, crew and director; shellopen on (the aboard.gd hook cuts the shell when the ramp goes down), blastcover on, one BLASTCOVER line per question. Expect PASS 8/8, 8/8, WALK-ONLY 0; SHELL line "state built, shell cut open true"; REPLAY34E lines name a ShellOpenV68 piece (or hurt), never WalkFloorV66, and print where the craft is now (34d: (120.0, 45.71, -55.0) yaw 270). VOID if no E2 with a walk floor. Not run in the cloud (no desert).
+if not defined E2BIND set "E2BIND=REACH_FFX02_TREBUCHET_E2_V66=on"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_row.ps1" -Tree "%TREE%" -Godot "%GODOT%" -Row bc67_desert_on -Script res://tests/v68/blastcover/probe_blastcover_68.gd -Windowed -MenuRow v66_desert_play_medium -UserArgs "mode=desert" -Env "REACH_DESERTRIM_V67=on;REACH_SURVIVAL_V67=on;REACH_CRAFTW1_V66=on;REACH_CRAFTW1_ROSTER_V66=on;REACH_CRAFTW1_WALK_V66=on;REACH_EDGECAPS_V68=on;%E2BIND%;REACH_SHELLOPEN_V68=on;REACH_BLASTCOVER_V68=on;REACH_BLASTCOVER_LOG=1" -Grep "^BLASTCOVER" -TimeoutS 900
