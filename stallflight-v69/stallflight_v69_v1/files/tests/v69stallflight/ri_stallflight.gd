@@ -110,7 +110,7 @@ func ease_to(target_deg: float) -> void:
 var enter_drop := 0.0
 var enter_agl := 0.0
 ## HOVER at height -> FLIGHT with no lift jets: Z, W and Shift held (the Shift boost kicks to 80 % of stall speed), hands off the mouse until 1.5 x stall speed, then the measured pull-out to level.
-func _enter_nohelp(vs_guess: float) -> bool:
+func _enter_nohelp(vs_guess: float, settle: bool = true) -> bool:
 	if jets_arg:
 		return await _enter_jets(vs_guess)
 	_where = "sf enter flight"
@@ -181,6 +181,10 @@ func _enter_nohelp(vs_guess: float) -> bool:
 			break
 	_log("sf pull-out: nose up to %+.0f deg after %.1f s more at %.0f m/s, AGL %.0f" % [rad_to_deg(pitch_rad()), f / 60.0, air(), agl()])
 	# the Drawbridge on the lab numbers cannot hold level under about 1.8 x stall speed even at full throttle: a pilot keeps the nose a little down until the speed is there
+	if not settle:   # sf_fly goes straight from here into its climb: the level-off run is 4 km of map it needs for the dive
+		enter_drop = agl0 - low
+		enter_agl = agl()
+		return cstate() == "ok" and not crawl_seen and air() >= 1.2 * vs and not bool(sfs().get("stalled", false))
 	_where = "sf settle"
 	f = 0
 	while f < 3600 and cstate() == "ok" and not crawl_seen and agl() > 150.0 and air() < 2.6 * vs:   # a 6 deg dive to 2.6 x stall speed (cloud arm `entry` flies this same law)
@@ -277,7 +281,7 @@ func _row_sf_fly() -> void:
 	await _more_height(start_alt() if (alt_arg > 0.0 or jets_arg) else 4800.0)   # the entry costs about 1,800 m and the dive past top speed with its pull-out 2,400 m under the stall (cloud arm `flyseq`)
 	var top := float(craft.tuning.get("maximum", 225.0))
 	var vs := 0.283 * top
-	var entered := await _enter_nohelp(vs)
+	var entered := await _enter_nohelp(vs, jets_arg)
 	if not sfs().is_empty():
 		vs = float(sfs().get("vs", vs))
 	top = float(craft.tuning.get("maximum", top))   # the FLIGHT profile's top speed (HOVER mode carries its own, slower row)
@@ -332,6 +336,8 @@ func _row_sf_fly() -> void:
 		if v_dive > 1.04 * top:
 			break
 	_log("sf dive: fastest %.0f m/s (table top %.0f) after %.1f s, AGL %.0f" % [v_dive, top, f / 60.0, agl()])
+	if cstate() != "ok" or crawl_seen:   # something outside this row took the craft in mid-air (v1.3c: Disabled at 2,309 m AGL, 7.9 km out): say all we know
+		_log("sf dive: the craft left 'ok' in the air: state %s crawl %s crash_state '%s' flight_state %s occupied %s, %.1f km from the start at %s, msg '%s'" % [cstate(), str(crawl_seen), str(craft.get("crash_state")), str(craft.get("flight_state")), str(craft.get("occupied")), (craft as Node3D).global_position.distance_to(start_pos) / 1000.0, str((craft as Node3D).global_position.round()), str(craft.get("flight_message"))])
 	# --- the pull-out, by the mouse
 	_where = "sf pull-out"
 	f = 0

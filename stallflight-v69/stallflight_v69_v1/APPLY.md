@@ -143,6 +143,12 @@ pilot after the entry and reproduced the game's numbers (stall after 10.7 s, 144
 (the dive past top speed and its pull-out need 2,412 m under the stall), dive floor 700 m, the pull-out ends at nose -5 deg while still
 flying. Watchdog 1800 s. `flyseq`: PASS (234 m/s after 24 s; nose up 4.2 s later at 188 m/s).
 
+## v1.3d (9 Dec 23:55Z: after the cloud runner's v1.3c run)
+sf_fly from 4,800 m: the craft went Disabled in mid-air 16 s into the dive (172 m/s, 2,309 m AGL, 7.9 km from the start); the dive and
+pull-out loops then ended at once. Cause not shown in the log; the passing rows ended 6.8 and 7.6 km out, so the map edge is the
+suspect (UNCONFIRMED). sf_fly now skips the level-off run after the entry (about 4 km) and climbs straight from the pull-out, and it
+logs state, position and distance if the craft leaves 'ok' in the air.
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.
