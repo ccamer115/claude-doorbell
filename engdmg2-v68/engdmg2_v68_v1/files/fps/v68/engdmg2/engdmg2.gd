@@ -93,6 +93,7 @@ static func down_tick(Eng, c, dt: float, cmd: Dictionary) -> void:
 	var s: Dictionary = Eng.st(c)
 	if not bool(s.get("down_by_eng", false)):
 		return
+	s.e2_ticks = int(s.get("e2_ticks", 0)) + 1   # diagnostic count of repair ticks while going down (the real-input driver logs it)
 	s.t = float(s.t) + dt
 	s.rep_cd = maxf(0.0, float(s.rep_cd) - dt)
 	s.e2_cd_ticked = true   # pre() runs this same tick if the craft comes back: the recharge is not counted twice

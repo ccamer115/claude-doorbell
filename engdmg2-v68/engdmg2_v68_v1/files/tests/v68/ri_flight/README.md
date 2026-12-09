@@ -57,3 +57,4 @@ The output notes, per flag, whether its name occurs anywhere in `data/` or `fps/
 - e2_recover rises to 450 m by default. From 255 m it touched down before the repair finished.
 - "flight_state parked" while hovering is normal: only the FLIGHT tick (tick_plane) moves flight_state off parked. The Z refusal comes from dropmode's hangar rule `not craft.in_space`, and exterior.gd is_space() returns false for the whole desert ("the desert has sky, not space"), at least in the 28 Nov snapshot. See APPLY v1.3.
 - v1.4: REACH_VEHSWEEP_FLIGHT_V66=on in the driver's defaults (PLAY.bat sets it; dropmode's open_air() lets Z work in the desert).
+- v1.5: e2_recover logs the repair and craft state every 0.5 s after K (rep_t, state, hull vs disable line, touch, paused, mode, events, e2_ticks), and a stuck pause logs the mode, health and visible menus. e2_ticks needs the v1.5 engdmg2.gd (a counter only); without it the driver prints -1.

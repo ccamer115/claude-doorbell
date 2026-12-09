@@ -336,7 +336,11 @@ func _unpause(where: String) -> void:
 				_log("%s: game running after %d Esc tap(s)" % [where, i])
 			return
 		await RI.tap(self, KEY_ESCAPE, 4)
-	_log("%s: still paused after 6 Esc taps (game.paused %s, tree paused %s)" % [where, str(game.get("paused")) if game != null else "-", str(paused)])
+	var vis: PackedStringArray = []
+	for n in root.find_children("*", "Control", true, false):
+		if (n as Control).is_visible_in_tree() and ((n as Control).name.to_lower().contains("menu") or (n as Control).name.to_lower().contains("pause") or (n as Control).name.to_lower().contains("death") or (n as Control).name.to_lower().contains("panel")):
+			vis.append(String((n as Control).get_path()))
+	_log("%s: still paused after 6 Esc taps (game.paused %s, tree paused %s, mode %s, health %s, crash state %s, visible menus/panels %s)" % [where, str(game.get("paused")) if game != null else "-", str(paused), str(game.possession.mode) if game != null else "-", str(game.vitals.health) if game != null and game.get("vitals") != null else "-", cstate() if craft != null else "-", ", ".join(vis.slice(0, 8))])
 
 
 func _lift_off() -> bool:
@@ -575,6 +579,8 @@ func _row_e2() -> void:
 		await physics_frame
 		t += 1.0 / 60.0
 		poll()
+		if i % 30 == 0:
+			_e2_diag(t)
 		if cstate() == "ok" and int(AirDmg.st(craft).get("recovered_n", 0)) >= 1:
 			ok_at = t
 			break
@@ -585,6 +591,17 @@ func _row_e2() -> void:
 		_finish("PASS", "state ok %.2f s after K at %.0f m AGL (K at %.0f m), recovered_n %d, %d engine(s) back, repair ran %s" % [ok_at, agl(), agl_k, int(AirDmg.st(craft).get("recovered_n", 0)), alive, str(rep_ran)])
 	else:
 		_finish("FAIL", "no recovery: state %s after %.2f s, AGL %.0f m (K at %.0f m), repair started %s, recovered_n %d (touchdown before 5 s repair? try --alt=250)" % [cstate(), t, agl(), agl_k, str(rep_ran), int(AirDmg.st(craft).get("recovered_n", 0))])
+
+
+## v1.5 diagnostics (PC 9 Dec: "repair started true" then no recovery in 7 s and no touchdown): what the repair and the craft are doing every 0.5 s.
+func _e2_diag(t: float) -> void:
+	var es: Dictionary = Eng.st(craft)
+	var a: Dictionary = AirDmg.st(craft)
+	var ev: Array = (es.get("events", []) as Array).slice(-4)
+	_log("e2 t %.1f: rep_t %.2f rep_cd %.0f rep_target %d down_by_eng %s state %s hp %.0f line %.0f why '%s' touch %s grounded %s ctrl_paused %s frozen %s mode %s seat_is_craft %s game_paused %s ticks_seen %d events %s msg '%s'" % [t,
+		float(es.get("rep_t", -1.0)), float(es.get("rep_cd", -1.0)), int(es.get("rep_target", -9)), str(es.get("down_by_eng", "?")), cstate(), float(a.get("hp", -1.0)), float(AirDmg.disable_line(craft)),
+		str(a.get("why", "")), str(not (a.get("touch", {}) as Dictionary).is_empty()), str(a.get("ds_grounded", "?")), str(craft.get("paused")), str(craft.get("inspection_frozen")),
+		str(game.possession.mode), str(game.possession.seat == craft), str(_is_paused()), int(es.get("e2_ticks", -1)), str(ev.map(func(e): return "%s@%.1f" % [e.what, e.t])), str(craft.get("flight_message"))])
 
 
 ## ROW 2  rot_r6: WING L out at ~80 m in HOVER, hands off, e.a every 0.5 s for 7 s.
