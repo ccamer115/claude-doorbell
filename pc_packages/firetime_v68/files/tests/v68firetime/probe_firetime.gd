@@ -8,6 +8,8 @@ const UNPAUSE := "res://tests/v66common/unpause_v66.gd"
 var game
 var seen := {}
 var cap: AudioEffectCapture = null
+var fails := 0
+var leads := {}   # vehicle id -> [playback position s of its package fire voices at launch]
 
 func _env(k: String, d: String) -> String:
 	var v := OS.get_environment(k).strip_edges()
@@ -129,7 +131,11 @@ func _run() -> void:
 					log.append("%s FLASH visible" % tag)
 				for p in _started():
 					if p.stream != null:
-						log.append("%s VOICE %s %s vol %.1f attack %.1f ms (%s)" % [tag, p.get_class(), String(p.stream.resource_path).get_file(), float(p.volume_db), _attack_ms(p.stream), str(p.get_path()).right(48)])
+						log.append("%s VOICE %s %s vol %.1f attack %.1f ms starts at %.1f ms (%s)" % [tag, p.get_class(), String(p.stream.resource_path).get_file(), float(p.volume_db), _attack_ms(p.stream), float(p.get_playback_position()) * 1000.0, str(p.get_path()).right(48)])
+						if k == 0 and str(p.get_path()).contains("Vfx2Host") and String(p.stream.resource_path).get_file() in ["fire.tres", "far.tres"]:
+							if not leads.has(id):
+								leads[id] = []
+							(leads[id] as Array).append(float(p.get_playback_position()))
 				_snap()
 				var nf := cap.get_frames_available()
 				if nf > 0:
@@ -151,5 +157,18 @@ func _run() -> void:
 					print("   MIX " + l)
 			for l in log:
 				print("   " + l)
+	if _env("FT_GATE", "0") == "1":   # V68 FIRETIME gate: your own tank's package boom starts past its lead-in (arm REACH_FIRETIME_V68=on; red =off)
+		for id in want:
+			var arr: Array = leads.get(id, [])
+			var lo := 9.0
+			for x in arr:
+				lo = minf(lo, float(x))
+			var ok: bool = not arr.is_empty() and lo >= float(_env("FT_LEAD_MIN_MS", "9")) / 1000.0
+			print("FT-%s-LEAD: %s (package fire voices %d, earliest start %.1f ms, bar %s ms)" % [id, "PASS" if ok else "FAIL", arr.size(), (lo if not arr.is_empty() else -1.0) * 1000.0, _env("FT_LEAD_MIN_MS", "9")])
+			if not ok:
+				fails += 1
+		print("FTPROBE: %s (%d bad)" % ["PASS" if fails == 0 else "FAIL", fails])
+		quit(0 if fails == 0 else 1)
+		return
 	print("FTPROBE: DONE")
 	quit(0)
