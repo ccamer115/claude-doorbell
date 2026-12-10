@@ -66,7 +66,7 @@ func _run() -> void:
 	var plist: Array = []
 	for rd in (rim.get("ridgefix_v68", {}) as Dictionary).get("roads", []):
 		var pid := String(rd["id"]).split("_")[1]
-		plist.append({"ramp_path": rd["road_path"], "x": cen[pid]["x"], "z": cen[pid]["z"]})
+		plist.append({"id": String(rd["id"]), "ramp_path": rd["road_path"], "x": cen[pid]["x"], "z": cen[pid]["z"]})
 	print("RFDRIVE roads %d ridgefix_v68 = %s" % [plist.size(), str(Rim.ridgefix_on())])
 	for p in plist:
 		var rp: Array = p["ramp_path"]
