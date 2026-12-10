@@ -1,6 +1,6 @@
 extends "res://tests/v68/ri_flight/ri_flight.gd"
 ## V69 STALLFLIGHT in-game rows (stallflight_v69) on the real-input flight driver. Fiction: a video game.
-## This file only ADDS rows to tests/v68/ri_flight/ri_flight.gd (driver v2.4 or later, doorbell f7d8a00 engdmg2-v68/driver_v2_4/): boarding, the
+## This file only ADDS rows to tests/v68/ri_flight/ri_flight.gd (driver v2.15 or later: doorbell claude/project-thread-95sv3p fa5c44a engdmg2-v68/driver_v2_15/; the held W and Shift go through its key guard `_key`): boarding, the
 ## lift-off (keys released, awaiting_release waited out, then Space), the climb, Z into FLIGHT, the mouse pitch servo and the engine shots are the
 ## driver's own. Everything the pilot does is a real key or mouse event; the craft is never placed and its state never set (reading it is sensing).
 ## Needs a windowed run on the desert (not --headless). One final line RIFLIGHT-<ROW>: PASS|FAIL|SKIP ...
@@ -128,7 +128,7 @@ func _enter_nohelp(vs_guess: float, settle: bool = true) -> bool:
 			return false
 	else:
 		notes.append("craft has no dropmode_v65 state: assuming forward flight")
-	RI.key(KEY_W, true)
+	_key(KEY_W, true)
 	held.append(KEY_W)
 	await RI.frames(self, 10)
 	if gain == 0.0:
@@ -139,7 +139,7 @@ func _enter_nohelp(vs_guess: float, settle: bool = true) -> bool:
 	var shift := true   # Costa 9 Dec 22:05Z: the pilot's own Shift boost kicks a dropship to 80 % of stall speed, never past it
 	var n_bo := 0
 	var v_bo := 0.0
-	RI.key(KEY_SHIFT, true)
+	_key(KEY_SHIFT, true)
 	held.append(KEY_SHIFT)
 	while f < 2400 and cstate() == "ok" and not crawl_seen and agl() > 250.0:
 		await physics_frame
@@ -152,7 +152,7 @@ func _enter_nohelp(vs_guess: float, settle: bool = true) -> bool:
 			v_bo = maxf(v_bo, air())
 		if shift and air() >= vs:   # let go of Shift at flying speed (it is the old top-speed boost from there)
 			shift = false
-			RI.key(KEY_SHIFT, false)
+			_key(KEY_SHIFT, false)
 			held.erase(KEY_SHIFT)
 		if air() >= 2.4 * vs and not bool(sfs().get("stalled", false)):   # 2.4 x stall speed before the pull: cloud sweep 9 Dec, a pull from 1.8 x mushes (60 s, 2,100 m); from 2.4 x it is level in about 20 s whatever the pull
 			break
@@ -160,7 +160,7 @@ func _enter_nohelp(vs_guess: float, settle: bool = true) -> bool:
 			_log("sf drop t %.0f s: %.0f m/s, nose %+.0f deg, AGL %.0f, lift jets %d %%, msg '%s'" % [f / 60.0, air(), rad_to_deg(pitch_rad()), agl(), int(float(sfs().get("sup", 0.0)) * 100.0), str(craft.get("flight_message"))])
 	_log("sf drop: %.0f m/s after %.1f s, %.0f m lower, nose %+.0f deg, lift jets max %d %%" % [air(), f / 60.0, agl0 - agl(), rad_to_deg(pitch_rad()), int(sf_sup_max * 100.0)])
 	if shift:
-		RI.key(KEY_SHIFT, false)
+		_key(KEY_SHIFT, false)
 		held.erase(KEY_SHIFT)
 	_log("sf shift boost: fired %.1f s, fastest while boosting %.1f m/s (80 %% of the %.0f m/s stall speed is %.1f)" % [n_bo / 60.0, v_bo, vs, 0.8 * vs])
 	if v_bo > 0.8 * vs + 1.0:

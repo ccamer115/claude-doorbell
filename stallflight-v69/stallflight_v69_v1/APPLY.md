@@ -174,6 +174,11 @@ Not a bug: fixed-wing craft have no HOVER mode, so by Costa's ruling they get no
 says so: on a craft with no HOVER mode `boost` is judged by one check, BOOST-FIXEDWING-NONE (Shift held 4 s, the kick never fires):
 Sabre and Bombard PASS in the cloud; red `--arm=boost --control=fixedkick` (Drawbridge judged as fixed-wing) FAILS.
 
+## v1.4b (10 Dec 02:40Z: in-game rows on driver v2.15)
+`ri_stallflight.gd` now needs `tests/v68/ri_flight/ri_flight.gd` v2.15 or later (doorbell claude/project-thread-95sv3p fa5c44a,
+engdmg2-v68/driver_v2_15/): its drop-in gate and key guard are inherited through `super._run()`, and the rows' held W and Shift go
+through the guard's `_key` so a dropped key is pressed again. Parse-checked against v2.15 here; not run (no V68 tree in this container).
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.
