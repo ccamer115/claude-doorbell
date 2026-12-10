@@ -36,7 +36,7 @@ Reds: `BT_MODE=off`, `REACH_BULLTRACK_CONTROL=frozen` (BT-TREAD fails), `=level`
 
 ## v2 (10 Dec ~02:45Z): the Rhino, Grizzly and Wolverine tracks roll too
 - Their R5 packages name the tracks `TRACK_*`, not `TREAD*`. Each has the same 4 "Tread travel" shapes, measured on the straight runs: Rhino 0.0685 m per step (6 tracks), Grizzly 0.0685 (4), Wolverine 0.0696 (2). The Bull is 0.0687. These are in `tread_step_by_actor`. The Elephant R5d's `TRACK_*` have no blend shapes, so there is nothing to drive.
-- **Files only. The vehicle_v58.gd anchors are the same as v1**, which is already in V68_1. Copy over v1: `fps/v68/bulltrack/treadroll.gd`, `data/v68/bulltrack.json`, `tests/v68bulltrack/bulltrack_gauge.gd`. (Or run the patcher on a clean tree; it reports "already patched" on a v1 tree and still copies nothing, so copy those 3 files by hand there.)
+- **Files only. The vehicle_v58.gd anchors are the same as v1**, which is already in V68_1. Copy over v1: `fps/v68/bulltrack/treadroll.gd`, `data/v68/bulltrack.json`, `tests/v68bulltrack/bulltrack_gauge.gd`. Or rerun the patcher: on a v1 tree it says "hooks already in vehicle_v58.gd (v1): copying files only" and copies the v2 files; on a clean tree it adds the hooks too.
 - Gauge v2: `BT_ACTOR` = scorpion | rhino | grizzly | wolverine. It finds the driver seat by role (the Rhino's is "operator"), BT-STEP drives 10 s and wants the tail past the block, and `BT_STEP_INFO=1` prints the step instead of judging it.
 - Cloud 12/12 (cloud_results_v2/):
   - On: every model lies on a 10-11.5 degree slope within 0.23 m and drives 14.5-17.9 m up it in 5 s; tracks run at 1.00-1.02x ground speed.

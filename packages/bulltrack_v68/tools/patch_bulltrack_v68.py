@@ -26,9 +26,10 @@ raw = open(T, encoding='utf-8', newline='').read()
 crlf = '\r\n' in raw
 src = raw.replace('\r\n', '\n')
 print('vehicle_v58.gd sha256 before', hashlib.sha256(raw.encode()).hexdigest(), '(CRLF)' if crlf else '(LF)')
-if TAG in src:
-    print('already patched'); sys.exit(0)
-for a, mode, ins in PAIRS:
+already = TAG in src
+if already:
+    print('hooks already in vehicle_v58.gd (v1): copying files only')
+for a, mode, ins in ([] if already else PAIRS):
     n = src.count(a)
     if n != 1:
         print('ANCHOR FAIL (%d): %r' % (n, a[:70])); sys.exit(2)
@@ -42,8 +43,9 @@ for a, mode, ins in PAIRS:
     else:
         src = src.replace(a, ins)
 if check:
-    print('CHECK OK: 5 anchors unique'); sys.exit(0)
-open(T, 'w', encoding='utf-8', newline='').write(src.replace('\n', '\r\n') if crlf else src)
+    print('CHECK OK: ' + ('already patched' if already else '5 anchors unique')); sys.exit(0)
+if not already:
+  open(T, 'w', encoding='utf-8', newline='').write(src.replace('\n', '\r\n') if crlf else src)
 here = os.path.dirname(os.path.abspath(__file__))
 files = os.path.join(here, '..', 'files')
 for dp, dn, fn in os.walk(files):
