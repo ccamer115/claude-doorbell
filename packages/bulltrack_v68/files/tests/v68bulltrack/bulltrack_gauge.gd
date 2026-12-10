@@ -274,6 +274,19 @@ func _run() -> void:
 				else:
 					dstep += 1
 		_diag(v, "after W")
+		# v3 BT-PAUSE: pause at speed (the game's own Esc pause): the bands and wheels must hold still
+		var pp0: Array = _probe_sum(TR, v)
+		demo.set_paused(true)
+		for k in 60:
+			await process_frame
+		var pp1: Array = _probe_sum(TR, v)
+		var pv: float = v.linear_velocity.length()
+		_unpause()
+		var pmove := 0.0
+		for k in mini(pp0.size(), pp1.size()):
+			pmove = maxf(pmove, absf(float(pp1[k].s) - float(pp0[k].s)))
+		if TR != null and not pp0.is_empty():
+			_gate("BT-PAUSE", pmove < 0.01, "paused 60 frames at %.1f m/s held velocity (game.paused %s, tree.paused %s during): band moved %.3f m" % [pv, str(demo.paused), "-", pmove])
 		_w(false)
 		dist = Vector3(v.global_position.x - p0.x, 0.0, v.global_position.z - p0.z).length()
 		pr1 = _probe_sum(TR, v)

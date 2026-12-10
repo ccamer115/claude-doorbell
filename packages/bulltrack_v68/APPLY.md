@@ -44,3 +44,14 @@ Reds: `BT_MODE=off`, `REACH_BULLTRACK_CONTROL=frozen` (BT-TREAD fails), `=level`
   - Frozen and level reds fail on the Rhino and on the Bull.
 - **Finding, not changed:** the Rhino stops at a 0.9 m block with the switches on AND off (14.9 m both ways), so that is an existing climb limit for the 60 t Rhino, not this fix. That's why its BT-STEP is INFO.
 - PC rows: `PC_ROWS_V2.bat` (8 rows, about 1.5 min each).
+
+## v3 (10 Dec ~12:15Z): treads hold still while paused
+- Costa, 11:56Z (V68_2): "I'm paused right now and the tank treads are still moving."
+- Cause: the game's pause stops the physics server (merged world) and sets the vehicle's `paused`, but treadroll runs in `_process` from `linear_velocity`, which keeps its last value. So the bands and wheels kept rolling.
+- Fix, under the same `treadroll_v68` switch: no tread movement while `paused` or the tree is paused. Red control `REACH_BULLTRACK_CONTROL=nopause` brings back the old behaviour.
+- Files only: `fps/v68/bulltrack/treadroll.gd` and `tests/v68bulltrack/bulltrack_gauge.gd` (new BT-PAUSE row: pause at speed for 60 frames, band must move < 0.01 m). The patcher copies them onto a v1/v2 tree.
+- Cloud (cloud_results_v3/):
+  - Arm PASS: band moved 0.000 m while paused at 5.3 m/s.
+  - Red nopause FAIL: band moved 5.2 m.
+  - The Bull, Rhino, Grizzly and Wolverine arms are all PASS, including BT-PAUSE.
+- PC rows: `PC_ROWS_V3.bat` (2 rows).

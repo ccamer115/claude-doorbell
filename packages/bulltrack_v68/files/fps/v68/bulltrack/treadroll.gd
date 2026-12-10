@@ -44,6 +44,10 @@ static func tick(veh: Node, dt: float) -> void:
 	if not veh.has_meta(META):
 		return
 	ticks += 1
+	# v3 (Costa 10 Dec 11:56Z, V68_2: "I'm paused right now and the tank treads are still moving"): the game's pause stops the physics server (merged world) but not
+	# this render-side tick, and linear_velocity keeps its last value, so the bands kept rolling. Paused: hold still. Red control "nopause" = the old behaviour.
+	if L.control() != "nopause" and (bool(veh.get("paused")) or veh.get_tree().paused):
+		return
 	var frozen: bool = L.control() == "frozen"
 	var step: float = float((L.value("tread_step_by_actor", {}) as Dictionary).get(String(veh.row.get("id", "")), L.value("tread_step_m", 0.0687)))
 	var pitch: float = step * 5.0
