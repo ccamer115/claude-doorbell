@@ -24,7 +24,8 @@ static func on() -> bool:
 
 
 ## engines.gd: true = the old rule (past upset_disable_deg the craft is disabled). ON: tilt alone never disables.
-static func upset_disables() -> bool:
+static func upset_disables(c = null, why := "") -> bool:
+	print("TILTSAFE event: %s tipped past the upset angle (%s), switch %s -> %s" % [String(c.get("actor_id")) if c != null else "?", why, "on" if on() else "off", "keeps flying" if on() else "DISABLED as Engine failure"])   # log line in every build: play logs showed no cause for Costa's 10 Dec deaths
 	if on():
 		stats.upsets_skipped = int(stats.upsets_skipped) + 1
 		return false
@@ -33,6 +34,8 @@ static func upset_disables() -> bool:
 
 ## deadstick.gd outcome(): the level (0 belly, 1 hard, 2 fatal) one column gives. ON: the tilt column stops at hard.
 static func cap(column: String, lv: int) -> int:
+	if column == "tilt" and lv > 1:
+		print("TILTSAFE event: touchdown tilt column says FATAL, switch %s -> %s" % ["on" if on() else "off", "hard (climb out)" if on() else "fatal (blows up, all aboard die)"])
 	if column == "tilt" and lv > 1 and on():
 		stats.tilt_capped = int(stats.tilt_capped) + 1
 		return 1

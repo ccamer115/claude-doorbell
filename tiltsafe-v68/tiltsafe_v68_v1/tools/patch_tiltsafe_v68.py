@@ -6,7 +6,7 @@ TAG = "# V68 TILTSAFE"
 EDITS = [
  ("fps/v66/enginedmg/engines.gd",
   "\tif absf(want_r) > lim or absf(want_p) > lim:\n\t\t_go_down(game, c, s, \"rolled over\"",
-  "\tif (absf(want_r) > lim or absf(want_p) > lim) and load(\"res://fps/v68/tiltsafe/tiltsafe.gd\").upset_disables():   # V68 TILTSAFE (tiltsafe_v68): ON = tilt alone never disables (Costa 10 Dec: speed, not tilt)\n\t\t_go_down(game, c, s, \"rolled over\""),
+  "\tif (absf(want_r) > lim or absf(want_p) > lim) and load(\"res://fps/v68/tiltsafe/tiltsafe.gd\").upset_disables(c, \"pitch %.0f roll %.0f\" % [rad_to_deg(want_p), rad_to_deg(want_r)]):   # V68 TILTSAFE (tiltsafe_v68): ON = tilt alone never disables (Costa 10 Dec: speed, not tilt)\n\t\t_go_down(game, c, s, \"rolled over\""),
  ("fps/v66/crash/deadstick.gd",
   "\t\tvar frac := clampf((x - float(col[2])) / maxf(0.0001, float(col[3]) - float(col[2])), 0.0, 1.0)\n\t\tif lv > level",
   "\t\tlv = load(\"res://fps/v68/tiltsafe/tiltsafe.gd\").cap(String(col[0]), lv)   # V68 TILTSAFE (tiltsafe_v68): ON = the tilt column makes it hard at most, never fatal\n\t\tvar frac := clampf((x - float(col[2])) / maxf(0.0001, float(col[3]) - float(col[2])), 0.0, 1.0)\n\t\tif lv > level"),

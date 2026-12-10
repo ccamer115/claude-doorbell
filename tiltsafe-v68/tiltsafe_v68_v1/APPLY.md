@@ -9,6 +9,9 @@ Not touched: the blow-up-on-contact speed (data/v58 contact rule 120 m/s; airbal
 
 Pairs with hovertrim_v68 (MOTH_V68e): hovertrim stops a HEALTHY craft tipping; tiltsafe stops tilt alone from killing a craft that does tip (a real engine loss).
 
+## v1.1 log lines (10 Dec 12:20Z)
+Costa's play logs showed NO cause for the Crossbow/Trebuchet deaths. v1.1 prints a `TILTSAFE event:` line every time either hook fires, with the switch on or off (the craft, pitch/roll at the upset; fatal-by-tilt touchdowns). Fold tiltsafe with the switch OFF if need be: the log lines alone tell the next playtest why a craft died.
+
 ## Apply
 `python -I tools/patch_tiltsafe_v68.py <source_dir> --check`, then without `--check`. `--revert` restores both files byte for byte (checked in cloud). Env `REACH_TILTSAFE_V68=on|off` wins; red `REACH_TILTSAFE_CONTROL=old`. Order vs hovertrim / airbal does not matter (different anchors; airbal edits airdmg.gd + flightdmg.json, not these lines).
 

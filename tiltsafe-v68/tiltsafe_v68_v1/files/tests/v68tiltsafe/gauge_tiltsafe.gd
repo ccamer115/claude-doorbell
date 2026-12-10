@@ -28,7 +28,7 @@ func _initialize() -> void:
 	ok = ok and g
 	print("TILTSAFE upset hook: on -> disables %s, off -> disables %s: %s" % [up_on, up_off, "PASS" if g else "FAIL"])
 	var src := FileAccess.get_file_as_string("res://fps/v66/enginedmg/engines.gd")
-	var w := src.contains("tiltsafe.gd\").upset_disables()") and FileAccess.get_file_as_string("res://fps/v66/crash/deadstick.gd").contains("tiltsafe.gd\").cap(")
+	var w := src.contains("tiltsafe.gd\").upset_disables(") and FileAccess.get_file_as_string("res://fps/v66/crash/deadstick.gd").contains("tiltsafe.gd\").cap(")
 	ok = ok and w
 	print("TILTSAFE hooks wired in engines.gd + deadstick.gd: %s" % ("PASS" if w else "FAIL"))
 	print("TILTSAFE: %s%s" % ["PASS" if ok else "FAIL", " (red control=old)" if red else ""])
