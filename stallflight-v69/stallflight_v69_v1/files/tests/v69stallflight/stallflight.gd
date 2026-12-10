@@ -93,7 +93,7 @@ var craft_id := "dropship"
 var kk := 1.0   # this craft's top speed over the Drawbridge's 225: every speed in the arms scales with it
 const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "longsword", "trebuchet": "vulture"}
 var sets: Dictionary = {}
-const MUST := {"unit": ["UNIT-ALTFADE", "UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
+const MUST := {"unit": ["UNIT-OWNSTALL", "UNIT-ALTFADE", "UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
 	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
 	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "boost_fixedwing": ["BOOST-FIXEDWING-NONE"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
 
@@ -275,6 +275,14 @@ func arm_unit() -> void:
 	var t0 := SF.thrust_g(0.0, 225.0, base, 0.9)
 	var t1 := SF.thrust_g(225.0, 225.0, base, 0.9)
 	var th := SF.thrust_g(112.5, 225.0, base, 0.9)
+	SF._js_rows = null
+	var js_on := OS.get_environment("REACH_JETSTALL_CRAFTSTALL_V68").to_lower() == "on"
+	var js_has := FileAccess.file_exists("res://data/v66/bfflight.json") and FileAccess.get_file_as_string("res://data/v66/bfflight.json").contains("stall_mps_by_craft")
+	var own_b := SF.own_stall_mps("banshee")
+	SF.override["stall_mps"] = 50.0
+	var own_set := SF.own_stall_mps("dropship")
+	SF.override.erase("stall_mps")
+	_check("UNIT-OWNSTALL", absf(own_set - 50.0) < 0.001 and absf(SF.own_stall_mps("dropship")) < 0.001 and ((own_b > 1.0) if (js_on and js_has and control != "nojetstall") else own_b == 0.0 or not js_has or control == "nojetstall"), "a craft's own stall speed: set here 50 -> %.0f; Drawbridge none -> %.0f; the Moth from MOTH's jetstall row %.0f m/s (row in this tree %s, REACH_JETSTALL_CRAFTSTALL_V68 on %s)" % [own_set, SF.own_stall_mps("dropship"), own_b, str(js_has), str(js_on)])
 	_check("UNIT-ALTFADE", absf(SF.static_at(500.0, 1.6, 1000.0, 4000.0, 0.6) - 1.6) < 0.001 and absf(SF.static_at(1600.0, 1.6, 1000.0, 4000.0, 0.6) - 1.4) < 0.001 and absf(SF.static_at(2200.0, 1.6, 1000.0, 4000.0, 0.6) - 1.2) < 0.001 and absf(SF.static_at(9000.0, 1.6, 1000.0, 4000.0, 0.6) - 0.6) < 0.001 and absf(SF.static_at(9000.0, 1.6, 0.0, 0.0, 0.6) - 1.6) < 0.001, "fighter push 1.6 g to 1 km, 1.4 at 1.6 km, 1.2 at 2.2 km, 0.6 from 4 km; no fade when off")
 	_check("UNIT-THRUST", absf(t0 - 0.9) < 0.001 and absf(SF.thrust_g(0.0, 225.0, base, 0.3) - base) < 0.001 and absf(t1 - base) < 0.001 and th < t0 and th > minf(t1, t0) - 0.001 and base > 0.3 and base < 1.0,
 		"standstill %.2f g, half speed %.2f g, top speed %.3f g = level drag %.3f g" % [t0, th, t1, base])

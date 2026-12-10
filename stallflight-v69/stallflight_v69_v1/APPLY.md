@@ -196,6 +196,20 @@ reds FAIL). In-game rows changed after what the runs showed:
 - The hover yaw by mouse is not precise (one run turned 90 deg, one stopped 16 deg short); the turn accepts any corner within 15 deg
   and the edge check guards the verdict.
 
+## v1.4d (10 Dec 11:40Z: stall flight together with MOTH_V68d, cloud)
+Tree: V68 fold2 + PC_BATCH 08/08c + MOTH_V68d, then this package (patcher: both anchors match once), freefall on, driver v2.16.
+- Coexist: no script errors; MOTH mo08 (drop40, 4 craft) PASS with stall flight off and on (on: the Moth falls at 1.00 g, nose to -82 deg,
+  stall flight's own fall); mo01 FAILS the same way off and on (HOVER sinks 3 m after takeoff, then "not seated"): not stall flight.
+  sf_fly, sf_engine, sf_handover with the four MOTH switches on: see the results folder.
+- CLASH FOUND AND FIXED: with stall flight ON jetstall is overridden in FLIGHT, so MOTH's ruled Moth stall speed (44 m/s,
+  jetstall_craftstall_v68, bfflight.json stall_mps_by_craft) was ignored and the Moth would have stalled at 28 % of its 450 m/s top, about
+  127 m/s. Now `StallV69.own_stall_mps`: a craft with `values.craft.<id>.stall_mps` here, or a row in MOTH's stall_mps_by_craft while its
+  switch is on, stalls at that speed (reference speed laid there; plain drag scaled so level drag at top speed is unchanged).
+  `use_jetstall_craftstall` 0 turns the lookup off. Cloud: UNIT-OWNSTALL PASS (reads 44 for the Moth; 0 with the MOTH switch off), red
+  `--arm=unit --set=use_jetstall_craftstall=0` with REACH_JETSTALL_CRAFTSTALL_V68=on FAILS; Sabre with `--set=stall_mps=44` passes handsoff,
+  dive, climb, nostop, topspeed. NOT flown as the Moth itself: the gauge rig has no Moth row and mo01 cannot seat one yet.
+- Still jetstall's and unused in FLIGHT with stall flight on: onegee and nodouble (stall flight's fall is 1 g by construction: mo08).
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.

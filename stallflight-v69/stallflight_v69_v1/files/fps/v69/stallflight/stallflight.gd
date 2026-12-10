@@ -112,6 +112,33 @@ static func static_at(h: float, static_g: float, from_m: float, to_m: float, hig
 	return lerpf(static_g, high_g, clampf((h - from_m) / (to_m - from_m), 0.0, 1.0))
 
 
+## A craft's own stall speed in m/s, or 0: values.craft.<id>.stall_mps here, else MOTH's jetstall row (data/v66/bfflight.json
+## values.jetstall.stall_mps_by_craft, only while jetstall_craftstall_v68 is on; env REACH_JETSTALL_CRAFTSTALL_V68 wins). Read, never copied.
+static var _js_rows = null
+static func own_stall_mps(id: String) -> float:
+	var mine := val("stall_mps", 0.0)
+	if mine > 0.0:
+		return mine
+	if val("use_jetstall_craftstall", 1.0) <= 0.0:
+		return 0.0
+	if _js_rows == null:
+		_js_rows = {}
+		var p := "res://data/v66/bfflight.json"
+		if FileAccess.file_exists(p):
+			var d = JSON.parse_string(FileAccess.get_file_as_string(p))
+			if d is Dictionary:
+				var on_flag := bool((d.get("flags", {}) as Dictionary).get("jetstall_craftstall_v68", false))
+				var e := OS.get_environment("REACH_JETSTALL_CRAFTSTALL_V68").to_lower()
+				if e == "on":
+					on_flag = true
+				elif e == "off":
+					on_flag = false
+				var rows = ((d.get("values", {}) as Dictionary).get("jetstall", {}) as Dictionary).get("stall_mps_by_craft", {})
+				if on_flag and rows is Dictionary:
+					_js_rows = rows
+	return float((_js_rows as Dictionary).get(id, 0.0))
+
+
 ## The level stall speed: where full lift (CL 1) just carries the weight.
 static func stall_mps(vr: float, lift_g: float) -> float:
 	return vr / sqrt(maxf(0.0001, lift_g))
@@ -186,6 +213,13 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
 	var induced := FF.val("induced", 3.2)
 	var stall := maxf(0.1, FF.val("stall_deg", 18.0))
 	var vr := val("vref_mps", val("vref_top_frac", 0.4) * tops.x)
+	# A craft with its own ruled stall speed (this file's values.craft.<id>.stall_mps, else jetstall's stall_mps_by_craft while jetstall_craftstall_v68 is on:
+	# the Moth's 44 m/s): the reference speed is laid so the wing stalls there, and the plain drag is scaled so level drag at top speed stays what it was.
+	var own := own_stall_mps(_cid)
+	if own > 0.0:
+		var vr2 := own * sqrt(maxf(0.0001, lift_g))
+		drag_g *= (vr2 / maxf(1.0, vr)) * (vr2 / maxf(1.0, vr))
+		vr = vr2
 	var vs := stall_mps(vr, lift_g)
 	# --- the velocity state: last tick's own, unless the hull really moved differently (a contact) or this is the first tick of the flight
 	var vel: Vector3
