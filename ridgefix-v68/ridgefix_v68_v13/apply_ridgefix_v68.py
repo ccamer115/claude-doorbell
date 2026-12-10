@@ -60,7 +60,10 @@ shutil.rmtree(tmp, ignore_errors=True)
 for f in ("splat0_4m.png", "splat1_4m.png", "groundcolor_4096.png", "preview_height.png"):
     src_imp = open(os.path.join(B, f + ".import")).read()
     lines = [l for l in src_imp.splitlines() if not l.startswith("uid=") and not l.startswith("path=") and not l.startswith("dest_files=")]
-    open(os.path.join(D, f + ".import"), "w").write("\n".join(lines).replace("res://data/v67/desertrim/", "res://data/v68/ridgefix/") + "\n")
+    txt = "\n".join(lines).replace("res://data/v67/desertrim/", "res://data/v68/ridgefix/") + "\n"
+    if f.startswith("splat"):   # v1.4.1: splat0 keeps strata in ALPHA; fix_alpha_border rewrote RGB where alpha is 0 (lost the road gravel)
+        txt = txt.replace("process/fix_alpha_border=true", "process/fix_alpha_border=false")
+    open(os.path.join(D, f + ".import"), "w").write(txt)
 print("sha height_2m.r16", sha(os.path.join(D, "height_2m.r16")))
 print("sha nav_soldier.bin", sha(os.path.join(D, "nav_soldier.bin")))
 print("RIDGEFIX-APPLY: PASS v1.3 - now run the Godot import pass (4 new pngs) (cloud shas in EXPECTED_SHAS.txt; a differing sha is OK if the gate rows pass)")

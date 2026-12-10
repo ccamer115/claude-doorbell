@@ -8,3 +8,9 @@ Change: the fighter strip moves to naturally flat open ground SW of Anvil and is
 Gate rows: apply prints RFROAD-ALL and RFSTRIP-ALL: PASS (new). Then test_dterr_rf, test_desnav_rim, drive_up_rf (--fixed-fps 60 -- --secs=900).
 Cloud (results/v14_gates): DTERR PASS, DESNAV 0/76 PASS, RFROAD PASS, RFSTRIP PASS (surface 0.02 m off its line, 0 rocks, clear 3.2 m);
 red: the in-place 1,100 m version fails RFSTRIP (approach blocked by 20.8 m) (results/v14_gates/RFSTRIP_red_anvil1100.txt). Roads unchanged from v1.3.
+
+## v1.4.1 (12:45Z): splat import flag
+The splat0/splat1 .import stubs now set process/fix_alpha_border=false. splat0 keeps strata in alpha, and with the flag on, Godot's import
+rewrote RGB wherever alpha was 0, wiping the packed gravel on about 60% of the P2 road and 25% of P1 (found by the tactical-map thread, in game).
+If v1.3/v1.4 was already applied on the PC: set the flag to false in data/v68/ridgefix/splat0_4m.png.import and splat1_4m.png.import, then re-import.
+The V67 data/v67/desertrim splat stubs carry the same flag: their existing Rim roads may have the same loss (not changed here).
