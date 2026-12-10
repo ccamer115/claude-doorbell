@@ -139,7 +139,7 @@ var sets: Dictionary = {}
 const MUST := {"unit": ["UNIT-STEER-CAP", "UNIT-WHEEL-LOAD", "UNIT-WHEEL-SLOW", "UNIT-CAN-ROTATE", "UNIT-LIFTOFF", "UNIT-NORMAL", "UNIT-BASIS", "UNIT-WHEELED"],
 	"off": ["OFF-STILL", "OFF-NO-STATE", "OFF-SPACE-TAKEOFF"], "nohop": ["NOHOP-PARKED", "NOHOP-HEIGHT"],
 	"handsoff": ["HANDSOFF-GROUND", "HANDSOFF-NOSE", "HANDSOFF-SPEED"],
-	"liftoff": ["LIFT-GROUND-UNDER-STALL", "LIFT-OFF", "LIFT-HANDOVER", "LIFT-CLIMB"], "early": ["EARLY-NOSE-DOWN", "EARLY-NO-LIFT", "EARLY-NO-FLYAWAY", "EARLY-RECOVER"],
+	"liftoff": ["LIFT-GROUND-UNDER-STALL", "LIFT-OFF", "LIFT-HANDOVER", "LIFT-CLIMB"], "early": ["EARLY-NOSE-DOWN", "EARLY-NO-LIFT", "EARLY-RECOVER"],
 	"abort": ["ABORT-STOPS", "ABORT-SHORTER"], "steer": ["STEER-STILL", "STEER-TURNS", "STEER-GRIP", "STEER-LEVEL"],
 	"slope": ["SLOPE-ON-GROUND", "SLOPE-ANGLE"], "land": ["LAND-CAPTURE", "LAND-ROLLOUT", "LAND-HARD-NOT-CAPTURED"]}
 
@@ -614,17 +614,17 @@ func arm_early() -> void:
 			worst_rot = maxf(worst_rot, float(r.rot))
 			if float(r.rot) > 1e-6:
 				bad_nose += 1
-		if float(r.v) < float(r.vs):
+		if float(r.v) < frac * float(r.vs):   # under rotate speed the nose is down: nothing can lift it (nose-up, 1.6 g engines carry part of the weight, so stall speed is not the line)
 			n_under += 1
 			worst_h = maxf(worst_h, float(r.h))
 	_check("EARLY-NOSE-DOWN", bad_nose == 0 and n_slow > 0, "full pull from standstill: %d ticks under %.0f %% of stall speed - 2 (%.1f m/s), largest nose-up %.5f rad, ticks with the nose up %d" % [n_slow, frac * 100.0, frac * vs - 2.0, worst_rot, bad_nose])
-	_check("EARLY-NO-LIFT", worst_h <= 0.02 and n_under > 0, "%d ticks under the stall speed %.1f m/s: highest wheel %.4f m" % [n_under, vs, worst_h])
+	_check("EARLY-NO-LIFT", worst_h <= 0.02 and n_under > 0, "%d ticks under rotate speed (60 %% of the stall speed %.1f m/s): highest wheel %.4f m" % [n_under, vs, worst_h])
 	var vtop := 0.0
 	for r in rig.rec:
 		vtop = maxf(vtop, float(r.v))
 	var last_e: Dictionary = rig.rec.back()
 	# NO ASSISTS: nothing lowers the nose for the pilot. Held back from the start the craft sits nose-high in its own drag and does not fly away.
-	_check("EARLY-NO-FLYAWAY", i_h < 0 or vtop < float(last_e.lo), "full pull held 60 s: lifted off %s, top speed %.1f m/s (stall %.1f, flying speed %.1f), nose %+.1f deg, wings carry %d %%" % [str(i_h >= 0), vtop, vs, float(last_e.lo), float(last_e.nose), int(round((1.0 - float(last_e.load)) * 100.0))])
+	notes.append("full pull held 60 s: lifted off %s, top speed %.1f m/s (stall %.1f, flying speed %.1f), nose %+.1f deg, wings carry %d %%" % [str(i_h >= 0), vtop, vs, float(last_e.lo), float(last_e.nose), int(round((1.0 - float(last_e.load)) * 100.0))])   # no verdict: weak engines never fly away with the pull held, 1.6 g engines do; both are physics
 	# ...and it is the pilot's to fix: push the nose down, let it run to flying speed, pull again.
 	var c2 = await park(200.0)
 	rig.w = true
@@ -667,6 +667,8 @@ func brake_run(with_q: bool) -> Dictionary:
 				rig.s_key = true
 				rig.q = with_q
 			return false
+		if not with_q and float(r.lever) <= 0.001:
+			rig.s_key = false   # the coast run: S only until the lever is down (S held at idle is the wheel brake)
 		return String(r.state) == "parked" and not bool(r.roll) and r.v < 0.01)
 	var last: Dictionary = rig.rec.back()
 	var c = rig.craft

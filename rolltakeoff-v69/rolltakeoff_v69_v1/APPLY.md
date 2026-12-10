@@ -1,4 +1,4 @@
-# rolltakeoff_v69 v1: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
+# rolltakeoff_v69 v1.1: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
 
 Fiction: Project Reach is a video game. Ruling (Costa, 9 Dec 2026 22:05Z): "For flying vehicles let's make them take off like normal ones, with
 their landing wheels rolling until they gain the lift they need." Built 9 Dec 2026 by a cloud thread, on top of `stallflight_v69` v1.3.
@@ -66,3 +66,20 @@ Stopping: Q from 82 m/s takes 598 m (Sabre); a landing roll-out from 117 m/s tak
 - NPC pilots keep the old takeoff only if they never send W while parked; unchecked. Not synced over the network.
 - Shift does nothing on the roll. Space in the air is still the old stop-and-descend landing.
 - `engines.gd`, `lance/clips.gd`, `vehsweep/clips.gd`, `doorseat.gd` read `flight_state == "parked"` (some with `landed`); `landed` is false above 0.6 m/s, the rest is unchecked in game.
+
+## v1.1 (10 Dec 00:50Z: Costa's runway pick and the first desert rows). This section wins where it differs from the text above.
+- ENGINES RULED (Costa 9 Dec 23:31Z, card "Stronger engines, about 450 m"): the patcher now writes `values.craft.sabre` and `.longsword` `thrust_static_g` 1.6
+  into `data/v69/stallflight.json` (backup `*.rolltakeoff_v69.bak`, `--revert` puts it back). Flat slab: wheels to 3 m up after 542 m / 10.1 s (Sabre), 487 m / 9.8 s (Bombard).
+- BRAKE KEY: the play build has no Q (`REACH_BFNOQ_V66=on` unbinds it), so the wheel brake is now S held with the lever at the bottom (Q still works where bound).
+- HAND-OVER at 3 m, not 0.8 m: in the desert the flight collision stand-in shoved a nose-high hull 0.4 to 1.0 m out of the ground on the first flight tick and
+  STALLFLIGHT took the shove for its velocity (Bombard thrown up at 59 m/s). At 3 m: handover 1, contact 0, both craft climb away.
+- With 1.6 g engines a pull held from a standstill does fly away (the engines carry part of the weight nose-up); the gauge's early arm now checks only that the
+  nose stays down under rotate speed and that pushing it down recovers.
+- IN-GAME DESERT ROWS (new): `tests/v69rolltakeoff/ri_rolltakeoff.gd` (extends `tests/v68/ri_flight/ri_flight.gd`; real desert, real Sabre / Bombard, real keys and mouse),
+  rows `rt_takeoff`, `rt_handsoff`, `rt_abort` + reds, rows file `ri_rows_cloud.json`, results `RI_ROWS_CLOUD_2026-12-09.txt`: 12 of 12 as wanted on the cloud runner.
+  Needs `REACH_SURVIVAL_V67=off` (survival puts parked craft away). Measured: Sabre 708 m / 11.3 s to 3 m up (off at 127 m/s), Bombard 637 m / 11.0 s;
+  stop from 50 m/s with S: 548 m, 14 s (2 s of that is the lever coming down), pilot can exit.
+- FINDING, the map: no clear runway. Flattest strips within 3 km of Firebase Anvil (0,0): 500 m at (250,-750) heading 202.5, bump 0.09 m; 700 m at (500,-2500) heading 225,
+  bump 0.44 m but a rock at 634 m; the rows used (-1500,2000) heading 315, bump 0.80 m, slope 0.61 deg. A rock on the strip at speed is a crash. The map lane owes a
+  cleared flat strip of about 800 m at the firebase (take-off 640 to 710 m as flown by the test pilot; a landing roll-out from 117 m/s needs about 900 m).
+- Rows owed now: PC frame time on/off, core gate with both switches off, the 12 desert rows on the PC tree, Costa flies it.

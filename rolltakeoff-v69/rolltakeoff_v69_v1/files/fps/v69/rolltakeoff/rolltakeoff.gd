@@ -4,7 +4,7 @@
 ## the wings make lift from the SAME step STALLFLIGHT flies on (FreeFallV68.step_velocity with StallV69's thrust), and the wheels leave the ground when
 ## lift beats weight. NO FLIGHT ASSISTS (Costa 30 Nov): nothing here pulls the nose up, throttles or steers. Hands off it rolls until something stops it.
 ## The ground is the only thing added: it carries what the wings do not, the wheels drag a little, grip sideways, brake on Q, and the tail cannot go
-## below the ground (rotate_max_deg). Once the main wheels are handover_m up, flight_state becomes "flight" and StallV69 gets the velocity untouched.
+## below the ground (rotate_max_deg). The brake is S held with the lever at the bottom (or Q where bound). Once the main wheels are handover_m up, flight_state becomes "flight" and StallV69 gets the velocity untouched.
 ## While it rolls flight_state stays "parked" (gear stays down, no exit: can_exit wants under 0.6 m/s) and the state lives in meta "rt69".
 ## rollland_v69 (second switch): a wheeled craft that comes down on its wheels softer than gear_sink_max_mps, near the ground's angle, rolls out instead
 ## of going to the flight collision rules. Off: touching down in flight is what it was (ground scrape / crash / the Space landing).
@@ -372,7 +372,9 @@ static func _roll(c, s: Dictionary, dt: float, cmd: Dictionary, space_edge: bool
 	var t: Dictionary = c.tuning
 	var seated: bool = bool(c.occupied)
 	var move: Vector2 = cmd.get("move", Vector2.ZERO) if seated else Vector2.ZERO
-	var braking: bool = (seated and bool(cmd.get("brake", false)) and not ctl("nobrake")) or not seated   # an empty rolling craft brakes itself to a stop
+	# The wheel brake: S held with the lever already at the bottom (the build has no Q key: bfnoq_v66), or Q where it is still bound. An empty rolling craft brakes itself.
+	var s_brake: bool = seated and move.y > 0.01 and float(c.throttle) <= 0.001
+	var braking: bool = (seated and (s_brake or bool(cmd.get("brake", false))) and not ctl("nobrake")) or not seated
 	var vel: Vector3 = s.v
 	var spd := vel.length()
 	var nrm: Vector3 = s.n
@@ -484,7 +486,7 @@ static func _roll(c, s: Dictionary, dt: float, cmd: Dictionary, space_edge: bool
 	if c.get("model") != null and c.model is Node3D:
 		(c.model as Node3D).rotation = Vector3.ZERO
 	# --- wheels clear of the ground: flying. STALLFLIGHT takes it from here, velocity untouched.
-	if float(s.h) > val("handover_m", 0.8):
+	if float(s.h) > val("handover_m", 3.0):
 		stats.handover = int(stats.handover) + 1
 		_to_flight(c, s, vel, pos_before, dt, "FLIGHT · W/S throttle · A/D roll")
 		return true
@@ -503,7 +505,7 @@ static func _roll(c, s: Dictionary, dt: float, cmd: Dictionary, space_edge: bool
 	if braking:
 		c.flight_message = "BRAKING · %d m/s" % int(spd)
 	elif not rot_ok:
-		c.flight_message = "ROLL · %d m/s · flying speed %d" % [int(spd), int(ceil(lo))]
+		c.flight_message = "ROLL · %d m/s · flying speed %d · S at idle brakes" % [int(spd), int(ceil(lo))]
 	elif wl > 0.02:
 		c.flight_message = "ROLL · %d m/s · flying speed %d · nose %+.0f° · wings carry %d %%" % [int(spd), int(ceil(lo)), rad_to_deg(rot), int(round((1.0 - wl) * 100.0))]
 	else:
@@ -526,7 +528,7 @@ static func _touchdown(c, s: Dictionary, dt: float) -> bool:
 	if (gr.pts as Array).size() < 3:
 		return false
 	var h: float = n3.global_position.y - float(gr.floor_y)
-	if h > maxf(minf(val("land_catch_m", 0.6), val("handover_m", 0.8) - 0.1), -vel.y * dt * 1.5):   # the wheels reach the ground before the hull does (nose-high the tail boxes sit lower than the wheel line)
+	if h > maxf(minf(val("land_catch_m", 0.6), val("handover_m", 3.0) - 0.1), -vel.y * dt * 1.5):   # the wheels reach the ground before the hull does (nose-high the tail boxes sit lower than the wheel line)
 		return false
 	var nrm := ground_normal(gr.pts)
 	if -vel.dot(nrm) > val("gear_sink_max_mps", 5.0):
