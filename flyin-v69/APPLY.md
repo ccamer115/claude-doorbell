@@ -2,6 +2,15 @@
 
 Costa 10 Dec 02:18Z: "confirmed on the fly it yourself drop in". 6 Dec: dropships fly real flight, no scripted moves. Thread "Build the fly-it-yourself drop-in". Fiction: a video game.
 
+## v1.2 (10 Dec 12:10Z): from the top of the sky, further out
+Costa 11:44Z, playing V68_2: "spawn all the way up ... simulate that you're coming from orbit". 11:52Z: "it was really short ... we can probably go even further out".
+- **The ceiling:** the desert's flight box (state guard, `desert_game_node.gd`: `exterior.bounds` y -800 .. 7,200 m). Above 7,200 m the state guard stops the craft. Nothing else caps height. v1/v1.1 started 300 m above the ground, which was my own number, not the ceiling.
+- **New start:** `start_alt_mode "top"` = 200 m under the box top (7,000 m world, about 6.9 km above the sand). 8.15 km out on bearing 225: `start_dist_m` 9,000 is asked, then pulled in to stay 300 m inside the battle line (+-6,000 m, `vehsweep/edge.gd beyond()`) so the 10 s Super MAC hunt never starts. 160 m/s, nose 20 deg down. Cap 360 s.
+- At 20 deg down and 160 m/s (V68 flight: speed doesn't build in a dive) it sinks about 55 m/s, so about 2 min to the ground unless the pilot dives steeper.
+- `ceiling_m` > 7,200 raises the box top for a higher start (default 0 = leave it). Not tried with the art: the desert fog (exponential, 0.00042) leaves about 5 % of the ground showing through 7 km of air. From the top the ground will look hazy until about 3 km. That's an eye check for P4.
+- `start_alt_mode "agl"` gives back the v1.1 start (`start_agl_m` over the ground).
+- New gauge row `high` (and red nofly): from the top, 30 s hands-off. It comes down 1,642 m, the state guard never stops or jumps it, it never goes over the box top, and it is still seated and holding. The `start` row now also checks the start is within 600 m of the box top. The `crash` row sets 300 m up before the disable (a 7 km fall is too long for the row).
+
 ## What it does (switch ON)
 The opening menu closes and the player is already in the Drawbridge's pilot seat, out over the desert, nose on Firebase Anvil, in FLIGHT mode at speed. From there it is the game's own flight: its own controller and keys, and whatever flight switches are on (stall flight, Shift boost, crash, engine damage). No rails and no assists.
 - **Start (default):** 3.6 km south-west of the pad, 300 m above the highest ground on the first 800 m of the way in, 115 m/s, nose 3 deg down. That is about 35 s of flying at cruise.

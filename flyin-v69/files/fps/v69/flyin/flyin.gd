@@ -51,6 +51,7 @@ var seated_at_start := false
 var start_speed := 0.0
 var start_dist := 0.0
 var start_agl := 0.0
+var box_top := INF               ## the top of the state guard's flight box (game.exterior.bounds); a craft above it is stopped by the guard
 var min_pad_m := 1e9
 var flown_m := 0.0
 var last_pos := Vector3.ZERO
@@ -143,8 +144,8 @@ func _begin() -> void:
 		_finish("no-seat", true)
 		return
 	_build_overlay()
-	_say("start: %s, %s, %.0f m from the pad, %.0f m up, %.0f m/s, base drop %s" % [String(craft.name), String(FL.value("start_mode", "air")),
-		start_dist, start_agl, start_speed, "to arm" if drop_on else "off"])
+	_say("start: %s, %s, %.0f m from the pad, %.0f m up (world %.0f m, box top %.0f m), %.0f m/s, base drop %s" % [String(craft.name), String(FL.value("start_mode", "air")),
+		start_dist, start_agl, craft.global_position.y, box_top, start_speed, "to arm" if drop_on else "off"])
 
 
 ## The seat first, on the pad (the game's own seat entry, the mechanics E calls), then the craft goes to its start in the air.
@@ -186,6 +187,10 @@ func _seat_and_launch() -> bool:
 	var b := deg_to_rad(float(FL.value("approach_bearing_deg", 225.0)))
 	var out := Vector3(sin(b), 0, -cos(b))   # bearing clockwise from north (-z): 225 = south-west
 	var d := float(FL.value("start_dist_m", 3600.0))
+	var Edge = load("res://fps/v66/vehsweep/edge.gd")   # v1.2: never start past the battle line (10 s later the Super MAC hunt starts): pulled in to edge_margin_m inside it
+	var margin := float(FL.value("edge_margin_m", 300.0))
+	while d > 500.0 and float(Edge.beyond(home.origin + out * d)) > -margin:
+		d -= 50.0
 	var p := home.origin + out * d
 	var g := _ground(p.x, p.z, home.origin.y)
 	var top := g
@@ -193,6 +198,15 @@ func _seat_and_launch() -> bool:
 		var q := p - out * (100.0 * k)
 		top = maxf(top, _ground(q.x, q.z, g))
 	p.y = maxf(top, home.origin.y) + float(FL.value("start_agl_m", 300.0))
+	box_top = _box_top()
+	var ceil_m := float(FL.value("ceiling_m", 0.0))
+	if ceil_m > box_top and game.get("exterior") != null:   # raise the state guard's flight box (desert_game_node: y -800 .. 7,200 m) to the asked ceiling
+		var bb: AABB = game.exterior.bounds
+		game.exterior.bounds = AABB(bb.position, Vector3(bb.size.x, ceil_m - bb.position.y, bb.size.z))
+		_say("flight box top raised %.0f -> %.0f m" % [box_top, ceil_m])
+		box_top = ceil_m
+	if String(FL.value("start_alt_mode", "top")) == "top" and box_top < INF:   # Costa 10 Dec 11:44Z: "spawn all the way up ... coming from orbit"
+		p.y = maxf(p.y, box_top - float(FL.value("start_top_margin_m", 200.0)))
 	var yaw := atan2(out.x, out.z)   # nose (-z) toward the pad: -basis.z = -out
 	var pitch := deg_to_rad(float(FL.value("start_pitch_deg", -3.0)))
 	var basis := Basis.from_euler(Vector3(pitch, yaw, 0.0))
@@ -486,6 +500,14 @@ func _bring_out() -> void:
 		craft.global_position.y += float(floor_y) - sand
 	craft.reset_physics_interpolation()
 	_say("brought out of the survival pool (survclear) onto pad %s at %s" % [want if not pad.is_empty() else "(default spot)", str(craft.global_position.round())])
+
+
+func _box_top() -> float:
+	var ex = game.get("exterior")
+	if ex == null or not (ex.get("bounds") is AABB):
+		return INF
+	var b: AABB = ex.bounds
+	return b.position.y + b.size.y
 
 
 func _base_centre() -> Vector3:

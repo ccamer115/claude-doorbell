@@ -5,6 +5,8 @@
 ##   start  menu closes -> the player is in the pilot seat (possession DROPSHIP), the craft is out over the desert (>= 3 km, >= 250 m up, >= 100 m/s,
 ##          FLIGHT), not held, visible with collision and processed (not left put away by survclear_v67); holding() true; then 5 s on its own controller: it flies >= 350 m, stays in the seat, and the survival clock stays at 0.
 ##          reds: noseat, nofly
+##   high   v1.2: from the top of the flight box, 30 s hands-off on the start's nose-down line: it comes down >= 1,500 m, never stopped or
+##          jumped by the state guard (no tick moves it > 20 m or stops it), still seated and holding, nothing past the box top.   red: nofly
 ##   land   SETUP (the one placed step): the craft put back parked on its own pad, pilot still seated (= a touchdown). Then a real E held 1.3 s (the exit hold). Wants: the base drop
 ##          is finished when the craft is at the pad, still holding before E, standing on 4 supports, on foot, holding() false, outcome landed, the survival clock runs after it.   red: nohand
 ##   crash  SETUP: 1 s into the flight the game's own AirDmg.disable (shot down: dead stick). No keys. Wants within 90 s: a crash seen, the player on foot within 40 m of the
@@ -36,7 +38,7 @@ func _initialize() -> void:
 		if s.begins_with("--row="): row = s.substr(6).to_lower()
 		elif s.begins_with("--control="): control = s.substr(10).to_lower()
 		elif s.begins_with("--watchdog="): wd_s = float(s.substr(11))
-	if row not in ["start", "land", "crash", "cap", "skip", "off"]:
+	if row not in ["start", "high", "land", "crash", "cap", "skip", "off"]:
 		_finish("FAIL", "unknown row '%s'" % row)
 		return
 	OS.set_environment("REACH_FLYIN_V69", "off" if row == "off" else "on")
@@ -118,6 +120,7 @@ func _run() -> void:
 		return
 	match row:
 		"start": await _row_start()
+		"high": await _row_high()
 		"land": await _row_land()
 		"crash": await _row_crash()
 		"cap": await _row_cap()
@@ -131,6 +134,8 @@ func _row_start() -> void:
 	if not seated(): fails.append("not seated (seat %s mode %s)" % [str(game.possession.seat), String(game.possession.mode)])
 	if float(fly.start_dist) < 3000.0: fails.append("start %.0f m from the pad" % float(fly.start_dist))
 	if agl() < 250.0: fails.append("agl %.0f" % agl())
+	if String(FL.value("start_alt_mode", "top")) == "top" and float(fly.box_top) < INF and (craft.global_position.y as float) < float(fly.box_top) - 600.0:
+		fails.append("start %.0f m world, the box top is %.0f m (mode top)" % [craft.global_position.y, float(fly.box_top)])
 	if (craft.velocity as Vector3).length() < 100.0: fails.append("speed %.0f" % (craft.velocity as Vector3).length())
 	if String(craft.flight_state) != "flight": fails.append("flight_state %s" % String(craft.flight_state))
 	if bool(craft.paused): fails.append("craft held")
@@ -143,7 +148,7 @@ func _row_start() -> void:
 	if moved < 350.0: fails.append("flew %.0f m in 5 s" % moved)
 	if not seated(): fails.append("left the seat in flight")
 	if clock() > c0 + 0.01: fails.append("survival clock ran %.2f -> %.2f" % [c0, clock()])
-	var txt := "flew %.0f m in 5 s, speed %.0f, agl %.0f, state %s, clock %.2f, start %.0f m / %.0f m up / %.0f m/s" % [moved, (craft.velocity as Vector3).length(), agl(), String(craft.flight_state), clock(), float(fly.start_dist), float(fly.start_agl), float(fly.start_speed)]
+	var txt := "flew %.0f m in 5 s, speed %.0f, agl %.0f, world y %.0f (box top %.0f), state %s, clock %.2f, start %.0f m / %.0f m up / %.0f m/s" % [moved, (craft.velocity as Vector3).length(), agl(), craft.global_position.y, float(fly.box_top), String(craft.flight_state), clock(), float(fly.start_dist), float(fly.start_agl), float(fly.start_speed)]
 	_finish("PASS" if fails.is_empty() else "FAIL", txt + ("" if fails.is_empty() else " | " + "; ".join(fails)))
 
 
@@ -194,6 +199,10 @@ func _row_land() -> void:
 func _row_crash() -> void:
 	_where = "crash setup"
 	await RI.seconds(self, 1.0)
+	var p0: Vector3 = craft.global_position   # SETUP (v1.2: the start is now ~7 km up, too long a fall for this row): 300 m over the ground below, same heading and speed
+	craft.global_position = Vector3(p0.x, float(Terrain.height_at(p0.x, p0.z)) + 300.0, p0.z)
+	craft.reset_physics_interpolation()
+	await RI.frames(self, 2)
 	# SETUP: shot down. The game's own disable (fps/v66/crash/airdmg.gd: dead stick, one side jammed) 300 m up at speed; no keys after that.
 	load("res://fps/v66/crash/airdmg.gd").disable(game, craft, "engine_l", {"label": "gauge"})
 	_log("disabled: state %s agl %.0f speed %.0f" % [String(load("res://fps/v66/crash/airdmg.gd").state(craft)), agl(), (craft.velocity as Vector3).length()])
@@ -245,3 +254,32 @@ func _row_skip() -> void:
 	if d > 2.0: fails.append("body %.1f m from the base spawn" % d)
 	if pad_err > 1.0: fails.append("craft %.1f m from its pad" % pad_err)
 	_finish("PASS" if fails.is_empty() else "FAIL", "on foot %s, body %.2f m from spawn (%s), craft %.2f m from its pad, outcome %s" % [str(on_foot), d, String(fly.spawn_how), pad_err, String(fly.outcome)] + ("" if fails.is_empty() else " | " + "; ".join(fails)))
+
+
+func _row_high() -> void:
+	_where = "high"
+	var y0: float = craft.global_position.y
+	var top := float(fly.box_top)
+	var prev: Vector3 = craft.global_position
+	var jumps := 0
+	var stops := 0
+	var over := 0
+	var k := 0
+	while k < 60 * 30 and seated():
+		await physics_frame
+		k += 1
+		var p: Vector3 = craft.global_position
+		var step := p.distance_to(prev)
+		if step > 20.0: jumps += 1
+		if step < 0.05 and agl() > 50.0: stops += 1
+		if p.y > top: over += 1
+		prev = p
+	var drop := y0 - float(craft.global_position.y)
+	var fails: PackedStringArray = []
+	if y0 < top - 600.0: fails.append("started %.0f m, box top %.0f" % [y0, top])
+	if drop < 1500.0: fails.append("came down only %.0f m in 30 s" % drop)
+	if jumps > 0 or stops > 3: fails.append("state guard: %d jumps, %d stopped ticks" % [jumps, stops])
+	if over > 0: fails.append("%d ticks over the box top" % over)
+	if not seated(): fails.append("not seated")
+	if not holding(): fails.append("handed over in the air")
+	_finish("PASS" if fails.is_empty() else "FAIL", "start y %.0f (box top %.0f), down %.0f m in %.1f s, now agl %.0f, speed %.0f, jumps %d, stops %d" % [y0, top, drop, k / 60.0, agl(), (craft.velocity as Vector3).length(), jumps, stops] + ("" if fails.is_empty() else " | " + "; ".join(fails)))
