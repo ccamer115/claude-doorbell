@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V68 VEHSMOKE patcher: 9 hooks (vehdmg_v58.gd 4, crash/mgr.gd 4, effects.gd 1) + v6: the 4 crash/mgr.gd calls pass the craft / wreck entry + copies files/. Fiction: a video game.
+"""V68 VEHSMOKE patcher: 9 hooks (vehdmg_v58.gd 4, crash/mgr.gd 4, effects.gd 1) + v7: the 4 crash/mgr.gd calls pass the craft / wreck entry + copies files/. Fiction: a video game.
 usage: patch_vehsmoke_v68.py <source_root> [--check]   (idempotent; refuses if an anchor is missing or not unique; keeps CRLF/LF)
 Every hook falls through to the old stamp when vehsmoke_v68 is off."""
 import sys, os, shutil, hashlib
@@ -40,7 +40,7 @@ HOOKS = {
    '\t' + VS + '.prewarm(game)   # V68 VEHSMOKE (vehsmoke_v68): its batch, noise and shader exist before the first damaged vehicle (off: nothing built)\n'),
  ],
 }
-# v6 (sub-switch vehsmoke_more_v68): the crash manager's four calls also pass the craft (c) or the wreck entry (e), so smoke and fire can sit at the engine sockets.
+# v7 (sub-switch vehsmoke_more_v68): the crash manager's four calls also pass the craft (c) or the wreck entry (e), so smoke and fire can sit at the engine sockets.
 # Applied on top of the v5.1 hooks (a tree already patched with v5.1 gets only these). With the sub-switch off the extra argument is not read.
 TAG2 = 'VEHSMOKE MORE'
 Z = '(c as RigidBody3D).linear_velocity if c is RigidBody3D else Vector3.ZERO'
@@ -68,7 +68,7 @@ for rel, pairs in HOOKS.items():
         todo += pairs
     if rel in MORE:
         if TAG2 in src:
-            print('  v6 hooks already in', rel)
+            print('  v7 hooks already in', rel)
         else:
             todo += MORE[rel]
     if not todo:

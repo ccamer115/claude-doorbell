@@ -9,12 +9,12 @@ call %GODOT% --headless --fixed-fps 60 --path . -s res://tests/v68vehsmoke/vehsm
 set VS_MODE=off
 call %GODOT% --headless --fixed-fps 60 --path . -s res://tests/v68vehsmoke/vehsmoke_gauge.gd > vs_off.log 2>&1
 set VS_MODE=on
-for %%C in (samey thick front noview fire25) do (
+for %%C in (samey thick front noview fire25 pointfire) do (
   set VS_CONTROL=%%C
   call %GODOT% --headless --fixed-fps 60 --path . -s res://tests/v68vehsmoke/vehsmoke_gauge.gd > vs_red_%%C.log 2>&1
 )
 set VS_CONTROL=
-rem v6 (sub-switch vehsmoke_more_v68, OFF in data): expected VSM off PASS, on PASS, red nomore FAIL. The seven rows above must read as before.
+rem v7 (sub-switch vehsmoke_more_v68, OFF in data): expected VSM off PASS, on PASS, red nomore FAIL. The seven rows above must read as before.
 set VSM_MODE=off
 call %GODOT% --headless --fixed-fps 60 --path . -s res://tests/v68vehsmoke/vehsmoke_more_gauge.gd > vsm_off.log 2>&1
 set VSM_MODE=on

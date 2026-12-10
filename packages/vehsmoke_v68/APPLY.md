@@ -23,10 +23,10 @@ Fiction: a video game. Costa, 10 Dec 2026, playing V68_2: the Bull's damage smok
 - A new or changed model: `VS_BAKE_ROWS=<row,row>` + the two commands in tools/bake_places.py (about a minute, headless). Nothing is measured at run time.
 - Sizes scale with the vehicle (`scale_ref_half`): Bull = 1 (the approved look), jeeps about 0.5, quads 0.35, Tortoise 2.2.
 - Review pictures: `tests/v68vehsmoke/mad_sheet.gd` (window) + `tools/make_sheet.py` = one contact sheet of every listed vehicle burning. stills/MAD_SHEET_v4.png.
-- Amalgam vehicles and aircraft: see v6 below (sub-switch, OFF).
+- Amalgam vehicles and aircraft: see v7 below (sub-switch, OFF).
 
-## v6: Amalgam vehicles and aircraft (sub-switch `vehsmoke_more_v68`, OFF; idle-lane work, not asked for by Costa; waits for his OK on stills/MORE_SHEET_v6.png)
-`vehsmoke_more_v68` (data/v68/vehsmoke.json flag, env `REACH_VEHSMOKE_MORE_V68=on|off`). **Off = v5.1 exactly**: nothing reads `place_more`, `looks`, `more_options` or a row's `look` / `scale`, and the crash manager's extra argument is ignored. It only works while `vehsmoke_v68` is on.
+## v7: Amalgam vehicles and aircraft (sub-switch `vehsmoke_more_v68`, OFF; idle-lane work, not asked for by Costa; waits for his OK on stills/MORE_SHEET_v7.png)
+`vehsmoke_more_v68` (data/v68/vehsmoke.json flag, env `REACH_VEHSMOKE_MORE_V68=on|off`). **Off = the approved package (v6, moving fires) exactly**: nothing reads `place_more`, `looks`, `more_options` or a row's `look` / `scale`, and the crash manager's extra argument is ignored. It only works while `vehsmoke_v68` is on.
 - `place_more`: a second place table, read only with the sub-switch on. The approved `place` table, the Bull's hand row, the state numbers and the shaders are untouched.
 - Amalgam ground vehicles (10): Flea, Bombardier, Blister Beetle, Dung Beetle, Fire Ant, Silverfish, Millipede, Cockroach, Tarantula, Titan Beetle. Each placed by looking at gridded top and side pictures of its model (`tests/v68vehsmoke/model_views.gd` + `model_views_post.py`), spots in `SPOTS_MORE` in place_bake.gd (new kind `rear` = the rear face), baked with `VS_BAKE_ROWS=more` and merged with `tools/bake_places.py ... --table place_more`. Fire at the drive ports or core, vapour from louvres, intakes and leg roots. The Titan Beetle carries `scale` 6.0 (its half size is 33.7 m; the 2.2 clamp, then 3.4, read as a match on a ship).
 - Amalgam look (`looks.amalgam`, picked by a row's `"look": "amalgam"`): a PLASMA LEAK, not diesel. Thin violet vapour that rises faster and goes sooner; under 20% the flames are white-violet jets, narrower and taller. Same two shaders, colours and multipliers from data, no new assets. Changed from the handoff numbers after the first desert stills: the pale 0.7-alpha vapour vanished against the sand, so it is darker and more saturated at 0.95 of the MAD alpha.
@@ -37,6 +37,8 @@ Fiction: a video game. Costa, 10 Dec 2026, playing V68_2: the Bull's damage smok
 - Review sheet: mad_sheet.gd with `VS_SHEET_MORE=1 VS_SHEET_FRONT=1 VS_SHEET_SETTLE=120 VS_BAKE_ROWS=<rows> VS_SHEET_OPT=gungoose_r5=front VS_SHEET_CRAFT=<actor ids>`, then `tools/make_sheet.py <folder> <out> --front --low`.
 - Known limits: survival dropships were not pictured (parked invisible with survival off); a craft still in the air only smokes once it is disabled, and a parked one drops to a crashed hull at once, so the pictures are of hulls. Timing with many craft burning is not measured (PC row).
 
+- v6 (Costa 10 Dec 18:18Z: "make sure they aren't point fires, meaning they move and seem dynamic"): every fire is a patch, not a point. Three tongues wander over the patch (10% of half size, 0.3 to 1.5 m; bigger on wrecks), each flaring and dying back on its own beat; flames lean and stretch downwind and trail a moving vehicle; sparks fly off and fall; a soft glow flickers at the hottest tongue; the flame picture itself boils (time-animated noise). Shared code (`_feed_fire`, fire shader, flame draw loop), so every vehicle and every later row (Amalgam, aircraft) gets it. Knobs: `fire.tongues, patch_share, patch_m, wander_mps, wind_lean, sway, sparks_per_s, glow_alpha`. Gate VS-DYNAMIC, red `pointfire`. Game files changed vs v5: vehsmoke.gd, vehsmoke.json only (no new hooks). Clip: stills/v6_bull_fire.mp4.
+
 ## Apply
 ```
 python tools/patch_vehsmoke_v68.py <source_root> --check
@@ -45,7 +47,7 @@ python tools/patch_vehsmoke_v68.py <source_root>
 9 hooks: vehdmg_v58.gd (4), v66/crash/mgr.gd (4), systems/effects.gd (1). Each falls through to the old stamp when the switch is off. Idempotent, keeps CRLF/LF, refuses on a missing anchor. New files: fps/v68/vehsmoke/vehsmoke.gd, data/v68/vehsmoke.json, tests/v68vehsmoke/. No new assets, no import pass.
 
 ## Tests
-- `tests/v68vehsmoke/vehsmoke_gauge.gd` (headless, desert row, about 45 s, needs REACH_SURVIVAL_V67=off): VS_MODE on|off, reds VS_CONTROL=samey|thick|front|noview|fire25. Rows in tools/cloud_rows.json.
+- `tests/v68vehsmoke/vehsmoke_gauge.gd` (headless, desert row, about 45 s, needs REACH_SURVIVAL_V67=off): VS_MODE on|off, reds VS_CONTROL=samey|thick|front|noview|fire25|pointfire. Rows in tools/cloud_rows.json.
 - Cloud 10 Dec (V68 fold2 tree): on PASS, off PASS, 5 reds FAIL as wanted (v2). Logs in cloud_results/.
 - `tests/v68vehsmoke/look.gd`: look sheet of the four states on plain boxes (needs a window), for tuning the json.
 

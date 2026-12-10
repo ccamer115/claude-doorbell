@@ -17,7 +17,7 @@ const SPOTS := {
 		"fires": [["front", 0.0, 1.25]],
 		"vents": [["top", -0.9, -3.72], ["top", 0.9, -3.72], ["top", 0.0, -0.43]]},
 }
-## v6 (sub-switch vehsmoke_more_v68, table place_more): the Amalgam ground vehicles, picked by looking at gridded top / side pictures of each model (tests/v68vehsmoke/model_views.gd).
+## v7 (sub-switch vehsmoke_more_v68, table place_more): the Amalgam ground vehicles, picked by looking at gridded top / side pictures of each model (tests/v68vehsmoke/model_views.gd).
 ## Fire = where the drive or core is; vents = its louvres, intakes and leg roots. ["rear", x, y] = the rear face there. A key "row:option" bakes an option row from vehicle "row".
 ## Bake with VS_BAKE_ROWS=<MORE list> and merge with tools/bake_places.py --table place_more.
 const MORE := ["ghost", "wraith", "aa_wraith", "chopper", "prowler", "revenant", "shadow", "spectre", "locust", "scarab", "gungoose_r5:front"]

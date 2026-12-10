@@ -66,6 +66,25 @@ func _board(v) -> void:
 		_unpause()
 	await _frames(10)
 
+## VS_CLIP=<dir>: 4 s of frames (15 a second) of the burning vehicle from behind, to judge that the fire moves.
+func _clip(v) -> void:
+	var dir := OS.get_environment("VS_CLIP")
+	if dir == "":
+		return
+	DirAccess.make_dir_recursive_absolute(dir)
+	var cam := Camera3D.new()
+	root.add_child(cam)
+	cam.fov = 50.0
+	cam.far = 4000.0
+	cam.global_position = v.global_position + v.global_basis.z * 12.5 + Vector3.UP * 5.2 + v.global_basis.x * 4.5
+	cam.look_at(v.global_position + v.global_basis.z * 3.0 + Vector3.UP * 3.2)
+	cam.make_current()
+	for f in 60:
+		for q in 4:
+			await process_frame
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("%s/c%03d.png" % [dir, f])
+	cam.queue_free()
 func _shot(tag: String, v) -> void:
 	if stills == "":
 		return
@@ -210,7 +229,26 @@ func _run() -> void:
 	VS.counters.alpha_max = 0.0
 	VS.counters.size_max = 0.0
 	s.hp = float(s.max) * 0.18
-	await _frames(240)
+	var sp0 := int(VS.counters.sparks)
+	var dmin := Vector3(1e9, 0, 1e9)
+	var dmax := Vector3(-1e9, 0, -1e9)
+	var hmin := 9.0
+	var hmax := 0.0
+	var lean_sum := Vector3.ZERO
+	var lean_n := 0
+	for sm in 12:   # the fire is watched over 4 s, not at one instant
+		await _frames(20)
+		for fl in m.flames:
+			if int(fl.kind) != 0:
+				continue
+			var lq: Vector3 = v.to_local(fl.at0)
+			dmin.x = minf(dmin.x, lq.x); dmin.z = minf(dmin.z, lq.z)
+			dmax.x = maxf(dmax.x, lq.x); dmax.z = maxf(dmax.z, lq.z)
+			lean_sum += fl.lean
+			lean_n += 1
+		for ts in m.seats.values():
+			for tg in ts:
+				hmin = minf(hmin, float(tg.heat)); hmax = maxf(hmax, float(tg.heat))
 	var hot := 0
 	for pf in m.puffs:
 		if float(pf.heat) > 0.5:
@@ -222,10 +260,17 @@ func _run() -> void:
 	var fl_ok := 0
 	for fl in m.flames:
 		var lp: Vector3 = v.to_local(fl.at0)
-		if lp.z > half * 0.45 and absf(lp.x) < 0.8 and lp.y < 2.6:
+		if lp.z > half * 0.45 and absf(lp.x) < 1.0 and lp.y < 2.6:
 			fl_ok += 1
 	_gate("VS-FIREPLACE", m.flames.size() >= 1 and fl_ok == m.flames.size(), "%d of %d flames born at the back middle under the turret" % [fl_ok, m.flames.size()])
+	var spread := maxf(dmax.x - dmin.x, dmax.z - dmin.z)
+	var wa: Array = VS.cfg("wind", [1.3, 0.0, 0.6])
+	var wdir := Vector3(float(wa[0]), 0.0, float(wa[2])).normalized()
+	var lean_w := (lean_sum / float(maxi(1, lean_n))).dot(wdir)
+	_gate("VS-DYNAMIC", lean_n >= 20 and spread >= 0.5 and spread <= 2.0 and hmax - hmin >= 0.4 and lean_w >= 0.5 and int(VS.counters.sparks) - sp0 >= 4,
+		"over 4 s: flames born across %.2f m of deck, tongue heat %.2f to %.2f, lean downwind %.2f m/s, sparks %d (a fire that moves, not a point)" % [spread, hmin, hmax, lean_w, int(VS.counters.sparks) - sp0])
 	_gate("VS-FLAME", int(VS.counters.flames) - fl0 >= 20 and m.flames.size() >= 3 and m.flames.size() <= 24, "at 18%%: flames spawned %d, live %d (small fire)" % [int(VS.counters.flames) - fl0, m.flames.size()])
 	await _shot("burn20", v)
+	await _clip(v)
 	print("VS counters %s" % str(VS.counters))
 	_end("done")

@@ -1,7 +1,7 @@
-## V68 VEHSMOKE v6 gauge for the sub-switch vehsmoke_more_v68 (Amalgam ground rows, aircraft at their engine sockets, option rows, the Amalgam look). Fiction: a video game.
+## V68 VEHSMOKE v7 gauge for the sub-switch vehsmoke_more_v68 (Amalgam ground rows, aircraft at their engine sockets, option rows, the Amalgam look). Fiction: a video game.
 ## Headless, desert row, REACH_SURVIVAL_V67=off, about a minute. VSM_MODE = off (the sub-switch off must be v5.1 exactly) | on. Red: VSM_MODE=on VS_CONTROL=nomore (the sub-switch ignored).
 ## off: VSM-OFF-SAME every vehicle's fire point and vents come from the v5.1 place table alone (worked out here, not by the module); VSM-OFF-LOOK no look, no craft points.
-## on:  VSM-PLACES 10+ place_more ground rows sit inside their own box; VSM-MAD-KEPT every other row is still its v5.1 row; VSM-LOOK an Amalgam tank smokes and burns violet;
+## on:  VSM-PLACES 10+ place_more ground rows sit inside their own box; VSM-MAD-KEPT every other row is still its v5.1 row; VSM-LOOK an Amalgam tank smokes and burns violet; VSM-LOOK-MOVES its fire moves (several birth spots, like the MAD fire);
 ##      VSM-BULL-GREY the Bull beside it does not; VSM-CRAFT-<id> a disabled Drawbridge / Dragonfly drops, and its crashed hull smokes and burns at its engine sockets; VSM-CRAFT-LOOK the Dragonfly's is violet;
 ##      VSM-OPTION the Antelope's front-cowl option moves its fire to the nose only when picked.
 extends SceneTree
@@ -177,12 +177,15 @@ func _run() -> void:
 				if float((pf.c0 as Color).b) > float((pf.c0 as Color).r) * 1.2:
 					violet += 1
 		var fv := 0
+		var seats_seen := {}
 		for fl in m.flames:
 			if fl.has("c1") and float((fl.c1 as Color).b) > 0.6:
 				fv += 1
+				seats_seen[(fl.at0 as Vector3).snappedf(0.05)] = true
 		if v == wr:
 			if on:
 				_gate("VSM-LOOK", n >= 5 and violet == n and fv >= 1 and int(VS.counters.look_puffs) > 0 and int(VS.counters.look_flames) > 0, "Bombardier at 18%%: %d puffs, %d violet, %d violet flames live" % [n, violet, fv])
+				_gate("VSM-LOOK-MOVES", seats_seen.size() >= 3, "its violet flames are born at %d different spots (a moving fire, not a point)" % seats_seen.size())
 			else:
 				_gate("VSM-OFF-LOOK", n >= 5 and violet == 0 and fv == 0 and int(VS.counters.look_puffs) == 0 and int(VS.counters.look_flames) == 0, "Bombardier at 18%%: %d puffs, %d violet, %d violet flames (off: none)" % [n, violet, fv])
 			s.hp = float(s.max)
@@ -237,7 +240,7 @@ func _run() -> void:
 		for fl in m.flames:
 			if (fl.at0 as Vector3).distance_to(e.centre) < float(e.half) * 2.0 + 20.0:
 				fl_near += 1
-				if _near_any(fl.at0, socks, 0.3):
+				if _near_any(fl.at0, socks, 4.5):   # moving fires: tongues wander over a patch (up to about 2.6 m on a big hull) around the socket
 					fl_sock += 1
 		var used: int = int(VS.counters.craft_pts) - cp0
 		print("VSM craft %s hull '%s' age %.1f row '%s' sockets %d" % [cid, String(e.kind), float(e.age), String(e.get("vs_row", "")), socks.size()])

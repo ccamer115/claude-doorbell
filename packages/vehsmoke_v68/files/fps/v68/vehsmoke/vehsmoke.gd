@@ -12,9 +12,9 @@ static var _loaded := false
 static var _flag_cached := -1
 static var override: Dictionary = {}
 static var inst = null
-static var counters := {"calls": 0, "puffs": 0, "dropped": 0, "peak": 0, "alpha_max": 0.0, "size_max": 0.0, "near_min_alpha": 1.0, "own_cut": 0, "flames": 0, "look_puffs": 0, "look_flames": 0, "craft_pts": 0}
-static var control := ""   ## gauge reds only: "samey" (no variation), "thick" (old density), "front" (old place), "noview" (no camera rules), "fire25" (old fire line), "nomore" (sub-switch ignored)
-## v6 sub-switch vehsmoke_more_v68 (env REACH_VEHSMOKE_MORE_V68, OFF = v5.1 exactly): the second table place_more (Amalgam ground vehicles, aircraft by engine socket, options such as
+static var counters := {"calls": 0, "puffs": 0, "dropped": 0, "peak": 0, "alpha_max": 0.0, "size_max": 0.0, "near_min_alpha": 1.0, "own_cut": 0, "flames": 0, "sparks": 0, "look_puffs": 0, "look_flames": 0, "craft_pts": 0}
+static var control := ""   ## gauge reds only: "samey" (no variation), "thick" (old density), "front" (old place), "noview" (no camera rules), "fire25" (old fire line), "pointfire" (one fixed flame point, no lean, no sparks), "nomore" (sub-switch ignored)
+## v7 sub-switch vehsmoke_more_v68 (env REACH_VEHSMOKE_MORE_V68, OFF = v5.1 exactly): the second table place_more (Amalgam ground vehicles, aircraft by engine socket, options such as
 ## the Antelope's front cowl) and the per-row "look" (looks.amalgam = a violet plasma leak) and "scale". Nothing below reads place_more, looks or a row's look/scale unless more() is true.
 static var _more_cached := -1
 static var _row_of: Dictionary = {}    ## source key -> the place row it burns by (its look and scale), kept for the fire call that only has the key
@@ -27,7 +27,9 @@ var mm: MultiMesh
 var puffs: Array = []
 var mm_fire: MultiMesh
 var flames: Array = []
-const FIRE_CAP := 192
+var _cur_lf: Dictionary = {}   ## v7: the look of the fire being fed (set by _feed_fire, read by _add_flame)
+const FIRE_CAP := 384
+var seats: Dictionary = {}   ## per burning source: its fire tongues (wandering offsets, heat)
 var acc: Dictionary = {}
 var rng := RandomNumberGenerator.new()
 var clock := 0.0
@@ -451,12 +453,25 @@ uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 varying vec4 cd;
 void vertex() { cd = INSTANCE_CUSTOM; }
 void fragment() {
-	float y = 1.0 - UV.y;
-	float n = texture(noise_tex, vec2(UV.x * 0.5, UV.y * 0.35) + cd.xy + vec2(0.0, cd.z * 0.6)).r;
-	float w = mix(0.5, 0.1, y);
-	float x = abs(UV.x - 0.5 + (n - 0.5) * 0.4 * y);
-	float a = (1.0 - smoothstep(w * 0.35, w, x)) * smoothstep(0.0, 0.1, y) * (1.0 - smoothstep(0.5, 1.0, y + (n - 0.5) * 0.6));
-	float core = 1.0 - smoothstep(0.0, w * 0.6, x);
+	float a = 0.0;
+	float core = 0.0;
+	if (cd.w > 1.5) {   // glow: a soft round bloom at the seat
+		float r = length(UV - 0.5) * 2.0;
+		a = pow(clamp(1.0 - r, 0.0, 1.0), 2.0);
+	} else if (cd.w > 0.5) {   // spark: a small hot dot
+		float r = length(UV - 0.5) * 2.0;
+		a = 1.0 - smoothstep(0.25, 0.9, r);
+		core = 1.0 - smoothstep(0.0, 0.5, r);
+	} else {   // flame lick: a tongue that narrows to its tip, its edges eaten by noise that runs up it
+		float y = 1.0 - UV.y;
+		float t = TIME * 1.3 + cd.z * 0.6;
+		float n = texture(noise_tex, vec2(UV.x * 0.5, UV.y * 0.35) + cd.xy + vec2(0.0, t)).r;
+		float n2 = texture(noise_tex, vec2(UV.x * 0.9, UV.y * 0.6) + cd.yx + vec2(TIME * 0.21, t * 1.7)).r;
+		float w = mix(0.5, 0.1, y);
+		float x = abs(UV.x - 0.5 + (n - 0.5) * 0.5 * y + (n2 - 0.5) * 0.25 * y);
+		a = (1.0 - smoothstep(w * 0.35, w, x)) * smoothstep(0.0, 0.1, y) * (1.0 - smoothstep(0.45, 1.0, y + (n - 0.5) * 0.7 + (n2 - 0.5) * 0.3));
+		core = 1.0 - smoothstep(0.0, w * 0.6, x);
+	}
 	ALBEDO = COLOR.rgb * (0.6 + 0.9 * core);
 	ALPHA = a * COLOR.a;
 }
@@ -464,30 +479,98 @@ void fragment() {
 	return sh
 
 
+func _disc(r: float) -> Vector3:
+	var a := rng.randf() * TAU
+	var d := sqrt(rng.randf()) * r
+	return Vector3(cos(a) * d, 0.0, sin(a) * d)
+
+
+## A fire is not a point: several tongues wander over a patch around `at`, each flaring and dying back; flames lean with the wind; sparks fly off; a glow flickers at the seat.
 func _feed_fire(key: int, at: Vector3, half: float, state: int, every: float, carrier_vel: Vector3, row := {}) -> void:
 	var F: Dictionary = cfg("fire", {})
 	var LF: Dictionary = (_look(row).get("fire", {}) as Dictionary) if more() else {}   # v6: the row's look (violet plasma jets); {} = the approved orange fire
 	var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
 	if cam != null and cam.global_position.distance_to(at) > float(cfg("far_off_m", 700.0)):
 		return
+	var point := control == "pointfire"
 	var k2 := key ^ 0x5555
-	var a := float(acc.get(k2, rng.randf())) + float(F.get("rate", 16.0)) * every
 	var sc := (float(F.get("wreck_scale", 1.7)) if state >= 2 else 1.0) * (_scale(half, row) if more() else scale_for(half))
-	var fc0 := _col(LF.get("col0"), Color(1.0, 0.82, 0.42))
-	var fc1 := _col(LF.get("col1"), Color(1.0, 0.33, 0.07))
-	var spread := clampf(half * 0.05, 0.15, 0.45) * sc
+	_cur_lf = LF
+	var pm: Array = F.get("patch_m", [0.3, 1.5])
+	var R := clampf(half * float(F.get("patch_share", 0.1)), float(pm[0]), float(pm[1])) * (float(F.get("wreck_scale", 1.7)) if state >= 2 else 1.0)
+	if point:
+		R = 0.0
+	if not seats.has(key):
+		if seats.size() > 200:
+			seats.clear()
+		var ts: Array = []
+		for i in maxi(1, int(F.get("tongues", 3))):
+			ts.append({"off": _disc(R), "tgt": _disc(R), "ph": rng.randf() * TAU, "heat": 1.0})
+		seats[key] = ts
+	var tongues: Array = seats[key]
+	var total := 0.0
+	var step := float(F.get("wander_mps", 0.45)) * sqrt(sc) * every
+	for t in tongues:
+		var to: Vector3 = (t.tgt as Vector3) - (t.off as Vector3)
+		if to.length() <= step or rng.randf() < every * 0.25:
+			t.tgt = _disc(R)   # a tongue reaches its spot, or jumps: the fire licks along the deck
+		else:
+			t.off = (t.off as Vector3) + to.normalized() * step
+		var ph: float = float(t.ph)
+		t.heat = 1.0 if point else clampf(0.62 + 0.55 * sin(clock * 2.3 + ph) * sin(clock * 0.9 + ph * 1.7) + rng.randf_range(-0.12, 0.12), 0.12, 1.25)
+		total += float(t.heat)
+	var wa: Array = cfg("wind", [1.3, 0.0, 0.6])
+	var wind := Vector3(float(wa[0]), 0.0, float(wa[2])) * (0.0 if point else float(F.get("wind_lean", 0.9)))
+	var sway := 0.0 if point else float(F.get("sway", 0.7))
+	var a := float(acc.get(k2, rng.randf())) + float(F.get("rate", 16.0)) * every * (total / float(tongues.size()))
 	while a >= 1.0:
 		a -= 1.0
-		if flames.size() >= FIRE_CAP:
-			flames.pop_front()
-		var life := _r(F.get("life"), 0.3, 0.6) * float(LF.get("life_x", 1.0))
-		if not LF.is_empty():
-			counters.look_flames = int(counters.look_flames) + 1
-		flames.append({"p": at + Vector3(rng.randf_range(-1, 1), 0.0, rng.randf_range(-1, 1)) * spread, "v": Vector3.UP * _r(F.get("rise"), 2.2, 3.6) * float(LF.get("rise_x", 1.0)) * sqrt(sc) + carrier_vel * float(F.get("inherit", 0.9)),
-			"c0": fc0, "c1": fc1, "tall": float(LF.get("tall", 1.7)), "life": life, "left": life, "s0": _r(F.get("size"), 0.5, 0.9) * sc * float(LF.get("width_x", 1.0)), "seed": Vector2(rng.randf(), rng.randf()), "tilt": rng.randf_range(-0.25, 0.25), "flip": 1.0 if rng.randf() < 0.5 else -1.0,
-			"alpha": float(F.get("alpha", 0.9)) * rng.randf_range(0.7, 1.0), "at0": at})
+		var pick := rng.randf() * total
+		var t: Dictionary = tongues[0]
+		for tt in tongues:
+			pick -= float(tt.heat)
+			if pick <= 0.0:
+				t = tt
+				break
+		var h: float = float(t.heat)
+		var life := _r(F.get("life"), 0.3, 0.6) * lerpf(0.75, 1.2, h) * float(LF.get("life_x", 1.0))
+		var seat: Vector3 = at + (t.off as Vector3) + Vector3(rng.randf_range(-1, 1), 0.0, rng.randf_range(-1, 1)) * (0.12 * sc if not point else 0.0)
+		_add_flame({"p": seat, "lean": Vector3.UP * _r(F.get("rise"), 2.2, 3.6) * float(LF.get("rise_x", 1.0)) * sqrt(sc) * lerpf(0.7, 1.2, h) + wind, "cv": carrier_vel * float(F.get("inherit", 0.9)), "sway": sway, "ph": rng.randf() * TAU,
+			"life": life, "left": life, "s0": _r(F.get("size"), 0.5, 0.9) * sc * lerpf(0.6, 1.25, h) * float(LF.get("width_x", 1.0)), "seed": Vector2(rng.randf(), rng.randf()), "flip": 1.0 if rng.randf() < 0.5 else -1.0,
+			"alpha": float(F.get("alpha", 0.9)) * rng.randf_range(0.7, 1.0), "at0": seat, "kind": 0})
 		counters.flames += 1
 	acc[k2] = a
+	if point:
+		return
+	# sparks: thrown up and sideways, carried by the wind, falling back
+	var k3 := key ^ 0x3333
+	var sa := float(acc.get(k3, rng.randf())) + float(F.get("sparks_per_s", 3.0)) * every * (total / float(tongues.size()))
+	while sa >= 1.0:
+		sa -= 1.0
+		var t2: Dictionary = tongues[rng.randi() % tongues.size()]
+		var sl := rng.randf_range(0.7, 1.4)
+		_add_flame({"p": at + (t2.off as Vector3) + Vector3.UP * 0.3 * sc, "lean": Vector3(rng.randf_range(-1.4, 1.4), rng.randf_range(3.0, 5.5) * sqrt(sc), rng.randf_range(-1.4, 1.4)) + wind, "cv": carrier_vel * 0.5, "sway": 0.0, "ph": 0.0,
+			"life": sl, "left": sl, "s0": rng.randf_range(0.07, 0.14) * sqrt(sc), "seed": Vector2.ZERO, "flip": 1.0, "alpha": 1.0, "at0": at, "kind": 1})
+		counters.sparks += 1
+	# glow: a soft bloom at the hottest tongue, re-laid every call so it flickers with the heat
+	var hot: Dictionary = tongues[0]
+	for tt in tongues:
+		if float(tt.heat) > float(hot.heat):
+			hot = tt
+	var gl := every * 2.4
+	_add_flame({"p": at + (hot.off as Vector3) + Vector3.UP * 0.25 * sc, "lean": Vector3.ZERO, "cv": carrier_vel, "sway": 0.0, "ph": 0.0, "life": gl, "left": gl, "s0": (R + 0.5 * sc) * 2.6, "seed": Vector2.ZERO, "flip": 1.0,
+		"alpha": float(F.get("glow_alpha", 0.16)) * float(hot.heat), "at0": at, "kind": 2})
+
+
+func _add_flame(f: Dictionary) -> void:
+	if not _cur_lf.is_empty():   # v7: this feed's look colours ride every flame, spark and glow it adds
+		f["c0"] = _col(_cur_lf.get("col0"), Color(1.0, 0.74, 0.32))
+		f["c1"] = _col(_cur_lf.get("col1"), Color(1.0, 0.28, 0.05))
+		f["tall"] = float(_cur_lf.get("tall", 1.7))
+		counters.look_flames = int(counters.look_flames) + 1
+	if flames.size() >= FIRE_CAP:
+		flames.pop_front()
+	flames.append(f)
 
 
 func _r(pair, dflt_a: float, dflt_b: float) -> float:
@@ -651,19 +734,36 @@ func _process(dt: float) -> void:
 		if float(fl.left) <= 0.0:
 			flames.remove_at(i)
 			continue
-		fl.p = (fl.p as Vector3) + (fl.v as Vector3) * fdt
+		if int(fl.kind) == 1:
+			fl.lean = (fl.lean as Vector3) + Vector3.DOWN * 5.0 * fdt   # sparks fall back
+		var sw: float = float(fl.sway)
+		var fph: float = float(fl.ph)
+		fl.p = (fl.p as Vector3) + ((fl.lean as Vector3) + (fl.cv as Vector3) + Vector3(sin(clock * 5.0 + fph), 0.0, cos(clock * 4.1 + fph * 1.3)) * sw) * fdt
 	for fl in flames:
+		if fn >= FIRE_CAP:
+			break
 		var u: float = clampf(1.0 - float(fl.left) / float(fl.life), 0.0, 1.0)
-		var w: float = float(fl.s0) * lerpf(0.75, 1.2, u)
-		var fa: float = float(fl.alpha) * smoothstep(0.0, 0.1, u) * pow(1.0 - u, 1.2)
+		var kind: int = int(fl.kind)
+		var w: float = float(fl.s0) * (lerpf(0.75, 1.2, u) if kind == 0 else 1.0)
+		var fa: float = float(fl.alpha) * (smoothstep(0.0, 0.1, u) * pow(1.0 - u, 1.2) if kind != 2 else sin(u * PI))
 		var fp: Vector3 = fl.p
 		if view:
 			fa *= smoothstep(near0, near1, cp.distance_to(fp))
-		var fb: Basis = (cb * Basis(Vector3.BACK, float(fl.tilt))).scaled_local(Vector3(w * float(fl.flip), w * float(fl.tall), w))
-		var fc: Color = (fl.c0 as Color).lerp(fl.c1, u)
+		var tilt := 0.0
+		if kind == 0:   # the card leans the way the flame is going (wind, sway), as seen from the camera
+			var lv: Vector3 = (fl.lean as Vector3) + Vector3(sin(clock * 5.0 + float(fl.ph)), 0.0, cos(clock * 4.1 + float(fl.ph) * 1.3)) * float(fl.sway)
+			var pr := Vector2(cb.x.dot(lv), cb.y.dot(lv))
+			if pr.length_squared() > 0.0001:
+				tilt = clampf(atan2(-pr.x, pr.y), -0.9, 0.9)
+		var hgt: float = w * (float(fl.get("tall", 1.7)) if kind == 0 else 1.0)
+		var fb: Basis = (cb * Basis(Vector3.BACK, tilt)).scaled_local(Vector3(w * float(fl.flip), hgt, w))
+		var fc: Color = Color(1.0, 0.74, 0.32).lerp(Color(1.0, 0.28, 0.05), u) if kind != 1 else Color(1.0, 0.75, 0.35).lerp(Color(1.0, 0.3, 0.05), u)
+		if fl.has("c0"):   # v7: the row's look (violet plasma); flames, sparks and glow alike
+			fc = (fl.c0 as Color).lerp(fl.c1, u)
 		fc.a = fa
-		mm_fire.set_instance_transform(fn, Transform3D(fb, fp + Vector3.UP * (w * 0.6)))
+		var lift: Vector3 = (fb.y.normalized() * (w * 0.6)) if kind == 0 else Vector3.ZERO
+		mm_fire.set_instance_transform(fn, Transform3D(fb, fp + lift))
 		mm_fire.set_instance_color(fn, fc)
-		mm_fire.set_instance_custom_data(fn, Color(fl.seed.x, fl.seed.y, u, 0.0))
+		mm_fire.set_instance_custom_data(fn, Color(fl.seed.x, fl.seed.y, u, float(kind)))
 		fn += 1
 	mm_fire.visible_instance_count = fn

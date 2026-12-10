@@ -6,7 +6,7 @@ var demo
 
 func _initialize() -> void:
 	OS.set_environment("REACH_VEHSMOKE_V68", "on")
-	if OS.get_environment("VS_SHEET_MORE") != "":   # v6: the sub-switch (Amalgam rows, aircraft, options). VS_SHEET_CRAFT=<actor ids>: also disable those parked craft and picture them.
+	if OS.get_environment("VS_SHEET_MORE") != "":   # v7: the sub-switch (Amalgam rows, aircraft, options). VS_SHEET_CRAFT=<actor ids>: also disable those parked craft and picture them.
 		OS.set_environment("REACH_VEHSMOKE_MORE_V68", "on")   # VS_SHEET_OPT=<row=option,...>: a second picture of that row with the option picked. VS_SHEET_SETTLE=<frames> waited at each camera place.
 	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
 	for r in load("res://tests/v67net/net_row.gd")._rows(doc):

@@ -2,7 +2,7 @@
 """V68 VEHSMOKE: merge a place bake into data/v68/vehsmoke.json. Fiction: a video game.
 1) godot --headless --fixed-fps 60 --path <source> -s res://tests/v68vehsmoke/place_bake.gd > bake.log   (REACH_SURVIVAL_V67=off; VS_BAKE_ROWS=a,b,c for other rows)
 2) python tools/bake_places.py bake.log <source>/data/v68/vehsmoke.json [--force row,row] [--table place_more]
-v6: VS_BAKE_ROWS=more bakes the Amalgam ground vehicles and the option rows; merge those with --table place_more (the sub-switch's table; craft:* rows there are hand-written and kept).
+v7: VS_BAKE_ROWS=more bakes the Amalgam ground vehicles and the option rows; merge those with --table place_more (the sub-switch's table; craft:* rows there are hand-written and kept).
 Rows in KEEP were placed by hand and approved by Costa: never overwritten unless named in --force. A new vehicle = add its row id to VS_BAKE_ROWS and run both steps."""
 import sys, json
 KEEP = {"scorpion"}

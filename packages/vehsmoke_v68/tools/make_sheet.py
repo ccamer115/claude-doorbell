@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tile the mad_sheet.gd pictures into one labelled contact sheet. usage: make_sheet.py <folder> <out.png> [--front] [--cols N] [--low]. Fiction: a video game.
---front uses the front three-quarter picture (<row>_front.png) for rows listed in FRONT (engine in the nose). v6: Amalgam rows, option rows (<row>@<option>.png), craft (craft_<id>.png)."""
+--front uses the front three-quarter picture (<row>_front.png) for rows listed in FRONT (engine in the nose). v7: Amalgam rows, option rows (<row>@<option>.png), craft (craft_<id>.png)."""
 import sys, os
 from PIL import Image, ImageDraw, ImageFont
 NAMES = {"warthog_lrv": "Coyote", "warthog_gauss": "Coywolf", "warthog_rocket": "Lobo", "warthog_troop": "Dingo", "mongoose": "Jackrabbit", "mongoose_r5": "Jackrabbit", "gungoose_r5": "Antelope (approved: middle)",
@@ -16,7 +16,7 @@ ORDER = ["scorpion", "grizzly", "rhino", "cobra", "wolverine", "siltback", "elep
 FRONT = {"gungoose_r5", "gungoose_r5@front", "mongoose", "mongoose_r5", "siltback"}
 src, out = sys.argv[1], sys.argv[2]
 front = "--front" in sys.argv
-low = "--low" in sys.argv   # v6 pictures sit lower in the frame
+low = "--low" in sys.argv   # v7 pictures sit lower in the frame
 cols = int(sys.argv[sys.argv.index("--cols") + 1]) if "--cols" in sys.argv else 4
 def pic(i):
     f = os.path.join(src, i + "_front.png")
