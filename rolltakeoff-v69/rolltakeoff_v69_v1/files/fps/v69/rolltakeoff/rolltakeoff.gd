@@ -433,7 +433,7 @@ static func _roll(c, s: Dictionary, dt: float, cmd: Dictionary, space_edge: bool
 			nv -= right * (lat - move_toward(lat, 0.0, val("grip_g", 0.8) * G * wl * dt))   # tyres hold sideways up to their grip; past it, a skid
 		var along := nv.length()
 		if along > 0.0001:
-			var decel := (val("wheel_drag_g", 0.03) + (val("brake_g", 0.6) if braking else 0.0)) * G * wl
+			var decel := (val("wheel_drag_g", 0.03) + (val("brake_g", 1.0) if braking else 0.0)) * G * wl
 			nv *= wheel_slow(along, decel, dt) / along
 		var fwd_g := -b.z
 		if nv.dot(fwd_g) < 0.0:
@@ -528,7 +528,7 @@ static func _touchdown(c, s: Dictionary, dt: float) -> bool:
 	if (gr.pts as Array).size() < 3:
 		return false
 	var h: float = n3.global_position.y - float(gr.floor_y)
-	if h > maxf(minf(val("land_catch_m", 0.6), val("handover_m", 3.0) - 0.1), -vel.y * dt * 1.5):   # the wheels reach the ground before the hull does (nose-high the tail boxes sit lower than the wheel line)
+	if h > maxf(minf(val("land_catch_m", 2.5), val("handover_m", 3.0) - 0.1), -vel.y * dt * 1.5):   # the wheels reach the ground before the hull does (nose-high the tail boxes sit lower than the wheel line)
 		return false
 	var nrm := ground_normal(gr.pts)
 	if -vel.dot(nrm) > val("gear_sink_max_mps", 5.0):
@@ -545,11 +545,11 @@ static func _touchdown(c, s: Dictionary, dt: float) -> bool:
 		FF.warn_hud(c, 0)
 	c.flight_state = "parked"
 	s.roll = true
-	s.v = vel - nrm * minf(0.0, vel.dot(nrm))
+	s.v = vel   # untouched: the wheels may still be up to land_catch_m above the ground; the sink is judged when they really touch (gear_sink_max_mps)
 	s.thr = float(c.throttle)
 	s.rot = clampf(deg_to_rad(nose), 0.0, deg_to_rad(val("rotate_max_deg", 14.0)))
 	s.n = nrm
-	s.h = 0.0
+	s.h = maxf(h, 0.03)   # not on the wheels yet
 	c.roll_velocity = 0.0
 	return true
 

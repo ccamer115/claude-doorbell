@@ -1,4 +1,4 @@
-# rolltakeoff_v69 v1.4: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
+# rolltakeoff_v69 v1.5: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
 
 Fiction: Project Reach is a video game. Ruling (Costa, 9 Dec 2026 22:05Z): "For flying vehicles let's make them take off like normal ones, with
 their landing wheels rolling until they gain the lift they need." Built 9 Dec 2026 by a cloud thread, on top of `stallflight_v69` v1.3.
@@ -101,3 +101,16 @@ Rerun on v1.4: flat gauge 20 PASS / 20 reds FAIL, 0 script errors; desert rows 1
 Module and patcher unchanged. `ri_rolltakeoff.gd`: sets `REACH_FREEFALL_V68=on` (stall flight goes ON only together with the V68 free fall) and adds RT-INSIDE-MAP to
 `rt_takeoff` (the rows end about 1.2 km from the map centre; edge check 5,800 m). Cloud on v1.4c + driver v2.15: flat gauge 20 PASS / 20 reds FAIL, 0 script errors;
 desert rows 12 of 12 as wanted (slower here now, 3 min a row: give each 900 s). FOLD NOTE: turn on stallflight_v69, freefall_v68, rolltakeoff_v69 and rollland_v69 together.
+
+## v1.5 (10 Dec 12:15Z): wheel landings flown in the desert on the gravel strip (ridgefix_v68 v1.3). This section wins where it differs.
+Costa approved wheel landings (10 Dec 02:18Z). New row `rt_land` in `ri_rolltakeoff.gd` (real Sabre / Bombard, real mouse and keys from a seeded approach 1,200 m out, 60 m up),
+rows file `ri_rows_land_cloud.json` (6 rows, need `REACH_RIDGEFIX_V68=on`), results `RI_ROWS_LAND_CLOUD_2026-12-10.txt`. New option `--strip=cx,cz,compass_heading,len`.
+What the first landings showed, and the MODULE changes (data + code defaults):
+- `land_catch_m` 0.6 -> 2.5: the flight collision stand-in held the Bombard's hull off the ground with its wheels still 1.0 to 1.3 m up (and refused nose-up turns from 2.2 m),
+  so the wheels never got their turn and it crashed. The wheels now take over 2.5 m up; the velocity is left untouched there and the 5 m/s sink limit is judged when they really touch.
+- `brake_g` 0.6 -> 1.0: a 116 m/s touch-down needed 1,030 m to stop; the strip is 900 m.
+Cloud (stallflight v1.4c, driver v2.15, ridgefix v1.3 baked without the png import pass): landing rows 6 of 6 as wanted. Sabre: down at 112 m/s, sink 3.6 m/s, 83 m in, stopped at
+746 m of 900. Bombard: 100 m/s, 2.5 m/s, 273 m in, stopped at 796 m. Reds (`REACH_ROLLLAND_V69=off`): both crash, as wanted. Take-off on the gravel: Sabre about 913 m with the
+test pilot (13 m past the end; its pull is slow), Bombard 651 m. Regression: flat gauge 20 PASS / 20 reds FAIL; the 12 earlier desert rows 12 of 12.
+Notes: the strip is CENTRED on (250,-750) (start (422,-1166), end (78,-334)), compass heading 202.5; the ground rises 40 m behind its start, so approaches come in over the far end.
+Fighters touch down fast because stall speed is 28 % of top speed (STALLFLIGHT's `vref_top_frac`): 900 m is tight for both the Sabre's take-off and its landing.
