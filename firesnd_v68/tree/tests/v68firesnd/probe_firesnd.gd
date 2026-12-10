@@ -182,7 +182,8 @@ func _shot(v: Node, pitch: float, cam_d: float) -> Dictionary:
 	_snap()
 	var impact: Array = []
 	var land := Vector3.INF
-	var seen_none_far := (v.shells as Array).size() <= shells0   # the shell already landed inside the trigger frame (a very near shot): it lands at ~0 m
+	if (v.shells as Array).size() > shells0:   # seen at launch: a shell that lands before the first frame check (a very near shot) keeps this, ~0 m
+		land = (v.shells as Array).back().pos
 	var t := 0.0
 	while t < 4.0:
 		await process_frame
@@ -202,7 +203,7 @@ func _shot(v: Node, pitch: float, cam_d: float) -> Dictionary:
 		fdb.append(f.db)
 		far_from_muzzle = maxf(far_from_muzzle, float(f.from_muzzle))
 	return {"fired": not fire.is_empty(), "fire": fire, "impact": impact, "fire_db": _sum_db(fdb) if not fdb.is_empty() else -80.0, "lis_to_muzzle": lis.distance_to(mxf.origin),
-		"aim_d": float(v.turret_pitch), "land_d": mxf.origin.distance_to(land) if land != Vector3.INF else (0.0 if fire.size() > 0 and seen_none_far else 9999.0), "max_from_muzzle": far_from_muzzle}
+		"aim_d": float(v.turret_pitch), "land_d": mxf.origin.distance_to(land) if land != Vector3.INF else 9999.0, "max_from_muzzle": far_from_muzzle}
 
 
 func _print_shot(tag: String, r: Dictionary) -> void:
