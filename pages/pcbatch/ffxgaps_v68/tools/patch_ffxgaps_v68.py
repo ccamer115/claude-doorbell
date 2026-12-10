@@ -5,6 +5,7 @@ Puts the FFX02 skinned-merge fixes into a game tree, all behind three NEW switch
   ffx02_childfollow_v68, ffx02_shearpose_v68, ffx02_crumpledark_v68   (they act only where ffx02_hullparts_v66 / a skinned merge is on)
 - fps/v66/ffx02/skin_follow.gd, hull.gd: replaced whole, ONLY if the tree's file is the base this was built on (V68 fold2, sha below, line ends
   ignored). Another base = REFUSED for that file: merge by hand from tools/skin_follow.diff / hull.diff.
+- FIX1 (10 Dec 05:40Z): tests/v66ffx02/probe_ffx02_wreck.gd replaced the same way (base c7946324; tools/probe_ffx02_wreck.diff).
 - fps/v66/crash/hulldmg.gd: three hook lines by anchor. data/v66/ffx02/ffx02.json: the three flags, false.
 - tests/v68/r4bcheck/, data/v68/r4bcheck/: the probe files copied.
 --check changes nothing and says what it would do. Running it twice is safe (SAME)."""
@@ -13,7 +14,8 @@ import hashlib, os, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(os.path.dirname(HERE), "tree")
 BASE = {"fps/v66/ffx02/skin_follow.gd": "de474cfaf21bdd14948f46d74d19e8cb00aec7f1587a155353566efa44983044",
-        "fps/v66/ffx02/hull.gd": "c9d558b64eb8e005ea0c02cbe17a0345a5fd924f074ce3501357a73c823ac589"}
+        "fps/v66/ffx02/hull.gd": "c9d558b64eb8e005ea0c02cbe17a0345a5fd924f074ce3501357a73c823ac589",
+        "tests/v66ffx02/probe_ffx02_wreck.gd": "c7946324031919db41417b567cd2007d48c2b1252596e237081533a6e975ec72"}   # FIX1: the wreck probe (name match, pose as drawn)
 COPY = ["tests/v68/r4bcheck/probe_r4b_gaps.gd", "tests/v68/r4bcheck/probe_r4b_on.gd", "data/v68/r4bcheck/D77_GROUP_NODES.txt"]
 HL = 'load("res://fps/v66/ffx02/hull.gd")'
 HOOKS = [  # (name, anchor lines, new line(s), before/after)

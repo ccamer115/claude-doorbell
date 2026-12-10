@@ -43,7 +43,8 @@ for r in $ROWS; do case $r in
  crash) run crash_wreck PASS "$ON" 600 --headless --fixed-fps 60 --script res://tests/v66/crash/test_crash.gd -- --arm=wreck
         run crash_flare PASS "$ON" 600 --headless --fixed-fps 60 --script res://tests/v66/crash/test_crash.gd -- --arm=flare;;
  wreck) run wreck PASS "$ON" 900 --script res://tests/v66ffx02/probe_ffx02_wreck.gd
-        run wreck_RED_tpose FAIL "$ON" 900 --script res://tests/v66ffx02/probe_ffx02_wreck.gd -- --red=tpose;;
+        run wreck_RED_tpose FAIL "$ON" 900 --script res://tests/v66ffx02/probe_ffx02_wreck.gd -- --red=tpose
+        run wreck_RED_shearpose_off FAIL "$ON REACH_FFX02_SHEARPOSE_V68=off" 900 --script res://tests/v66ffx02/probe_ffx02_wreck.gd;;   # FIX1: WRECK-POSE (T1) sees the lost squash
  seated) run seated_on INFO "$ON" 900 --script res://tests/v68draw/probe_drawcraft.gd
         run seated_off INFO "$OFF" 900 --script res://tests/v68draw/probe_drawcraft.gd
         grep -h "DRAWC-CRAFT pelican" "$O/seated_on.log" "$O/seated_off.log" | tee -a "$S";;
