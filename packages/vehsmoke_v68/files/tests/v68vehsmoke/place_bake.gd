@@ -56,9 +56,9 @@ const SPOTS_MORE := {
 		"fires": [["top", 0.0, -0.95]],
 		"vents": [["top", -0.22, -0.95], ["top", 0.22, -0.7]]},
 }
-## Extra fields a baked row carries: the Amalgam look, and the Titan Beetle's own size factor (its half size is 33.7 m; the 2.2 clamp would read as a match on a ship).
+## Extra fields a baked row carries: the Amalgam look, and the Titan Beetle's own size factor (its half size is 33.7 m; the 2.2 clamp, and 3.4 after it, read as a match on a ship in the desert stills).
 const EXTRA := {"ghost": {"look": "amalgam"}, "wraith": {"look": "amalgam"}, "aa_wraith": {"look": "amalgam"}, "chopper": {"look": "amalgam"}, "prowler": {"look": "amalgam"}, "revenant": {"look": "amalgam"},
-	"shadow": {"look": "amalgam"}, "spectre": {"look": "amalgam"}, "locust": {"look": "amalgam"}, "scarab": {"look": "amalgam", "scale": 3.4}}
+	"shadow": {"look": "amalgam"}, "spectre": {"look": "amalgam"}, "locust": {"look": "amalgam"}, "scarab": {"look": "amalgam", "scale": 6.0}}
 var demo
 
 func _initialize() -> void:

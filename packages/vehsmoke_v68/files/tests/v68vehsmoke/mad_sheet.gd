@@ -65,9 +65,7 @@ func _run() -> void:
 		var cw: Array = Array(OS.get_environment("VS_SHEET_CRAFT").split(","))
 		for c in demo.aircraft:
 			if cw.has(String(c.get("actor_id"))) and c.visible and not crafts.has(c):
-				AD.disable(demo, c, "hull", {})
 				crafts.append(c)
-				print("SHEET craft %s disabled %s" % [String(c.get("actor_id")), str(AD.disabled(c))])
 	var settle := int(OS.get_environment("VS_SHEET_SETTLE")) if OS.get_environment("VS_SHEET_SETTLE") != "" else 0
 	for i in 260:
 		await physics_frame
@@ -111,26 +109,36 @@ func _run() -> void:
 					root.get_texture().get_image().save_png("%s/%s@%s%s.png" % [out, a[0], a[1], String(view[0])])
 				print("SHEET saved %s option %s" % [a[0], a[1]])
 	var CM = load("res://fps/v66/crash/mgr.gd").get_for(demo)
-	for c in crafts:   # a disabled parked craft drops and becomes a crashed hull: the picture is of that hull (it may have slid)
+	for c in crafts:   # a disabled parked craft drops and becomes a crashed hull within a second; that hull lasts about a minute, so each craft is disabled just before its own picture
 		var hc: float = VD._half(c)
 		var wmid: Vector3 = VD._centre(c)
 		var bas: Basis = c.global_basis
-		for w in CM.wrecks:
-			if String(w.craft_id) == String(c.name) and w.node != null and is_instance_valid(w.node):
-				wmid = w.centre
-				bas = (w.node as Node3D).global_basis
-		var dc: float = maxf(9.0, hc * 1.25)
+		cam.global_position = wmid + Vector3(hc, hc * 0.6, hc)
+		cam.look_at(wmid)
+		cam.make_current()
+		AD.disable(demo, c, "hull", {})
+		var found := false
+		for i in 900:
+			await physics_frame
+			for w in CM.wrecks:
+				if String(w.craft_id) == String(c.name) and w.node != null and is_instance_valid(w.node) and float(w.age) > 5.0:
+					wmid = w.centre
+					bas = (w.node as Node3D).global_basis
+					found = true
+			if found:
+				break
+		var dc: float = hc * 1.15 + 6.0
 		var zb: Vector3 = Vector3(bas.z.x, 0.0, bas.z.z).normalized()
 		var xb: Vector3 = Vector3.UP.cross(zb)
 		cam.global_position = wmid + zb * dc * 0.85 + xb * dc * 0.55 + Vector3.UP * dc * 0.4
 		cam.look_at(wmid + Vector3.UP * hc * 0.1)
 		cam.make_current()
-		for i in maxi(settle, 240):
+		for i in 150:
 			await physics_frame
 		for i in 3:
 			await process_frame
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png("%s/craft_%s.png" % [out, String(c.get("actor_id"))])
-		print("SHEET saved craft %s half %.1f state %s" % [String(c.get("actor_id")), hc, String(AD.state(c))])
+		print("SHEET saved craft %s half %.1f state %s hull %s" % [String(c.get("actor_id")), hc, String(AD.state(c)), str(found)])
 	print("SHEET done %d" % vs.size())
 	quit(0)
