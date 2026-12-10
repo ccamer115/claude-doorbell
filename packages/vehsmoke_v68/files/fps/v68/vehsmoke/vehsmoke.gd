@@ -62,6 +62,11 @@ static func cfg(key: String, dflt = 0.0):
 	return (_d.get("values", {}) as Dictionary).get(key, dflt)
 
 
+## Size factor for a vehicle: 1 at the Bull's half size (the approved look), smaller on jeeps and quads, bigger on the Tortoise.
+static func scale_for(half: float) -> float:
+	return clampf(half / maxf(0.1, float(cfg("scale_ref_half", 6.13))), float(cfg("scale_min", 0.35)), float(cfg("scale_max", 2.2)))
+
+
 static func _state(i: int) -> Dictionary:
 	return (cfg("states", {}) as Dictionary).get(str(clampi(i, 0, 3)), {})
 
@@ -298,7 +303,7 @@ func _feed_fire(key: int, at: Vector3, half: float, state: int, every: float, ca
 		return
 	var k2 := key ^ 0x5555
 	var a := float(acc.get(k2, rng.randf())) + float(F.get("rate", 16.0)) * every
-	var sc := float(F.get("wreck_scale", 1.7)) if state >= 2 else 1.0
+	var sc := (float(F.get("wreck_scale", 1.7)) if state >= 2 else 1.0) * scale_for(half)
 	var spread := clampf(half * 0.05, 0.15, 0.45) * sc
 	while a >= 1.0:
 		a -= 1.0
@@ -358,12 +363,14 @@ func _spawn(key: int, at: Vector3, half: float, state: int, S: Dictionary, carri
 		puffs.pop_front()
 		counters.dropped += 1
 	var m: Array = S.get("size0_m", [0.4, 1.2])
+	var k := scale_for(half)
+	m = [float(m[0]) * k, float(m[1]) * k]
 	var size0 := clampf(half * float(S.get("size0", 0.12)), float(m[0]), float(m[1])) * rng.randf_range(0.7, 1.35)
 	var grow := _r(S.get("grow"), 2.0, 2.8)
 	var life := _r(S.get("life"), 1.8, 2.6)
 	var rise := _r(S.get("rise"), 1.4, 2.2)
 	var alpha := float(S.get("alpha", 0.2)) * rng.randf_range(0.65, 1.0)
-	var size_max := float(S.get("size_max_m", 3.0))
+	var size_max := float(S.get("size_max_m", 3.0)) * k
 	var ang := rng.randf() * TAU
 	var spin := rng.randf_range(0.25, 0.9) * (1.0 if rng.randf() < 0.5 else -1.0)
 	var flip := 1.0 if rng.randf() < 0.5 else -1.0

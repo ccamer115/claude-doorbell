@@ -126,6 +126,29 @@ func _run() -> void:
 		_gate("VS-OFF", c1 - c0 >= 40 and not built and (VS == null or int(VS.counters.puffs) == 0), "old smoke stamps %d, new batch built %s" % [c1 - c0, str(built)])
 		_end("done")
 		return
+	# ---- every vehicle with a place row: its fire point and vents sit inside its own box ----
+	var FFp = load("res://fps/v58/foefire_v58.gd")
+	var pl: Dictionary = VS.cfg("place", {})
+	var rows_ok := 0
+	var rows_bad: Array = []
+	var seen_rows := {}
+	for c in demo.veh58:
+		var rid := String(c.row.get("id", ""))
+		if seen_rows.has(rid) or not pl.has(rid):
+			continue
+		seen_rows[rid] = true
+		var bx: AABB = FFp._local_box(c).grow(0.15)
+		var hh: float = FFp.half_size(c)
+		var pts: Array = [VS.place(c, hh, VD._centre(c), Vector3.ZERO, false)] + VS.vents(c, hh, VD._centre(c))
+		var ok_row := pts.size() >= 3
+		for p in pts:
+			if not bx.has_point(c.to_local(p)):
+				ok_row = false
+		if ok_row:
+			rows_ok += 1
+		else:
+			rows_bad.append(rid)
+	_gate("VS-PLACES", rows_ok >= 10 and rows_bad.is_empty(), "%d placed vehicles have their fire point and 2+ vents inside their own box; bad: %s" % [rows_ok, str(rows_bad)])
 	# ---- smoking (40%) ----
 	var m = VS.inst
 	_gate("VS-PREWARM", m != null and is_instance_valid(m), "the batch exists before any damage")
