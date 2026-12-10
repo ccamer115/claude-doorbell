@@ -8,7 +8,8 @@ extends SceneTree
 ##   BR-FOOT    on foot 300 m from the start the other way, vitals.damage kills him; after the death camera: the same three checks
 ##   BR-BLOCK   as BR-FOOT, but a 3 m crate stands on the start (a parked vehicle, wreck or marine there in play): the old reset_player refuses
 ##              ("Review start obstructed; position retained") and the body stays at the death spot = Costa's 10 Dec bug. ON: a ring spot by the start.
-## Red control: REACH_BASERESPAWN_V68=off (BR-SWITCH and BR-BLOCK fail: respawn at the death spot).
+## v1.1 (Costa 10 Dec 12:05Z): "the base" = Command's courtyard (S4G.spawn_point, s4gspawn_v67); every death row also needs < 46 m from Command (0, 0).
+## Red controls: REACH_BASERESPAWN_V68=off (all death rows fail) | REACH_BASERESPAWN_CONTROL=oldstart (v1's game start (29, 78), 83 m out: rows fail on Command).
 const Terrain := preload("res://sim/v66/desert/terrain.gd")
 var game
 var fails := 0
@@ -34,7 +35,10 @@ func _check(name: String, ok: bool, msg: String) -> void:
 		fails += 1
 
 
-func _start() -> Vector3:
+func _start() -> Vector3:   ## v1.1: the spot Costa wants = Command's courtyard (S4G.spawn_point), judged independently of baserespawn's own target()
+	var c = load("res://fps/v67/s4g/s4g.gd").spawn_point()
+	if c != null:
+		return c
 	var s: Dictionary = game.review_starts.get("demo", {})
 	return Vector3(s.position[0], s.position[1], s.position[2]) if not s.is_empty() else Vector3.INF
 
@@ -60,7 +64,8 @@ func _judge(row: String, died_at: Vector3, how: String) -> void:
 	var d_death := Vector2(p.x, p.z).distance_to(Vector2(died_at.x, died_at.z))
 	var foot := String(game.possession.mode) == "ON_FOOT"
 	var BR = load("res://fps/v68/baserespawn/baserespawn.gd")
-	_check(row, foot and d_start < 15.0 and d_death > 100.0, "%s; died at %s, now %s, %.1f m from start %s, %.1f m from death spot, mode %s, msg '%s', stats %s" % [how,
+	var d_cmd := Vector2(p.x, p.z).length()   # Firebase Command stands at (0, 0); its wall ring is 46.8 m out
+	_check(row, foot and d_start < 15.0 and d_cmd < 46.0 and d_death > 100.0, "%s; %.1f m from Command centre; died at %s, now %s, %.1f m from start %s, %.1f m from death spot, mode %s, msg '%s', stats %s" % [how, d_cmd,
 		str(died_at.round()), str(p.round()), d_start, str(st.round()), d_death, String(game.possession.mode), String(game.possession.message), str(BR.stats)])
 
 

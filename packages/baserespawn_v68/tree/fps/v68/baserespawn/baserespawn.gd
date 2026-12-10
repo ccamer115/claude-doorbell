@@ -7,14 +7,14 @@ extends RefCounted
 ## "Review start obstructed; position retained" and the body stays where it died; the deployed-Elephant respawn then picks the Elephant
 ## nearest the DEATH spot. Here: the player always ends at the base start (review_starts "demo"), or a ring spot round it, or (last) the start forced
 ## onto the floor under it. Never the death spot.
-## Red control (gauges only): switch off.
+## Red controls (gauges only): switch off; REACH_BASERESPAWN_CONTROL=oldstart.
 const PATH := "res://data/v68/baserespawn.json"
 const Recovery := preload("res://fps/systems/recovery.gd")
 
 static var _d: Dictionary = {}
 static var _flags: Dictionary = {}
 static var stats := {"calls": 0, "already": 0, "start": 0, "ring": 0, "forced": 0, "released": 0, "elephant_kept": 0,
-	"last_died_at": Vector3.ZERO, "last_at": Vector3.ZERO, "last_way": ""}
+	"last_died_at": Vector3.ZERO, "last_at": Vector3.ZERO, "last_way": "", "last_target": ""}
 
 
 static func _data() -> Dictionary:
@@ -54,13 +54,45 @@ static func reset() -> void:
 	_flags = {}
 
 
-## The base start (review_starts "demo": the desert puts Demo.player_start() there = the Firebase Anvil start, 15 m clear of every wall).
+## The base spot, first that exists (v1.1, Costa 10 Dec 12:05Z: "I didn't spawn where the base was. I want to spawn in the fire base"):
+##   1 Command's open courtyard by its door = S4G.spawn_point() (s4gspawn_v67, survival; the spot the drop-in used to hand the body back at)
+##   2 Command's crew deck (dropin.json spawn_building + spawn_local, a ray finds the building's own floor)
+##   3 review_starts "demo" (v1; in the desert = anvil_player_start (29, 78), 83 m south of Command, OUTSIDE its walls: the V68_2 miss)
+## Red control (gauges only): REACH_BASERESPAWN_CONTROL=oldstart = v1 (always 3).
+static func control() -> String:
+	return OS.get_environment("REACH_BASERESPAWN_CONTROL").strip_edges().to_lower()
+
+
 static func target(game) -> Dictionary:
+	if control() != "oldstart":
+		var S4G = load("res://fps/v67/s4g/s4g.gd")
+		var c = S4G.spawn_point()
+		if c != null:
+			return {"pos": c, "yaw": deg_to_rad(float(S4G.spawn_yaw_deg(180.0))), "how": "command courtyard"}
+		var deck = _command_deck(game)
+		if deck != null:
+			return {"pos": deck, "yaw": 0.0, "how": "command crew deck"}
 	var rs = game.get("review_starts")
 	if rs is Dictionary and (rs as Dictionary).has("demo"):
 		var s: Dictionary = rs["demo"]
-		return {"pos": Vector3(s.position[0], s.position[1], s.position[2]), "yaw": float(s.get("yaw", 0.0))}
+		return {"pos": Vector3(s.position[0], s.position[1], s.position[2]), "yaw": float(s.get("yaw", 0.0)), "how": "game start"}
 	return {}
+
+
+static func _command_deck(game):
+	var dj = JSON.parse_string(FileAccess.get_file_as_string("res://data/v67/dropin.json")) if FileAccess.file_exists("res://data/v67/dropin.json") else null
+	if not (dj is Dictionary) or not (game is Node) or not (game as Node).is_inside_tree():
+		return null
+	var b := (game as Node).get_tree().root.find_child(String(dj.get("spawn_building", "B_firebase_command")), true, false)
+	if not (b is Node3D):
+		return null
+	var sl: Array = dj.get("spawn_local", [0.0, 1.0, 0.0])
+	var want: Vector3 = (b as Node3D).global_transform * Vector3(float(sl[0]), float(sl[1]), float(sl[2]))
+	var q := PhysicsRayQueryParameters3D.create(want + Vector3.UP * float(dj.get("spawn_floor_max_m", 12.0)), want - Vector3.UP * 3.0, 1)
+	var hit := (b as Node3D).get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty() and hit.collider is Node and ((b as Node).is_ancestor_of(hit.collider) or hit.collider == b):
+		return (hit.position as Vector3) + Vector3.UP * 0.1
+	return null
 
 
 ## The death doors call this after reset_player and the Elephant respawn. elephant_placed = the Elephant respawn moved him.
@@ -78,6 +110,7 @@ static func apply(game, died_at: Vector3, elephant_placed: bool = false) -> bool
 		return false
 	var player: CharacterBody3D = game.player
 	var pos: Vector3 = t.pos
+	stats.last_target = String(t.get("how", ""))
 	var pm = game.get("possession")
 	if pm != null and String(pm.get("mode")) != "ON_FOOT" and pm.has_method("release"):
 		pm.release()   # still seated (reset_player refused, release_crew off): out first, so the seat's door can't put him back by the wreck

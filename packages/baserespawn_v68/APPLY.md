@@ -1,4 +1,16 @@
-# baserespawn_v68: after a death you respawn at the base, never where you died
+# baserespawn_v68 v1.1: after a death you respawn INSIDE Firebase Anvil (Command's courtyard), never where you died
+
+## v1.1 (10 Dec ~12:20Z), Costa 12:05Z on V68_2: "I spawned in a different place, but I didn't spawn where the base was. I want to spawn in the fire base."
+- v1 sent the body to review_starts "demo" = the desert's anvil_player_start (29, 78): 83 m south of Command, OUTSIDE Command's wall ring (46.8 m),
+  by the Supply Depot. The drop-in used to hand the body over in Command's courtyard (S4G.spawn_point, s4gspawn_v67); with the V69 fly-in replacing
+  the drop-in nobody does, and the death respawn never did.
+- v1.1 target, first that exists: (1) Command's courtyard by its door, S4G.spawn_point() = (0, floor, 4), yaw 180 (s4gspawn_v67, ON in the bats);
+  (2) Command's crew deck (dropin.json spawn_building/spawn_local, floor ray); (3) the old game start. Ring fallback + forced floor unchanged.
+- Upgrade from v1 (V68_2): run the patcher again (hooks report ALREADY, the 3 files are re-copied) or copy tree/ (vitals.gd/foefire_v58.gd unchanged from v1).
+- Gauge v1.1 also requires every death row to end < 46 m from Command (0, 0) and < 15 m from the courtyard. New red `REACH_BASERESPAWN_CONTROL=oldstart` (= v1).
+- Cloud 10 Dec ~12:25Z: ON PASS 4/4 (vehicle death 300 m out -> (0, 46, 4), 4 m from Command centre; on foot -> same; courtyard blocked -> 4 m ring spot, 5.7 m from centre).
+  Red off FAIL 4 rows; red oldstart FAIL 3 rows (83 m from Command = the V68_2 miss). Logs results/.
+
 
 Fiction: Project Reach is a video game. Ask (Costa, 10 Dec 01:13Z): "I respawn where I die. So now I'm just getting killed over and over again by the same unit. I should respawn at the base."
 
@@ -22,7 +34,7 @@ A) `python -I tools\patch_baserespawn_v68.py <source> --check` then without --ch
 B) copy `tree\` over `<source>` ONLY if the two originals match SHAS.txt (fold2 shas).
 Then add `set "REACH_BASERESPAWN_V68=on"` to PLAY.bat / MENU.bat (and any survival bat). Recommended ON for V68_1.
 
-## Gauge (cloud Linux, V68 fold2 tree + V68_PLAY.bat env, headless) - ALL GREEN 10 Dec ~01:35Z
+## v1 gauge (cloud Linux, V68 fold2 tree + V68_PLAY.bat env, headless) - ALL GREEN 10 Dec ~01:35Z
 `godot --headless --fixed-fps 60 --path . -s res://tests/v68baserespawn/probe_baserespawn.gd` with PLAY.bat env + `REACH_BASERESPAWN_V68=on`
 - ON: PASS 4/4. BR-VEH: Warthog bought, moved 300 m out, knocked out -> on foot at the start, 302 m from the death spot.
   BR-FOOT: killed on foot 300 m out -> at the start. BR-BLOCK: crate on the start, killed 277 m out -> 4.0 m from the start (ring), "Respawned at Firebase Anvil". 82 s, 3.4 GB.
