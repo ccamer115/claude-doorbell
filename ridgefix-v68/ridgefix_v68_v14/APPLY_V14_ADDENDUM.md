@@ -1,0 +1,10 @@
+# RIDGEFIX_V68 v1.4 (10 Dec 2026, Costa 12:17Z "lengthen the 900 m strip") - later sections win over APPLY.md and the v1.3 addendum
+Same switch REACH_RIDGEFIX_V68=on, same apply (`python -I apply_ridgefix_v68.py "<source>"`, ~6 min) + Godot IMPORT PASS (4 pngs). Replaces v1.3's data folder.
+Change: the fighter strip moves to naturally flat open ground SW of Anvil and is 1,100 m x 60 m (gravel, rocks cleared 20 m out):
+  end A (-1368.6, 2013.4) at 27.5 m  ->  end B (-691.4, 1146.6) at 14.1 m; centre (-1030, 1580), heading 38 deg (A->B), graded to the
+  ground's own 0.7 deg fall (1.2 %), at most 0.83 m of cut/fill. 3 deg approach clears the ground by 3.2 m (A) / 4.4 m (B). 1.9 km from Anvil.
+  The v1.3 900 m strip by Anvil is gone (it was cut 34 m into a slope; stretched to 1,100 m its approach would be blocked by 20.8 m).
+  RF_RUNWAY_SITE=both keeps both, =anvil the old one (apply env) if Costa picks that on his card.
+Gate rows: apply prints RFROAD-ALL and RFSTRIP-ALL: PASS (new). Then test_dterr_rf, test_desnav_rim, drive_up_rf (--fixed-fps 60 -- --secs=900).
+Cloud (results/v14_gates): DTERR PASS, DESNAV 0/76 PASS, RFROAD PASS, RFSTRIP PASS (surface 0.02 m off its line, 0 rocks, clear 3.2 m);
+red: the in-place 1,100 m version fails RFSTRIP (approach blocked by 20.8 m) (results/v14_gates/RFSTRIP_red_anvil1100.txt). Roads unchanged from v1.3.
