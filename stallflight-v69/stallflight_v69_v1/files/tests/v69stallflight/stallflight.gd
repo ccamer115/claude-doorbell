@@ -92,7 +92,7 @@ var craft_id := "dropship"
 var kk := 1.0   # this craft's top speed over the Drawbridge's 225: every speed in the arms scales with it
 const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "longsword", "trebuchet": "vulture"}
 var sets: Dictionary = {}
-const MUST := {"unit": ["UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
+const MUST := {"unit": ["UNIT-ALTFADE", "UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
 	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
 	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
 
@@ -274,6 +274,7 @@ func arm_unit() -> void:
 	var t0 := SF.thrust_g(0.0, 225.0, base, 0.9)
 	var t1 := SF.thrust_g(225.0, 225.0, base, 0.9)
 	var th := SF.thrust_g(112.5, 225.0, base, 0.9)
+	_check("UNIT-ALTFADE", absf(SF.static_at(500.0, 1.6, 1000.0, 4000.0, 0.6) - 1.6) < 0.001 and absf(SF.static_at(1600.0, 1.6, 1000.0, 4000.0, 0.6) - 1.4) < 0.001 and absf(SF.static_at(2200.0, 1.6, 1000.0, 4000.0, 0.6) - 1.2) < 0.001 and absf(SF.static_at(9000.0, 1.6, 1000.0, 4000.0, 0.6) - 0.6) < 0.001 and absf(SF.static_at(9000.0, 1.6, 0.0, 0.0, 0.6) - 1.6) < 0.001, "fighter push 1.6 g to 1 km, 1.4 at 1.6 km, 1.2 at 2.2 km, 0.6 from 4 km; no fade when off")
 	_check("UNIT-THRUST", absf(t0 - 0.9) < 0.001 and absf(SF.thrust_g(0.0, 225.0, base, 0.3) - base) < 0.001 and absf(t1 - base) < 0.001 and th < t0 and th > minf(t1, t0) - 0.001 and base > 0.3 and base < 1.0,
 		"standstill %.2f g, half speed %.2f g, top speed %.3f g = level drag %.3f g" % [t0, th, t1, base])
 	var vs := SF.stall_mps(90.0, lg)

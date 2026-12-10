@@ -158,6 +158,17 @@ logs state, position and distance if the craft leaves 'ok' in the air.
 - New lever `thrust_fade_frac` (default 1.0 = no change; optional 5th argument of `StallV69.thrust_g`): tried 0.7, 0.5, 0.3 with 1.6:
   the climb still does not stall (it hangs on thrust under the stall angle). The fix that works is not having 1.6 in the air at all.
 
+## v1.4 (10 Dec 01:40Z: Costa's height fade for fighter engines, 10 Dec 00:59Z)
+Costa: "a fake altitude thing where the higher they go up, the weaker their engines get. So still the 1.6 G push for the takeoff, but
+then as they get like above a kilometer or something, it goes down to 1.4, 1.2 to the point where they'll stall."
+- `StallV69.static_at`: a craft's `thrust_static_g` is whole up to `alt_fade_from_m` and weakens in a straight line to `alt_static_g`
+  at `alt_fade_to_m`. Height is world height minus `alt_zero_y` (0), not height over the dunes. Default off (0); set in this package's
+  data for `sabre` and `longsword`: from 1,000 m, to 4,000 m, down to 0.6 g (1.4 g at 1.6 km, 1.2 g at 2.2 km). Top speed unchanged.
+- The 1.6 g itself is still written by rolltakeoff_v69's patcher (it keeps these rows: it only sets `thrust_static_g`).
+- Cloud, with `--set=thrust_static_g=1.6 --h=300`: `climb --craft=sabre` PASS (stalls after 49.8 s, nose falls through, flying again
+  15 s later), `climb --craft=bombard` PASS (44.5 s); red `--set=alt_fade_from_m=0` FAILS. `unit` has UNIT-ALTFADE. All other arms PASS.
+- Not checked in the game. Above 4 km a fighter has its ordinary engines and cannot hold level under about 150 m/s (Sabre).
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.

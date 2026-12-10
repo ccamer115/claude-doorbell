@@ -104,6 +104,14 @@ static func thrust_g(v: float, top: float, base_g: float, static_g: float, fade:
 	return lerpf(static_g, base_g, k)
 
 
+## HEIGHT FADE (Costa 10 Dec 00:59Z, fighters): the standstill push is whole up to `from_m` of height and weakens in a straight line to `high_g`
+## at `to_m` ("above a kilometer ... 1.4, 1.2 to the point where they'll stall"). from_m <= 0 or to_m <= from_m = no fade.
+static func static_at(h: float, static_g: float, from_m: float, to_m: float, high_g: float) -> float:
+	if from_m <= 0.0 or to_m <= from_m or static_g <= high_g:
+		return static_g
+	return lerpf(static_g, high_g, clampf((h - from_m) / (to_m - from_m), 0.0, 1.0))
+
+
 ## The level stall speed: where full lift (CL 1) just carries the weight.
 static func stall_mps(vr: float, lift_g: float) -> float:
 	return vr / sqrt(maxf(0.0001, lift_g))
@@ -236,7 +244,9 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
 	var f_fwd := clampf(tops.y / tops.x, 0.0, 1.0)
 	s.thr = float(s.thr) + ((0.0 if braking else float(c.throttle)) - float(s.thr)) * (1.0 - exp(-dt / maxf(0.01, val("spool_s", 0.8))))
 	var base := level_drag_g(top, vr, lift_g, drag_g, induced)
-	var tg := thrust_g(spd, top, base, val("thrust_static_g", 0.6) * f_fwd, val("thrust_fade_frac", 1.0))
+	var st_g := static_at((c as Node3D).global_position.y - val("alt_zero_y", 0.0), val("thrust_static_g", 0.6), val("alt_fade_from_m", 0.0), val("alt_fade_to_m", 0.0), val("alt_static_g", 0.6))
+	s.st_g = st_g
+	var tg := thrust_g(spd, top, base, st_g * f_fwd, val("thrust_fade_frac", 1.0))
 	var over := keep.duplicate()
 	over["damage_drag_g"] = 0.0
 	over["thrust_g"] = tg
