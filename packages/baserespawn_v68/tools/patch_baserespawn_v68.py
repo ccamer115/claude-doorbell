@@ -24,11 +24,19 @@ def main():
         p = os.path.join(src, rel)
         b = open(p, "rb").read().decode("utf-8")
         if revert:
+            # v1.2: undo by text (NEW -> OLD), never by copying the .bak back: a .bak carried in from an older tree (the hook already
+            # present, so apply said ALREADY and wrote no new .bak) would roll back other folded changes in that file. The .bak is removed.
+            if NEW in b:
+                open(p, "wb").write(b.replace(NEW, OLD).encode("utf-8")); print("REVERTED", rel)
+            elif MARK in b:
+                print("REVERT MISS", rel, "(hook text edited by hand; left as is)"); bad += 1
+            else:
+                print("NOT APPLIED", rel)
             if os.path.exists(p + ".baserespawn_v68.bak"):
-                shutil.copy2(p + ".baserespawn_v68.bak", p); print("REVERTED", rel)
+                os.remove(p + ".baserespawn_v68.bak"); print("REMOVED", rel + ".baserespawn_v68.bak")
             continue
         if MARK in b:
-            print("ALREADY", rel); continue
+            print("ALREADY", rel + ("  (an old .baserespawn_v68.bak is here from an earlier apply; revert does not use it)" if os.path.exists(p + ".baserespawn_v68.bak") else "")); continue
         n = b.count(OLD)
         print(("OK   " if n == 1 else "MISS ") + rel + " anchor x%d sha %s" % (n, hashlib.sha256(b.encode()).hexdigest()[:16]))
         if n != 1:
@@ -40,7 +48,7 @@ def main():
         for rel in COPIES:
             q = os.path.join(src, rel)
             if os.path.exists(q): os.remove(q); print("REMOVED", rel)
-        return 0
+        return 1 if bad else 0
     if bad:
         print("FAIL: %d anchor(s) missing, nothing written" % bad if check else "FAIL: %d anchor(s) missing" % bad); return 1
     if not check:

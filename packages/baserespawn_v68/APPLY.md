@@ -44,3 +44,9 @@ Logs results/ (BR_on.log, BR_red_off.log, SUMMARY.txt); rows results_rows.json.
 ## PC rows owed (logic only, no timing)
 1. Apply --check on the V68_1 tree. 2. ON row + off red (exit 0 / 1). 3. Costa: die out in the field (on foot and in a vehicle) -> stand at Firebase Anvil.
 Perf: nothing per frame; runs only at a death.
+
+## v1.2 patcher (10 Dec ~12:30Z, PC finding: a foefire_v58.gd.baserespawn_v68.bak left behind differed from the reverted file)
+Cause: apply writes the .bak only when it patches. On a tree that already had the hook (V68_2 carries v1) it says ALREADY and writes none, so a
+.bak there came from an earlier apply on an older tree. The old --revert copied that .bak back, which would roll back other folded changes in foefire.
+Fix: --revert now undoes the hook by text (the inserted lines out, nothing else touched), deletes any .bak, and exits 1 if the hook was hand-edited.
+Checked: apply, plant a stale .bak, revert -> both files back to the fold2 shas (99ce1256 / 0bebf42b), .baks gone, re-apply clean. Game files unchanged from v1.1.
