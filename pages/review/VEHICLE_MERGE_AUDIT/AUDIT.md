@@ -1,13 +1,14 @@
-# Vehicle draw audit, laptop master (Claude2, 10 Dec 2026 ~01:25Z)
+# Vehicle draw audit, laptop master (Claude2, 10 Dec 2026, corrected ~01:35Z)
 
-Method: headless Godot. Each drivable or flyable vehicle's model is resolved the way the game does it today (ground: the v65 packages; air: the craft rows after the FFX02 row_over, every switch as it is on the master). The tool counts the visible surfaces, which are the draws per vehicle before shadows.
+Method: headless Godot. Each drivable or flyable vehicle's model is resolved the way the game does it today (ground: the v65 packages; air: the craft rows after the FFX02 row_over, every switch as it is on the master). The model goes into the tree and runs two frames, so its own root script builds; the Sabre merges itself to 17 draws in _ready. The tool then counts the visible surfaces, which are the draws per vehicle before shadows.
 - **moving:** surfaces under a node the model's clips animate, or under a node the game moves by name.
 - **floor:** the number of rigid groups, which is the best an atlas merge can reach. The group x material column is the floor without an atlas.
 - **alt:** existing merged swaps that are OFF.
+- **Correction:** the first list said the Sabre drew 418. That count was taken before its runtime merge ran.
+- **Parked craft** in the desert are merged by drawmerge.gd. A craft someone is flying draws everything listed here.
 
 | kind | id | vehicle | draws | moving | static | materials | rigid groups (atlas floor) | group x material (no-atlas floor) |
 |---|---|---|---|---|---|---|---|---|
-| air | sabre | sabre | 418 | 135 | 283 | 12 | 94 | 105 |
 | air | lich | Lich / pilot | 416 | 193 | 223 | 7 | 133 | 169 |
 | air | pelican | D77 Pelican / pilot | 383 | 266 | 117 | 2 | 137 | 138 |
 | alt | pelican | Drawbridge R4b full (ffx02, OFF) | 383 | 266 | 117 | 2 | 139 | 140 |
@@ -38,6 +39,7 @@ Method: headless Godot. Each drivable or flyable vehicle's model is resolved the
 | ground | chopper | Barukaza Chopper | 21 | 21 | 0 | 7 | 5 | 21 |
 | air | longsword | C709 Longsword / pilot | 21 | 9 | 12 | 12 | 6 | 21 |
 | ground | shadow | Ruwaa Shadow | 18 | 18 | 0 | 6 | 4 | 18 |
+| air | sabre | sabre | 17 | 12 | 5 | 3 | 12 | 14 |
 | ground | prowler | Qavardu Prowler | 16 | 16 | 0 | 7 | 3 | 16 |
 | ground | spectre | Wuzum Spectre | 16 | 16 | 0 | 6 | 3 | 16 |
 | alt | pelican | Drawbridge R4b merged (ffx02, OFF) | 14 | 14 | 0 | 2 | 5 | 6 |
