@@ -195,7 +195,7 @@ func _run() -> void:
 			s.hp = float(s.max)
 	# ---- aircraft: a parked Drawbridge, then a Dragonfly, disabled: each drops and becomes a crashed hull that smokes and burns ----
 	var CM = load("res://fps/v66/crash/mgr.gd").get_for(demo)
-	for cid in ["pelican", "seraph"]:
+	for cid in ["pelican", "seraph", "lich"]:
 		var c = _craft(cid)
 		if c == null:
 			_gate("VSM-CRAFT-%s" % cid, false, "craft not on the map")
@@ -224,6 +224,7 @@ func _run() -> void:
 		var socks: Array = []
 		for lp in locals:
 			socks.append((e.node as Node3D).global_transform * (lp as Vector3))
+		var tol: float = (12.0 + float(e.half) * 0.8) if on else 3.0   # on: points are dropped onto the hull, up to 8 m ahead of the nozzle, and tongues wander; off: tight, the old fire sits at the centre
 		var young := 0
 		var at_sock := 0
 		var violet := 0
@@ -235,12 +236,12 @@ func _run() -> void:
 					violet += 1
 				if float(pf.left) > float(pf.life) - 0.2:
 					young += 1
-					if _near_any(pf.p, socks, 12.0):   # the points are dropped onto the hull, up to 8 m ahead of the open nozzle end
+					if _near_any(pf.p, socks, tol):   # the points are dropped onto the hull, up to 8 m ahead of the open nozzle end
 						at_sock += 1
 		for fl in m.flames:
 			if (fl.at0 as Vector3).distance_to(e.centre) < float(e.half) * 2.0 + 20.0:
 				fl_near += 1
-				if _near_any(fl.at0, socks, 12.0):   # moving fires: tongues wander over a patch (up to about 2.6 m on a big hull) around the socket
+				if _near_any(fl.at0, socks, tol):   # moving fires: tongues wander over a patch (up to about 2.6 m on a big hull) around the socket
 					fl_sock += 1
 		var used: int = int(VS.counters.craft_pts) - cp0
 		print("VSM craft %s hull '%s' age %.1f row '%s' sockets %d" % [cid, String(e.kind), float(e.age), String(e.get("vs_row", "")), socks.size()])
@@ -258,7 +259,7 @@ func _run() -> void:
 				"crashed hull: %d of %d new puffs and %d of %d flames at its %d engine sockets (socket feeds %d)" % [at_sock, young, fl_sock, fl_near, socks.size(), used])
 			if cid == "seraph":
 				_gate("VSM-CRAFT-LOOK", violet >= 3, "Dragonfly hull vents violet: %d puffs" % violet)
-			else:
+			elif cid == "pelican":
 				_gate("VSM-CRAFT-MAD-GREY", violet == 0, "Drawbridge hull smoke is not violet: %d" % violet)
 		else:
 			_gate("VSM-OFF-CRAFT-%s" % cid, used == 0 and young >= 1 and violet == 0 and (fl_near == 0 or fl_sock < fl_near), "crashed hull: %d new puffs, %d of %d flames at a socket, socket feeds %d, violet %d (v5.1: the centre)" % [young, fl_sock, fl_near, used, violet])

@@ -175,13 +175,18 @@ static func _on_hull(node: Node3D, lp: Vector3) -> Vector3:
 		return lp
 	var b: Basis = node.global_basis
 	var p: Vector3 = node.global_transform * lp
-	for step in [0.0, 1.0, 2.0, 3.0, 4.5, 6.0, 8.0]:
+	var tall := 8.0
+	for sh in (node as CollisionObject3D).get_children():   # a hull taller than the ray (the Leech): the second pass starts above its whole body, so the point lands on the roof over the engine
+		if sh is CollisionShape3D:
+			tall = maxf(tall, absf(((sh as CollisionShape3D).position).y) * 2.0 + 12.0)
+	for step_h in [[0.0, 8.0], [1.0, 8.0], [2.0, 8.0], [3.0, 8.0], [4.5, 8.0], [6.0, 8.0], [8.0, 8.0], [0.0, tall], [3.0, tall], [8.0, tall]]:
+		var step: float = step_h[0]
 		for side in [0.0, 1.0, -1.0]:
 			var o: Vector3 = p - b.z * step + b.x * side * (0.0 if step == 0.0 else 1.0)
-			var from: Vector3 = o + Vector3.UP * 8.0
+			var from: Vector3 = o + Vector3.UP * float(step_h[1])
 			var ex: Array = []
 			for tries in 6:   # other bodies above or inside (riders, a neighbour's wing): skip them
-				var q := PhysicsRayQueryParameters3D.create(from, o + Vector3.DOWN * 8.0)
+				var q := PhysicsRayQueryParameters3D.create(from, o + Vector3.DOWN * float(step_h[1]))
 				q.exclude = ex
 				var hit: Dictionary = sp.intersect_ray(q)
 				if hit.is_empty():
