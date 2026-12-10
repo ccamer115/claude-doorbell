@@ -43,6 +43,7 @@ func _initialize() -> void:
 	for a in OS.get_cmdline_user_args():
 		if String(a) == "--jets":
 			jets_arg = true
+	keep_freefall_env = OS.get_cmdline_user_args().has("--oldfall")
 	super._initialize()
 
 
@@ -51,6 +52,8 @@ func _env() -> void:
 	if not row.begins_with("sf_"):
 		return
 	OS.set_environment("REACH_STALLFLIGHT_SET", "transition_max_s=25" if jets_arg else "")
+	if not keep_freefall_env:
+		OS.set_environment("REACH_FREEFALL_V68", "on")   # stall flight hands a hit craft to the V68 free fall (same step, same numbers). With it off the old glide script takes over and lays the velocity along the nose at once: a jump of speed x sin(angle of attack) (cloud 10 Dec: 7.5 m/s at 126 m/s). --oldfall keeps the bat's value.
 	OS.set_environment("REACH_GSCRAPE_V68", "off")   # the driver's default branch turns it on for any row it does not know
 	OS.set_environment("REACH_GSCRAPE_CONTROL", "")
 	OS.set_environment("REACH_STALLFLIGHT_V69", "off" if control == "off" else "on")
@@ -68,6 +71,9 @@ func air() -> float:
 
 func poll() -> void:
 	super.poll()
+	if craft != null and is_instance_valid(craft) and not edge_out and (absf(craft.global_position.x) > EDGE_M or absf(craft.global_position.z) > EDGE_M):
+		edge_out = true
+		_log("sf EDGE: the craft crossed %.0f m from the centre at (%.0f, %.0f) during '%s': the out-of-bounds fire is 10 s away; this run's verdict is void" % [EDGE_M, craft.global_position.x, craft.global_position.z, _where])
 	var s := sfs()
 	if s.is_empty():
 		return
@@ -154,7 +160,7 @@ func _enter_nohelp(vs_guess: float, settle: bool = true) -> bool:
 			shift = false
 			_key(KEY_SHIFT, false)
 			held.erase(KEY_SHIFT)
-		if air() >= 2.4 * vs and not bool(sfs().get("stalled", false)):   # 2.4 x stall speed before the pull: cloud sweep 9 Dec, a pull from 1.8 x mushes (60 s, 2,100 m); from 2.4 x it is level in about 20 s whatever the pull
+		if air() >= (3.1 if settle else 2.4) * vs and not bool(sfs().get("stalled", false)):   # v1.4c: 3.1 x when the row needs level flight after (the pull bleeds to about 2.3 x, which holds level; cloud arm `entry`)   # 2.4 x stall speed before the pull: cloud sweep 9 Dec, a pull from 1.8 x mushes (60 s, 2,100 m); from 2.4 x it is level in about 20 s whatever the pull
 			break
 		if f % 120 == 0:
 			_log("sf drop t %.0f s: %.0f m/s, nose %+.0f deg, AGL %.0f, lift jets %d %%, msg '%s'" % [f / 60.0, air(), rad_to_deg(pitch_rad()), agl(), int(float(sfs().get("sup", 0.0)) * 100.0), str(craft.get("flight_message"))])
@@ -187,14 +193,6 @@ func _enter_nohelp(vs_guess: float, settle: bool = true) -> bool:
 		return cstate() == "ok" and not crawl_seen and air() >= 1.2 * vs and not bool(sfs().get("stalled", false))
 	_where = "sf settle"
 	f = 0
-	while f < 3600 and cstate() == "ok" and not crawl_seen and agl() > 150.0 and air() < 2.6 * vs:   # a 6 deg dive to 2.6 x stall speed (cloud arm `entry` flies this same law)
-		ease_to(-6.0)
-		await physics_frame
-		poll()
-		f += 1
-		low = minf(low, agl())
-		if f % 300 == 0:
-			_log("sf settle t %.0f s: %.0f m/s, nose %+.0f deg, AoA %+.0f, sink %.0f m/s, AGL %.0f" % [f / 60.0, air(), rad_to_deg(pitch_rad()), aoa(), -float((craft.velocity as Vector3).y), agl()])
 	enter_agl = agl() - 40.0
 	var g := 0
 	while g < 1800 and cstate() == "ok" and not crawl_seen and agl() > 30.0:
@@ -248,6 +246,84 @@ func _more_height(want: float) -> void:
 	_where = "sf rise"
 	if agl() < want - 10.0:
 		await _rise(want)
+	await _face_far_corner()
+
+
+## The desert's edge is a square 6,000 m from the centre and the pad is at its middle: straight along an axis there are only 5.8 km before the
+## out-of-bounds fire takes the craft (cloud 10 Dec: rows hit at x -6141 and -8849). In HOVER, before the entry, yaw with the mouse (real input;
+## the sign is learned) until the nose points at the corner nearest its heading: 8 km of room. `edge_ok()` is part of every row's verdict.
+const EDGE_M := 5800.0
+var edge_out := false
+var keep_freefall_env := false
+func _face_far_corner() -> void:
+	_where = "sf face corner"
+	var h: Vector3 = -(craft.global_basis.z as Vector3)
+	h.y = 0.0
+	h = h.normalized()
+	var p: Vector3 = craft.global_position
+	var best := Vector3.ZERO
+	var best_d := -2.0
+	for c in [Vector3(1, 0, 1), Vector3(1, 0, -1), Vector3(-1, 0, 1), Vector3(-1, 0, -1)]:
+		var to: Vector3 = (Vector3(c.x * 6000.0 - p.x, 0.0, c.z * 6000.0 - p.z)).normalized()
+		if to.dot(h) > best_d:
+			best_d = to.dot(h)
+			best = to
+	var sgn := 1.0
+	var f := 0
+	var ang := 0.0
+	var tries := 0
+	while tries < 8 and cstate() == "ok":
+		# the corner nearest the heading as it is now (any diagonal has the room; a turn that went the other way is taken as it came)
+		h = -(craft.global_basis.z as Vector3)
+		h.y = 0.0
+		h = h.normalized()
+		best_d = -2.0
+		for c in [Vector3(1, 0, 1), Vector3(1, 0, -1), Vector3(-1, 0, 1), Vector3(-1, 0, -1)]:
+			var to2: Vector3 = (Vector3(c.x * 6000.0 - p.x, 0.0, c.z * 6000.0 - p.z)).normalized()
+			if to2.dot(h) > best_d:
+				best_d = to2.dot(h)
+				best = to2
+		if best_d > cos(deg_to_rad(15.0)):
+			ang = h.signed_angle_to(best, Vector3.UP)
+			break
+		# a burst of mouse toward the corner (20 px a frame turned the hull quickly in v1.4c's first run) until the nose is within 8 deg, then hands off until the hull stops turning
+		var a0 := INF
+		var burst := 0
+		while burst < 600 and cstate() == "ok":
+			h = -(craft.global_basis.z as Vector3)
+			h.y = 0.0
+			ang = h.normalized().signed_angle_to(best, Vector3.UP)
+			if absf(ang) < deg_to_rad(8.0):
+				break
+			if burst % 40 == 0:
+				if absf(ang) > a0 + deg_to_rad(2.0):   # it got worse: the mouse sign is the other one
+					sgn = -sgn
+				a0 = absf(ang)
+			RI.look(Vector2(sgn * signf(ang) * -minf(20.0, maxf(4.0, absf(rad_to_deg(ang)) * 0.5)), 0.0))
+			await physics_frame
+			poll()
+			burst += 1
+			f += 1
+		var prev := ang
+		var still := 0
+		while still < 20 and f < 6000:
+			await physics_frame
+			poll()
+			f += 1
+			h = -(craft.global_basis.z as Vector3)
+			h.y = 0.0
+			ang = h.normalized().signed_angle_to(best, Vector3.UP)
+			still = still + 1 if absf(ang - prev) < deg_to_rad(0.05) else 0
+			prev = ang
+		tries += 1
+		if absf(ang) < deg_to_rad(15.0):   # within 15 deg of the diagonal leaves at least 6.7 km to the edge
+			break
+	await RI.frames(self, 30)
+	_log("sf face corner: heading now %.0f deg off the corner (%+.0f, %+.0f) after %.1f s, at (%.0f, %.0f), AGL %.0f" % [rad_to_deg(ang), best.x, best.z, f / 60.0, craft.global_position.x, craft.global_position.z, agl()])
+
+
+func edge_ok() -> bool:
+	return not edge_out
 
 
 ## Level flight at full throttle (W stays held from to_flight) for `secs`, the height held by the mouse. Returns the mean airspeed of the last 3 s.
@@ -351,7 +427,7 @@ func _row_sf_fly() -> void:
 			out_ok = true
 			break
 	_log("sf pull-out: nose up %s after %.1f s at %.0f m/s, AGL %.0f" % [str(out_ok), f / 60.0, air(), agl()])
-	var ok := sf_seen and trans_ok and stalled and through and v_dive > 1.02 * top and out_ok and cstate() == "ok" and not crawl_seen
+	var ok := sf_seen and trans_ok and stalled and through and v_dive > 1.02 * top and out_ok and cstate() == "ok" and not crawl_seen and edge_ok()
 	_finish("PASS" if ok else "FAIL", "stall-flight state %s | no help: lift jets max %d %% (ok %s), the drop into flight and pull-out cost %.0f m (stall speed %.0f) | mouse climb stalled %s (slowest %.0f m/s) | nose fell through hands off %s (to %+.0f deg) | dive %.0f m/s of table %.0f | pulled out %s (lowest AGL %.0f) | state %s crawl %s | %.1f km from the start" % [
 		str(sf_seen), int(sf_sup_max * 100.0), str(trans_ok), enter_drop, vs, str(stalled), v_low, str(through), nose_low, v_dive, top, str(out_ok), min_agl, cstate(), str(crawl_seen), (craft as Node3D).global_position.distance_to(start_pos) / 1000.0])
 
@@ -363,21 +439,21 @@ func _row_sf_engine() -> void:
 		_finish("FAIL", "the drop into FLIGHT did not end flying and level: %.1f m/s, AGL %.0f, state %s" % [air(), agl(), cstate()])
 		return
 	_where = "sf engine before"
-	var v0 := await _cruise(15.0, enter_agl)
+	var v0 := await _cruise(6.0, enter_agl)
 	var tg0 := float(sfs().get("tg", -1.0))
 	var top0 := float(craft.tuning.get("maximum", 0.0))
 	var n := 0
 	if control != "nohit":
 		n = shoot("wing_l", 400.0, 40)
 	_where = "sf engine after"
-	var v1 := await _cruise(15.0, enter_agl)
+	var v1 := await _cruise(8.0, enter_agl)
 	var tg1 := float(sfs().get("tg", -1.0))
 	var out := bool(eng("wing_l").get("out", false))
 	var pull := float(Eng.st(craft).get("pull_yaw", 0.0))
 	var top1 := float(craft.tuning.get("maximum", 0.0))
-	var ok := sf_seen and out and tg0 > 0.0 and tg1 > 0.0 and tg1 < tg0 * 0.95 and not crawl_seen and cstate() in ["ok", "disabled"]   # speeds are reported, not judged: 15 s is too short for the craft to settle at either top speed
-	_finish("PASS" if ok else "FAIL", "stall-flight state %s | WING L out %s after %d rounds | full-lever thrust %.3f g -> %.3f g | level speed %.0f -> %.0f m/s (FLIGHT table top %.0f, read after the hit %.0f) | yaw pull %.3f rad/s | state %s crawl %s" % [
-		str(sf_seen), str(out), n, tg0, tg1, v0, v1, top0, top1, pull, cstate(), str(crawl_seen)])
+	var ok := sf_seen and out and tg0 > 0.0 and tg1 > 0.0 and tg1 < tg0 * 0.95 and not crawl_seen and cstate() == "ok" and edge_ok()   # one engine out: still flying. Speeds are reported, not judged: the cruises are too short for the craft to settle at either top speed
+	_finish("PASS" if ok else "FAIL", "stall-flight state %s | WING L out %s after %d rounds | full-lever thrust %.3f g -> %.3f g | level speed %.0f -> %.0f m/s (FLIGHT table top %.0f, read after the hit %.0f) | yaw pull %.3f rad/s | state %s crawl %s | inside the map %s" % [
+		str(sf_seen), str(out), n, tg0, tg1, v0, v1, top0, top1, pull, cstate(), str(crawl_seen), str(edge_ok())])
 
 
 func _row_sf_handover() -> void:
@@ -418,6 +494,6 @@ func _row_sf_handover() -> void:
 		jump = maxf(jump, v.distance_to(before))
 		if v.length() > 1.0 and before.length() > 1.0:
 			turn = maxf(turn, rad_to_deg(v.angle_to(before)))
-	var ok := jump < 6.0 and turn < 4.0 and (sf_seen or control == "off")
+	var ok := jump < 6.0 and turn < 4.0 and (sf_seen or control == "off") and edge_ok()
 	_finish("PASS" if ok else "FAIL", "stall-flight state %s | velocity the tick before Disabled %s (%.0f m/s) | largest change over the next 3 ticks %.2f m/s, %.2f deg (limits 6 m/s, 4 deg; one tick of gravity and drag alone is under 0.5 m/s) | state %s" % [
 		str(sf_seen), str(before.snapped(Vector3.ONE * 0.1)), before.length(), jump, turn, cstate()])

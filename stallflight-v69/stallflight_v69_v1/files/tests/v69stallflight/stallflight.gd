@@ -448,7 +448,8 @@ func arm_boost() -> void:
 
 
 ## The in-game rows' pilot, flown here so its flying is proven before the game boots: Shift at once, hands off to 2.4 x stall speed, nose up to
-## -5 deg, then a 6 deg dive to 2.6 x stall speed, level off, then 20 s holding that height.
+## level, then 20 s holding that height. (v1.4c: the drop runs to 3.1 x stall speed so the pull ends fast enough to hold level; the old 6 deg
+## dive for speed took 4 km of a map that is 5.5 km from pad to edge.)
 func arm_entry() -> void:
 	await spawn(6000.0, 0.0, 0.0, 0.0, 1.0)
 	var vs := 64.0
@@ -459,8 +460,13 @@ func arm_entry() -> void:
 	var t2 := 0
 	var t3 := 0
 	var y_hold0 := 0.0
+	var v_level := 0.0
 	var v_min_hold := 1e9
 	var stalled_hold := false
+	var p0: Vector3 = rig.craft.global_position
+	var run_m := 0.0
+	var drop_x := float(arg.at) if float(arg.at) > 0.0 else 3.1
+	var drop_nose := float(arg.pitch) if float(arg.pitch) < 0.0 else -60.0
 	for i in 7200:
 		await physics_frame
 		var r: Dictionary = rig.rec[-1]
@@ -468,9 +474,12 @@ func arm_entry() -> void:
 		vs = float(rig.craft.get_meta("sf69", {}).get("vs", vs))
 		low = minf(low, float(r.y))
 		rig.shift = float(r.v) < vs
+		if phase == 0 and i == 30 and drop_nose < 0.0:   # the pilot pushes the nose down for a steep, short drop
+			rig.tgt_on = true
+			rig.tgt = drop_nose
 		if i % 300 == 0 and arg.secs < 0.0:
 			print("TRACE t %3.0f s phase %d: %.0f m/s nose %+.0f aoa %+.0f sink %.0f y %.0f" % [i / 60.0, phase, float(r.v), float(r.nose), float(r.aoa), -vy, float(r.y)])
-		if phase == 0 and float(r.v) >= 2.4 * vs and not bool(r.stalled):
+		if phase == 0 and float(r.v) >= drop_x * vs and not bool(r.stalled):
 			phase = 1
 			t1 = i
 			rig.tgt_on = true
@@ -478,22 +487,19 @@ func arm_entry() -> void:
 		elif phase == 1 and float(r.nose) >= -5.0:
 			phase = 2
 			t2 = i
-			hold_y = float(r.y)
-		if phase == 2:   # a shallow dive to 2.6 x stall speed: under about 1.8 x this craft cannot hold level at all
-			rig.tgt = -6.0
-			if float(r.v) >= 2.6 * vs:
-				phase = 25
-				hold_y = float(r.y) - 40.0
-		if phase == 25 or phase == 3:
+			hold_y = float(r.y) - 40.0
+		if phase >= 2:
 			var tgt := clampf((hold_y - float(r.y)) * 0.10 - vy * 0.35, -9.0, 11.0)
 			if float(r.v) < 2.0 * vs:
 				tgt = minf(tgt, -6.0)
 			rig.tgt = tgt
-		if phase == 25:
-			if absf(vy) < 4.0 and absf(hold_y - float(r.y)) < 15.0:
-				phase = 3
-				t3 = i
-				y_hold0 = float(r.y)
+		if phase == 2 and absf(vy) < 4.0 and absf(hold_y - float(r.y)) < 15.0:
+			phase = 3
+			t3 = i
+			y_hold0 = float(r.y)
+			v_level = float(r.v)
+			var d: Vector3 = rig.craft.global_position - p0
+			run_m = Vector2(d.x, d.z).length()
 		elif phase == 3:
 			v_min_hold = minf(v_min_hold, float(r.v))
 			stalled_hold = stalled_hold or bool(r.stalled)
@@ -501,8 +507,8 @@ func arm_entry() -> void:
 				phase = 4
 				break
 	var r9: Dictionary = rig.rec[-1]
-	_check("ENTRY-PULL", phase >= 2, "2.4 x stall speed %.1f s in; nose up to -5 deg %.1f s later" % [t1 / 60.0, (t2 - t1) / 60.0])
-	_check("ENTRY-LEVEL", phase >= 3, "flying level %.1f s after the start, %.0f m under where it began (lowest %.0f m under)" % [t3 / 60.0, 6000.0 - y_hold0, 6000.0 - low])
+	_check("ENTRY-PULL", phase >= 2, "%.1f x stall speed %.1f s in; nose up to -5 deg %.1f s later" % [drop_x, t1 / 60.0, (t2 - t1) / 60.0])
+	_check("ENTRY-LEVEL", phase >= 3 and run_m < 3500.0, "flying level %.1f s after the start at %.0f m/s, %.0f m under where it began, %.1f km over the ground (the map edge is 5.5 km from the pad)" % [t3 / 60.0, v_level, 6000.0 - y_hold0, run_m / 1000.0])
 	_check("ENTRY-HOLD", phase == 4 and not stalled_hold and v_min_hold >= 1.8 * vs and absf(float(r9.y) - y_hold0) < 60.0, "20 s more: slowest %.0f m/s, ends at %.0f m/s, height %+.0f m, stalled %s" % [v_min_hold, float(r9.v), float(r9.y) - y_hold0, str(stalled_hold)])
 
 

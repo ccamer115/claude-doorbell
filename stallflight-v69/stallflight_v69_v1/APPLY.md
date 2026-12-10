@@ -179,6 +179,23 @@ Sabre and Bombard PASS in the cloud; red `--arm=boost --control=fixedkick` (Draw
 engdmg2-v68/driver_v2_15/): its drop-in gate and key guard are inherited through `super._run()`, and the rows' held W and Shift go
 through the guard's `_key` so a dropped key is pressed again. Parse-checked against v2.15 here; not run (no V68 tree in this container).
 
+## v1.4c (10 Dec 09:00Z: full cloud pass on the V68 tree with driver v2.16, run in this thread's own runner)
+Logic: 44 rows as expected (12 Drawbridge arms PASS, 12 reds FAIL, Sabre and Bombard 8 arms each PASS, height-fade climbs PASS, their
+reds FAIL). In-game rows changed after what the runs showed:
+- MAP EDGE. The pad is at the middle of a square 6,000 m to each edge and the rows flew straight along an axis: earlier "passes" ended
+  6.8 to 7.6 km out, inside the 10 s countdown; this time the out-of-bounds fire hit sf_engine (hull -87 % at x -8849) and sf_handover.
+  Now: in HOVER before the entry the pilot yaws with the mouse toward the nearest corner (8 km of room); the entry is shorter (the drop
+  runs to 3.1 x stall speed and the pull goes straight to level: about 3.4 km instead of 6); the cruises are 6 s and 8 s; and every
+  verdict includes "inside the map" (`edge_ok()`, 5,800 m), with a log line the moment a run crosses.
+- sf_engine must end still flying (state ok); before, Disabled also passed, which hid the out-of-bounds hit.
+- FREE FALL. The play bat leaves `freefall_v68` off, so sf_handover was measuring the old glide script, which lays the velocity along
+  the nose at once: a jump of speed x sin(angle of attack) (5.75 to 7.46 m/s, which is why it sat on the 6 m/s limit). The rows now set
+  `REACH_FREEFALL_V68=on` (`--oldfall` keeps the bat's value): handover change 0.24 m/s and 0.06 deg over 3 ticks.
+  FINDING: stall flight should only go ON together with freefall_v68; with the old glide script a hit in a hard pull would kick the
+  path sideways by tens of m/s.
+- The hover yaw by mouse is not precise (one run turned 90 deg, one stopped 16 deg short); the turn accepts any corner within 15 deg
+  and the edge check guards the verdict.
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.
