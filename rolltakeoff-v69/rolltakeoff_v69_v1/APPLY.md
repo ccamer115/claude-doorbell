@@ -1,4 +1,4 @@
-# rolltakeoff_v69 v1.1: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
+# rolltakeoff_v69 v1.2: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
 
 Fiction: Project Reach is a video game. Ruling (Costa, 9 Dec 2026 22:05Z): "For flying vehicles let's make them take off like normal ones, with
 their landing wheels rolling until they gain the lift they need." Built 9 Dec 2026 by a cloud thread, on top of `stallflight_v69` v1.3.
@@ -83,3 +83,8 @@ Stopping: Q from 82 m/s takes 598 m (Sabre); a landing roll-out from 117 m/s tak
   bump 0.44 m but a rock at 634 m; the rows used (-1500,2000) heading 315, bump 0.80 m, slope 0.61 deg. A rock on the strip at speed is a crash. The map lane owes a
   cleared flat strip of about 800 m at the firebase (take-off 640 to 710 m as flown by the test pilot; a landing roll-out from 117 m/s needs about 900 m).
 - Rows owed now: PC frame time on/off, core gate with both switches off, the 12 desert rows on the PC tree, Costa flies it.
+
+## v1.2 (10 Dec 01:20Z): on stallflight_v69 v1.4 (doorbell 5fa0aaf, height fade, Costa 10 Dec 00:59Z)
+No code change. Costa kept 1.6 g for takeoff; STALLFLIGHT now fades fighter thrust above 1 km (its `alt_` keys). This patcher still writes `thrust_static_g` 1.6 into the
+sabre and longsword rows and leaves the `alt_` keys alone. ORDER: stallflight's files first, then this patcher, and again after any stallflight re-apply (its files overwrite the rows).
+Rerun on v1.4: flat gauge 20 PASS / 20 reds FAIL, 0 script errors; desert rows 12 of 12 as wanted.
