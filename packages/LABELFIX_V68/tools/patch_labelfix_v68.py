@@ -7,6 +7,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FILES = os.path.join(HERE, "..", "files")
 T = "fps/v66/desert/tacmap3d.gd"
 TAG = "# V68 LABELFIX (#118)"
+NEW_FILES = ["fps/v68/labelfix/labelfix.gd", "data/v68/labelfix.json", "tests/v68labelfix/unit_labelfix.gd", "tests/v68labelfix/ri_labelfix.gd"]
 HOOKS = [
  ("\tfor ls in contacts.last_seen(clock):\n\t\tvar q4 := _to_screen(",
   "\tvar lfx_plan = null   " + TAG + ": YOU and LAST SEEN labels take free spots (OFF = old offsets)\n"
@@ -30,10 +31,12 @@ def main():
     if mode == "--revert":
         if not os.path.exists(bak): sys.exit("no backup")
         shutil.copyfile(bak, p); os.remove(bak)
-        for d, _, fs in os.walk(FILES):
-            for f in fs:
-                dst = os.path.join(root, os.path.relpath(os.path.join(d, f), FILES))
-                if os.path.exists(dst): os.remove(dst)
+        for rel in NEW_FILES:   # fixed list: works even when files/ is not beside the patcher
+            dst = os.path.join(root, *rel.split("/"))
+            if os.path.exists(dst): os.remove(dst)
+        for rel in ("fps/v68/labelfix", "tests/v68labelfix"):
+            d = os.path.join(root, *rel.split("/"))
+            if os.path.isdir(d) and not os.listdir(d): os.rmdir(d)
         print("LABELFIX reverted"); return
     s = open(p, "rb").read().decode("utf-8")
     if TAG in s: sys.exit("already patched")
