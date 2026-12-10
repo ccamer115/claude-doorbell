@@ -34,10 +34,18 @@ var rtk_ridgefix := false
 var rtk_stop_done := false
 var rtk_pit_i := 0.0                # rt_land pilot: the pitch loop's integral (rad of stick demand) against the air's nose-down pull
 var rtk_gain := 0.0                 # rt_land: mouse gain in flight, measured with a 10 px move (the driver's 30 px one hits the stick limit 0.8 and reads half)
+var rtk_tag := ""                   # prefix of the check names of a baseline (no-Shift) pass: "BASE-"
+var rtk_shift := false              # rt_boost_*: Shift held from W down to lift-off
+var rtk_bo: Dictionary = {}         # boost measurements of the last takeoff pass
+var rtk_basedir := "user://rtk_boost"   # portable (the PC too); --basedir=<folder> overrides.   # where rt_takeoff on a --strip writes rtk_base_<craft>.txt (the no-Shift figure for the fallback of RT-BOOST-SHORTER)
 var rtk_approach := "end"          # rt_land: "end" = land from the strip END side (the ground behind the gravel strip START rises 40 m in 300 m), "start" = the straight-in along the strip from before its start
 
 
 func _requirements(r: String) -> Dictionary:
+	if r in ["rt_boost_takeoff", "rt_boost_noshift", "rt_moth_dash"]:
+		return {"files": ["res://fps/scenes/main.tscn", "res://tools/realinput/ri.gd", "res://fps/v69/stallflight/stallflight.gd", "res://fps/v69/rolltakeoff/rolltakeoff.gd", "res://fps/v69/boost/boost.gd",
+			"res://data/v69/boost.json", "res://tests/v66common/unpause_v66.gd", "res://sim/v66/desert/terrain.gd"],
+			"hooks": [["res://fps/actors/dropship/controller.gd", "RollV69"], ["res://fps/actors/dropship/controller.gd", "BoostV69"]]}
 	if r in ["rt_takeoff", "rt_handsoff", "rt_abort", "rt_land"]:
 		return {"files": ["res://fps/scenes/main.tscn", "res://tools/realinput/ri.gd", "res://fps/v69/stallflight/stallflight.gd", "res://fps/v69/rolltakeoff/rolltakeoff.gd",
 			"res://data/v69/rolltakeoff.json", "res://tests/v66common/unpause_v66.gd", "res://sim/v66/desert/terrain.gd"],
@@ -54,6 +62,8 @@ func _initialize() -> void:
 		elif s.begins_with("--strip="): rtk_strip_arg = s.substr(8)
 		elif s == "--ridgefix": rtk_ridgefix = true
 		elif s.begins_with("--approach="): rtk_approach = s.substr(11)
+		elif s.begins_with("--basedir="): rtk_basedir = s.substr(10)
+		elif s.begins_with("--moth="): rtk_moth_how = s.substr(7)
 	if rtk_strip_arg != "":
 		var spa := rtk_strip_arg.split(",")
 		if spa.size() == 4:
@@ -73,14 +83,20 @@ func _env() -> void:
 	OS.set_environment("REACH_RIDGEFIX_V68", "on" if (rtk_ridgefix or row == "rt_land") else "off")
 	OS.set_environment("REACH_DESERTRIM_V67", "on")
 	OS.set_environment("REACH_FREEFALL_V68", "on")   # stall flight goes ON only together with the V68 free fall (stallflight v1.4c finding)
+	if row in ["rt_boost_takeoff", "rt_boost_noshift", "rt_moth_dash"]:
+		OS.set_environment("REACH_BOOST_V69", "off" if control == "boostoff" else "on")   # the boost switch (red: --control=boostoff)
+		OS.set_environment("REACH_BOOST_CONTROL", control if control in ["nopush", "autoburn", "freeburn", "noheight"] else "")
 	OS.set_environment("REACH_ROLLTAKEOFF_CONTROL", control if control in ["nolift", "autorotate", "noground", "nogrip", "nobrake", "hop", "earlyrotate"] else "")
 
 
 func rtk_actor_id() -> String:
+	if rtk_craft_arg in ["moth", "banshee"]:
+		return "banshee"
 	return "longsword" if rtk_craft_arg in ["bombard", "longsword"] else "sabre"
 
 
-func rtk_chk(name: String, ok: bool, detail: String) -> void:
+func rtk_chk(name_in: String, ok: bool, detail: String) -> void:
+	var name := rtk_tag + name_in
 	rtk_checks.append([name, ok, detail])
 	print("%s %s %s" % ["[PASS]" if ok else "[FAIL]", name, detail])
 
@@ -90,7 +106,7 @@ func _finish(verdict: String, text: String) -> void:
 		return
 	done = true
 	if game != null:
-		RI.release_all(held + [KEY_W, KEY_S, KEY_Q, KEY_SPACE, KEY_E])
+		RI.release_all(held + [KEY_W, KEY_S, KEY_Q, KEY_SPACE, KEY_E, KEY_SHIFT])
 	var failed: Array = []
 	for c in rtk_checks:
 		if not bool(c[1]):
@@ -314,6 +330,9 @@ func _run() -> void:
 	if craft == null:
 		_finish("SKIP", "no '%s' in game.aircraft (have %s)" % [rtk_actor_id(), str(ids)])
 		return
+	if row == "rt_moth_dash":
+		await rtk_row_moth()
+		return
 	_where = "find_strip"
 	if rtk_strip_arg == "" and row == "rt_land":
 		rtk_strip_arg = "250,-750,202.5,900"
@@ -395,7 +414,8 @@ func _run() -> void:
 	rtk_pitch0_deg = rad_to_deg(pitch_rad())
 	_log("parked nose %+.2f deg, ground pitch along the strip %+.2f deg" % [rtk_pitch0_deg, float(rtk_strip.slope_signed_deg)])
 	match row:
-		"rt_takeoff": await rtk_row_takeoff()
+		"rt_takeoff", "rt_boost_noshift": await rtk_row_takeoff()
+		"rt_boost_takeoff": await rtk_row_boost()
 		"rt_handsoff": await rtk_row_handsoff()
 		"rt_abort": await rtk_row_abort()
 		"rt_land": await rtk_row_land()
@@ -417,6 +437,36 @@ func rtk_log_line(tag: String) -> void:
 
 # ---- rt_takeoff ----------------------------------------------------------------------------------------------------------------------------------------
 func rtk_row_takeoff() -> void:
+	rtk_shift = false
+	var res := await rtk_takeoff_run(false)
+	if row in ["rt_takeoff", "rt_boost_noshift"] and rtk_strip_arg != "" and control == "" and bool(res.get("ok", false)):
+		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(rtk_basedir) if rtk_basedir.begins_with("user://") else rtk_basedir)
+		var bf := FileAccess.open("%s/rtk_base_%s.txt" % [rtk_basedir, rtk_craft_arg], FileAccess.WRITE)   # the no-Shift figure, for rt_boost_takeoff's fallback
+		if bf != null:
+			bf.store_string("%.1f %.2f %.1f\n" % [float(res.d), float(res.t), float(res.spd)])
+			bf.close()
+	if row == "rt_boost_noshift":
+		var BO = load("res://fps/v69/boost/boost.gd")
+		var b := rtk_bo
+		rtk_chk("RT-BOOST-NEVER", bool(res.get("ok", false)) and float(b.burn_s) == 0.0 and int(b.push_ticks) == 0 and float(b.min_bar) > 0.999 and String(b.word) == "" and BO.on(),
+			"boost switch on (%s), Shift never pressed: boost_active true for %.2f s on the roll, boost module push ticks on the roll %d, lowest bar %.3f (end %.3f), HUD boost word seen '%s', largest module push %.2f g" % [str(BO.on()), float(b.burn_s), int(b.push_ticks), float(b.min_bar), float(b.bar_end), String(b.word), float(b.g_max)])
+	_finish("PASS", "")
+
+
+## One takeoff pass from where the craft stands parked at the strip start: W (and Shift when `shift`) down, the pilot's pull at 1.05 x flying speed, lift-off, 3 s of climb.
+## Returns {lift, ok (a genuine handover), d, t, spd}; the checks are in rtk_checks (names prefixed with rtk_tag); rtk_bo holds the boost measurements of this pass.
+func rtk_takeoff_run(shift: bool) -> Dictionary:
+	var BO = load("res://fps/v69/boost/boost.gd") if ResourceLoader.exists("res://fps/v69/boost/boost.gd") else null
+	var bo_push0 := int(BO.stats.roll) if BO != null else 0
+	var bo_ticks := 0          # roll ticks with the controller's boost_active true
+	var bo_word := ""          # the HUD word seen (flight_message starting with the label)
+	var bo_min_bar := 1.0
+	var bo_rot_pre := 0.0      # largest |rt69.rot| before the pilot's pull began
+	var pull_seen := false
+	var bo_g_max := 0.0
+	var bo_first_t := -1.0
+	var bo_msgs: Array = []    # the HUD flight line during the burn, one sample a second
+	var res := {"lift": false, "ok": false, "d": 0.0, "t": 0.0, "spd": 0.0}
 	_where = "nohop"
 	var y0 := (craft as Node3D).global_position.y
 	await RI.tap(self, KEY_SPACE, 4)
@@ -429,6 +479,8 @@ func rtk_row_takeoff() -> void:
 	var st0: Dictionary = (RT.stats as Dictionary).duplicate()
 	rtk_t_frames = 0
 	rtk_hold_key(KEY_W, true)
+	if shift:
+		rtk_hold_key(KEY_SHIFT, true)   # the same way as W: a real key event; input_router maps the action "boost" to KEY_SHIFT
 	var spd_at: Array = []
 	var roll_seen := false
 	var rolls_checked := false
@@ -460,6 +512,20 @@ func rtk_row_takeoff() -> void:
 		await rtk_tick()
 		var r := rtk_rt()
 		var spd := rtk_gspeed()
+		if bool(r.get("roll", false)) and rtk_fstate() == "parked":
+			if bool(craft.boost_active):
+				bo_ticks += 1
+				if bo_first_t < 0.0: bo_first_t = rtk_secs()
+			bo_min_bar = minf(bo_min_bar, float(craft.boost_charge))
+			var fm := String(craft.get("flight_message"))
+			if bool(craft.boost_active) and bo_ticks % 60 == 1:
+				bo_msgs.append(fm.substr(0, 60))
+			if bo_word == "" and BO != null and fm.contains(" · ") and (fm.begins_with("AFTERBURNER") or fm.begins_with("LONG BURN") or fm.begins_with("DASH") or fm.begins_with("BOOST")):
+				bo_word = fm
+			if craft.has_meta("bo69"):
+				bo_g_max = maxf(bo_g_max, float((craft.get_meta("bo69") as Dictionary).get("g", 0.0)))
+			if not pull_seen:
+				bo_rot_pre = maxf(bo_rot_pre, absf(float(r.get("rot", 0.0))))
 		if bool(r.get("roll", false)):
 			roll_seen = true
 			rtk_rt_roll_ticks += 1
@@ -518,6 +584,8 @@ func rtk_row_takeoff() -> void:
 			rtk_chk("RT-ROLLS", rolls_ok, rolls_detail)
 		if rtk_fstate() == "flight":
 			lift = true
+			if shift:
+				rtk_hold_key(KEY_SHIFT, false)   # held until lift-off
 			lift_pos = (craft as Node3D).global_position
 			lift_y = lift_pos.y
 			lift_spd = (craft.velocity as Vector3).length()
@@ -548,6 +616,7 @@ func rtk_row_takeoff() -> void:
 		if fly > 0.0:
 			if not pulling and spd >= 1.05 * fly:
 				pulling = true
+				pull_seen = true
 				pull_t = rtk_secs()
 				pull_d = rtk_along()
 				_log("pull starts at t %.1f s, %.0f m along, %.1f m/s (fly %.1f)" % [pull_t, pull_d, spd, fly])
@@ -557,6 +626,9 @@ func rtk_row_takeoff() -> void:
 			servo(rtk_pitch0_deg + 11.0 if pulling else rtk_pitch0_deg)
 		lo_spd = spd
 	var wall := rtk_secs()
+	if shift:
+		rtk_hold_key(KEY_SHIFT, false)
+	rtk_bo = {"burn_s": bo_ticks / 60.0, "push_ticks": (int(BO.stats.roll) - bo_push0) if BO != null else 0, "word": bo_word, "bar_end": float(craft.boost_charge), "min_bar": bo_min_bar, "rot_pre": bo_rot_pre, "g_max": bo_g_max, "first_t": bo_first_t, "msgs": bo_msgs, "active_now": bool(craft.boost_active)}
 	var st1: Dictionary = RT.stats
 	var by_handover: bool = int(st1.handover) > int(st0.handover) and int(st1.obstacle) == int(st0.obstacle) and int(st1.hard) == int(st0.hard)
 	var how := "module stats since W: handover %d, obstacle %d, hard %d" % [int(st1.handover) - int(st0.handover), int(st1.obstacle) - int(st0.obstacle), int(st1.hard) - int(st0.hard)]
@@ -568,8 +640,8 @@ func rtk_row_takeoff() -> void:
 	_log("TAKEOFF SUMMARY: run %.0f m, %.1f s, lift-off %.1f m/s, fly %.1f, vs %.1f, max h in roll %.2f, under fly %s, strip %.0f m" % [lift_d, lift_t, lift_spd, fly, vs_end, h_max, str(under_fly), rtk_strip_len])
 	if not lift or not by_handover:
 		rtk_chk("RT-CLIMB", false, "no genuine lift-off (%s), nothing to climb" % how)
-		_finish("PASS", "")
-		return
+		res.lift = lift
+		return res
 	_where = "climb"
 	var px = craft.get("cp66_proxy")
 	_log("handover probe: proxy %s in tree %s, craft in tree %s, proxy space valid %s, craft space valid %s, craft layer %d mask %d, desrise %s craftproxy %s" % [str(px), str(px != null and is_instance_valid(px) and (px as Node).is_inside_tree()), str((craft as Node).is_inside_tree()),
@@ -597,6 +669,251 @@ func rtk_row_takeoff() -> void:
 	rtk_chk("RT-CLIMB", gain_y > 3.0 and String(craft.get("crash_state")) == "" and not stalled and cstate() == "ok" and rtk_fstate() == "flight", "3 s after lift-off: %+.1f m over the lift-off point (needs > 3), crash_state '%s', state %s, stalled %s, flight_state %s, speed %.1f m/s, AoA now %+.1f (max %+.1f), sf69 present %s" % [gain_y, str(craft.get("crash_state")), cstate(), str(stalled), rtk_fstate(), (craft.velocity as Vector3).length(), float(rtk_sfm().get("aoa", 0.0)), aoa_max, str(not rtk_sfm().is_empty())])
 	var rtk_far: float = maxf(absf(craft.global_position.x), absf(craft.global_position.z))
 	rtk_chk("RT-INSIDE-MAP", rtk_far < 5800.0, "the row ended %.0f m from the map centre on its far axis (edge check at 5,800 m)" % rtk_far)
+	rtk_hold_key(KEY_W, false)
+	res.lift = true
+	res.ok = true
+	res.d = lift_d
+	res.t = lift_t
+	res.spd = lift_spd
+	return res
+
+
+# ---- rt_boost_takeoff ----------------------------------------------------------------------------------------------------------------------------------
+## The no-Shift figure. A same-process baseline (take off, re-park at the strip start with DesertGame._put + the controller's stop(), take off again) was tried on 10 Dec
+## and is NOT reliable: the craft re-parked from flight kept its stall-flight / roll state and flew off (67 km/s, 6.7 km away, no supports). So the figure is read from the file the
+## rt_boost_noshift row of the same craft on the same strip writes (same env, same code path, no Shift): run that row first, in the same batch.
+func rtk_row_boost() -> void:
+	var BO = load("res://fps/v69/boost/boost.gd")
+	var want_cut := 0.04 if rtk_actor_id() == "longsword" else 0.08
+	var spec: Dictionary = BO.spec(rtk_actor_id())
+	var word := String(spec.get("label", ""))
+	var how := "baseline = the no-Shift figure of the rt_boost_noshift row of this craft on this strip, same batch (file)"
+	var base := {"ok": false}
+	var path := "%s/rtk_base_%s.txt" % [rtk_basedir, rtk_craft_arg]
+	var bf := FileAccess.open(path, FileAccess.READ) if FileAccess.file_exists(path) else null
+	if bf != null:
+		var parts := bf.get_as_text().strip_edges().split(" ")
+		base = {"ok": true, "lift": true, "d": float(parts[0]), "t": float(parts[1]), "spd": float(parts[2])}
+		how += " " + path
+	else:
+		how = "NO BASELINE FILE " + path + " (run rt_boost_noshift for this craft first)"
+	_log("BOOST baseline: " + how + ": run %.0f m, %.1f s, lift-off %.1f m/s" % [float(base.get("d", 0.0)), float(base.get("t", 0.0)), float(base.get("spd", 0.0))])
+	rtk_shift = true
+	var res := await rtk_takeoff_run(true)
+	var b := rtk_bo
+	var base_d := float(base.get("d", 0.0))
+	var cut := 1.0 - float(res.get("d", 0.0)) / maxf(1.0, base_d)
+	rtk_chk("RT-BOOST-BURNED", bool(res.get("lift", false)) and float(b.burn_s) >= 1.0 and int(b.push_ticks) >= 30 and BO.on(),
+		"Shift held W-down to lift-off: the controller's boost_active true %.2f s on the roll (first at %.2f s), module push applied on %d roll ticks (largest push %.2f g, table %.1f g), bar %.2f at the end of the roll (lowest %.2f), HUD word seen '%s' (expected '%s'); the roll's HUD line during the burn, 1 s samples: %s" % [float(b.burn_s), float(b.first_t), int(b.push_ticks), float(b.g_max), float(spec.get("add_g", 0.0)), float(b.bar_end), float(b.min_bar), String(b.word), word, str(b.msgs)])
+	rtk_chk("RT-BOOST-SHORTER", bool(res.get("ok", false)) and bool(base.get("ok", false)) and cut >= want_cut,
+		"run to lift-off with Shift %.0f m / %.1f s (lift-off %.1f m/s) vs without %.0f m / %.1f s (lift-off %.1f m/s): %.1f %% shorter, %.1f s quicker (needs %.0f %%); %s" % [float(res.get("d", 0.0)), float(res.get("t", 0.0)), float(res.get("spd", 0.0)), base_d, float(base.get("t", 0.0)), float(base.get("spd", 0.0)), cut * 100.0, float(base.get("t", 0.0)) - float(res.get("t", 0.0)), want_cut * 100.0, how])
+	rtk_chk("RT-BOOST-NO-ASSIST", bool(res.get("lift", false)) and float(b.rot_pre) < 1e-3,
+		"largest rt69.rot before the pilot's pull began %.5f rad (%.3f deg) with the boost burning (module nose assist would show here)" % [float(b.rot_pre), rad_to_deg(float(b.rot_pre))])
+	_finish("PASS", "")
+
+
+# ---- rt_moth_dash --------------------------------------------------------------------------------------------------------------------------------------
+var rtk_far_max := 0.0
+var rtk_moth_how := "w"   # --moth=driver|w|wshift
+
+func rtk_skip(why: String) -> void:
+	print("RI-ROLLTAKEOFF-%s[%s]: SKIP %s%s" % [row.to_upper(), rtk_craft_arg, why, (" control=" + control) if control != "" else ""])
+	done = true
+	if game != null:
+		RI.release_all(held + [KEY_W, KEY_S, KEY_Q, KEY_SPACE, KEY_E, KEY_SHIFT, KEY_Z])
+	quit(0)
+
+
+func rtk_moth_state() -> String:
+	var dm = craft.get("dropmode_v65")
+	return "flight_state %s, crash_state '%s', state %s, dropmode %s, plane_mode %s, landed %s, supports %d, occupied %s, AGL %.0f, speed %.1f, pos %s, msg '%s'" % [rtk_fstate(), str(craft.get("crash_state")), cstate(), str(dm.mode) if dm != null else "-", str(craft.plane_mode()) if craft.has_method("plane_mode") else "-", str(craft.landed), int(craft.support_count()), str(craft.occupied), agl(), speed(), str((craft as Node3D).global_position.round()), str(craft.get("flight_message"))]
+
+
+## One physics frame of level flight the pilot's way (the driver's servo on the mouse, W held), with the far-edge bookkeeping.
+func rtk_moth_tick(hold_agl: float) -> void:
+	servo(alt_pitch(hold_agl))
+	await rtk_tick()
+	rtk_far_max = maxf(rtk_far_max, maxf(absf(craft.global_position.x), absf(craft.global_position.z)))
+
+
+## Yaw (mouse, real events; the sign is learned) in HOVER until the nose is within 15 deg of the nearest map corner: 8 km of room.
+func rtk_face_corner(hold_agl: float = -1.0) -> void:
+	_where = "face corner"
+	var sgn := 1.0
+	var f := 0
+	var a0 := INF
+	var ang := 0.0
+	for burst in 900:
+		var p: Vector3 = craft.global_position
+		var h: Vector3 = -(craft.global_basis.z as Vector3)
+		h.y = 0.0
+		h = h.normalized()
+		var best := Vector3.ZERO
+		var best_d := -2.0
+		for c in [Vector3(1, 0, 1), Vector3(1, 0, -1), Vector3(-1, 0, 1), Vector3(-1, 0, -1)]:
+			var to: Vector3 = Vector3(c.x * 6000.0 - p.x, 0.0, c.z * 6000.0 - p.z).normalized()
+			if to.dot(h) > best_d:
+				best_d = to.dot(h)
+				best = to
+		ang = h.signed_angle_to(best, Vector3.UP)
+		if absf(ang) < deg_to_rad(8.0):
+			break
+		if burst % 40 == 0:
+			if absf(ang) > a0 + deg_to_rad(2.0):
+				sgn = -sgn
+			a0 = absf(ang)
+		RI.look(Vector2(sgn * signf(ang) * -minf(20.0, maxf(4.0, absf(rad_to_deg(ang)) * 0.5)), 0.0))
+		if hold_agl > 0.0:
+			servo(alt_pitch(hold_agl))
+		await rtk_tick()
+		f += 1
+		if cstate() != "ok":
+			break
+	for k in 90:
+		if hold_agl > 0.0:
+			servo(alt_pitch(hold_agl))
+		await rtk_tick()
+	_log("face corner: %d frames, heading off the corner %+.0f deg, at %s" % [f, rad_to_deg(ang), str((craft as Node3D).global_position.round())])
+
+
+func rtk_row_moth() -> void:
+	_where = "moth seat"
+	Eng = load("res://fps/v66/enginedmg/engines.gd")   # the driver's _hull_note needs it (null here it is a Nil.has script error on every hull drop, as in rt_land)
+	var dm0 = craft.get("dropmode_v65")
+	_log("MOTH found: actor %s, name %s, pos %s, %s; tuning maximum %s boostMaximum %s boostDuration %s boostRecharge %s boostEnabled %s" % [rtk_actor_id(), String(craft.name), str((craft as Node3D).global_position.round()), rtk_moth_state(), str(craft.tuning.get("maximum")), str(craft.tuning.get("boostMaximum")), str(craft.tuning.get("boostDuration")), str(craft.tuning.get("boostRecharge")), str(craft.tuning.get("boostEnabled"))])
+	if dm0 == null:
+		notes.append("the Moth has no dropmode_v65 state: treated as already in forward flight when it flies")
+	start_pos = (craft as Node3D).global_position
+	_place_body(craft.to_global(craft.board_anchor))   # setup: the body at the door (the driver's own step)
+	craft.set_meta("desert_still_v66", 0)
+	craft.set_meta("desert_settle_v66", 0)
+	var ok_g := false
+	for i in 20:   # as the strip rows: wait until the terrain collision is under it, and park it with the controller's own stop() if it ticked 'flight' on four supports before that
+		await RI.frames(self, 30)
+		var spm := (craft as Node3D).get_world_3d().direct_space_state
+		var pm: Vector3 = craft.global_position
+		var hm := spm.intersect_ray(PhysicsRayQueryParameters3D.create(pm + Vector3.UP * 5.0, pm + Vector3.DOWN * 30.0, 1 | 4, [craft.get_rid()]))
+		if not hm.is_empty() and rtk_fstate() == "flight" and bool(craft.landed) and int(craft.support_count()) == 4 and not bool(craft.occupied):
+			notes.append("Moth: craft.stop() before boarding (flight_state was 'flight' on four supports)")
+			craft.call("stop")
+		if not hm.is_empty() and bool(craft.can_exit()):
+			ok_g = true
+			break
+	_log("moth before boarding: ground ok %s, heading %.0f deg (compass), %s" % [str(ok_g), fposmod(rad_to_deg(atan2(-(craft.global_basis.z as Vector3).x, (craft.global_basis.z as Vector3).z)), 360.0), rtk_moth_state()])
+	if not await _board():
+		rtk_skip("the Moth could not be seated: possession.enter(craft) refused / E at the door failed (seat %s mode %s message '%s'); state left: %s" % [str(game.possession.seat), str(game.possession.mode), str(game.possession.message), rtk_moth_state()])
+		return
+	await RI.frames(self, 60)
+	if rtk_fstate() == "flight" and bool(craft.landed) and int(craft.support_count()) == 4:
+		craft.call("stop")   # the controller's own parking call, as on the strip rows
+		notes.append("Moth: craft.stop() after boarding (flight_state was 'flight' on four supports)")
+		await RI.frames(self, 30)
+	_log("moth seated: " + rtk_moth_state())
+	_where = "moth lift"
+	if rtk_moth_how == "driver":   # the driver's own lift-off (Space, hands off): the Moth has no HOVER mode in this tree and falls back onto the ground (cloud 10 Dec)
+		if not await _lift_off():
+			rtk_skip("seated, but Space never lifted the Moth (driver _lift_off: 6 tries x 3 s, W not held); state left: %s" % rtk_moth_state())
+			return
+	else:   # a pilot's start: Space (take off), W at once, optionally Shift (STALLFLIGHT's kick to 80 % of stall speed) until the burn ends
+		rtk_hold_key(KEY_W, true)
+		if rtk_moth_how == "wshift":
+			rtk_hold_key(KEY_SHIFT, true)
+		await RI.tap(self, KEY_SPACE, 4)
+		for f in 90:
+			await rtk_tick()
+			if f % 30 == 0:
+				_log("moth start t %.1f: %s" % [f / 60.0, rtk_moth_state()])
+	_log("moth off the ground: " + rtk_moth_state())
+	if dm0 != null:
+		if not await _rise(150.0):
+			rtk_skip("the Moth left the ground but did not climb to 150 m AGL; state left: %s" % rtk_moth_state())
+			return
+		await rtk_face_corner()
+	_where = "moth to flight"
+	var top := float(craft.tuning.get("maximum", 100.0))
+	var flying := false
+	for attempt in 3:
+		if await to_flight(maxf(40.0, 0.6 * top), 150.0):
+			flying = true
+			break
+		_log("moth to_flight try %d failed: %s" % [attempt, rtk_moth_state()])
+		if cstate() != "ok":
+			break
+	var dmx = craft.get("dropmode_v65")
+	if not flying or (dmx != null and String(dmx.mode) != "flight"):
+		rtk_skip("the Moth did not reach forward flight by real input (Z, W, mouse level) after 3 tries; state left: %s" % rtk_moth_state())
+		return
+	rtk_hold_key(KEY_SHIFT, false)
+	await rtk_face_corner(150.0)
+	var vs := float(rtk_sfm().get("vs", 0.0))
+	_log("moth in FLIGHT: vs %.1f m/s, top %.1f (boost top %.1f): %s" % [vs, float(craft.tuning.get("maximum", 0.0)), float(craft.tuning.get("boostMaximum", 0.0)), rtk_moth_state()])
+	_where = "moth level"
+	rtk_t_frames = 0
+	for f in 360:   # 6 s of level flight: speed, height and the stall gauge settle (and it must be above its stall speed before the windows)
+		await rtk_moth_tick(150.0)
+		if cstate() != "ok":
+			break
+	var guard := 0
+	while (speed() < 1.15 * maxf(vs, 1.0) or absf(agl() - 150.0) > 30.0) and guard < 1200 and cstate() == "ok":
+		await rtk_moth_tick(150.0)
+		guard += 1
+	vs = float(rtk_sfm().get("vs", vs))
+	if cstate() != "ok" or speed() < 1.05 * maxf(vs, 1.0):
+		rtk_skip("the Moth flew but could not be held in level flight above its stall speed (speed %.1f, vs %.1f); state left: %s" % [speed(), vs, rtk_moth_state()])
+		return
+	var BO = load("res://fps/v69/boost/boost.gd")
+	var spec: Dictionary = BO.spec("banshee")
+	# window 1: no Shift, 2.5 s, same lever (W held)
+	_where = "moth base window"
+	var v0 := speed()
+	for f in 150:
+		await rtk_moth_tick(150.0)
+	var v1 := speed()
+	var gain_base := v1 - v0
+	var base_active := bool(craft.boost_active)
+	_log("moth WINDOW no Shift: %.1f -> %.1f m/s over 2.5 s (gain %+.1f), %s" % [v0, v1, gain_base, rtk_moth_state()])
+	# let the speed settle, bar full
+	for f in 240:
+		await rtk_moth_tick(150.0)
+		if f > 60 and float(craft.boost_charge) > 0.999 and bool(craft.boost_ready):
+			break
+	# window 2: Shift down 2.5 s (real key)
+	_where = "moth dash"
+	var push0 := int(BO.stats.flight)
+	var v2 := speed()
+	var ticks := 0
+	var word := ""
+	var last_active_t := -1.0
+	var bar_end := 1.0
+	var bar_hist: Array = []
+	var shift_t0 := rtk_secs()
+	rtk_hold_key(KEY_SHIFT, true)
+	for f in 150:
+		await rtk_moth_tick(150.0)
+		if bool(craft.boost_active):
+			ticks += 1
+			last_active_t = rtk_secs() - shift_t0
+		var fm := String(craft.get("flight_message"))
+		if word == "" and fm.begins_with("DASH"):
+			word = fm
+		bar_end = float(craft.boost_charge)
+		if f % 30 == 0:
+			bar_hist.append("%.1fs:%s/%.2f" % [(rtk_secs() - shift_t0), str(bool(craft.boost_active)), bar_end])
+	var v3 := speed()
+	var gain_dash := v3 - v2
+	var active_end := bool(craft.boost_active)
+	rtk_hold_key(KEY_SHIFT, false)
+	var pushes := int(BO.stats.flight) - push0
+	_log("moth WINDOW Shift: %.1f -> %.1f m/s over 2.5 s (gain %+.1f); boost_active ticks %d (%.2f s), last active at %.2f s, bar %s, %s" % [v2, v3, gain_dash, ticks, ticks / 60.0, last_active_t, str(bar_hist), rtk_moth_state()])
+	rtk_chk("RT-DASH-BURNED", ticks >= 60 and ticks <= 140 and bar_end < 0.5, "Shift held 2.5 s: boost_active true %.2f s (table %.1f s), last active at %.2f s of the 2.5 s, still active at the end %s, bar at the end %.2f, HUD word '%s', module push ticks %d" % [ticks / 60.0, float(spec.get("duration_s", 0.0)), last_active_t, str(active_end), bar_end, word, pushes])
+	rtk_chk("RT-DASH-BURNED-STOPS", ticks > 0 and not active_end and last_active_t < 2.2 and pushes > 0 and word != "", "burn ended by itself (not by the key): last active %.2f s < 2.2, push ticks %d, HUD word '%s' (expected 'DASH')" % [last_active_t, pushes, word])
+	rtk_chk("RT-DASH-FASTER", ticks > 0 and not base_active and (gain_dash - gain_base) >= 10.0 and gain_dash >= 1.5 * maxf(gain_base, 0.0) + 5.0, "speed gain over 2.5 s: with Shift %+.1f m/s (%.1f -> %.1f), without %+.1f m/s (%.1f -> %.1f), difference %+.1f (needs >= 10 and >= 1.5 x base + 5); lever W held in both" % [gain_dash, v2, v3, gain_base, v0, v1, gain_dash - gain_base])
+	# refill: 6 s after the key came up
+	_where = "moth refill"
+	for f in 360:
+		await rtk_moth_tick(150.0)
+	rtk_chk("RT-DASH-REFILL", float(craft.boost_charge) > 0.99 and bool(craft.boost_ready) and not bool(craft.boost_active), "6 s after Shift came up: bar %.2f, ready %s, active %s (refill %.0f s)" % [float(craft.boost_charge), str(craft.boost_ready), str(craft.boost_active), float(spec.get("recharge_s", 0.0))])
+	rtk_chk("RT-INSIDE-MAP", rtk_far_max < 5800.0 and cstate() == "ok", "farthest point from the map centre on either axis %.0f m (edge check 5,800 m); state %s" % [rtk_far_max, cstate()])
 	rtk_hold_key(KEY_W, false)
 	_finish("PASS", "")
 

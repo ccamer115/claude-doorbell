@@ -1,4 +1,4 @@
-# rolltakeoff_v69 v1.5: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
+# rolltakeoff_v69 v1.6: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
 
 Fiction: Project Reach is a video game. Ruling (Costa, 9 Dec 2026 22:05Z): "For flying vehicles let's make them take off like normal ones, with
 their landing wheels rolling until they gain the lift they need." Built 9 Dec 2026 by a cloud thread, on top of `stallflight_v69` v1.3.
@@ -114,3 +114,16 @@ Cloud (stallflight v1.4c, driver v2.15, ridgefix v1.3 baked without the png impo
 test pilot (13 m past the end; its pull is slow), Bombard 651 m. Regression: flat gauge 20 PASS / 20 reds FAIL; the 12 earlier desert rows 12 of 12.
 Notes: the strip is CENTRED on (250,-750) (start (422,-1166), end (78,-334)), compass heading 202.5; the ground rises 40 m behind its start, so approaches come in over the far end.
 Fighters touch down fast because stall speed is 28 % of top speed (STALLFLIGHT's `vref_top_frac`): 900 m is tight for both the Sabre's take-off and its landing.
+
+## v1.6 (10 Dec 13:10Z): in-game desert rows for boost_v69 v1.1 (real Shift key). Module unchanged since v1.5.
+`ri_rolltakeoff.gd` gains rows `rt_boost_noshift`, `rt_boost_takeoff`, `rt_moth_dash`; rows file `ri_rows_boost_cloud.json` (10 rows; env `REACH_BOOST_V69=on`,
+`REACH_RIDGEFIX_V68=on`; gravel strip), results `RI_ROWS_BOOST_CLOUD_2026-12-10.txt`. Tree order: stallflight v1.4f, rolltakeoff v1.5+, boost v1.1 (its patcher hooks the
+INSTALLED rolltakeoff.gd: rerun it after recopying this module).
+- RUN ORDER: `rt_boost_noshift_<craft>` first, then `rt_boost_takeoff_<craft>`: the no-Shift run length is passed in `user://rtk_boost/rtk_base_<craft>.txt`
+  (`--basedir=` overrides). Do not run the two in parallel on a fresh machine. (Re-parking a craft after a flight in one process was not reliable.)
+- Cloud, 10 of 10 as wanted. Sabre: 913 m / 12.9 s without Shift, 653 m / 7.8 s with (28.5 % shorter, 3.98 s burn, peak +2.00 g). Bombard: 651 m / 11.2 s, 513 m / 8.6 s
+  (21 % shorter, 8.4 s burn, +0.50 g). No nose assist (rt69.rot 0 until the pull). Reds: `nopush` fails BURNED + SHORTER; `autoburn` fails RT-BOOST-NEVER.
+- FINDING (boost): the HUD words AFTERBURNER / LONG BURN never show on the runway: the roll's own `flight_message` line is written after boost's `roll_done` hook.
+- FINDING (Moth, id banshee), `rt_moth_dash` = SKIP: with stallflight_v69 ON the Moth cannot take off at all. It has no HOVER mode and no wheels: Space hovers it up about 3 m,
+  then it is in FLIGHT at 0 m/s, drops, "HIT at 6 m/s", ends DISABLED. Three real-input tries, same end. The DASH checks are written but have never run.
+  Stall flight must not go ON for the Moth until it has a way into the air (a hover mode, a launch kick, or leaving it off the stall-flight list).
