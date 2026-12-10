@@ -1,5 +1,5 @@
 """TILTSAFE v68 patcher (fiction: a video game). python -I patch_tiltsafe_v68.py <source_dir> [--check|--revert]
-Copies files/ into the tree and adds 6 anchored hooks (engines.gd upset disable + hover soft landing, deadstick.gd tilt column, mgr.gd hurt, flip.gd craft flip + right). --revert restores every file byte for byte."""
+Copies files/ into the tree and adds 8 anchored hooks (engines.gd upset disable + hover soft landing, deadstick.gd tilt column, mgr.gd hurt, flip.gd craft flip + right). --revert restores every file byte for byte."""
 import sys, os, shutil
 HERE = os.path.dirname(os.path.abspath(__file__)); PKG = os.path.join(HERE, "..", "files")
 TAG = "# V68 TILTSAFE"
@@ -22,6 +22,12 @@ EDITS = [
  ("fps/v59/feelb1/flip.gd",
   "\thost.reset_pending = true          # the rover",
   "\tif load(\"res://fps/v68/tiltsafe/tiltsafe.gd\").right_craft(host, pose):   # V68 TILTSAFE v1.2: a craft is set straight here (it has no pending_pose)\n\t\t_rest.erase(k)\n\t\tstats.righted = int(stats.righted) + 1\n\t\treturn true\n\thost.reset_pending = true          # the rover"),
+ ("fps/v59/feelb1/flip.gd",
+  "\treturn [{\"id\": \"flip\", \"prio\": 15, \"kind\": \"tap\"",
+  "\tif load(\"res://fps/v68/tiltsafe/tiltsafe.gd\").is_craft(h):   # V68 TILTSAFE v1.3: a craft is a HOLD on E (Costa: halo hold E to flip)\n\t\treturn load(\"res://fps/v68/tiltsafe/tiltsafe.gd\").hold_entry(h, String(L.value(\"flip_prompt\", \"E · Flip \")))\n\treturn [{\"id\": \"flip\", \"prio\": 15, \"kind\": \"tap\""),
+ ("fps/v59/feelb1/flip.gd",
+  "\t_register(game)\n\tvar seen",
+  "\t_register(game)\n\tload(\"res://fps/v68/tiltsafe/tiltsafe.gd\").hold_tick(game, dt)   # V68 TILTSAFE v1.3: the hold-E flip for craft\n\tvar seen"),
 ]
 def main():
     src = sys.argv[1]; mode = sys.argv[2] if len(sys.argv) > 2 else ""

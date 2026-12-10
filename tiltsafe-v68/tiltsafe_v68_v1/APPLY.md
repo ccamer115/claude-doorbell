@@ -9,6 +9,9 @@ Not touched: the blow-up-on-contact speed (data/v58 contact rule 120 m/s; airbal
 
 Pairs with hovertrim_v68 (MOTH_V68e): hovertrim stops a HEALTHY craft tipping; tiltsafe stops tilt alone from killing a craft that does tip (a real engine loss).
 
+## v1.3 (10 Dec 12:40Z): HOLD E for craft
+A flipped CRAFT shows "Hold E · Flip <name>" and rights after E is held `flip_hold_s` = 1 s (the game's other holds), via UseList's own hold entries (kind "hold", id flip_craft) and a timer in tiltsafe.hold_tick (one more line in flip.gd tick). Ground vehicles keep their tap. Hooks now 8. Cloud gauge PASS, red FAIL, revert byte-exact. PC row: the flip row below, held 1 s (a tap must NOT right it).
+
 ## v1.2 (10 Dec 12:30Z) Costa 12:17Z: "under a certain speed, you shouldn't take damage, no matter the tilt ... if you're upside down and not moving, it should kick you out, and you'll have to do the halo hold E to flip"
 ON also:
 3. Touchdown rule: the TILT column counts for nothing (level or severity). Sink + ground speed alone decide belly / hard / fatal and how much it hurts (scales with speed). (v1/v1.1 capped tilt at hard; superseded.)

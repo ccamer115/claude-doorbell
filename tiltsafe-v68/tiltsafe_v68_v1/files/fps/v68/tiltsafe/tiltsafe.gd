@@ -4,6 +4,7 @@ extends RefCounted
 const DATA := "res://data/v68/tiltsafe.json"
 static var _data = null
 static var stats := {"upsets_skipped": 0, "tilt_capped": 0, "soft_landings": 0, "no_hurt": 0, "craft_flips": 0}
+static var _hold_t: Dictionary = {}   ## game instance id -> seconds E has been held on a flipped craft
 
 
 static func on() -> bool:
@@ -89,3 +90,30 @@ static func right_craft(host, pose: Transform3D) -> bool:
 	stats.craft_flips = int(stats.craft_flips) + 1
 	print("TILTSAFE event: craft %s flipped back upright" % String(host.get("actor_id")))
 	return true
+
+
+## flip.gd entries(): a flipped CRAFT is righted by HOLDING E (Costa 12:17Z "halo hold E to flip"; coordinator: match the game's ~1 s holds). Ground vehicles keep their tap.
+static func is_craft(h) -> bool:
+	return on() and h != null and is_instance_valid(h) and String(h.get("kind")) == "DROPSHIP"
+
+
+static func hold_entry(h, prompt: String) -> Array:
+	return [{"id": "flip_craft", "prio": 15, "kind": "hold", "prompt": "Hold " + prompt + str(h.get("display_name") if h.get("display_name") != null else ""), "host": h}]
+
+
+## flip.gd tick(): count the hold; at flip_hold_s the craft beside the player is set upright (FLIPEJECT's own right()).
+static func hold_tick(game, dt: float) -> void:
+	if not on() or game == null or game.get("player") == null:
+		return
+	var k: int = (game as Object).get_instance_id()
+	var UL = load("res://fps/v59/seatdoor/use_list.gd")
+	if not UL.held(game, "flip_craft"):
+		_hold_t.erase(k)
+		return
+	_hold_t[k] = float(_hold_t.get(k, 0.0)) + dt
+	if float(_hold_t[k]) >= _v("flip_hold_s", 1.0):
+		_hold_t.erase(k)
+		var FL = load("res://fps/v59/feelb1/flip.gd")
+		var h = FL.flipped_near(game, (game.player as Node3D).global_position)
+		if is_craft(h):
+			FL.right(game, h)

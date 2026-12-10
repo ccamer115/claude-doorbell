@@ -38,8 +38,13 @@ func _initialize() -> void:
 	var hg := is_zero_approx(h1) and is_equal_approx(h2, 0.6) and is_equal_approx(h3, 0.1) and s1 and not s2
 	ok = ok and hg
 	print("TILTSAFE hurt/soft: on 3.6 m/s -> %.2f, on 12.4 m/s -> %.2f, off 3.6 m/s -> %.2f; soft any tilt on %s off %s: %s" % [h1, h2, h3, s1, s2, "PASS" if hg else "FAIL"])
+	OS.set_environment("REACH_TILTSAFE_V68", "on")
+	var he: Array = TS.hold_entry(Node3D.new(), "E · Flip ")
+	var hk := String(he[0].kind) == "hold" and String(he[0].prompt).begins_with("Hold E")
+	ok = ok and hk
+	print("TILTSAFE craft flip entry: kind %s, prompt '%s': %s" % [he[0].kind, he[0].prompt, "PASS" if hk else "FAIL"])
 	var src := FileAccess.get_file_as_string("res://fps/v66/enginedmg/engines.gd")
-	var w := src.contains("tiltsafe.gd\").upset_disables(") and FileAccess.get_file_as_string("res://fps/v66/crash/deadstick.gd").contains("tiltsafe.gd\").cap(") and FileAccess.get_file_as_string("res://fps/v59/feelb1/flip.gd").contains("craft_flip(host)") and FileAccess.get_file_as_string("res://fps/v66/crash/mgr.gd").contains("tiltsafe.gd\").hurt(j, hurt)")
+	var w := src.contains("tiltsafe.gd\").upset_disables(") and FileAccess.get_file_as_string("res://fps/v66/crash/deadstick.gd").contains("tiltsafe.gd\").cap(") and FileAccess.get_file_as_string("res://fps/v59/feelb1/flip.gd").contains("craft_flip(host)") and FileAccess.get_file_as_string("res://fps/v59/feelb1/flip.gd").contains("hold_tick(game, dt)") and FileAccess.get_file_as_string("res://fps/v66/crash/mgr.gd").contains("tiltsafe.gd\").hurt(j, hurt)")
 	ok = ok and w
 	print("TILTSAFE hooks wired in engines.gd + deadstick.gd + mgr.gd + flip.gd: %s" % ("PASS" if w else "FAIL"))
 	print("TILTSAFE: %s%s" % ["PASS" if ok else "FAIL", " (red control=old)" if red else ""])
