@@ -3,7 +3,7 @@
 ##   godot --headless --fixed-fps 60 --path . --script res://tests/v69flyin/ri_flyin.gd -- --row=<start|land|crash|cap|skip|off> [--control=<red>]
 ## rows
 ##   start  menu closes -> the player is in the pilot seat (possession DROPSHIP), the craft is out over the desert (>= 3 km, >= 250 m up, >= 100 m/s,
-##          FLIGHT), not held; holding() true; then 5 s on its own controller: it flies >= 350 m, stays in the seat, and the survival clock stays at 0.
+##          FLIGHT), not held, visible with collision and processed (not left put away by survclear_v67); holding() true; then 5 s on its own controller: it flies >= 350 m, stays in the seat, and the survival clock stays at 0.
 ##          reds: noseat, nofly
 ##   land   SETUP (the one placed step): the craft put back parked on its own pad, pilot still seated (= a touchdown). Then a real E held 1.3 s (the exit hold). Wants: the base drop
 ##          is finished when the craft is at the pad, still holding before E, standing on 4 supports, on foot, holding() false, outcome landed, the survival clock runs after it.   red: nohand
@@ -134,6 +134,8 @@ func _row_start() -> void:
 	if (craft.velocity as Vector3).length() < 100.0: fails.append("speed %.0f" % (craft.velocity as Vector3).length())
 	if String(craft.flight_state) != "flight": fails.append("flight_state %s" % String(craft.flight_state))
 	if bool(craft.paused): fails.append("craft held")
+	if not (craft as Node3D).visible or int(craft.collision_layer) == 0 or craft.process_mode == Node.PROCESS_MODE_DISABLED or craft.has_meta("survclear_v67"):
+		fails.append("craft still put away by survclear (visible %s, layer %d, process_mode %d)" % [str((craft as Node3D).visible), int(craft.collision_layer), int(craft.process_mode)])
 	if not holding(): fails.append("holding false at start")
 	var c0 := clock()
 	await RI.seconds(self, 5.0)

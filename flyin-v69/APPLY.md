@@ -23,8 +23,9 @@ The opening menu closes and the player is already in the Drawbridge's pilot seat
 - `fps/v69/flyin/flyin.gd`, `fps/v69/flyin/loader.gd`
 - `tests/v69flyin/ri_flyin.gd` (gauge), `tests/v69flyin/README.md`
 
-## Seat note
-The pad craft is not ticked by the desert's idle rule at load, so its supports are stale (support_count 0) and `possession.enter()` refuses it ("stop / land first"). The fly-in then takes the pilot seat with enter()'s own mechanics (seat, occupied, mode, set_active(false), seat_anchor, cancel_inputs, select_controlled_camera). The log line `FLYIN seat entry refused (...): taking the pilot seat directly` says when.
+## The craft (v1.1, crash lane 10 Dec)
+With survival on, `survclear_v67` has already put every parked craft away: hidden, collision layers 0, `PROCESS_MODE_DISABLED` (its body and its craft-proxy stand-in are out of the physics space), parked at a pool slot at (2400, 2700). v1 flew that craft, so in the play bats it was invisible and touched nothing. **v1.1** calls `survpad.restore(craft)` and then stands it on its home pad with the desert's own `_put`. The pad is `values.home_pad`, default `A-1`, the Air Pad deck from the s4g/survpad pad list. It is lifted onto the pad's floor when the deck is higher than the sand. Log line: `FLYIN brought out of the survival pool (survclear) onto pad A-1 at (73, 46, -78)`. The start row now also fails if the craft is still put away.
+If the seat entry still refuses (supports not settled on the frame it was placed), the fly-in takes the pilot seat with `possession.enter()`'s own mechanics, and the log says so.
 
 ## Gauge (cloud, real V68 fold2 desert, V68_PLAY.bat env, Godot 4.7.2 headless)
 `godot --headless --fixed-fps 60 --path . --script res://tests/v69flyin/ri_flyin.gd -- --row=<row> [--control=<red>]`
@@ -37,7 +38,7 @@ The pad craft is not ticked by the desert's idle rule at load, so its supports a
 | skip | finish(true): on foot at the base spawn (<= 2 m), craft back on its pad (<= 1 m), holding false | |
 | off | switch off: the V67 cutscene node runs, no seat taken | |
 
-Results: **10 of 10 as wanted** (6 PASS, 4 reds FAIL), `RESULTS_CLOUD_2026-12-10.txt`. Cloud cost (not PC timing): first tick (seat + move) 12.6-15.9 ms, base drop collect + arm on the second tick 17.8-20.9 ms, both under the 0.6 s black fade-in; then mean 0.19-0.22 ms a tick in flight. The V67 cutscene does the same collect + arm on its first tick.
+Results v1.1: **10 of 10 as wanted** (6 PASS, 4 reds FAIL), `RESULTS_CLOUD_2026-12-10.txt`. Cloud cost (not PC timing; 3 desert rows sharing 4 cores): first tick (restore, seat + move) 12-16 ms, base drop collect + arm on the second tick 18-41 ms, both under the 0.6 s black fade-in; then mean 0.19-0.22 ms a tick in flight. The V67 cutscene does the same collect + arm on its first tick.
 
 ## PC rows owed (timing and the eye stay on INSTALLATION-00)
 - P1 `--check`, then apply on the current V68/V69 tree. Import pass. Confirm `data/v69/flyin.json` is in the pck.
@@ -48,6 +49,6 @@ Results: **10 of 10 as wanted** (6 PASS, 4 reds FAIL), `RESULTS_CLOUD_2026-12-10
 ## Known gaps and findings
 - **Riders in the bay (6-player):** not built. Joiners wait at the base spawn.
 - **Crash outcome is the game's:** shot down at 300 m with a dead stick, the cloud run came down `airdmg down` at 8.8 s and killed the player (`crash-dead`, the game's own respawn). The "on foot beside the wreck" path runs only for a crash the player survives: disabled and resting, or a crash-landing that locks the seat (vehsweep).
-- **Finding (set-up try, not a gauge):** placed 70 m up, nose 40 deg down at 117 m/s with no damage, the Drawbridge did not crash. It slid to a stop about 15 m above the terrain height over 4 s with AirDmg "ok". That is for the crash lane to look at.
+- ~~Nose-in did not crash / 0 supports~~: both were v1 flying the put-away craft (crash lane found it). With the craft restored, the same nose-in is a V58 HIT at 79 m/s, and with gscrape_v68 on it is a fatal touchdown (crash lane, crashfix_v68 APPLY.md last section).
 - **Hover landing in the gauge:** a craft placed in HOVER mode in mid-air did not respond to Ctrl down (message stayed "Space · take off"). So the land row sets a touchdown instead of flying the descent. Costa's real landing uses the game's own controls.
 - No new art or sound. The marker and hint use the game's default font.

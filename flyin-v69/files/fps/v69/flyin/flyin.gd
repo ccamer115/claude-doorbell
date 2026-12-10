@@ -136,6 +136,7 @@ func _begin() -> void:
 		_say("no free Drawbridge (actor %s) at the base: the run starts at the base spawn" % String(FL.value("craft_actor", "pelican")))
 		_finish("no-craft", true)
 		return
+	_bring_out()   # survclear_v67 put every parked craft away (hidden, no collision, not processed) at a pool slot: back on, and onto the pad
 	home = craft.global_transform
 	drop_on = DL.flag("basedrop_v67") and FL.value("base_drop", true) == true   # collected and armed on the next tick (the first tick is the seat and the move; both on the black fade)
 	if not _seat_and_launch():
@@ -448,6 +449,43 @@ func _find_craft() -> Node3D:
 	if best == null:
 		_say("craft candidates: " + "; ".join(seen))
 	return best
+
+
+## With survival on, survclear_v67 (fps/v67/survpad) has put this craft away: hidden, collision layers 0, PROCESS_MODE_DISABLED (its body and its
+## craft-proxy stand-in out of the physics space), parked at a pool slot (2400, 2700) on uneven ground. Found by the crash lane 10 Dec: flown like that
+## it was invisible and touched nothing. survpad.restore() puts it back; then it stands on its home pad (values.home_pad, an Anvil air pad from the
+## s4g / survpad pad list) with the desert's own _put, lifted onto the pad's floor (the Air Pad deck) when that is higher than the sand.
+func _bring_out() -> void:
+	if not craft.has_meta("survclear_v67"):
+		return
+	load("res://fps/v67/survpad/survpad.gd").restore(craft)
+	var want := String(FL.value("home_pad", "A-1"))
+	var pad: Dictionary = {}
+	var lists: Array = []
+	var S4 = load("res://fps/v67/s4g/s4g.gd")
+	var SP = load("res://fps/v67/survpad/survpad.gd")
+	if S4.pads_on():
+		lists.append(S4.value("pads", []))
+	lists.append(SP.value("pads", []))
+	for lst in lists:
+		for pd in lst:
+			if pad.is_empty() and pd is Dictionary and String(pd.get("id", "")) == want:
+				pad = pd
+	var at := Vector3(73.0, 0.0, -78.0)
+	var yaw := 0.0
+	if not pad.is_empty():
+		at = Vector3(float(pad.pos[0]), 0.0, float(pad.pos[1]))
+		yaw = deg_to_rad(float(pad.get("yaw_deg", 0.0)))
+	if host != null and host.has_method("_put"):
+		host._put(craft, at, yaw)
+	else:
+		craft.global_transform = Transform3D(Basis(Vector3.UP, yaw), Vector3(at.x, _ground(at.x, at.z, 0.0) + 2.0, at.z))
+	var floor_y = SP.pad_y(pad) if not pad.is_empty() else null
+	var sand := _ground(at.x, at.z, craft.global_position.y)
+	if floor_y != null and float(floor_y) > sand + 0.05:
+		craft.global_position.y += float(floor_y) - sand
+	craft.reset_physics_interpolation()
+	_say("brought out of the survival pool (survclear) onto pad %s at %s" % [want if not pad.is_empty() else "(default spot)", str(craft.global_position.round())])
 
 
 func _base_centre() -> Vector3:
