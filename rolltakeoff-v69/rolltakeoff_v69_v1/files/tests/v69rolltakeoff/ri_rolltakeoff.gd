@@ -11,17 +11,17 @@ extends "res://tests/v68/ri_flight/ri_flight.gd"
 ## Every row first runs find_strip(): the flattest straight strip within 3 km of Firebase Anvil (16 headings, 250 m grid, 10 m samples) and prints it.
 ## One final line  RI-ROLLTAKEOFF-<ROW>[<craft>]: PASS | FAIL <failed checks> | SKIP <why>
 
-var craft_arg := "sabre"
-var strip_len := 700.0
-var checks: Array = []          # [name, ok, detail]
-var strip: Dictionary = {}
-var strips: Dictionary = {}
-var s_start := Vector3.ZERO     # strip start (map x, ground y, z)
-var s_dir := Vector3.FORWARD    # unit, horizontal
-var t_frames := 0
-var pitch0_deg := 0.0
-var rt_roll_ticks := 0
-var cand_all: Array = []        # every scored strip of the wanted length, flattest first (find_strip)
+var rtk_craft_arg := "sabre"
+var rtk_strip_len := 700.0
+var rtk_checks: Array = []          # [name, ok, detail]
+var rtk_strip: Dictionary = {}
+var rtk_strips: Dictionary = {}
+var rtk_s_start := Vector3.ZERO     # strip start (map x, ground y, z)
+var rtk_s_dir := Vector3.FORWARD    # unit, horizontal
+var rtk_t_frames := 0
+var rtk_pitch0_deg := 0.0
+var rtk_rt_roll_ticks := 0
+var rtk_cand_all: Array = []        # every scored strip of the wanted length, flattest first (find_strip)
 
 
 func _requirements(r: String) -> Dictionary:
@@ -36,8 +36,8 @@ func _initialize() -> void:
 	wd_s = 420.0
 	for a in OS.get_cmdline_user_args():
 		var s := String(a)
-		if s.begins_with("--craft="): craft_arg = s.substr(8).to_lower()
-		elif s.begins_with("--len="): strip_len = float(s.substr(6))
+		if s.begins_with("--craft="): rtk_craft_arg = s.substr(8).to_lower()
+		elif s.begins_with("--len="): rtk_strip_len = float(s.substr(6))
 	super._initialize()
 
 
@@ -52,12 +52,12 @@ func _env() -> void:
 	OS.set_environment("REACH_ROLLTAKEOFF_CONTROL", control if control in ["nolift", "autorotate", "noground", "nogrip", "nobrake", "hop", "earlyrotate"] else "")
 
 
-func actor_id() -> String:
-	return "longsword" if craft_arg in ["bombard", "longsword"] else "sabre"
+func rtk_actor_id() -> String:
+	return "longsword" if rtk_craft_arg in ["bombard", "longsword"] else "sabre"
 
 
-func chk(name: String, ok: bool, detail: String) -> void:
-	checks.append([name, ok, detail])
+func rtk_chk(name: String, ok: bool, detail: String) -> void:
+	rtk_checks.append([name, ok, detail])
 	print("%s %s %s" % ["[PASS]" if ok else "[FAIL]", name, detail])
 
 
@@ -68,7 +68,7 @@ func _finish(verdict: String, text: String) -> void:
 	if game != null:
 		RI.release_all(held + [KEY_W, KEY_S, KEY_Q, KEY_SPACE, KEY_E])
 	var failed: Array = []
-	for c in checks:
+	for c in rtk_checks:
 		if not bool(c[1]):
 			failed.append(String(c[0]))
 	var v := verdict
@@ -81,49 +81,49 @@ func _finish(verdict: String, text: String) -> void:
 	if v == "FAIL":
 		detail = " ".join(failed) + ((" | " + detail) if detail != "" else "")
 	elif v == "PASS" and detail == "":
-		detail = "%d checks" % checks.size()
+		detail = "%d checks" % rtk_checks.size()
 	if not notes.is_empty():
 		detail += " | notes: " + "; ".join(notes)
-	print("RI-ROLLTAKEOFF-%s[%s]: %s %s%s" % [row.to_upper(), craft_arg, v, detail, (" control=" + control) if control != "" else ""])
+	print("RI-ROLLTAKEOFF-%s[%s]: %s %s%s" % [row.to_upper(), rtk_craft_arg, v, detail, (" control=" + control) if control != "" else ""])
 	quit(0 if v != "FAIL" else 1)
 
 
 # ---- sensing -------------------------------------------------------------------------------------------------------------------------------------------
-func rt() -> Dictionary:
+func rtk_rt() -> Dictionary:
 	return craft.get_meta("rt69") if craft != null and (craft as Object).has_meta("rt69") else {}
 
 
-func sfm() -> Dictionary:
+func rtk_sfm() -> Dictionary:
 	return craft.get_meta("sf69") if craft != null and (craft as Object).has_meta("sf69") else {}
 
 
-func fstate() -> String:
+func rtk_fstate() -> String:
 	return String(craft.get("flight_state"))
 
 
-func rolling() -> bool:
-	return bool(rt().get("roll", false))
+func rtk_rolling() -> bool:
+	return bool(rtk_rt().get("roll", false))
 
 
-func gspeed() -> float:
-	var r := rt()
+func rtk_gspeed() -> float:
+	var r := rtk_rt()
 	if bool(r.get("roll", false)) and r.has("v"):
 		return (r.v as Vector3).length()
 	return (craft.velocity as Vector3).length()
 
 
-func along() -> float:
-	var p: Vector3 = craft.global_position - s_start
-	return p.x * s_dir.x + p.z * s_dir.z
+func rtk_along() -> float:
+	var p: Vector3 = craft.global_position - rtk_s_start
+	return p.x * rtk_s_dir.x + p.z * rtk_s_dir.z
 
 
-func secs() -> float:
-	return t_frames / 60.0
+func rtk_secs() -> float:
+	return rtk_t_frames / 60.0
 
 
-func tick() -> void:
+func rtk_tick() -> void:
 	await physics_frame
-	t_frames += 1
+	rtk_t_frames += 1
 	poll()
 
 
@@ -132,7 +132,7 @@ func tick() -> void:
 ## grid point, heights every 10 m along the strip, cross slope over +-15 m every 50 m. Score = max deviation from the best-fit line (m) + 20 x the
 ## steepest cross slope (tan). Strips closer than 300 m to the firebase centre are skipped (the base's walls). Returns {len: {...}} for 500, 700, 1000
 ## and strip_len, each with x, z, heading_deg (direction of travel, 0 = +x, 90 = +z), bump, slope_deg, cross_deg, score.
-func find_strip(want_len: float) -> Dictionary:
+func rtk_find_strip(want_len: float) -> Dictionary:
 	var t0 := Time.get_ticks_msec()
 	var fb: Dictionary = Terrain.pois()["firebase_anvil"]
 	var cx := float(fb["x"])
@@ -147,7 +147,7 @@ func find_strip(want_len: float) -> Dictionary:
 	var n_c := max_l / 50 + 1
 	var best: Dictionary = {}
 	var count := 0
-	cand_all.clear()
+	rtk_cand_all.clear()
 	var hs := PackedFloat64Array()
 	hs.resize(n_s)
 	var cr := PackedFloat64Array()
@@ -199,7 +199,7 @@ func find_strip(want_len: float) -> Dictionary:
 					var score := bump + 20.0 * mc
 					count += 1
 					if L == int(want_len):
-						cand_all.append({"len": L, "x": x0, "z": z0, "y": hs[0], "dx": dx, "dz": dz, "heading_deg": rad_to_deg(a), "bump": bump, "slope_deg": rad_to_deg(atan(absf(slope))),
+						rtk_cand_all.append({"len": L, "x": x0, "z": z0, "y": hs[0], "dx": dx, "dz": dz, "heading_deg": rad_to_deg(a), "bump": bump, "slope_deg": rad_to_deg(atan(absf(slope))),
 							"slope_signed_deg": rad_to_deg(atan(slope)), "cross_deg": rad_to_deg(atan(mc)), "score": score})
 					if not best.has(L) or score < float(best[L].score):
 						best[L] = {"len": L, "x": x0, "z": z0, "y": hs[0], "dx": dx, "dz": dz, "heading_deg": rad_to_deg(a), "bump": bump, "slope_deg": rad_to_deg(atan(absf(slope))),
@@ -211,14 +211,14 @@ func find_strip(want_len: float) -> Dictionary:
 			continue
 		print("STRIP[%d]: start (%.0f, %.0f) ground %.1f m, heading %.1f deg (travel dir %.3f, %.3f), max bump %.2f m, mean slope %.2f deg (signed %+.2f, + = rising), worst cross slope %.2f deg, score %.2f" % [
 			int(l), b.x, b.z, b.y, b.heading_deg, b.dx, b.dz, b.bump, b.slope_deg, b.slope_signed_deg, b.cross_deg, b.score])
-	cand_all.sort_custom(func(a, b): return float(a.score) < float(b.score))
+	rtk_cand_all.sort_custom(func(a, b): return float(a.score) < float(b.score))
 	print("STRIP search: %d strip/length pairs scored in %.1f s, firebase centre (%.0f, %.0f)" % [count, (Time.get_ticks_msec() - t0) / 1000.0, cx, cz])
 	return best
 
 
 ## Solid things standing on a strip the height map cannot see (rocks, ruins, walls): rays 0.8 m and 2.6 m over the ground, every 25 m, on 7 lines 5 m apart
 ## (centre line +-15 m), against the world layers (1 | 2 | 4). Returns [{d, name, y}] (empty = clear).
-func scan_strip(c: Dictionary, len_m: float) -> Array:
+func rtk_scan_strip(c: Dictionary, len_m: float) -> Array:
 	var out: Array = []
 	var sp := (craft as Node3D).get_world_3d().direct_space_state
 	var dx := float(c.dx)
@@ -263,21 +263,24 @@ func _run() -> void:
 	_log("unpause: " + str(up))
 	await RI.frames(self, 120)
 	_where = "drop-in"
-	var DropIn = load("res://fps/v67/dropin/dropin.gd")
-	var wf := 0
-	while DropIn.holding(game) and wf < 7200:   # wait the cutscene out (a Space would skip it; the driver's rows wait / skip too)
-		await physics_frame
-		wf += 1
-	if DropIn.holding(game):
-		_log("drop-in still playing after %d s: skipping it with one Space" % (wf / 60))
-		await RI.tap(self, KEY_SPACE, 4)
-		await RI.frames(self, 60)
-	_log("drop-in over after %.1f s (state %s)" % [wf / 60.0, str(game.get_meta("dropin_v67_state", "none"))])
+	if has_method("_dropin_gate"):   # ri_flight v2.15 and later: the driver's own drop-in gate (the cutscene drops every held key for about 29 s)
+		await call("_dropin_gate")
+	else:
+		var DropIn = load("res://fps/v67/dropin/dropin.gd")
+		var wf := 0
+		while DropIn.holding(game) and wf < 7200:   # wait the cutscene out (a Space would skip it; the driver's rows wait / skip too)
+			await physics_frame
+			wf += 1
+		if DropIn.holding(game):
+			_log("drop-in still playing after %d s: skipping it with one Space" % (wf / 60))
+			await RI.tap(self, KEY_SPACE, 4)
+			await RI.frames(self, 60)
+		_log("drop-in over after %.1f s (state %s)" % [wf / 60.0, str(game.get_meta("dropin_v67_state", "none"))])
 	await RI.frames(self, 90)
 	_where = "find craft"
 	craft = null
 	for a in game.get("aircraft"):
-		if a != null and is_instance_valid(a) and String(a.get("actor_id")) == actor_id():
+		if a != null and is_instance_valid(a) and String(a.get("actor_id")) == rtk_actor_id():
 			craft = a
 			break
 	var ids: Array = []
@@ -285,42 +288,42 @@ func _run() -> void:
 		ids.append(String(a.get("actor_id")))
 	_log("aircraft in the desert game: %s" % str(ids))
 	if craft == null:
-		_finish("SKIP", "no '%s' in game.aircraft (have %s)" % [actor_id(), str(ids)])
+		_finish("SKIP", "no '%s' in game.aircraft (have %s)" % [rtk_actor_id(), str(ids)])
 		return
 	_where = "find_strip"
-	strips = find_strip(strip_len)
-	strip = strips.get(int(strip_len), {})
-	if strip.is_empty():
-		_finish("FAIL", "find_strip found no %d m strip" % int(strip_len))
+	rtk_strips = rtk_find_strip(rtk_strip_len)
+	rtk_strip = rtk_strips.get(int(rtk_strip_len), {})
+	if rtk_strip.is_empty():
+		_finish("FAIL", "find_strip found no %d m strip" % int(rtk_strip_len))
 		return
 	var ci := 0
 	var rejected: Array = []
-	for cnd in cand_all.slice(0, 80):   # the flattest strip with nothing standing on it
-		var hits := scan_strip(cnd, strip_len + 60.0)
+	for cnd in rtk_cand_all.slice(0, 80):   # the flattest strip with nothing standing on it
+		var hits := rtk_scan_strip(cnd, rtk_strip_len + 60.0)
 		if hits.is_empty():
-			strip = cnd
+			rtk_strip = cnd
 			break
 		rejected.append("(%.0f, %.0f) h%.0f score %.2f: %s" % [cnd.x, cnd.z, cnd.heading_deg, cnd.score, str(hits[0])])
 		ci += 1
 	if ci > 0:
 		_log("strip obstacles: %d flatter strips rejected for solid objects on them, e.g. %s" % [ci, " || ".join(rejected.slice(0, 4))])
-		notes.append("%d flatter %d m strips rejected: solid object on the strip (rock / wall the height map cannot see)" % [ci, int(strip_len)])
-	print("STRIP USED[%d]: start (%.0f, %.0f) ground %.1f m, heading %.1f deg, bump %.2f m, mean slope %.2f deg (signed %+.2f), cross %.2f deg, score %.2f, ray-clear of objects (1.5 m up, +-15 m) after %d rejected" % [int(strip_len), strip.x, strip.z, strip.y, strip.heading_deg, strip.bump, strip.slope_deg, strip.slope_signed_deg, strip.cross_deg, strip.score, ci])
-	s_start = Vector3(float(strip.x), float(strip.y), float(strip.z))
-	s_dir = Vector3(float(strip.dx), 0.0, float(strip.dz)).normalized()
+		notes.append("%d flatter %d m strips rejected: solid object on the strip (rock / wall the height map cannot see)" % [ci, int(rtk_strip_len)])
+	print("STRIP USED[%d]: start (%.0f, %.0f) ground %.1f m, heading %.1f deg, bump %.2f m, mean slope %.2f deg (signed %+.2f), cross %.2f deg, score %.2f, ray-clear of objects (1.5 m up, +-15 m) after %d rejected" % [int(rtk_strip_len), rtk_strip.x, rtk_strip.z, rtk_strip.y, rtk_strip.heading_deg, rtk_strip.bump, rtk_strip.slope_deg, rtk_strip.slope_signed_deg, rtk_strip.cross_deg, rtk_strip.score, ci])
+	rtk_s_start = Vector3(float(rtk_strip.x), float(rtk_strip.y), float(rtk_strip.z))
+	rtk_s_dir = Vector3(float(rtk_strip.dx), 0.0, float(rtk_strip.dz)).normalized()
 	_where = "place"
 	var dn := get_first_node_in_group("desert_map_v66")
-	var yaw := atan2(-s_dir.x, -s_dir.z)   # basis.-z = the nose = the strip direction
+	var yaw := atan2(-rtk_s_dir.x, -rtk_s_dir.z)   # basis.-z = the nose = the strip direction
 	var parked_at := (craft as Node3D).global_position
 	if dn != null and dn.has_method("_put"):
-		dn.call("_put", craft, Vector3(s_start.x, 0.0, s_start.z), yaw)   # the game's own parking call (what _park uses at load)
+		dn.call("_put", craft, Vector3(rtk_s_start.x, 0.0, rtk_s_start.z), yaw)   # the game's own parking call (what _park uses at load)
 		notes.append("craft laid on the strip with DesertGame._put (the game's own parking call), from %s" % str(parked_at.round()))
 	else:
 		notes.append("no DesertGame._put: craft NOT moved, flown from where the game parks it %s" % str(parked_at.round()))
-		s_start = parked_at
-		s_dir = -(craft as Node3D).global_basis.z
-		s_dir.y = 0.0
-		s_dir = s_dir.normalized()
+		rtk_s_start = parked_at
+		rtk_s_dir = -(craft as Node3D).global_basis.z
+		rtk_s_dir.y = 0.0
+		rtk_s_dir = rtk_s_dir.normalized()
 	_place_body(craft.to_global(craft.board_anchor))   # setup: the body at the door so the craft is not 'far' (the desert does not tick far empty craft)
 	craft.set_meta("desert_still_v66", 0)   # setup: the game's idle rule (demo._desert_idle_v66) stops ticking an empty craft that has stood still 90 ticks; it must tick again at its new place (supports, landed) before boarding
 	craft.set_meta("desert_settle_v66", 0)
@@ -335,30 +338,30 @@ func _run() -> void:
 		if not hit.is_empty() and bool(craft.can_exit()):   # an empty craft that has stood still is not ticked by the game (its supports stay stale until someone is seated): ground under it is all that is asked here
 			ok_ground = true
 			break
-	_log("craft placed: pos %s yaw %.1f deg, flight_state %s landed %s supports %d, terrain collision under it %s, ground y %.2f" % [str((craft as Node3D).global_position.snapped(Vector3.ONE * 0.1)), rad_to_deg(yaw), fstate(), str(craft.landed), int(craft.support_count()), str(ok_ground), Terrain.height_at(s_start.x, s_start.z)])
+	_log("craft placed: pos %s yaw %.1f deg, flight_state %s landed %s supports %d, terrain collision under it %s, ground y %.2f" % [str((craft as Node3D).global_position.snapped(Vector3.ONE * 0.1)), rad_to_deg(yaw), rtk_fstate(), str(craft.landed), int(craft.support_count()), str(ok_ground), Terrain.height_at(rtk_s_start.x, rtk_s_start.z)])
 	if not ok_ground:
-		_finish("FAIL", "BLOCKED: the craft on the strip never stood on its four supports (flight_state %s, supports %d, pos %s, ground %.1f): no terrain collision or craft not ticked there" % [fstate(), int(craft.support_count()), str((craft as Node3D).global_position.round()), Terrain.height_at(s_start.x, s_start.z)])
+		_finish("FAIL", "BLOCKED: the craft on the strip never stood on its four supports (flight_state %s, supports %d, pos %s, ground %.1f): no terrain collision or craft not ticked there" % [rtk_fstate(), int(craft.support_count()), str((craft as Node3D).global_position.round()), Terrain.height_at(rtk_s_start.x, rtk_s_start.z)])
 		return
 	_where = "board"
 	if not await _board():
 		_finish("FAIL", "BLOCKED: boarding failed: seat %s mode %s message '%s'" % [str(game.possession.seat), str(game.possession.mode), str(game.possession.message)])
 		return
 	await RI.frames(self, 90)
-	if fstate() != "parked" or int(craft.support_count()) != 4:
-		_finish("FAIL", "BLOCKED: seated on the strip but not standing on four supports: flight_state %s, supports %d, landed %s, up.dot %.3f, pos %s" % [fstate(), int(craft.support_count()), str(craft.landed), (craft.global_basis.y as Vector3).dot(Vector3.UP), str((craft as Node3D).global_position.round())])
+	if rtk_fstate() != "parked" or int(craft.support_count()) != 4:
+		_finish("FAIL", "BLOCKED: seated on the strip but not standing on four supports: flight_state %s, supports %d, landed %s, up.dot %.3f, pos %s" % [rtk_fstate(), int(craft.support_count()), str(craft.landed), (craft.global_basis.y as Vector3).dot(Vector3.UP), str((craft as Node3D).global_position.round())])
 		return
-	log_line("seated")
-	_log("seated (%s): flight_state %s, rt69 %s" % [board_tier, fstate(), str(rt())])
+	rtk_log_line("seated")
+	_log("seated (%s): flight_state %s, rt69 %s" % [board_tier, rtk_fstate(), str(rtk_rt())])
 	await RI.frames(self, 60)
-	pitch0_deg = rad_to_deg(pitch_rad())
-	_log("parked nose %+.2f deg, ground pitch along the strip %+.2f deg" % [pitch0_deg, float(strip.slope_signed_deg)])
+	rtk_pitch0_deg = rad_to_deg(pitch_rad())
+	_log("parked nose %+.2f deg, ground pitch along the strip %+.2f deg" % [rtk_pitch0_deg, float(rtk_strip.slope_signed_deg)])
 	match row:
-		"rt_takeoff": await _row_takeoff()
-		"rt_handsoff": await _row_handsoff()
-		"rt_abort": await _row_abort()
+		"rt_takeoff": await rtk_row_takeoff()
+		"rt_handsoff": await rtk_row_handsoff()
+		"rt_abort": await rtk_row_abort()
 
 
-func hold_key(k: int, on: bool) -> void:
+func rtk_hold_key(k: int, on: bool) -> void:
 	RI.key(k, on)
 	if on:
 		if not held.has(k): held.append(k)
@@ -366,26 +369,26 @@ func hold_key(k: int, on: bool) -> void:
 		held.erase(k)
 
 
-func log_line(tag: String) -> void:
-	var r := rt()
-	_log("%s t %.1f d %.0f m spd %.1f (fly %.1f vs %.1f) h %.2f rot %.1f deg thr %.2f load %.2f nose %+.1f aoa %+.1f state %s layer %d mask %d msg '%s'" % [tag, secs(), along(), gspeed(), float(r.get("fly", 0.0)), float(r.get("vs", 0.0)), float(r.get("h", 0.0)),
-		rad_to_deg(float(r.get("rot", 0.0))), float(r.get("thr", 0.0)), float(r.get("load", 0.0)), rad_to_deg(pitch_rad()), float(sfm().get("aoa", r.get("aoa", 0.0))), fstate(), int(craft.collision_layer), int(craft.collision_mask), str(craft.get("flight_message"))])
+func rtk_log_line(tag: String) -> void:
+	var r := rtk_rt()
+	_log("%s t %.1f d %.0f m spd %.1f (fly %.1f vs %.1f) h %.2f rot %.1f deg thr %.2f load %.2f nose %+.1f aoa %+.1f state %s layer %d mask %d msg '%s'" % [tag, rtk_secs(), rtk_along(), rtk_gspeed(), float(r.get("fly", 0.0)), float(r.get("vs", 0.0)), float(r.get("h", 0.0)),
+		rad_to_deg(float(r.get("rot", 0.0))), float(r.get("thr", 0.0)), float(r.get("load", 0.0)), rad_to_deg(pitch_rad()), float(rtk_sfm().get("aoa", r.get("aoa", 0.0))), rtk_fstate(), int(craft.collision_layer), int(craft.collision_mask), str(craft.get("flight_message"))])
 
 
 # ---- rt_takeoff ----------------------------------------------------------------------------------------------------------------------------------------
-func _row_takeoff() -> void:
+func rtk_row_takeoff() -> void:
 	_where = "nohop"
 	var y0 := (craft as Node3D).global_position.y
 	await RI.tap(self, KEY_SPACE, 4)
 	await RI.frames(self, 120)
 	var y1 := (craft as Node3D).global_position.y
-	chk("RT-NOHOP", fstate() == "parked" and absf(y1 - y0) < 0.2 and not rolling(), "after Space and 2 s: flight_state %s, height change %+.3f m, roll %s, msg '%s'" % [fstate(), y1 - y0, str(rolling()), str(craft.get("flight_message"))])
+	rtk_chk("RT-NOHOP", rtk_fstate() == "parked" and absf(y1 - y0) < 0.2 and not rtk_rolling(), "after Space and 2 s: flight_state %s, height change %+.3f m, roll %s, msg '%s'" % [rtk_fstate(), y1 - y0, str(rtk_rolling()), str(craft.get("flight_message"))])
 	_where = "roll"
 	var start_pos: Vector3 = (craft as Node3D).global_position
 	var RT = load("res://fps/v69/rolltakeoff/rolltakeoff.gd")
 	var st0: Dictionary = (RT.stats as Dictionary).duplicate()
-	t_frames = 0
-	hold_key(KEY_W, true)
+	rtk_t_frames = 0
+	rtk_hold_key(KEY_W, true)
 	var spd_at: Array = []
 	var roll_seen := false
 	var rolls_checked := false
@@ -413,25 +416,25 @@ func _row_takeoff() -> void:
 	var gain_done := false
 	var ring: Array = []
 	var fwd_logged := false
-	while t_frames < 6000:
-		await tick()
-		var r := rt()
-		var spd := gspeed()
+	while rtk_t_frames < 6000:
+		await rtk_tick()
+		var r := rtk_rt()
+		var spd := rtk_gspeed()
 		if bool(r.get("roll", false)):
 			roll_seen = true
-			rt_roll_ticks += 1
+			rtk_rt_roll_ticks += 1
 			fly = float(r.get("fly", fly))
 			vs = float(r.get("vs", vs))
 			h_max = maxf(h_max, float(r.get("h", 0.0)))
 			if spd > 1.0: moved = true
-			if spd < vs and fstate() == "parked":
+			if spd < vs and rtk_fstate() == "parked":
 				under_n += 1
 				if float(r.get("h", 0.0)) > 0.05:
 					under_bad += 1
 					bad_worst = maxf(bad_worst, float(r.get("h", 0.0)))
 					if bad_first == "":
-						bad_first = "first at t %.2f s, %.0f m along, speed %.1f m/s (vs %.1f), h %.2f m" % [secs(), along(), spd, vs, float(r.get("h", 0.0))]
-		ring.append("t %.3f fs %s rt.v %s h %.2f rot %.1f load %.2f aoa %+.1f y %.2f vel %s" % [secs(), fstate(), str(((r.v as Vector3).snapped(Vector3.ONE * 0.1)) if r.has("v") else "-"), float(r.get("h", 0.0)), rad_to_deg(float(r.get("rot", 0.0))), float(r.get("load", 0.0)), float(r.get("aoa", 0.0)), (craft as Node3D).global_position.y, str((craft.velocity as Vector3).snapped(Vector3.ONE * 0.1))])
+						bad_first = "first at t %.2f s, %.0f m along, speed %.1f m/s (vs %.1f), h %.2f m" % [rtk_secs(), rtk_along(), spd, vs, float(r.get("h", 0.0))]
+		ring.append("t %.3f fs %s rt.v %s h %.2f rot %.1f load %.2f aoa %+.1f y %.2f vel %s" % [rtk_secs(), rtk_fstate(), str(((r.v as Vector3).snapped(Vector3.ONE * 0.1)) if r.has("v") else "-"), float(r.get("h", 0.0)), rad_to_deg(float(r.get("rot", 0.0))), float(r.get("load", 0.0)), float(r.get("aoa", 0.0)), (craft as Node3D).global_position.y, str((craft.velocity as Vector3).snapped(Vector3.ONE * 0.1))])
 		if ring.size() > 8:
 			ring.pop_front()
 		if bool(r.get("roll", false)) and spd > 5.0 and not fwd_logged:   # the module's own forward rays (blocked()): what is in front of the nose, by name
@@ -457,29 +460,29 @@ func _row_takeoff() -> void:
 								tinfo = "TERRAIN TILE %s at origin %s" % [str(tk), str((hh.collider as Node3D).global_position.round())]
 					var hc := hh.collider as Node
 					_log("forward-ray collider: %s; parent %s; groups %s; meta %s" % [tinfo, str(hc.get_parent().name), str(hc.get_groups()), str(hc.get_meta_list())])
-					_log("FORWARD RAY HIT at t %.2f s, %.0f m along, %.1f m/s: x %.1f collider %s (%s) layer %d at %s, dist %.1f m, normal %s, craft ground y %.2f, hit y %.2f" % [secs(), along(), spd, xo, str((hh.collider as Node).name), (hh.collider as Node).get_class(), int((hh.collider as CollisionObject3D).collision_layer), str((hh.position as Vector3).round()), a0.distance_to(hh.position), str((hh.normal as Vector3).snapped(Vector3.ONE * 0.01)), Terrain.height_at(a0.x, a0.z), float(hh.position.y)])
+					_log("FORWARD RAY HIT at t %.2f s, %.0f m along, %.1f m/s: x %.1f collider %s (%s) layer %d at %s, dist %.1f m, normal %s, craft ground y %.2f, hit y %.2f" % [rtk_secs(), rtk_along(), spd, xo, str((hh.collider as Node).name), (hh.collider as Node).get_class(), int((hh.collider as CollisionObject3D).collision_layer), str((hh.position as Vector3).round()), a0.distance_to(hh.position), str((hh.normal as Vector3).snapped(Vector3.ONE * 0.01)), Terrain.height_at(a0.x, a0.z), float(hh.position.y)])
 					break
-		if t_frames % 60 == 0 and t_frames <= 180:
+		if rtk_t_frames % 60 == 0 and rtk_t_frames <= 180:
 			spd_at.append(spd)
-		if t_frames % 120 == 0:
-			log_line("roll")
-		if not gain_done and spd > 8.0 and spd < 30.0 and rolling():
+		if rtk_t_frames % 120 == 0:
+			rtk_log_line("roll")
+		if not gain_done and spd > 8.0 and spd < 30.0 and rtk_rolling():
 			gain_done = true   # the stick gain cannot be measured parked (the parked tick eats the demand): measure it rolling, then send the same pull back
 			gain = 0.0
 			await calibrate_pitch()
 			RI.look(Vector2(0, 30.0))
-		if t_frames == 180 and not rolls_checked:
+		if rtk_t_frames == 180 and not rolls_checked:
 			rolls_checked = true
-			rolls_ok = roll_seen and spd_at.size() == 3 and float(spd_at[2]) > float(spd_at[1]) and float(spd_at[1]) > float(spd_at[0]) and fstate() == "parked"
-			rolls_detail = "3 s after W: roll %s, speed at 1/2/3 s %s m/s, flight_state %s, lever %.2f" % [str(roll_seen), str(spd_at.map(func(v): return snappedf(float(v), 0.1))), fstate(), float(craft.throttle)]
-			chk("RT-ROLLS", rolls_ok, rolls_detail)
-		if fstate() == "flight":
+			rolls_ok = roll_seen and spd_at.size() == 3 and float(spd_at[2]) > float(spd_at[1]) and float(spd_at[1]) > float(spd_at[0]) and rtk_fstate() == "parked"
+			rolls_detail = "3 s after W: roll %s, speed at 1/2/3 s %s m/s, flight_state %s, lever %.2f" % [str(roll_seen), str(spd_at.map(func(v): return snappedf(float(v), 0.1))), rtk_fstate(), float(craft.throttle)]
+			rtk_chk("RT-ROLLS", rolls_ok, rolls_detail)
+		if rtk_fstate() == "flight":
 			lift = true
 			lift_pos = (craft as Node3D).global_position
 			lift_y = lift_pos.y
 			lift_spd = (craft.velocity as Vector3).length()
-			lift_t = secs()
-			lift_d = along()
+			lift_t = rtk_secs()
+			lift_d = rtk_along()
 			for ln in ring:
 				_log("pre-handover " + String(ln))
 			var dn2 := get_first_node_in_group("desert_map_v66")
@@ -492,39 +495,39 @@ func _row_takeoff() -> void:
 				tl = "tile %s built %s, tiles %s" % [str(cl.tile_of(cp.x, cp.z)), str(cl.tiles.has(cl.tile_of(cp.x, cp.z))), str(cl.tiles.keys())]
 			_log("handover ground probe at %s: ray down hit %s (y %s), terrain height %.2f, %s, RollV69 stats %s" % [str(cp.round()), str(not gh.is_empty()), str(snappedf(float(gh.position.y), 0.01)) if not gh.is_empty() else "-", Terrain.height_at(cp.x, cp.z), tl, str(load("res://fps/v69/rolltakeoff/rolltakeoff.gd").stats)])
 			break
-		if fstate() not in ["parked", "flight"] or String(craft.get("crash_state")) != "" or cstate() != "ok":
-			reason = "left the roll: flight_state %s, crash_state '%s', state %s" % [fstate(), str(craft.get("crash_state")), cstate()]
+		if rtk_fstate() not in ["parked", "flight"] or String(craft.get("crash_state")) != "" or cstate() != "ok":
+			reason = "left the roll: flight_state %s, crash_state '%s', state %s" % [rtk_fstate(), str(craft.get("crash_state")), cstate()]
 			break
-		if moved and not rolling() and spd < 0.4:
-			reason = "rolled to a stop (lever %.2f) at %.0f m, h %.2f" % [float(craft.throttle), along(), float(r.get("h", 0.0))]
+		if moved and not rtk_rolling() and spd < 0.4:
+			reason = "rolled to a stop (lever %.2f) at %.0f m, h %.2f" % [float(craft.throttle), rtk_along(), float(r.get("h", 0.0))]
 			break
-		if along() > strip_len + 2500.0:
-			reason = "ran %.0f m (strip %.0f m + 2.5 km) without lifting off, speed %.1f, fly %.1f" % [along(), strip_len, spd, fly]
+		if rtk_along() > rtk_strip_len + 2500.0:
+			reason = "ran %.0f m (strip %.0f m + 2.5 km) without lifting off, speed %.1f, fly %.1f" % [rtk_along(), rtk_strip_len, spd, fly]
 			break
 		# the pilot's pull: nose to about 11 deg (the tail strikes at 14) once at 1.05 x flying speed; let it down again if the speed bleeds under 0.95 x
 		if fly > 0.0:
 			if not pulling and spd >= 1.05 * fly:
 				pulling = true
-				pull_t = secs()
-				pull_d = along()
+				pull_t = rtk_secs()
+				pull_d = rtk_along()
 				_log("pull starts at t %.1f s, %.0f m along, %.1f m/s (fly %.1f)" % [pull_t, pull_d, spd, fly])
 			elif pulling and spd < 0.95 * fly:
 				pulling = false
-				_log("pull released at t %.1f s: speed %.1f under 0.95 x fly %.1f" % [secs(), spd, fly])
-			servo(pitch0_deg + 11.0 if pulling else pitch0_deg)
+				_log("pull released at t %.1f s: speed %.1f under 0.95 x fly %.1f" % [rtk_secs(), spd, fly])
+			servo(rtk_pitch0_deg + 11.0 if pulling else rtk_pitch0_deg)
 		lo_spd = spd
-	var wall := secs()
+	var wall := rtk_secs()
 	var st1: Dictionary = RT.stats
 	var by_handover: bool = int(st1.handover) > int(st0.handover) and int(st1.obstacle) == int(st0.obstacle) and int(st1.hard) == int(st0.hard)
 	var how := "module stats since W: handover %d, obstacle %d, hard %d" % [int(st1.handover) - int(st0.handover), int(st1.obstacle) - int(st0.obstacle), int(st1.hard) - int(st0.hard)]
 	var under_fly := lift and lift_spd < fly
 	var vs_end := vs
-	chk("RT-GROUND-UNDER-STALL", roll_seen and under_bad == 0, "%d ticks under stall speed %.1f m/s (rt69.vs), %d with h > 0.05 m, worst h %.2f m %s; largest h during the whole roll %.2f m" % [under_n, vs_end, under_bad, bad_worst, bad_first, h_max])
-	chk("RT-LIFTOFF", lift and by_handover, ("reached flight (%s): run %.0f m (%.0f m past the strip start line, strip %.0f m), %.1f s, speed at lift-off %.1f m/s, rt69.fly %.1f, rt69.vs %.1f, largest h in the roll %.2f m, flight began under flying speed (thrown by terrain) %s, pull began at %.1f s / %.0f m" % [
-		how, lift_d, lift_d, strip_len, lift_t, lift_spd, fly, vs_end, h_max, str(under_fly), pull_t, pull_d]) if lift else ("never reached flight in %.1f s: %s (%s); furthest %.0f m, last speed %.1f, fly %.1f vs %.1f, largest h %.2f m, pull started %s" % [wall, reason if reason != "" else "sim limit", how, along(), lo_spd, fly, vs_end, h_max, str(pull_t >= 0.0)]))
-	_log("TAKEOFF SUMMARY: run %.0f m, %.1f s, lift-off %.1f m/s, fly %.1f, vs %.1f, max h in roll %.2f, under fly %s, strip %.0f m" % [lift_d, lift_t, lift_spd, fly, vs_end, h_max, str(under_fly), strip_len])
+	rtk_chk("RT-GROUND-UNDER-STALL", roll_seen and under_bad == 0, "%d ticks under stall speed %.1f m/s (rt69.vs), %d with h > 0.05 m, worst h %.2f m %s; largest h during the whole roll %.2f m" % [under_n, vs_end, under_bad, bad_worst, bad_first, h_max])
+	rtk_chk("RT-LIFTOFF", lift and by_handover, ("reached flight (%s): run %.0f m (%.0f m past the strip start line, strip %.0f m), %.1f s, speed at lift-off %.1f m/s, rt69.fly %.1f, rt69.vs %.1f, largest h in the roll %.2f m, flight began under flying speed (thrown by terrain) %s, pull began at %.1f s / %.0f m" % [
+		how, lift_d, lift_d, rtk_strip_len, lift_t, lift_spd, fly, vs_end, h_max, str(under_fly), pull_t, pull_d]) if lift else ("never reached flight in %.1f s: %s (%s); furthest %.0f m, last speed %.1f, fly %.1f vs %.1f, largest h %.2f m, pull started %s" % [wall, reason if reason != "" else "sim limit", how, rtk_along(), lo_spd, fly, vs_end, h_max, str(pull_t >= 0.0)]))
+	_log("TAKEOFF SUMMARY: run %.0f m, %.1f s, lift-off %.1f m/s, fly %.1f, vs %.1f, max h in roll %.2f, under fly %s, strip %.0f m" % [lift_d, lift_t, lift_spd, fly, vs_end, h_max, str(under_fly), rtk_strip_len])
 	if not lift or not by_handover:
-		chk("RT-CLIMB", false, "no genuine lift-off (%s), nothing to climb" % how)
+		rtk_chk("RT-CLIMB", false, "no genuine lift-off (%s), nothing to climb" % how)
 		_finish("PASS", "")
 		return
 	_where = "climb"
@@ -535,119 +538,119 @@ func _row_takeoff() -> void:
 	var stalled := false
 	var n := 0
 	for f in 180:
-		var a := float(sfm().get("aoa", 0.0))
+		var a := float(rtk_sfm().get("aoa", 0.0))
 		var nose := rad_to_deg(pitch_rad())
 		servo(clampf(nose + (8.0 - a) * 0.6, nose - 3.0, nose + 3.0))   # hold about 8 deg angle of attack (the mouse, real events)
-		await tick()
+		await rtk_tick()
 		if f == 3:
 			_log("sf69 stats after handover: %s" % str(load("res://fps/v69/stallflight/stallflight.gd").stats))
 		if f < 12:
-			_log("hv f %d vel %s y %.2f agl %.2f nose %+.1f aoa %+.1f crash '%s' state %s msg '%s'" % [f, str((craft.velocity as Vector3).snapped(Vector3.ONE * 0.1)), (craft as Node3D).global_position.y, agl(), rad_to_deg(pitch_rad()), float(sfm().get("aoa", 0.0)), str(craft.get("crash_state")), cstate(), str(craft.get("flight_message"))])
-		aoa_max = maxf(aoa_max, float(sfm().get("aoa", 0.0)))
-		if bool(sfm().get("stalled", false)): stalled = true
+			_log("hv f %d vel %s y %.2f agl %.2f nose %+.1f aoa %+.1f crash '%s' state %s msg '%s'" % [f, str((craft.velocity as Vector3).snapped(Vector3.ONE * 0.1)), (craft as Node3D).global_position.y, agl(), rad_to_deg(pitch_rad()), float(rtk_sfm().get("aoa", 0.0)), str(craft.get("crash_state")), cstate(), str(craft.get("flight_message"))])
+		aoa_max = maxf(aoa_max, float(rtk_sfm().get("aoa", 0.0)))
+		if bool(rtk_sfm().get("stalled", false)): stalled = true
 		if f % 60 == 0:
-			log_line("climb")
+			rtk_log_line("climb")
 		if String(craft.get("crash_state")) != "" or cstate() != "ok":
 			break
 		n += 1
 	var gain_y := (craft as Node3D).global_position.y - lift_y
-	chk("RT-CLIMB", gain_y > 3.0 and String(craft.get("crash_state")) == "" and not stalled and cstate() == "ok" and fstate() == "flight", "3 s after lift-off: %+.1f m over the lift-off point (needs > 3), crash_state '%s', state %s, stalled %s, flight_state %s, speed %.1f m/s, AoA now %+.1f (max %+.1f), sf69 present %s" % [gain_y, str(craft.get("crash_state")), cstate(), str(stalled), fstate(), (craft.velocity as Vector3).length(), float(sfm().get("aoa", 0.0)), aoa_max, str(not sfm().is_empty())])
-	hold_key(KEY_W, false)
+	rtk_chk("RT-CLIMB", gain_y > 3.0 and String(craft.get("crash_state")) == "" and not stalled and cstate() == "ok" and rtk_fstate() == "flight", "3 s after lift-off: %+.1f m over the lift-off point (needs > 3), crash_state '%s', state %s, stalled %s, flight_state %s, speed %.1f m/s, AoA now %+.1f (max %+.1f), sf69 present %s" % [gain_y, str(craft.get("crash_state")), cstate(), str(stalled), rtk_fstate(), (craft.velocity as Vector3).length(), float(rtk_sfm().get("aoa", 0.0)), aoa_max, str(not rtk_sfm().is_empty())])
+	rtk_hold_key(KEY_W, false)
 	_finish("PASS", "")
 
 
 # ---- rt_handsoff ---------------------------------------------------------------------------------------------------------------------------------------
-func _row_handsoff() -> void:
+func rtk_row_handsoff() -> void:
 	_where = "handsoff"
-	t_frames = 0
-	hold_key(KEY_W, true)
+	rtk_t_frames = 0
+	rtk_hold_key(KEY_W, true)
 	var rot_max := 0.0
 	var h_max := 0.0
 	var ended := ""
 	var spd_max := 0.0
 	var moved := false
 	var yaw0 := rad_to_deg((craft as Node3D).global_rotation.y)
-	while t_frames < 1500:
-		await tick()
-		var r := rt()
+	while rtk_t_frames < 1500:
+		await rtk_tick()
+		var r := rtk_rt()
 		if bool(r.get("roll", false)):
-			rt_roll_ticks += 1
+			rtk_rt_roll_ticks += 1
 			rot_max = maxf(rot_max, absf(float(r.get("rot", 0.0))))
 			h_max = maxf(h_max, float(r.get("h", 0.0)))
-			moved = moved or gspeed() > 1.0
-		spd_max = maxf(spd_max, gspeed())
-		if t_frames % 180 == 0:
-			log_line("handsoff")
-		if fstate() != "parked":
-			ended = "flight_state became %s" % fstate()
+			moved = moved or rtk_gspeed() > 1.0
+		spd_max = maxf(spd_max, rtk_gspeed())
+		if rtk_t_frames % 180 == 0:
+			rtk_log_line("handsoff")
+		if rtk_fstate() != "parked":
+			ended = "flight_state became %s" % rtk_fstate()
 			break
 		if String(craft.get("crash_state")) != "" or cstate() != "ok":
 			ended = "crash_state '%s' state %s" % [str(craft.get("crash_state")), cstate()]
 			break
-		if along() > strip_len:
-			ended = "left the strip end (%.0f m)" % along()
+		if rtk_along() > rtk_strip_len:
+			ended = "left the strip end (%.0f m)" % rtk_along()
 			break
 	if ended == "":
 		ended = "25 s"
-	chk("RT-NO-ROTATE", rt_roll_ticks > 60 and rot_max < 1e-4, "%d rolling ticks, rt69.rot stayed 0 (max %.4f rad = %.3f deg), top speed %.1f m/s" % [rt_roll_ticks, rot_max, rad_to_deg(rot_max), spd_max])
+	rtk_chk("RT-NO-ROTATE", rtk_rt_roll_ticks > 60 and rot_max < 1e-4, "%d rolling ticks, rt69.rot stayed 0 (max %.4f rad = %.3f deg), top speed %.1f m/s" % [rtk_rt_roll_ticks, rot_max, rad_to_deg(rot_max), spd_max])
 	print("INFO hands-off end: %s after %.1f s, %.0f m along (strip %.0f m), speed %.1f m/s, stayed on wheels %s (flight_state %s), largest h %.2f m, nose %+.1f deg, heading drift %+.1f deg, crash_state '%s', state %s, rt69.fly %.1f" % [
-		ended, secs(), along(), strip_len, gspeed(), str(fstate() == "parked"), fstate(), h_max, rad_to_deg(pitch_rad()), rad_to_deg((craft as Node3D).global_rotation.y) - yaw0, str(craft.get("crash_state")), cstate(), float(rt().get("fly", 0.0))])
-	hold_key(KEY_W, false)
+		ended, rtk_secs(), rtk_along(), rtk_strip_len, rtk_gspeed(), str(rtk_fstate() == "parked"), rtk_fstate(), h_max, rad_to_deg(pitch_rad()), rad_to_deg((craft as Node3D).global_rotation.y) - yaw0, str(craft.get("crash_state")), cstate(), float(rtk_rt().get("fly", 0.0))])
+	rtk_hold_key(KEY_W, false)
 	_finish("PASS", "")
 
 
 # ---- rt_abort ------------------------------------------------------------------------------------------------------------------------------------------
-func _row_abort() -> void:
+func rtk_row_abort() -> void:
 	_where = "abort roll"
-	t_frames = 0
-	hold_key(KEY_W, true)
+	rtk_t_frames = 0
+	rtk_hold_key(KEY_W, true)
 	var reached := false
 	var v_peak := 0.0
-	while t_frames < 6000:
-		await tick()
-		v_peak = maxf(v_peak, gspeed())
-		if t_frames % 180 == 0:
-			log_line("accelerate")
-		if gspeed() >= 50.0:
+	while rtk_t_frames < 6000:
+		await rtk_tick()
+		v_peak = maxf(v_peak, rtk_gspeed())
+		if rtk_t_frames % 180 == 0:
+			rtk_log_line("accelerate")
+		if rtk_gspeed() >= 50.0:
 			reached = true
 			break
-		if fstate() != "parked" or String(craft.get("crash_state")) != "":
+		if rtk_fstate() != "parked" or String(craft.get("crash_state")) != "":
 			break
-	var d_abort := along()
-	var t_abort := secs()
-	var v_abort := gspeed()
-	_log("abort at t %.1f s, %.0f m along, %.1f m/s (reached 50: %s, flight_state %s)" % [t_abort, d_abort, v_abort, str(reached), fstate()])
+	var d_abort := rtk_along()
+	var t_abort := rtk_secs()
+	var v_abort := rtk_gspeed()
+	_log("abort at t %.1f s, %.0f m along, %.1f m/s (reached 50: %s, flight_state %s)" % [t_abort, d_abort, v_abort, str(reached), rtk_fstate()])
 	if not reached:
-		chk("RT-STOPS", false, "never got to 50 m/s: peak %.1f m/s in %.1f s, flight_state %s, crash_state '%s' (the abort could not be tried)" % [v_peak, t_abort, fstate(), str(craft.get("crash_state"))])
+		rtk_chk("RT-STOPS", false, "never got to 50 m/s: peak %.1f m/s in %.1f s, flight_state %s, crash_state '%s' (the abort could not be tried)" % [v_peak, t_abort, rtk_fstate(), str(craft.get("crash_state"))])
 		_finish("PASS", "")
 		return
 	_where = "abort brake"
-	hold_key(KEY_W, false)
-	hold_key(KEY_S, true)
-	hold_key(KEY_Q, true)
+	rtk_hold_key(KEY_W, false)
+	rtk_hold_key(KEY_S, true)
+	rtk_hold_key(KEY_Q, true)
 	var f := 0
 	var stopped := false
 	while f < 3600:
-		await tick()
+		await rtk_tick()
 		f += 1
 		if f % 180 == 0:
-			log_line("braking")
-		if gspeed() < 0.05 and not rolling():
+			rtk_log_line("braking")
+		if rtk_gspeed() < 0.05 and not rtk_rolling():
 			stopped = true
 			break
-		if fstate() != "parked" or String(craft.get("crash_state")) != "":
+		if rtk_fstate() != "parked" or String(craft.get("crash_state")) != "":
 			break
-		if along() > strip_len + 250.0:
-			_log("abort: still %.1f m/s at %.0f m along (strip %.0f m + 250): giving up" % [gspeed(), along(), strip_len])
+		if rtk_along() > rtk_strip_len + 250.0:
+			_log("abort: still %.1f m/s at %.0f m along (strip %.0f m + 250): giving up" % [rtk_gspeed(), rtk_along(), rtk_strip_len])
 			break
-	hold_key(KEY_S, false)
-	hold_key(KEY_Q, false)
+	rtk_hold_key(KEY_S, false)
+	rtk_hold_key(KEY_Q, false)
 	await RI.frames(self, 120)
-	var sp := gspeed()
+	var sp := rtk_gspeed()
 	var v_real := (craft.velocity as Vector3).length()
 	var ce: bool = craft.can_exit()
 	var why := ""
 	if not ce:
-		why = "can_exit() false: plane_mode %s flight_state %s landed %s speed %.2f supports %d up.dot %.4f (needs > 0.995)" % [str(craft.plane_mode()), fstate(), str(craft.landed), v_real, int(craft.support_count()), (craft.global_basis.y as Vector3).dot(Vector3.UP)]
-	chk("RT-STOPS", fstate() == "parked" and not rolling() and v_real < 0.05 and ce, "after S+Q from %.1f m/s (%.0f m, %.1f s to stop; %.0f m along at rest): flight_state %s, rt69.roll %s, speed %.3f, can_exit %s%s, lever %.2f, crash_state '%s'" % [v_abort, along() - d_abort, f / 60.0, along(), fstate(), str(rolling()), v_real, str(ce), (" | " + why) if why != "" else "", float(craft.throttle), str(craft.get("crash_state"))])
+		why = "can_exit() false: plane_mode %s flight_state %s landed %s speed %.2f supports %d up.dot %.4f (needs > 0.995)" % [str(craft.plane_mode()), rtk_fstate(), str(craft.landed), v_real, int(craft.support_count()), (craft.global_basis.y as Vector3).dot(Vector3.UP)]
+	rtk_chk("RT-STOPS", rtk_fstate() == "parked" and not rtk_rolling() and v_real < 0.05 and ce, "after S+Q from %.1f m/s (%.0f m, %.1f s to stop; %.0f m along at rest): flight_state %s, rt69.roll %s, speed %.3f, can_exit %s%s, lever %.2f, crash_state '%s'" % [v_abort, rtk_along() - d_abort, f / 60.0, rtk_along(), rtk_fstate(), str(rtk_rolling()), v_real, str(ce), (" | " + why) if why != "" else "", float(craft.throttle), str(craft.get("crash_state"))])
 	_finish("PASS", "")

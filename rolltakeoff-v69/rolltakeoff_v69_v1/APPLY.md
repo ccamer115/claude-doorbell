@@ -1,4 +1,4 @@
-# rolltakeoff_v69 v1.2: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
+# rolltakeoff_v69 v1.3: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
 
 Fiction: Project Reach is a video game. Ruling (Costa, 9 Dec 2026 22:05Z): "For flying vehicles let's make them take off like normal ones, with
 their landing wheels rolling until they gain the lift they need." Built 9 Dec 2026 by a cloud thread, on top of `stallflight_v69` v1.3.
@@ -88,3 +88,11 @@ Stopping: Q from 82 m/s takes 598 m (Sabre); a landing roll-out from 117 m/s tak
 No code change. Costa kept 1.6 g for takeoff; STALLFLIGHT now fades fighter thrust above 1 km (its `alt_` keys). This patcher still writes `thrust_static_g` 1.6 into the
 sabre and longsword rows and leaves the `alt_` keys alone. ORDER: stallflight's files first, then this patcher, and again after any stallflight re-apply (its files overwrite the rows).
 Rerun on v1.4: flat gauge 20 PASS / 20 reds FAIL, 0 script errors; desert rows 12 of 12 as wanted.
+
+## v1.3 (10 Dec 02:45Z): desert rows fixed for the PC; wheel landings approved
+- PC load error fixed: every member and helper of `ri_rolltakeoff.gd` now carries an `rtk_` prefix (the PC's newer ri_flight had its own `strip`), so no later driver
+  version can clash. Only the driver's hooks `_requirements`, `_initialize`, `_env`, `_finish`, `_run` are overridden (same signatures in v2.4 and v2.15).
+- Built for ri_flight v2.15 (doorbell claude/project-thread-95sv3p @fa5c44a, engdmg2-v68/driver_v2_15/): the row calls the driver's `_dropin_gate` when it exists,
+  and keeps its own drop-in wait on older drivers. Cloud, driver v2.15: 12 of 12 desert rows as wanted (also 12 of 12 on v2.4 before the swap). The module is unchanged since v1.1.
+- Costa 10 Dec 02:18Z: "fighters can land, wheel landings when they get close to the ground": `rollland_v69` is approved (still OFF in the data file until the fold).
+  Owed: an in-game desert landing row (only the flat-slab `land` arm covers it today).
