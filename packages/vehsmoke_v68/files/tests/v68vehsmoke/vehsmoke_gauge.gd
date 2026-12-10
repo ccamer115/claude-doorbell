@@ -137,7 +137,7 @@ func _run() -> void:
 		if seen_rows.has(rid) or not pl.has(rid):
 			continue
 		seen_rows[rid] = true
-		var bx: AABB = FFp._local_box(c).grow(0.15)
+		var bx: AABB = FFp._local_box(c).grow(0.4)
 		var hh: float = FFp.half_size(c)
 		var pts: Array = [VS.place(c, hh, VD._centre(c), Vector3.ZERO, false)] + VS.vents(c, hh, VD._centre(c))
 		var ok_row := pts.size() >= 3

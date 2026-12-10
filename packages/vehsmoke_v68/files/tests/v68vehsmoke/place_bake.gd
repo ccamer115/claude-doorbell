@@ -5,7 +5,18 @@
 ## fire = on the deck under the turret's rear overhang when there is one, else just behind the turret, else at the engine. engine = front | mid | rear (ENGINE table).
 extends SceneTree
 const MAD := ["warthog_lrv", "warthog_gauss", "warthog_rocket", "warthog_troop", "mongoose", "mongoose_r5", "gungoose_r5", "scorpion", "grizzly", "rhino", "cobra", "wolverine", "elephant", "siltback"]
-const ENGINE := {"warthog_lrv": "front", "warthog_gauss": "front", "warthog_rocket": "front", "warthog_troop": "front", "elephant": "rear"}
+const ENGINE := {"warthog_lrv": "front", "warthog_gauss": "front", "warthog_rocket": "front", "warthog_troop": "front", "elephant": "rear", "mongoose": "front", "mongoose_r5": "front"}
+## Hand hints for models whose engine is not where the rules guess (Costa 10 Dec 16:41Z: Jackrabbit, Tortoise, Beaver "more logical locations where the engine would be").
+## Metres in the vehicle's own frame (front = -z). A spot is snapped onto the model's surface: ["top", x, z] = the top surface there; ["side", z, y, sign] = the left (-1) or
+## right (+1) wall there; ["front", x, y] = the front face there. fires = the flame points (each flame picks one), vents = the smoke points.
+const SPOTS := {
+	"elephant": {   # Tortoise: the louvred power module at the rear. Fire out of its side louvres (seen from the ground, not on the 14 m roof); smoke from those and the three roof housings.
+		"fires": [["side", 11.4, 6.7, -1.0], ["side", 11.4, 6.7, 1.0]],
+		"vents": [["side", 11.4, 7.4, -1.0], ["side", 11.4, 7.4, 1.0], ["top", 0.0, 4.8], ["top", 0.0, 7.6], ["top", 0.0, 10.4]]},
+	"siltback": {   # Beaver: a truck, engine in the nose. Fire at the front grille; smoke off the hood either side and by the exhaust stack behind the cab.
+		"fires": [["front", 0.0, 1.25]],
+		"vents": [["top", -0.9, -3.72], ["top", 0.9, -3.72], ["top", 0.0, -0.43]]},
+}
 var demo
 
 func _initialize() -> void:
@@ -93,6 +104,13 @@ func _bake(v) -> Dictionary:
 		Q.append([T.get_center().x, T.end.z - minf(0.6, 0.15 * T.size.z), true, -INF])
 		qi_behind = Q.size()
 		Q.append([T.get_center().x, minf(T.end.z + 0.35, box.end.z - 0.3), false, -INF])
+	# hand spots (SPOTS): S entries = [kind, a, b, sign, best]
+	var S: Array = []
+	var sp: Dictionary = SPOTS.get(id, {})
+	for key in ["fires", "vents"]:
+		for e in (sp.get(key, []) as Array):
+			var kind := String(e[0])
+			S.append([kind, float(e[1]), float(e[2]), float(e[3]) if (e as Array).size() > 3 else 0.0, (-INF if kind == "top" else (INF if kind == "front" else -INF)), key])
 	var tris := 0
 	for m in meshes:
 		var faces: PackedVector3Array = (m[0] as MeshInstance3D).mesh.get_faces()
@@ -110,6 +128,35 @@ func _bake(v) -> Dictionary:
 			var x1 := maxf(a.x, maxf(b.x, d.x))
 			var z0 := minf(a.z, minf(b.z, d.z))
 			var z1 := maxf(a.z, maxf(b.z, d.z))
+			for e in S:
+				var kind: String = e[0]
+				var pa: Vector2
+				var pb: Vector2
+				var pd: Vector2
+				var qp := Vector2(float(e[1]), float(e[2]))
+				if kind == "top":
+					pa = Vector2(a.x, a.z); pb = Vector2(b.x, b.z); pd = Vector2(d.x, d.z)
+				elif kind == "side":
+					pa = Vector2(a.z, a.y); pb = Vector2(b.z, b.y); pd = Vector2(d.z, d.y)
+				else:
+					pa = Vector2(a.x, a.y); pb = Vector2(b.x, b.y); pd = Vector2(d.x, d.y)
+				if qp.x < minf(pa.x, minf(pb.x, pd.x)) or qp.x > maxf(pa.x, maxf(pb.x, pd.x)) or qp.y < minf(pa.y, minf(pb.y, pd.y)) or qp.y > maxf(pa.y, maxf(pb.y, pd.y)):
+					continue
+				var den2: float = (pb.y - pd.y) * (pa.x - pd.x) + (pd.x - pb.x) * (pa.y - pd.y)
+				if absf(den2) < 1e-9:
+					continue
+				var u0: float = ((pb.y - pd.y) * (qp.x - pd.x) + (pd.x - pb.x) * (qp.y - pd.y)) / den2
+				var u1: float = ((pd.y - pa.y) * (qp.x - pd.x) + (pa.x - pd.x) * (qp.y - pd.y)) / den2
+				var u2: float = 1.0 - u0 - u1
+				if u0 < 0.0 or u1 < 0.0 or u2 < 0.0:
+					continue
+				if kind == "top":
+					e[4] = maxf(float(e[4]), u0 * a.y + u1 * b.y + u2 * d.y)
+				elif kind == "side":
+					var xv: float = (u0 * a.x + u1 * b.x + u2 * d.x) * float(e[3])
+					e[4] = maxf(float(e[4]), xv)
+				else:
+					e[4] = minf(float(e[4]), u0 * a.z + u1 * b.z + u2 * d.z)
 			for q in Q:
 				var qx: float = q[0]
 				var qz: float = q[1]
@@ -142,6 +189,23 @@ func _bake(v) -> Dictionary:
 		else:
 			fire = pt.call(Q[qi_behind], 0.05)
 			how = "behind turret"
+	if not S.is_empty():
+		var out := {"fires": [], "vents": []}
+		for e in S:
+			var kind: String = e[0]
+			var p := Vector3.ZERO
+			var hit: bool = absf(float(e[4])) < 1e8
+			if kind == "top":
+				p = Vector3(float(e[1]), (float(e[4]) if hit else c.y) + 0.05, float(e[2]))
+			elif kind == "side":
+				p = Vector3(float(e[3]) * ((float(e[4]) if hit else W * 0.5) + 0.15), float(e[2]), float(e[1]))
+			else:
+				p = Vector3(float(e[1]), float(e[2]), (float(e[4]) if hit else box.position.z) - 0.15)
+			if not hit:
+				print("BAKE %s spot %s missed the model" % [id, str(e)])
+			(out[String(e[5])] as Array).append({"back": _r3((p.z - c.z) / half), "up": _r3((p.y - c.y) / half), "side": _r3((p.x - c.x) / half)})
+		print("BAKE %s half %.2f box %s tris %d hand spots: %d fires, %d vents" % [id, half, str(box.size), tris, (out.fires as Array).size(), (out.vents as Array).size()])
+		return out
 	print("BAKE %s half %.2f box %s tris %d turret %s engine %s fire %s" % [id, half, str(box.size), tris, str(T) if has_t else "none", eng, how])
 	return {"fire": fire, "vents": vents}
 

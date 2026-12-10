@@ -106,7 +106,14 @@ static func _pt(v, half: float, base: Vector3, o: Dictionary) -> Vector3:
 static func place(v, half: float, base: Vector3, old: Vector3, is_wreck: bool) -> Vector3:
 	if not on() or is_wreck or control == "front":
 		return old
-	return _pt(v, half, base, _row_place(v).get("fire", {}))
+	var rp: Dictionary = _row_place(v)
+	var fs = rp.get("fires", [])
+	if fs is Array and not (fs as Array).is_empty():   # several flame points: each call picks one (looks only: the module's own RNG)
+		var i := 0
+		if inst != null and is_instance_valid(inst):
+			i = inst.rng.randi() % (fs as Array).size()
+		return _pt(v, half, base, (fs as Array)[i])
+	return _pt(v, half, base, rp.get("fire", {}))
 
 
 ## The smoke points of a damaged ground vehicle (its vents), world space.

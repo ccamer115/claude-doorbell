@@ -64,13 +64,16 @@ func _run() -> void:
 		var id := String(v.row.get("id", ""))
 		var half: float = VD._half(v)
 		var d: float = maxf(7.0, half * 2.3)
-		cam.global_position = VD._centre(v) + v.global_basis.z * d * 0.8 + v.global_basis.x * d * 0.6 + Vector3.UP * d * 0.45
-		cam.look_at(VD._centre(v) + Vector3.UP * half * 0.25)
-		cam.make_current()
-		for i in 3:
-			await process_frame
-		await RenderingServer.frame_post_draw
-		root.get_texture().get_image().save_png("%s/%s.png" % [out, id])
+		for view in [["", 0.8], ["_front", -0.8]]:   # rear three-quarter, then front three-quarter (VS_SHEET_FRONT=1) for engines in the nose
+			if String(view[0]) != "" and OS.get_environment("VS_SHEET_FRONT") == "":
+				continue
+			cam.global_position = VD._centre(v) + v.global_basis.z * d * float(view[1]) + v.global_basis.x * d * 0.6 + Vector3.UP * d * 0.45
+			cam.look_at(VD._centre(v) + Vector3.UP * half * 0.25)
+			cam.make_current()
+			for i in 3:
+				await process_frame
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_png("%s/%s%s.png" % [out, id, String(view[0])])
 		print("SHEET saved %s" % id)
 	print("SHEET done %d" % vs.size())
 	quit(0)
