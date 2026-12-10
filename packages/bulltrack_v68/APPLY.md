@@ -55,3 +55,10 @@ Reds: `BT_MODE=off`, `REACH_BULLTRACK_CONTROL=frozen` (BT-TREAD fails), `=level`
   - Red nopause FAIL: band moved 5.2 m.
   - The Bull, Rhino, Grizzly and Wolverine arms are all PASS, including BT-PAUSE.
 - PC rows: `PC_ROWS_V3.bat` (2 rows).
+
+## v4 (10 Dec ~12:20Z): no "axis must be normalized" errors
+- Seen in Costa's V68_2 play_last.log: repeated `slopehug.gd:99` errors while driving the Bull.
+- Cause: the leveller target's slerp from the body's up vector, which is not exactly unit length (e.g. 0.998 / 1.0005); Godot's slerp needs unit vectors.
+- Fix: a unit-safe blend (`_toward`) that normalizes both inputs and falls back to world up on zero or NaN. Also guards a zero forward vector when building the slab basis.
+- Files only: `fps/v68/bulltrack/slopehug.gd`. Same switches, no anchor changes.
+- Cloud, 4 arms: all PASS, with 0 axis errors in every log. With the v3 code the same rows logged 39 (Rhino) and 1 (Wolverine). Results in cloud_results_v4/. PC rows: `PC_ROWS_V4.bat`.

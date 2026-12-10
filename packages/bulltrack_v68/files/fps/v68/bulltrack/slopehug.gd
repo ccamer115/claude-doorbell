@@ -96,7 +96,7 @@ static func springs(veh: RigidBody3D, space: PhysicsDirectSpaceState3D, g: float
 	var up_prev: Vector3 = veh.get_meta(META_UP, Vector3.UP)
 	if int(veh.get_meta(META_F, -10)) < Engine.get_physics_frames() - 5:
 		up_prev = veh.global_basis.y
-	var up: Vector3 = up_prev.slerp(n, 1.0 - exp(-float(L.value("up_rate", 6.0)) * dt)).normalized()
+	var up: Vector3 = _toward(up_prev, n, 1.0 - exp(-float(L.value("up_rate", 6.0)) * dt))   # v4: slerp needs unit vectors (the body basis drifts off unit length: "axis must be normalized" in Costa's V68_2 log)
 	veh.set_meta(META_UP, up)
 	veh.set_meta(META_F, Engine.get_physics_frames())
 	# a step standing above the plane: the footprint slab swept down along the normal from reach above the plane
@@ -111,7 +111,8 @@ static func springs(veh: RigidBody3D, space: PhysicsDirectSpaceState3D, g: float
 	var fp: AABB = veh.foot_aabb
 	if reach > 0.0 and fp.size != Vector3.ZERO:
 		var fb: Vector3 = -veh.global_basis.z
-		var f: Vector3 = (fb - n * fb.dot(n)).normalized()
+		var f: Vector3 = fb - n * fb.dot(n)
+		f = f.normalized() if f.length_squared() > 1e-6 else Vector3.FORWARD
 		var zax: Vector3 = -f
 		var xax: Vector3 = n.cross(zax).normalized()
 		var basis := Basis(xax, n, zax)
@@ -155,6 +156,14 @@ static func springs(veh: RigidBody3D, space: PhysicsDirectSpaceState3D, g: float
 		var fz: float = maxf(0.0, g + kp * (want - d) - kd * vpt.y) * veh.mass / npts
 		veh.apply_force(Vector3.UP * fz, r)
 	return true
+
+
+## v4: unit-safe step from a toward b by t (both normalized first; a zero or NaN input falls back to world up)
+static func _toward(a: Vector3, b: Vector3, t: float) -> Vector3:
+	a = a.normalized() if a.length_squared() > 1e-8 and a.is_finite() else Vector3.UP
+	b = b.normalized() if b.length_squared() > 1e-8 and b.is_finite() else Vector3.UP
+	var r: Vector3 = a.lerp(b, clampf(t, 0.0, 1.0))
+	return r.normalized() if r.length_squared() > 1e-8 else b
 
 
 ## the leveller's target: the fitted ground normal while slopehug ran this or the last few steps, else world up
