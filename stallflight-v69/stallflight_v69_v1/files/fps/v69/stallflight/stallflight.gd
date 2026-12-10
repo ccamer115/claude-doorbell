@@ -206,6 +206,28 @@ static func _tops(c) -> Vector3:
 	return Vector3(maxf(1.0, top0), maxf(1.0, top_now), maxf(1.0, boost_now))
 
 
+## v1.4h: the OLD stall rule (jetstall_v66, ON in the play build) also turns the hull: under ITS stall speed (0.40 x top, a Sabre's 130 m/s) it
+## pushes the nose down at up to 0.8 rad/s. Its sink and speed were already replaced here, its nose push was not: a fighter slowing with the
+## throttle shut had its nose pushed over at 130 m/s, never reached this model's stall (92) and dived into the ground. No assists: while this
+## model flies the craft, the hull keeps the attitude the pilot left it in. Two calls around the controller's jetstall line.
+## Red control "oldnose" = the old push stays.
+static var _pre_c = null
+static var _pre_b := Basis.IDENTITY
+static func old_pre(c) -> void:
+	_pre_c = null
+	if on() and applies(c) and not ctl("oldnose"):
+		_pre_c = c
+		_pre_b = (c as Node3D).global_basis
+
+
+static func old_post(c) -> void:
+	if _pre_c != null and _pre_c == c:
+		if not (c as Node3D).global_basis.is_equal_approx(_pre_b):
+			(c as Node3D).global_basis = _pre_b
+			stats["oldnose"] = int(stats.get("oldnose", 0)) + 1
+	_pre_c = null
+
+
 ## Called in tick_plane after the controller set velocity along the nose (and after FLYFEEL / jetstall / zkeep2 had their say), before the hull moves.
 static func travel(c, dt: float, cmd: Dictionary) -> void:
 	if not on():

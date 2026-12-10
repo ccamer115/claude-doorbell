@@ -33,6 +33,14 @@ EDITS = [
       '\t\tif ff_on:FlyFeelV65.travel(self,dt)'],
      "after_line",
      '\t\tStallV69.travel(self,dt,cmd)   # V69 STALLFLIGHT (stallflight_v69): the velocity is a real state (weight, lift, drag, thrust, stall) instead of throttle x top speed along the nose (off: nothing)'),
+    ("oldpost",
+     ['\t\tif flight_state=="flight": load("res://fps/v66/bfflight/jetstall.gd").tick(self,dt)'],
+     "after_line",
+     '\t\tStallV69.old_post(self)   # V69 STALLFLIGHT v1.4h: the nose push of the old stall rule is taken back while stall flight flies the craft (off: nothing)'),
+    ("oldpre",
+     ['\t\tif flight_state=="flight": load("res://fps/v66/bfflight/jetstall.gd").tick(self,dt)'],
+     "before_line",
+     '\t\tStallV69.old_pre(self)   # V69 STALLFLIGHT v1.4h: remember the attitude of the hull before the old stall rule (off: nothing)'),
 ]
 
 
@@ -58,6 +66,10 @@ def plan(src: Path):
             continue
         if how == "replace":
             text = text.replace(hit, new)
+        elif how == "before_line":
+            i = text.index(hit)
+            eol = "\r\n" if "\r\n" in text[:i + len(hit) + 400] else "\n"
+            text = text[:i] + new + eol + text[i:]
         else:
             i = text.index(hit)
             j = text.find("\n", i)

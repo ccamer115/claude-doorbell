@@ -44,3 +44,10 @@ Headless, `--fixed-fps 60`, script `res://tests/v69stallflight/stallflight.gd`, 
   Want with the skip: the same bars as stall flight OFF (zspeed "climbing at the end" passes again). Red: REACH_STALLFLIGHT_CONTROL=noskip
   gives the v1.4f result (that one bar fails).
 - Rerun R8's logic arms once (any arm, all craft) to see nothing else moved.
+
+## v1.4h rows (10 Dec): the old stall rule's nose push
+Headless, `--fixed-fps 60`, script `res://tests/v69stallflight/stallflight.gd`, env REACH_JETSTALL_V66=on:
+- H1 `-- --arm=nostop --craft=sabre` want PASS; H2 `-- --arm=nostop --craft=bombard` want PASS; H3 `-- --arm=climb --craft=sabre` want PASS
+- H4 red `-- --arm=nostop --craft=sabre --control=oldnose` want FAIL (NOSTOP-MOVING, NOSTOP-STALL)
+- H5 the whole logic list once with the play build's env and once without (cloud: 55/55 both ways).
+- For Costa's flight: slow a Sabre with the throttle shut. The nose must stay where he holds it until about 92 m/s, then drop.

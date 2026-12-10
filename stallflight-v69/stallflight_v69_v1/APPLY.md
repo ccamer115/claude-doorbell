@@ -1,4 +1,4 @@
-# stallflight_v69 v1.2: stall-speed flight physics (package for Claude 1) (latest section: v1.4g)
+# stallflight_v69 v1.2: stall-speed flight physics (package for Claude 1) (latest section: v1.4h)
 
 Fiction: Project Reach is a video game. Ruling (Costa, 5 Dec 2026 21:44Z): in FLIGHT mode every craft has a stall speed even with all
 engines (only HOVER / VTOL mode is safe), and gravity changes speed: a dive gains it, a climb loses it until the wing stalls and the nose
@@ -231,7 +231,7 @@ Tree: V68 fold2 + PC_BATCH 08/08c + MOTH_V68d, then this package (patcher: both 
   returns false for it (new `StallV69.skips(id)`). Set for `banshee` (the Moth). Set it to 0 to put the Moth back under stall flight.
   Red control `REACH_STALLFLIGHT_CONTROL=noskip` (nobody skipped); gauge lever override `skip_craft`.
 - Gauge arm `--arm=skip` (SKIP-DATA, SKIP-OLDMODEL, SKIP-OTHERS-FLY): Drawbridge, Sabre, Bombard PASS; red `--control=noskip` FAIL.
-- Cloud: 51 logic rows as wanted (the 47 of v1.4f + 4), run WITHOUT the play build's settings as before. Rows file: sf14g_logic.json.
+- Cloud: 51 logic rows as wanted (the 47 of v1.4f + 4), run WITHOUT the play build's settings as before. Rows file: now sf14h_logic.json.
   In-game sf rows not rerun (the change only adds an early return for a skipped craft).
 - Re-copying data/v69/stallflight.json drops the rows rolltakeoff_v69 and boost_v69 wrote: rerun those two patchers after this apply.
 - NOTE 1: with the play build's settings (V68_PLAY.bat as the runner's base env) the flat-rig rows C_sabre_nostop and C_bombard_nostop FAIL
@@ -240,6 +240,23 @@ Tree: V68 fold2 + PC_BATCH 08/08c + MOTH_V68d, then this package (patcher: both 
   one second after takeoff with or without the skip (the known hover fault MOTH_V68e fixes). MOTH_V68e's own run flew the Moth under stall
   flight with hovertrim on. So the earlier "Moth cannot take off under stall flight" finding (rolltakeoff v1.6) came from a tree without
   the Moth fixes and should not be relied on.
+
+## v1.4h (10 Dec 14:40Z, rolling-takeoff thread) - FLIGHT BUG FIX, needs a RE-PATCH of controller.gd
+- BUG (in every version before this, in the build Costa plays): the old stall rule `jetstall_v66` is ON in V68_PLAY.bat. Its sink and speed were
+  replaced by stall flight, but its NOSE PUSH was not: under its own stall speed (0.40 x top: Sabre 130 m/s, stall flight's real stall is 92)
+  it turns the hull nose-down at up to 0.8 rad/s. A fighter slowing down had its nose pushed over at 130 m/s without the pilot asking, never
+  reached the real stall and dived (flat rig: throttle shut from 150 m/s, 5,989 m lost into the ground). Found by bisecting the 198 play settings
+  on the C_sabre_nostop row: REACH_JETSTALL_V66=on alone does it. Dropships were not touched (jetstall skips them).
+- FIX: two new calls around the controller's jetstall line, `StallV69.old_pre(self)` before and `StallV69.old_post(self)` after: while stall
+  flight flies the craft, the hull keeps the attitude it had before the old rule. Off / skipped craft / not in flight: nothing.
+  Red control `REACH_STALLFLIGHT_CONTROL=oldnose` (the push stays).
+- APPLY: the patcher has 4 edits now. On a tree with an older stallflight: revert boost, rolltakeoff, stallflight (that order), then apply
+  stallflight, rolltakeoff, boost. Hook order checked in the cloud tree: old_pre, jetstall, old_post, BoostV69.flight, StallV69.travel.
+- Cloud: sf14h_logic.json = 55 rows (51 + 4 with REACH_JETSTALL_V66=on, one a red): 55/55 as wanted with NO play settings and 55/55 with
+  V68_PLAY.bat as base env (ROWS_CLOUD_V14H_2026-12-10.txt, ROWS_CLOUD_V14H_PLAYENV_2026-12-10.txt). From now on run the logic rows BOTH ways.
+  Desert, play settings, rolltakeoff v1.7 + boost v1.1 + ridgefix v1.4: rt_takeoff_gravel, rt_land, rt_boost_takeoff for Sabre and Bombard PASS
+  (landings stop a little later than before: Sabre 765 m, Bombard 801 m of 1,100; the old push was part of those approaches).
+  NOT rerun: the long in-game sf_fly / sf_engine / sf_handover rows (Drawbridge; jetstall never applied to it).
 
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
