@@ -34,6 +34,27 @@ set "REACH_CITYCOLL_V68="
 set GS_BOX=
 findstr /B "GSWEEP.city_loose GSWEEP.done" gs_CC_on.log gs_CC_red_off.log
 rem Expected: CC_on "GSWEEP city_loose 0", CC_red_off "GSWEEP city_loose 13" (cloud), GS_0..2 now also print city_loose 0.
-rem ---- v1.3 frame-time hold (RENDERED, quiet PC, after the usual load/Astra check; 3 x on/off alternating) ----
-rem   set REACH_CITYCOLL_V68=on  then  %GODOT% --rendering-driver opengl3 --path . --script res://tests/v66desert/perf_game.gd -- --secs=60
-rem   set REACH_CITYCOLL_V68=off then  the same. Fold into tonight's rockfit/shipcoll hold as one more arm; pass = within 1 %.
+rem ---- v1.4 rows (headless) ----
+set "REACH_CITYCOLL_V68=on"
+%GODOT% --headless --path . -s res://tests/v68citycoll/pitescape.gd > gs_PE_on.log 2>&1
+set "REACH_CITYCOLL_CONTROL=nostair"
+%GODOT% --headless --path . -s res://tests/v68citycoll/pitescape.gd > gs_PE_red_nostair.log 2>&1
+set "REACH_CITYCOLL_CONTROL="
+set "REACH_CITYCOLL_V68="
+set "REACH_S4G_CONTROL=allbuildings"
+set GS_BOX=-300,-300,300,300
+set "REACH_TOWERCOLL_V68=on"
+%GODOT% --headless --path . -s res://tests/v68groundsweep/gsweep.gd > gs_TC_on.log 2>&1
+%GODOT% --headless --path . --script res://tests/v66desert/anvil_coll_gate.gd > gs_AG_on.log 2>&1
+set "REACH_TOWERCOLL_V68=off"
+%GODOT% --headless --path . -s res://tests/v68groundsweep/gsweep.gd > gs_TC_red_off.log 2>&1
+set "REACH_TOWERCOLL_V68="
+set GS_BOX=
+set "REACH_S4G_CONTROL="
+findstr /B "PITESCAPE GSWEEP.tower_loose GSWEEP.city_loose" gs_PE_on.log gs_PE_red_nostair.log gs_TC_on.log gs_TC_red_off.log gs_CC_on.log gs_CC_red_off.log
+findstr /C:"PASS  " /C:"FAIL  " gs_AG_on.log
+rem Expected: PE_on "PITESCAPE PASS", PE_red_nostair "PITESCAPE FAIL", TC_on "tower_loose 0", TC_red_off "tower_loose 3",
+rem   AG_on COUNT/ARTBOX/VISUAL/ROUTE/SPAWN/PARK all PASS, CC_on "city_loose 0", CC_red_off "city_loose 13".
+rem ---- v1.4 frame-time hold (RENDERED, quiet PC, after the usual load/Astra check; 3 x on/off alternating) ----
+rem   set REACH_CITYCOLL_V68=on and REACH_TOWERCOLL_V68=on, then  %GODOT% --rendering-driver opengl3 --path . --script res://tests/v66desert/perf_game.gd -- --secs=60
+rem   both =off, then the same. Fold into tonight's rockfit/shipcoll hold as one more arm; pass = within 1 %.

@@ -318,6 +318,12 @@ func _run() -> void:
 	for w in loose:
 		if String(w.path).find("CityCollision") >= 0:
 			city_loose += 1
+	var tower_loose := 0
+	for w in loose:
+		var pth := String(w.path)
+		if pth.find("B_sensor_tower") >= 0 or pth.find("B_shield_tower") >= 0 or pth.find("B_supply_depot") >= 0:
+			tower_loose += 1
+	print("GSWEEP tower_loose %d (Anvil sensor/shield tower + supply depot collision over its art; towercoll_v68 on = 0; needs those buildings: REACH_S4G_CONTROL=allbuildings)" % tower_loose)   # v1.4
 	print("GSWEEP city_loose %d (damaged-ruin collision over its art; citycoll_v68 on = 0)" % city_loose)   # v1.3
 	print("GSWEEP terrain mismatches %d (first 20: %s)" % [terr.size(), str(terr.slice(0, 20))])
 	print("GSWEEP done rays %d miss %d colliders %d undrawn %d loose %d terr %d in %.0f s" % [nrays, nmiss, colliders.size(), undrawn.size(), loose.size(), terr.size(), (Time.get_ticks_msec() - t_start) / 1000.0])

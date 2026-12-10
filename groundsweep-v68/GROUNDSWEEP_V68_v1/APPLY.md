@@ -100,3 +100,31 @@ hence 19-21 m. Effect: bullets, rockets and low flyers can clip invisible corner
 vehicles. Not fixed here (it is the approved art's own collision); fix = trim those boxes to the art, ~1 h, on request.
 Whole map, citycoll on (survival + ridgefix on): city_loose 0 in all 3 bands, undrawn 0, terr 0; LOOSE down from 60 to 5 (Anvil vehicle
 depot 288 m2 / 2.1 m, air pad 12 m2, command 36 m2, crash-site Drawbridge hull 60 m2 / 5.9 m + wing 8 m2). Those 5 are left as listed.
+
+## v1.4 (10 Dec): no trap pits + tower tops fitted (coordinator calls under NO INVISIBLE WALLS)
+**Ruin pit stair (citycoll_v68 v1.4).** The open hole from v1.3 is a pit as deep as the ground storey, and that storey is shuttered
+(no window openings), so someone who dropped in could not get out. Now a DRAWN concrete stair (blocks of <= 0.9 m rise each, from
+the lowest ground under the building; the infantry jump clears 1.36 m) stands against the hole's far side, with matching collision.
+It is seen only looking down into the hole; the outside look is unchanged. Red: REACH_CITYCOLL_CONTROL=nostair.
+**Tower tops (new switch towercoll_v68, ON in data/v68/towercoll/towercoll.json, env REACH_TOWERCOLL_V68=on|off wins).** Only the
+art-collision rows whose tops stood > 0.5 m over their own art (> 0.1 m2) change: a convex hull of the art inside the old box where
+that hull already sits on the art, else the art's own triangles inside the box (static concave, both faces). Made by
+files/tools/v68/towercoll/towercoll_fit.py (deterministic; needs trimesh, shapely, rtree). Offline, whole piece, collision over art:
+sensor tower 14.5 -> 0.8 m2, shield tower 15.5 -> 1.0 m2, supply depot 13.8 -> 0.4 m2 (cloud_results/v14/towercoll_fit.txt).
+Rows: sensor 23 (2 hulls, 19.2k tris), shield 22 (20 hulls, 2.3k tris), depot 11 (6 hulls, 6.1k tris). All static, one copy each.
+**Apply.** Copy files/ over the tree, then `python -I tools/patch_groundsweep_v68.py <tree>`. It is safe on a fresh tree, on v1 and on
+v1.3 (cities.gd gets only the stair lines if v1.3 is in). New hooks: anvil_layout.gd (2, # V68 TOWERCOLL) and
+tests/v66desert/anvil_coll_gate.gd (ARTBOX skips the fitted rows: they have no box centre to probe).
+**Gauges (cloud, fold2 + ridgefix v1.3):**
+| Row | Expect | Cloud |
+|---|---|---|
+| PE_on (tests/v68citycoll/pitescape.gd) | PITESCAPE PASS | PASS: 96 damaged buildings, 47 closed rooms all have a window way out, 0 trapped |
+| PE_red_nostair (REACH_CITYCOLL_CONTROL=nostair) | FAIL | FAIL: 49 trapped (the split ruins) |
+| PE_off (REACH_CITYCOLL_V68=off) | PASS | PASS (the old lid: no pits) |
+| GC_on_A (gsweep, ruin box A) | city_loose 0 | 0, undrawn 0 (the stair is drawn) |
+| TC_on (gsweep, allbuildings, Anvil box) | tower_loose 0 | 0 (loose 8 -> 5) |
+| TC_red_off (REACH_TOWERCOLL_V68=off) | tower_loose 3 | 3 |
+| AG_tc_on / AG_tc_off (anvil_coll_gate.gd, allbuildings) | all PASS | COUNT, ARTBOX, VISUAL, ROUTE, SPAWN, PARK all PASS |
+PITESCAPE reads the collision height map in each building's frame, walks (up <= 1.0 m, any drop) to open ground, and, for a closed
+patch, looks for a window gap (horizontal rays at sill + 0.25 and sill + 1.0 that leave the building).
+**Frame time:** both switches only change static shapes built at load. The PC_ROWS.bat hold arm now runs citycoll+towercoll on vs off.
