@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PKG = os.path.dirname(HERE)
 NEW_FILES = ["fps/v68/firesnd/firesnd.gd", "data/v68/firesnd.json", "tests/v68firesnd/probe_firesnd.gd"]
 # expected sha256[:12] of the V68 originals (CRLF stripped), from Experiments\x_v68fold2_2026-12-07\source = the V68_2026-12-09_1146 cut
-EXPECT = {"fps/v58/vehicle_v58.gd": "5a86efc8e654", "fps/v65/vfx2/host.gd": "d317b137e3c4"}
+EXPECT = {"fps/v58/vehicle_v58.gd": ("5a86efc8e654", "6ea2eeeedb51"), "fps/v65/vfx2/host.gd": ("d317b137e3c4",)}   # vehicle_v58: V68 fold2, or V68 fold2 + BULLTRACK_V68
 MARK = "V68 FIRESND"
 
 EDITS = {
@@ -65,7 +65,7 @@ def plan(root):
         if MARK in txt and "FireSndV68" in txt:
             out[rel] = None; print("  %s: already applied" % rel); continue
         s = sha(p)
-        if s != EXPECT[rel]:
+        if s not in EXPECT[rel]:
             print("  %s: sha %s (expected %s) - anchors decide" % (rel, s, EXPECT[rel]))
         for e in eds:
             a, b = e[0], e[1]
