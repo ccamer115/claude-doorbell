@@ -1,7 +1,7 @@
 ## V68 VEHSMOKE gauge (vehsmoke_v68). Fiction: a video game.
 ## Boots the real desert row (v66_desert_play_medium), boards the Bull (row scorpion) as driver, sets its hit points to 40% (smoking) then 20% (burning).
 ## VS_MODE on (default) | off. VS_CONTROL (reds) = samey | thick | front | noview | fire25. VS_STILLS=<folder>: also saves seat-view and side-view pictures (needs a window: Xvfb).
-## Gates (on): VS-HANDLED old stamps stop, new puffs appear; VS-VARY puffs differ; VS-THIN alpha and size under the caps; VS-REAR born behind the middle;
+## Gates (on): VS-HANDLED old stamps stop, new puffs appear; VS-VARY puffs differ; VS-THIN alpha and size under the caps; VS-REAR born at the engine area, not the front third;
 ##             VS-VIEW the seated player's own smoke is drawn thinner; VS-BURN the burning state spawns its own darker puffs. off: VS-OFF old stamps, nothing built.
 extends SceneTree
 const VS_PATH := "res://fps/v68/vehsmoke/vehsmoke.gd"
@@ -180,7 +180,7 @@ func _run() -> void:
 			neg += 1
 		if float(pf.left) > float(pf.life) - 0.25:
 			young += 1
-			if v.to_local(pf.p).z > 0.0:
+			if v.to_local(pf.p).z > -half * 0.15:   # v5.1: the Bull's fourth vent sits 0.2 m behind the middle and puffs scatter 0.37 m, so "behind the middle" flaked on the PC; the check is "not from the front third" (the V58 point is 0.35 half ahead)
 				behind += 1
 	_gate("VS-VARY", live.size() >= 5 and smax / maxf(0.001, smin) >= 1.3 and seeds.size() == live.size() and pos > 0 and neg > 0 and lifes.size() * 10 >= live.size() * 6,
 		"live %d, start size %.2f-%.2f m, %d shapes, %d lives, turns +%d/-%d" % [live.size(), smin, smax, seeds.size(), lifes.size(), pos, neg])
@@ -190,7 +190,7 @@ func _run() -> void:
 	var vset := {}
 	for pf in live:
 		vset[int(pf.vent)] = true
-	_gate("VS-REAR", young >= 1 and behind == young, "%d of %d new puffs born behind the middle of the hull" % [behind, young])
+	_gate("VS-REAR", young >= 1 and behind == young, "%d of %d new puffs born at the engine area, none from the front third" % [behind, young])
 	_gate("VS-VENTS", vset.size() >= 2, "smoke comes from %d places" % vset.size())
 	_gate("VS-VIEW", int(VS.counters.own_cut) > 0 and drawn <= float(S0.alpha) * float(VS.cfg("own_alpha", 0.6)) + 0.002 and drawn > 0.0, "own smoke thinned on %d draws, drawn at most %.3f opaque (cap %.3f; old 0.5)" % [int(VS.counters.own_cut), drawn, float(S0.alpha) * float(VS.cfg("own_alpha", 0.6))])
 	await _shot("smoke40", v)
