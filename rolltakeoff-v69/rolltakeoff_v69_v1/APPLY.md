@@ -1,4 +1,4 @@
-# rolltakeoff_v69 v1.3: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
+# rolltakeoff_v69 v1.4: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
 
 Fiction: Project Reach is a video game. Ruling (Costa, 9 Dec 2026 22:05Z): "For flying vehicles let's make them take off like normal ones, with
 their landing wheels rolling until they gain the lift they need." Built 9 Dec 2026 by a cloud thread, on top of `stallflight_v69` v1.3.
@@ -96,3 +96,8 @@ Rerun on v1.4: flat gauge 20 PASS / 20 reds FAIL, 0 script errors; desert rows 1
   and keeps its own drop-in wait on older drivers. Cloud, driver v2.15: 12 of 12 desert rows as wanted (also 12 of 12 on v2.4 before the swap). The module is unchanged since v1.1.
 - Costa 10 Dec 02:18Z: "fighters can land, wheel landings when they get close to the ground": `rollland_v69` is approved (still OFF in the data file until the fold).
   Owed: an in-game desert landing row (only the flat-slab `land` arm covers it today).
+
+## v1.4 (10 Dec 09:40Z): on stallflight_v69 v1.4c (doorbell claude/project-thread-4i8amc @58c6bb3)
+Module and patcher unchanged. `ri_rolltakeoff.gd`: sets `REACH_FREEFALL_V68=on` (stall flight goes ON only together with the V68 free fall) and adds RT-INSIDE-MAP to
+`rt_takeoff` (the rows end about 1.2 km from the map centre; edge check 5,800 m). Cloud on v1.4c + driver v2.15: flat gauge 20 PASS / 20 reds FAIL, 0 script errors;
+desert rows 12 of 12 as wanted (slower here now, 3 min a row: give each 900 s). FOLD NOTE: turn on stallflight_v69, freefall_v68, rolltakeoff_v69 and rollland_v69 together.

@@ -49,6 +49,7 @@ func _env() -> void:
 	OS.set_environment("REACH_STALLFLIGHT_V69", "on")
 	OS.set_environment("REACH_ROLLTAKEOFF_V69", "on")
 	OS.set_environment("REACH_ROLLLAND_V69", "off")
+	OS.set_environment("REACH_FREEFALL_V68", "on")   # stall flight goes ON only together with the V68 free fall (stallflight v1.4c finding)
 	OS.set_environment("REACH_ROLLTAKEOFF_CONTROL", control if control in ["nolift", "autorotate", "noground", "nogrip", "nobrake", "hop", "earlyrotate"] else "")
 
 
@@ -555,6 +556,8 @@ func rtk_row_takeoff() -> void:
 		n += 1
 	var gain_y := (craft as Node3D).global_position.y - lift_y
 	rtk_chk("RT-CLIMB", gain_y > 3.0 and String(craft.get("crash_state")) == "" and not stalled and cstate() == "ok" and rtk_fstate() == "flight", "3 s after lift-off: %+.1f m over the lift-off point (needs > 3), crash_state '%s', state %s, stalled %s, flight_state %s, speed %.1f m/s, AoA now %+.1f (max %+.1f), sf69 present %s" % [gain_y, str(craft.get("crash_state")), cstate(), str(stalled), rtk_fstate(), (craft.velocity as Vector3).length(), float(rtk_sfm().get("aoa", 0.0)), aoa_max, str(not rtk_sfm().is_empty())])
+	var rtk_far: float = maxf(absf(craft.global_position.x), absf(craft.global_position.z))
+	rtk_chk("RT-INSIDE-MAP", rtk_far < 5800.0, "the row ended %.0f m from the map centre on its far axis (edge check at 5,800 m)" % rtk_far)
 	rtk_hold_key(KEY_W, false)
 	_finish("PASS", "")
 
