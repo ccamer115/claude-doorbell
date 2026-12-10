@@ -243,7 +243,7 @@ static func craft_points(g, src, at: Vector3, half: float) -> Dictionary:
 	var up := float(row.get("socket_up_m", 0.0))
 	if pat != "" and wreck_locals is Array:
 		var e2: Dictionary = src
-		if not e2.has("vs_snap") and Engine.is_in_physics_frame():
+		if not e2.has("vs_snap") and Engine.is_in_physics_frame() and float(e2.get("age", 1.0)) >= 0.25:   # a hull made this tick is not in the physics space yet: a ray would miss it and the miss would be kept (seen with wreckrest_v68 on, where the hull burns from its first tick)
 			var sn: Array = []
 			for lp0 in (wreck_locals as Array):
 				sn.append(_on_hull(node, lp0))
