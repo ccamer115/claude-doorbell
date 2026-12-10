@@ -80,7 +80,7 @@ func _run() -> void:
 			goals.append(Vector3(float(rp[k][0]), 0, float(rp[k][1])))
 			k -= 4
 		goals.append(Vector3(float(rp[0][0]), 0, float(rp[0][1])))
-		goals.append(Vector3(float(p["x"]), 0, float(p["z"])))
+		# RIDGEFIX: the goal is the road head on the ridge top (the P2 head sits on the ridge's east lobe, not P2's own disc)
 		for j in rows.size():
 			var at := foot + out_dir * (30.0 + 40.0 * float(j))
 			at = d.nav.nearest_free_cls(at, "wraith")
@@ -152,12 +152,12 @@ func _run() -> void:
 		if is_instance_valid(n):
 			dist = Vector2(n.global_position.x - g.x, n.global_position.z - g.z).length()
 			y = n.global_position.y
-		print("  %s: %.1f m from the plateau centre, at height %.1f m" % [mv[0], dist, y])
+		print("  %s: %.1f m from the road head on the top, at height %.1f m" % [mv[0], dist, y])
 		if dist > 40.0:
 			far_bad += 1
 		if y < 150.0:
 			low_bad += 1
-	var want := 3 * rows.size()
+	var want := plist.size() * rows.size()
 	print("RIMRP-REACH: %s (%d of %d vehicles not within 40 m of their plateau centre; want %d movers)" % ["PASS" if far_bad == 0 and movers.size() >= want else "FAIL", far_bad, movers.size(), want])
 	print("RIMRP-TOP: %s (%d of %d vehicles end below 150 m)" % ["PASS" if low_bad == 0 and movers.size() >= want else "FAIL", low_bad, movers.size()])
 	print("RIMRP-GROUND: %s (%d of %d samples off the ground by > 4 m or tipped, worst %.2f m)" % ["PASS" if vg_bad == 0 and vg_n > 0 else "FAIL", vg_bad, vg_n, vg_worst])

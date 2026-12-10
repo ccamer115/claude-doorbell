@@ -24,7 +24,7 @@ def H(x, z): r, c = cell(x, z); return float(h0[r, c])
 RIM = [(350, 3250), (1150, 2450), (1950, 1650), (2800, 950), (3700, 350)]
 info = {"version": 1, "roads": [], "runway": None}
 
-def carve(pts, prof, half, window, cut_deg=70.0, fill_deg=35.0, end_flat=0.0):
+def carve(pts, prof, half, window, cut_deg=70.0, fill_deg=35.0, end_flat=0.0, reach=None):
     """pts polyline [(x,z)], prof heights at pts; clip h into [profile - fill slope, profile + cut slope] around the road."""
     x0w, x1w, z0w, z1w = window
     r0, c0 = cell(x0w, z0w); r1, c1 = cell(x1w, z1w)
@@ -41,7 +41,11 @@ def carve(pts, prof, half, window, cut_deg=70.0, fill_deg=35.0, end_flat=0.0):
     e = np.maximum(best - half, 0.0)
     lo = P - e * math.tan(math.radians(fill_deg)); hi = P + e * math.tan(math.radians(cut_deg))
     sub = h[r0:r1 + 1, c0:c1 + 1]
-    h[r0:r1 + 1, c0:c1 + 1] = np.clip(sub, lo, hi)
+    newv = np.clip(sub, lo, hi)
+    if reach is not None:   # v1.2: only reshape within `reach` m of the road edge (a foot approach never slices the mesa behind it)
+        wgt = np.clip((half + reach - best) / 20.0, 0, 1)
+        newv = sub + (newv - sub) * wgt
+    h[r0:r1 + 1, c0:c1 + 1] = newv
     return best
 
 road_masks = []
@@ -88,6 +92,21 @@ if ROADS:
         h[r0:r1, c0:c1] = R4.carve(V, X, Z, pts, hs, 16.0, reach=120.0, crown=0.0008, wob_seed=1500 + len(road_masks)).astype(np.float32)
         dd_ = pts[-1] - pts[-5]; dd_ = dd_ / np.linalg.norm(dd_)
         hh = h.astype(np.float64); R4._road_runout(hh, -HALF, -HALF, STEP, pts[-1], dd_, float(hs[-1])); h = hh.astype(np.float32)
+        # foot fix (v1.1): a straight 32 m approach graded from the road's last samples into the ground 90 m out (<= 8 deg), so the foot
+        # never ends against a lip (P2's runout ended 6.8 m under a rise)
+        fd = pts[-1] - pts[-6]; fd = fd / np.linalg.norm(fd)
+        lip = max(abs(float(h[cell(float(pts[-1][0] + fd[0] * s_), float(pts[-1][1] + fd[1] * s_))]) - float(hs[-1])) for s_ in (0.0, 10.0, 20.0))
+        print("road", P["id"], "foot lip m", round(lip, 2), flush=True)
+        if lip > 2.0:
+            far_ = pts[-1] + fd * 90.0; hf_ = H(float(far_[0]), float(far_[1]))
+            hf_ = float(np.clip(hf_, hs[-1] - 90.0 * math.tan(math.radians(8)), hs[-1] + 90.0 * math.tan(math.radians(8))))
+            h0_keep = h0
+            h0 = h  # carve() clips the CURRENT h
+            carve([tuple(pts[-6]), tuple(pts[-1]), tuple(far_)], [float(hs[-6]), float(hs[-1]), hf_], 16.0,
+                  (min(pts[-6][0], far_[0]) - 200, max(pts[-6][0], far_[0]) + 200, min(pts[-6][1], far_[1]) - 200, max(pts[-6][1], far_[1]) + 200),
+                  cut_deg=(15.0 if lip < 5.0 else 25.0), fill_deg=(15.0 if lip < 5.0 else 25.0), reach=60.0)   # small lip: under every vehicle limit (scarab 18 deg)
+            h0 = h0_keep
+            pts = np.vstack([pts, far_[None, :]]); hs = np.concatenate([hs, [hf_]]); cum = np.concatenate([cum, [cum[-1] + 90.0]])
         seg = np.degrees(np.arctan(np.abs(np.diff(hs)) / np.maximum(np.diff(cum), 1e-6)))
         info["roads"].append({"id": "ridge_%s_se" % P["id"], "len_m": round(float(cum[-1])), "top": round(top, 2),
                               "foot": [round(float(pts[-1][0])), round(float(pts[-1][1]))], "foot_h": round(float(hs[-1]), 2),

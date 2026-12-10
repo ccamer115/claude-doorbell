@@ -33,7 +33,7 @@ os.makedirs(os.path.join(D, "viewer"), exist_ok=True)
 for f in ("desert_map.json", "cover_plan.json"):
     shutil.copy2(os.path.join(B, f), os.path.join(D, f))
 py = [sys.executable, "-I"]
-env = dict(os.environ, DESERT_TOOLS=os.path.join(SRC, "tools", "desert"), RF_HEADS="P1=1", RF_START_P2="2280:1610:-41")
+env = dict(os.environ, DESERT_TOOLS=os.path.join(SRC, "tools", "desert"), RF_HEADS="P1=0", RF_START_P2="2280:1610:-41")
 def run(args, e=None):
     print(">>", " ".join(args), flush=True)
     r = subprocess.run(args, env=e or env, cwd=SRC)
@@ -45,6 +45,7 @@ run(py + [os.path.join(SRC, "tools", "desert", "bake_nav.py")], envd)     # prop
 run(py + [os.path.join(SRC, "tools", "desert", "cover_plan.py")], envd)   # cover re-grounded on the new heights
 run(py + [os.path.join(SRC, "tools", "desert", "bake_nav.py")], envd)     # final props + walk grids
 run(py + [os.path.join(SRC, "tools", "desert", "ref_nodes_rf.py")], dict(env, RF_D=D, RF_OUT=os.path.join(SRC, "tests", "v68ridgefix", "ref_nodes_rf.json")))
+run(py + [os.path.join(HERE, "tools", "roadcheck.py"), D])   # RFROAD: every road 20 m+ clear and no step over 14 deg (prints RFROAD-ALL)
 pv = os.path.join(D, "preview_height.png")
 if os.path.exists(pv): os.remove(pv)   # tac-map 2D preview left on the V68 one tonight (a new png needs an import pass)
 shutil.rmtree(os.path.join(D, "viewer"), ignore_errors=True)
