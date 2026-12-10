@@ -98,6 +98,7 @@ const EC := preload("res://fps/v68/edgecaps/edgecaps.gd")
 const L := preload("res://fps/v66/craftw1/loader.gd")
 const FIX := "res://data/v68/edgecaps/vulture_v68.json"
 const FIXW := "res://data/v68/edgecaps/vulture_e2wedge_v68.json"   ## E2WEDGE add-on (e2wedge_v68)
+const WEDGE_N := 5   ## E2WEDGE v4: shapes the add-on must put in the walk body when e2wedge_v68 is on (chamfer, ledge cover, fairing, fairing edge cylinder, chamfer tip cylinder), whatever the file says
 const LIFT := 0.08
 const REACH_M := 0.3   ## a waypoint is reached within this (flat); the seat waypoints sit 5 cm past where a crouched body stops at the seat front
 const LOCK_POSE := Vector3(1.05, 4.46, -10.67)
@@ -542,11 +543,11 @@ func _run() -> void:
 		if c is CollisionShape3D and c.shape is ConvexPolygonShape3D:
 			var bb := AABB((c.shape as ConvexPolygonShape3D).points[0], Vector3.ZERO)
 			for v in (c.shape as ConvexPolygonShape3D).points: bb = bb.expand(v)
-			if absf(bb.position.x - 0.70) < 0.002 and absf(bb.end.x - 1.25) < 0.002 and absf(bb.end.z - (-10.92)) < 0.002 and absf(bb.end.y - 6.5) < 0.002: wedge_have += 1   # v2: the jamb chamfer
+			if absf(bb.position.x - 0.70) < 0.002 and absf(bb.end.x - 1.25) < 0.002 and absf(bb.end.z - (-10.92)) < 0.002 and absf(bb.end.y - 6.5) < 0.002 and absf(bb.position.z - (-11.6)) < 0.002: wedge_have += 1   # v2: the jamb chamfer
 			elif absf(bb.position.x - (-2.34)) < 0.002 and absf(bb.end.x - (-0.70)) < 0.002 and absf(bb.end.y - 5.6) < 0.002: wedge_have += 1   # v2: the ledge cover
 			elif absf(bb.position.x - 0.70) < 0.002 and absf(bb.end.x - 1.25) < 0.002 and absf(bb.position.z - (-10.92)) < 0.002 and absf(bb.end.z - (-10.35)) < 0.002: wedge_have += 1   # v3: the edge fairing
 		elif c is CollisionShape3D and String(c.name).begins_with("EdgeCapV68_e2wedge_"): wedge_have += 1   # v3: the fairing edge cylinder
-	print("E2EDGE68 E2WEDGE: e2wedge_v68 %s (file %s), add-on pieces %d expected, %d found in WalkFloorV66 (jamb chamfer + ledge cover + edge fairing + its edge cylinder)" % ["on" if wedge_on else "off", "present" if FW is Dictionary else "absent", n_wedge, wedge_have])
+	print("E2EDGE68 E2WEDGE: e2wedge_v68 %s (file %s), add-on shapes %d in the file, %d found in WalkFloorV66, %d required (jamb chamfer + ledge cover + edge fairing + 2 cylinders)" % ["on" if wedge_on else "off", "present" if FW is Dictionary else "absent", n_wedge, wedge_have, WEDGE_N if wedge_on else 0])
 	var walk_ok: bool = on and n_rep > 0 and have == fixed_n and EC.walk_changed == n_rep + n_new and EC.refused.is_empty()
 	if not FileAccess.file_exists(FIX):
 		print("E2HOLD 34p: %s is absent: the E2 caps are off (the proof row), edgecaps_v68 %s for the other craft; WALK and the verdict fail as the switch-off red, read the E2HOLD tags" % [FIX, "on" if on else "off"])
@@ -764,7 +765,7 @@ func _run() -> void:
 	print("E2EDGE68 SETDOWNS: %d in the game: %s; the verdict counts %s -> %d" % [sd_all, sdw.summary(), "all (sdgate=all)" if sd_all_gate else "the player's in the verdict zones", sd])
 	if hm != null:
 		hm.summary()
-	var wedge_ok: bool = (not wedge_on) or wedge_have == n_wedge   # E2WEDGE: switch on = both add-on pieces in the walk body
+	var wedge_ok: bool = (not wedge_on) or (wedge_have == WEDGE_N and n_wedge == WEDGE_N)   # E2WEDGE: switch on = both add-on pieces in the walk body
 	var pass_all: bool = on and wedge_ok and walk_ok and res[false] == R.size() and res[true] == R.size() and locked.is_empty() and sw_locked.is_empty() and bool(jb.ok) and refuse_ok and sd == 0
 	var dg_void: bool = int(dg_n.void) > 0
 	print("E2EDGE68 DEATHGATE: %s; %d walks paused (the player died or the death camera ran) and walked again after the respawn, %d VOID, %d counted through the death camera (red only); forced deaths %d (killat %s); waited %.1f s for respawns" % [

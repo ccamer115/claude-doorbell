@@ -101,7 +101,16 @@ func _who() -> String:
 		out.append(nm + bx)
 	var pre := craft.to_local(pl.global_position - off)
 	var off_c := craft.global_basis.inverse() * off
-	return "pre-pop %s, offset %s (craft frame), capsule h %.2f r %.2f, overlaps %s" % [str(pre.snapped(Vector3.ONE * 0.01)), str(off_c.snapped(Vector3.ONE * 0.01)), cap.height, cap.radius, str(out)]
+	var deep := "under 5 mm"   # E2WEDGE v4: how deep the overlap is (the capsule shrunk by d still overlaps = deeper than d)
+	for dd in [0.005, 0.01, 0.02, 0.04, 0.08]:
+		var sc := CapsuleShape3D.new()
+		sc.radius = maxf(0.01, cap.radius - dd)
+		sc.height = maxf(sc.radius * 2.0, cap.height - 2.0 * dd)
+		q.shape = sc
+		if pl.get_world_3d().direct_space_state.intersect_shape(q, 1).is_empty():
+			break
+		deep = "over %d mm" % int(dd * 1000.0)
+	return "pre-pop %s, offset %s (craft frame), capsule h %.2f r %.2f, overlap depth %s, unstickdepth_v68 %s, on floor %s, overlaps %s" % [str(pre.snapped(Vector3.ONE * 0.01)), str(off_c.snapped(Vector3.ONE * 0.01)), cap.height, cap.radius, deep, "on" if U.depth_on() else "off", str((pl as CharacterBody3D).is_on_floor()), str(out)]
 
 
 func summary() -> String:
