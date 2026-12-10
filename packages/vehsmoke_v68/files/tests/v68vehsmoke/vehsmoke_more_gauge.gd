@@ -235,16 +235,25 @@ func _run() -> void:
 					violet += 1
 				if float(pf.left) > float(pf.life) - 0.2:
 					young += 1
-					if _near_any(pf.p, socks, 3.5):
+					if _near_any(pf.p, socks, 12.0):   # the points are dropped onto the hull, up to 8 m ahead of the open nozzle end
 						at_sock += 1
 		for fl in m.flames:
 			if (fl.at0 as Vector3).distance_to(e.centre) < float(e.half) * 2.0 + 20.0:
 				fl_near += 1
-				if _near_any(fl.at0, socks, 4.5):   # moving fires: tongues wander over a patch (up to about 2.6 m on a big hull) around the socket
+				if _near_any(fl.at0, socks, 12.0):   # moving fires: tongues wander over a patch (up to about 2.6 m on a big hull) around the socket
 					fl_sock += 1
 		var used: int = int(VS.counters.craft_pts) - cp0
 		print("VSM craft %s hull '%s' age %.1f row '%s' sockets %d" % [cid, String(e.kind), float(e.age), String(e.get("vs_row", "")), socks.size()])
 		if on:
+			var wp: Dictionary = VS.craft_points(demo, e, e.centre, float(e.half))
+			var sp := (e.node as Node3D).get_world_3d().direct_space_state
+			var on_hull := 0
+			for p in (wp.fires as Array):
+				var q := PhysicsRayQueryParameters3D.create((p as Vector3) + Vector3.UP * 0.5, (p as Vector3) + Vector3.DOWN * 1.2)
+				var hit: Dictionary = sp.intersect_ray(q)
+				if not hit.is_empty() and hit.collider == e.node:
+					on_hull += 1
+			_gate("VSM-ONHULL-%s" % cid, (wp.fires as Array).size() >= 1 and on_hull == (wp.fires as Array).size(), "%d of %d fire points sit on the hull (none floating)" % [on_hull, (wp.fires as Array).size()])
 			_gate("VSM-CRAFT-%s" % cid, used > 0 and young >= 1 and at_sock == young and fl_near >= 1 and fl_sock == fl_near and socks.size() >= 1 and String(e.get("vs_row", "")) == cid,
 				"crashed hull: %d of %d new puffs and %d of %d flames at its %d engine sockets (socket feeds %d)" % [at_sock, young, fl_sock, fl_near, socks.size(), used])
 			if cid == "seraph":

@@ -18,7 +18,7 @@ static var control := ""   ## gauge reds only: "samey" (no variation), "thick" (
 ## the Antelope's front cowl) and the per-row "look" (looks.amalgam = a violet plasma leak) and "scale". Nothing below reads place_more, looks or a row's look/scale unless more() is true.
 static var _more_cached := -1
 static var _row_of: Dictionary = {}    ## source key -> the place row it burns by (its look and scale), kept for the fire call that only has the key
-static var _socks: Dictionary = {}     ## craft or wreck node id -> its engine socket nodes (found once)
+static var _socks: Dictionary = {}     ## craft node id -> its engine socket points, local, dropped onto the hull (found once)
 static var _opts: Dictionary = {}
 static var _opts_read := false
 
@@ -165,6 +165,33 @@ static func row_for(rid: String) -> Dictionary:
 	return pl.get(rid, pl.get("_default", {}))
 
 
+## Costa 10 Dec 19:04Z: "no floating fires". An engine socket is the open end of a nozzle, often in the air behind or under the nacelle. Each point is dropped onto the hull:
+## a ray straight down from above it; if it misses the craft's own body, the same a step further toward the nose (the nacelle is ahead of its nozzle). Local point on the hull, or lp.
+static func _on_hull(node: Node3D, lp: Vector3) -> Vector3:
+	if not node.is_inside_tree() or not (node is CollisionObject3D):
+		return lp
+	var sp := node.get_world_3d().direct_space_state
+	if sp == null:
+		return lp
+	var b: Basis = node.global_basis
+	var p: Vector3 = node.global_transform * lp
+	for step in [0.0, 1.0, 2.0, 3.0, 4.5, 6.0, 8.0]:
+		for side in [0.0, 1.0, -1.0]:
+			var o: Vector3 = p - b.z * step + b.x * side * (0.0 if step == 0.0 else 1.0)
+			var from: Vector3 = o + Vector3.UP * 8.0
+			var ex: Array = []
+			for tries in 6:   # other bodies above or inside (riders, a neighbour's wing): skip them
+				var q := PhysicsRayQueryParameters3D.create(from, o + Vector3.DOWN * 8.0)
+				q.exclude = ex
+				var hit: Dictionary = sp.intersect_ray(q)
+				if hit.is_empty():
+					break
+				if hit.collider == node:
+					return node.global_transform.affine_inverse() * ((hit.position as Vector3) + Vector3.UP * 0.1)
+				ex.append(hit.rid)
+	return lp
+
+
 ## v6: where a craft (node) or its wreck (the crash manager's entry: node, craft_id) smokes and burns: its engine sockets (the model's FX_THRUST* nodes) and/or the row's own
 ## points. {"row", "vents", "fires"} in world space; empty lists = no row for this craft (the caller keeps the centre).
 static func craft_points(g, src, at: Vector3, half: float) -> Dictionary:
@@ -210,7 +237,13 @@ static func craft_points(g, src, at: Vector3, half: float) -> Dictionary:
 	var fwd := float(row.get("socket_fwd_m", 0.0))
 	var up := float(row.get("socket_up_m", 0.0))
 	if pat != "" and wreck_locals is Array:
-		for lp in (wreck_locals as Array):
+		var e2: Dictionary = src
+		if not e2.has("vs_snap") and Engine.is_in_physics_frame():
+			var sn: Array = []
+			for lp0 in (wreck_locals as Array):
+				sn.append(_on_hull(node, lp0))
+			e2["vs_snap"] = sn
+		for lp in (e2.get("vs_snap", wreck_locals) as Array):
 			var wp: Vector3 = node.global_transform * (lp as Vector3) - b.z * fwd + b.y * up
 			(out["vents"] as Array).append(wp)
 			(out["fires"] as Array).append(wp)
@@ -220,16 +253,16 @@ static func craft_points(g, src, at: Vector3, half: float) -> Dictionary:
 			if _socks.size() > 64:
 				_socks.clear()
 			var arr: Array = []
+			var inv2: Transform3D = node.global_transform.affine_inverse()
 			for n in node.find_children(pat, "Node3D", true, false):
-				arr.append(n)
+				arr.append(_on_hull(node, inv2 * (n as Node3D).global_position) if Engine.is_in_physics_frame() else inv2 * (n as Node3D).global_position)
 				if arr.size() >= int(row.get("max_sockets", 6)):
 					break
 			_socks[k] = arr
-		for n in (_socks[k] as Array):
-			if is_instance_valid(n) and (n as Node3D).is_inside_tree():
-				var p: Vector3 = (n as Node3D).global_position - b.z * fwd + b.y * up
-				(out["vents"] as Array).append(p)
-				(out["fires"] as Array).append(p)
+		for lp2 in (_socks[k] as Array):   # local points on the hull (snapped once)
+			var p: Vector3 = node.global_transform * (lp2 as Vector3) - b.z * fwd + b.y * up
+			(out["vents"] as Array).append(p)
+			(out["fires"] as Array).append(p)
 	for key in ["vents", "fires"]:
 		for o in (row.get(key, []) as Array):
 			if o is Dictionary:
@@ -498,6 +531,8 @@ func _feed_fire(key: int, at: Vector3, half: float, state: int, every: float, ca
 	_cur_lf = LF
 	var pm: Array = F.get("patch_m", [0.3, 1.5])
 	var R := clampf(half * float(F.get("patch_share", 0.1)), float(pm[0]), float(pm[1])) * (float(F.get("wreck_scale", 1.7)) if state >= 2 else 1.0)
+	if more():
+		R *= float(row.get("patch_x", 1.0))   # v7: a craft's fire stays on its nacelle (no wandering off into the air)
 	if point:
 		R = 0.0
 	if not seats.has(key):
