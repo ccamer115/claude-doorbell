@@ -1,4 +1,4 @@
-# boost_v69 v1.0 (10 Dec 2026): the Shift boost back in FLIGHT mode, a kind and length per craft
+# boost_v69 v1.1 (10 Dec 2026): the Shift boost back in FLIGHT mode, a kind and length per craft
 
 Fiction: a video game. Costa 10 Dec 11:09Z: "Let's add the boost back. Maybe that will decrease takeoff time. Could give almost every vehicle in
 flight mode a boost. They'll just have different types of boost, or different lengths of boost." Table picked on the card 11:11Z ("Build this table").
@@ -12,7 +12,7 @@ Thread "Add flight-mode boost to all craft". Switch `boost_v69` (OFF; env REACH_
 
 | craft (id) | HUD word | push | burn | refill | on the runway |
 |---|---|---|---|---|---|
-| Sabre (sabre) | AFTERBURNER | +1.2 g | 4 s | 12 s | yes |
+| Sabre (sabre) | AFTERBURNER | +2.0 g (Costa's card 10 Dec 11:29Z, "Stronger burst"; was 1.2 in v1.0) | 4 s | 12 s | yes |
 | Bombard (longsword) | LONG BURN | +0.5 g | 12 s | 30 s | yes |
 | Drawbridge (pelican) | BOOST | none extra: STALLFLIGHT's kick to 80 % of stall (Costa 9 Dec), the old boost top once flying | 6 s | 15 s | no |
 | Trebuchet (vulture) | HEAVY PUSH | kick 1.2 g to 80 % of stall, no top speed gain | 10 s | 30 s | no |
@@ -40,10 +40,10 @@ It EXTENDS tests/v69rolltakeoff/rolltakeoff.gd (its flat-slab rig, the game's ow
 takeoff (nopush), handsoff (autorotate), burn (freeburn), stall (nopull), height (noheight). Rows: ROWS_CLOUD_2026-12-10.txt.
 
 ## Measured (cloud, flat slab, robot pilot pulling at 1.05 x lift-off speed; fighters at thrust_static_g 1.6)
-- Sabre: 542 m / 10.1 s without Shift, 445 m / 7.2 s with Shift held from the start (18 % shorter).
+- Sabre (+2.0 g, as shipped): 542 m / 10.1 s without Shift, 344 m / 5.5 s with Shift held from the start (37 % shorter). At v1.0's +1.2 g: 445 m.
 - Bombard: 487 m / 9.8 s without, 398 m / 7.7 s with (18 % shorter).
-- Sabre variants (`--bset`): 7 s burn 357 m; +2.0 g 344 m; +2.0 g and 7 s 303 m.
-- In level flight at 600 m, lever full: Sabre 153 -> 234 m/s over its 4 s; Bombard 142 -> 303 m/s over its 12 s.
+- Sabre variants (`--bset`): +1.2 g with a 7 s burn 357 m; +2.0 g and 7 s 303 m.
+- In level flight at 600 m, lever full: Sabre 153 -> 259 m/s over its 4 s; Bombard 142 -> 303 m/s over its 12 s.
 - The desert strip adds length (rolltakeoff measured 708-913 m there against 542 m on the slab), so expect the same share, not the same metres.
 
 ## Not done / unchecked
@@ -53,3 +53,6 @@ takeoff (nopush), handsoff (autorotate), burn (freeburn), stall (nopull), height
 - ENGDMG: with an engine hurt the boost top is left to ENGDMG; the push itself is not scaled by engine damage.
 - No new sound or effect for the burn; the HUD line shows "<WORD> · speed · seconds left". The roll's own HUD line may overwrite it on the runway.
 - NPC pilots and the network are untouched.
+
+## v1.1 (10 Dec 11:35Z)
+Sabre add_g 2.0 (Costa's card). Rerun on the real stallflight v1.4f (c5ca73e): every arm PASS, every red FAIL, Trebuchet SKIP (no FLIGHT mode). Rows: ROWS_CLOUD_2026-12-10.txt.
