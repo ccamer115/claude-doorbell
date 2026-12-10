@@ -1,4 +1,4 @@
-# Survival-fight draw audit (Claude2, 10 Dec 2026; Claude1 01:55Z)
+# Survival-fight draw audit v2 (Claude2, 10 Dec 2026; Claude1 01:55Z; v2 02:20Z: wrecks corrected, merges added)
 
 Method:
 - Laptop master, run headless with REACH_DESERTRIM_V67=on. Each item is built the way the game builds it, put in the tree, and counted after 2 frames. Main-pass draws are the visible surfaces; a MultiMesh counts as its mesh's surfaces.
@@ -24,15 +24,22 @@ Method:
 Not spawned by survival (the vehicle rows are live, and the parked rows are cleared in survival):
 - Locust / Tarantula 91, AA Wraith 62, Wraith 29, Ghost 25, Revenant 25, Chopper 21, Shadow 18, Spectre 16, Prowler 16.
 
-Wrecks:
-- Craft: wreck_v66 is OFF on this master, so a downed Cicada or Dragonfly is hidden and leaves no wreck.
-- Vehicles: vehdmg's wreck is the same model darkened, so a dead Beetle still draws 91.
-- The Drawbridge crash site (pelsite_v66) is OFF on this master.
+Wrecks (corrected in v2; v1 read the desert loader by mistake):
+- Craft: the crash lane's wreck_v66 is ON, along with hulldmg_v66 and airdmg_v66. A downed Cicada leaves a wreck.
+  - The wreck is a FRESH copy of the craft's model (crash/mgr.gd _to_wreck), so it draws another 244 while it lies there.
+  - At most 8 wrecks stay, then they sink into the sand.
+  - A downed Dragonfly leaves a seraph.glb copy (1 draw).
+- Vehicles: a downed Titan Beetle leaves NO copy. vehdmg_v58 _make_wreck turns the vehicle itself into the wreck (darkened, tilted, then the crash lane's fade), so it keeps drawing its own 91 (33 with scarab_merge_v68) until it fades.
+- The Drawbridge crash site (pelsite_v66, desert loader) is OFF on this master.
 
 Not counted: troops (cov_elite, grunt and jackal, up to the 80 / 40-laptop cap). The governor's draws_max is 950.
 - At 91 a Beetle, the first 10 Beetles alone (910) fill the governor's budget. That matches the 3 Dec "governor starved the heavy wave" note.
 
-## Merge pick
+## Merges done since v1
+- Titan Beetle: VMERGE3, scarab_merge_v68 OFF. 91 -> 33 draws per Beetle. 10 Beetles: 910 -> 330.
+- Cicada: CICMERGE in progress (see that handback).
+
+## Merge pick (v1)
 1. Titan Beetle first: the top live offender, with no shot-hull overlap.
    - Its collider boxes (beetlefit) and the walker rig read each part's own node and mesh box. So I merge per mesh node only: every node keeps exactly its own triangles. One flat atlas surface goes on each node, and emissives stay separate.
    - Expect about 30 draws (from 91). That saves 610-2,440 at 10-40 Beetles.
