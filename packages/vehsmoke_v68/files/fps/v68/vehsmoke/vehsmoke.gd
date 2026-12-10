@@ -6,7 +6,7 @@
 extends Node3D
 
 const PATH := "res://data/v68/vehsmoke.json"
-const CAP := 512
+const CAP := 768
 static var _d: Dictionary = {}
 static var _loaded := false
 static var _flag_cached := -1
@@ -84,17 +84,35 @@ static func prewarm(g) -> void:
 		mgr(g)
 
 
-## Where a damaged ground vehicle smokes and burns from: the rear deck (data place table). old = the V58 point (front third), returned when off, for a wreck, or by the "front" red.
-static func place(v, half: float, base: Vector3, old: Vector3, is_wreck: bool) -> Vector3:
-	if not on() or is_wreck or control == "front":
-		return old
+static func _row_place(v) -> Dictionary:
 	var pl: Dictionary = cfg("place", {})
 	var rid := ""
 	if v.get("row") is Dictionary:
 		rid = String((v.row as Dictionary).get("id", ""))
-	var o: Dictionary = pl.get(rid, pl.get("_default", {}))
+	return pl.get(rid, pl.get("_default", {}))
+
+
+static func _pt(v, half: float, base: Vector3, o: Dictionary) -> Vector3:
 	var b: Basis = (v as Node3D).global_basis
-	return base + b.z * (half * float(o.get("back", 0.34))) + b.y * (half * float(o.get("up", 0.16))) + b.x * (half * float(o.get("side", 0.0)))
+	return base + b.z * (half * float(o.get("back", 0.3))) + b.y * (half * float(o.get("up", 0.0))) + b.x * (half * float(o.get("side", 0.0)))
+
+
+## Where a damaged ground vehicle burns from: its fire point (data place table). old = the V58 point (front third), returned when off, for a wreck, or by the "front" red.
+static func place(v, half: float, base: Vector3, old: Vector3, is_wreck: bool) -> Vector3:
+	if not on() or is_wreck or control == "front":
+		return old
+	return _pt(v, half, base, _row_place(v).get("fire", {}))
+
+
+## The smoke points of a damaged ground vehicle (its vents), world space.
+static func vents(v, half: float, base: Vector3) -> Array:
+	var out: Array = []
+	for o in (_row_place(v).get("vents", []) as Array):
+		if o is Dictionary:
+			out.append(_pt(v, half, base, o))
+	if out.is_empty():
+		out.append(base)
+	return out
 
 
 ## A damaged ground vehicle or its wreck (vehdmg_v58 _fx_tick). state 0 smoke, 1 burn, 2 wreck burning, 3 wreck smoulder. every = the caller's time between calls.
@@ -105,15 +123,19 @@ static func ground(g, v, state: int, every: float, half: float, base: Vector3) -
 	var m = mgr(g)
 	if m == null:
 		return false
-	var at := base
+	var ats: Array = [base]
 	var spread := half * float(cfg("wreck_spread", 0.2))
 	if state < 2:
-		at = place(v, half, base, base + Vector3.UP * (half * 0.25) - (v as Node3D).global_basis.z * (half * 0.35), false)
-		spread = half * float(cfg("spread", 0.06)) if control != "front" else 0.0
+		spread = half * float(cfg("spread", 0.06))
+		if control == "front":
+			ats = [base + Vector3.UP * (half * 0.25) - (v as Node3D).global_basis.z * (half * 0.35)]
+			spread = 0.0
+		else:
+			ats = vents(v, half, base)
 	var vel := Vector3.ZERO
 	if v is RigidBody3D:
 		vel = (v as RigidBody3D).linear_velocity
-	m._feed(int(v.get_instance_id()), at, half, state, every, vel, spread)
+	m._feed(int(v.get_instance_id()), ats, half, state, every, vel, spread)
 	return true
 
 
@@ -142,7 +164,7 @@ static func puff(g, key: int, at: Vector3, half: float, state: int, every: float
 	var m = mgr(g)
 	if m == null:
 		return false
-	m._feed(key, at, half, state, every, vel, half * float(cfg("wreck_spread", 0.2)) * (0.4 if state < 2 else 1.0))
+	m._feed(key, [at], half, state, every, vel, half * float(cfg("wreck_spread", 0.2)) * (0.4 if state < 2 else 1.0))
 	return true
 
 
@@ -224,7 +246,7 @@ void vertex() {
 	vec3 off = (MODEL_MATRIX * vec4(VERTEX, 0.0)).xyz;
 	float sz = max(length(MODEL_MATRIX[1].xyz), 0.001);
 	vs_top = off.y / sz;
-	vs_soft = clamp(sz * 0.3, 0.05, 1.6);
+	vs_soft = clamp(sz * 0.15, 0.05, 0.8);
 }
 void fragment() {
 	vec2 c = UV - 0.5;
@@ -285,7 +307,7 @@ func _feed_fire(key: int, at: Vector3, half: float, state: int, every: float, ca
 		var life := _r(F.get("life"), 0.3, 0.6)
 		flames.append({"p": at + Vector3(rng.randf_range(-1, 1), 0.0, rng.randf_range(-1, 1)) * spread, "v": Vector3.UP * _r(F.get("rise"), 2.2, 3.6) * sqrt(sc) + carrier_vel * float(F.get("inherit", 0.9)),
 			"life": life, "left": life, "s0": _r(F.get("size"), 0.5, 0.9) * sc, "seed": Vector2(rng.randf(), rng.randf()), "tilt": rng.randf_range(-0.25, 0.25), "flip": 1.0 if rng.randf() < 0.5 else -1.0,
-			"alpha": float(F.get("alpha", 0.9)) * rng.randf_range(0.7, 1.0)})
+			"alpha": float(F.get("alpha", 0.9)) * rng.randf_range(0.7, 1.0), "at0": at})
 		counters.flames += 1
 	acc[k2] = a
 
@@ -302,8 +324,9 @@ func _col(a, dflt: Color) -> Color:
 	return dflt
 
 
-func _feed(key: int, at: Vector3, half: float, state: int, every: float, carrier_vel: Vector3, spread: float) -> void:
+func _feed(key: int, ats: Array, half: float, state: int, every: float, carrier_vel: Vector3, spread: float) -> void:
 	counters.calls += 1
+	var at: Vector3 = ats[0]
 	var S: Dictionary = _state(state)
 	var rate := float(S.get("rate", 5.0))
 	var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
@@ -323,13 +346,14 @@ func _feed(key: int, at: Vector3, half: float, state: int, every: float, carrier
 	var a := float(acc.get(key, rng.randf())) + rate * every * gust
 	while a >= 1.0:
 		a -= 1.0
-		_spawn(key, at, half, state, S, carrier_vel, spread)
+		var vi := rng.randi() % ats.size()
+		_spawn(key, ats[vi], half, state, S, carrier_vel, spread, vi)
 	if acc.size() > 400:
 		acc.clear()
 	acc[key] = a
 
 
-func _spawn(key: int, at: Vector3, half: float, state: int, S: Dictionary, carrier_vel: Vector3, spread: float) -> void:
+func _spawn(key: int, at: Vector3, half: float, state: int, S: Dictionary, carrier_vel: Vector3, spread: float, vent := 0) -> void:
 	if puffs.size() >= CAP:
 		puffs.pop_front()
 		counters.dropped += 1
@@ -354,7 +378,7 @@ func _spawn(key: int, at: Vector3, half: float, state: int, S: Dictionary, carri
 	var seed2 := Vector2(rng.randf(), rng.randf()) if control != "samey" else Vector2(0.3, 0.6)
 	puffs.append({"p": at + jit, "v": Vector3.UP * rise + side + carrier_vel * float(cfg("inherit", 0.2)), "life": life, "left": life, "s0": size0, "grow": grow, "smax": size_max,
 		"ang": ang, "spin": spin, "flip": flip, "seed": seed2, "c0": _col(S.get("col0"), Color(0.4, 0.4, 0.4)) * bright, "c1": _col(S.get("col1"), Color(0.6, 0.6, 0.6)) * bright,
-		"alpha": alpha, "key": key, "ph": rng.randf() * TAU, "heat": 1.0 if state == 1 or state == 2 else 0.0})
+		"alpha": alpha, "key": key, "vent": vent, "ph": rng.randf() * TAU, "heat": 1.0 if state == 1 or state == 2 else 0.0})
 	counters.puffs += 1
 	counters.peak = maxi(int(counters.peak), puffs.size())
 

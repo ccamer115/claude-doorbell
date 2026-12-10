@@ -10,7 +10,7 @@ Fiction: a video game. Costa, 10 Dec 2026, playing V68_2: the Bull's damage smok
 `vehsmoke_v68` (data/v68/vehsmoke.json, env `REACH_VEHSMOKE_V68=on|off`), **OFF in the package = V68 exactly**.
 - One MultiMesh of camera-facing cards, shape drawn by the shader from a noise texture with each puff's own seed: no picture, no two puffs alike, each erodes into wisps as it ages.
 - Per puff: own size, life, rise, drift, turn direction, mirror, brightness. Gusty rate instead of a metronome.
-- Comes off the rear deck (per-vehicle `place` table), leans with the wind, trails behind a moving vehicle.
+- Places (v3, Costa 10 Dec 14:11Z; per-vehicle `place` table): smoke comes from several vents near the middle where the engine would be (Bull: four, on the deck either side of the turret); the fire sits at the back middle under the turret's rear overhang. Smoke leans with the wind and trails behind a moving vehicle.
 - Thinner than V58 but with body (v2, Costa: "a little more heavier"): the Bull's smoking puffs cap at 3.8 m (burning 5.4 m, wreck 6.2 m) against 10.9 m.
 - View rules: puffs fade out within 1-4.5 m of the camera; the smoke of the vehicle you sit in is drawn 25% thinner and opens around the aim point.
 - Four states: smoking (under 50%), burning (under 25%), wreck burning, wreck smoulder. Fire (Costa 10 Dec 13:33Z): a small drawn fire (flame licks, additive, same spot as the smoke) starts under 20% (`fire_below`, was 0.25) in place of the pd_muzzle stamps; bigger on burning wrecks and craft. The explosion burst is untouched.
@@ -30,7 +30,7 @@ python tools/patch_vehsmoke_v68.py <source_root>
 
 ## PC rows owed (PC_ROWS.bat)
 1. The seven gauge rows on the PC.
-2. Timing: des_skirmish/profrow with the switch off and on, with 6+ vehicles smoking (cap 512 puffs, one extra draw call). Watch for a first-smoke hitch (prewarm should cover it).
+2. Timing: des_skirmish/profrow with the switch off and on, with 6+ vehicles smoking (cap 768 puffs, one extra draw call). Watch for a first-smoke hitch (prewarm should cover it).
 3. Costa's eyes in a play build: Bull at 40% and 20%, a Coyote, an Amalgam tank wreck, a shot-down Drawbridge.
 
 ## Tuning (data/v68/vehsmoke.json)

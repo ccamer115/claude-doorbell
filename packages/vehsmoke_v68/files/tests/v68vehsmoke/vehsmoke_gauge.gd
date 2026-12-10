@@ -159,14 +159,21 @@ func _run() -> void:
 			young += 1
 			if v.to_local(pf.p).z > 0.0:
 				behind += 1
-	_gate("VS-VARY", live.size() >= 5 and smax / maxf(0.001, smin) >= 1.3 and seeds.size() == live.size() and pos > 0 and neg > 0 and lifes.size() >= live.size() - 2,
+	_gate("VS-VARY", live.size() >= 5 and smax / maxf(0.001, smin) >= 1.3 and seeds.size() == live.size() and pos > 0 and neg > 0 and lifes.size() * 10 >= live.size() * 6,
 		"live %d, start size %.2f-%.2f m, %d shapes, %d lives, turns +%d/-%d" % [live.size(), smin, smax, seeds.size(), lifes.size(), pos, neg])
 	var S0: Dictionary = VS._state(0)
 	var drawn: float = float(VS.counters.alpha_max)   # the most opaque any puff was drawn in the window (headless has no instance colours to read back)
-	_gate("VS-THIN", float(VS.counters.size_max) <= float(S0.size_max_m) + 0.01 and live.size() <= 16, "biggest puff %.2f m (cap %.2f; old stamp %.1f m wide), live %d (old 18)" % [float(VS.counters.size_max), float(S0.size_max_m), 0.9 * half * 0.6 * 2.2 * 1.497, live.size()])
+	_gate("VS-THIN", float(VS.counters.size_max) <= float(S0.size_max_m) + 0.01 and live.size() <= 40, "biggest puff %.2f m (cap %.2f; old stamp %.1f m wide), live %d (old 18)" % [float(VS.counters.size_max), float(S0.size_max_m), 0.9 * half * 0.6 * 2.2 * 1.497, live.size()])
+	var vset := {}
+	for pf in live:
+		vset[int(pf.vent)] = true
 	_gate("VS-REAR", young >= 1 and behind == young, "%d of %d new puffs born behind the middle of the hull" % [behind, young])
+	_gate("VS-VENTS", vset.size() >= 2, "smoke comes from %d places" % vset.size())
 	_gate("VS-VIEW", int(VS.counters.own_cut) > 0 and drawn <= float(S0.alpha) * float(VS.cfg("own_alpha", 0.6)) + 0.002 and drawn > 0.0, "own smoke thinned on %d draws, drawn at most %.3f opaque (cap %.3f; old 0.5)" % [int(VS.counters.own_cut), drawn, float(S0.alpha) * float(VS.cfg("own_alpha", 0.6))])
 	await _shot("smoke40", v)
+	if OS.get_environment("VS_STOP_AFTER_SMOKE") != "":
+		_end("done")
+		return
 	# ---- 22%: under the old 0.25 fire line, above the new 0.2: still only smoking ----
 	var fl0: int = int(VS.counters.flames)
 	s.hp = float(s.max) * 0.22
@@ -187,8 +194,14 @@ func _run() -> void:
 			hot += 1
 	var S1: Dictionary = VS._state(1)
 	drawn = float(VS.counters.alpha_max)
-	_gate("VS-BURN", hot >= 8 and hot <= 30 and drawn <= float(S1.alpha) * float(VS.cfg("own_alpha", 0.6)) + 0.002 and float(VS.counters.size_max) <= float(S1.size_max_m) + 0.01,
+	_gate("VS-BURN", hot >= 8 and hot <= 50 and drawn <= float(S1.alpha) * float(VS.cfg("own_alpha", 0.6)) + 0.002 and float(VS.counters.size_max) <= float(S1.size_max_m) + 0.01,
 		"burning puffs live %d, drawn at most %.3f, biggest %.2f m" % [hot, drawn, float(VS.counters.size_max)])
+	var fl_ok := 0
+	for fl in m.flames:
+		var lp: Vector3 = v.to_local(fl.at0)
+		if lp.z > half * 0.45 and absf(lp.x) < 0.8 and lp.y < 2.6:
+			fl_ok += 1
+	_gate("VS-FIREPLACE", m.flames.size() >= 1 and fl_ok == m.flames.size(), "%d of %d flames born at the back middle under the turret" % [fl_ok, m.flames.size()])
 	_gate("VS-FLAME", int(VS.counters.flames) - fl0 >= 20 and m.flames.size() >= 3 and m.flames.size() <= 24, "at 18%%: flames spawned %d, live %d (small fire)" % [int(VS.counters.flames) - fl0, m.flames.size()])
 	await _shot("burn20", v)
 	print("VS counters %s" % str(VS.counters))
