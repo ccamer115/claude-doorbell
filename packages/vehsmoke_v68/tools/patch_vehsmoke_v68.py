@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V68 VEHSMOKE patcher: 5 hooks (vehdmg_v58.gd 2, crash/mgr.gd 2, effects.gd 1) + copies files/. Fiction: a video game.
+"""V68 VEHSMOKE patcher: 9 hooks (vehdmg_v58.gd 4, crash/mgr.gd 4, effects.gd 1) + copies files/. Fiction: a video game.
 usage: patch_vehsmoke_v68.py <source_root> [--check]   (idempotent; refuses if an anchor is missing or not unique; keeps CRLF/LF)
 Every hook falls through to the old stamp when vehsmoke_v68 is off."""
 import sys, os, shutil, hashlib
@@ -8,6 +8,11 @@ TAG = 'V68 VEHSMOKE'
 VS = 'load("res://fps/v68/vehsmoke/vehsmoke.gd")'
 HOOKS = {
  'fps/v58/vehdmg_v58.gd': [
+  ('\tvar burning: bool = frac <= float(fx_cfg("fire_below", 0.25)) and (not is_wreck or float(s.wreck_age) < float(fx_cfg("wreck_fire_s", 30.0)))\n',
+   '\tvar burning: bool = frac <= ' + VS + '.fire_below(float(fx_cfg("fire_below", 0.25))) and (not is_wreck or float(s.wreck_age) < float(fx_cfg("wreck_fire_s", 30.0)))   # V68 VEHSMOKE (vehsmoke_v68): fire under 20% (off: 0.25)\n'),
+  ('\t\t\tgame.fx.stamp("pd_muzzle", eng + jit, 1.3, 0.4, Color(1.0, 0.55 + 0.2 * sin(float(k)), 0.15, 0.9), Vector3(0.0, 3.2, 0.0), 0.5, float(k))\n',
+   '\t\t\tif not ' + VS + '.fire(game, int(v.get_instance_id()), eng, half, 2 if is_wreck else 1, float(s.fire_t), (v as RigidBody3D).linear_velocity if v is RigidBody3D else Vector3.ZERO):   # V68 VEHSMOKE (vehsmoke_v68): a small drawn fire (off: the V58 stamp)\n'
+   '\t\t\t\tgame.fx.stamp("pd_muzzle", eng + jit, 1.3, 0.4, Color(1.0, 0.55 + 0.2 * sin(float(k)), 0.15, 0.9), Vector3(0.0, 3.2, 0.0), 0.5, float(k))\n'),
   ('\tvar eng: Vector3 = base + Vector3.UP * (half * 0.25) + nose * (half * 0.35)\n',
    '\tvar eng: Vector3 = base + Vector3.UP * (half * 0.25) + nose * (half * 0.35)\n'
    '\teng = ' + VS + '.place(v, half, base, eng, is_wreck)   # V68 VEHSMOKE (vehsmoke_v68): smoke and fire come off the rear deck (off / wreck: eng as it was)\n'),
@@ -16,6 +21,12 @@ HOOKS = {
    '\t\t\tgame.fx.stamp("smoke", eng, size, 2.6, Color(dark, dark, dark + 0.02, 0.5), Vector3(nose.x * 0.5, 2.4, nose.z * 0.5), 2.2, float(int(s.smoke_n)))\n'),
  ],
  'fps/v66/crash/mgr.gd': [
+  ('\t\t\tgame.fx.stamp("pd_muzzle", at, 1.0 + 0.08 * half, 0.4, Color(1.0, 0.55, 0.15, 0.9), Vector3(0, 2.6, 0), 0.5, float(int(t.n)))\n',
+   '\t\t\tif not ' + VS + '.fire(game, k, at, half, 2, float(t.f), (c as RigidBody3D).linear_velocity if c is RigidBody3D else Vector3.ZERO):   # V68 VEHSMOKE (vehsmoke_v68)\n'
+   '\t\t\t\tgame.fx.stamp("pd_muzzle", at, 1.0 + 0.08 * half, 0.4, Color(1.0, 0.55, 0.15, 0.9), Vector3(0, 2.6, 0), 0.5, float(int(t.n)))\n'),
+  ('\t\t\tgame.fx.stamp("pd_muzzle", at + jit, 1.4, 0.4, Color(1.0, 0.55, 0.15, 0.9), Vector3(0, 3.0, 0), 0.5, float(k))\n',
+   '\t\t\tif not ' + VS + '.fire(game, hash(at), at + jit, half, 2, float(e.fire_t)):   # V68 VEHSMOKE (vehsmoke_v68)\n'
+   '\t\t\t\tgame.fx.stamp("pd_muzzle", at + jit, 1.4, 0.4, Color(1.0, 0.55, 0.15, 0.9), Vector3(0, 3.0, 0), 0.5, float(k))\n'),
   ('\t\t\tgame.fx.stamp("smoke", at, 0.5 * half, 3.0, Color(0.5, 0.48, 0.46, 0.4), Vector3(0, 2.0, 0), 2.4, float(int(t.n)))\n',
    '\t\t\tif not ' + VS + '.puff(game, k, at, half, 1, float(t.s), (c as RigidBody3D).linear_velocity if c is RigidBody3D else Vector3.ZERO):   # V68 VEHSMOKE (vehsmoke_v68)\n'
    '\t\t\t\tgame.fx.stamp("smoke", at, 0.5 * half, 3.0, Color(0.5, 0.48, 0.46, 0.4), Vector3(0, 2.0, 0), 2.4, float(int(t.n)))\n'),

@@ -59,6 +59,8 @@ func _run() -> void:
 			t -= 0.14
 			for i in 4:
 				VS.puff(g, 100 + i * 37, Vector3(-27.0 + 18.0 * i, 3.0, 2.5), 6.13, i, 0.14)
+				if i == 1 or i == 2:
+					VS.fire(g, 100 + i * 37, Vector3(-27.0 + 18.0 * i, 2.7, 2.5), 6.13, i, 0.14)
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(OS.get_environment("VS_LOOK_OUT"))
 	print("LOOK saved, counters %s" % str(VS.counters))

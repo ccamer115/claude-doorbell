@@ -11,9 +11,9 @@ Fiction: a video game. Costa, 10 Dec 2026, playing V68_2: the Bull's damage smok
 - One MultiMesh of camera-facing cards, shape drawn by the shader from a noise texture with each puff's own seed: no picture, no two puffs alike, each erodes into wisps as it ages.
 - Per puff: own size, life, rise, drift, turn direction, mirror, brightness. Gusty rate instead of a metronome.
 - Comes off the rear deck (per-vehicle `place` table), leans with the wind, trails behind a moving vehicle.
-- Thin: the Bull's smoking puffs cap at 3.2 m (burning 4.8 m, wreck 5.6 m) against 10.9 m, and 0.26-0.44 opaque against 0.5.
+- Thinner than V58 but with body (v2, Costa: "a little more heavier"): the Bull's smoking puffs cap at 3.8 m (burning 5.4 m, wreck 6.2 m) against 10.9 m.
 - View rules: puffs fade out within 1-4.5 m of the camera; the smoke of the vehicle you sit in is drawn 25% thinner and opens around the aim point.
-- Four states: smoking (under 50%), burning (under 25%), wreck burning, wreck smoulder. The fire stamps move to the same rear-deck spot (their look is unchanged); the explosion burst is untouched.
+- Four states: smoking (under 50%), burning (under 25%), wreck burning, wreck smoulder. Fire (Costa 10 Dec 13:33Z): a small drawn fire (flame licks, additive, same spot as the smoke) starts under 20% (`fire_below`, was 0.25) in place of the pd_muzzle stamps; bigger on burning wrecks and craft. The explosion burst is untouched.
 - Looks only: own RNG, no game state touched, nothing to sync. The batch, noise and shader are built at world start (effects.gd prewarm hook), not at the first damaged vehicle.
 
 ## Apply
@@ -21,15 +21,15 @@ Fiction: a video game. Costa, 10 Dec 2026, playing V68_2: the Bull's damage smok
 python tools/patch_vehsmoke_v68.py <source_root> --check
 python tools/patch_vehsmoke_v68.py <source_root>
 ```
-5 hooks: vehdmg_v58.gd (2), v66/crash/mgr.gd (2), systems/effects.gd (1). Each falls through to the old stamp when the switch is off. Idempotent, keeps CRLF/LF, refuses on a missing anchor. New files: fps/v68/vehsmoke/vehsmoke.gd, data/v68/vehsmoke.json, tests/v68vehsmoke/. No new assets, no import pass.
+9 hooks: vehdmg_v58.gd (4), v66/crash/mgr.gd (4), systems/effects.gd (1). Each falls through to the old stamp when the switch is off. Idempotent, keeps CRLF/LF, refuses on a missing anchor. New files: fps/v68/vehsmoke/vehsmoke.gd, data/v68/vehsmoke.json, tests/v68vehsmoke/. No new assets, no import pass.
 
 ## Tests
-- `tests/v68vehsmoke/vehsmoke_gauge.gd` (headless, desert row, about 45 s, needs REACH_SURVIVAL_V67=off): VS_MODE on|off, reds VS_CONTROL=samey|thick|front|noview. Rows in tools/cloud_rows.json.
-- Cloud 10 Dec (V68 fold2 tree): on PASS, off PASS, 4 reds FAIL as wanted. Logs in cloud_results/.
+- `tests/v68vehsmoke/vehsmoke_gauge.gd` (headless, desert row, about 45 s, needs REACH_SURVIVAL_V67=off): VS_MODE on|off, reds VS_CONTROL=samey|thick|front|noview|fire25. Rows in tools/cloud_rows.json.
+- Cloud 10 Dec (V68 fold2 tree): on PASS, off PASS, 5 reds FAIL as wanted (v2). Logs in cloud_results/.
 - `tests/v68vehsmoke/look.gd`: look sheet of the four states on plain boxes (needs a window), for tuning the json.
 
 ## PC rows owed (PC_ROWS.bat)
-1. The six gauge rows on the PC.
+1. The seven gauge rows on the PC.
 2. Timing: des_skirmish/profrow with the switch off and on, with 6+ vehicles smoking (cap 512 puffs, one extra draw call). Watch for a first-smoke hitch (prewarm should cover it).
 3. Costa's eyes in a play build: Bull at 40% and 20%, a Coyote, an Amalgam tank wreck, a shot-down Drawbridge.
 

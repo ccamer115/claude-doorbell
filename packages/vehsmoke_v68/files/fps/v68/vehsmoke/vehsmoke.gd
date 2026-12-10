@@ -12,12 +12,15 @@ static var _loaded := false
 static var _flag_cached := -1
 static var override: Dictionary = {}
 static var inst = null
-static var counters := {"calls": 0, "puffs": 0, "dropped": 0, "peak": 0, "alpha_max": 0.0, "size_max": 0.0, "near_min_alpha": 1.0, "own_cut": 0}
-static var control := ""   ## gauge reds only: "samey" (no variation), "thick" (old density), "front" (old place), "noview" (no camera rules)
+static var counters := {"calls": 0, "puffs": 0, "dropped": 0, "peak": 0, "alpha_max": 0.0, "size_max": 0.0, "near_min_alpha": 1.0, "own_cut": 0, "flames": 0}
+static var control := ""   ## gauge reds only: "samey" (no variation), "thick" (old density), "front" (old place), "noview" (no camera rules), "fire25" (old fire line)
 
 var game
 var mm: MultiMesh
 var puffs: Array = []
+var mm_fire: MultiMesh
+var flames: Array = []
+const FIRE_CAP := 192
 var acc: Dictionary = {}
 var rng := RandomNumberGenerator.new()
 var clock := 0.0
@@ -114,6 +117,24 @@ static func ground(g, v, state: int, every: float, half: float, base: Vector3) -
 	return true
 
 
+## The share of hit points under which a vehicle burns: the json's fire_below (0.2) while on; old (the V58 0.25) when off.
+static func fire_below(old: float) -> float:
+	if not on() or control == "fire25":
+		return old
+	return float(cfg("fire_below", 0.2))
+
+
+## A small drawn fire at the smoke's spot. state 1 = a burning vehicle (small), 2 = a burning wreck or craft (wreck_scale bigger). true = handled (the caller skips its stamp).
+static func fire(g, key: int, at: Vector3, half: float, state: int, every: float, vel := Vector3.ZERO) -> bool:
+	if not on():
+		return false
+	var m = mgr(g)
+	if m == null:
+		return false
+	m._feed_fire(key, at, half, state, every, vel)
+	return true
+
+
 ## Anything else that smokes (a disabled craft, a craft wreck: crash mgr). key = any stable int for the source.
 static func puff(g, key: int, at: Vector3, half: float, state: int, every: float, vel := Vector3.ZERO) -> bool:
 	if not on():
@@ -145,6 +166,25 @@ func _ready() -> void:
 	mat.set_shader_parameter("noise_tex", _noise())
 	node.material_override = mat
 	add_child(node)
+	var q2 := QuadMesh.new()
+	q2.size = Vector2(1, 1)
+	mm_fire = MultiMesh.new()
+	mm_fire.transform_format = MultiMesh.TRANSFORM_3D
+	mm_fire.use_colors = true
+	mm_fire.use_custom_data = true
+	mm_fire.mesh = q2
+	mm_fire.instance_count = FIRE_CAP
+	mm_fire.visible_instance_count = 0
+	var n2 := MultiMeshInstance3D.new()
+	n2.multimesh = mm_fire
+	n2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n2.custom_aabb = node.custom_aabb
+	var m2 := ShaderMaterial.new()
+	m2.shader = _fire_shader()
+	m2.set_shader_parameter("noise_tex", mat.get_shader_parameter("noise_tex"))
+	m2.render_priority = 1
+	n2.material_override = m2
+	add_child(n2)
 
 
 static func _noise() -> ImageTexture:
@@ -206,6 +246,48 @@ void fragment() {
 }
 """
 	return sh
+
+
+static func _fire_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, blend_add;
+uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
+varying vec4 cd;
+void vertex() { cd = INSTANCE_CUSTOM; }
+void fragment() {
+	float y = 1.0 - UV.y;
+	float n = texture(noise_tex, vec2(UV.x * 0.5, UV.y * 0.35) + cd.xy + vec2(0.0, cd.z * 0.6)).r;
+	float w = mix(0.5, 0.1, y);
+	float x = abs(UV.x - 0.5 + (n - 0.5) * 0.4 * y);
+	float a = (1.0 - smoothstep(w * 0.35, w, x)) * smoothstep(0.0, 0.1, y) * (1.0 - smoothstep(0.5, 1.0, y + (n - 0.5) * 0.6));
+	float core = 1.0 - smoothstep(0.0, w * 0.6, x);
+	ALBEDO = COLOR.rgb * (0.6 + 0.9 * core);
+	ALPHA = a * COLOR.a;
+}
+"""
+	return sh
+
+
+func _feed_fire(key: int, at: Vector3, half: float, state: int, every: float, carrier_vel: Vector3) -> void:
+	var F: Dictionary = cfg("fire", {})
+	var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
+	if cam != null and cam.global_position.distance_to(at) > float(cfg("far_off_m", 700.0)):
+		return
+	var k2 := key ^ 0x5555
+	var a := float(acc.get(k2, rng.randf())) + float(F.get("rate", 16.0)) * every
+	var sc := float(F.get("wreck_scale", 1.7)) if state >= 2 else 1.0
+	var spread := clampf(half * 0.05, 0.15, 0.45) * sc
+	while a >= 1.0:
+		a -= 1.0
+		if flames.size() >= FIRE_CAP:
+			flames.pop_front()
+		var life := _r(F.get("life"), 0.3, 0.6)
+		flames.append({"p": at + Vector3(rng.randf_range(-1, 1), 0.0, rng.randf_range(-1, 1)) * spread, "v": Vector3.UP * _r(F.get("rise"), 2.2, 3.6) * sqrt(sc) + carrier_vel * float(F.get("inherit", 0.9)),
+			"life": life, "left": life, "s0": _r(F.get("size"), 0.5, 0.9) * sc, "seed": Vector2(rng.randf(), rng.randf()), "tilt": rng.randf_range(-0.25, 0.25), "flip": 1.0 if rng.randf() < 0.5 else -1.0,
+			"alpha": float(F.get("alpha", 0.9)) * rng.randf_range(0.7, 1.0)})
+		counters.flames += 1
+	acc[k2] = a
 
 
 func _r(pair, dflt_a: float, dflt_b: float) -> float:
@@ -352,3 +434,27 @@ func _process(dt: float) -> void:
 		mm.set_instance_custom_data(0, Color(0.1, 0.2, 0.5, 0.0))
 		n = 1
 	mm.visible_instance_count = n
+	var fdt := 0.0 if _paused() else dt
+	var fn := 0
+	for i in range(flames.size() - 1, -1, -1):
+		var fl: Dictionary = flames[i]
+		fl.left = float(fl.left) - fdt
+		if float(fl.left) <= 0.0:
+			flames.remove_at(i)
+			continue
+		fl.p = (fl.p as Vector3) + (fl.v as Vector3) * fdt
+	for fl in flames:
+		var u: float = clampf(1.0 - float(fl.left) / float(fl.life), 0.0, 1.0)
+		var w: float = float(fl.s0) * lerpf(0.75, 1.2, u)
+		var fa: float = float(fl.alpha) * smoothstep(0.0, 0.1, u) * pow(1.0 - u, 1.2)
+		var fp: Vector3 = fl.p
+		if view:
+			fa *= smoothstep(near0, near1, cp.distance_to(fp))
+		var fb: Basis = (cb * Basis(Vector3.BACK, float(fl.tilt))).scaled_local(Vector3(w * float(fl.flip), w * 1.7, w))
+		var fc: Color = Color(1.0, 0.82, 0.42).lerp(Color(1.0, 0.33, 0.07), u)
+		fc.a = fa
+		mm_fire.set_instance_transform(fn, Transform3D(fb, fp + Vector3.UP * (w * 0.6)))
+		mm_fire.set_instance_color(fn, fc)
+		mm_fire.set_instance_custom_data(fn, Color(fl.seed.x, fl.seed.y, u, 0.0))
+		fn += 1
+	mm_fire.visible_instance_count = fn

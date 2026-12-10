@@ -1,6 +1,6 @@
 ## V68 VEHSMOKE gauge (vehsmoke_v68). Fiction: a video game.
 ## Boots the real desert row (v66_desert_play_medium), boards the Bull (row scorpion) as driver, sets its hit points to 40% (smoking) then 20% (burning).
-## VS_MODE on (default) | off. VS_CONTROL (reds) = samey | thick | front | noview. VS_STILLS=<folder>: also saves seat-view and side-view pictures (needs a window: Xvfb).
+## VS_MODE on (default) | off. VS_CONTROL (reds) = samey | thick | front | noview | fire25. VS_STILLS=<folder>: also saves seat-view and side-view pictures (needs a window: Xvfb).
 ## Gates (on): VS-HANDLED old stamps stop, new puffs appear; VS-VARY puffs differ; VS-THIN alpha and size under the caps; VS-REAR born behind the middle;
 ##             VS-VIEW the seated player's own smoke is drawn thinner; VS-BURN the burning state spawns its own darker puffs. off: VS-OFF old stamps, nothing built.
 extends SceneTree
@@ -119,7 +119,7 @@ func _run() -> void:
 		s.hp = float(s.max) * 0.4
 		await _frames(240)
 		await _shot("smoke40", v)
-		s.hp = float(s.max) * 0.2
+		s.hp = float(s.max) * 0.18
 		await _frames(240)
 		await _shot("burn20", v)
 		var c1: int = int(demo.fx.counters.smoke)
@@ -167,10 +167,19 @@ func _run() -> void:
 	_gate("VS-REAR", young >= 1 and behind == young, "%d of %d new puffs born behind the middle of the hull" % [behind, young])
 	_gate("VS-VIEW", int(VS.counters.own_cut) > 0 and drawn <= float(S0.alpha) * float(VS.cfg("own_alpha", 0.6)) + 0.002 and drawn > 0.0, "own smoke thinned on %d draws, drawn at most %.3f opaque (cap %.3f; old 0.5)" % [int(VS.counters.own_cut), drawn, float(S0.alpha) * float(VS.cfg("own_alpha", 0.6))])
 	await _shot("smoke40", v)
-	# ---- burning (20%) ----
+	# ---- 22%: under the old 0.25 fire line, above the new 0.2: still only smoking ----
+	var fl0: int = int(VS.counters.flames)
+	s.hp = float(s.max) * 0.22
+	await _frames(120)
+	var hot22 := 0
+	for pf in m.puffs:
+		if float(pf.heat) > 0.5:
+			hot22 += 1
+	_gate("VS-FIRE20", int(VS.counters.flames) == fl0 and hot22 == 0, "at 22%%: flames %d, burning puffs %d (fire starts under 20%%)" % [int(VS.counters.flames) - fl0, hot22])
+	# ---- burning (18%) ----
 	VS.counters.alpha_max = 0.0
 	VS.counters.size_max = 0.0
-	s.hp = float(s.max) * 0.2
+	s.hp = float(s.max) * 0.18
 	await _frames(240)
 	var hot := 0
 	for pf in m.puffs:
@@ -180,6 +189,7 @@ func _run() -> void:
 	drawn = float(VS.counters.alpha_max)
 	_gate("VS-BURN", hot >= 8 and hot <= 30 and drawn <= float(S1.alpha) * float(VS.cfg("own_alpha", 0.6)) + 0.002 and float(VS.counters.size_max) <= float(S1.size_max_m) + 0.01,
 		"burning puffs live %d, drawn at most %.3f, biggest %.2f m" % [hot, drawn, float(VS.counters.size_max)])
+	_gate("VS-FLAME", int(VS.counters.flames) - fl0 >= 20 and m.flames.size() >= 3 and m.flames.size() <= 24, "at 18%%: flames spawned %d, live %d (small fire)" % [int(VS.counters.flames) - fl0, m.flames.size()])
 	await _shot("burn20", v)
 	print("VS counters %s" % str(VS.counters))
 	_end("done")
