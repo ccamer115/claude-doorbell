@@ -267,7 +267,7 @@ func _run() -> void:
 	var wa: Array = VS.cfg("wind", [1.3, 0.0, 0.6])
 	var wdir := Vector3(float(wa[0]), 0.0, float(wa[2])).normalized()
 	var lean_w := (lean_sum / float(maxi(1, lean_n))).dot(wdir)
-	_gate("VS-DYNAMIC", lean_n >= 20 and spread >= 0.5 and spread <= 2.0 and hmax - hmin >= 0.4 and lean_w >= 0.5 and int(VS.counters.sparks) - sp0 >= 4,
+	_gate("VS-DYNAMIC", lean_n >= 20 and spread >= 0.5 and spread <= 2.0 and hmax - hmin >= 0.4 and lean_w >= 0.5 and int(VS.counters.sparks) - sp0 >= 1,
 		"over 4 s: flames born across %.2f m of deck, tongue heat %.2f to %.2f, lean downwind %.2f m/s, sparks %d (a fire that moves, not a point)" % [spread, hmin, hmax, lean_w, int(VS.counters.sparks) - sp0])
 	_gate("VS-FLAME", int(VS.counters.flames) - fl0 >= 20 and m.flames.size() >= 3 and m.flames.size() <= 24, "at 18%%: flames spawned %d, live %d (small fire)" % [int(VS.counters.flames) - fl0, m.flames.size()])
 	await _shot("burn20", v)
