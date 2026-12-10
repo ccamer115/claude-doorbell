@@ -1,5 +1,5 @@
 """TILTSAFE v68 patcher (fiction: a video game). python -I patch_tiltsafe_v68.py <source_dir> [--check|--revert]
-Copies files/ into the tree and adds 2 anchored hooks (engines.gd upset disable, deadstick.gd tilt column). --revert restores both files byte for byte."""
+Copies files/ into the tree and adds 6 anchored hooks (engines.gd upset disable + hover soft landing, deadstick.gd tilt column, mgr.gd hurt, flip.gd craft flip + right). --revert restores every file byte for byte."""
 import sys, os, shutil
 HERE = os.path.dirname(os.path.abspath(__file__)); PKG = os.path.join(HERE, "..", "files")
 TAG = "# V68 TILTSAFE"
@@ -10,20 +10,34 @@ EDITS = [
  ("fps/v66/crash/deadstick.gd",
   "\t\tvar frac := clampf((x - float(col[2])) / maxf(0.0001, float(col[3]) - float(col[2])), 0.0, 1.0)\n\t\tif lv > level",
   "\t\tlv = load(\"res://fps/v68/tiltsafe/tiltsafe.gd\").cap(String(col[0]), lv)   # V68 TILTSAFE (tiltsafe_v68): ON = the tilt column makes it hard at most, never fatal\n\t\tvar frac := clampf((x - float(col[2])) / maxf(0.0001, float(col[3]) - float(col[2])), 0.0, 1.0)\n\t\tif lv > level"),
+ ("fps/v66/enginedmg/engines.gd",
+  "\tif sink <= float(_hv(c, \"soft_land_mps\", 3.0)) and tilt <= float(_hv(c, \"soft_land_deg\", 10.0)):",
+  "\tif (sink <= float(_hv(c, \"soft_land_mps\", 3.0)) and tilt <= float(_hv(c, \"soft_land_deg\", 10.0))) or load(\"res://fps/v68/tiltsafe/tiltsafe.gd\").soft_any_tilt(sink, float(_hv(c, \"soft_land_mps\", 3.0))):   # V68 TILTSAFE v1.2: ON = slow is a landing whatever the tilt"),
+ ("fps/v66/crash/mgr.gd",
+  "\tvar open_x: float = float(_cfg(\"touchdown\", \"open_seat_hurt_x\", 1.2))",
+  "\thurt = load(\"res://fps/v68/tiltsafe/tiltsafe.gd\").hurt(j, hurt)   # V68 TILTSAFE v1.2: ON = an impact under no_hurt_mps hurts nobody\n\tvar open_x: float = float(_cfg(\"touchdown\", \"open_seat_hurt_x\", 1.2))"),
+ ("fps/v59/feelb1/flip.gd",
+  "\treturn family_of(host) == \"ground\"\n",
+  "\treturn family_of(host) == \"ground\" or load(\"res://fps/v68/tiltsafe/tiltsafe.gd\").craft_flip(host)   # V68 TILTSAFE v1.2: ON = a craft at rest on its side or roof flips like a ground vehicle\n"),
+ ("fps/v59/feelb1/flip.gd",
+  "\thost.reset_pending = true          # the rover",
+  "\tif load(\"res://fps/v68/tiltsafe/tiltsafe.gd\").right_craft(host, pose):   # V68 TILTSAFE v1.2: a craft is set straight here (it has no pending_pose)\n\t\t_rest.erase(k)\n\t\tstats.righted = int(stats.righted) + 1\n\t\treturn true\n\thost.reset_pending = true          # the rover"),
 ]
 def main():
     src = sys.argv[1]; mode = sys.argv[2] if len(sys.argv) > 2 else ""
     for rel, old, new in EDITS:
-        p = os.path.join(src, rel); t = open(p, encoding="utf-8").read()
+        p = os.path.join(src, rel); t = open(p, encoding="utf-8", newline="").read()
+        if "\r\n" in t:   # CRLF files (flip.gd) keep their line ends
+            old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
         if mode == "--revert":
-            if TAG in t:
+            if new in t:
                 assert t.count(new) == 1, rel; open(p, "w", encoding="utf-8", newline="").write(t.replace(new, old)); print("reverted", rel)
             continue
-        if TAG in t: print("already applied", rel); continue
+        if new in t: print("already applied", rel); continue
         n = t.count(old)
         if n != 1: print("TILTSAFE PATCH: anchor count %d in %s" % (n, rel)); sys.exit(1)
         if mode != "--check": open(p, "w", encoding="utf-8", newline="").write(t.replace(old, new)); print("patched", rel)
-    if mode == "--check": print("TILTSAFE PATCH: both anchors match once"); return
+    if mode == "--check": print("TILTSAFE PATCH: all %d anchors match once" % len(EDITS)); return
     if mode == "--revert": return
     for root, _, fs in os.walk(PKG):
         for f in fs:

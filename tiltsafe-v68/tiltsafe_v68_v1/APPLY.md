@@ -9,6 +9,15 @@ Not touched: the blow-up-on-contact speed (data/v58 contact rule 120 m/s; airbal
 
 Pairs with hovertrim_v68 (MOTH_V68e): hovertrim stops a HEALTHY craft tipping; tiltsafe stops tilt alone from killing a craft that does tip (a real engine loss).
 
+## v1.2 (10 Dec 12:30Z) Costa 12:17Z: "under a certain speed, you shouldn't take damage, no matter the tilt ... if you're upside down and not moving, it should kick you out, and you'll have to do the halo hold E to flip"
+ON also:
+3. Touchdown rule: the TILT column counts for nothing (level or severity). Sink + ground speed alone decide belly / hard / fatal and how much it hurts (scales with speed). (v1/v1.1 capped tilt at hard; superseded.)
+4. A damaged hover craft touching at <= soft_land_mps (3) is a plain landing whatever its tilt (engines.gd _hover_touchdown).
+5. An impact (sink and slide together) under `no_hurt_mps` = **6 m/s** (my pick: a firm landing) hurts nobody aboard (mgr.gd on_touchdown). Above it the old belly/hard hurt applies.
+6. FLIP: reuses the existing Halo-rules flip (flipeject_v59, fps/v59/feelb1/flip.gd, ON in play): a craft lying on its side or roof (up < 0.35, ~70 deg) at rest (< 1 m/s) for 1.5 s throws everyone out; "E · Flip" beside it sets it upright. It is a press of E today (the existing rule), not a hold. A crashed hull / wreck never counts. Craft righting is set straight + stopped in tiltsafe.right_craft (craft have no pending_pose); its rest height uses flip.gd's default 0.9 m (+0.15), so it may drop a little onto its gear.
+Hooks now 6 (engines.gd x2, deadstick.gd, mgr.gd, flip.gd x2). flip.gd is CRLF: the patcher keeps its line ends (revert byte-exact on all 4 files, cloud).
+PC rows added: flip a Crossbow onto its roof (tacmap teleport or the dev console), sit in it: thrown out after ~1.5 s; E beside it rights it; fly it off. With the switch off: nothing happens (craft keep their pilot, old rule).
+
 ## v1.1 log lines (10 Dec 12:20Z)
 Costa's play logs showed NO cause for the Crossbow/Trebuchet deaths. v1.1 prints a `TILTSAFE event:` line every time either hook fires, with the switch on or off (the craft, pitch/roll at the upset; fatal-by-tilt touchdowns). Fold tiltsafe with the switch OFF if need be: the log lines alone tell the next playtest why a craft died.
 
@@ -16,7 +25,7 @@ Costa's play logs showed NO cause for the Crossbow/Trebuchet deaths. v1.1 prints
 `python -I tools/patch_tiltsafe_v68.py <source_dir> --check`, then without `--check`. `--revert` restores both files byte for byte (checked in cloud). Env `REACH_TILTSAFE_V68=on|off` wins; red `REACH_TILTSAFE_CONTROL=old`. Order vs hovertrim / airbal does not matter (different anchors; airbal edits airdmg.gd + flightdmg.json, not these lines).
 
 ## Cloud 10 Dec (V68 fold2 tree, Godot 4.7.2)
-`godot --headless --path <tree> --script res://tests/v68tiltsafe/gauge_tiltsafe.gd`: TILTSAFE: PASS (slow 80 deg nose-in: old fatal, on hard; 30 m/s sink still fatal; fast slide still fatal; upset hook off/on). Red control=old: FAIL.
+`godot --headless --path <tree> --script res://tests/v68tiltsafe/gauge_tiltsafe.gd`: TILTSAFE: PASS (slow 80 deg nose-in: old fatal, on belly (v1.2); 12 m/s tilted = hard; no hurt under 6 m/s; 30 m/s sink still fatal; fast slide still fatal; upset hook off/on). Red control=old: FAIL.
 
 ## Owed on the PC
 | row | env | want |

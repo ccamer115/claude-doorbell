@@ -15,8 +15,9 @@ func _row(name: String, env: String, sink: float, tilt: float, gfrac: float, wan
 func _initialize() -> void:
 	var red := OS.get_environment("REACH_TILTSAFE_CONTROL") == "old"
 	_row("slow nose-in, old rule", "off", 2.0, 80.0, 0.02, "fatal")
-	_row("slow nose-in", "on", 2.0, 80.0, 0.02, "hard")
-	_row("slow 50 deg bank", "on", 4.0, 50.0, 0.05, "hard")
+	_row("slow nose-in", "on", 2.0, 80.0, 0.02, "belly")
+	_row("slow 50 deg bank", "on", 4.0, 50.0, 0.05, "belly")
+	_row("hard sink, tilted", "on", 12.0, 80.0, 0.05, "hard")
 	_row("gentle level", "on", 1.0, 5.0, 0.01, "belly")
 	_row("fast sink", "on", 30.0, 80.0, 0.02, "fatal")
 	_row("fast slide", "on", 2.0, 10.0, 0.9, "fatal")
@@ -27,9 +28,19 @@ func _initialize() -> void:
 	var g := (not up_on) and up_off
 	ok = ok and g
 	print("TILTSAFE upset hook: on -> disables %s, off -> disables %s: %s" % [up_on, up_off, "PASS" if g else "FAIL"])
+	OS.set_environment("REACH_TILTSAFE_V68", "on")
+	var h1 := TS.hurt({"sink": 2.0, "slide_mps": 3.0}, 0.1)
+	var h2 := TS.hurt({"sink": 12.0, "slide_mps": 3.0}, 0.6)
+	var s1 := TS.soft_any_tilt(2.5, 3.0)
+	OS.set_environment("REACH_TILTSAFE_V68", "off")
+	var h3 := TS.hurt({"sink": 2.0, "slide_mps": 3.0}, 0.1)
+	var s2 := TS.soft_any_tilt(2.5, 3.0)
+	var hg := is_zero_approx(h1) and is_equal_approx(h2, 0.6) and is_equal_approx(h3, 0.1) and s1 and not s2
+	ok = ok and hg
+	print("TILTSAFE hurt/soft: on 3.6 m/s -> %.2f, on 12.4 m/s -> %.2f, off 3.6 m/s -> %.2f; soft any tilt on %s off %s: %s" % [h1, h2, h3, s1, s2, "PASS" if hg else "FAIL"])
 	var src := FileAccess.get_file_as_string("res://fps/v66/enginedmg/engines.gd")
-	var w := src.contains("tiltsafe.gd\").upset_disables(") and FileAccess.get_file_as_string("res://fps/v66/crash/deadstick.gd").contains("tiltsafe.gd\").cap(")
+	var w := src.contains("tiltsafe.gd\").upset_disables(") and FileAccess.get_file_as_string("res://fps/v66/crash/deadstick.gd").contains("tiltsafe.gd\").cap(") and FileAccess.get_file_as_string("res://fps/v59/feelb1/flip.gd").contains("craft_flip(host)") and FileAccess.get_file_as_string("res://fps/v66/crash/mgr.gd").contains("tiltsafe.gd\").hurt(j, hurt)")
 	ok = ok and w
-	print("TILTSAFE hooks wired in engines.gd + deadstick.gd: %s" % ("PASS" if w else "FAIL"))
+	print("TILTSAFE hooks wired in engines.gd + deadstick.gd + mgr.gd + flip.gd: %s" % ("PASS" if w else "FAIL"))
 	print("TILTSAFE: %s%s" % ["PASS" if ok else "FAIL", " (red control=old)" if red else ""])
 	quit(0 if ok else 1)

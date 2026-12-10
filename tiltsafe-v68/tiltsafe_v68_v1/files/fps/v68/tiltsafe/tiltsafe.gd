@@ -3,7 +3,7 @@ extends RefCounted
 ## Hooks: fps/v66/enginedmg/engines.gd _hover_post (the upset-angle disable) and fps/v66/crash/deadstick.gd outcome (the tilt column).
 const DATA := "res://data/v68/tiltsafe.json"
 static var _data = null
-static var stats := {"upsets_skipped": 0, "tilt_capped": 0}
+static var stats := {"upsets_skipped": 0, "tilt_capped": 0, "soft_landings": 0, "no_hurt": 0, "craft_flips": 0}
 
 
 static func on() -> bool:
@@ -32,11 +32,60 @@ static func upset_disables(c = null, why := "") -> bool:
 	return true
 
 
-## deadstick.gd outcome(): the level (0 belly, 1 hard, 2 fatal) one column gives. ON: the tilt column stops at hard.
+## deadstick.gd outcome(): the level (0 belly, 1 hard, 2 fatal) one column gives. ON (v1.2, Costa 12:17Z "under a certain speed you shouldn't
+## take damage, no matter the tilt"): the tilt column counts for nothing, level or severity; sink and ground speed alone decide.
 static func cap(column: String, lv: int) -> int:
 	if column == "tilt" and lv > 1:
-		print("TILTSAFE event: touchdown tilt column says FATAL, switch %s -> %s" % ["on" if on() else "off", "hard (climb out)" if on() else "fatal (blows up, all aboard die)"])
-	if column == "tilt" and lv > 1 and on():
+		print("TILTSAFE event: touchdown tilt column says FATAL, switch %s -> %s" % ["on" if on() else "off", "speed decides" if on() else "fatal (blows up, all aboard die)"])
+	if column == "tilt" and lv > 0 and on():
 		stats.tilt_capped = int(stats.tilt_capped) + 1
-		return 1
+		return 0
 	return lv
+
+
+static func _v(key: String, d: float) -> float:
+	on()
+	return float(((_data as Dictionary).get("values", {}) as Dictionary).get(key, d)) if _data is Dictionary else d
+
+
+## engines.gd _hover_touchdown: ON = a touch at or under soft_land_mps is a landing whatever the tilt (OFF: also needs tilt <= soft_land_deg).
+static func soft_any_tilt(sink: float, soft_mps: float) -> bool:
+	if on() and sink <= soft_mps:
+		stats.soft_landings = int(stats.soft_landings) + 1
+		return true
+	return false
+
+
+## mgr.gd on_touchdown: the share of health everyone aboard loses. ON: an impact (sink and slide together) under no_hurt_mps hurts nobody.
+static func hurt(j: Dictionary, h: float) -> float:
+	var sp := Vector2(float(j.get("sink", 0.0)), float(j.get("slide_mps", 0.0))).length()
+	if on() and sp < _v("no_hurt_mps", 6.0):
+		stats.no_hurt = int(stats.no_hurt) + 1
+		print("TILTSAFE event: touchdown at %.1f m/s (under %.1f): nobody aboard is hurt" % [sp, _v("no_hurt_mps", 6.0)])
+		return 0.0
+	return h
+
+
+## fps/v59/feelb1/flip.gd is_ground(): ON = a craft (family "air") that lies at rest on its side or roof counts too, so FLIPEJECT's rule throws its
+## crew out after flip_settle_s and E beside it flips it back (Costa 12:17Z: "if you're upside down and not moving, it should kick you out ... hold E to flip").
+## A craft that is down (crashed hull, wreck) or moving is never one.
+static func craft_flip(host) -> bool:
+	if not on() or host == null or not is_instance_valid(host) or String(host.get("kind")) != "DROPSHIP":
+		return false
+	var AD = load("res://fps/v66/crash/airdmg.gd")
+	if AD.down(host):
+		return false
+	var v = host.get("velocity")
+	return v != null and (v as Vector3).length() < _v("flip_rest_mps", 1.0)
+
+
+## flip.gd right(): a craft has no pending_pose; it is set straight and stopped here. false = not a craft (the rover path runs).
+static func right_craft(host, pose: Transform3D) -> bool:
+	if not on() or host.get("pending_pose") != null:
+		return false
+	(host as Node3D).global_transform = pose
+	host.set("velocity", Vector3.ZERO)
+	host.set("landed", true)
+	stats.craft_flips = int(stats.craft_flips) + 1
+	print("TILTSAFE event: craft %s flipped back upright" % String(host.get("actor_id")))
+	return true
