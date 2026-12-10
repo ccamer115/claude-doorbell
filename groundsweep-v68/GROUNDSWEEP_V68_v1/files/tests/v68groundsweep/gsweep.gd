@@ -6,7 +6,10 @@
 ##   - any other static body standing > GS_MIN m above it = a collider on the sand; logged with what it is and whether anything drawn
 ##     covers that spot. v1.1: checked against the drawn surface itself (ray on a triangle copy of every visible mesh there); UNDRAWN = the
 ##     collision top stands > GS_DY (0.5) m above the drawn top (or nothing drawn is there: 999) over >= GS_AREA (8) m2 of rays
-##     (GS_CHECKS, 400, rays checked per collider). Rock boxes: see rockfit_gauge.
+##     (GS_CHECKS, 400, rays checked per collider) AND most of its checked rays find nothing drawn at all (an invisible wall). LOOSE = over
+##     GS_AREA too but drawn art is under it (collision looser than its art, e.g. a building's boxes over a sloped roof): listed, not a fail.
+##     Rock boxes: see rockfit_gauge. Moving bodies (vehicles, soldiers: skinned/animated, their
+##     drawn pose is not their mesh rest pose) are listed but not judged here.
 ## Output: GSWEEP lines + a JSON (GS_OUT). Env: GS_BAND "i/n" (stop rows split over jobs), GS_STRIDE (256), GS_RAY (2.0), GS_MIN (0.3),
 ## GS_BOX "x0,z0,x1,z1" (sweep only that box).
 extends SceneTree
@@ -101,10 +104,37 @@ func _collect_geo() -> void:
 			continue
 		if g.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
 			continue
+		if g is MultiMeshInstance3D:
+			# v1.2: a headless run (dummy renderer) keeps no MultiMesh instance data: every instance reads back at the origin. The Anvil wall
+			# kit (MM_<piece>) is placed from anvil_layout's own list (_ec68_places), so its pieces are laid from that list instead.
+			var mm := (g as MultiMeshInstance3D).multimesh
+			if mm == null or mm.mesh == null:
+				continue
+			var par := g.get_parent()
+			var places = par.get("_ec68_places") if par != null else null
+			if String(g.name).begins_with("MM_") and places is Dictionary:
+				for key in places:
+					if String(key).get_basename() == String(g.name).substr(3):
+						var i := 0
+						for xf in places[key]:
+							if xf is Transform3D:
+								var wxf: Transform3D = (par as Node3D).global_transform * (xf as Transform3D)
+								_geo.append([g, wxf * mm.mesh.get_aabb(), mm.mesh, wxf, "%d_%d" % [g.get_instance_id(), i]])
+							i += 1
+				continue
+			var ab := mm.mesh.get_aabb()
+			for i in mm.instance_count:
+				var ixf: Transform3D = g.global_transform * mm.get_instance_transform(i)
+				var ib: AABB = ixf * ab
+				if ib.size.x > 600.0 or ib.size.z > 600.0:
+					continue
+				_geo.append([g, ib, mm.mesh, ixf, "%d_%d" % [g.get_instance_id(), i]])
+			continue
 		var bb: AABB = g.global_transform * g.get_aabb()
 		if bb.size.x > 600.0 or bb.size.z > 600.0:
 			continue   # ground chunks, sky, far scenery
-		_geo.append([g, bb])
+		var me: Mesh = (g as MeshInstance3D).mesh if g is MeshInstance3D else null
+		_geo.append([g, bb, me, g.global_transform, str(g.get_instance_id())])
 
 var _new_refs := 0
 func _ref_for(key: String, mesh: Mesh, xf: Transform3D) -> void:
@@ -132,23 +162,11 @@ func _drawn_top(p: Vector3) -> Array:
 	for e in _geo:
 		if not is_instance_valid(e[0]):
 			continue
-		var g: GeometryInstance3D = e[0]
 		var bb: AABB = e[1]
-		if not (bb.grow(0.5).has_point(p)):
+		if not (bb.grow(0.5).has_point(p)) or e[2] == null:
 			continue
-		if g is MeshInstance3D:
-			_ref_for(str(g.get_instance_id()), (g as MeshInstance3D).mesh, g.global_transform)
-			keys.append("%s[%d tris]" % [String(g.name), int(_ref_faces.get(str(g.get_instance_id()), -1))])
-		elif g is MultiMeshInstance3D and (g as MultiMeshInstance3D).multimesh != null:
-			var mm := (g as MultiMeshInstance3D).multimesh
-			if mm.mesh == null:
-				continue
-			var ab := mm.mesh.get_aabb()
-			for i in mm.instance_count:
-				var ixf: Transform3D = g.global_transform * mm.get_instance_transform(i)
-				if (ixf * ab).grow(0.5).has_point(p):
-					_ref_for("%d_%d" % [g.get_instance_id(), i], mm.mesh, ixf)
-					keys.append(String(g.name) + "#" + str(i))
+		_ref_for(String(e[4]), e[2], e[3])
+		keys.append("%s[%d tris]" % [String((e[0] as Node).name), int(_ref_faces.get(String(e[4]), -1))])
 	if keys.is_empty():
 		return [-INF, ""]
 	return [INF, ",".join(keys.slice(0, 3))]
@@ -257,12 +275,14 @@ func _run() -> void:
 									colliders[id] = w
 								colliders[id].cells += 1
 								colliders[id].max_up = maxf(float(colliders[id].max_up), snappedf(d, 0.01))
-								if colliders[id].kind != "rock_box" and int(colliders[id].get("checked", 0)) < int(_env("GS_CHECKS", "400")):
+								if colliders[id].kind != "rock_box" and not (o is RigidBody3D or o is CharacterBody3D) and int(colliders[id].get("checked", 0)) < int(_env("GS_CHECKS", "400")):
 									colliders[id]["checked"] = int(colliders[id].get("checked", 0)) + 1
 									var dd: Array = await _drawn_dy(space, h.position, hy)
 									var dyv := float(dd[0])
 									if dyv > float(_env("GS_DY", "0.5")):
 										colliders[id]["over"] = int(colliders[id].get("over", 0)) + 1
+									if not is_finite(dyv):
+										colliders[id]["none"] = int(colliders[id].get("none", 0)) + 1
 									if dyv > float(colliders[id].get("worst_dy", -INF)) or not colliders[id].has("worst_dy"):
 										colliders[id]["worst_dy"] = snappedf(dyv, 0.01) if is_finite(dyv) else 999.0
 										colliders[id]["worst_at"] = [snappedf(xx, 0.1), snappedf(zz, 0.1)]
@@ -276,20 +296,26 @@ func _run() -> void:
 	# summary
 	var kinds := {}
 	var undrawn := []
+	var loose := []
 	for id in colliders:
 		var w: Dictionary = colliders[id]
 		var k := "%s|%s" % [w.kind, w.script.get_file()]
 		kinds[k] = int(kinds.get(k, 0)) + 1
 		var area := float(int(w.get("over", 0))) * ray * ray
 		w["over_m2"] = area
-		if w.kind != "rock_box" and area >= float(_env("GS_AREA", "8.0")):
+		var none_share := float(int(w.get("none", 0))) / maxf(1.0, float(int(w.get("checked", 0))))
+		if w.kind != "rock_box" and area >= float(_env("GS_AREA", "8.0")) and none_share < 0.5:
+			loose.append(w)
+		if w.kind != "rock_box" and area >= float(_env("GS_AREA", "8.0")) and none_share >= 0.5:
 			undrawn.append(w)
 	for k in kinds:
 		print("GSWEEP kind %s : %d" % [k, kinds[k]])
 	for w in undrawn:
 		print("GSWEEP UNDRAWN %s %s at %s up %.2f cells %d layer %d: %.0f m2 stands > %s m above the drawn surface (%d of %d rays checked), worst %.2f m at %s (%s)" % [w.kind, w.path, str(w.first), float(w.max_up), int(w.cells), int(w.layer), float(w.over_m2), _env("GS_DY", "0.5"), int(w.get("over", 0)), int(w.get("checked", 0)), float(w.get("worst_dy", 0.0)), str(w.get("worst_at", [])), String(w.drawn)])
+	for w in loose:
+		print("GSWEEP LOOSE %s %s at %s: %.0f m2 of its collision stands > %s m above its own drawn surface, worst %.2f m at %s (%s)" % [w.kind, w.path, str(w.first), float(w.over_m2), _env("GS_DY", "0.5"), float(w.get("worst_dy", 0.0)), str(w.get("worst_at", [])), String(w.drawn)])
 	print("GSWEEP terrain mismatches %d (first 20: %s)" % [terr.size(), str(terr.slice(0, 20))])
-	print("GSWEEP done rays %d miss %d colliders %d undrawn %d terr %d in %.0f s" % [nrays, nmiss, colliders.size(), undrawn.size(), terr.size(), (Time.get_ticks_msec() - t_start) / 1000.0])
+	print("GSWEEP done rays %d miss %d colliders %d undrawn %d loose %d terr %d in %.0f s" % [nrays, nmiss, colliders.size(), undrawn.size(), loose.size(), terr.size(), (Time.get_ticks_msec() - t_start) / 1000.0])
 	var outp := _env("GS_OUT", "user://gsweep.json")
 	var f := FileAccess.open(outp, FileAccess.WRITE)
 	if f != null:

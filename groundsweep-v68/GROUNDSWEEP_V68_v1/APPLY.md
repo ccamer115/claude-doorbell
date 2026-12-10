@@ -54,3 +54,19 @@ Cloud v1.1 (fold2 tree, Anvil + east box): the door walls show as NOTHING_DRAWN 
 real looseness: vehicle depot 288 m2 of collision 0.5-2.1 m above its drawn roof, air pad 12 m2 (1.6 m), command 36 m2. Wall chunks are
 not in the fold2 tree, so the PC run decides whether they are a probe miss or a real wall-above-mesh gap.
 PC rerun: just the 3 GS bands (or one row with GS_BOX=-300,-300,300,300 for Anvil only, ~1 min).
+
+## v1.2 probe (10 Dec, after the PC v1.1 run on x_j125)
+- The PC v1.1 run used x_j125 (6 Dec tree, before V67S4g): every Anvil building plus the wall kit. V68_2 survival builds no wall kit
+  (S4g removes its meshes and collision together).
+- The 40 wall chunk flags were a blind spot in the probe: headless Godot (dummy renderer) keeps no MultiMesh instance data, so the wall kit
+  (MM_<piece>) read as drawn at the origin. v1.2 lays the wall pieces from anvil_layout's own placement list (_ec68_places). Cloud with
+  REACH_S4G_CONTROL=allbuildings: 0 wall chunks flagged.
+- v1.2 splits the flags. UNDRAWN (a fail) = most checked rays find nothing drawn at all, i.e. a real invisible wall. LOOSE (listed only) =
+  collision stands > 0.5 m above its own drawn art over >= 8 m2.
+- Cloud v1.2, whole map, fixes on, survival on: undrawn 0 in all 3 bands. Red (shipcoll off): the 14 door bodies in the box come back
+  as UNDRAWN.
+- LOOSE map-wide (60 colliders, ~4,000 m2): 55 damaged city buildings (Cities/CityCollision/B*_damaged). Their boxes stand up to 3.5 m above
+  the drawn rubble, 80-150 m2 each (e.g. B195 at -1301,-3269; B121 at 1399,993). Also Anvil vehicle depot 288 m2 / 2.1 m, command, air pad,
+  and the crash-site Drawbridge hull + wing. These are a second kind of "invisible bump" (in ruins, not open sand); next fix candidate.
+- On x_j125 the sensor tower (12-21 m) and shield tower (19 m) LOOSE spots are thin masts (the drawn top a ray finds sits lower than the
+  collision box). Worth a look when those buildings come back.
