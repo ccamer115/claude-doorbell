@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""V68 VEHSMOKE patcher: 9 hooks (vehdmg_v58.gd 4, crash/mgr.gd 4, effects.gd 1) + copies files/. Fiction: a video game.
+"""V68 VEHSMOKE patcher: 9 hooks (vehdmg_v58.gd 4, crash/mgr.gd 4, effects.gd 1) + v6: the 4 crash/mgr.gd calls pass the craft / wreck entry + copies files/. Fiction: a video game.
 usage: patch_vehsmoke_v68.py <source_root> [--check]   (idempotent; refuses if an anchor is missing or not unique; keeps CRLF/LF)
 Every hook falls through to the old stamp when vehsmoke_v68 is off."""
 import sys, os, shutil, hashlib
@@ -40,6 +40,20 @@ HOOKS = {
    '\t' + VS + '.prewarm(game)   # V68 VEHSMOKE (vehsmoke_v68): its batch, noise and shader exist before the first damaged vehicle (off: nothing built)\n'),
  ],
 }
+# v6 (sub-switch vehsmoke_more_v68): the crash manager's four calls also pass the craft (c) or the wreck entry (e), so smoke and fire can sit at the engine sockets.
+# Applied on top of the v5.1 hooks (a tree already patched with v5.1 gets only these). With the sub-switch off the extra argument is not read.
+TAG2 = 'VEHSMOKE MORE'
+Z = '(c as RigidBody3D).linear_velocity if c is RigidBody3D else Vector3.ZERO'
+M = '   # V68 VEHSMOKE (vehsmoke_v68)\n'
+M2 = '   # V68 VEHSMOKE (vehsmoke_v68) + VEHSMOKE MORE (vehsmoke_more_v68: at the engine sockets; off: not read)\n'
+MORE = {
+ 'fps/v66/crash/mgr.gd': [
+  ('.fire(game, k, at, half, 2, float(t.f), ' + Z + '):' + M, '.fire(game, k, at, half, 2, float(t.f), ' + Z + ', c):' + M2),
+  ('.fire(game, hash(at), at + jit, half, 2, float(e.fire_t)):' + M, '.fire(game, hash(at), at + jit, half, 2, float(e.fire_t), Vector3.ZERO, e):' + M2),
+  ('.puff(game, k, at, half, 1, float(t.s), ' + Z + '):' + M, '.puff(game, k, at, half, 1, float(t.s), ' + Z + ', c):' + M2),
+  ('.puff(game, hash(at), at + Vector3.UP * 1.0, half, 2 if burning else 3, float(e.smoke_t)):' + M, '.puff(game, hash(at), at + Vector3.UP * 1.0, half, 2 if burning else 3, float(e.smoke_t), Vector3.ZERO, e):' + M2),
+ ],
+}
 out = {}
 for rel, pairs in HOOKS.items():
     T = os.path.join(root, rel)
@@ -47,9 +61,19 @@ for rel, pairs in HOOKS.items():
     crlf = '\r\n' in raw
     src = raw.replace('\r\n', '\n')
     print(rel, 'sha256 before', hashlib.sha256(raw.encode()).hexdigest()[:16], '(CRLF)' if crlf else '(LF)')
+    todo = []
     if TAG in src:
-        print('  hooks already in', rel); continue
-    for a, ins in pairs:
+        print('  v5.1 hooks already in', rel)
+    else:
+        todo += pairs
+    if rel in MORE:
+        if TAG2 in src:
+            print('  v6 hooks already in', rel)
+        else:
+            todo += MORE[rel]
+    if not todo:
+        continue
+    for a, ins in todo:
         n = src.count(a)
         if n != 1:
             print('ANCHOR FAIL (%d) in %s: %r' % (n, rel, a.strip()[:80])); sys.exit(2)

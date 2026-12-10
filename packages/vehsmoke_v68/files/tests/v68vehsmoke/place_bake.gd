@@ -17,6 +17,48 @@ const SPOTS := {
 		"fires": [["front", 0.0, 1.25]],
 		"vents": [["top", -0.9, -3.72], ["top", 0.9, -3.72], ["top", 0.0, -0.43]]},
 }
+## v6 (sub-switch vehsmoke_more_v68, table place_more): the Amalgam ground vehicles, picked by looking at gridded top / side pictures of each model (tests/v68vehsmoke/model_views.gd).
+## Fire = where the drive or core is; vents = its louvres, intakes and leg roots. ["rear", x, y] = the rear face there. A key "row:option" bakes an option row from vehicle "row".
+## Bake with VS_BAKE_ROWS=<MORE list> and merge with tools/bake_places.py --table place_more.
+const MORE := ["ghost", "wraith", "aa_wraith", "chopper", "prowler", "revenant", "shadow", "spectre", "locust", "scarab", "gungoose_r5:front"]
+const SPOTS_MORE := {
+	"ghost": {   # Flea: the twin drive in the tail spike behind the seat. Fire on the tail hump; vapour from the two side intakes and the engine panel under the seat.
+		"fires": [["top", 0.0, 1.5]],
+		"vents": [["top", -0.75, 0.35], ["top", 0.75, 0.35], ["top", 0.0, 0.8]]},
+	"wraith": {   # Bombardier: the dark power block across the stern with its two drive ports. Fire from the ports; vapour from the slatted louvres between the pods and off the rear hump beside the mortar.
+		"fires": [["rear", -0.7, 1.7], ["rear", 0.7, 1.7]],
+		"vents": [["side", 0.6, 1.2, -1.0], ["side", 0.6, 1.2, 1.0], ["top", -1.5, 3.3], ["top", 1.5, 3.3]]},
+	"aa_wraith": {   # Blister Beetle: the Bombardier's hull.
+		"fires": [["rear", -0.7, 1.7], ["rear", 0.7, 1.7]],
+		"vents": [["side", 0.6, 1.2, -1.0], ["side", 0.6, 1.2, 1.0], ["top", -1.5, 3.3], ["top", 1.5, 3.3]]},
+	"chopper": {   # Dung Beetle: the engine block between the wheel and the seat (the lit exhaust slits on its flanks). Fire on the block; vapour from the slits.
+		"fires": [["top", 0.0, 0.7]],
+		"vents": [["side", 0.6, 1.1, -1.0], ["side", 0.6, 1.1, 1.0], ["top", 0.0, 0.25]]},
+	"prowler": {   # Fire Ant: the sled's stern deck behind the gun tub. Fire on the stern deck; vapour either side of it and at the tail.
+		"fires": [["top", 0.0, 1.6]],
+		"vents": [["top", -0.45, 1.0], ["top", 0.45, 1.0], ["top", 0.0, 2.9]]},
+	"revenant": {   # Silverfish: the two drive ports under the mortar at the stern. Fire from the ports; vapour from the side intakes by the seats.
+		"fires": [["rear", -0.55, 0.9], ["rear", 0.55, 0.9]],
+		"vents": [["top", -1.1, -0.5], ["top", 1.1, -0.5], ["top", 0.0, 2.2]]},
+	"shadow": {   # Millipede: the stern block with a drive port at each upper corner. Fire from the ports; vapour off the stern roof, the spine and the stern flanks.
+		"fires": [["rear", -1.3, 3.0], ["rear", 1.3, 3.0]],
+		"vents": [["top", -0.9, 5.0], ["top", 0.9, 5.0], ["top", 0.0, 2.5], ["side", 5.5, 2.0, -1.0], ["side", 5.5, 2.0, 1.0]]},
+	"spectre": {   # Cockroach: the stern under the gun ring. Fire from the stern; vapour from the two side drive pods and the hood.
+		"fires": [["rear", -0.7, 1.0], ["rear", 0.7, 1.0]],
+		"vents": [["top", -1.6, 1.8], ["top", 1.6, 1.8], ["top", 0.0, -0.6]]},
+	"locust": {   # Tarantula: the grey core housing under the carapace, where the four legs root. Fire out of both flanks of the core; vapour from the four leg roots.
+		"fires": [["side", 0.0, 3.6, -1.0], ["side", 0.0, 3.6, 1.0]],
+		"vents": [["side", -1.1, 3.7, -1.0], ["side", -1.1, 3.7, 1.0], ["side", 1.1, 3.7, -1.0], ["side", 1.1, 3.7, 1.0]]},
+	"scarab": {   # Titan Beetle: the core block at the stern (ring hatch on the deck in front of it). Fire from the stern face (not the deck: the top gun stands there); vapour from the four leg roots and along the spine.
+		"fires": [["rear", -4.0, 16.0], ["rear", 4.0, 16.0], ["rear", 0.0, 17.0]],
+		"vents": [["side", -5.0, 19.0, -1.0], ["side", -5.0, 19.0, 1.0], ["side", 5.0, 17.0, -1.0], ["side", 5.0, 17.0, 1.0], ["top", 0.0, 17.0], ["top", 0.0, 2.0]]},
+	"gungoose_r5:front": {   # Antelope, option for Costa: the fire on the front cowl like the Jackrabbit (the approved row keeps its fire in the middle).
+		"fires": [["top", 0.0, -0.95]],
+		"vents": [["top", -0.22, -0.95], ["top", 0.22, -0.7]]},
+}
+## Extra fields a baked row carries: the Amalgam look, and the Titan Beetle's own size factor (its half size is 33.7 m; the 2.2 clamp would read as a match on a ship).
+const EXTRA := {"ghost": {"look": "amalgam"}, "wraith": {"look": "amalgam"}, "aa_wraith": {"look": "amalgam"}, "chopper": {"look": "amalgam"}, "prowler": {"look": "amalgam"}, "revenant": {"look": "amalgam"},
+	"shadow": {"look": "amalgam"}, "spectre": {"look": "amalgam"}, "locust": {"look": "amalgam"}, "scarab": {"look": "amalgam", "scale": 3.4}}
 var demo
 
 func _initialize() -> void:
@@ -50,9 +92,9 @@ func _in_turret(n: Node, v: Node) -> bool:
 func _r3(x: float) -> float:
 	return snappedf(x, 0.001)
 
-func _bake(v) -> Dictionary:
+func _bake(v, bkey := "") -> Dictionary:
 	var FF = load("res://fps/v58/foefire_v58.gd")
-	var id := String(v.row.get("id", ""))
+	var id := bkey if bkey != "" else String(v.row.get("id", ""))
 	var box: AABB = FF._local_box(v)
 	var half: float = FF.half_size(v)
 	var c: Vector3 = box.get_center()
@@ -106,11 +148,11 @@ func _bake(v) -> Dictionary:
 		Q.append([T.get_center().x, minf(T.end.z + 0.35, box.end.z - 0.3), false, -INF])
 	# hand spots (SPOTS): S entries = [kind, a, b, sign, best]
 	var S: Array = []
-	var sp: Dictionary = SPOTS.get(id, {})
+	var sp: Dictionary = SPOTS.get(id, SPOTS_MORE.get(id, {}))
 	for key in ["fires", "vents"]:
 		for e in (sp.get(key, []) as Array):
 			var kind := String(e[0])
-			S.append([kind, float(e[1]), float(e[2]), float(e[3]) if (e as Array).size() > 3 else 0.0, (-INF if kind == "top" else (INF if kind == "front" else -INF)), key])
+			S.append([kind, float(e[1]), float(e[2]), float(e[3]) if (e as Array).size() > 3 else 0.0, (INF if kind == "front" else -INF), key])
 	var tris := 0
 	for m in meshes:
 		var faces: PackedVector3Array = (m[0] as MeshInstance3D).mesh.get_faces()
@@ -155,6 +197,8 @@ func _bake(v) -> Dictionary:
 				elif kind == "side":
 					var xv: float = (u0 * a.x + u1 * b.x + u2 * d.x) * float(e[3])
 					e[4] = maxf(float(e[4]), xv)
+				elif kind == "rear":
+					e[4] = maxf(float(e[4]), u0 * a.z + u1 * b.z + u2 * d.z)
 				else:
 					e[4] = minf(float(e[4]), u0 * a.z + u1 * b.z + u2 * d.z)
 			for q in Q:
@@ -199,12 +243,16 @@ func _bake(v) -> Dictionary:
 				p = Vector3(float(e[1]), (float(e[4]) if hit else c.y) + 0.05, float(e[2]))
 			elif kind == "side":
 				p = Vector3(float(e[3]) * ((float(e[4]) if hit else W * 0.5) + 0.15), float(e[2]), float(e[1]))
+			elif kind == "rear":
+				p = Vector3(float(e[1]), float(e[2]), (float(e[4]) if hit else box.end.z) + 0.15)
 			else:
 				p = Vector3(float(e[1]), float(e[2]), (float(e[4]) if hit else box.position.z) - 0.15)
 			if not hit:
 				print("BAKE %s spot %s missed the model" % [id, str(e)])
 			(out[String(e[5])] as Array).append({"back": _r3((p.z - c.z) / half), "up": _r3((p.y - c.y) / half), "side": _r3((p.x - c.x) / half)})
 		print("BAKE %s half %.2f box %s tris %d hand spots: %d fires, %d vents" % [id, half, str(box.size), tris, (out.fires as Array).size(), (out.vents as Array).size()])
+		for xk in (EXTRA.get(id, {}) as Dictionary):
+			out[xk] = EXTRA[id][xk]
 		return out
 	print("BAKE %s half %.2f box %s tris %d turret %s engine %s fire %s" % [id, half, str(box.size), tris, str(T) if has_t else "none", eng, how])
 	return {"fire": fire, "vents": vents}
@@ -217,13 +265,15 @@ func _run() -> void:
 	var want: Array = MAD
 	if OS.get_environment("VS_BAKE_ROWS") != "":
 		want = Array(OS.get_environment("VS_BAKE_ROWS").split(","))
+	if OS.get_environment("VS_BAKE_ROWS") == "more":
+		want = MORE
 	var seen := {}
-	for v in demo.veh58:
-		var id := String(v.row.get("id", ""))
-		if not want.has(id) or seen.has(id):
-			continue
-		seen[id] = true
-		print("PLACE " + JSON.stringify({id: _bake(v)}))
+	for key in want:
+		var vid := String(key).split(":")[0]
+		for v in demo.veh58:
+			if String(v.row.get("id", "")) == vid and not seen.has(key):
+				seen[key] = true
+				print("PLACE " + JSON.stringify({key: _bake(v, String(key))}))
 	for id in want:
 		if not seen.has(id):
 			print("BAKE MISSING %s (not on this map)" % id)

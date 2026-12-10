@@ -12,8 +12,15 @@ static var _loaded := false
 static var _flag_cached := -1
 static var override: Dictionary = {}
 static var inst = null
-static var counters := {"calls": 0, "puffs": 0, "dropped": 0, "peak": 0, "alpha_max": 0.0, "size_max": 0.0, "near_min_alpha": 1.0, "own_cut": 0, "flames": 0}
-static var control := ""   ## gauge reds only: "samey" (no variation), "thick" (old density), "front" (old place), "noview" (no camera rules), "fire25" (old fire line)
+static var counters := {"calls": 0, "puffs": 0, "dropped": 0, "peak": 0, "alpha_max": 0.0, "size_max": 0.0, "near_min_alpha": 1.0, "own_cut": 0, "flames": 0, "look_puffs": 0, "look_flames": 0, "craft_pts": 0}
+static var control := ""   ## gauge reds only: "samey" (no variation), "thick" (old density), "front" (old place), "noview" (no camera rules), "fire25" (old fire line), "nomore" (sub-switch ignored)
+## v6 sub-switch vehsmoke_more_v68 (env REACH_VEHSMOKE_MORE_V68, OFF = v5.1 exactly): the second table place_more (Amalgam ground vehicles, aircraft by engine socket, options such as
+## the Antelope's front cowl) and the per-row "look" (looks.amalgam = a violet plasma leak) and "scale". Nothing below reads place_more, looks or a row's look/scale unless more() is true.
+static var _more_cached := -1
+static var _row_of: Dictionary = {}    ## source key -> the place row it burns by (its look and scale), kept for the fire call that only has the key
+static var _socks: Dictionary = {}     ## craft or wreck node id -> its engine socket nodes (found once)
+static var _opts: Dictionary = {}
+static var _opts_read := false
 
 var game
 var mm: MultiMesh
@@ -57,6 +64,39 @@ static func on() -> bool:
 	return v
 
 
+static func more() -> bool:
+	if not on() or control == "nomore":
+		return false
+	if override.has("vehsmoke_more_v68"):
+		return bool(override["vehsmoke_more_v68"])
+	if _more_cached >= 0:
+		return _more_cached == 1
+	var env := OS.get_environment("REACH_VEHSMOKE_MORE_V68").to_lower()
+	var v := false
+	if env in ["on", "1", "true"]:
+		v = true
+	elif env in ["off", "0", "false"]:
+		v = false
+	else:
+		_load()
+		v = bool((_d.get("flags", {}) as Dictionary).get("vehsmoke_more_v68", false))
+	_more_cached = 1 if v else 0
+	return v
+
+
+## The option picked for a row ("" = its plain row): values.more_options, or env REACH_VEHSMOKE_OPT="row=option,row=option" (review pictures). place_more key "<row>:<option>".
+static func option(rid: String) -> String:
+	if not _opts_read:
+		_opts_read = true
+		for kv in OS.get_environment("REACH_VEHSMOKE_OPT").split(",", false):
+			var a := kv.split("=")
+			if a.size() == 2:
+				_opts[a[0].strip_edges()] = a[1].strip_edges()
+	if _opts.has(rid):
+		return String(_opts[rid])
+	return String((cfg("more_options", {}) as Dictionary).get(rid, ""))
+
+
 static func cfg(key: String, dflt = 0.0):
 	_load()
 	return (_d.get("values", {}) as Dictionary).get(key, dflt)
@@ -65,6 +105,20 @@ static func cfg(key: String, dflt = 0.0):
 ## Size factor for a vehicle: 1 at the Bull's half size (the approved look), smaller on jeeps and quads, bigger on the Tortoise.
 static func scale_for(half: float) -> float:
 	return clampf(half / maxf(0.1, float(cfg("scale_ref_half", 6.13))), float(cfg("scale_min", 0.35)), float(cfg("scale_max", 2.2)))
+
+
+## A row's own size factor ("scale", place_more only: the Titan Beetle is five Bulls long) or the clamp above.
+static func _scale(half: float, row: Dictionary) -> float:
+	if row.has("scale"):
+		return float(row["scale"])
+	return scale_for(half)
+
+
+static func _look(row: Dictionary) -> Dictionary:
+	var nm := String(row.get("look", ""))
+	if nm == "":
+		return {}
+	return (cfg("looks", {}) as Dictionary).get(nm, {})
 
 
 static func _state(i: int) -> Dictionary:
@@ -90,11 +144,95 @@ static func prewarm(g) -> void:
 
 
 static func _row_place(v) -> Dictionary:
-	var pl: Dictionary = cfg("place", {})
 	var rid := ""
 	if v.get("row") is Dictionary:
 		rid = String((v.row as Dictionary).get("id", ""))
+	return row_for(rid)
+
+
+## The place row of a ground vehicle row id: with the sub-switch on, its picked option in place_more, else its place_more row, else (and always when off) the v5.1 place table.
+static func row_for(rid: String) -> Dictionary:
+	var pl: Dictionary = cfg("place", {})
+	if more():
+		var pm: Dictionary = cfg("place_more", {})
+		var o := option(rid)
+		if o != "" and pm.has(rid + ":" + o):
+			return pm[rid + ":" + o]
+		if pm.has(rid):
+			return pm[rid]
 	return pl.get(rid, pl.get("_default", {}))
+
+
+## v6: where a craft (node) or its wreck (the crash manager's entry: node, craft_id) smokes and burns: its engine sockets (the model's FX_THRUST* nodes) and/or the row's own
+## points. {"row", "vents", "fires"} in world space; empty lists = no row for this craft (the caller keeps the centre).
+static func craft_points(g, src, at: Vector3, half: float) -> Dictionary:
+	var out := {"row": {}, "vents": [], "fires": []}
+	var node: Node3D = null
+	var id := ""
+	var pm: Dictionary = cfg("place_more", {})
+	var wreck_locals = null   # a wreck: its craft's socket points in the craft's own frame (the wreck body was made at the craft's transform; its model copy has no socket nodes of its own)
+	if src is Dictionary:
+		var e: Dictionary = src
+		if e.get("node") is Node3D and is_instance_valid(e["node"]):
+			node = e["node"]
+		if not e.has("vs_row"):
+			var found := ""
+			var locals: Array = []
+			var crafts = g.get("aircraft") if g != null else null
+			if crafts is Array:
+				for c in crafts:
+					if is_instance_valid(c) and String(c.name) == String(e.get("craft_id", "")) and c.get("actor_id") != null:
+						found = String(c.get("actor_id"))
+						var r0: Dictionary = pm.get("craft:" + found, pm.get("craft:_default", {}))
+						if String(r0.get("sockets", "")) != "" and (c as Node3D).is_inside_tree():
+							var inv: Transform3D = (c as Node3D).global_transform.affine_inverse()
+							for n in (c as Node).find_children(String(r0.get("sockets", "")), "Node3D", true, false):
+								locals.append(inv * (n as Node3D).global_position)
+								if locals.size() >= int(r0.get("max_sockets", 6)):
+									break
+						break
+			e["vs_row"] = found
+			e["vs_socks"] = locals
+		id = String(e["vs_row"])
+		wreck_locals = e.get("vs_socks", [])
+	elif src is Node3D:
+		node = src
+		if (src as Node3D).get("actor_id") != null:
+			id = String((src as Node3D).get("actor_id"))
+	var row: Dictionary = pm.get("craft:" + id, pm.get("craft:_default", {}))
+	out["row"] = row
+	if node == null or row.is_empty() or not node.is_inside_tree():
+		return out
+	var b: Basis = node.global_basis
+	var pat := String(row.get("sockets", ""))
+	var fwd := float(row.get("socket_fwd_m", 0.0))
+	var up := float(row.get("socket_up_m", 0.0))
+	if pat != "" and wreck_locals is Array:
+		for lp in (wreck_locals as Array):
+			var wp: Vector3 = node.global_transform * (lp as Vector3) - b.z * fwd + b.y * up
+			(out["vents"] as Array).append(wp)
+			(out["fires"] as Array).append(wp)
+	elif pat != "":
+		var k := int(node.get_instance_id())
+		if not _socks.has(k):
+			if _socks.size() > 64:
+				_socks.clear()
+			var arr: Array = []
+			for n in node.find_children(pat, "Node3D", true, false):
+				arr.append(n)
+				if arr.size() >= int(row.get("max_sockets", 6)):
+					break
+			_socks[k] = arr
+		for n in (_socks[k] as Array):
+			if is_instance_valid(n) and (n as Node3D).is_inside_tree():
+				var p: Vector3 = (n as Node3D).global_position - b.z * fwd + b.y * up
+				(out["vents"] as Array).append(p)
+				(out["fires"] as Array).append(p)
+	for key in ["vents", "fires"]:
+		for o in (row.get(key, []) as Array):
+			if o is Dictionary:
+				(out[key] as Array).append(at + b.z * (half * float(o.get("back", 0.0))) + b.y * (half * float(o.get("up", 0.0))) + b.x * (half * float(o.get("side", 0.0))))
+	return out
 
 
 static func _pt(v, half: float, base: Vector3, o: Dictionary) -> Vector3:
@@ -147,7 +285,11 @@ static func ground(g, v, state: int, every: float, half: float, base: Vector3) -
 	var vel := Vector3.ZERO
 	if v is RigidBody3D:
 		vel = (v as RigidBody3D).linear_velocity
-	m._feed(int(v.get_instance_id()), ats, half, state, every, vel, spread)
+	var rp: Dictionary = _row_place(v)
+	if _row_of.size() > 400:
+		_row_of.clear()
+	_row_of[int(v.get_instance_id())] = rp
+	m._feed(int(v.get_instance_id()), ats, half, state, every, vel, spread, rp)
 	return true
 
 
@@ -159,23 +301,42 @@ static func fire_below(old: float) -> float:
 
 
 ## A small drawn fire at the smoke's spot. state 1 = a burning vehicle (small), 2 = a burning wreck or craft (wreck_scale bigger). true = handled (the caller skips its stamp).
-static func fire(g, key: int, at: Vector3, half: float, state: int, every: float, vel := Vector3.ZERO) -> bool:
+## src (v6, crash manager): the craft node or its wreck entry; with the sub-switch on the fire sits at one of its engine sockets / row points.
+static func fire(g, key: int, at: Vector3, half: float, state: int, every: float, vel := Vector3.ZERO, src = null) -> bool:
 	if not on():
 		return false
 	var m = mgr(g)
 	if m == null:
 		return false
-	m._feed_fire(key, at, half, state, every, vel)
+	var row: Dictionary = _row_of.get(key, {})
+	if src != null and more():
+		var cp: Dictionary = craft_points(g, src, at, half)
+		row = cp["row"]
+		var fs: Array = cp["fires"]
+		if not fs.is_empty():
+			at = fs[m.rng.randi() % fs.size()]
+			counters.craft_pts = int(counters.craft_pts) + 1
+	m._feed_fire(key, at, half, state, every, vel, row)
 	return true
 
 
 ## Anything else that smokes (a disabled craft, a craft wreck: crash mgr). key = any stable int for the source.
-static func puff(g, key: int, at: Vector3, half: float, state: int, every: float, vel := Vector3.ZERO) -> bool:
+## src (v6, crash manager): the craft node or its wreck entry; with the sub-switch on the smoke comes from its engine sockets / row points.
+static func puff(g, key: int, at: Vector3, half: float, state: int, every: float, vel := Vector3.ZERO, src = null) -> bool:
 	if not on():
 		return false
 	var m = mgr(g)
 	if m == null:
 		return false
+	if src != null and more():
+		var cp: Dictionary = craft_points(g, src, at, half)
+		var vs: Array = cp["vents"]
+		if not vs.is_empty():
+			counters.craft_pts = int(counters.craft_pts) + 1
+			m._feed(key, vs, half, state, every, vel, clampf(half * 0.04, 0.2, 1.2), cp["row"])
+			return true
+		m._feed(key, [at], half, state, every, vel, half * float(cfg("wreck_spread", 0.2)) * (0.4 if state < 2 else 1.0), cp["row"])
+		return true
 	m._feed(key, [at], half, state, every, vel, half * float(cfg("wreck_spread", 0.2)) * (0.4 if state < 2 else 1.0))
 	return true
 
@@ -303,22 +464,27 @@ void fragment() {
 	return sh
 
 
-func _feed_fire(key: int, at: Vector3, half: float, state: int, every: float, carrier_vel: Vector3) -> void:
+func _feed_fire(key: int, at: Vector3, half: float, state: int, every: float, carrier_vel: Vector3, row := {}) -> void:
 	var F: Dictionary = cfg("fire", {})
+	var LF: Dictionary = (_look(row).get("fire", {}) as Dictionary) if more() else {}   # v6: the row's look (violet plasma jets); {} = the approved orange fire
 	var cam: Camera3D = get_viewport().get_camera_3d() if is_inside_tree() else null
 	if cam != null and cam.global_position.distance_to(at) > float(cfg("far_off_m", 700.0)):
 		return
 	var k2 := key ^ 0x5555
 	var a := float(acc.get(k2, rng.randf())) + float(F.get("rate", 16.0)) * every
-	var sc := (float(F.get("wreck_scale", 1.7)) if state >= 2 else 1.0) * scale_for(half)
+	var sc := (float(F.get("wreck_scale", 1.7)) if state >= 2 else 1.0) * (_scale(half, row) if more() else scale_for(half))
+	var fc0 := _col(LF.get("col0"), Color(1.0, 0.82, 0.42))
+	var fc1 := _col(LF.get("col1"), Color(1.0, 0.33, 0.07))
 	var spread := clampf(half * 0.05, 0.15, 0.45) * sc
 	while a >= 1.0:
 		a -= 1.0
 		if flames.size() >= FIRE_CAP:
 			flames.pop_front()
-		var life := _r(F.get("life"), 0.3, 0.6)
-		flames.append({"p": at + Vector3(rng.randf_range(-1, 1), 0.0, rng.randf_range(-1, 1)) * spread, "v": Vector3.UP * _r(F.get("rise"), 2.2, 3.6) * sqrt(sc) + carrier_vel * float(F.get("inherit", 0.9)),
-			"life": life, "left": life, "s0": _r(F.get("size"), 0.5, 0.9) * sc, "seed": Vector2(rng.randf(), rng.randf()), "tilt": rng.randf_range(-0.25, 0.25), "flip": 1.0 if rng.randf() < 0.5 else -1.0,
+		var life := _r(F.get("life"), 0.3, 0.6) * float(LF.get("life_x", 1.0))
+		if not LF.is_empty():
+			counters.look_flames = int(counters.look_flames) + 1
+		flames.append({"p": at + Vector3(rng.randf_range(-1, 1), 0.0, rng.randf_range(-1, 1)) * spread, "v": Vector3.UP * _r(F.get("rise"), 2.2, 3.6) * float(LF.get("rise_x", 1.0)) * sqrt(sc) + carrier_vel * float(F.get("inherit", 0.9)),
+			"c0": fc0, "c1": fc1, "tall": float(LF.get("tall", 1.7)), "life": life, "left": life, "s0": _r(F.get("size"), 0.5, 0.9) * sc * float(LF.get("width_x", 1.0)), "seed": Vector2(rng.randf(), rng.randf()), "tilt": rng.randf_range(-0.25, 0.25), "flip": 1.0 if rng.randf() < 0.5 else -1.0,
 			"alpha": float(F.get("alpha", 0.9)) * rng.randf_range(0.7, 1.0), "at0": at})
 		counters.flames += 1
 	acc[k2] = a
@@ -336,7 +502,7 @@ func _col(a, dflt: Color) -> Color:
 	return dflt
 
 
-func _feed(key: int, ats: Array, half: float, state: int, every: float, carrier_vel: Vector3, spread: float) -> void:
+func _feed(key: int, ats: Array, half: float, state: int, every: float, carrier_vel: Vector3, spread: float, row := {}) -> void:
 	counters.calls += 1
 	var at: Vector3 = ats[0]
 	var S: Dictionary = _state(state)
@@ -359,18 +525,20 @@ func _feed(key: int, ats: Array, half: float, state: int, every: float, carrier_
 	while a >= 1.0:
 		a -= 1.0
 		var vi := rng.randi() % ats.size()
-		_spawn(key, ats[vi], half, state, S, carrier_vel, spread, vi)
+		_spawn(key, ats[vi], half, state, S, carrier_vel, spread, vi, row)
 	if acc.size() > 400:
 		acc.clear()
 	acc[key] = a
 
 
-func _spawn(key: int, at: Vector3, half: float, state: int, S: Dictionary, carrier_vel: Vector3, spread: float, vent := 0) -> void:
+func _spawn(key: int, at: Vector3, half: float, state: int, S: Dictionary, carrier_vel: Vector3, spread: float, vent := 0, row := {}) -> void:
 	if puffs.size() >= CAP:
 		puffs.pop_front()
 		counters.dropped += 1
 	var m: Array = S.get("size0_m", [0.4, 1.2])
-	var k := scale_for(half)
+	var k := _scale(half, row) if more() else scale_for(half)
+	var L: Dictionary = _look(row) if more() else {}   # v6: the row's look (a thin violet vapour); {} = the approved smoke
+	var LS: Dictionary = (L.get("states", {}) as Dictionary).get(str(clampi(state, 0, 3)), {})
 	m = [float(m[0]) * k, float(m[1]) * k]
 	var size0 := clampf(half * float(S.get("size0", 0.12)), float(m[0]), float(m[1])) * rng.randf_range(0.7, 1.35)
 	var grow := _r(S.get("grow"), 2.0, 2.8)
@@ -389,9 +557,12 @@ func _spawn(key: int, at: Vector3, half: float, state: int, S: Dictionary, carri
 		ang = 0.0; spin = 0.0; flip = 1.0; bright = 1.0; jit = Vector3.ZERO; side = Vector3.ZERO
 	if control == "thick":
 		size0 = 0.9 * half * (1.0 if state >= 1 else 0.6); grow = 2.2; alpha = 0.5; size_max = 1000.0; life = 2.6
+	if not L.is_empty():
+		life *= float(L.get("life_x", 1.0)); rise *= float(L.get("rise_x", 1.0)); alpha *= float(L.get("alpha_x", 1.0)); grow *= float(L.get("grow_x", 1.0))
+		counters.look_puffs = int(counters.look_puffs) + 1
 	var seed2 := Vector2(rng.randf(), rng.randf()) if control != "samey" else Vector2(0.3, 0.6)
 	puffs.append({"p": at + jit, "v": Vector3.UP * rise + side + carrier_vel * float(cfg("inherit", 0.2)), "life": life, "left": life, "s0": size0, "grow": grow, "smax": size_max,
-		"ang": ang, "spin": spin, "flip": flip, "seed": seed2, "c0": _col(S.get("col0"), Color(0.4, 0.4, 0.4)) * bright, "c1": _col(S.get("col1"), Color(0.6, 0.6, 0.6)) * bright,
+		"ang": ang, "spin": spin, "flip": flip, "seed": seed2, "c0": _col(LS.get("col0", S.get("col0")), Color(0.4, 0.4, 0.4)) * bright, "c1": _col(LS.get("col1", S.get("col1")), Color(0.6, 0.6, 0.6)) * bright,
 		"alpha": alpha, "key": key, "vent": vent, "ph": rng.randf() * TAU, "heat": 1.0 if state == 1 or state == 2 else 0.0})
 	counters.puffs += 1
 	counters.peak = maxi(int(counters.peak), puffs.size())
@@ -488,8 +659,8 @@ func _process(dt: float) -> void:
 		var fp: Vector3 = fl.p
 		if view:
 			fa *= smoothstep(near0, near1, cp.distance_to(fp))
-		var fb: Basis = (cb * Basis(Vector3.BACK, float(fl.tilt))).scaled_local(Vector3(w * float(fl.flip), w * 1.7, w))
-		var fc: Color = Color(1.0, 0.82, 0.42).lerp(Color(1.0, 0.33, 0.07), u)
+		var fb: Basis = (cb * Basis(Vector3.BACK, float(fl.tilt))).scaled_local(Vector3(w * float(fl.flip), w * float(fl.tall), w))
+		var fc: Color = (fl.c0 as Color).lerp(fl.c1, u)
 		fc.a = fa
 		mm_fire.set_instance_transform(fn, Transform3D(fb, fp + Vector3.UP * (w * 0.6)))
 		mm_fire.set_instance_color(fn, fc)
