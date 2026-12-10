@@ -8,13 +8,13 @@ The only full source tree in the cloud is `ccamer115/ProjectReach-Source` main @
 ## Table A (partial): MAD weapon vs Amalgam craft. "TTK s (shots)", 28 Nov snapshot
 | Weapon (dmg, rate/s) | Cicada/Phantom 1600 | Spirit 1500 | Lich 3000 | Banshee/Moth 300 | Seraph 450 | Titan Beetle | Dragonfly | Amalgam infantry |
 |---|---|---|---|---|---|---|---|---|
-| Scorpion main gun (160 heavy, 0.4) | 22.5 s (10) | 22.5 s (10) | 45.0 s (19) | 0.0 s (1)* | 2.5 s (2)* | missing data | missing data | missing data |
+| Scorpion main gun (160 heavy, 0.4) | 22.5 s (10) | 22.5 s (10) | 45.0 s (19) | 2.5 s (2)* | 5.0 s (3)* | missing data | missing data | missing data |
 | Scorpion coax (10 small, 8.0) | 66.6 s (534) | 62.4 s (500) | 187.4 s (1500) | 5.2 s (43) | 11.1 s (90) | missing data | missing data | missing data |
-| Warthog chaingun (14 small, 8.0) | 47.5 s (381) | 44.5 s (358) | 133.8 s (1072) | 3.8 s (31) | 8.0 s (65) | missing data | missing data | missing data |
+| Warthog chaingun (14 small, 8.0) | 47.5 s (381) | 44.6 s (358) | 133.9 s (1072) | 3.8 s (31) | 8.0 s (65) | missing data | missing data | missing data |
 | Gauss hog (80, 0.9) | missing data (hit class) | | | | | | | |
 | Drawbridge, Lance, Badger, Rhino, Moth, Trebuchet, infantry rifles, grenades | missing data | | | | | | | |
 
-\* Small craft take heavy x1.2/x1.3: Banshee 160x1.3 = 208 a shell, so 2 shells. Corrected: **Banshee 2.5 s (2)** and **Seraph 2.5 s (2)** (160x1.2 = 192, 3 shells = 5.0 s (3)). Seraph is therefore **5.0 s (3)**. The small-arms rows use craft `small` (Cicada/Phantom 0.3, Spirit 0.3, Lich 0.2, Banshee 0.7, Seraph 0.5) and assume no overheat or reload (the coax has none in the data).
+\* Small craft take heavy x1.3 (Banshee: 208 a shell) or x1.2 (Seraph: 192 a shell). The small-arms rows use the craft `small` share (Cicada/Phantom 0.3, Spirit 0.3, Lich 0.2, Banshee 0.7, Seraph 0.5) and assume no overheat or reload, because the coax and chaingun have none in the data.
 
 ## Table B (Amalgam weapons vs MAD vehicles and the player)
 missing data. The V68 Amalgam weapon tables (Cicada guns, Dragonfly bombs, Titan Beetle, plasma r3) are not in the snapshot.
