@@ -210,6 +210,13 @@ Tree: V68 fold2 + PC_BATCH 08/08c + MOTH_V68d, then this package (patcher: both 
   dive, climb, nostop, topspeed. NOT flown as the Moth itself: the gauge rig has no Moth row and mo01 cannot seat one yet.
 - Still jetstall's and unused in FLIGHT with stall flight on: onegee and nodouble (stall flight's fall is 1 g by construction: mo08).
 
+## v1.4e (10 Dec 12:05Z: two faults in the gauge file, found by the PC R8 run and this thread's rerun; the game module is unchanged from v1.4d)
+- `--arm=entry` FAILED at 58c6bb3 and 22b24f6 (PC: "flying level 0.0 s ... slowest 1000000000 m/s"): a test default of mine pushed the nose
+  to -60 deg in the drop instead of hands off, which the in-game rows never do. Default is hands off again (`--pitch=-60` tries the push).
+- UNIT-OWNSTALL read MOTH's switch from the env only; it now reads the data flag with the env winning, as the game does.
+- Cloud rerun of all 46 logic rows: with MOTH_V68d in the tree 46 of 46 as wanted; without MOTH 45 of 46, the one miss being the own-stall
+  red, which needs MOTH's row to exist (run it only on a tree with MOTH).
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.

@@ -276,13 +276,21 @@ func arm_unit() -> void:
 	var t1 := SF.thrust_g(225.0, 225.0, base, 0.9)
 	var th := SF.thrust_g(112.5, 225.0, base, 0.9)
 	SF._js_rows = null
-	var js_on := OS.get_environment("REACH_JETSTALL_CRAFTSTALL_V68").to_lower() == "on"
-	var js_has := FileAccess.file_exists("res://data/v66/bfflight.json") and FileAccess.get_file_as_string("res://data/v66/bfflight.json").contains("stall_mps_by_craft")
+	var js_on := false   # MOTH's switch as the game reads it: the data flag, the env wins
+	var js_has := false
+	if FileAccess.file_exists("res://data/v66/bfflight.json"):
+		var jd = JSON.parse_string(FileAccess.get_file_as_string("res://data/v66/bfflight.json"))
+		if jd is Dictionary:
+			js_on = bool((jd.get("flags", {}) as Dictionary).get("jetstall_craftstall_v68", false))
+			js_has = (((jd.get("values", {}) as Dictionary).get("jetstall", {}) as Dictionary).get("stall_mps_by_craft", {}) as Dictionary).has("banshee")
+	var je := OS.get_environment("REACH_JETSTALL_CRAFTSTALL_V68").to_lower()
+	if je == "on" or je == "off":
+		js_on = je == "on"
 	var own_b := SF.own_stall_mps("banshee")
 	SF.override["stall_mps"] = 50.0
 	var own_set := SF.own_stall_mps("dropship")
 	SF.override.erase("stall_mps")
-	_check("UNIT-OWNSTALL", absf(own_set - 50.0) < 0.001 and absf(SF.own_stall_mps("dropship")) < 0.001 and ((own_b > 1.0) if (js_on and js_has and control != "nojetstall") else own_b == 0.0 or not js_has or control == "nojetstall"), "a craft's own stall speed: set here 50 -> %.0f; Drawbridge none -> %.0f; the Moth from MOTH's jetstall row %.0f m/s (row in this tree %s, REACH_JETSTALL_CRAFTSTALL_V68 on %s)" % [own_set, SF.own_stall_mps("dropship"), own_b, str(js_has), str(js_on)])
+	_check("UNIT-OWNSTALL", absf(own_set - 50.0) < 0.001 and absf(SF.own_stall_mps("dropship")) < 0.001 and ((own_b > 1.0) if (js_on and js_has) else own_b == 0.0), "a craft's own stall speed: set here 50 -> %.0f; Drawbridge none -> %.0f; the Moth from MOTH's jetstall row %.0f m/s (row in this tree %s, jetstall_craftstall_v68 on %s)" % [own_set, SF.own_stall_mps("dropship"), own_b, str(js_has), str(js_on)])
 	_check("UNIT-ALTFADE", absf(SF.static_at(500.0, 1.6, 1000.0, 4000.0, 0.6) - 1.6) < 0.001 and absf(SF.static_at(1600.0, 1.6, 1000.0, 4000.0, 0.6) - 1.4) < 0.001 and absf(SF.static_at(2200.0, 1.6, 1000.0, 4000.0, 0.6) - 1.2) < 0.001 and absf(SF.static_at(9000.0, 1.6, 1000.0, 4000.0, 0.6) - 0.6) < 0.001 and absf(SF.static_at(9000.0, 1.6, 0.0, 0.0, 0.6) - 1.6) < 0.001, "fighter push 1.6 g to 1 km, 1.4 at 1.6 km, 1.2 at 2.2 km, 0.6 from 4 km; no fade when off")
 	_check("UNIT-THRUST", absf(t0 - 0.9) < 0.001 and absf(SF.thrust_g(0.0, 225.0, base, 0.3) - base) < 0.001 and absf(t1 - base) < 0.001 and th < t0 and th > minf(t1, t0) - 0.001 and base > 0.3 and base < 1.0,
 		"standstill %.2f g, half speed %.2f g, top speed %.3f g = level drag %.3f g" % [t0, th, t1, base])
@@ -474,7 +482,7 @@ func arm_entry() -> void:
 	var p0: Vector3 = rig.craft.global_position
 	var run_m := 0.0
 	var drop_x := float(arg.at) if float(arg.at) > 0.0 else 3.1
-	var drop_nose := float(arg.pitch) if float(arg.pitch) < 0.0 else -60.0
+	var drop_nose := float(arg.pitch) if float(arg.pitch) < 0.0 else 0.0   # 0 = hands off through the drop, as the in-game rows fly it (--pitch=-60 tries a pushed drop)
 	for i in 7200:
 		await physics_frame
 		var r: Dictionary = rig.rec[-1]

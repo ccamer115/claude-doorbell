@@ -1,4 +1,4 @@
-# stallflight_v69 v1.4c: PC rows (10 Dec 2026). Fiction: a video game.
+# stallflight_v69 v1.4e: PC rows (10 Dec 2026). Fiction: a video game.
 
 Package: claude-doorbell `claude/project-thread-4i8amc`, `stallflight-v69/stallflight_v69_v1/` (also /mnt/project-files/stallflight-v69/).
 Apply: copy `files/` over the tree, then `python -I tools/patch_stallflight_v69.py <source_dir>` (`--check` first; `--revert` undoes).
@@ -24,6 +24,9 @@ judged by BOOST-FIXEDWING-NONE on these). `--craft=trebuchet`: SKIP on the flyin
 Height fade: `--arm=climb --craft=sabre --h=300 --set=thrust_static_g=1.6` PASS; with `--set=alt_fade_from_m=0` added FAIL. Same for bombard.
 Drawbridge (no --craft): the 12 arms unit, off, handsoff, dive, climb, nostop, topspeed, nohelp, transition, boost, entry, flyseq PASS;
 reds `boost --control=autoboost`, `boost --set=boost_to_stall_frac=0`, `boost --control=fixedkick` FAIL.
+
+Own stall speed (only on a tree with MOTH_V68d): `--arm=unit` PASS; with env REACH_JETSTALL_CRAFTSTALL_V68=on and
+`--set=use_jetstall_craftstall=0` FAIL.
 
 ## R9: frame time (PC only, quiet PC, control arm in the same hold)
 Desert profrow / des_skirmish with `REACH_STALLFLIGHT_V69=on` against `off`, player flying the Drawbridge in FLIGHT. Want: no measurable
