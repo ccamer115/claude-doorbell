@@ -154,7 +154,9 @@ func _run() -> void:
 	print("VSM places digest %d (%d rows)" % [dig.hash(), seen.size()])
 	if on:
 		_gate("VSM-PLACES", more_ok >= 10 and more_bad.is_empty(), "%d place_more ground rows have their fire and 2+ vents inside their own box, none on its v5.1 row; bad: %s" % [more_ok, str(more_bad)])
-		_gate("VSM-MAD-KEPT", same >= 13 and diff.is_empty(), "%d other rows still on their v5.1 row; changed: %s" % [same, str(diff)])
+		if VS.option("gungoose_r5") != "":   # Costa picked the Antelope's front cowl (10 Dec 20:44Z): that one row is meant to move
+			diff.erase("gungoose_r5")
+		_gate("VSM-MAD-KEPT", same >= 13 and diff.is_empty(), "%d other rows still on their v5.1 row; changed (besides the picked Antelope option): %s" % [same, str(diff)])
 	else:
 		_gate("VSM-OFF-SAME", same == seen.size() and diff.is_empty(), "%d of %d rows on their v5.1 row; changed: %s" % [same, seen.size(), str(diff)])
 	# ---- the look: an Amalgam tank and the Bull at 18% ----
@@ -267,11 +269,13 @@ func _run() -> void:
 	var gg = _veh("gungoose_r5")
 	if gg != null:
 		var hg: float = FF.half_size(gg)
+		var picked: String = VS.option("gungoose_r5")   # Costa 10 Dec 20:44Z: "Like the jackrabbit for antelope" = front cowl is the default in data
+		VS._opts["gungoose_r5"] = ""
 		var z0: float = gg.to_local(VS.place(gg, hg, VD._centre(gg), Vector3.ZERO, false)).z
-		VS.option("gungoose_r5")
 		VS._opts["gungoose_r5"] = "front"
 		var z1: float = gg.to_local(VS.place(gg, hg, VD._centre(gg), Vector3.ZERO, false)).z
 		if on:
+			_gate("VSM-OPTION-DEFAULT", picked == "front", "the data picks the Antelope front cowl: '%s'" % picked)
 			_gate("VSM-OPTION", z0 > -0.2 * hg and z1 < -0.35 * hg, "Antelope fire %.2f m from the middle as approved, %.2f m (front cowl) with the option picked" % [z0, z1])
 		else:
 			_gate("VSM-OFF-OPTION", absf(z0 - z1) < 0.001, "option picked with the sub-switch off changes nothing (%.2f, %.2f)" % [z0, z1])

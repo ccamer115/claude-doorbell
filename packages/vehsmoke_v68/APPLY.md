@@ -26,7 +26,7 @@ Fiction: a video game. Costa, 10 Dec 2026, playing V68_2: the Bull's damage smok
 - Amalgam vehicles and aircraft: see v7 below (sub-switch, OFF).
 
 ## v7: Amalgam vehicles and aircraft (sub-switch `vehsmoke_more_v68`, ON in data from v7.1)
-Costa 10 Dec 19:04Z on stills/MORE_SHEET_v7.jpg: "I like the fire all on all, both sides! make sure there are no floating fires like maybe on the drawbridge and the bombard". So the flag is ON in data from v7.1. The Antelope front-cowl option is NOT picked (he has not answered): the approved middle row stays.
+Costa 10 Dec 19:04Z on stills/MORE_SHEET_v7.jpg: "I like the fire all on all, both sides! make sure there are no floating fires like maybe on the drawbridge and the bombard". So the flag is ON in data from v7.1. **v7.2:** Costa 10 Dec 20:44Z "Like the jackrabbit for antelope": the Antelope front-cowl option is the default (`more_options.gungoose_r5 = "front"`); gate VSM-OPTION-DEFAULT; VSM-MAD-KEPT allows that one row to move. Game change = data/v68/vehsmoke.json only. Cloud 11/11 (cloud_results/v7_2/).
 
 **v7.1, no floating fires:** engine sockets sit at the open nozzle end, behind the hull. `_on_hull` now drops every aircraft point straight down onto the craft's own collision hull, stepping toward the nose (and 1 m sideways, and from a taller start for tall hulls like the Leech) until a ray lands on it; craft rows carry `patch_x` 0.35 so the tongues stay on the nacelle. Gate VSM-ONHULL-<craft> (every fire point has the craft's own hull directly under it). Cloud 11/11 as wanted with the flag on in data (cloud_results/v7_1/). Stills: stills/v7_1_no_floating_fires.jpg.
 
