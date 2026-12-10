@@ -94,12 +94,13 @@ static func level_drag_g(v: float, vr: float, lift_g: float, drag_g: float, indu
 
 ## Full-lever thrust in g at speed v (the lab's healthyThrustG): static_g at a standstill, fading with speed squared to the level drag at `top`,
 ## so full throttle tops out at `top`. A static figure under that drag changes nothing.
-static func thrust_g(v: float, top: float, base_g: float, static_g: float) -> float:
+static func thrust_g(v: float, top: float, base_g: float, static_g: float, fade: float = 1.0) -> float:
 	if ctl("freethrust"):
 		return maxf(static_g, base_g) * 1.5
 	if static_g <= base_g:
 		return base_g
-	var k := clampf((v / maxf(1.0, top)) * (v / maxf(1.0, top)), 0.0, 1.0)
+	var x := v / maxf(1.0, top * clampf(fade, 0.05, 1.0))   # fade: the share of top speed by which the standstill extra is gone (1 = at top speed)
+	var k := clampf(x * x, 0.0, 1.0)
 	return lerpf(static_g, base_g, k)
 
 
@@ -235,7 +236,7 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
 	var f_fwd := clampf(tops.y / tops.x, 0.0, 1.0)
 	s.thr = float(s.thr) + ((0.0 if braking else float(c.throttle)) - float(s.thr)) * (1.0 - exp(-dt / maxf(0.01, val("spool_s", 0.8))))
 	var base := level_drag_g(top, vr, lift_g, drag_g, induced)
-	var tg := thrust_g(spd, top, base, val("thrust_static_g", 0.6) * f_fwd)
+	var tg := thrust_g(spd, top, base, val("thrust_static_g", 0.6) * f_fwd, val("thrust_fade_frac", 1.0))
 	var over := keep.duplicate()
 	over["damage_drag_g"] = 0.0
 	over["thrust_g"] = tg

@@ -149,6 +149,15 @@ pull-out loops then ended at once. Cause not shown in the log; the passing rows 
 suspect (UNCONFIRMED). sf_fly now skips the level-off run after the entry (about 4 km) and climbs straight from the pull-out, and it
 logs state, position and distance if the craft leaves 'ok' in the air.
 
+## v1.3e (10 Dec 01:15Z: rolltakeoff_v69 v1.1 writes fighter thrust_static_g 1.6 into this package's data file)
+- Tolerated: the module reads any `values.craft.<id>` rows; this package's patcher never touches the data file. ORDER MATTERS: copying
+  this package's `files/` again after rolltakeoff's patcher ran puts the data file back and drops its rows; rerun its patcher after.
+- FINDING (cloud, Sabre and Bombard, `--set=thrust_static_g=1.6`): 7 of 8 arms pass; `climb` FAILS. At 75 deg and full throttle the
+  speed settles (Sabre 247 to 194 m/s, Bombard 200 to 157) and the wing never stalls: the engines carry the craft. That breaks Costa's
+  5 Dec rule ("flying straight up, you start losing speed slowly until you stall"). Asked Costa 10 Dec.
+- New lever `thrust_fade_frac` (default 1.0 = no change; optional 5th argument of `StallV69.thrust_g`): tried 0.7, 0.5, 0.3 with 1.6:
+  the climb still does not stall (it hangs on thrust under the stall angle). The fix that works is not having 1.6 in the air at all.
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.
