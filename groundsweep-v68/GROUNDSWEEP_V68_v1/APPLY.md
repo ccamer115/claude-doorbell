@@ -44,3 +44,13 @@ Two switches, both ON in data (env wins): `rockfit_v68`, `shipcoll_v68`. Off = V
 ## Not in this package
 - Paused tank treads still rolling (Costa's same message): separate item.
 - The time-to-kill table: separate item.
+
+## v1.1 probe update (10 Dec, after the PC run on x_j125)
+PC: SHIPLEFT + ROCKFIT green, reds red; GSWEEP flagged 47 AnvilWallChunk_* bodies "undrawn". The v1 draw test only looked for meshes in the
+collider's own branch of the scene, so walls drawn by merged meshes elsewhere read as undrawn. v1.1 `gsweep.gd` (files/tests/v68groundsweep/,
+replace it; the game code is unchanged) measures against the DRAWN SURFACE itself: every visible mesh round a hit is copied as triangles on a
+spare layer and a ray reads its top. A collider is UNDRAWN when >= 8 m2 of it (GS_AREA) stands > 0.5 m (GS_DY) above that surface.
+Cloud v1.1 (fold2 tree, Anvil + east box): the door walls show as NOTHING_DRAWN without shipcoll and are gone with it. Anvil buildings show
+real looseness: vehicle depot 288 m2 of collision 0.5-2.1 m above its drawn roof, air pad 12 m2 (1.6 m), command 36 m2. Wall chunks are
+not in the fold2 tree, so the PC run decides whether they are a probe miss or a real wall-above-mesh gap.
+PC rerun: just the 3 GS bands (or one row with GS_BOX=-300,-300,300,300 for Anvil only, ~1 min).
