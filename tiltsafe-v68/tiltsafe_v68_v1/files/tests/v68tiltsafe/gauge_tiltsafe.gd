@@ -1,0 +1,35 @@
+## TILTSAFE gauge (tiltsafe_v68, 10 Dec 2026; fiction: a video game). godot --headless --path <tree> --script res://tests/v68tiltsafe/gauge_tiltsafe.gd
+## Pure arms on the real touchdown rule (deadstick.gd outcome) and the real upset hook. Verdict: TILTSAFE: PASS|FAIL.
+extends SceneTree
+const DS := preload("res://fps/v66/crash/deadstick.gd")
+const TS := preload("res://fps/v68/tiltsafe/tiltsafe.gd")
+var ok := true
+
+func _row(name: String, env: String, sink: float, tilt: float, gfrac: float, want: String) -> void:
+	OS.set_environment("REACH_TILTSAFE_V68", env)
+	var o: Dictionary = DS.outcome(sink, tilt, gfrac)
+	var good := String(o.outcome) == want
+	ok = ok and good
+	print("TILTSAFE %s (switch %s): sink %.0f m/s, tilt %.0f deg, ground %.2f -> %s (worst %s, severity %.2f), want %s: %s" % [name, env, sink, tilt, gfrac, o.outcome, o.worst, float(o.severity), want, "PASS" if good else "FAIL"])
+
+func _initialize() -> void:
+	var red := OS.get_environment("REACH_TILTSAFE_CONTROL") == "old"
+	_row("slow nose-in, old rule", "off", 2.0, 80.0, 0.02, "fatal")
+	_row("slow nose-in", "on", 2.0, 80.0, 0.02, "hard")
+	_row("slow 50 deg bank", "on", 4.0, 50.0, 0.05, "hard")
+	_row("gentle level", "on", 1.0, 5.0, 0.01, "belly")
+	_row("fast sink", "on", 30.0, 80.0, 0.02, "fatal")
+	_row("fast slide", "on", 2.0, 10.0, 0.9, "fatal")
+	OS.set_environment("REACH_TILTSAFE_V68", "on")
+	var up_on := TS.upset_disables()
+	OS.set_environment("REACH_TILTSAFE_V68", "off")
+	var up_off := TS.upset_disables()
+	var g := (not up_on) and up_off
+	ok = ok and g
+	print("TILTSAFE upset hook: on -> disables %s, off -> disables %s: %s" % [up_on, up_off, "PASS" if g else "FAIL"])
+	var src := FileAccess.get_file_as_string("res://fps/v66/enginedmg/engines.gd")
+	var w := src.contains("tiltsafe.gd\").upset_disables()") and FileAccess.get_file_as_string("res://fps/v66/crash/deadstick.gd").contains("tiltsafe.gd\").cap(")
+	ok = ok and w
+	print("TILTSAFE hooks wired in engines.gd + deadstick.gd: %s" % ("PASS" if w else "FAIL"))
+	print("TILTSAFE: %s%s" % ["PASS" if ok else "FAIL", " (red control=old)" if red else ""])
+	quit(0 if ok else 1)
