@@ -25,6 +25,8 @@ Fiction: a video game. Costa, 10 Dec 2026, playing V68_2: the Bull's damage smok
 - Review pictures: `tests/v68vehsmoke/mad_sheet.gd` (window) + `tools/make_sheet.py` = one contact sheet of every listed vehicle burning. stills/MAD_SHEET_v4.png.
 - Amalgam vehicles and aircraft stay on the `_default` row / the craft centre until someone bakes them the same way.
 
+- v6 (Costa 10 Dec 18:18Z: "make sure they aren't point fires, meaning they move and seem dynamic"): every fire is a patch, not a point. Three tongues wander over the patch (10% of half size, 0.3 to 1.5 m; bigger on wrecks), each flaring and dying back on its own beat; flames lean and stretch downwind and trail a moving vehicle; sparks fly off and fall; a soft glow flickers at the hottest tongue; the flame picture itself boils (time-animated noise). Shared code (`_feed_fire`, fire shader, flame draw loop), so every vehicle and every later row (Amalgam, aircraft) gets it. Knobs: `fire.tongues, patch_share, patch_m, wander_mps, wind_lean, sway, sparks_per_s, glow_alpha`. Gate VS-DYNAMIC, red `pointfire`. Game files changed vs v5: vehsmoke.gd, vehsmoke.json only (no new hooks). Clip: stills/v6_bull_fire.mp4.
+
 ## Apply
 ```
 python tools/patch_vehsmoke_v68.py <source_root> --check
@@ -33,7 +35,7 @@ python tools/patch_vehsmoke_v68.py <source_root>
 9 hooks: vehdmg_v58.gd (4), v66/crash/mgr.gd (4), systems/effects.gd (1). Each falls through to the old stamp when the switch is off. Idempotent, keeps CRLF/LF, refuses on a missing anchor. New files: fps/v68/vehsmoke/vehsmoke.gd, data/v68/vehsmoke.json, tests/v68vehsmoke/. No new assets, no import pass.
 
 ## Tests
-- `tests/v68vehsmoke/vehsmoke_gauge.gd` (headless, desert row, about 45 s, needs REACH_SURVIVAL_V67=off): VS_MODE on|off, reds VS_CONTROL=samey|thick|front|noview|fire25. Rows in tools/cloud_rows.json.
+- `tests/v68vehsmoke/vehsmoke_gauge.gd` (headless, desert row, about 45 s, needs REACH_SURVIVAL_V67=off): VS_MODE on|off, reds VS_CONTROL=samey|thick|front|noview|fire25|pointfire. Rows in tools/cloud_rows.json.
 - Cloud 10 Dec (V68 fold2 tree): on PASS, off PASS, 5 reds FAIL as wanted (v2). Logs in cloud_results/.
 - `tests/v68vehsmoke/look.gd`: look sheet of the four states on plain boxes (needs a window), for tuning the json.
 

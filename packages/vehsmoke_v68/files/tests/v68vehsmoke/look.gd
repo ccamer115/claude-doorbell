@@ -47,6 +47,10 @@ func _initialize() -> void:
 	cam.fov = 62
 	cam.position = Vector3(0, 7.0, 36.0)
 	cam.look_at_from_position(cam.position, Vector3(0, 6.0, 0))
+	if OS.get_environment("VS_LOOK_CLOSE") != "":
+		var bx := -27.0 + 18.0 * int(OS.get_environment("VS_LOOK_CLOSE"))
+		cam.fov = 50
+		cam.look_at_from_position(Vector3(bx + 4.0, 4.6, 13.0), Vector3(bx, 3.6, 2.5))
 	cam.make_current()
 	_run.call_deferred()
 func _run() -> void:
@@ -55,13 +59,26 @@ func _run() -> void:
 	for f in 420:
 		await process_frame
 		t += 1.0 / 60.0
-		if t >= 0.14:
-			t -= 0.14
+		if t >= 0.09:
+			t -= 0.09
 			for i in 4:
-				VS.puff(g, 100 + i * 37, Vector3(-27.0 + 18.0 * i, 3.0, 2.5), 6.13, i, 0.14)
+				VS.puff(g, 100 + i * 37, Vector3(-27.0 + 18.0 * i, 3.0, 2.5), 6.13, i, 0.09)
 				if i == 1 or i == 2:
-					VS.fire(g, 100 + i * 37, Vector3(-27.0 + 18.0 * i, 2.7, 2.5), 6.13, i, 0.14)
+					VS.fire(g, 100 + i * 37, Vector3(-27.0 + 18.0 * i, 2.7, 2.5), 6.13, i, 0.09)
 	await RenderingServer.frame_post_draw
 	root.get_texture().get_image().save_png(OS.get_environment("VS_LOOK_OUT"))
+	if OS.get_environment("VS_LOOK_FRAMES") != "":   # a run of frames, to judge motion
+		for f in 24:
+			for q in 4:
+				await process_frame
+				t += 1.0 / 60.0
+				if t >= 0.09:
+					t -= 0.09
+					for i in 4:
+						VS.puff(g, 100 + i * 37, Vector3(-27.0 + 18.0 * i, 3.0, 2.5), 6.13, i, 0.09)
+						if i == 1 or i == 2:
+							VS.fire(g, 100 + i * 37, Vector3(-27.0 + 18.0 * i, 2.7, 2.5), 6.13, i, 0.09)
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_png("%s/f%02d.png" % [OS.get_environment("VS_LOOK_FRAMES"), f])
 	print("LOOK saved, counters %s" % str(VS.counters))
 	quit(0)
