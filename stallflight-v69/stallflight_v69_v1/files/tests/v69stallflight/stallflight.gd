@@ -79,6 +79,7 @@ class Rig extends Node3D:
 
 
 var arm := ""
+var must_arm := ""   # the MUST row this run is judged by (boost on a fixed-wing craft: boost_fixedwing)
 var control := ""
 var tuning: Dictionary = {}
 var game: FakeGame = null
@@ -94,7 +95,7 @@ const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "lon
 var sets: Dictionary = {}
 const MUST := {"unit": ["UNIT-ALTFADE", "UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
 	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
-	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
+	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "boost_fixedwing": ["BOOST-FIXEDWING-NONE"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
 
 
 func _initialize() -> void:
@@ -164,7 +165,7 @@ func _f(n: int) -> void:
 
 
 func _done() -> void:
-	for tag in MUST.get(arm, []):
+	for tag in MUST.get(must_arm if must_arm != "" else arm, []):
 		if not ran.has(tag):
 			bad.append(tag + "(never ran)")
 	var line := "STALLFLIGHT-%s%s: %s" % [arm.to_upper(), ("[" + craft_id + "]") if craft_id != "dropship" else "", "PASS" if bad.is_empty() else "FAIL " + ",".join(bad)]
@@ -387,6 +388,18 @@ func arm_topspeed() -> void:
 
 func arm_boost() -> void:
 	await spawn(6000.0, 0.0, 0.0, 0.0, 1.0)
+	if rig.craft.get("dropmode_v65") == null and control != "autoboost" or (control == "fixedkick"):
+		# a fixed-wing craft (no HOVER mode) has no Shift kick by Costa's ruling: it takes off on its wheels (rolltakeoff_v69). Shift held 4 s: nothing fires.
+		must_arm = "boost_fixedwing"
+		var n := 0
+		rig.shift = true
+		for i in 240:
+			await physics_frame
+			if bool(rig.rec[-1].bo):
+				n += 1
+		_check("BOOST-FIXEDWING-NONE", n == 0 and rig.craft.get("dropmode_v65") == null, "no HOVER mode on this craft: Shift held 4 s from a standstill, the entry kick fired on %d ticks (fixed-wing craft take off on their wheels)" % n)
+		notes.append("fixed-wing: judged by BOOST-FIXEDWING-NONE")
+		return
 	var n_bo := 0
 	var n_free := 0
 	var v_bo_max := 0.0

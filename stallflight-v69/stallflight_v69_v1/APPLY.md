@@ -169,6 +169,11 @@ then as they get like above a kilometer or something, it goes down to 1.4, 1.2 t
   15 s later), `climb --craft=bombard` PASS (44.5 s); red `--set=alt_fade_from_m=0` FAILS. `unit` has UNIT-ALTFADE. All other arms PASS.
 - Not checked in the game. Above 4 km a fighter has its ordinary engines and cannot hold level under about 150 m/s (Sabre).
 
+## v1.4a (10 Dec 02:25Z: PC R8 on v1.3b: `boost` FAILED on Sabre and Bombard with "ran for 0.0 s")
+Not a bug: fixed-wing craft have no HOVER mode, so by Costa's ruling they get no Shift kick (they take off on their wheels). The arm now
+says so: on a craft with no HOVER mode `boost` is judged by one check, BOOST-FIXEDWING-NONE (Shift held 4 s, the kick never fires):
+Sabre and Bombard PASS in the cloud; red `--arm=boost --control=fixedkick` (Drawbridge judged as fixed-wing) FAILS.
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.
