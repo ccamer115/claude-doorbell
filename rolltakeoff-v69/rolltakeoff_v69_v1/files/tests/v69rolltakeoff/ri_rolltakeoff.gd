@@ -370,7 +370,8 @@ func _run() -> void:
 	var yaw := atan2(-rtk_s_dir.x, -rtk_s_dir.z)   # basis.-z = the nose = the strip direction
 	var parked_at := (craft as Node3D).global_position
 	if dn != null and dn.has_method("_put"):
-		dn.call("_put", craft, Vector3(rtk_s_start.x, 0.0, rtk_s_start.z), yaw)   # the game's own parking call (what _park uses at load)
+		var inset := 40.0 if rtk_strip_arg != "" else 0.0   # v1.7: a named strip: park 40 m in from its end so the tail wheels stand on the strip too (the Bombard hung its rear pair off end A of the 1,100 m strip)
+		dn.call("_put", craft, Vector3(rtk_s_start.x + rtk_s_dir.x * inset, 0.0, rtk_s_start.z + rtk_s_dir.z * inset), yaw)   # the game's own parking call (what _park uses at load)
 		notes.append("craft laid on the strip with DesertGame._put (the game's own parking call), from %s" % str(parked_at.round()))
 	else:
 		notes.append("no DesertGame._put: craft NOT moved, flown from where the game parks it %s" % str(parked_at.round()))
@@ -705,6 +706,8 @@ func rtk_row_boost() -> void:
 	var cut := 1.0 - float(res.get("d", 0.0)) / maxf(1.0, base_d)
 	rtk_chk("RT-BOOST-BURNED", bool(res.get("lift", false)) and float(b.burn_s) >= 1.0 and int(b.push_ticks) >= 30 and BO.on(),
 		"Shift held W-down to lift-off: the controller's boost_active true %.2f s on the roll (first at %.2f s), module push applied on %d roll ticks (largest push %.2f g, table %.1f g), bar %.2f at the end of the roll (lowest %.2f), HUD word seen '%s' (expected '%s'); the roll's HUD line during the burn, 1 s samples: %s" % [float(b.burn_s), float(b.first_t), int(b.push_ticks), float(b.g_max), float(spec.get("add_g", 0.0)), float(b.bar_end), float(b.min_bar), String(b.word), word, str(b.msgs)])
+	rtk_chk("RT-BOOST-WORD", String(b.word).begins_with(word + " · ") and String(b.word).contains("flying speed"),
+		"v1.7: the roll's HUD line during the burn reads '%s' (wants the boost word '%s' first and the flying speed still on it)" % [String(b.word), word])
 	rtk_chk("RT-BOOST-SHORTER", bool(res.get("ok", false)) and bool(base.get("ok", false)) and cut >= want_cut,
 		"run to lift-off with Shift %.0f m / %.1f s (lift-off %.1f m/s) vs without %.0f m / %.1f s (lift-off %.1f m/s): %.1f %% shorter, %.1f s quicker (needs %.0f %%); %s" % [float(res.get("d", 0.0)), float(res.get("t", 0.0)), float(res.get("spd", 0.0)), base_d, float(base.get("t", 0.0)), float(base.get("spd", 0.0)), cut * 100.0, float(base.get("t", 0.0)) - float(res.get("t", 0.0)), want_cut * 100.0, how])
 	rtk_chk("RT-BOOST-NO-ASSIST", bool(res.get("lift", false)) and float(b.rot_pre) < 1e-3,
@@ -1082,10 +1085,14 @@ func rtk_row_land() -> void:
 	_where = "land place"
 	var g0 := float(Terrain.height_at(rtk_s_start.x, rtk_s_start.z))
 	if rtk_approach == "end":   # land the other way: the landing frame starts at the strip's far end and runs back toward where the craft was parked
-		rtk_s_start = Vector3(rtk_s_start.x + rtk_s_dir.x * rtk_strip_len, g0, rtk_s_start.z + rtk_s_dir.z * rtk_strip_len)
+		var ex := rtk_s_start.x + rtk_s_dir.x * rtk_strip_len
+		var ez := rtk_s_start.z + rtk_s_dir.z * rtk_strip_len
+		g0 = float(Terrain.height_at(ex, ez))   # v1.7: the far end's own height (the 1,100 m strip falls 13.4 m end to end)
+		rtk_s_start = Vector3(ex, g0, ez)
 		rtk_s_dir = -rtk_s_dir
 		_log("landing frame: from the strip END (%.0f, %.0f) back along %s (approach 'end'); ground behind the start rises (see APPROACH profile)" % [rtk_s_start.x, rtk_s_start.z, str(rtk_s_dir.snapped(Vector3.ONE * 0.001))])
 	var dir := rtk_s_dir
+	var g1 := float(Terrain.height_at(rtk_s_start.x + dir.x * rtk_strip_len, rtk_s_start.z + dir.z * rtk_strip_len))   # v1.7: the other end's height (graded strip)
 	var pos := Vector3(rtk_s_start.x - dir.x * 1200.0, g0 + 60.0, rtk_s_start.z - dir.z * 1200.0)
 	var tmax := -1e9
 	var clr_min := 1e9
@@ -1198,7 +1205,7 @@ func rtk_row_land() -> void:
 			var vh := Vector2(v3.x, v3.z).length()
 			var sink := -v3.y
 			var spd := v3.length()
-			var hw := (craft as Node3D).global_position.y - g0 - 0.1   # height over the strip plane (flat): about the wheel height
+			var hw := (craft as Node3D).global_position.y - lerpf(g0, g1, clampf(along / maxf(1.0, rtk_strip_len), 0.0, 1.0)) - 0.1   # height over the strip's own line (level before its start, then its grade): about the wheel height
 			var aoa := float(sfv.get("aoa", 0.0))
 			var nose := rad_to_deg(pitch_rad())
 			aoa_max = maxf(aoa_max, absf(aoa))

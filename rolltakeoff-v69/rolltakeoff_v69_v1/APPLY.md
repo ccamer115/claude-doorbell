@@ -1,4 +1,4 @@
-# rolltakeoff_v69 v1.6: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
+# rolltakeoff_v69 v1.7: rolling wheeled takeoff for fixed-wing craft (package for Claude 1)
 
 Fiction: Project Reach is a video game. Ruling (Costa, 9 Dec 2026 22:05Z): "For flying vehicles let's make them take off like normal ones, with
 their landing wheels rolling until they gain the lift they need." Built 9 Dec 2026 by a cloud thread, on top of `stallflight_v69` v1.3.
@@ -127,3 +127,20 @@ INSTALLED rolltakeoff.gd: rerun it after recopying this module).
 - FINDING (Moth, id banshee), `rt_moth_dash` = SKIP: with stallflight_v69 ON the Moth cannot take off at all. It has no HOVER mode and no wheels: Space hovers it up about 3 m,
   then it is in FLIGHT at 0 m/s, drops, "HIT at 6 m/s", ends DISABLED. Three real-input tries, same end. The DASH checks are written but have never run.
   Stall flight must not go ON for the Moth until it has a way into the air (a hover mode, a launch kick, or leaving it off the stall-flight list).
+
+## v1.7 (10 Dec 2026, 13:20Z) - later sections win
+- HUD: with boost_v69 folded, the roll's flight line keeps the boost word while it burns: `AFTERBURNER · 3.2 s left · 84 m/s · flying speed 96`
+  (rolltakeoff.gd `_roll`; no dependency on boost.gd: it reads boost_active + the line boost's `roll_done` just wrote). The boost patcher's two
+  anchors in this module are unchanged. APPLY ORDER unchanged: stallflight, rolltakeoff, boost (rerun the boost patcher after re-copying this module:
+  `--revert`, copy, apply).
+- New check RT-BOOST-WORD in rt_boost_takeoff (the nopush red fails it too).
+- STRIP MOVED (RIDGEFIX_V68 v1.4): the desert rows now use `--strip=-1030,1580,38,1100` (end A (-1368.6,2013.4) to end B, 13.4 m fall).
+  The rows need ridgefix v1.4 applied in the tree (v1.3 has no strip there). Row changes: the craft parks 40 m in from the strip end
+  (the Bombard hung its rear wheels off end A and never settled); the landing pilot measures height over the strip's own grade.
+  Takeoff runs A to B (downhill), landing comes in over B and rolls uphill toward A.
+- Cloud, new strip (stallflight v1.4f + boost v1.1 + ridgefix v1.4, driver v2.15): ri_rows_land_cloud.json 6/6 as wanted,
+  ri_rows_boost_cloud.json 8 fighter rows as wanted (Moth rows SKIP as before, last run on the old strip).
+  Sabre: lift-off 957 m from the end line without Shift, 697 m with; lands and stops at 729 m. Bombard: 750 m, 586 m with Shift; stops at 750 m.
+  Flat gauge: 20 arms PASS, red FAIL. Results: RI_ROWS_V17_CLOUD_2026-12-10.txt.
+- MOTH: a per-craft stall-flight skip is NOT a one-line data change. StallV69.applies() has no per-craft key (checked v1.4f c5ca73e);
+  it needs a small code change in stallflight (e.g. values.skip list read in applies). Not made here: that module is not this package's.

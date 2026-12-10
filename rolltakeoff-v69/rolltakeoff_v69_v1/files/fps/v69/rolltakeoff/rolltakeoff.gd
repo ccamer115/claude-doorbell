@@ -481,6 +481,12 @@ static func _roll(c, s: Dictionary, dt: float, cmd: Dictionary, space_edge: bool
 	c.load_value = clampf(0.3 + float(s.thr) * 0.4, 0.1, 1.0)
 	c.look_yaw = n3.rotation.y
 	c.look_pitch = n3.rotation.x
+	# v1.7: a boost add-on (boost_v69) may have set boost_active and its own flight line just above; keep its word on the HUD
+	var burn := PackedStringArray()
+	if bool(c.boost_active):
+		burn = String(c.flight_message).split(" · ")
+		if burn.size() != 3 or not burn[2].ends_with("s left"):
+			burn = PackedStringArray()
 	s.load = wl
 	s.aoa = float(r.aoa)
 	if c.get("model") != null and c.model is Node3D:
@@ -504,6 +510,8 @@ static func _roll(c, s: Dictionary, dt: float, cmd: Dictionary, space_edge: bool
 	var lo: float = s.fly   # the speed it can fly away at (thrust covers the drag of carrying its weight), not the bare stall speed
 	if braking:
 		c.flight_message = "BRAKING · %d m/s" % int(spd)
+	elif burn.size() == 3:
+		c.flight_message = "%s · %s · %d m/s · flying speed %d" % [burn[0], burn[2], int(spd), int(ceil(lo))]
 	elif not rot_ok:
 		c.flight_message = "ROLL · %d m/s · flying speed %d · S at idle brakes" % [int(spd), int(ceil(lo))]
 	elif wl > 0.02:
