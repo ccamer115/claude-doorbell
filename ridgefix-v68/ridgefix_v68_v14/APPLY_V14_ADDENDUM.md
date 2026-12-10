@@ -14,3 +14,12 @@ The splat0/splat1 .import stubs now set process/fix_alpha_border=false. splat0 k
 rewrote RGB wherever alpha was 0, wiping the packed gravel on about 60% of the P2 road and 25% of P1 (found by the tactical-map thread, in game).
 If v1.3/v1.4 was already applied on the PC: set the flag to false in data/v68/ridgefix/splat0_4m.png.import and splat1_4m.png.import, then re-import.
 The V67 data/v67/desertrim splat stubs carry the same flag: their existing Rim roads may have the same loss (not changed here).
+
+## v1.4.2 (13:00Z): V66/V67 splat stubs too (switchless data fix)
+apply now also flips process/fix_alpha_border to false in data/v67/desertrim/ and data/v66/desert/ splat0_4m.png.import + splat1_4m.png.import
+(in place, uids kept). No switch: it only stops the import from wiping gravel; the pngs are unchanged. Needs the import pass.
+Proof (results/v142_splatchk/SPLATCHK.txt): the existing Rim roads lost 413 of 1123 gravel points in the import before (ramp_P2 121/197),
+0 after; ridgefix roads 627/1537 before, 0 after. PC gate after the import pass:
+  godot --headless --script res://tests/v68ridgefix/splat_check.gd -- --dir=res://data/v67/desertrim/   -> SPLATCHK: PASS
+  godot --headless --script res://tests/v68ridgefix/splat_check.gd -- --dir=res://data/v68/ridgefix/    -> SPLATCHK: PASS
+Red: run the same before the import pass (or with the flag back to true): SPLATCHK: FAIL.

@@ -29,6 +29,15 @@ for root, _, files in os.walk(os.path.join(HERE, "tree")):
         s = os.path.join(root, f); rel = os.path.relpath(s, os.path.join(HERE, "tree"))
         d = os.path.join(SRC, rel); os.makedirs(os.path.dirname(d), exist_ok=True); shutil.copy2(s, d); print("copied", rel)
 B = os.path.join(SRC, "data", "v67", "desertrim"); D = os.path.join(SRC, "data", "v68", "ridgefix")
+# v1.4.2 (switchless data fix): the V66/V67 splat import stubs had fix_alpha_border=true; splat0 keeps strata in ALPHA, so the import wiped the
+# packed gravel on ~37% of the Rim road points (SPLATCHK). Flip the flag in place (uid kept). Needs the import pass, like the v68 pngs.
+for _d in (B, os.path.join(SRC, "data", "v66", "desert")):
+    for _f in ("splat0_4m.png.import", "splat1_4m.png.import"):
+        _p = os.path.join(_d, _f)
+        if os.path.exists(_p):
+            _t = open(_p).read(); _n = _t.replace("process/fix_alpha_border=true", "process/fix_alpha_border=false")
+            if _n != _t:
+                open(_p, "w").write(_n); print("splat stub fixed", os.path.relpath(_p, SRC))
 os.makedirs(os.path.join(D, "viewer"), exist_ok=True)
 for f in ("desert_map.json", "cover_plan.json"):
     shutil.copy2(os.path.join(B, f), os.path.join(D, f))
@@ -66,4 +75,4 @@ for f in ("splat0_4m.png", "splat1_4m.png", "groundcolor_4096.png", "preview_hei
     open(os.path.join(D, f + ".import"), "w").write(txt)
 print("sha height_2m.r16", sha(os.path.join(D, "height_2m.r16")))
 print("sha nav_soldier.bin", sha(os.path.join(D, "nav_soldier.bin")))
-print("RIDGEFIX-APPLY: PASS v1.4 - now run the Godot import pass (4 new pngs) (cloud shas in EXPECTED_SHAS.txt; a differing sha is OK if the gate rows pass)")
+print("RIDGEFIX-APPLY: PASS v1.4.2 - now run the Godot import pass (4 new pngs) (cloud shas in EXPECTED_SHAS.txt; a differing sha is OK if the gate rows pass)")
