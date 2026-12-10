@@ -1,7 +1,7 @@
 ## V68 BULLTRACK treadroll_v68: the Bull's tread bands and road wheels roll with each pod's ground speed. Fiction: a video game.
 ## Cause: veh_treads_v58 moves TreadShoe* nodes; the R5 Bull (Scorpion_R5.glb) has none, so vd_pods stayed empty and nothing moved. R5 carries its own
 ## drive rig instead (Astra's "Track drive" clip): TREAD_n meshes with blend shapes "Tread travel 1-4" (target k = the band moved (k+1) x step; bottom run
-## rearward, top run forward) and WHEEL_n_m nodes under the same SUSPENSION_n pod that turn about their own X.
+## rearward, top run forward) and WHEEL_n_m nodes (v2: the Rhino, Grizzly and Wolverine R5 name theirs TRACK_*) under the same SUSPENSION_n pod that turn about their own X.
 extends RefCounted
 
 const L := preload("res://fps/v68/bulltrack/loader.gd")
@@ -18,7 +18,7 @@ static func build(veh: Node) -> void:
 		var c: Node = stack.pop_back()
 		for k in c.get_children():
 			stack.append(k)
-		if c is MeshInstance3D and String(c.name).begins_with("TREAD") and (c as MeshInstance3D).mesh != null and (c as MeshInstance3D).mesh.get_blend_shape_count() >= 4:
+		if c is MeshInstance3D and (String(c.name).begins_with("TREAD") or String(c.name).begins_with("TRACK")) and (c as MeshInstance3D).mesh != null and (c as MeshInstance3D).mesh.get_blend_shape_count() >= 4:
 			var pod: Node = c.get_parent()
 			var wheels: Array = []
 			for w in pod.get_children():
@@ -45,7 +45,7 @@ static func tick(veh: Node, dt: float) -> void:
 		return
 	ticks += 1
 	var frozen: bool = L.control() == "frozen"
-	var step: float = float(L.value("tread_step_m", 0.0687))
+	var step: float = float((L.value("tread_step_by_actor", {}) as Dictionary).get(String(veh.row.get("id", "")), L.value("tread_step_m", 0.0687)))
 	var pitch: float = step * 5.0
 	var fwd: Vector3 = -(veh as Node3D).global_basis.z   # the body's nose is -Z
 	var lv: Vector3 = veh.linear_velocity

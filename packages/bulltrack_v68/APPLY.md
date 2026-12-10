@@ -33,3 +33,14 @@ Reds: `BT_MODE=off`, `REACH_BULLTRACK_CONTROL=frozen` (BT-TREAD fails), `=level`
 - In headless the forward action did not register the injected W key, so the gauge also drives through the game's own qa command path (`demo.qa_mode` + `test_command`).
 - Survival mode puts the motor-pool Bull away (layer 0, not processed), so the rows set `REACH_SURVIVAL_V67=off`. The vehicle code is the same as for a pad-bought Bull.
 - Seen, not changed: desert prop boxes (DesertGame StaticBody3D, about 2.3 m) on slopes are within the 2.9 m climb reach, so the Bull perches on them. That is climb_v61's existing behaviour; the gauge picks a slope without one.
+
+## v2 (10 Dec ~02:45Z): the Rhino, Grizzly and Wolverine tracks roll too
+- Their R5 packages name the tracks `TRACK_*`, not `TREAD*`. Each has the same 4 "Tread travel" shapes, measured on the straight runs: Rhino 0.0685 m per step (6 tracks), Grizzly 0.0685 (4), Wolverine 0.0696 (2). The Bull is 0.0687. These are in `tread_step_by_actor`. The Elephant R5d's `TRACK_*` have no blend shapes, so there is nothing to drive.
+- **Files only. The vehicle_v58.gd anchors are the same as v1**, which is already in V68_1. Copy over v1: `fps/v68/bulltrack/treadroll.gd`, `data/v68/bulltrack.json`, `tests/v68bulltrack/bulltrack_gauge.gd`. (Or run the patcher on a clean tree; it reports "already patched" on a v1 tree and still copies nothing, so copy those 3 files by hand there.)
+- Gauge v2: `BT_ACTOR` = scorpion | rhino | grizzly | wolverine. It finds the driver seat by role (the Rhino's is "operator"), BT-STEP drives 10 s and wants the tail past the block, and `BT_STEP_INFO=1` prints the step instead of judging it.
+- Cloud 12/12 (cloud_results_v2/):
+  - On: every model lies on a 10-11.5 degree slope within 0.23 m and drives 14.5-17.9 m up it in 5 s; tracks run at 1.00-1.02x ground speed.
+  - Off: the low end floats 1.35-2.77 m (Rhino 2.77 m).
+  - Frozen and level reds fail on the Rhino and on the Bull.
+- **Finding, not changed:** the Rhino stops at a 0.9 m block with the switches on AND off (14.9 m both ways), so that is an existing climb limit for the 60 t Rhino, not this fix. That's why its BT-STEP is INFO.
+- PC rows: `PC_ROWS_V2.bat` (8 rows, about 1.5 min each).
