@@ -314,6 +314,11 @@ func _run() -> void:
 		print("GSWEEP UNDRAWN %s %s at %s up %.2f cells %d layer %d: %.0f m2 stands > %s m above the drawn surface (%d of %d rays checked), worst %.2f m at %s (%s)" % [w.kind, w.path, str(w.first), float(w.max_up), int(w.cells), int(w.layer), float(w.over_m2), _env("GS_DY", "0.5"), int(w.get("over", 0)), int(w.get("checked", 0)), float(w.get("worst_dy", 0.0)), str(w.get("worst_at", [])), String(w.drawn)])
 	for w in loose:
 		print("GSWEEP LOOSE %s %s at %s: %.0f m2 of its collision stands > %s m above its own drawn surface, worst %.2f m at %s (%s)" % [w.kind, w.path, str(w.first), float(w.over_m2), _env("GS_DY", "0.5"), float(w.get("worst_dy", 0.0)), str(w.get("worst_at", [])), String(w.drawn)])
+	var city_loose := 0
+	for w in loose:
+		if String(w.path).find("CityCollision") >= 0:
+			city_loose += 1
+	print("GSWEEP city_loose %d (damaged-ruin collision over its art; citycoll_v68 on = 0)" % city_loose)   # v1.3
 	print("GSWEEP terrain mismatches %d (first 20: %s)" % [terr.size(), str(terr.slice(0, 20))])
 	print("GSWEEP done rays %d miss %d colliders %d undrawn %d loose %d terr %d in %.0f s" % [nrays, nmiss, colliders.size(), undrawn.size(), loose.size(), terr.size(), (Time.get_ticks_msec() - t_start) / 1000.0])
 	var outp := _env("GS_OUT", "user://gsweep.json")

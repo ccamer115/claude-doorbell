@@ -70,3 +70,33 @@ PC rerun: just the 3 GS bands (or one row with GS_BOX=-300,-300,300,300 for Anvi
   and the crash-site Drawbridge hull + wing. These are a second kind of "invisible bump" (in ruins, not open sand); next fix candidate.
 - On x_j125 the sensor tower (12-21 m) and shield tower (19 m) LOOSE spots are thin masts (the drawn top a ray finds sits lower than the
   collision box). Worth a look when those buildings come back.
+
+## v1.3: citycoll_v68 (damaged-ruin collision fitted to the art) + Anvil tower check (10 Dec)
+**Cause.** fps/v66/desert/cities.gd `_shell`: a damaged, not-enterable city shell gets ONE solid box over its whole ground storey
+(f0 .. f0+3.5 m). When only one storey survives, the slab drawn on top of that box is the broken one (a frame round a random hole), so
+through the hole you see the ground-storey floor while the collision is a flat lid 3.5 m up: an invisible block inside the ruin
+(55 buildings map-wide, 80-150 m2 each in the v1.2 LOOSE list).
+**Fix (switch citycoll_v68, ON in data/v68/citycoll/citycoll.json, env REACH_CITYCOLL_V68=on|off wins).** That ground-storey solid
+is built as the four boxes round the hole (the same rectangles as the drawn broken slab), so the hole is open down to the floor.
+The hole is recorded, not re-rolled: cities.gd's random numbers (and so every building's look) are unchanged. Buildings with a
+whole slab over the box and every other kind are untouched. Off = one box as before.
+**Apply.** Copy files/ over the tree (adds fps/v68/citycoll/, data/v68/citycoll/, gsweep.gd v1.3), then re-run
+`python tools/patch_groundsweep_v68.py <tree>`: desert_game_node.gd reports "already applied", cities.gd gets 2 hooks
+(# V68 CITYCOLL). `--check` first if you like; it fails loudly if V68_2's cities.gd differs from fold2's.
+**Gauge.** gsweep.gd v1.3 prints `GSWEEP city_loose N` (city collision > 0.5 m above its own drawn art over >= 8 m2).
+Cloud (fold2 + ridgefix v1.3): ruin box A (-1600,-3500 .. -1000,-3000) off 13 / on 0; box B (1100,700 .. 1700,1300) on 0;
+whole map on: see cloud_results/v13_city/. Red = REACH_CITYCOLL_V68=off (city_loose > 0).
+**Gameplay note.** The hole is now a real 3.5 m pit into a shuttered room, as drawn. Someone who drops into it on foot may not
+climb out. Rare (the ruin tops are 3.5 m up), but worth watching in Costa's drive check.
+**Cost.** Static, built once at load: 4 boxes instead of 1 for the split buildings. Frame-time hold row in PC_ROWS.bat (rendered).
+
+**Anvil sensor/shield tower gaps (PC: ~19-21 m): REAL, not the test gap.** Checked straight against the GLBs (trimesh rays on
+assets/c2/anvil_v66/buildings/*.glb vs the art's own collision boxes in anvil_collision_art.json; cloud_results/v13_city/
+anvil_tower_artgap.txt). Same numbers as the PC: sensor tower 14 m2 over 0.5 m, worst 21.5 m; shield tower 16 m2, worst 19.1 m;
+supply depot 39 m2, worst 12.0 m. It is slack in the hand-made collision boxes at the TOPS: square box corners round the round/
+tapered antenna and emitter heads (every tower box has art under >= 60 % of its top), and two supply-depot boxes round the crane boom at
+12-13 m (art under only 26 % and 39 % of their tops). With nothing under those corners the probe reads down to the platform or ground,
+hence 19-21 m. Effect: bullets, rockets and low flyers can clip invisible corners at 12-23 m. Not reachable on foot or by ground
+vehicles. Not fixed here (it is the approved art's own collision); fix = trim those boxes to the art, ~1 h, on request.
+Whole map, citycoll on (survival + ridgefix on): city_loose 0 in all 3 bands, undrawn 0, terr 0; LOOSE down from 60 to 5 (Anvil vehicle
+depot 288 m2 / 2.1 m, air pad 12 m2, command 36 m2, crash-site Drawbridge hull 60 m2 / 5.9 m + wing 8 m2). Those 5 are left as listed.
