@@ -217,6 +217,15 @@ Tree: V68 fold2 + PC_BATCH 08/08c + MOTH_V68d, then this package (patcher: both 
 - Cloud rerun of all 46 logic rows: with MOTH_V68d in the tree 46 of 46 as wanted; without MOTH 45 of 46, the one miss being the own-stall
   red, which needs MOTH's row to exist (run it only on a tree with MOTH).
 
+## v1.4f (10 Dec 12:50Z)
+- EXTRA THRUST INPUT for other packages (boost_v69): craft meta `sf69_extra_g` (g along the nose), set each tick by the writer, added
+  whatever the lever says, capped at `extra_g_max` (5), cleared every tick. Nothing in this package sets it. Cloud: `--arm=extra` PASS,
+  red `--set=extra_g_max=0` FAIL.
+- Moth under stall flight (with MOTH_V68e hovertrim on): MOTHFLY hover, z0, drop40 PASS; zspeed fails only its "climbing at the end" bar
+  (hands off after Z the old model climbed by itself; stall flight holds the nose and sinks a little: no assists). See
+  /mnt/project-files/MOTH_V68/MOTH_V68e_hovertrim/APPLY.md.
+- All 47 logic rows as wanted on the V68 tree; in-game rows rerun: see results-2026-12-10/stallflight_v1_4f/.
+
 ## Rows still owed
 PC: R4/R7 `sf_fly` and its two reds; R5 `sf_engine` and its red; R6 `sf_handover`; cloud: arm `boost` and its two reds. R8 the 8 arms (with `boost`; fighters have no HOVER mode so `boost` should FAIL BOOST-ON there, which is the rule) with `--craft=sabre`, `--craft=bombard`,
 `--craft=trebuchet` on the PC tree (real art, the build's speed table); R9 frame time on and off; R10 core gate with the switch off.

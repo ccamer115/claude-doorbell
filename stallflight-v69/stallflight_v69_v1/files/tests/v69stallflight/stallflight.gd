@@ -48,6 +48,7 @@ class Rig extends Node3D:
 	var craft = null
 	var pull := 0.0
 	var ease := 0.0
+	var extra := 0.0   # another package's extra thrust (g): written to the craft's meta every tick, as boost_v69 would
 	var tgt_on := false
 	var tgt := 0.0
 	var shift := false   # the pilot holds the Shift boost key
@@ -66,6 +67,8 @@ class Rig extends Node3D:
 				craft.request_pitch((deg_to_rad(clampf(tgt, now - 4.0, now + 4.0) - now) - float(craft.pitch_pending)) * 0.5)
 		if pull != 0.0 and (ease <= 0.0 or float(craft.get_meta("sf69", {}).get("aoa", 0.0)) < ease):   # ease: the pilot lets go of the pull above this angle of attack (deg)
 			craft.request_pitch(pull)
+		if extra > 0.0:
+			craft.set_meta("sf69_extra_g", extra)
 		var cmd: Dictionary = Inputs.command(false)
 		if shift:
 			cmd["boost"] = true
@@ -95,7 +98,7 @@ const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "lon
 var sets: Dictionary = {}
 const MUST := {"unit": ["UNIT-OWNSTALL", "UNIT-ALTFADE", "UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
 	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
-	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "boost_fixedwing": ["BOOST-FIXEDWING-NONE"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
+	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "extra": ["EXTRA-PUSH", "EXTRA-STOPS"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "boost_fixedwing": ["BOOST-FIXEDWING-NONE"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
 
 
 func _initialize() -> void:
@@ -194,6 +197,7 @@ func _run() -> void:
 		"nohelp": await arm_nohelp()
 		"boost": await arm_boost()
 		"entry": await arm_entry()
+		"extra": await arm_extra()
 		"flyseq": await arm_flyseq()
 		"trace": await arm_trace()
 		_:
@@ -581,6 +585,27 @@ func arm_flyseq() -> void:
 	_check("SEQ-THROUGH", phase >= 2, "hands off: nose 20 deg down after %.1f s" % ((t[1] - t[0]) / 60.0))
 	_check("SEQ-DIVE", phase >= 3 and (v_dive > 1.02 * top() or budget < 1e8), "40 deg dive: %.0f m/s (table top %.0f) after %.1f s and %.0f m under the stall" % [v_dive, top(), (t[2] - t[1]) / 60.0, y_stall - y_dive_end])
 	_check("SEQ-OUT", phase == 4, "pull-out: nose up to -5 deg %.1f s later at %.0f m/s, %.0f m under the dive's end (%.0f m under the stall)" % [(rig.rec.size() - t[2]) / 60.0, float(r9.v), y_dive_end - low, y_stall - low])
+
+
+## The extra-thrust input other packages use (craft meta "sf69_extra_g", set every tick): 1 g for 2 s at lever 0 gains speed against the same
+## flight without it, and the push ends the tick the writer stops. red: --set=extra_g_max=0
+func arm_extra() -> void:
+	await spawn(6000.0, 150.0, 0.0, 0.0, 0.0)
+	for i in 120:
+		await physics_frame
+	var v_plain := float(rig.rec[-1].v)
+	await spawn(6000.0, 150.0, 0.0, 0.0, 0.0)
+	rig.extra = 1.0
+	for i in 120:
+		await physics_frame
+	var v_push := float(rig.rec[-1].v)
+	rig.extra = 0.0
+	await physics_frame
+	await physics_frame
+	var left: bool = rig.craft.has_meta("sf69_extra_g")
+	var eg := float(rig.craft.get_meta("sf69", {}).get("extra_g", -1.0))
+	_check("EXTRA-PUSH", v_push - v_plain > 12.0 and v_push - v_plain < 22.0, "2 s at lever 0 from %.0f m/s: %.1f m/s without, %.1f with 1 g of extra thrust (1 g for 2 s is 19.6 m/s less the added drag)" % [150.0 * kk, v_plain, v_push])
+	_check("EXTRA-STOPS", not left and absf(eg) < 0.0001, "the tick after the writer stops: meta left %s, extra %.2f g" % [str(left), eg])
 
 
 func arm_nohelp() -> void:

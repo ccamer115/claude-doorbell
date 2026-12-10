@@ -283,6 +283,13 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
 	var tg := thrust_g(spd, top, base, st_g * f_fwd, val("thrust_fade_frac", 1.0))
 	var over := keep.duplicate()
 	over["damage_drag_g"] = 0.0
+	# EXTRA THRUST INPUT (for boost_v69 and other packages; nothing in this package sets it): craft meta "sf69_extra_g" = extra push along the nose in g
+	# for THIS tick, added on top of the lever's thrust whatever the lever says. Read and cleared here every tick, so a writer must set it each tick it wants it.
+	var extra_g := 0.0
+	if (c as Object).has_meta("sf69_extra_g"):
+		extra_g = clampf(float((c as Object).get_meta("sf69_extra_g")), 0.0, val("extra_g_max", 5.0))
+		(c as Object).remove_meta("sf69_extra_g")
+	s.extra_g = extra_g
 	over["thrust_g"] = tg
 	over["vref_mps"] = vr
 	over["drag_g"] = drag_g + (val("brake_drag_g", 0.4) if braking else 0.0)
@@ -296,6 +303,8 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
 	FF.override = keep
 	FF._cid = keep_cid
 	vel = r.vel
+	if extra_g > 0.0:
+		vel += (-b.z) * (extra_g * G * dt)
 	# --- TRANSITION: out of the takeoff or HOVER below flying speed, the lift jets carry what the wings cannot yet, once
 	var sup := 0.0
 	if bool(s.tr) or float(s.tr_k) > 0.0:
