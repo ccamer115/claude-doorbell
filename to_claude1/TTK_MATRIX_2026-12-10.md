@@ -53,7 +53,7 @@ Data: V68 laptop tree copy (pages/pcbatch/ttk_v68_data/, 298 files, L0 11 Dec 01
 1. **A tank shell does only 36 to infantry**, which is why a Highborn takes 7 shells (15 s). shellkill_v66 (J-97, "a direct hit kills") is **False** (flags_master.txt:1041), so a shell on a soldier counts as 3 rifle rounds of 12 (fps/v58/vehicle_v58.gd:1132-1137).
 2. **The Titan Beetle has the Wraith's 1000 hp** (data/v65/vehicles/scarab.json damage.hp_from "wraith"; data/v58/vehdmg.json). It dies to 5 Scorpion shells, sooner than a Cicada.
 3. **Small arms vs dropships are very long**: AR 445 rounds / 79 s on a Cicada. That's because small x0.3 (data/v66/crash.json craft.phantom). The AA gun takes 119 rounds / 15 s.
-4. **splashup_v66 is OFF** (flags_master.txt:1065). The +25 % shell damage Costa asked for in #65 isn't live. With it ON, a Cicada takes 8 shells (6 to disable).
+4. **splashup_v66 is OFF** (flags_master.txt:1065). The +25 % shell damage Costa asked for in #65 isn't live. With it ON, a Cicada takes 8 shells (7 to disable).
 5. **The Grizzly has no shell row**. With splashup OFF it falls back to 150, not the Scorpion's 160 that the #21 ruling asked for (fps/v58/vehdmg_v58.gd:267-269; data/v66/splashup.json grizzly_from).
 6. A Dragonfly bomb kills the player on foot in one direct hit (220 vs 170) and a Mongoose in one.
 
