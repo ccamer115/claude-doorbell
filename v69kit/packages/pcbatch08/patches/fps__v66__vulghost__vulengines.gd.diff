@@ -1,0 +1,77 @@
+--- master/fps/v66/vulghost/vulengines.gd
++++ fold/fps/v66/vulghost/vulengines.gd
+@@ -142,15 +142,32 @@
+ 	_assets()
+ 	var markers: Dictionary = load("res://fps/v66/craftw1/loader.gd").collision("vulture").get("markers", {})
+ 	var i := 0
+-	for name in NOZZLES:
+-		if not markers.has(name):
++	var EG = load("res://fps/v68/engglow/engglow.gd")
++	var seen := {}   # TRB-E2 (Claude2 7 Dec): old thrust names resolve through the E2 sockets file's aliases; one glow per nozzle
++	for name0 in NOZZLES:
++		var name: String = load("res://fps/v66/ffx02/loader.gd").socket_name(String(name0))
++		var sock: Node3D = _socket(c, name)   # TRB-E2 glow fix (Claude2 7 Dec): on E2 the jet rides the model's own nozzle socket (it tilts with the pivot)
++		if seen.has(name) or (sock == null and not markers.has(name)):
+ 			continue
+-		var p: Array = markers[name]
+-		var main: bool = String(name).contains("MAIN")
++		seen[name] = true
++		var main: bool = String(name0).contains("MAIN")
+ 		var root := Node3D.new()
+ 		root.name = "Jet_" + String(name)
+-		root.position = Vector3(float(p[0]), float(p[1]), float(p[2]))
+-		add_child(root)
++		var flow_l := Vector3(0, 0, 1)   # TRB-E2: the E2 socket's own +Z is the discharge
++		if sock != null:
++			sock.add_child(root)   # identity: at the nozzle, emitter-local +Z = the discharge
++			root.set_meta("socket", true)
++		else:
++			var p: Array = markers[name]
++			root.position = Vector3(float(p[0]), float(p[1]), float(p[2]))
++			var gs: Node3D = EG.socket(c, root.position) if EG.on() else null   # V68 ENGGLOW (engglow_sockets_v68): the jet rides the model's nozzle node
++			if gs != null:
++				flow_l = EG.flow(gs, (c as Node3D).global_basis.z)   # aft at rest, in the node's frame: it turns with the node (its pivot in HOVER)
++				gs.add_child(root)
++				root.transform = Transform3D.IDENTITY
++				sock = gs
++			else:
++				add_child(root)
+ 		var aim := Node3D.new()   # rotated to point the jet (local -Y of the cones = along the jet)
+ 		root.add_child(aim)
+ 		var r: float = v("main_radius_m", 0.75) if main else v("lift_radius_m", 0.95)
+@@ -191,7 +208,8 @@
+ 		lt.shadow_enabled = false
+ 		lt.light_energy = 0.0
+ 		root.add_child(lt)
+-		jets.append({"root": root, "aim": aim, "core": core, "plume": plume, "cm": cm, "pm": pm, "dm": dm, "disc": disc, "light": lt, "diamonds": diamonds, "r": r, "main": main, "i": i})
++		EG.register(c, aim, Vector3(0, -1, 0), "vulengines")
++		jets.append({"sock": sock != null, "flow_l": flow_l, "root": root, "aim": aim, "core": core, "plume": plume, "cm": cm, "pm": pm, "dm": dm, "disc": disc, "light": lt, "diamonds": diamonds, "r": r, "main": main, "i": i})
+ 		i += 1
+ 	dust = CPUParticles3D.new()
+ 	dust.name = "WashDust"
+@@ -230,6 +248,16 @@
+ 	add_child(dust)
+ 
+ 
++## TRB-E2 glow fix: the model's nozzle socket node for this name while E2 is the Vulture's model (null otherwise, or with
++## REACH_VULENGINES_SOCKETS=off, the gauge's red: the old rest-pose collision markers).
++static func _socket(c, name: String) -> Node3D:
++	if not load("res://fps/v66/ffx02/loader.gd").e2() or OS.get_environment("REACH_VULENGINES_SOCKETS") == "off":
++		return null
++	var m = c.get_node_or_null("Model")
++	var n = (m if m != null else c).find_child(name, true, false)
++	return n as Node3D
++
++
+ func _agl() -> float:
+ 	var from: Vector3 = craft.global_position + Vector3.UP * 0.5
+ 	var hit: Dictionary = craft.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + Vector3.DOWN * 60.0, 1, [craft.get_rid()]))
+@@ -269,6 +297,8 @@
+ 		# the jet direction in craft space: aft is +Z (the craft flies along -Z; the markers are in craft metres); the lift pair vector down hardest in HOVER, the mains less
+ 		var down_deg: float = lerpf(0.0, v("lift_down_deg", 72.0) if not main else v("main_down_deg", 38.0), vec)
+ 		var dir := Vector3(0, -sin(deg_to_rad(down_deg)), cos(deg_to_rad(down_deg)))
++		if bool(j.sock):
++			dir = j.flow_l   # TRB-E2 (+Z of the E2 socket) or V68 ENGGLOW (the nozzle's own line): the pivot turns it; no invented hover vector
+ 		var aim: Node3D = j.aim
+ 		# the cones' axis is +Y with the nozzle at the top: point -Y along the jet
+ 		var up := -dir

@@ -1,0 +1,215 @@
+--- master/fps/v66/vulghost/vulguns.gd
++++ fold/fps/v66/vulghost/vulguns.gd
+@@ -9,7 +9,7 @@
+ 
+ const L := preload("res://fps/v66/vulghost/loader.gd")
+ const DEF := {"cannon_rate": 7.0, "cannon_speed": 500.0, "cannon_damage": 22.0, "cannon_life": 3.0, "yaw_limit_deg": 70.0, "pitch_up_deg": 12.0, "pitch_down_deg": 55.0,
+-	"slew_dps": 140.0, "missile_cd_s": 3.5, "missile_speed": 260.0, "missile_damage": 160.0, "missile_life": 6.0, "missile_radius": 7.0}
++	"slew_dps": 140.0, "missile_cd_s": 3.5, "missile_speed": 260.0, "missile_damage": 160.0, "missile_life": 6.0, "missile_radius": 7.0, "bay_kick_m": 4.0}
+ 
+ static var tracer_mesh: Mesh = null
+ static var tracer_mat: StandardMaterial3D = null
+@@ -45,8 +45,58 @@
+ 			"chin": [m.find_child("MUZZLE_CHIN_L", true, false), m.find_child("MUZZLE_CHIN_R", true, false)] if m != null else [],
+ 			"drum": [m.find_child("MUZZLE_DRUM_L", true, false), m.find_child("MUZZLE_DRUM_R", true, false)] if m != null else [],
+ 			"drums": [m.find_child("DRUM_L", true, false), m.find_child("DRUM_R", true, false)] if m != null else [],
+-			"rounds": 0, "missiles": 0, "flashes": [], "live": []})
++			"rounds": 0, "missiles": 0, "hull_hits": 0, "flashes": [], "live": []})
++		_bays(craft, craft.get_meta("vulguns_v66"))
+ 	return craft.get_meta("vulguns_v66")
++
++
++## TRB-E2 (Claude2 7 Dec): E2's launchers are the six bay muzzles (sockets file weapons.missiles; each node's +Z its launch line). A salvo is one muzzle a side,
++## L1/R1, L2/R2, L3/R3 in turn; the hatches open first (hatch_clip, hatch_open_s) and shut 2 s after the last aim. No E2: nothing changes.
++static func _bays(craft, s: Dictionary) -> void:
++	var w: Dictionary = (load("res://fps/v66/ffx02/loader.gd").e2_sockets().get("weapons", {}) as Dictionary).get("missiles", {})
++	var m: Node3D = craft.model
++	if w.is_empty() or m == null:
++		return
++	var lr := []
++	for side in ["left", "right"]:
++		var a := []
++		for n in (w.get(side, []) as Array):
++			a.append(m.find_child(String(n), true, false))
++		lr.append(a)
++	if (lr[0] as Array).has(null) or (lr[1] as Array).has(null) or (lr[0] as Array).is_empty():
++		push_warning("TRB-E2 vulguns: a bay muzzle is missing on the model; missiles stay on the old drums")
++		return
++	s["bays"] = lr
++	s["bay_i"] = 0
++	s["hatch_s"] = float(w.get("hatch_open_s", 1.0))
++	s["hatch_k"] = 0.0
++	s["hatch_idle"] = 99.0
++	s["launches"] = []
++	var clip := String(w.get("hatch_clip", "MSL_HATCH_OPEN"))
++	for a in m.find_children("*", "AnimationPlayer", true, false):
++		if (a as AnimationPlayer).has_animation(clip):
++			var ap := AnimationPlayer.new()   # its own player sharing the library (vehsweep clips.gd's way): the mode and gear players stay untouched
++			ap.name = "VG_HATCH"
++			a.get_parent().add_child(ap)
++			ap.root_node = ap.get_path_to(a.get_node(a.root_node))
++			for lib in a.get_animation_library_list():
++				ap.add_animation_library(lib, a.get_animation_library(lib))
++			s["hatch_ap"] = ap
++			s["hatch_clip"] = clip
++			s["hatch_len"] = ap.get_animation(clip).length
++			break
++
++
++static func _hatch(s: Dictionary, aiming: bool, dt: float) -> void:
++	s.hatch_idle = 0.0 if aiming else float(s.hatch_idle) + dt
++	var want := 1.0 if (aiming or float(s.hatch_idle) < 2.0) else 0.0
++	s.hatch_k = move_toward(float(s.hatch_k), want, dt / maxf(float(s.hatch_s), 0.05))
++	var ap: AnimationPlayer = s.get("hatch_ap")
++	if ap != null and is_instance_valid(ap):
++		if ap.current_animation != String(s.hatch_clip):
++			ap.play(String(s.hatch_clip))
++		ap.pause()
++		ap.seek(float(s.hatch_k) * float(s.hatch_len), true)
+ 
+ 
+ ## Warm every material and mesh once (wfxwarm's offscreen stage calls this): no first-shot shader build in play.
+@@ -147,7 +197,21 @@
+ 		if bore.dot(dir) < cos(deg_to_rad(4.0)):
+ 			dir = bore   # the turret has not come round yet: the round leaves along the barrel (the slew limit is real)
+ 		_round(combat, craft, s, mz.global_position, dir, false)
+-	if bool(cmd.get("aim", false)) and float(s.mcd) <= 0.0 and not (s.drum as Array).is_empty() and s.drum[0] != null:
++	if s.has("bays"):   # TRB-E2 (Claude2 7 Dec): E2 bay launchers
++		if bool(craft.get("landed")) and craft.get("model") is Node3D:   # the model's rest pose on the body (parked: no lean), for drawn_to_body()
++			craft.set_meta("vulguns_rest", (craft as Node3D).global_transform.affine_inverse() * (craft.model as Node3D).global_transform)
++		_hatch(s, bool(cmd.get("aim", false)), dt)
++		if bool(cmd.get("aim", false)) and float(s.mcd) <= 0.0 and float(s.hatch_k) >= 1.0:
++			s.mcd = v("missile_cd_s")
++			var i := int(s.bay_i) % 3
++			s.bay_i = int(s.bay_i) + 1
++			for side in 2:
++				var mz: Node3D = s.bays[side][i]
++				var bp: Array = bay_path(craft, mz, aim)   # TRB-E2 kick (Claude1 7 Dec 03:01Z): out of the bay along its launch line first, then at the aim
++				(s.launches as Array).append({"muzzle": String(mz.name), "at": mz.global_position, "axis": mz.global_basis.z.normalized(), "hatch": float(s.hatch_k), "local": craft.to_local(mz.global_position),
++					"via_local": craft.to_local(bp[1]), "aim_local": craft.to_local(aim)})
++				_round(combat, craft, s, bp[1], bp[2], true, bp[0])
++	elif bool(cmd.get("aim", false)) and float(s.mcd) <= 0.0 and not (s.drum as Array).is_empty() and s.drum[0] != null:
+ 		s.mcd = v("missile_cd_s")
+ 		for mz in s.drum:
+ 			if mz != null:
+@@ -212,6 +276,62 @@
+ 			fl.remove_at(i)
+ 
+ 
++## TRB-E2 kick: a bay missile's path [from, via, dir]: the first leg leaves the muzzle along its own +Z (up and outboard, square to the belt) for
++## values bay_kick_m (4 m), or to the model's LAUNCH_BAY_* marker when it has one; the second leg flies from there straight at the aim.
++## REACH_VULGUNS_KICK=off (the gauge's red): no first leg, straight from the muzzle at the aim (the 6 Dec smoke's path).
++static func bay_path(craft, mz: Node3D, aim: Vector3) -> Array:
++	var from: Vector3 = mz.global_position
++	if OS.get_environment("REACH_VULGUNS_KICK") == "off":
++		return [from, from, (aim - from).normalized()]
++	var ax: Vector3 = mz.global_basis.z.normalized()
++	var fix: Transform3D = drawn_to_body(craft)
++	var lb = (craft as Node).find_child("LAUNCH_" + String(mz.name).trim_prefix("MUZZLE_"), true, false)
++	var k0: float = from.distance_to((lb as Node3D).global_position) if lb is Node3D else v("bay_kick_m")
++	var via: Vector3 = from
++	for f in [1.0, 1.75, 2.5]:   # a turn that would cut back across the hull (aft and low, past a wing) climbs further out first
++		via = (lb as Node3D).global_position if lb is Node3D and f == 1.0 else from + ax * k0 * f
++		var d: Vector3 = (aim - via).normalized()
++		if _clear(craft, fix * via, fix * (via + d * maxf(8.0 - k0 * f, 4.0))):
++			break
++	return [from, via, (aim - via).normalized()]
++
++
++## TRB-E2 kick: the drawn model leans (vehsweep tilt) and is drawn interpolated, so a muzzle's world point is not where the body's collision has it.
++## This maps a point on the drawn model onto the body's rest frame (the model's pose relative to the body as it sat parked, kept by tick()).
++static func drawn_to_body(craft) -> Transform3D:
++	var m = craft.get("model")
++	if not craft.has_meta("vulguns_rest") or not (m is Node3D) or not is_instance_valid(m):
++		return Transform3D.IDENTITY
++	return (craft as Node3D).global_transform * (craft.get_meta("vulguns_rest") as Transform3D) * (m as Node3D).global_transform.affine_inverse()
++
++
++## TRB-E2 kick: true when a 0.25 m sphere swept a -> b (every 0.5 m) touches none of the craft's own collision.
++static func _clear(craft, a: Vector3, b: Vector3) -> bool:
++	var q := PhysicsShapeQueryParameters3D.new()
++	var sh := SphereShape3D.new()
++	sh.radius = 0.25
++	q.shape = sh
++	q.collide_with_areas = false
++	var space: PhysicsDirectSpaceState3D = (craft as Node3D).get_world_3d().direct_space_state
++	var src = craft.get("cp66_src")
++	var n := int(ceil(a.distance_to(b) / 0.5))
++	for i in n + 1:
++		q.transform = Transform3D(Basis.IDENTITY, a.lerp(b, float(i) / float(maxi(n, 1))))
++		for h in space.intersect_shape(q, 16):
++			var col = h.get("collider")
++			if col != null and (col == craft or (src != null and col == src) or ((col is Node) and (craft as Node).is_ancestor_of(col))):
++				return false
++	return true
++
++
++## TRB_E2_COCKPIT: true when a collider is the craft's own (its body, its collision source, or a node under it).
++static func _own(craft, col) -> bool:
++	if col == null or not (col is Node):
++		return false
++	var src = craft.get("cp66_src")
++	return col == craft or (src != null and col == src) or (craft as Node).is_ancestor_of(col)
++
++
+ static func _pose(at: Vector3, dir: Vector3) -> Transform3D:
+ 	var up := Vector3.RIGHT if absf(dir.dot(Vector3.UP)) > 0.97 else Vector3.UP
+ 	return Transform3D(Basis.looking_at(dir, up), at)   # -Z along the shot (combat's projectile convention)
+@@ -220,10 +340,21 @@
+ ## A round of either gun: its own 3D model flies the line it was fired on (no combat.gd projectile: those only damage the capital ships and the craft,
+ ## not soldiers or vehicles), and lands its damage when it arrives, the way the Ghost's and the tanks' rounds do (soldiers: player_hit; vehicles: VehDmg;
+ ## targets: hit(); missiles: a splash with VehDmg.shell_hit). The hit point is found by one ray at the shot (the Ghost's rule).
+-static func _round(combat, craft, s: Dictionary, at: Vector3, dir: Vector3, missile: bool) -> void:
++static func _round(combat, craft, s: Dictionary, at: Vector3, dir: Vector3, missile: bool, from0 = null) -> void:   # from0: TRB-E2 kick's muzzle (the first leg runs from0 -> at)
+ 	var rng: float = v("missile_speed") * v("missile_life") if missile else v("cannon_speed") * v("cannon_life")
+ 	var ex: Array[RID] = [craft.get_rid()]
++	var own_hit := false
++	if missile and from0 is Vector3:   # TRB_E2_COCKPIT (Claude1 05:14Z): a bay missile ignores its own craft only on the first leg (muzzle -> LAUNCH_BAY marker; the muzzle
++		ex = []                        # starts inside the belt's collision piece); from the marker on, its own hull counts like anything else (a hit there = hull_hits)
++		if OS.get_environment("REACH_VULGUNS_BAYIGNORE") == "off":   # the gauge's red: no ignore on the first leg either -> the muzzle start inside the belt hits the hull
++			var fx0: Transform3D = drawn_to_body(craft)   # a swept sphere, not a ray: a ray that starts inside the belt piece would not see it
++			if not _clear(craft, fx0 * (from0 as Vector3), fx0 * at):
++				own_hit = true
+ 	var hit: Dictionary = load("res://fps/v66/l2feel/craftguns.gd").ray(combat, at, at + dir * rng, ex)   # J-97 #19 (craftground_v66): combat.ray's 1|4 never met a soldier's hit box (layer 32); off = 1|4 as before
++	if missile and from0 is Vector3 and not hit.is_empty() and _own(craft, hit.get("collider")):
++		own_hit = true
++	if own_hit:
++		s["hull_hits"] = int(s.get("hull_hits", 0)) + 1
+ 	var end: Vector3 = hit.get("position", at + dir * rng)
+ 	var node := Node3D.new()
+ 	node.top_level = true
+@@ -234,8 +365,16 @@
+ 	else:
+ 		_tracer_model(node)
+ 	var speed: float = v("missile_speed") if missile else v("cannon_speed")
+-	(s.live as Array).append({"node": node, "from": at, "to": end, "t": 0.0, "T": maxf(at.distance_to(end) / speed, 0.02), "hit": hit, "missile": missile})
+-	_flash(craft, s, at, dir, 1.6 if missile else 1.0)
++	var rec := {"node": node, "from": at, "to": end, "t": 0.0, "T": maxf(at.distance_to(end) / speed, 0.02), "hit": hit, "missile": missile,
++		"local": craft.to_local(from0 if from0 is Vector3 else at)}   # the launch point in craft space (the smoke gauge reads it)
++	if from0 is Vector3 and (from0 as Vector3).distance_to(at) > 0.01:   # TRB-E2 kick: the first leg, out of the bay, then the line above
++		var k0: Vector3 = at - (from0 as Vector3)
++		rec["leg"] = {"from": from0, "T": maxf(k0.length() / speed, 0.01), "pose": _pose(from0, k0.normalized())}
++		rec["t"] = -float(rec.leg.T)
++		rec["from0"] = from0
++		node.global_transform = rec.leg.pose
++	(s.live as Array).append(rec)
++	_flash(craft, s, rec.get("from0", at), (at - rec.from0).normalized() if rec.has("from0") else dir, 1.6 if missile else 1.0)
+ 	combat.play_sound("shot")
+ 	if missile:
+ 		s.missiles = int(s.missiles) + 1
+@@ -266,6 +405,15 @@
+ 		for i in range(live.size() - 1, -1, -1):
+ 			var r: Dictionary = live[i]
+ 			r.t = float(r.t) + dt
++			if r.has("leg") and float(r.t) < 0.0:   # TRB-E2 kick: still on the first leg, out of the bay
++				if is_instance_valid(r.node):
++					var kl := clampf(1.0 + float(r.t) / float(r.leg.T), 0.0, 1.0)
++					(r.node as Node3D).global_position = (r.leg.from as Vector3).lerp(r.from, kl)
++				continue
++			if r.has("leg") and not bool(r.get("turned", false)):
++				r["turned"] = true
++				if is_instance_valid(r.node):
++					(r.node as Node3D).global_transform = G._pose(r.from, ((r.to as Vector3) - (r.from as Vector3)).normalized())
+ 			var k := clampf(float(r.t) / float(r.T), 0.0, 1.0)
+ 			if is_instance_valid(r.node):
+ 				(r.node as Node3D).global_position = (r.from as Vector3).lerp(r.to, k)

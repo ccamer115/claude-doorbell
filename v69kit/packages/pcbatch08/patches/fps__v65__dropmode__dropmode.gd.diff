@@ -1,0 +1,73 @@
+--- master/fps/v65/dropmode/dropmode.gd
++++ fold/fps/v65/dropmode/dropmode.gd
+@@ -43,11 +43,22 @@
+ var acc0 := 0.0
+ var bacc0 := 0.0
+ var dec0 := 0.0
++var nh_v68 := false      # V68 NOHANDOVER (banshee_nohandover_v68 / jets_nohandover_v68): a jet given HOVER/FLIGHT by fps/v68/nohandover (FLIGHT = its own numbers, parked/unoccupied = FLIGHT)
+ var note_t := 99.0       # seconds since `note` was set (the HUD shows it for 3 s)
+ 
+ 
+ ## Made at the end of the controller's setup(). null = the craft runs exactly as V64.
+ static func attach(craft) -> Variant:
++	if L.on() and load("res://fps/v68/nohandover/nohandover.gd").on_for(String(craft.actor_id)):   # V68 NOHANDOVER
++		var n = new()
++		n.nh_v68 = true
++		n.base = craft.tuning
++		n._build(String(craft.actor_id))
++		n.space_prev = bool(craft.in_space)
++		n.mode = "flight"   # parked and unoccupied: the old jet exactly; the takeoff ends in HOVER (nohandover.after_takeoff)
++		n.tilt_b = 1.0
++		craft.tuning = n.flight_t
++		return n
+ 	if not L.on() or not L.is_dropship(String(craft.actor_id)) or L.craft(String(craft.actor_id)).is_empty():
+ 		return null
+ 	if String(craft.actor_id) in (L.value("vulghost_dropships", []) as Array) and not load("res://fps/v66/vulghost/loader.gd").flag("vulfix_v66"):   # VULGHOST (vulfix_v66): a craft listed here gets HOVER / FLIGHT only with that switch (off = the desert build)
+@@ -76,7 +87,7 @@
+ 
+ func _build(id: String) -> void:
+ 	base_hash = base.hash()
+-	var c := L.craft(id)
++	var c: Dictionary = load("res://fps/v68/nohandover/nohandover.gd").dropmode_craft(id) if nh_v68 else L.craft(id)   # V68 NOHANDOVER: its own HOVER row; FLIGHT is set below as the craft's own
+ 	var h: Dictionary = c.get("hover", {})
+ 	var f: Dictionary = c.get("flight", {})
+ 	hover_x = h.get("extra", {})
+@@ -110,6 +121,11 @@
+ 	acc0 = float(flight_t["acceleration"])
+ 	bacc0 = float(flight_t["boostAcceleration"])
+ 	dec0 = float(flight_t["deceleration"])
++	if nh_v68:   # V68 NOHANDOVER: FLIGHT = the jet's own numbers exactly (no profile laid over, no ramp)
++		flight_t = base.duplicate()
++		acc0 = float(flight_t.get("acceleration", 0.0))
++		bacc0 = float(flight_t.get("boostAcceleration", 0.0))
++		dec0 = float(flight_t.get("deceleration", 0.0))
+ 
+ 
+ func set_mode(craft, m: String, why: String) -> void:
+@@ -153,7 +169,7 @@
+ 	occ_prev = bool(craft.occupied)
+ 	# zone rule (the same mapping the sim's dropships use): into the hangar is always HOVER (no room to fly there); out into open space picks FLIGHT only while the
+ 	# pilot has not pressed the key since boarding (the key wins)
+-	if bool(craft.in_space) != space_prev:
++	if bool(craft.in_space) != space_prev and (not nh_v68 or bool(craft.occupied)):   # V68 NOHANDOVER: an unoccupied jet (NPC, parked) never changes mode on the zone rule
+ 		space_prev = bool(craft.in_space)
+ 		if not space_prev:
+ 			set_mode(craft, L.npc_mode("hover"), "hangar")
+@@ -178,7 +194,7 @@
+ 			chosen = true
+ 			var to_flight := mode == "hover"
+ 			set_mode(craft, "flight" if to_flight else "hover", "")
+-			if to_flight:
++			if to_flight and not nh_v68:   # V68 NOHANDOVER: a jet's FLIGHT has no ramp (its own numbers)
+ 				ramp_t = 0.0
+ 	key_was_held = held
+ 	# FLIGHT from the key: the plane tick's acceleration, boost acceleration and deceleration (its pull up to the speed floor) ramp in from 15 % over flight_ramp_s
+@@ -211,7 +227,7 @@
+ 	if rig != null and tilt_b != tilt_drawn:   # only while the pose moves
+ 		tilt_drawn = tilt_b
+ 		rig.apply(tilt_b)
+-	if cmd.has("yaw") and not bool(L.value("keyboard_yaw", false)):
++	if cmd.has("yaw") and not bool(L.value("keyboard_yaw", false)) and not (nh_v68 and mode == "flight"):   # V68 NOHANDOVER: a jet in FLIGHT keeps its own keys
+ 		var c2 := cmd.duplicate()
+ 		c2["yaw"] = 0.0
+ 		return c2

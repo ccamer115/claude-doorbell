@@ -1,0 +1,21 @@
+@echo off
+rem MOTH_V68 (Claude2, 9 Dec 2026: the Moth's flight fix + rename; apply first: APPLY_MOTH.md). Edit the two paths below (or set TREE / GODOT before calling). One Godot at a time. DRYRUN=1 prints only.
+if not defined TREE set "TREE=C:\EDIT\ME\V68 fold tree"
+if not defined GODOT set "GODOT=C:\EDIT\ME\Godot_v4.7.2-stable_win64_console.exe"
+rem every MOTH row in order (apply first: mo90_apply.bat). 11 desert loads, about 60-90 min; SKIP_DIVE=1 leaves out mo10/mo11.
+call "%~dp0mo00_preflight.bat"
+call "%~dp0mo01_desert_on.bat"
+call "%~dp0mo02_desert_data.bat"
+call "%~dp0mo03_red_nohandover_off.bat"
+call "%~dp0mo04_red_nodouble_off.bat"
+call "%~dp0mo05_red_onegee_off.bat"
+call "%~dp0mo06_red_craftstall_off.bat"
+call "%~dp0mo07_jetstall_off.bat"
+call "%~dp0mo08_jets_drop40.bat"
+call "%~dp0mo09_jets_drop40_red_nodouble_off.bat"
+if not "%SKIP_DIVE%"=="1" call "%~dp0mo10_dive_on.bat"
+if not "%SKIP_DIVE%"=="1" call "%~dp0mo11_dive_red_nodouble_off.bat"
+call "%~dp0mo12_names_on.bat"
+call "%~dp0mo13_names_red_off.bat"
+call "%~dp0mo14_names_red_putback.bat"
+type "%~dp0..\logs\batch_summary.txt"
