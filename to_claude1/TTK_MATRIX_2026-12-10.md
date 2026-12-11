@@ -11,7 +11,7 @@ Data: V68 laptop tree copy (pages/pcbatch/ttk_v68_data/, 298 files, L0 11 Dec 01
 ## Table A: MAD weapons vs Amalgam
 | MAD weapon | Cicada | Spirit | Dragonfly | Titan Beetle | Highborn (Elite) | Grub (Grunt) | Hedger (Jackal) |
 |---|---|---|---|---|---|---|---|
-| Scorpion main gun (160 heavy, 0.4/s; vs infantry shellkill ON: 400 direct) | 22.5 s (10) | 22.5 s (10) | 5.0 s (3) | 10.0 s (5) [see RECHECK 2] | 0.0 s (1) | 0.0 s (1) | 0.0 s (1) |
+| Scorpion main gun (160 heavy vs vehicles/craft, 0.4/s; vs infantry shellkill + splashup_v67 ON: 400 direct, splash 225 to 12.5 m) | 22.5 s (10) | 22.5 s (10) | 5.0 s (3) | 10.0 s (5) [see RECHECK 2] | 0.0 s (1) | 0.0 s (1) | 0.0 s (1) |
 | Scorpion coax (10 small, 8/s) | 66.6 s (534) | 62.4 s (500) | 11.1 s (90) | 49.9 s (400) | 2.6 s (22) | 0.5 s (5) | 0.6 s (6) |
 | Badger/Cobra main (150 heavy, 0.5/s) | 20.0 s (11) | 18.0 s (10) | 4.0 s (3) | 8.0 s (5) | 12.0 s (7) | 2.0 s (2) | 2.0 s (2) |
 | Grizzly main (150 heavy, 0.4/s) | 25.0 s (11) | 22.5 s (10) | 5.0 s (3) | 10.0 s (5) | 15.0 s (7) | 2.5 s (2) | 2.5 s (2) |
@@ -53,8 +53,8 @@ Data: V68 laptop tree copy (pages/pcbatch/ttk_v68_data/, 298 files, L0 11 Dec 01
 1. ~~A tank shell does only 36 to infantry~~ WRONG, see RECHECK 1: shellkill is ON in the play rows, so a Scorpion direct hit does 400 and one shell kills any infantry. The other tanks have no shellkill row, so they still do 36 (7 shells for a Highborn).
 2. **The Titan Beetle has the Wraith's 1000 hp** (data/v65/vehicles/scarab.json damage.hp_from "wraith"; data/v58/vehdmg.json). It dies to 5 Scorpion shells, sooner than a Cicada.
 3. **Small arms vs dropships are very long**: AR 445 rounds / 79 s on a Cicada. That's because small x0.3 (data/v66/crash.json craft.phantom). The AA gun takes 119 rounds / 15 s.
-4. **splashup_v66 is OFF** (flags_master.txt:1065). The +25 % shell damage Costa asked for in #65 isn't live. With it ON, a Cicada takes 8 shells (7 to disable).
-5. **The Grizzly has no shell row**. With splashup OFF it falls back to 150, not the Scorpion's 160 that the #21 ruling asked for (fps/v58/vehdmg_v58.gd:267-269; data/v66/splashup.json grizzly_from).
+4. ~~splashup_v66 is OFF~~ RESOLVED (see SPLASHUP_V67 below): the play build runs splashup_v67, not v66. v67 changes only the shell's splash on soldiers. Vehicle and craft shell damage is unchanged, so the Cicada stays at 10 shells.
+5. The Grizzly does 150 a shell, not the Scorpion's 160 from the #21 ruling. That is still true in play: grizzly_from lives only in splashup_v66, which is OFF in V68_2 (fps/v58/vehdmg_v58.gd:267-269). It is a real gap if #21 is meant to hold.
 6. A Dragonfly bomb kills the player on foot in one direct hit (220 vs 170) and a Mongoose in one.
 
 ## Sources (V68 copy, pages/pcbatch/ttk_v68_data/)
@@ -83,3 +83,13 @@ The V68_2 PLAY.bat / play-row env could not be seen. PLAY_env_lines.txt in the c
 2. Titan Beetle 1000 hp: **CONFIRMED in data, NOT confirmed in play**. data/v65/vehicles/scarab.json tables_from "wraith" gives the Wraith row in data/v58/vehdmg.json (1000 hp, heavy x1.5), read by fps/v58/vehdmg_v58.gd:69-76. No env or play-row line changes it (no FOLD_LOG line). Costa's "many shells" fits shells that don't count as direct hits: full damage needs `col == collider` (fps/v58/vehicle_v58.gd:1124). A hit on a walker leg or part that isn't the vehicle body only gets falloff splash, counted from the hull centre minus half-size (vehdmg_v58.gd:226-231). That is a guess until a PC row counts hits (probe: Scorpion vs survival Titan Beetle, log VehDmg st.hits/taken per shell). The matrix number stays 5 (data) with this note.
 3. splashup_v66 OFF: **CONFIRMED** as far as visible. Data default false (data/v66/splashup.json flags; flags_master.txt:1065). FOLD_LOG.txt:172 only folds the files ("5 rows: 3 new, 2 copy" = files). There is no SWITCH-ON line for SPLASHUP anywhere in FOLD_LOG. If the V68_2 bat sets REACH_SPLASHUP_V66=on, the vehicle shell damage becomes 200 (Cicada 8 shells).
 4. Grizzly fallback 150: **CONFIRMED**, because it follows 3. With splashup OFF, shell_spec returns the default 150 (fps/v58/vehdmg_v58.gd:267-269). grizzly_from scorpion only acts with splashup ON (fps/v66/splashup/splashup.gd:104-111).
+
+## SPLASHUP_V67 (11 Dec, Claude1 6291587714: the PC read V68_2 PLAY.bat: REACH_SHELLKILL_V66=on (line 119), REACH_SPLASHUP_V67=on, no REACH_SPLASHUP_V66)
+What v67 changes (data/v67/s4fix.json `_splashup_v67_doc` and values.splashup; the code file fps/.../s4fix.gd is not in the copy, so this rests on the data doc):
+- It changes only the shellkill soldier row. Scorpion splash radius 10 -> 12.5 m, splash damage 180 -> 225, edge share 0.15 -> 0.25. Kill damage 400 inside 45 % of the radius (now 5.6 m) is unchanged. The Wraith row keeps radius 12 m (rows.wraith radius_k 1.0).
+- It does NOT touch the vehicle/craft shell (data/v58/vehdmg.json guns.shell, 160 Scorpion / default 150). That path is splashup_v66 only (fps/v58/vehdmg_v58.gd:269), which is OFF.
+Matrix effect:
+- Scorpion vs infantry: 1 shell (direct, 400), unchanged. A near miss now kills a Grub (45) or Hedger (60) out to about 9-10 m and does 225 at the 5.6 m ring, which also kills a full Highborn (220). The Table A label is updated.
+- Cicada 10 shells / 22.5 s (disabled after 8), Spirit 10, Dragonfly 3, Titan Beetle 5: unchanged.
+- Grizzly 150 a shell (Cicada 11 / 25.0 s): unchanged. The fallback is decided by splashup_v66 (OFF), not v67.
+- The earlier RECHECK 3 line ("if the bat sets REACH_SPLASHUP_V66=on ...") no longer applies: the bat has no such line.
