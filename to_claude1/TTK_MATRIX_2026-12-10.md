@@ -89,7 +89,7 @@ What v67 changes (data/v67/s4fix.json `_splashup_v67_doc` and values.splashup; t
 - It changes only the shellkill soldier row. Scorpion splash radius 10 -> 12.5 m, splash damage 180 -> 225, edge share 0.15 -> 0.25. Kill damage 400 inside 45 % of the radius (now 5.6 m) is unchanged. The Wraith row keeps radius 12 m (rows.wraith radius_k 1.0).
 - It does NOT touch the vehicle/craft shell (data/v58/vehdmg.json guns.shell, 160 Scorpion / default 150). That path is splashup_v66 only (fps/v58/vehdmg_v58.gd:269), which is OFF.
 Matrix effect:
-- Scorpion vs infantry: 1 shell (direct, 400), unchanged. A near miss now kills a Grub (45) or Hedger (60) out to about 9-10 m and does 225 at the 5.6 m ring, which also kills a full Highborn (220). The Table A label is updated.
+- Scorpion vs infantry: 1 shell (direct, 400), unchanged. Near misses hit harder and wider: 225 falling to an edge of 56 at 12.5 m, so the edge alone still kills a Grub (45). The exact falloff curve is in shellkill/s4fix code, which is not in the copy, so the near-miss shot counts are not given. The Table A label is updated.
 - Cicada 10 shells / 22.5 s (disabled after 8), Spirit 10, Dragonfly 3, Titan Beetle 5: unchanged.
 - Grizzly 150 a shell (Cicada 11 / 25.0 s): unchanged. The fallback is decided by splashup_v66 (OFF), not v67.
 - The earlier RECHECK 3 line ("if the bat sets REACH_SPLASHUP_V66=on ...") no longer applies: the bat has no such line.
