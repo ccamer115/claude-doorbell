@@ -1,0 +1,74 @@
+--- /mnt/project-files/rebuild-crash/tools/reach_build.py	2026-12-12 03:59:54.569054000 +0000
++++ reach_build.py	2026-12-12 06:45:00.484367669 +0000
+@@ -6,8 +6,10 @@
+   python -I reach_build.py <manifest.json> smoke           headless launch check per bat, drop-in cleared, 0 script errors
+   python -I reach_build.py <manifest.json> perf            perf gate: control, build, control in one exclusive hold on a quiet PC
+   python -I reach_build.py <manifest.json> perfplan        write the perf hold script (perf_hold.sh) and print it, run nothing
++  python -I reach_build.py <manifest.json> rules           rule checks on the cut folder (rule_checks.py): native libs, runner watchdogs,
++                                                         boot settings/switch count only go down; plus the native load probe if smoke is set
+   python -I reach_build.py <manifest.json> report          README + the "play THIS one" line from BUILD_RESULT.json
+-  python -I reach_build.py <manifest.json> all             plan, cut, firewall, smoke, perf, report; stops at the first red
++  python -I reach_build.py <manifest.json> all             plan, cut, firewall, rules, smoke, perf, report; stops at the first red
+   python -I reach_build.py selftest                        every gate fails once on purpose (no game needed)
+ 
+ Results of every stage land in <out folder>/BUILD_RESULT.json (the tracker update reads that file).
+@@ -277,6 +279,34 @@
+                 text += open(f, encoding="utf-8", errors="replace").read() + "\n"
+         return r.returncode, text
+ 
++    def rules(self):
++        """Written build rules as checks (12 Dec 2026, rule_checks.py beside this file). Manifest "rules" (optional):
++        {"watchdog_dirs": [...], "tree": <source tree for the switch count>, "native_probe": true}."""
++        sys.path.insert(0, HERE)
++        import rule_checks
++        g = self.m.get("rules", {})
++        rows, red = [], False
++        checks = [("native", lambda: rule_checks.check_native(self.out)),
++                  ("watchdog", lambda: rule_checks.check_watchdog([HERE] + [self.p(x) for x in g.get("watchdog_dirs", [])])),
++                  ("boot", lambda: rule_checks.check_boot(self.out, prev=None if self.existing else self.base,
++                                                          tree=self.p(g["tree"]) if g.get("tree") else None))]
++        for name, fn in checks:
++            ok = fn()
++            rows.append({"check": name, "verdict": "GREEN" if ok else "RED"})
++            red = red or not ok
++        if g.get("native_probe", True) and "smoke" in self.m:
++            os.makedirs(self.logs, exist_ok=True)
++            log = os.path.join(self.logs, "rules_native_probe.txt")
++            rc, text = self.run_game("shared", "rules_native_probe", self.out, dict(DEFAULT_SMOKE_ENV),
++                                     ["--headless", "--script", "res://tests/rules/native_probe.gd"], log, 120)
++            ok = "NATIVE-PROBE PASS" in text and not re.search(NATIVE_FAIL_RE, text)
++            print("RULES native probe", "GREEN" if ok else "RED", (re.findall(r"NATIVE-PROBE.*|NATIVE-NOT-LOADED.*", text) or ["no probe line (is tests/rules/native_probe.gd in the pck?)"])[-1])
++            rows.append({"check": "native_probe", "verdict": "GREEN" if ok else "RED", "rc": rc})
++            red = red or not ok
++        self.save_stage("rules", {"verdict": "RED" if red else "GREEN", "checks": rows})
++        if red:
++            raise Red("rule checks red: " + ", ".join(r["check"] for r in rows if r["verdict"] == "RED"))
++
+     def smoke(self):
+         s = self.m["smoke"]
+         logs = self.logs
+@@ -471,6 +501,7 @@
+ 
+ def selftest():
+     """Every gate red once on purpose, then green. No game needed."""
++    sys.path.insert(0, HERE)
+     t = tempfile.mkdtemp(prefix="rbself_")
+     base = os.path.join(t, "Test Builds", "BASE")
+     os.makedirs(base)
+@@ -610,6 +641,8 @@
+     b.report()
+     assert json.load(open(b.result_path))["play_line"].startswith("Costa, play THIS one")
+     shutil.rmtree(t, ignore_errors=True)
++    import rule_checks
++    assert rule_checks.selftest(), "rule_checks selftest red"
+     print("SELFTEST GREEN")
+ 
+ 
+@@ -626,6 +659,7 @@
+             b.plan()
+             b.cut()
+             b.firewall()
++            b.rules()
+             for s in ("smoke", "perf"):
+                 if s in b.m:
+                     getattr(b, s)()
