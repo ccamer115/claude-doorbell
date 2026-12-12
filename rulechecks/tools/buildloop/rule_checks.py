@@ -10,7 +10,7 @@
       Exceptions: one line per file in rule_checks_allow.txt beside this tool, "relpath  # reason".
   python -I rule_checks.py boot <build folder> [--prev <previous build>] [--tree <source>] [--count <switch_count.json>]
       Check 3 (replaces PLAY_SAFE + off-identity, Costa 12 Dec, R-T30-28). Red if any .bat injects more
-      REACH_ settings than the same bat in the previous build, or the source reads more REACH_ switches than
+      non-off REACH_ settings than the same bat in the previous build, or the source reads more REACH_ switches than
       the last recorded count. Green rewrites the count, so it only goes down (target 0).
   python -I rule_checks.py selftest
       Every check seen red once on purpose, then green. No game needed.
@@ -263,15 +263,18 @@ def check_watchdog(dirs, allow=None):
 
 
 # ---------- check 3: boot settings + switch count only go down ----------
-SET_RE = re.compile(r'^\s*set\s+"?(REACH_[A-Za-z0-9_]+)=', re.I | re.M)
+SET_RE = re.compile(r'^\s*set\s+"?(REACH_[A-Za-z0-9_]+)=([^"\r\n]*)', re.I | re.M)
+OFF_VALUES = ("off", "0", "false", "no", "")
 ENV_READ = re.compile(r'"(REACH_[A-Z0-9_]+)"')
 
 
 def bat_counts(folder):
+    """Per bat: REACH_ settings injected with a non-off value. Off lines (PLAY_SAFE's fallbacks) are not counted (rules_02, 12 Dec)."""
     out = {}
     for nm in sorted(os.listdir(folder)):
         if nm.lower().endswith(".bat"):
-            out[nm] = len(set(SET_RE.findall(open(os.path.join(folder, nm), encoding="utf-8", errors="replace").read())))
+            vals = dict(SET_RE.findall(open(os.path.join(folder, nm), encoding="utf-8", errors="replace").read()))
+            out[nm] = len([k for k, v in vals.items() if v.strip().lower() not in OFF_VALUES])
     return out
 
 
@@ -293,8 +296,8 @@ def check_boot(build, prev=None, tree=None, count_path=None):
     before = bat_counts(prev) if prev and os.path.isdir(prev) else {}
     for b, n in now.items():
         if b in before and n > before[b]:
-            r.bad("%s injects %d REACH_ settings, the previous build's had %d (count may only go down)" % (b, n, before[b]))
-        print("boot: %s injects %d setting(s)%s" % (b, n, " (was %d)" % before[b] if b in before else ""))
+            r.bad("%s injects %d non-off REACH_ settings, the previous build's had %d (count may only go down)" % (b, n, before[b]))
+        print("boot: %s injects %d non-off setting(s)%s" % (b, n, " (was %d)" % before[b] if b in before else ""))
     if tree:
         count_path = count_path or os.path.join(HERE, "switch_count.json")
         sw = switch_count(tree)
@@ -397,6 +400,8 @@ def selftest():
     open(os.path.join(b, "PLAY.bat"), "w").write('@echo off\nset "REACH_X_V67=on"\nset "REACH_Y_V68=on"\nset "REACH_Z_V69=on"\n')
     expect("boot: new build injects one more setting", check_boot(b, prev=a), "RED")
     expect("boot: fewer settings than before", check_boot(a, prev=b), "GREEN")
+    open(os.path.join(b, "PLAY.bat"), "w").write('@echo off\nset "REACH_X_V67=on"\nset "REACH_Y_V68=on"\nset "REACH_W_V60=off"\nset "REACH_Q_V60=0"\n')
+    expect("boot: only extra off lines (PLAY_SAFE style)", check_boot(b, prev=a), "GREEN")
     src = os.path.join(t, "src")
     os.makedirs(src)
     cnt = os.path.join(t, "count.json")
