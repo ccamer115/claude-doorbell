@@ -10,7 +10,7 @@ Fiction: a video game. Claude2 cloud thread, live thread COUNT 1. Evidence only;
 | be98dcaf (main, **without wreckdig**) | gsweep, box 1050..1800 round the moved crash site (1380, 1270) | **0** | 0 m | 147,456 |
 | G17 = be98dcaf + g17_full.diff 00fba508 (**with wreckdig**) | same box | **0** | 0 m | 147,456 |
 | G17 + stamptri 7b778634 | same box | 0, JSON identical to G17 | 0 m | 147,456 |
-| G17 whole map | gsweep, 2 bands | 0 so far (see "Full map" below) | | ~10 M rays per row |
+| G17 whole map (12 km) | gsweep, 2 bands | **0** | 0 m | 36,000,000 |
 | G17 + stamptri, gauge (synthetic terrace + ravine patches) | GG1 check 2, after order | 0 (PASS) | 0.000 m | 160,418 |
 | same, **red** REACH_STAMPTRI_V70=off | GG1 check 2 | **518 (FAIL)** | 0.602 m | 160,418 |
 
@@ -41,4 +41,4 @@ All rows ran on Godot 4.7.2 headless with REACH_DESERTRIM_V67=on and REACH_RIDGE
 - **If it is held for Monday, the PLAY_SAFE-style fallback** is to do nothing. G17 has no patches, so there is nothing to guard. If it does land, PLAY_SAFE gets `set "REACH_STAMPTRI_V70=off"`. That costs nothing on G17 (no patches), and with patches it would bring back the 0.6 m mismatch.
 
 ## Full map
-Two-band whole-map G17 gsweep is running. Every row finished so far shows terr 0. I'll append the final count here.
+G17 whole map, both bands: 18,336,000 + 17,664,000 = 36,000,000 rays at 2 m, **terr 0, undrawn 0, loose 0** (stamptri_runs/gsfull_band*.txt).
