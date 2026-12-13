@@ -1,0 +1,249 @@
+diff --git a/data/v70/boosthover.json b/data/v70/boosthover.json
+new file mode 100644
+index 00000000..90cd37ea
+--- /dev/null
++++ b/data/v70/boosthover.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 BOOSTHOVER (CRV17C BOOSTFIGHTER, 13 Dec): in light HOVER (Moth, jets in the hover scheme) Shift boosts the hover top speed whenever the craft is off the ground, not only while Space is held. Reader fps/v70/boosthover/boosthover.gd. MONDAY diff, DEFAULT OFF (Claude1 19:24Z: a feel change, Costa to decide); REACH_BOOSTHOVER_V70=on turns it on, PLAY_SAFE.bat keeps REACH_BOOSTHOVER_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "boosthover_v70": false
++ }
++}
+diff --git a/fps/v70/boosthover/boosthover.gd b/fps/v70/boosthover/boosthover.gd
+new file mode 100644
+index 00000000..d4ba3aaf
+--- /dev/null
++++ b/fps/v70/boosthover/boosthover.gd
+@@ -0,0 +1,37 @@
++## V70 BOOSTHOVER switch (CRV17C BOOSTFIGHTER; MONDAY, DEFAULT OFF per Claude1 19:24Z: a feel change, Costa decides; PLAY_SAFE.bat keeps it off).
++## Env REACH_BOOSTHOVER_V70=on|off wins; otherwise data/v70/boosthover.json flags.boosthover_v70 (false: Monday, default OFF). Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/boosthover.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++## Light HOVER (fps/vehicles/flight_hover.gd _turn_and_boost: the Moth, and the jets flying the hover scheme): Shift raises the hover top speed (hover_boost).
++## Off (as built in Step 6d): only while the lift lever is up (Space), so W + Shift did nothing. On: also whenever the hull is off the ground (fewer than
++## 3 gear rays touch), the lever or not. On the ground it is unchanged (lever up = lifting off). The heavy hover (hoverweight rows, Drawbridge) is untouched.
++static func lever_ok(c, col: float) -> bool:
++	if col > 0.1:
++		return true
++	return on() and int(c.get("contact_count")) < 3
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_BOOSTHOVER_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("boosthover_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
+diff --git a/fps/vehicles/flight_hover.gd b/fps/vehicles/flight_hover.gd
+index 58e4f262..8746cff0 100644
+--- a/fps/vehicles/flight_hover.gd
++++ b/fps/vehicles/flight_hover.gd
+@@ -15,6 +15,7 @@ const NoHandover := preload("res://fps/v68/nohandover/nohandover.gd")
+ const DBSlide := preload("res://fps/v68/dbslide/dbslide.gd")
+ const VtolKeep := preload("res://fps/v66/vtolkeep/vtolkeep.gd")
+ const S4Fix := preload("res://fps/v67/s4fix/s4fix.gd")
++const BoostHoverV70 := preload("res://fps/v70/boosthover/boosthover.gd")
+ 
+ 
+ ## The pilot flies the hover this tick (was BFFlight.heli_on).
+@@ -62,7 +63,7 @@ static func _turn_and_boost(c, s: Dictionary, cmd: Dictionary, dt: float) -> boo
+ 	c.yaw_pending = 0.0
+ 	var boost_held: bool = bool(cmd.get("boost", false))
+ 	var t: Dictionary = c.tuning
+-	c.boost_active = boost_held and float(s.col) > 0.1 and bool(t.get("boostEnabled", true)) and float(c.boost_charge) > 0.0 and bool(c.boost_ready)
++	c.boost_active = boost_held and BoostHoverV70.lever_ok(c, float(s.col)) and bool(t.get("boostEnabled", true)) and float(c.boost_charge) > 0.0 and bool(c.boost_ready)   # CRV17C BOOSTHOVER (boosthover_v70): off = float(s.col) > 0.1 only
+ 	if c.boost_active:
+ 		c.boost_charge = maxf(0.0, float(c.boost_charge) - dt / float(t.get("boostDuration", 4.0)))
+ 		if float(c.boost_charge) <= 0.0:
+diff --git a/tests/v70boostfighter/boostprobe.gd b/tests/v70boostfighter/boostprobe.gd
+new file mode 100644
+index 00000000..4043c717
+--- /dev/null
++++ b/tests/v70boostfighter/boostprobe.gd
+@@ -0,0 +1,89 @@
++extends SceneTree
++## BOOSTFIGHTER probe (CRV17C, cloud): seat the pilot in a parked craft (--actor=<id>), take off on Space 8 s, W 3 s, then W + Shift 3 s, real keys only.
++## Prints every 10 ticks the boost state and the gates of flight_plane.gd:132. Fiction: a video game. Test code only.
++const G := preload("res://tests/golden/golden_lib.gd")
++const RI := preload("res://tools/realinput/ri.gd")
++var game: Node3D
++var craft: Node3D
++var tick := 0
++var on_n := 0
++var shift_n := 0
++
++func _initialize() -> void:
++	for k in ["REACH_DESERTGAME_V66", "REACH_AIRDMG_V66", "REACH_ENGINEDMG_V66", "REACH_FLIGHTDMG_V67", "REACH_CRAFTW1_ROSTER_V66", "REACH_CRAFTW1_V66", "REACH_CRAFTW1_ZONES_V66", "REACH_CRAFTW1_WALK_V66"]:
++		if OS.get_environment(k) == "": OS.set_environment(k, "on")
++	OS.set_environment("REACH_DESERT_SOLDIERS", "4")
++	for k in ["REACH_SURVIVAL_V67", "REACH_SURVCLEAR_V67", "REACH_DROPIN_V67", "REACH_BASEDROP_V67", "REACH_FLYIN_V69", "REACH_S4GSTART_V67"]:
++		OS.set_environment(k, "off")
++	G.watchdog(self, "boostprobe", 400.0)
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	_run.call_deferred()
++
++func _line(phase: String) -> void:
++	var c = craft
++	var cmd: Dictionary = game.call("_controlled_cmd") if game.has_method("_controlled_cmd") else {}
++	print("BOOSTP %s t=%d %s fs=%s pm=%s y=%.0f spd=%.0f thr=%.2f occ=%s act=%s chg=%.2f rdy=%s en=%s bmax=%s msg='%s' boostkey=%s" % [String(c.actor_id), tick, phase, str(c.get("flight_state")),
++		str(c.plane_mode()) if c.has_method("plane_mode") else "-", c.global_position.y, float(c.get("plane_speed")), float(c.get("throttle")), str(c.get("occupied")), str(c.get("boost_active")),
++		float(c.get("boost_charge")), str(c.get("boost_ready")), str((c.tuning as Dictionary).get("boostEnabled", "?")), str((c.tuning as Dictionary).get("boostMaximum", "?")),
++		String(c.get("flight_message")).left(60), str(Input.is_action_pressed("boost") if InputMap.has_action("boost") else "no-action")])
++
++func _frames(n: int, phase: String) -> void:
++	for i in n:
++		await physics_frame
++		tick += 1
++		if phase == "boost":
++			shift_n += 1
++			if bool(craft.get("boost_active")): on_n += 1
++		if tick % 20 == 0 and phase != "takeoff":
++			_line(phase)
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	await RI.tap(self, KEY_ESCAPE, 4)
++	await RI.frames(self, 120)
++	var want := G.arg("--actor", "pelican")
++	var all: Array = []
++	if game.get("dropship") != null: all.append(game.dropship)
++	for a in (game.get("aircraft") if game.get("aircraft") != null else []):
++		if a != null and is_instance_valid(a) and not all.has(a): all.append(a)
++	for a in all:
++		if String(a.get("actor_id")) == want:
++			craft = a
++			break
++	if craft == null or not bool(game.possession.enter(craft, false)):
++		print("BOOSTP FAIL no seat in %s" % want)
++		quit(1)
++		return
++	await RI.frames(self, 20)
++	var stage := G.arg("--stage", "air")
++	if stage in ["air", "hoverair"]:   # the laptop rig's start: 80 m up, FLIGHT, plane mode where the craft has one, at 80% of its top speed
++		var dm = craft.get("dropmode_v65")
++		print("BOOSTP %s dropmode %s mode %s" % [want, str(dm != null), str(dm.get("mode")) if dm != null else "-"])
++		if dm != null and dm.has_method("set_mode") and stage == "air":
++			dm.set_mode(craft, "flight", "boostprobe")
++		var xf: Transform3D = craft.global_transform
++		xf.origin += Vector3.UP * 80.0
++		craft.global_transform = xf
++		var top := float((craft.tuning as Dictionary).get("maximum", 100.0))
++		craft.set("velocity", -craft.global_basis.z * top * 0.8)
++		craft.set("plane_speed", top * 0.8)
++		craft.set("landed", false)
++		craft.set("flight_state", "flight")
++		craft.set("throttle", 1.0)
++		craft.reset_physics_interpolation()
++		await _frames(30, "w")
++	else:
++		RI.key(KEY_SPACE, true)
++		await _frames(480, "takeoff")
++		RI.key(KEY_SPACE, false)
++	RI.key(KEY_W, true)
++	await _frames(180, "w")
++	RI.key(KEY_SHIFT, true)
++	if G.arg("--space", "0") == "1":
++		RI.key(KEY_SPACE, true)
++	await _frames(180, "boost")
++	RI.release_all([KEY_SPACE, KEY_W, KEY_SHIFT])
++	print("BOOSTP RESULT %s boost_active on %d of %d Shift ticks" % [want, on_n, shift_n])
++	quit(0)
+diff --git a/tests/v70boosthover/g_boosthover.gd b/tests/v70boosthover/g_boosthover.gd
+new file mode 100644
+index 00000000..6b706f16
+--- /dev/null
++++ b/tests/v70boosthover/g_boosthover.gd
+@@ -0,0 +1,72 @@
++extends SceneTree
++## BOOSTHOVER gauge (CRV17C BOOSTFIGHTER, 13 Dec): the seated Moth (banshee) pilot, real keys only (tools/realinput/ri.gd), plain desert, the craft on its pad.
++##   GROUND  Shift alone on the pad: no boost (unchanged both ways)
++##   LIFT    Space held 4 s (a real HOVER takeoff), released: still in HOVER (plane_mode false) and off the ground
++##   HOVER   Shift alone for 3 s in the air (no Space, no W): boost_active on >= 80% of the ticks. Green: REACH_BOOSTHOVER_V70=on (data default is OFF). Red: =off or unset: 0% -> FAIL
++## Prints BOOSTHOVER ROW <name> PASS|FAIL and BOOSTHOVER RESULT PASS|FAIL. Fiction: a video game. Test code only.
++const G := preload("res://tests/golden/golden_lib.gd")
++const RI := preload("res://tools/realinput/ri.gd")
++var game: Node3D
++var craft: Node3D
++var fails := 0
++
++func _initialize() -> void:
++	for k in ["REACH_DESERTGAME_V66", "REACH_AIRDMG_V66", "REACH_ENGINEDMG_V66", "REACH_FLIGHTDMG_V67", "REACH_CRAFTW1_ROSTER_V66", "REACH_CRAFTW1_V66", "REACH_CRAFTW1_ZONES_V66", "REACH_CRAFTW1_WALK_V66"]:
++		if OS.get_environment(k) == "": OS.set_environment(k, "on")
++	OS.set_environment("REACH_DESERT_SOLDIERS", "4")
++	for k in ["REACH_SURVIVAL_V67", "REACH_SURVCLEAR_V67", "REACH_DROPIN_V67", "REACH_BASEDROP_V67", "REACH_FLYIN_V69", "REACH_S4GSTART_V67"]:
++		OS.set_environment(k, "off")
++	G.watchdog(self, "boosthover", 400.0)
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	_run.call_deferred()
++
++func _row(n: String, ok: bool, d: String) -> void:
++	print("BOOSTHOVER ROW %s %s %s" % [n, "PASS" if ok else "FAIL", d])
++	if not ok: fails += 1
++
++func _count(n: int) -> int:
++	var on := 0
++	for i in n:
++		await physics_frame
++		if bool(craft.get("boost_active")): on += 1
++	return on
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	await RI.tap(self, KEY_ESCAPE, 4)
++	await RI.frames(self, 120)
++	var all: Array = []
++	if game.get("dropship") != null: all.append(game.dropship)
++	for a in (game.get("aircraft") if game.get("aircraft") != null else []):
++		if a != null and is_instance_valid(a) and not all.has(a): all.append(a)
++	for a in all:
++		if String(a.get("actor_id")) == G.arg("--actor", "banshee"):
++			craft = a
++			break
++	if craft == null or not bool(game.possession.enter(craft, false)):
++		print("BOOSTHOVER RESULT FAIL no seat")
++		quit(1)
++		return
++	print("BOOSTHOVER switch on=%s" % str(load("res://fps/v70/boosthover/boosthover.gd").on()))
++	await RI.frames(self, 20)
++	RI.key(KEY_SHIFT, true)
++	var g_on := await _count(60)
++	RI.key(KEY_SHIFT, false)
++	_row("GROUND", g_on == 0, "boost on %d of 60 ticks on the pad" % g_on)
++	await RI.frames(self, 30)
++	RI.key(KEY_SPACE, true)
++	await RI.frames(self, 240)
++	RI.key(KEY_SPACE, false)
++	await RI.frames(self, 30)
++	var y0: float = craft.global_position.y
++	var hover: bool = not bool(craft.plane_mode())
++	_row("LIFT", hover and int(craft.get("contact_count")) < 3, "plane_mode %s, contacts %d, y %.1f" % [str(craft.plane_mode()), int(craft.get("contact_count")), y0])
++	RI.key(KEY_SHIFT, true)
++	var h_on := await _count(180)
++	RI.key(KEY_SHIFT, false)
++	_row("HOVER", h_on >= 144, "boost on %d of 180 ticks, Shift alone in HOVER (y %.1f -> %.1f)" % [h_on, y0, craft.global_position.y])
++	RI.release_all([KEY_SPACE, KEY_SHIFT])
++	print("BOOSTHOVER RESULT %s (%d failed)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
