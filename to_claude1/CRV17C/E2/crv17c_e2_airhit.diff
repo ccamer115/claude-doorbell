@@ -1,0 +1,203 @@
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 03c58f29..0bb17e66 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -1179,7 +1179,7 @@ func _host_claim(from: int, b: StreamPeerBuffer) -> void:
+ 				var ar := float(r.get("dragonfly", 6.0)) if String((craft as Node).name).begins_with("SurvDragonfly") else float(r.get("spirit", 12.0))
+ 				reach = ar + float(c.get("flak_r_m", 6.0)) + float(val("claim_slack_m", 12.0))
+ 			else:
+-				reach = float(val("claim_hull_m", 45.0))
++				reach = hull_reach(craft)   # CRV17C E2 (crv17c_e2_airhit): the craft's own size + slack (off: 45 m for every craft)
+ 			var d := _hist_dist(ci, at)
+ 			if d > reach:
+ 				why = "the craft was not there (%.0f m > %.0f m)" % [d, reach]
+@@ -1234,13 +1234,55 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 		why = "too far"
+ 	elif not _rate(from, "airhit", float(val("airhit_rate", 30))):
+ 		why = "too many claims"
++	var cap := float(val("airhit_raw_max", 200.0))
++	if why == "" and load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit"):   # CRV17C E2 (crv17c_e2_airhit): the cap and the rate by class (off: one 200 cap, one rate)
++		cap = airhit_cap(cls)
++		if cls in ["heavy", "blast", "missile"] and not _rate(from, "airhit_" + cls, float(val("airhit_rate_heavy", 8.0))):
++			why = "too many heavy claims"
+ 	if why != "":
+ 		stats.airhit_refused = int(stats.airhit_refused) + 1
+ 		_refuse("craft hit", from, why)
+ 		return
+ 	stats.airhit_ok = int(stats.airhit_ok) + 1
++	if raw > cap:
++		stats["airhit_capped"] = int(stats.get("airhit_capped", 0)) + 1
+ 	var nid: int = int(r.net_id)
+-	AirDmg.damage(game, craft, minf(raw, float(val("airhit_raw_max", 200.0))), cls, {"team": "unsc", "id": -2000 - nid, "label": label}, zone, lp if has_l else Vector3.INF)
++	AirDmg.damage(game, craft, minf(raw, cap), cls, {"team": "unsc", "id": -2000 - nid, "label": label}, zone, lp if has_l else Vector3.INF)
++
++
++## CRV17C E2 (crv17c_e2_airhit): the most a joiner's claimed hit of class `cls` can be, from what a player can legally fire (data values win).
++## The old single cap (200) let a rifle claim 16x a rifle round, and cut a SHELLAIR shell (Bull 160 x craft_heavy_x 4.5 = 720) to 200.
++## small: vehicle/player guns (largest legal 90: dmg_raw / vehicle_raw rows; rifles 8-16). heavy: the largest shell/rocket on the shell path
++## (rocket salvo 6-heavy 260) x the largest SHELLAIR multiplier now in force (x1 when SHELLAIR is off). blast/missile/plasma: unchanged 200 (GUESS, no
++## joiner path found that claims them above it).
++static func airhit_cap(cls: String) -> float:
++	match cls:
++		"small":
++			return float(val("airhit_raw_max_small", 90.0))
++		"heavy":
++			var x := 1.0
++			if ResourceLoader.exists("res://fps/v70/shellair/shellair.gd"):
++				var SA = load("res://fps/v70/shellair/shellair.gd")
++				if SA.on() and SA.control() != "nox":
++					var vals: Dictionary = SA._read().get("values", {})
++					for row in [vals.get("craft_heavy_x", {}), vals.get("craft_heavy_x_by_actor", {})]:
++						if row is Dictionary:
++							for k in row:
++								x = maxf(x, float(row[k]))
++			return float(val("airhit_raw_max_heavy_base", 260.0)) * x
++		_:
++			return float(val("airhit_raw_max", 200.0))
++
++
++## CRV17C E2: _host_claim's hull reach for a base-gun hit (was one 45 m for every craft): the craft's own half size + slack, never above the old 45 m.
++static func hull_reach(craft) -> float:
++	var old := float(val("claim_hull_m", 45.0))
++	if not load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit") or not (craft is PhysicsBody3D):
++		return old
++	var half := float(load("res://fps/v58/foefire_v58.gd").half_size(craft))
++	if half <= 0.0:
++		return old
++	return minf(old, half + float(val("claim_hull_slack_m", 10.0)))
+ 
+ 
+ func _speed(c) -> float:
+diff --git a/tests/crv17c/e2_airhit.gd b/tests/crv17c/e2_airhit.gd
+new file mode 100644
+index 00000000..ddc01725
+--- /dev/null
++++ b/tests/crv17c/e2_airhit.gd
+@@ -0,0 +1,127 @@
++## CRV17C E2 gauge: survnet._host_airhit (a joiner's claimed hit on a craft) and _host_claim's hull reach. Feeds claim buffers built exactly as
++## claim_air() builds them into the real _host_airhit of a survnet node (only _vn/_world are stood in: one craft, one joiner body 30 m off).
++## Rows (Trebuchet "vulture", airbal on, SHELLAIR on):
++##   rifle      small 12   -> paid 12 x row (legal play unchanged)
++##   spoof_small small 200 -> ON: capped at 90; OFF: 200 paid (the hole)
++##   bull       heavy 720 (160 x SHELLAIR 4.5, what a joiner's Bull shell sends) -> ON: 720 paid like the host's own; OFF: cut to 200
++##   spoof_heavy heavy 5000 -> capped at 260 x 4.5 = 1170
++##   heavy_rate 20 heavy claims in one go -> ON: refused past 8; OFF: all 20 paid
++##   reach      hull reach for a Moth-sized and a Lich-sized box -> ON: half size + 10 m (<= 45); OFF: 45 for both
++## Red: REACH_CRV17C_E2_AIRHIT=off -> FAIL. Run: godot --headless --path . -s tests/crv17c/e2_airhit.gd (exit 0 = PASS). Fiction: a video game.
++extends SceneTree
++
++const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
++const SN := "res://fps/v68/survnet/survnet.gd"
++var fails: Array = []
++
++
++class FakeVN extends RefCounted:
++	var list: Array = []
++	var applying := false
++
++
++class FakeWorld extends RefCounted:
++	var remotes := {}
++
++
++func _craft(aid: String, size: Vector3) -> CharacterBody3D:
++	var s := GDScript.new()
++	s.source_code = "extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"%s\"\n" % aid
++	s.reload()
++	var c := CharacterBody3D.new()
++	c.set_script(s)
++	var cs := CollisionShape3D.new()
++	var b := BoxShape3D.new()
++	b.size = size
++	cs.shape = b
++	c.add_child(cs)
++	root.add_child(c)
++	return c
++
++
++func _node(vn, w) -> Node:
++	var s := GDScript.new()
++	s.source_code = "extends \"%s\"\nvar t_vn\nvar t_w\nfunc _vn():\n\treturn t_vn\nfunc _world():\n\treturn t_w\n" % SN
++	s.reload()
++	var n: Node = Node.new()
++	n.set_script(s)
++	n.set("t_vn", vn)
++	n.set("t_w", w)
++	return n
++
++
++func _claim(n: Node, raw: float, cls: String) -> void:
++	var b := StreamPeerBuffer.new()
++	b.put_u16(0)
++	b.put_float(raw)
++	b.put_utf8_string(cls)
++	b.put_utf8_string("")
++	b.put_u8(0)
++	b.put_float(0.0); b.put_float(0.0); b.put_float(0.0)
++	b.put_utf8_string("gauge")
++	b.seek(0)
++	n._host_airhit(5, b)
++
++
++func _check(name: String, ok: bool, info: String) -> void:
++	print("E2_ROW %-11s %s %s" % [name, "OK" if ok else "FAIL", info])
++	if not ok:
++		fails.append(name)
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_AIRBAL_V68", "on")
++	if OS.get_environment("REACH_SHELLAIR_V70") == "":
++		OS.set_environment("REACH_SHELLAIR_V70", "on")
++	_run.call_deferred()
++
++
++func _taken(n: Node, c, raw: float, cls: String) -> float:
++	var before := float(AirDmg.st(c).hp)
++	_claim(n, raw, cls)
++	return before - float(AirDmg.st(c).hp)
++
++
++func _run() -> void:
++	var on: bool = load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit")
++	var c := _craft("vulture", Vector3(12, 5, 18))
++	c.global_position = Vector3(0, 30, 0)
++	var body := Node3D.new()
++	root.add_child(body)
++	body.global_position = Vector3(30, 0, 0)
++	var vn := FakeVN.new()
++	vn.list = [c]
++	var w := FakeWorld.new()
++	w.remotes = {5: {"body": body, "net_id": 1}}
++	var n := _node(vn, w)
++	root.add_child(n)
++	await process_frame
++	var hx := float(AirDmg.row(c).get("heavy", 1.0))
++	var sx := float(AirDmg.row(c).get("small", 1.0))
++	var t := _taken(n, c, 12.0, "small")
++	_check("rifle", is_equal_approx(t, 12.0 * sx), "took %.1f (12 x small %.2f)" % [t, sx])
++	t = _taken(n, c, 200.0, "small")
++	_check("spoof_small", is_equal_approx(t, 90.0 * sx), "took %.1f (want the 90 cap x %.2f; old 200 cap = %.1f)" % [t, sx, 200.0 * sx])
++	t = _taken(n, c, 720.0, "heavy")
++	_check("bull", is_equal_approx(t, 720.0 * hx), "took %.1f (want 720 x heavy %.2f; old cap = %.1f)" % [t, hx, 200.0 * hx])
++	AirDmg.st(c).hp = float(AirDmg.st(c).max)
++	t = _taken(n, c, 5000.0, "heavy")
++	_check("spoof_heavy", is_equal_approx(t, 1170.0 * hx), "took %.1f (want 1170 x %.2f)" % [t, hx])
++	AirDmg.st(c).hp = 1e9
++	var paid := 0
++	await create_timer(1.2).timeout   # empty the 1 s rate windows
++	for i in 20:
++		var before := float(AirDmg.st(c).hp)
++		_claim(n, 10.0, "heavy")
++		if float(AirDmg.st(c).hp) < before:
++			paid += 1
++	_check("heavy_rate", paid <= 9, "paid %d of 20 heavy claims in one instant (want <= 8, the rate)" % paid)
++	var moth := _craft("banshee", Vector3(4, 2, 5))
++	var lich := _craft("lich", Vector3(60, 20, 90))
++	var SNs = load(SN)
++	var rm: float = SNs.hull_reach(moth)
++	var rl: float = SNs.hull_reach(lich)
++	_check("reach", rm < 20.0 and is_equal_approx(rl, 45.0), "moth %.1f m, lich %.1f m (want moth = half + 10 < 20, lich 45)" % [rm, rl])
++	print("E2 switch crv17c_e2_airhit=%s stats %s" % [on, str(n.stats.get("airhit_capped", 0))])
++	print("E2_RESULT %s %s" % ["PASS" if fails.is_empty() else "FAIL", str(fails)])
++	quit(0 if fails.is_empty() else 1)
