@@ -1,0 +1,204 @@
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index e2cf555a..96590e60 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -1512,7 +1512,7 @@ func _own_hp(hp: float, lives := -1) -> void:
+ 			dmg_taken += maxf(my_hp, 0.0)
+ 			deaths_seen += 1
+ 			my_hp = hp
+-			game.vitals.damage(100000.0, "Enemy fire")
++			DamageF6.apply(game, game.vitals, 100000.0, "bullet", {"label": "Enemy fire"}, {"player": "any", "from_host_net": true})   # L8 (6f-2 x M3): seated too (vitals.damage refuses a seated player: a joiner killed in a vehicle stayed alive)
+ 			return
+ 	if load("res://fps/v70/respawnsync/respawnsync.gd").hold_hp(self, hp):   # V70 RESPAWNSYNC: after my own respawn, no hp drop until the host's record is full again
+ 		return
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 1df99b6a..de701e30 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -1303,7 +1303,9 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 	if cls == "collision":   # Step 6f-4 (RG5-8): the joiner pilot's own crash, as the host's own pilot's (no team: a collision has no shooter), not clipped
+ 		AirDmg.damage(game, craft, raw, cls, {"label": label}, zone, lp if has_l else Vector3.INF)
+ 		return
+-	AirDmg.damage(game, craft, minf(raw, float(preload("res://fps/combat/damage.gd").seat_caps(from, 0.0, cap).raw_max)), cls,   # Step 6f-7b (RG5-9): a Cobra seat's railgun keeps its 450; L8: the default is CRV17C E2's class cap
++	if cls == "heavy":   # L8 review: only the railgun's class lifts to the Cobra seat's 450 (it reaches a craft as a shell, "heavy"); small/blast/... keep E2's cap
++		cap = float(preload("res://fps/combat/damage.gd").seat_caps(from, 0.0, cap).raw_max)
++	AirDmg.damage(game, craft, minf(raw, cap), cls,   # Step 6f-7b (RG5-9): a Cobra seat's railgun keeps its 450; L8: the default is CRV17C E2's class cap
+  {"team": "unsc", "id": -2000 - nid, "label": label}, zone, lp if has_l else Vector3.INF)
+ 
+ 
+diff --git a/tests/v69dmg/rg5_07b_seated_lifecount.gd b/tests/v69dmg/rg5_07b_seated_lifecount.gd
+new file mode 100644
+index 00000000..e07a4fab
+--- /dev/null
++++ b/tests/v69dmg/rg5_07b_seated_lifecount.gd
+@@ -0,0 +1,68 @@
++## L8 review (CRV17C L8, 6f x M3): RG5-7 again, on M3 LIFECOUNT's death path. With the host's death counter (lives >= 0), world._own_hp kills the
++## joiner's game when the counter moves. M3 wrote that kill as game.vitals.damage(100000), which refuses while possession.mode != "ON_FOOT" (the bug
++## 6f-2 fixed on the other two paths): a joiner killed in a vehicle stayed alive on his own screen. Fix: the same Damage.apply(player "any") as 6f-2.
++##   arm A seated: mode ROVER, lives 0 -> 1                    => health 0 (dead)
++##   arm B on foot (control): lives 0 -> 1                     => health 0
++##   arm C seated, legit hit, no death: hp 100 -> 55, lives 0  => health 55 (6f-2 path, unchanged)
++## Red: before the fix arm A stays at 100. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_07b_seated_lifecount.gd
++extends SceneTree
++
++var demo: Node3D
++
++
++func _initialize() -> void:
++	create_timer(180.0).timeout.connect(func(): print("RG5-7b FAIL: watchdog"); quit(2))
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _arm(seated: bool, host_hp: float, lives_from: int, lives_to: int) -> float:
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "join"
++	w.my_hp = 100.0
++	w.my_lives = lives_from
++	demo.vitals.heal()
++	demo.paused = false
++	demo.possession.mode = "ROVER" if seated else "ON_FOOT"
++	w._own_hp(host_hp, lives_to)
++	var h := float(demo.vitals.health)
++	demo.possession.mode = "ON_FOOT"
++	w.free()
++	return h
++
++
++## one arm per process (a death starts the death camera, which holds the next arm): -- A | B | C ; no arg = run all three as child processes
++func _run() -> void:
++	var args := OS.get_cmdline_user_args()
++	if args.is_empty():
++		var out := {}
++		for arm in ["A", "B", "C"]:
++			var o: Array = []
++			OS.execute(OS.get_executable_path(), ["--headless", "--fixed-fps", "60", "--path", ProjectSettings.globalize_path("res://"), "--script", "res://tests/v69dmg/rg5_07b_seated_lifecount.gd", "--", arm], o, true)
++			var h := -1.0
++			for line in "\n".join(o).split("\n"):
++				if line.begins_with("RG5-7b ARM %s " % arm):
++					h = float(line.get_slice(" ", 3))
++			out[arm] = h
++		var ok: bool = out.A == 0.0 and out.B == 0.0 and is_equal_approx(out.C, 55.0)
++		print("RG5-7b %s: seated joiner killed host-side (lives 0 -> 1): health %.1f (want 0); on-foot control: %.1f (want 0); seated legit hit 100 -> 55, no death: %.1f (want 55)" % ["PASS" if ok else "FAIL", out.A, out.B, out.C])
++		quit(0 if ok else 1)
++		return
++	for i in 30:
++		await physics_frame
++	var arm: String = args[0]
++	var h := 0.0
++	match arm:
++		"A":
++			h = _arm(true, 100.0, 0, 1)
++		"B":
++			h = _arm(false, 100.0, 0, 1)
++		_:
++			h = _arm(true, 55.0, 0, 0)
++	print("RG5-7b ARM %s %.1f" % [arm, h])
++	quit(0)
+diff --git a/tests/v70cc1/cc1_legit.gd b/tests/v70cc1/cc1_legit.gd
+index 1e0f45ff..f817f85e 100644
+--- a/tests/v70cc1/cc1_legit.gd
++++ b/tests/v70cc1/cc1_legit.gd
+@@ -366,7 +366,7 @@ func m1() -> void:
+ 	var VehDmg = load("res://fps/v58/vehdmg_v58.gd")
+ 	var SA = load("res://fps/v70/shellair/shellair.gd")
+ 	var c := CharacterBody3D.new()
+-	c.set_script(_m1_script("extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"vulture\"\n"))
++	c.set_script(_m1_script("extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"vulture\"\nvar crew_v58 = self\nvar crew_team := \"amalgam\"\nfunc _crew_of(_c):\n\treturn {\"team\": crew_team}\n"))   # an Amalgam-crewed craft (V2_d parkside refuses hits on our own parked craft; L8 review: the M1 rows were blind on the stack without this)
+ 	var cs := CollisionShape3D.new(); var bx := BoxShape3D.new(); bx.size = Vector3(12, 5, 18); cs.shape = bx; c.add_child(cs)
+ 	root.add_child(c); c.global_position = Vector3(0, 30, 0)
+ 	var tank_src := "extends Node3D\nvar actor_id := \"scorpion\"\nvar rounds_cfg := {\"speed\": 100.0}\nvar guns := {\"rate\": 0.4}\nfunc _tid():\n\treturn actor_id\n"
+@@ -442,7 +442,88 @@ func m1() -> void:
+ 	row("M1", "A3", false, got < m1_ref - 0.01, "forged: 20 shells at once from the Scorpion: craft lost %.0f (E2+M2 alone %.0f)" % [got, m1_ref])
+ 
+ 
++## CRV17C L8 review (6f on main 895bbfae + v3 + MONDAY_STACK): the joiner craft-hit caps by seat (6f-7b seat_caps) and the pilot's collision claim (6f-4).
++## Paid = the raw the host let through (craft hp lost / the hp one raw point of that class costs this craft). Red: REACH_L8_SEATCAP_CONTROL is not
++## a switch; the red for these rows is the tree before the L8 fix (every class lifted to the Cobra seat's 450, see CRV17C/L8/review).
++var l8_n: Node = null
++
++
++func _l8_paid(c, i: int, from: int, raw: float, cls: String) -> float:
++	var AirDmg = load("res://fps/v66/crash/airdmg.gd")
++	l8_n.shot_q = {}
++	if "_sq" in l8_n:
++		l8_n.set("_sq", {})
++	AirDmg.st(c).hp = 1e9
++	_m1_claim(l8_n, i, from, 1.0, cls)
++	var unit := 1e9 - float(AirDmg.st(c).hp)
++	l8_n.shot_q = {}
++	AirDmg.st(c).hp = 1e9
++	_m1_claim(l8_n, i, from, raw, cls)
++	return (1e9 - float(AirDmg.st(c).hp)) / maxf(unit, 1e-9)
++
++
++func l8() -> void:
++	if OS.get_environment("REACH_AIRBAL_V68") == "":
++		OS.set_environment("REACH_AIRBAL_V68", "on")
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var CL = load("res://fps/v66/cobralock/loader.gd")
++	var c := CharacterBody3D.new()
++	c.set_script(_m1_script("extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"vulture\"\nvar crew_v58 = self\nvar crew_team := \"amalgam\"\nfunc _crew_of(_c):\n\treturn {\"team\": crew_team}\n"))   # an Amalgam-crewed craft (V2_d parkside refuses hits on our own parked craft; L8 review: the M1 rows were blind on the stack without this)
++	var cs := CollisionShape3D.new(); var bx := BoxShape3D.new(); bx.size = Vector3(12, 5, 18); cs.shape = bx; c.add_child(cs)
++	root.add_child(c); c.global_position = Vector3(0, 30, 0)
++	var cobra := Node3D.new()
++	cobra.set_script(_m1_script("extends Node3D\nvar actor_id := \"cobra\"\nvar rounds_cfg := {\"speed\": 100.0}\nvar guns := {\"rate\": 0.5}\nfunc _tid():\n\treturn actor_id\n"))
++	root.add_child(cobra); cobra.global_position = Vector3(30, 0, 0)
++	var vn := Node.new()
++	vn.set_script(_m1_script("extends Node\nvar list: Array = []\nvar applying := false\nvar drive := {}\nvar seats := {}\nvar riders := {}\n"))
++	root.add_child(vn)
++	var own := CharacterBody3D.new()
++	own.set_script(c.get_script())
++	var cs2 := CollisionShape3D.new(); cs2.shape = bx; own.add_child(cs2)
++	root.add_child(own); own.global_position = Vector3(20, 30, 0)
++	own.set("crew_team", "unsc")
++	vn.list = [c, cobra, own]
++	vn.drive = {1: {"peer": 21}, 2: {"peer": 23}}
++	vn.seats = {1: {"peer": 21, "role": "driver"}, 2: {"peer": 23, "role": "pilot"}}
++	var keep_node = VN.node
++	VN.node = vn
++	var w := M1World.new()
++	for pid in [21, 22, 23]:
++		var body := Node3D.new(); root.add_child(body); body.global_position = Vector3(30, 0, 0)
++		w.remotes[pid] = {"body": body, "net_id": pid}
++	l8_n = Node.new()
++	l8_n.set_script(_m1_script("extends \"res://fps/v68/survnet/survnet.gd\"\nvar t_vn\nvar t_w\nfunc _vn():\n\treturn t_vn\nfunc _world():\n\treturn t_w\n"))
++	l8_n.set("t_vn", vn); l8_n.set("t_w", w)
++	var SN = load("res://fps/v68/survnet/survnet.gd")
++	var lock: Dictionary = (CL.vehicle("cobra") as Dictionary).get("lock", {})
++	var rail := float(lock.get("damage", 0.0))
++	print("CC1 L8 setup: cobralock %s, Cobra railgun %.0f, E2 caps small %.0f heavy %.0f blast %.0f, airclaim %s" % [str(CL.on()), rail, SN.airhit_cap("small"), SN.airhit_cap("heavy"), SN.airhit_cap("blast"), str(load("res://fps/v70/airclaim/airclaim.gd").on())])
++	var got := 0.0
++	got = _l8_paid(c, 0, 21, rail, "heavy")
++	row("L8", "L1", true, got < rail - 0.5, "Cobra driver, one lockdown railgun round on the craft (heavy %.0f): paid %.0f" % [rail, got])
++	got = _l8_paid(c, 0, 21, 12.0, "small")
++	row("L8", "L2", true, got < 12.0 - 0.01, "Cobra driver, out of the hatch with a rifle round (small 12): paid %.1f" % got)
++	got = _l8_paid(own, 2, 23, 300.0, "collision")
++	row("L8", "L3", true, got < 300.0 - 0.5, "joiner PILOTS a UNSC craft (drive seat) and crashes it: collision 300, paid %.0f (not clipped)" % got)
++	got = _l8_paid(c, 0, 21, rail, "small")
++	row("L8", "A1", false, got <= SN.airhit_cap("small") + 0.5, "forged: Cobra driver claims small %.0f: paid %.0f (E2 small cap %.0f)" % [rail, got, SN.airhit_cap("small")])
++	got = _l8_paid(c, 0, 21, rail, "blast")
++	row("L8", "A2", false, got <= SN.airhit_cap("blast") + 0.5, "forged: Cobra driver claims blast %.0f: paid %.0f (E2 blast cap %.0f)" % [rail, got, SN.airhit_cap("blast")])
++	got = _l8_paid(own, 2, 22, 300.0, "collision")
++	row("L8", "A3", false, got <= 0.5, "forged: on-foot joiner claims the piloted craft's collision 300: paid %.0f (only the pilot reports a collision)" % got)
++	VN.node = keep_node
++
++
++func _l8_finish() -> void:
++	l8()
++	print("CC1 rows %d: legit refused %d (FINDING), attack rows not refused %d (GUARD-OFF)" % [rows, legit_bad, attack_bad])
++	quit(0)
++
++
+ func _init() -> void:
++	if "l8" in OS.get_cmdline_user_args():   # CRV17C L8 review: only the L8 rows
++		_l8_finish.call_deferred()
++		return
+ 	if "m1" in OS.get_cmdline_user_args():   # CRV17C CC1/M1: only the M1 rows (a tree without the V2 switches)
+ 		_finish.call_deferred()
+ 		return
