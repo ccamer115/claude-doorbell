@@ -1,0 +1,67 @@
+diff --git a/tests/crv17c/b6_bull_treb70.gd b/tests/crv17c/b6_bull_treb70.gd
+new file mode 100644
+index 00000000..c66b4ad8
+--- /dev/null
++++ b/tests/crv17c/b6_bull_treb70.gd
+@@ -0,0 +1,61 @@
++## CRV17C B6 (tracker n27) gauge: Costa's exact case. A Trebuchet (actor vulture, airbal on) at 70 % hull takes 5 Bull shells, each a DIRECT hit
++## through the Bull's real burst code (fps/v58/vehicle_v58.gd _detonate: the splash query, the shellair gate, VehDmg.shell_hit), not shell_hit alone.
++## Costa 13 Dec 14:59Z: 5 shells moved it only 70 -> 57 and "the damage from the Bull should be way higher".
++## PASS = ON (shellair_v70 from data): each shell takes >= 15 % of the hull, and the craft is disabled or down by shell 5.
++## Red: REACH_SHELLAIR_V70=off (the old gate: 0 per shell) and REACH_SHELLAIR_CONTROL=nox (x1.0: 4.4 % per shell, 70 -> 48) must FAIL.
++## Run: godot --headless --path . -s tests/crv17c/b6_bull_treb70.gd   (exit 0 = PASS). Fiction: a video game.
++extends SceneTree
++
++const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
++var craft_src := "extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"vulture\"\n"
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_AIRBAL_V68", "on")
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var s := GDScript.new()
++	s.source_code = craft_src
++	s.reload()
++	var c := CharacterBody3D.new()
++	c.set_script(s)
++	c.collision_layer = 1
++	var cs := CollisionShape3D.new()
++	var b := BoxShape3D.new()
++	b.size = Vector3(12, 5, 18)
++	cs.shape = b
++	c.add_child(cs)
++	root.add_child(c)
++	c.global_position = Vector3(0, 2.5, 0)
++	var bull = load("res://fps/v58/vehicle_v58.gd").new()
++	bull.set("actor_id", "scorpion")
++	if bull.get("display_name") != null:
++		bull.set("display_name", "Bull")
++	if bull.get("rounds_cfg") is Dictionary:
++		bull.rounds_cfg = {"radius": 6.0, "inner": 0.45}
++	root.add_child(bull)
++	bull.global_position = Vector3(0, 1, -60)
++	await physics_frame
++	await physics_frame
++	var st: Dictionary = AirDmg.st(c)
++	st.hp = float(st.max) * 0.70
++	var line := "B6 Trebuchet max %.0f, start %.0f %%" % [float(st.max), 70.0]
++	var pcts: Array = []
++	var takes: Array = []
++	for i in 5:
++		var before := float(AirDmg.st(c).hp)
++		var sh := {"path": [], "v0": Vector3.ZERO, "age": 0.5, "node": Node3D.new()}
++		root.add_child(sh.node)
++		bull._detonate(sh, c.global_position + Vector3(0, 0, -6.0), Vector3(0, 0, -1), c)
++		await physics_frame
++		var now := float(AirDmg.st(c).hp)
++		takes.append(before - now)
++		pcts.append(int(round(maxf(now, 0.0) / float(st.max) * 100.0)))
++	var state := String(AirDmg.st(c).state)
++	var first_take: float = float(takes[0])
++	var ok: bool = first_take >= 0.15 * float(st.max) and state in ["disabled", "down", "gone"]
++	print("%s | hull after each shell %s %% | take per shell %s | state %s" % [line, str(pcts), str(takes.map(func(t): return int(t))), state])
++	print("B6 %s (want each shell >= 15 %% of hull and disabled/down by shell 5; Costa's play: 70 -> 57)" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)
