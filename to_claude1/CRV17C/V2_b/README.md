@@ -25,9 +25,8 @@ With both V2 fixes on (final tree): blocked, 0 m.
 
 **Legit respawns: B2's own pair (`tests/v70respawnsync/run_pair.sh`)**
 - **HOSTKILL row (host-caused death): OK with the switch ON.** The respawn was accepted through the hit mark.
-- **LOCAL row (the joiner's own "Hard landing"):**
-  - The flat hangar has no drop, so I added a test stand-in: the host stamps the fall mark its copy would have made (`#fell` in ri_respawnsync.gd). With it, the host ACCEPTED the respawn (host log: "respawned by its own game ... 2.5 m").
-  - **The row still prints FAIL on v3+main, in both arms (ON, and the respawnproof=off baseline).** Main 895bbfae moved the base respawn target to (0, 0.1, 4) next to the hangar start, so the row's "respawned > 8 m from the death" check can't pass. This is a gauge-geometry issue on this tree that already existed and is not caused by this switch (logs/b2_pair_*). It is worth a small B2 gauge fix (start the LOCAL row far from the base).
+- **LOCAL row (the joiner's own "Hard landing"): OK with the switch ON.** The flat hangar has no drop, so the test has a stand-in: the host stamps the fall mark its copy would have made (`#fell` in ri_respawnsync.gd). With it, the host accepted the respawn, and the result is **RESULT PASS** (logs/b2_pair_respawnproof_on_PASS.txt).
+- *Correction (19:37Z):* my first report said LOCAL fails on v3+main in both arms because main moved the respawn spot. That was wrong. Those runs still had the flat stand-in desert heights in the tree (a known trap); those logs are renamed `*_INVALID.txt`. A gauge hardening that makes the row independent of where the start sits is in `CRV17C/V2/B2_gauge_fix/`.
 
 ## PLAY_SAFE line
 `set "REACH_RESPAWNPROOF_V70=off"`. It only matters while respawnsync is on.

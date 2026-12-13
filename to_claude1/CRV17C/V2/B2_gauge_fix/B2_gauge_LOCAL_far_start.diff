@@ -1,0 +1,69 @@
+diff --git a/tests/v70respawnsync/ri_respawnsync.gd b/tests/v70respawnsync/ri_respawnsync.gd
+index b2f63b7b..a98fd6a9 100644
+--- a/tests/v70respawnsync/ri_respawnsync.gd
++++ b/tests/v70respawnsync/ri_respawnsync.gd
+@@ -1,4 +1,8 @@
+ extends SceneTree
++
++const FAR_M := 300.0       ## B2 gauge fix: the LOCAL row dies this far (x) from the base respawn spot (the hangar floor is 3,000 m wide)
++const SPOT_M := 3.0        ## "really respawned": within this of BaseRespawn.target (xz)
++const MIN_MOVE_M := 50.0   ## ... and at least this far from the death
+ ## V70 RESPAWNSYNC gauge (CRV17C B2; tracker n20: a LAN joiner snaps back after respawning and its rifle hits are refused). Two processes on one
+ ## machine, the game's real scene (fps/systems/demo.gd, hangar row as tests/v67net_core/net_core.gd: a flat floor under everything, no art), real
+ ## ENet, a host and a joiner. Rows (the joiner leads, the host answers in chat):
+@@ -101,7 +105,18 @@ func _host(s, w) -> void:
+ 		if l == "" or l == "#done":
+ 			return
+ 		var r: Dictionary = w.remotes.values()[0]
+-		if l == "#where":
++		if l == "#far":
++			# B2 gauge fix (CRV17C V2): main 895bbfae put the base respawn spot next to the hangar start; the LOCAL row must die far from it,
++			# or "no snap back" proves nothing. The host puts the joiner's copy far_m out on the big floor; the joiner follows by its reconcile.
++			var BRf = load("res://fps/v68/baserespawn/baserespawn.gd")
++			var tf: Dictionary = BRf.target(demo) if BRf.on() else {}
++			var base: Vector3 = (tf.pos as Vector3) if not tf.is_empty() else Vector3.ZERO
++			var to := Vector3(base.x + FAR_M, 0.05, base.z)
++			(r.body as Node3D).global_position = to
++			(r.body as CharacterBody3D).velocity = Vector3.ZERO
++			(r.body as Node3D).reset_physics_interpolation()
++			s.send_chat("#far %f %f %f" % [to.x, to.y, to.z])
++		elif l == "#where":
+ 			var p: Vector3 = (r.body as Node3D).global_position
+ 			s.send_chat("#at %f %f %f %d" % [p.x, p.y, p.z, int(r.get("deaths", 0))])
+ 		elif l == "#home":
+@@ -169,10 +184,15 @@ func _row(nm: String, s, w, kill_local: bool) -> void:
+ 	var h_off := Vector2(hp.x - now.x, hp.z - now.z).length() if hp.is_finite() else INF
+ 	var claim := "kept" if h_off <= 2.0 else "refused 'not from the body'"
+ 	var deaths := int(demo.vitals.deaths) - d0
+-	var ok := j_off < 1.0 and h_off <= 2.0 and deaths == 1 and at.distance_to(died_at) > 8.0
++	# "really respawned" (B2 gauge fix, CRV17C V2): the game put me on its base respawn spot (within spot_m) and that spot is far from where I died,
++	# not a fixed 8 m (main 895bbfae moved the spot next to the hangar start, so a death at the start was "respawned" 2.5 m away)
++	var tgt: Dictionary = BRs.target(demo) if BRs.on() else {}
++	var on_spot := tgt.is_empty() or Vector2(at.x - (tgt.pos as Vector3).x, at.z - (tgt.pos as Vector3).z).length() <= SPOT_M
++	var real := on_spot and at.distance_to(died_at) >= MIN_MOVE_M
++	var ok := j_off < 1.0 and h_off <= 2.0 and deaths == 1 and real
+ 	if not ok:
+ 		fails.append(nm)
+-	print("RESPAWNSYNC %s %s: (walked %.1f m) died at %s, my game put me at %s (%.1f m from the death), 3 s later I am %.2f m from there; the host's copy %.2f m from me (a rifle claim: %s); deaths +%d, host counts %d; snaps %d (switch %s)" % [nm, "OK" if ok else "FAIL", walked, str(died_at.snapped(Vector3.ONE * 0.1)), str(at.snapped(Vector3.ONE * 0.1)), at.distance_to(died_at), j_off, h_off, claim, deaths, hd, int(w.corrections.snap), "on" if load("res://fps/v70/respawnsync/respawnsync.gd").on() else "off"])
++	print("RESPAWNSYNC %s %s: (walked %.1f m) died at %s, my game put me at %s (%.1f m from the death, on the base spot %s), 3 s later I am %.2f m from there; the host's copy %.2f m from me (a rifle claim: %s); deaths +%d, host counts %d; snaps %d (switch %s)" % [nm, "OK" if ok else "FAIL", walked, str(died_at.snapped(Vector3.ONE * 0.1)), str(at.snapped(Vector3.ONE * 0.1)), at.distance_to(died_at), str(on_spot), j_off, h_off, claim, deaths, hd, int(w.corrections.snap), "on" if load("res://fps/v70/respawnsync/respawnsync.gd").on() else "off"])
+ 
+ 
+ func _join(s, w) -> void:
+@@ -182,6 +202,17 @@ func _join(s, w) -> void:
+ 	await _secs(3.0)
+ 	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
+ 	await _secs(1.0)
++	# B2 gauge fix (CRV17C V2): go far from the base respawn spot first (main moved that spot next to the hangar start)
++	s.send_chat("#far")
++	var lf := await _wait_line("#far", 20.0)
++	if lf != "":
++		var ff := lf.split(" ")
++		var far_to := Vector3(float(ff[1]), float(ff[2]), float(ff[3]))
++		var tw := Time.get_ticks_msec()
++		while Vector2(demo.player.global_position.x - far_to.x, demo.player.global_position.z - far_to.z).length() > 3.0 and Time.get_ticks_msec() - tw < 15000:
++			await physics_frame
++		await _secs(1.0)
++		print("RESPAWNSYNC join: LOCAL row starts %.1f m from the base respawn spot (host put my copy at %s)" % [Vector2(demo.player.global_position.x - far_to.x + FAR_M, demo.player.global_position.z - far_to.z).length(), str(far_to.snapped(Vector3.ONE * 0.1))])
+ 	await _row("LOCAL", s, w, true)
+ 	s.send_chat("#home")
+ 	await _wait_line("#home", 20.0)
