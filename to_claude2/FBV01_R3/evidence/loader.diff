@@ -1,0 +1,80 @@
+diff --git a/fps/v66/desert/anvil_layout.gd b/fps/v66/desert/anvil_layout.gd
+index bd242e8d..99ed5f4d 100644
+--- a/fps/v66/desert/anvil_layout.gd
++++ b/fps/v66/desert/anvil_layout.gd
+@@ -15,6 +15,7 @@
+ ## REACH_ANVIL_LAYOUT_MODE=nodes (measurement red control only): every kit part as its own scene instead of the MultiMesh.
+ ## Desert game host only. Everything here is fiction (a video game).
+ extends Node3D
++const FBV := preload("res://fps/v70/fbvisual/finish.gd") # gpt-6.3-astra | Reasoning: high
+ 
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const Loader := preload("res://sim/v66/desert/loader.gd")
+@@ -132,6 +133,7 @@ func setup(_game: Node) -> void:
+ 		gy += load("res://fps/v67/s4g/s4g.gd").plate_lift_m()   # V67S4g (s4gplate_v67, S4F-3): every building a few cm over the flattened pad (its floor plate z-fought the terrain); off: 0
+ 		var inst := ps.instantiate() as Node3D
+ 		inst.name = "B_" + String(b["id"])
++		FBV.family(inst)
+ 		_drop_retired(inst)   # Step 4.4: the retired minigun nests' art goes with their 26 colliders
+ 		add_child(inst)
+ 		inst.transform = Transform3D(Basis(Vector3.UP, deg_to_rad(float(b["godot_rotation_y_deg"]))), Vector3(float(p["x"]), gy, float(p["z"])))
+@@ -240,6 +242,8 @@ func setup(_game: Node) -> void:
+ 				node_n += 1
+ 			continue
+ 		var src := ps.instantiate() as Node3D
++		if gate:
++			FBV.finish(src)
+ 		_tips(src, conn, gate)
+ 		if mode == "merged":   # the kind's meshes baked into one mesh per material (its local layout kept), then one MultiMesh
+ 			var shown: Array = []
+@@ -393,7 +397,7 @@ func _scene(glb: String) -> PackedScene:
+ 	var f := glb.get_file()
+ 	for d in DIRS:
+ 		if ResourceLoader.exists(d + f):
+-			return load(d + f) as PackedScene
++			return load(FBV.asset(d + f)) as PackedScene
+ 	return null
+ 
+ 
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index 3a2fc2ae..add24ff5 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -122,6 +122,17 @@ func setup(g: Node) -> void:
+ 		if rq != null and is_instance_valid(rq):
+ 			for rc in (rq as Node).get_children():
+ 				if rc is Node3D and not (SurvPadV67.pad_on() and rc.name == "ReqPads"):   # V67S4e SURVPAD: the Anvil pads' outlines stay
++					# FBV-01 • Keep the two dressed indoor terminals in view. gpt-6.3-astra | Reasoning: high
++					if rc.name in [&"ReqTerminal_depot", &"ReqTerminal_airpad"] and rc.has_node("ReqInsideLight") and load("res://fps/v70/fbvisual/finish.gd").enabled():
++						# FBV-01 • Recessed desk props receive light inside the baked-in cover.
++						for prop in rc.find_children("*", "MeshInstance3D", true, false):
++							if prop.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
++								prop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++						# Retain both original anchors and text. Fit the billboards to the opening at walking distance.
++						for cue in rc.get_children():
++							if cue is Label3D:
++								cue.pixel_size = 0.0044 if String(cue.name).begins_with("ReqInsideSign_") else 0.0024
++						continue
+ 					(rc as Node3D).visible = false
+ 	if DrawBudget.on() and game.get("ui") != null and game.ui.get("minimap") != null:   # desdraw_v66: the full desert map on M
+ 		var tm = load("res://fps/v66/desert/tacmap.gd").new()
+diff --git a/fps/v68/fortturret/fortturret.gd b/fps/v68/fortturret/fortturret.gd
+index 76135235..9d3f95ce 100644
+--- a/fps/v68/fortturret/fortturret.gd
++++ b/fps/v68/fortturret/fortturret.gd
+@@ -347,8 +347,13 @@ func _build(idx: int, vid: String, org: Vector3, v: Dictionary, at_override = nu
+ 	add_child(root)
+ 	root.global_transform = Transform3D(Basis(Vector3.UP, deg_to_rad(yaw_override if not is_nan(yaw_override) else float(FT.val("yaw_deg", 90.0)))), p)
+ 	var far_m := float(FT.val("lod_far_m", 160.0))
+-	var intact: Node3D = (load(dir + String(art.intact)) as PackedScene).instantiate()
+-	var far: Node3D = (load(dir + String(art.far)) as PackedScene).instantiate()
++	var fbv := preload("res://fps/v70/fbvisual/finish.gd") # gpt-6.3-astra | Reasoning: high
++	var pilot := vid == "v16" and fbv.enabled()
++	var intact: Node3D = (load(fbv.asset(dir + String(art.intact)) if pilot else dir + String(art.intact)) as PackedScene).instantiate()
++	var far: Node3D = (load(fbv.asset(dir + String(art.far)) if pilot else dir + String(art.far)) as PackedScene).instantiate()
++	if pilot:
++		fbv.finish(intact)
++		fbv.finish(far)
+ 	root.add_child(intact)
+ 	root.add_child(far)
+ 	_still(intact)
