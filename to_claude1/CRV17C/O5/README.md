@@ -7,7 +7,7 @@ Fiction: a video game. I did not write J9, K5, M8 or E1. Code read on 8d973774 +
 | J9 tokenkick_v70 | **Fine for the cut.** One real but narrow abuse path, answered below, with a cheap Monday hardening (the same remote IP). Two minor nits. |
 | K5 ctlrole_v70 | **Fine for the cut.** Correct and complete for the three types it covers. One sibling hole outside its scope (T_CHAT), low impact. |
 | E1 fix (M8 re-anchor, drivewall2) | **The 2 lines are right.** last_ok_pos is always valid (set at drive start, vehnet.gd:566), so the fallback can never send a vehicle to the world origin. Two small notes. The switch-packaged version was not delivered when I looked, so re-check that the package is these 2 lines plus a switch. |
-| N1 combination | **Not reviewed: N1 had only CLAIMED.txt at review time.** What I could check: J9 then K5 apply clean together, and they touch different T_ branches of _dispatch. |
+| N1 v1 combination | **Good to ride the cut** (section below): the pack is exactly J9 + K5 + item 10, nothing more. My own gate run on it is ALLGATES PASS. The PLAY_SAFE_N1 lines are complete for the cut, and the bat has no duplicate set lines. |
 
 ## J9 tokenkick_v70 (session.gd `_kick_stale_twin`, T_HELLO)
 **Can a hostile joiner replay another player's heldtoken to kick them? Only in a narrow case, and not through the game itself.**
@@ -35,3 +35,12 @@ Other J9 notes:
 - (minor) The extra `DriveWallV70.check()` call in the refusal path also adds to `checks`/`refused`, so the DRIVEWALL counters over-count by one per refusal where it runs. Logs only. Use a stats-free variant, or note it so the PC runner doesn't misread refusal counts.
 - (note) The host tick still extrapolates the copy with no sweep (vehnet.gd:409-410). Between accepted states, other players can see the copy poke through a wall for up to 200 ms. That is visual only, now that the re-anchor is fixed. Leave it.
 - (note) M8's other items (bridge decks are not skipped as ground; rock bodies only within 300 m of the HOST player, so it fails open far from the host) stand as PC rows. For LAN night, failing open far from the host is acceptable: it never refuses a legal drive.
+
+## N1 v1 (cut add-ons pack, 18:50Z): reviewed 18:50Z
+- **The contents are exactly the three parts.** On a clean 8d973774 + main 895bbfae + I5 v3, `N1_cut_addons_on_v3_main895bbfae.diff` applies clean. Its tree is **identical** (`diff -r`, *.uid aside) to the tree from applying J9, then K5, then CRVB 10 (poolwarm) one by one. So the J9 and K5 review above holds for N1 unchanged, and nothing else slipped in. 13 files: the 3 jsons, session.gd, wfxwarm/warm.gd and c2b/poolwarm.gd (item 10), the 2 readers, and 5 test files.
+- **Apply order in APPLY_ORDER.md is right:** v3, then main, then N1, then `--import` (new class files). main and v3 commute, as the earlier V3_COMPAT check found.
+- **Independent gate run** (my J4 runner, my own worktree, the sync bats with PLAY_SAFE_N1.bat): APPLY PASS, PARSE 0 bad of 240, OPCLASH PASS (34 wire ids, 12 surv ops; J9 and K5 add no ids), ENVGATE PASS, PLAYSAFE GREEN 57/57. **ALLGATES PASS** (J1 drill MISSING, allowed). This matches N1's own logs.
+- **PLAY_SAFE_N1.bat:** CRLF, with no duplicate `set` lines. It has the cut's switches with one line each: SHELLAIR, JETKEEP, DBSTALL50, CRV17C_F6_SWEEPFAST, TOKENKICK, CTLROLE, POOLWARM. It matches my J4 PLAY_SAFE_v3_item10.bat plus SHELLAIR (from main 895bbfae), TOKENKICK and CTLROLE. Correctly absent: LIFECOUNT (M3), ROCKFADE (N2), DRIVEWALL2. M3 and N2 are MONDAY and not in the cut. DRIVEWALL2 comes with N1b: **when N1b lands, its PLAY_SAFE line must come with it**, or PLAYSAFE goes RED (that is the gate's job, so run run_all_gates.sh again on N1 + N1b).
+- Cosmetic: the comment line `rem CRV17/17B/17C (V70) switches ...` appears 3 times in PLAY_SAFE_N1.bat. Harmless.
+- The poolwarm choice is right: item 10 (flag false + its code) and J4_drop_poolwarm **not** applied. The bat keeps `REACH_POOLWARM_V70=off`.
+- The items above (J9 same-IP hardening, T_CHAT guard, the _last_rx erase, the DRIVEWALL stat over-count) are Monday notes. None blocks N1.
