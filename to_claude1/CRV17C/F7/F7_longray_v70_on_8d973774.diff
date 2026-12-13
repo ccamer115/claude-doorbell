@@ -1,0 +1,205 @@
+diff --git a/data/v70/longray.json b/data/v70/longray.json
+new file mode 100644
+index 00000000..d8265663
+--- /dev/null
++++ b/data/v70/longray.json
+@@ -0,0 +1,2 @@
++{"_comment": "CRV17C F7 LONGRAY (longray_v70; CRV-02 review: director long rays > 48 m visit every soldier). A soldier-hit ray longer than GRID_MAX_M (48 m) takes only the soldiers in the broadphase grid cells its corridor crosses, instead of walking the whole soldier list. Same hits (gauge tests/v70longray/ri_longray.gd compares every ray against the list walk). Env REACH_LONGRAY_V70=on|off wins; off = the list walk exactly as before (the red control). Reader fps/v70/longray/longray.gd. Fiction: a video game.",
++ "flags": {"longray_v70": true}}
+diff --git a/fps/soldier_draw/soldier_hits.gd b/fps/soldier_draw/soldier_hits.gd
+index 360c3ec7..1d4a673c 100644
+--- a/fps/soldier_draw/soldier_hits.gd
++++ b/fps/soldier_draw/soldier_hits.gd
+@@ -60,6 +60,8 @@ const GRID_MAX_M := 48.0     ## rays shorter than this use the grid; longer ones
+ const MOVE_MARGIN := 1.0     ## how far a soldier may have moved since the grid was built this tick
+ static var _g_frame := -1
+ static var _g_cells: Dictionary = {}
++static var _g_n := -1        ## LONGRAY: list size when the grid was built (a soldier registered since then forces a rebuild on the long path)
++const LongRay := preload("res://fps/v70/longray/longray.gd")
+ 
+ 
+ static func _grid_build() -> void:
+@@ -68,6 +70,7 @@ static func _grid_build() -> void:
+ 		return
+ 	_g_frame = f
+ 	_g_cells.clear()
++	_g_n = _soldiers.size()
+ 	var i := 0
+ 	while i < _soldiers.size():
+ 		var s = _soldiers[i]
+@@ -87,6 +90,8 @@ static func _grid_build() -> void:
+ 
+ static func _candidates(a: Vector3, b: Vector3) -> Array:
+ 	if a.distance_to(b) > GRID_MAX_M:
++		if LongRay.on():   # CRV17C F7 LONGRAY (longray_v70): the grid cells along the ray's corridor, not every soldier (off: the list walk)
++			return _corridor(a, b)
+ 		return _soldiers
+ 	_grid_build()
+ 	var r := REACH + MOVE_MARGIN
+@@ -103,6 +108,29 @@ static func _candidates(a: Vector3, b: Vector3) -> Array:
+ 	return out
+ 
+ 
++## CRV17C F7 LONGRAY: the soldiers in every occupied grid cell whose square comes within REACH + MOVE_MARGIN of the ray (2D, conservative:
++## the cell centre against the segment with half the cell's diagonal added). Occupied cells are few (squads cluster), so a 300 m ray looks at
++## the cells near its line instead of all ~200 soldiers. The sphere test in _box_ray then runs exactly as on the list.
++static func _corridor(a: Vector3, b: Vector3) -> Array:
++	if _soldiers.size() != _g_n:
++		_g_frame = -1   # a soldier came or went since this tick's grid: the old path saw the live list, so this one does too
++	_grid_build()
++	var a2 := Vector2(a.x, a.z)
++	var d2 := Vector2(b.x, b.z) - a2
++	var l2 := d2.length_squared()
++	var lim := REACH + MOVE_MARGIN + CELL * 0.70711
++	var lim2 := lim * lim
++	var out: Array = []
++	for k in _g_cells:
++		var c := Vector2((float(k.x) + 0.5) * CELL, (float(k.y) + 0.5) * CELL)
++		var t := clampf((c - a2).dot(d2) / l2, 0.0, 1.0) if l2 > 0.0 else 0.0
++		if (a2 + d2 * t).distance_squared_to(c) <= lim2:
++			out.append_array(_g_cells[k])
++	stats["longray_rays"] = int(stats.get("longray_rays", 0)) + 1
++	stats["longray_cands"] = int(stats.get("longray_cands", 0)) + out.size()
++	return out
++
++
+ static func _box_ray(a: Vector3, seg: Vector3, tmax: float, mask: int, exclude: Array, from_inside: bool) -> Dictionary:
+ 	var seg_len2 := seg.length_squared()
+ 	if seg_len2 <= 0.0:
+diff --git a/fps/v70/longray/longray.gd b/fps/v70/longray/longray.gd
+new file mode 100644
+index 00000000..8f558da2
+--- /dev/null
++++ b/fps/v70/longray/longray.gd
+@@ -0,0 +1,20 @@
++## CRV17C F7 LONGRAY (longray_v70): the switch reader. data/v70/longray.json flags.longray_v70 (default true); env REACH_LONGRAY_V70=on|off wins.
++## Read once and cached (soldier_hits asks on every long ray); tests set `override` (null = not overridden). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/longray.json"
++static var _on := -1
++static var override = null
++
++
++static func on() -> bool:
++	if override != null:
++		return bool(override)
++	if _on < 0:
++		var env := OS.get_environment("REACH_LONGRAY_V70").strip_edges().to_lower()
++		if env == "on" or env == "off":
++			_on = 1 if env == "on" else 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_on = 1 if (d is Dictionary and d.get("flags") is Dictionary and bool((d.flags as Dictionary).get("longray_v70", false))) else 0
++	return _on == 1
+diff --git a/tests/v70longray/ri_longray.gd b/tests/v70longray/ri_longray.gd
+new file mode 100644
+index 00000000..1b5d780f
+--- /dev/null
++++ b/tests/v70longray/ri_longray.gd
+@@ -0,0 +1,105 @@
++## CRV17C F7 gauge (longray_v70): long soldier-hit rays (> 48 m) must look at far fewer soldiers than the whole list and hit exactly the same boxes.
++## 200 stand-in soldiers (10 hit boxes each, the game's SoldierHits registry) in 25 squads of 8 over a 1.2 km field; 2,000 seeded rays of 60-400 m,
++## a third of them aimed at a soldier. Each ray runs twice: switch ON and the list walk (OFF); the answers must match. Headless, logic only.
++## PASS: every answer the same AND mean candidates per long ray under 25 % of the soldiers. Red: REACH_LONGRAY_V70=off (candidates = all) must FAIL.
++## Run: godot --headless --path <tree> --script res://tests/v70longray/ri_longray.gd   Fiction: a video game.
++extends SceneTree
++
++const SH := preload("res://fps/soldier_draw/soldier_hits.gd")
++const LR := preload("res://fps/v70/longray/longray.gd")
++var soldiers: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _mk_soldier(p: Vector3, box_script: GDScript, sol_script: GDScript) -> Node3D:
++	var s: Node3D = Node3D.new()
++	s.set_script(sol_script)
++	root.add_child(s)
++	s.global_position = p
++	var hbs: Array = []
++	for i in 10:
++		var hb: Area3D = Area3D.new()
++		hb.set_script(box_script)
++		hb.collision_layer = 32
++		hb.collision_mask = 0
++		s.add_child(hb)
++		hb.position = Vector3(0.0, 0.2 + 0.17 * i, 0.0)
++		hbs.append(hb)
++	s.set("hitboxes", hbs)
++	SH.register(s)
++	return s
++
++
++func _run() -> void:
++	var arm_env := OS.get_environment("REACH_LONGRAY_V70").to_lower()
++	var box_script := GDScript.new()
++	box_script.source_code = "extends Area3D\nvar half := Vector3(0.25, 0.12, 0.2)\n"
++	box_script.reload()
++	var sol_script := GDScript.new()
++	sol_script.source_code = "extends Node3D\nvar hitboxes: Array = []\n"
++	sol_script.reload()
++	var field := 600.0   # --field=<m>: half-width of the field the squads stand in (150 = a dense Anvil-sized fight)
++	for a0 in OS.get_cmdline_user_args():
++		if String(a0).begins_with("--field="):
++			field = float(String(a0).trim_prefix("--field="))
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 1712
++	for q in 25:
++		var c := Vector3(rng.randf_range(-field, field), 0.0, rng.randf_range(-field, field))
++		for i in 8:
++			soldiers.append(_mk_soldier(c + Vector3(rng.randf_range(-6, 6), 0.0, rng.randf_range(-6, 6)), box_script, sol_script))
++	await physics_frame
++	await physics_frame
++	var space := root.get_world_3d().direct_space_state
++	var same := 0
++	var hits := 0
++	var n := 2000
++	var t_on := 0
++	var t_off := 0
++	var c0 := int(SH.stats.get("longray_cands", 0))
++	var r0 := int(SH.stats.get("longray_rays", 0))
++	var on_used := 0
++	var mism: Array = []
++	for i in n:
++		var a := Vector3(rng.randf_range(-field - 100.0, field + 100.0), rng.randf_range(0.5, 3.0), rng.randf_range(-field - 100.0, field + 100.0))
++		var b: Vector3
++		if i % 3 == 0:
++			var tg: Node3D = soldiers[rng.randi() % soldiers.size()]
++			var dirv := (tg.global_position + Vector3(0, 1.0, 0) - a).normalized()
++			b = a + dirv * rng.randf_range(60.0, 400.0)
++		else:
++			var ang := rng.randf() * TAU
++			b = a + Vector3(cos(ang), rng.randf_range(-0.02, 0.02), sin(ang)) * rng.randf_range(60.0, 400.0)
++		var q := PhysicsRayQueryParameters3D.create(a, b, 1 | 32)
++		LR.override = null if arm_env != "" else true   # the switch as the arm sets it (env), else ON
++		var u0 := Time.get_ticks_usec()
++		var h1: Dictionary = SH.ray(space, q)
++		t_on += Time.get_ticks_usec() - u0
++		if LR.on():
++			on_used += 1
++		LR.override = false   # the list walk, the reference
++		var u1 := Time.get_ticks_usec()
++		var h2: Dictionary = SH.ray(space, q)
++		t_off += Time.get_ticks_usec() - u1
++		LR.override = null
++		var k1 = h1.get("collider_id", 0)
++		var k2 = h2.get("collider_id", 0)
++		if k1 == k2 and (h1.is_empty() or (h1.position as Vector3).distance_to(h2.position) < 1e-4):
++			same += 1
++		elif mism.size() < 5:
++			mism.append("ray %d" % i)
++		if not h2.is_empty():
++			hits += 1
++	var rays := int(SH.stats.get("longray_rays", 0)) - r0
++	var cands := float(int(SH.stats.get("longray_cands", 0)) - c0)
++	var mean := cands / float(rays) if rays > 0 else float(soldiers.size())
++	var frac := mean / float(soldiers.size())
++	var ok := same == n and frac < 0.25
++	print("LONGRAY field=%.0f m" % field)
++	print("LONGRAY arm=%s rays=%d hits(reference)=%d same=%d/%d mismatches=%s" % ["on" if on_used > 0 else "off", n, hits, same, n, str(mism)])
++	print("LONGRAY candidates per long ray: %.1f of %d soldiers (%.1f %%); time per ray tested arm %.1f us, list walk %.1f us" % [mean, soldiers.size(), frac * 100.0, float(t_on) / n, float(t_off) / n])
++	print("LONGRAY verdict=%s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)
