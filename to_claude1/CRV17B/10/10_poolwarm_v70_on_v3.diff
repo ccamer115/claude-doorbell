@@ -1,0 +1,131 @@
+diff --git a/data/v70/crv17b_c2.json b/data/v70/crv17b_c2.json
+index 3309ce8d..2e54a1d7 100644
+--- a/data/v70/crv17b_c2.json
++++ b/data/v70/crv17b_c2.json
+@@ -1,2 +1,2 @@
+-{"_comment": "CRV17B (batch 2) switches of Claude2's items 10, 11, 12, 14, 15, plus CRV17C F9 (foldforce_v70), F10 (perid_v70). Reader fps/v70/c2b/flags.gd. Default ON (Claude1 16:56Z); env REACH_<FLAG upper case>=on|off wins, =off is each item's red control. A flag whose item has not landed does nothing. Fiction: a video game.",
+- "flags": {"poolwarm_v70": true, "sootshare_v70": true, "stormwarm_v70": true, "coyoteboard_v70": true, "boostfx_v70": true, "foldforce_v70": true, "perid_v70": true}}
++{"_comment": "CRV17B (batch 2) switches of Claude2's items 10, 11, 12, 14, 15, plus CRV17C F9 (foldforce_v70), F10 (perid_v70). Reader fps/v70/c2b/flags.gd. Default ON (Claude1 16:56Z) except poolwarm_v70: OFF until its laptop shader count (CRV17C I10 rule); env REACH_<FLAG upper case>=on|off wins, =off is each item's red control. A flag whose item has not landed does nothing. Fiction: a video game.",
++ "flags": {"poolwarm_v70": false, "sootshare_v70": true, "stormwarm_v70": true, "coyoteboard_v70": true, "boostfx_v70": true, "foldforce_v70": true, "perid_v70": true}}
+diff --git a/fps/v66/wfxwarm/warm.gd b/fps/v66/wfxwarm/warm.gd
+index 72824d23..50856832 100644
+--- a/fps/v66/wfxwarm/warm.gd
++++ b/fps/v66/wfxwarm/warm.gd
+@@ -181,6 +181,7 @@ class LateRound66 extends Node:
+ 						load("res://fps/v66/wfxwarm/warm.gd").mats[dup.get_instance_id()] = dup
+ 			buried69.append(m)
+ 			print("WFXWARM wreck fade materials drawn under the sand in view: %s" % mp)
++		buried69.append_array(load("res://fps/v70/c2b/poolwarm.gd").warm(game, at, side, seen.keys()))   # POOLWARM_V70 (poolwarm_v70, CRV17B 10): the pooled craft's OWN materials, unlit / omni / spot / both, so a first arrival builds nothing (off: [])
+ 
+ 
+ ## The bound VFX2 packages (vehicles + craft), by id, once each.
+diff --git a/fps/v70/c2b/poolwarm.gd b/fps/v70/c2b/poolwarm.gd
+new file mode 100644
+index 00000000..7062be6a
+--- /dev/null
++++ b/fps/v70/c2b/poolwarm.gd
+@@ -0,0 +1,59 @@
++## POOLWARM_V70 (CRV17B item 10, Claude2 13 Dec 2026; switch poolwarm_v70 in data/v70/crv17b_c2.json, data default OFF until the
++## laptop counts it (CRV17C I10 rule: patch only with an exact count and load cost < 0.3 s); env REACH_POOLWARM_V70=on|off wins). Fiction: a video game.
++## death_01 found that the first ARRIVAL of a pooled survival craft type builds 12-17 shader programs inside draw (Cicada 14, Dragonfly 17): the
++## pooled craft sit hidden at their pool slots until their first launch, so their own opaque materials are first drawn when one flies into view.
++## WfxWarm's _bury69 already draws one copy of each survival craft model, but with alpha-faded copies of its materials (the wreck fade's variant):
++## a different program. The Compatibility renderer keys a program on the material's shader AND on the lights touching the object: no light, an
++## omni light, a spot light, omni + spot are separate keys (death_01: engine facts).
++## On: warm() (called from _bury69, behind the load screen, 25 m under the sand in view) draws each survival craft model once more with its OWN
++## materials, in four copies side by side: unlit, beside a zero-energy omni light, beside a zero-energy spot light, beside both. The lights are black
++## and zero energy (they add nothing); the copies are freed with WfxWarm's buried69 list after 3 s (the materials are the model's own, shared by
++## every copy of the model, so the built programs stay). Off: nothing.
++extends RefCounted
++
++const ARMS := ["plain", "omni", "spot", "both"]
++## Gauge only (tests/v70poolwarm/g_poolwarm.gd): let warm() build its copies under --headless (no shader is built there; it checks the wiring).
++static var gauge_headless := false
++
++
++static func on() -> bool:
++	return load("res://fps/v70/c2b/flags.gd").on("poolwarm_v70")
++
++
++static func warm(game: Node, at: Vector3, side: Vector3, models: Array) -> Array:
++	var out: Array = []
++	if not on() or (DisplayServer.get_name() == "headless" and not gauge_headless) or game == null:
++		return out
++	var k := 0
++	for mp in models:
++		var ps = load(String(mp)) if ResourceLoader.exists(String(mp)) else null
++		if not (ps is PackedScene):
++			continue
++		for arm in ARMS:
++			k += 1
++			var m: Node3D = (ps as PackedScene).instantiate()
++			m.name = "PoolWarmV70_%d" % k
++			game.add_child(m)
++			m.global_position = at - side * (float(k) * 40.0) + Vector3.FORWARD * 20.0   # the other side of the fade copies, 40 m apart (a light reaches one copy only)
++			out.append(m)
++			if arm == "omni" or arm == "both":
++				var o := OmniLight3D.new()
++				o.light_energy = 0.0
++				o.light_color = Color(0, 0, 0)
++				o.omni_range = 12.0
++				o.shadow_enabled = false
++				game.add_child(o)
++				o.global_position = m.global_position + Vector3.UP * 3.0
++				out.append(o)
++			if arm == "spot" or arm == "both":
++				var s := SpotLight3D.new()
++				s.light_energy = 0.0
++				s.light_color = Color(0, 0, 0)
++				s.spot_range = 14.0
++				s.spot_angle = 60.0
++				s.shadow_enabled = false
++				game.add_child(s)
++				s.global_transform = Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.FORWARD), m.global_position + Vector3.UP * 6.0)
++				out.append(s)
++		print("POOLWARM_V70 %s drawn with its own materials under the sand in view (unlit, omni, spot, omni+spot)" % String(mp))
++	return out
+diff --git a/tests/v70poolwarm/g_poolwarm.gd b/tests/v70poolwarm/g_poolwarm.gd
+new file mode 100644
+index 00000000..a5a23f6a
+--- /dev/null
++++ b/tests/v70poolwarm/g_poolwarm.gd
+@@ -0,0 +1,39 @@
++## CRV17B 10 / CRV17C I10 wiring gauge (Claude2, 13 Dec 2026): PoolWarm.warm() draws each model 4 times (unlit, omni, spot, omni+spot) with its own
++## materials and black zero-energy lights. Headless: no shader is built here; this checks what is drawn. The shader count is the laptop's (README).
++## Run: godot --headless --path . --script res://tests/v70poolwarm/g_poolwarm.gd   (expect POOLWARM PASS with REACH_POOLWARM_V70=on)
++## Red: REACH_POOLWARM_V70=off (or the data default OFF) -> nothing drawn -> FAIL. Fiction: a video game.
++extends SceneTree
++
++const PW := preload("res://fps/v70/c2b/poolwarm.gd")
++
++
++func _init() -> void:
++	var game := Node3D.new()
++	root.add_child(game)
++	var m := MeshInstance3D.new()
++	m.mesh = BoxMesh.new()
++	var mat := StandardMaterial3D.new()
++	m.material_override = mat
++	var holder := Node3D.new()
++	holder.add_child(m)
++	m.owner = holder
++	var ps := PackedScene.new()
++	ps.pack(holder)
++	ResourceSaver.save(ps, "user://poolwarm_gauge.tscn")
++	PW.gauge_headless = true
++	var out: Array = PW.warm(game, Vector3(0, -25, 0), Vector3.RIGHT, ["user://poolwarm_gauge.tscn", "user://poolwarm_gauge.tscn"])
++	var models := 0; var omni := 0; var spot := 0; var black := true; var own := true
++	for n in out:
++		if n is OmniLight3D:
++			omni += 1
++			black = black and (n as OmniLight3D).light_energy == 0.0
++		elif n is SpotLight3D:
++			spot += 1
++			black = black and (n as SpotLight3D).light_energy == 0.0
++		elif n is Node3D:
++			models += 1
++			var mi := (n as Node).get_child(0) as MeshInstance3D
++			own = own and mi != null and mi.material_override != null and not (mi.material_override as StandardMaterial3D).transparency
++	var ok := models == 8 and omni == 4 and spot == 4 and black and own
++	print("POOLWARM %s switch %s: copies %d (want 8 = 2 models x 4 arms), omni %d (4), spot %d (4), lights black %s, own opaque materials %s" % ["PASS" if ok else "FAIL", PW.on(), models, omni, spot, black, own])
++	quit(0 if ok else 1)
