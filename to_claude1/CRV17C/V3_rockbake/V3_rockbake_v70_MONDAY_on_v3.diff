@@ -1,0 +1,509 @@
+diff --git a/fps/v66/desert/terrain_view.gd b/fps/v66/desert/terrain_view.gd
+index 9b33383..7ce6d90 100644
+--- a/fps/v66/desert/terrain_view.gd
++++ b/fps/v66/desert/terrain_view.gd
+@@ -42,6 +42,7 @@ func _ready() -> void:
+ 	if Loader.flag("groundskin_v66"):   # GROUNDSKIN (S-2026-11-28): the anti-repeat skin; off = the shader and uniforms above, unchanged
+ 		_skin()
+ 	_textures()
++	load("res://fps/v70/rockbake/rockbake.gd").apply(mat)   # V70 ROCKBAKE (V3, MONDAY, OFF): 1 m rock contact layer near Anvil (off: nothing)
+ 	for s in LOD_STEPS:
+ 		meshes.append(_grid_mesh(int(CHUNK / s), s, CHUNK))
+ 	tile_mesh = _grid_mesh(int(TILE / 64.0), 64.0, TILE)
+diff --git a/data/v70/rockbake.json b/data/v70/rockbake.json
+new file mode 100644
+index 0000000..d18aa3a
+--- /dev/null
++++ b/data/v70/rockbake.json
+@@ -0,0 +1,4 @@
++{"_comment": "CRV17C V3 ROCKBAKE (13 Dec 2026, P4 second arm, MONDAY): 1 m/px rock contact-shadow layer over one 1 km box west of Firebase Anvil, baked at load from props.json, mipmapped, sampled anisotropic. DEFAULT OFF. Env REACH_ROCKBAKE_V70=on|off wins; PLAY_SAFE sets it off. Kill date Tue 15 Dec. Fiction: a video game.",
++ "flags": {"rockbake_v70": false},
++ "values": {"box": [-1500.0, -1000.0, 1024.0], "res": 1024, "strength": 0.45,
++  "_doc": "box = x0, z0, size in world metres (z negative = north); res texels a side (1 m at 1024); strength = how dark the patch under a rock gets (0.45 = 45 %, a guess to tune on the PC stills)"}}
+diff --git a/fps/v70/rockbake/rockbake.gd b/fps/v70/rockbake/rockbake.gd
+new file mode 100644
+index 0000000..8dd3acb
+--- /dev/null
++++ b/fps/v70/rockbake/rockbake.gd
+@@ -0,0 +1,146 @@
++## V70 ROCKBAKE (rockbake_v70, CRV17C V3 = P4 second arm; MONDAY, DEFAULT OFF). Fiction: a video game.
++## A 1 m/px rock contact-shadow layer over one 1 km box next to Firebase Anvil (data/v70/rockbake.json values.box), darkening the
++## ground under and round each boulder: (a) a soft contact patch at eye level, (b) rock speckle from the air.
++## On: terrain_view._ready() calls apply(mat) after the ground material is made. apply():
++##   1. bakes the layer at load from the LIVE props.json (Loader.json, the same rows the rocks are drawn from): R8, 1024 x 1024,
++##      value 1 under the rock's footprint ellipse (dim x/z, yaw), then a (1 - d/w)^2 skirt over w = max(1, 0.6 x height) m, 2x2 supersampled.
++##      Same rule as CRV17C/P4/second_arm/bake_rockao.py (the gauge compares the two).
++##   2. generate_mipmaps() (rule from the P4 shimmer model: no mips -> sparkle; mips + ANISOTROPIC -> stable), ImageTexture.
++##   3. makes a NEW Shader from the ground shader's own code with 4 injected lines (uniforms; one anisotropic mipmapped fetch at the top
++##      of fragment(), in uniform control flow; one multiply before ALBEDO). The shader FILES are not edited, so OFF = byte-identical shaders.
++## OFF (data default) or any missing anchor -> nothing changes (one push_warning). Env REACH_ROCKBAKE_V70=on|off wins; PLAY_SAFE: off.
++extends RefCounted
++
++const PATH := "res://data/v70/rockbake.json"
++const Loader := preload("res://sim/v66/desert/loader.gd")
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++static var stats := {}      ## last apply(): boulders, bake_ms, texels_touched, injected
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_ROCKBAKE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("rockbake_v70", false)) else 0
++	return _v == 1
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty():
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_doc = d if d is Dictionary else {}
++	return _doc
++
++
++static func value(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	_doc = {}
++
++
++## box = [x0, z0, size_m]; res texels a side. Boulders = nav props with a mesh and longest side < 8 m (P4's rule).
++static func bake(props: Array, box: Array, res: int) -> Image:
++	var x0 := float(box[0]); var z0 := float(box[1]); var size := float(box[2])
++	var step := size / res
++	var g := PackedFloat32Array()
++	g.resize(res * res)
++	var n := 0
++	var ss := 2
++	for p in props:
++		if not (p is Dictionary) or not bool(p.get("nav", false)) or String(p.get("mesh", "")) == "":
++			continue
++		var dm: Array = p["dim"]
++		if maxf(maxf(float(dm[0]), float(dm[1])), float(dm[2])) >= 8.0:
++			continue
++		var px := float(p["x"]); var pz := float(p["z"])
++		if px < x0 - 8.0 or px >= x0 + size + 8.0 or pz < z0 - 8.0 or pz >= z0 + size + 8.0:
++			continue
++		if px >= x0 and px < x0 + size and pz >= z0 and pz < z0 + size:
++			n += 1
++		var rx := 0.5 * float(dm[0]); var rz := 0.5 * float(dm[2])
++		var w := maxf(1.0, 0.6 * float(dm[1]))
++		var r_out := maxf(rx, rz) + w
++		var i0 := maxi(int((pz - r_out - z0) / step), 0); var i1 := mini(int((pz + r_out - z0) / step) + 1, res - 1)
++		var j0 := maxi(int((px - r_out - x0) / step), 0); var j1 := mini(int((px + r_out - x0) / step) + 1, res - 1)
++		var c := cos(float(p["yaw"])); var s := sin(float(p["yaw"]))
++		for i in range(i0, i1 + 1):
++			for j in range(j0, j1 + 1):
++				var acc := 0.0
++				for a in ss:
++					for b in ss:
++						var dz := z0 + (i + (a + 0.5) / ss) * step - pz
++						var dx := x0 + (j + (b + 0.5) / ss) * step - px
++						var lx := dx * c - dz * s
++						var lz := dx * s + dz * c
++						var rn := sqrt((lx / rx) * (lx / rx) + (lz / rz) * (lz / rz))
++						var d := maxf(rn - 1.0, 0.0) * 0.5 * (rx + rz)
++						var v := clampf(1.0 - d / w, 0.0, 1.0)
++						acc += v * v
++				acc /= float(ss * ss)
++				var k := i * res + j
++				if acc > g[k]:
++					g[k] = acc
++	var bytes := PackedByteArray()
++	bytes.resize(res * res)
++	var touched := 0
++	for k in res * res:
++		var b8 := int(round(g[k] * 255.0))
++		bytes[k] = b8
++		if b8 > 12:
++			touched += 1
++	stats["boulders"] = n
++	stats["texels_touched"] = touched
++	return Image.create_from_data(res, res, false, Image.FORMAT_L8, bytes)
++
++
++## the shader with the rock layer injected; null when an anchor is missing (the caller then leaves the ground alone)
++static func inject(code: String) -> String:
++	var a_frag := "void fragment() {\n"
++	var a_alb := "\tALBEDO = col;\n"
++	if code.count(a_frag) != 1 or code.count(a_alb) != 1 or code.find("varying vec3 wpos;") < 0:
++		return ""
++	var uni := "uniform sampler2D rock_ao : filter_linear_mipmap_anisotropic, repeat_disable;   // V70 ROCKBAKE: linear data (not source_color)\n" + \
++		"uniform vec4 rock_box = vec4(0.0, 0.0, 1024.0, 0.0);   // x0, z0, size, strength\n"
++	var smp := "\tvec2 rb_uv = (wpos.xz - rock_box.xy) / rock_box.z;   // V70 ROCKBAKE: uniform control flow, so mips + aniso see real derivatives\n" + \
++		"\tfloat rb_a = smoothstep(0.0, 1.0, texture(rock_ao, rb_uv).r) * step(0.0, rb_uv.x) * step(rb_uv.x, 1.0) * step(0.0, rb_uv.y) * step(rb_uv.y, 1.0) * rock_box.w;\n"
++	var c2 := code.replace(a_frag, a_frag + smp).replace(a_alb, "\tcol *= 1.0 - rb_a;   // V70 ROCKBAKE\n" + a_alb)
++	var at := c2.find("varying vec3 wpos;")
++	return c2.substr(0, at) + uni + c2.substr(at)
++
++
++## terrain_view._ready(): off -> nothing
++static func apply(mat: ShaderMaterial) -> void:
++	stats = {"injected": false}
++	if not on() or mat == null or mat.shader == null:
++		return
++	var t0 := Time.get_ticks_msec()
++	var box: Array = value("box", [-1500.0, -1000.0, 1024.0])
++	var res := int(value("res", 1024))
++	var code := inject(mat.shader.code)
++	if code == "":
++		push_warning("ROCKBAKE_V70: ground shader anchors not found; layer not applied")
++		return
++	var pj: Dictionary = Loader.json("props.json")
++	var img := bake(pj.get("props", []) as Array, box, res)
++	img.generate_mipmaps()
++	var sh := Shader.new()
++	sh.code = code
++	mat.shader = sh
++	mat.set_shader_parameter("rock_ao", ImageTexture.create_from_image(img))
++	mat.set_shader_parameter("rock_box", Vector4(float(box[0]), float(box[1]), float(box[2]), float(value("strength", 0.45))))
++	stats["injected"] = true
++	stats["bake_ms"] = Time.get_ticks_msec() - t0
++	stats["mips"] = img.get_mipmap_count()
++	print("ROCKBAKE_V70 on: %d boulders in box %s, %d texels touched, %d mip levels, %d ms" % [int(stats.boulders), str(box), int(stats.texels_touched), int(stats.mips), int(stats.bake_ms)])
+diff --git a/tests/v70rockbake/rockbake_gauge.gd b/tests/v70rockbake/rockbake_gauge.gd
+new file mode 100644
+index 0000000..77927ab
+--- /dev/null
++++ b/tests/v70rockbake/rockbake_gauge.gd
+@@ -0,0 +1,91 @@
++## CRV17C V3 ROCKBAKE gauge. Fiction: a video game.
++## Run (needs a real renderer for the shader compile row; the cloud uses lavapipe):
++##   REACH_ROCKBAKE_V70=on godot --path . --resolution 320x240 -s res://tests/v70rockbake/rockbake_gauge.gd -- [--ref=<rockao_1m.png from bake_rockao.py>]
++##   red: REACH_ROCKBAKE_V70=off (or no env: data default OFF)
++## Rows, for BOTH ground shaders (terrain_skin.gdshader = groundskin on, terrain.gdshader = groundskin off):
++##   APPLY   the material's shader is replaced by the injected one, rock_ao is set, strength > 0
++##   SAMPLER the injected uniform is filter_linear_mipmap_anisotropic (the P4 shimmer rule)
++##   MIPS    the layer texture has a full mip chain (generate_mipmaps; the rule's other half)
++##   FILES   the shader files on disk are untouched (byte-identical before/after)
++##   COMPILE the injected shader draws one frame on a plane with no SHADER ERROR (the runner greps the log for it; -- --control=badshader must FAIL)
++## Plus BAKE (once): the GDScript bake equals the offline python bake (--ref), max |diff| <= 1/255, boulders 423 in the default box.
++extends SceneTree
++
++var fails: Array = []
++
++
++func _row(n: String, ok: bool, d: String) -> void:
++	print("ROCKBAKE row %-14s %s  %s" % [n, "ok" if ok else "FAIL", d])
++	if not ok:
++		fails.append(n)
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var ref := ""
++	var badshader := false   # control: break the injected code on purpose; the runner must then see SHADER ERROR (proves the COMPILE row bites)
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--ref="):
++			ref = a.substr(6)
++		if a == "--control=badshader":
++			badshader = true
++	var RB = load("res://fps/v70/rockbake/rockbake.gd")
++	print("ROCKBAKE switch on=%s" % RB.on())
++	var cam := Camera3D.new()
++	root.add_child(cam)
++	cam.position = Vector3(-988, 300, -488)
++	cam.look_at(Vector3(-988, 0, -488), Vector3(0, 0, -1))
++	cam.far = 2000.0
++	for sp in ["res://fps/v66/desert/terrain_skin.gdshader", "res://fps/v66/desert/terrain.gdshader"]:
++		var tag: String = String(sp).get_file().get_basename()
++		var before: String = FileAccess.get_file_as_string(sp)
++		var sh0 = load(sp)
++		var mat := ShaderMaterial.new()
++		mat.shader = sh0
++		RB.apply(mat)
++		var tex = mat.get_shader_parameter("rock_ao")
++		var box = mat.get_shader_parameter("rock_box")
++		var applied: bool = mat.shader != sh0 and tex is ImageTexture and box is Vector4 and (box as Vector4).w > 0.0
++		_row("APPLY:" + tag.right(4), applied, "shader replaced %s, rock_ao %s, rock_box %s" % [mat.shader != sh0, tex != null, str(box)])
++		if badshader and applied:
++			var bad := Shader.new()
++			bad.code = mat.shader.code.replace("\tcol *= 1.0 - rb_a;", "\tcol *= 1.0 - rb_a_typo;")
++			mat.shader = bad
++		var code: String = mat.shader.code if mat.shader != null else ""
++		_row("SAMPLER:" + tag.right(4), code.contains("uniform sampler2D rock_ao : filter_linear_mipmap_anisotropic"), "anisotropic mipmapped sampler in the injected code")
++		var mips := 0
++		if tex is ImageTexture:
++			var im: Image = (tex as ImageTexture).get_image()
++			mips = im.get_mipmap_count() if im != null else 0
++		_row("MIPS:" + tag.right(4), mips >= 10, "mip levels %d (want 10 for 1024)" % mips)
++		_row("FILES:" + tag.right(4), FileAccess.get_file_as_string(sp) == before, "shader file unchanged on disk")
++		var mi := MeshInstance3D.new()
++		var pm := PlaneMesh.new()
++		pm.size = Vector2(1024, 1024)
++		mi.mesh = pm
++		mi.material_override = mat
++		mi.position = Vector3(-988, 0, -488)
++		mi.extra_cull_margin = 4000.0
++		root.add_child(mi)
++		for _i in 3:
++			await process_frame
++		print("ROCKBAKE drew %s with the %s shader" % [tag, "injected" if applied else "original"])
++		mi.queue_free()
++	if ref != "":
++		var a := Image.load_from_file(ref)
++		var pj = JSON.parse_string(FileAccess.get_file_as_string("res://data/v66/desert/props.json"))   # the same file the python reference baked
++		var b: Image = RB.bake(pj["props"], [-1500.0, -1000.0, 1024.0], 1024)
++		a.convert(Image.FORMAT_L8)
++		var da := a.get_data(); var db := b.get_data()
++		var worst := 0
++		var nd := 0
++		for k in da.size():
++			var d := absi(int(da[k]) - int(db[k]))
++			if d > worst: worst = d
++			if d > 1: nd += 1
++		_row("BAKE", worst <= 1 and int(RB.stats.boulders) == 423, "GDScript vs python bake: worst |diff| %d/255, texels off by >1: %d, boulders %d (want 423)" % [worst, nd, int(RB.stats.boulders)])
++	print("ROCKBAKE RESULT %s%s" % ["PASS" if fails.is_empty() else "FAIL ", " ".join(fails)])
++	quit(0 if fails.is_empty() else 1)
+diff --git a/tests/v70rockbake/run.sh b/tests/v70rockbake/run.sh
+new file mode 100755
+index 0000000..f47895d
+--- /dev/null
++++ b/tests/v70rockbake/run.sh
+@@ -0,0 +1,12 @@
++#!/bin/sh
++# CRV17C V3 gauge wrapper (cloud: lavapipe + xvfb; PC: drop the xvfb/VK lines). Usage: GODOT=<godot> tests/v70rockbake/run.sh <label> [ref.png]
++# CTL="--control=badshader" = the compile-row control (must FAIL).
++# PASS = every row ok AND no "SHADER ERROR" in the log. Red: REACH_ROCKBAKE_V70=off tests/v70rockbake/run.sh red
++L=${1:-on}; REF=${2:-}; CTL=${CTL:-}; LOG=/tmp/rockbake_$L.log
++if [ -f /opt/lavapipe/lvp_icd.json ]; then export VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json; X="xvfb-run -a"; else X=""; fi
++$X "$GODOT" --rendering-driver vulkan --resolution 320x240 --path . -s res://tests/v70rockbake/rockbake_gauge.gd -- ${REF:+--ref=$REF} $CTL > "$LOG" 2>&1
++grep -E "^ROCKBAKE|^ROCKBAKE_V70" "$LOG"
++SE=$(grep -c "SHADER ERROR" "$LOG")
++grep -A3 "SHADER ERROR" "$LOG" | head -12
++if grep -q "ROCKBAKE RESULT PASS" "$LOG" && [ "$SE" -eq 0 ]; then echo "ROCKBAKE GAUGE PASS (shader errors 0)"; exit 0; fi
++echo "ROCKBAKE GAUGE FAIL (shader errors $SE)"; exit 1
+diff --git a/tests/v70rockbake/shimmer_sim.py b/tests/v70rockbake/shimmer_sim.py
+new file mode 100644
+index 0000000..ec86033
+--- /dev/null
++++ b/tests/v70rockbake/shimmer_sim.py
+@@ -0,0 +1,125 @@
++#!/usr/bin/env python3
++# P4 second arm: CPU model of the shimmer question (no GPU in the cloud). Fiction: a video game.
++# Flat ground, pinhole camera 1920x1080, vertical fov 75 deg, flying at 150 m and 400 m, moving 1 m per frame toward the box.
++# The rock layer (rockao_1m.png, 1 m/px) is sampled three ways for every 4th pixel:
++#   nomip  = bilinear from mip 0 only (what the splat maps do today: create_from_image, no mipmaps)
++#   mip    = trilinear, LOD from the pixel's own screen derivatives (isotropic: the blurrier, conservative case)
++#   aniso  = trilinear at the minor-axis LOD, up to 16 taps along the major axis (what filter_linear_mipmap_anisotropic does, roughly)
++#   truth  = 8x8 supersampled bilinear over the pixel's ground footprint (what an ideal filter shows)
++# Reports per method, over pixels that land in the box, both divided by the truth's mean value (the layer is sparse):
++#   shimmer = mean |err(t) - err(t-1)| with err = value - truth (frame-to-frame change that is NOT in the scene: sparkle)
++#   error   = RMS of err (how far from the ideal picture)
++# Run: python3 -I tests/v70rockbake/shimmer_sim.py rockao_1m.png rockao_1m.json [--control=nomip]   (red: the layer loaded without mipmaps)
++import json, math, os, sys, zlib, struct
++MAX_TAPS = float(os.environ.get("SHIMMER_MAX_TAPS", "4"))   # Godot 4 project default anisotropic_filtering_level = 4x; 16 if the project raises it
++import numpy as np
++
++def read_png_grey(p):
++    b = open(p, "rb").read(); i = 8; idat = b""; w = h = 0
++    while i < len(b):
++        n = struct.unpack(">I", b[i:i+4])[0]; t = b[i+4:i+8]; d = b[i+8:i+8+n]
++        if t == b"IHDR": w, h = struct.unpack(">II", d[:8])
++        if t == b"IDAT": idat += d
++        i += 12 + n
++    raw = zlib.decompress(idat); a = np.frombuffer(raw, np.uint8).reshape(h, w + 1)
++    assert (a[:, 0] == 0).all(), "filter type 0 only"
++    return a[:, 1:].astype(np.float32) / 255.0
++
++def pyramid(a):
++    m = [a]
++    while m[-1].shape[0] > 1:
++        x = m[-1]; m.append(0.25 * (x[0::2, 0::2] + x[1::2, 0::2] + x[0::2, 1::2] + x[1::2, 1::2]))
++    return m
++
++def bilinear(img, u, v):          # u, v in 0..1 (u along x = columns, v along z = rows), clamp to edge
++    n = img.shape[0]; x = np.clip(u * n - 0.5, 0, n - 1); y = np.clip(v * n - 0.5, 0, n - 1)
++    x0 = np.floor(x).astype(int); y0 = np.floor(y).astype(int); x1 = np.minimum(x0 + 1, n - 1); y1 = np.minimum(y0 + 1, n - 1)
++    fx = x - x0; fy = y - y0
++    return (img[y0, x0] * (1 - fx) + img[y0, x1] * fx) * (1 - fy) + (img[y1, x0] * (1 - fx) + img[y1, x1] * fx) * fy
++
++def trilinear(mips, u, v, lod):
++    lod = np.clip(lod, 0, len(mips) - 1); l0 = np.floor(lod).astype(int); f = lod - l0
++    out = np.zeros_like(u)
++    for L in np.unique(l0):
++        k = l0 == L
++        a = bilinear(mips[L], u[k], v[k]); b = bilinear(mips[min(L + 1, len(mips) - 1)], u[k], v[k])
++        out[k] = a * (1 - f[k]) + b * f[k]
++    return out
++
++def frame(cam, look, W=1920, H=1080, fov=75.0, sub=4):
++    fwd = look - cam; fwd /= np.linalg.norm(fwd)
++    right = np.cross(fwd, [0, 1, 0]); right /= np.linalg.norm(right); up = np.cross(right, fwd)
++    t = math.tan(math.radians(fov) / 2)
++    px, py = np.meshgrid(np.arange(0, W, sub) + 0.5, np.arange(0, H, sub) + 0.5)
++    def hit(px, py):
++        sx = (2 * px / W - 1) * t * W / H; sy = (1 - 2 * py / H) * t
++        d = fwd[None, None] + sx[..., None] * right + sy[..., None] * up
++        s = -cam[1] / np.minimum(d[..., 1], -1e-6)
++        return cam[0] + s * d[..., 0], cam[2] + s * d[..., 2], d[..., 1] < -1e-4
++    gx, gz, ok = hit(px, py)
++    hx1, hz1, _ = hit(px + 1, py); hx2, hz2, _ = hit(px, py + 1)
++    return gx, gz, ok, (hx1 - gx, hz1 - gz), (hx2 - gx, hz2 - gz)
++
++def run(img, box, h, frames=20, control=None):
++    mips = pyramid(img); x0, z0, S = box["x0"], box["z0"], box["size_m"]; n = img.shape[0]
++    res = {"nomip": [], "mip": [], "aniso": [], "truth": []}
++    for f in range(frames):
++        cam = np.array([x0 + S + 300.0 - f * 1.0, h, z0 + S / 2])            # 300 m east of the box, flying west at 1 m/frame
++        look = np.array([x0 + S / 2, 0.0, z0 + S / 2])
++        gx, gz, ok, dx, dy = frame(cam, look)
++        u = (gx - x0) / S; v = (gz - z0) / S
++        inb = ok & (u > 0.01) & (u < 0.99) & (v > 0.01) & (v < 0.99)
++        u, v = u[inb], v[inb]
++        fx = np.hypot(dx[0][inb], dx[1][inb]) * n / S; fy = np.hypot(dy[0][inb], dy[1][inb]) * n / S
++        lod = np.log2(np.maximum(np.maximum(fx, fy), 1e-6))
++        res["nomip"].append(bilinear(mips[0], u, v))
++        res["mip"].append(trilinear(mips, u, v, lod))
++        mj = np.maximum(fx, fy); mn = np.maximum(np.minimum(fx, fy), 1e-6)
++        taps = np.minimum(np.ceil(mj / mn), MAX_TAPS)
++        lod_a = np.log2(np.maximum(mj / taps, 1e-6))
++        ax = np.where(fx >= fy, 0, 1)     # which screen axis is the long one
++        du = np.where(ax == 0, dx[0][inb], dy[0][inb]) / S; dv = np.where(ax == 0, dx[1][inb], dy[1][inb]) / S
++        acc_a = np.zeros_like(u); T = int(taps.max())
++        for t in range(T):
++            w = (t < taps).astype(np.float32)
++            o = ((t + 0.5) / np.maximum(taps, 1) - 0.5)
++            acc_a += w * trilinear(mips, u + o * du, v + o * dv, lod_a)
++        if control == "nomip":
++            res["aniso"].append(bilinear(mips[0], u, v))   # red: the texture made without mipmaps (no generate_mipmaps): the GPU has no mip or anisotropic taps to use
++        else:
++            res["aniso"].append(acc_a / taps)
++        acc = np.zeros_like(u)
++        for a in (np.arange(8) + 0.5) / 8 - 0.5:
++            for b in (np.arange(8) + 0.5) / 8 - 0.5:
++                acc += bilinear(mips[0], u + (a * dx[0][inb] + b * dy[0][inb]) / S, v + (a * dx[1][inb] + b * dy[1][inb]) / S)
++        res["truth"].append(acc / 64)
++        if f == 0:
++            med_px_along = float(np.median(np.maximum(fx, fy)))
++    out = {}
++    m = min(len(r) for r in res["truth"])
++    tm = float(np.mean([np.mean(t[:m]) for t in res["truth"]]))
++    for k, seq in res.items():
++        if k == "truth":
++            continue
++        e = [seq[i][:m] - res["truth"][i][:m] for i in range(len(seq))]
++        sh = np.mean([np.mean(np.abs(e[i] - e[i - 1])) for i in range(1, len(e))]) / tm
++        err = np.sqrt(np.mean([np.mean(x ** 2) for x in e])) / tm
++        out[k] = {"shimmer": round(float(sh), 3), "error": round(float(err), 3)}
++    out["truth_mean"] = round(tm, 4)
++    out["median_texels_per_pixel"] = round(med_px_along, 2)
++    return out
++
++if __name__ == "__main__":
++    img = read_png_grey(sys.argv[1]); box = json.load(open(sys.argv[2]))["box"]
++    control = None
++    for a in sys.argv[3:]:
++        if a.startswith("--control="): control = a.split("=", 1)[1]
++    ok = True
++    for h in (150.0, 400.0):
++        r = run(img, box, h, control=control)
++        # gauge: the shipped path (aniso, mipmapped) must sparkle at most half as much as no-mip, and be no further from truth
++        g = r["aniso"]["shimmer"] <= r["nomip"]["shimmer"] / 2 and r["aniso"]["error"] <= r["nomip"]["error"]
++        ok &= g
++        print("height %.0f m: %s  -> %s" % (h, json.dumps(r), "PASS" if g else "FAIL"))
++    print("SHIMMER GAUGE", "PASS" if ok else "FAIL", "(control=%s)" % control)
++    sys.exit(0 if ok else 1)
+diff --git a/tools/v70/rockbake/bake_rockao.py b/tools/v70/rockbake/bake_rockao.py
+new file mode 100644
+index 0000000..c0d9393
+--- /dev/null
++++ b/tools/v70/rockbake/bake_rockao.py
+@@ -0,0 +1,83 @@
++#!/usr/bin/env python3
++# P4 SECOND ARM (rockbake_v70, default OFF): offline bake of a 1 m/px rock contact-shadow layer over one 1 km box.
++# Fiction: a video game. Run: python3 -I tools/v70/rockbake/bake_rockao.py data/v66/desert/props.json OUT_DIR [x0 z0 size_m res]
++# Default box: x -1500..-476, z -1000..24 (world metres; Firebase Anvil is at 0,0, pad 300 m), 1024 m at 1024 px = 1 m/px.
++# Output: rockao_1m.png (8-bit grey, linear, NOT sRGB; texel (i,j) covers x0+j..x0+j+1, z0+i..z0+i+1), rockao_1m.json (box + stats),
++#         rockao_eyelevel.json (3 boulders on flat ground for the eye-level stills at 5/10/20 m).
++# Value = darkening weight 0..1: 1 under the rock's footprint (an ellipse from dim x/z, rotated by yaw), then a soft skirt
++# falling as (1-d/w)^2 over w = max(1.0, 0.6 x rock height) metres outside it. 2x2 supersampled per texel. Mipmaps are made at
++# load (Image.generate_mipmaps), not here: the PNG is mip 0 only.
++import json, math, sys, time, zlib, struct
++import numpy as np
++
++def write_png_grey(path, a):
++    h, w = a.shape
++    raw = b"".join(b"\x00" + a[i].tobytes() for i in range(h))
++    def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
++    with open(path, "wb") as f:
++        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
++
++def bake(props_path, x0=-1500.0, z0=-1000.0, size=1024.0, res=1024, ss=2):
++    props = json.load(open(props_path))["props"]
++    rocks = [p for p in props if p["nav"] and p["mesh"] and max(p["dim"]) < 8.0]
++    step = size / res
++    inbox = [p for p in rocks if x0 - 8 <= p["x"] < x0 + size + 8 and z0 - 8 <= p["z"] < z0 + size + 8]
++    g = np.zeros((res, res), dtype=np.float32)
++    off = (np.arange(ss) + 0.5) / ss
++    for p in inbox:
++        ax, ay, az = p["dim"]
++        rx, rz = 0.5 * ax, 0.5 * az
++        w = max(1.0, 0.6 * ay)
++        R = max(rx, rz) + w
++        i0 = max(int((p["z"] - R - z0) / step), 0); i1 = min(int((p["z"] + R - z0) / step) + 1, res - 1)
++        j0 = max(int((p["x"] - R - x0) / step), 0); j1 = min(int((p["x"] + R - x0) / step) + 1, res - 1)
++        if i1 < i0 or j1 < j0:
++            continue
++        zz = z0 + (np.arange(i0, i1 + 1)[:, None] + off[None, :]).reshape(-1) * step - p["z"]
++        xx = x0 + (np.arange(j0, j1 + 1)[:, None] + off[None, :]).reshape(-1) * step - p["x"]
++        dz, dx = np.meshgrid(zz, xx, indexing="ij")
++        c, s = math.cos(p["yaw"]), math.sin(p["yaw"])
++        lx = dx * c - dz * s
++        lz = dx * s + dz * c
++        rn = np.sqrt((lx / rx) ** 2 + (lz / rz) ** 2)          # 1 on the footprint ellipse
++        d = np.maximum(rn - 1.0, 0.0) * 0.5 * (rx + rz)          # metres outside it (approx.)
++        v = np.clip(1.0 - d / w, 0.0, 1.0) ** 2
++        v = v.reshape(i1 - i0 + 1, ss, j1 - j0 + 1, ss).mean(axis=(1, 3))
++        g[i0:i1 + 1, j0:j1 + 1] = np.maximum(g[i0:i1 + 1, j0:j1 + 1], v)
++    return g, rocks, inbox
++
++if __name__ == "__main__":
++    a = sys.argv
++    out = a[2]
++    x0, z0, size, res = (float(a[3]), float(a[4]), float(a[5]), int(a[6])) if len(a) > 6 else (-1500.0, -1000.0, 1024.0, 1024)
++    t0 = time.time()
++    g, rocks, inbox = bake(a[1], x0, z0, size, res)
++    dt = time.time() - t0
++    u8 = np.round(g * 255.0).astype(np.uint8)
++    write_png_grey(out + "/rockao_1m.png", u8)
++    inside = [p for p in inbox if x0 <= p["x"] < x0 + size and z0 <= p["z"] < z0 + size]
++    lit = int((u8 > 12).sum()); solid = int((u8 > 229).sum())
++    mip_bytes = sum((res >> k) ** 2 for k in range(int(math.log2(res)) + 1))
++    st = {"box": {"x0": x0, "z0": z0, "size_m": size, "res": res, "m_per_px": size / res},
++          "boulders_in_box": len(inside), "bake_s": round(dt, 2),
++          "texels_touched_pct": round(100.0 * lit / res / res, 3), "texels_per_boulder_touched": round(lit / max(len(inside), 1), 1),
++          "texels_per_boulder_solid": round(solid / max(len(inside), 1), 1),
++          "vram_r8_bytes": res * res, "vram_r8_mips_bytes": mip_bytes, "vram_bc4_mips_bytes": mip_bytes // 2,
++          "png_bytes": None}
++    import os
++    st["png_bytes"] = os.path.getsize(out + "/rockao_1m.png")
++    json.dump(st, open(out + "/rockao_1m.json", "w"), indent=1)
++    # eye-level picks: big boulders well inside the box, spread out
++    cand = sorted([p for p in inside if max(p["dim"][0], p["dim"][2]) >= 4.0 and x0 + 100 < p["x"] < x0 + size - 100 and z0 + 100 < p["z"] < z0 + size - 100],
++                  key=lambda p: (p["x"], p["z"]))
++    picks = []
++    for p in cand:
++        if all(math.hypot(p["x"] - q["x"], p["z"] - q["z"]) > 200 for q in picks):
++            picks.append(p)
++        if len(picks) == 3:
++            break
++    eye = [{"rock": {"x": p["x"], "z": p["z"], "y": p["y"], "dim": p["dim"], "mesh": p["mesh"]},
++            "cams": [{"dist_m": d, "x": round(p["x"] - d * 0.7071, 2), "z": round(p["z"] - d * 0.7071, 2), "eye_above_ground_m": 1.7,
++                      "look_at": [p["x"], p["y"], p["z"]]} for d in (5.0, 10.0, 20.0)]} for p in picks]
++    json.dump(eye, open(out + "/rockao_eyelevel.json", "w"), indent=1)
++    print(json.dumps(st))
