@@ -94,7 +94,10 @@ func _init() -> void:
 		var s := {"walkers": 0, "spawn_closed": 0, "refused": 0, "stuck": 0, "goal_snapped": 0, "ratio": [], "len_m": 0.0}
 		for k in 16:
 			var b := 22.5 * k
-			var a := _p(b, mv[2]); var g := _p(b, mv[3])
+			var goal_r: float = mv[3]
+			if who == "beetle_walker" and OS.get_environment("NAV_BEETLE_GOAL_R") != "":   # diagnosis only: move the Beetle's goal off the pad edge
+				goal_r = float(OS.get_environment("NAV_BEETLE_GOAL_R"))
+			var a := _p(b, mv[2]); var g := _p(b, goal_r)
 			s.walkers += 1
 			var row := {"mover": who, "class": cn, "bearing": b}
 			var ia: int = NavDesert._nearest_open(c, NavDesert.cidx(c, a.x, a.z), 24, -1)

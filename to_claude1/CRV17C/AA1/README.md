@@ -79,3 +79,49 @@ Fiction: a video game. This is a test-only diff: no game behaviour changes, noth
 - runs/<arm>/: nav_check_out.txt, walk.json (every walker), grid.json, nav_index.json, bake.log.
 - proof_bake_identical/: PC vs cloud nav_index for the Rim v4 bake.
 - PC_REBAKE_CHECKLIST.md, SHA256.txt.
+
+## FOLLOW-UP 13 Dec ~20:45Z (rulings 20:16Z, points 2 and 4; draft 2c)
+### Draft 2c (draft2c/README.md)
+- Beetle-size walkers reach Anvil on **12/16 bearings, the same as today**. Draft 1 reached on 1/16. Foot, light vehicle, tank and Locust reach on 64/64.
+- New: the tank/Locust route from 135 deg (SE) is 2.7x longer, and the Beetle routes from SW are 2.3-2.6x longer.
+
+### Point 2: F3 never closes a route (f3keep/)
+- **The change:** `fps/v70/ringvar/ringvar.gd`. Any rock within `keep_m` = 40 m of an R1 route centreline, or inside a heavy gate, gets scale = min(its own size, the F3 size).
+  - The R1 centrelines are all 36 R1 routes resampled every 5 m into `data/v70/ringvar/keep_lanes.json` by `tools/desert/ringvar_keep.py`.
+  - Heavy gates are `values.heavy_gates`, a list of {x, z, r}. It is empty until ringshape draft 3 places them.
+- **Effect:** 1,285 of the 4,812 rewritten rocks are held. None is bigger than its old footprint.
+- **Checks:**
+  - q1 F3 still PASS 4/4: top share 0.195, sizes 1,603, stand class 1,862, spread 0.350.
+  - ringvar_coll PASS.
+  - Red `REACH_RINGVAR_CONTROL=nokeep` gives the old F3 props file byte for byte.
+- **The Beetle north route (0 deg) still says "no route", but F3 does not close it.**
+  - Start and goal are in the same walk-grid component in F3, so the cells connect.
+  - The game's planner (`nav_desert._graph_path`) finds 0 sector links from the start cell at (0, -2,000): the start's patch of its 64 m sector reaches no portal. Base has 1 link (f3keep/dbg_links.gd).
+  - The likely cause is a diagonal-only crossing. Component labels are 8-connected, but portals need open cell pairs straight across a sector edge.
+  - So this is a pre-existing pathfinder gap that F3's rocks happen to trigger right at the walker's start point, 2 km north. A Beetle spawned there in game would hit it too.
+  - Fix options: (a) let bake_nav count diagonal crossings as portals. This changes every grid sha, so it is the PC's call. (b) Add the 4 ring-edge entry points to the keep rule.
+  - I have NOT done either, so this is still a real failure.
+
+### Point 4: stamped walk grids per switch set (ringnav_v70, AA1_ringnav_f3keep_MONDAY_on_T1ALL.diff; ringnav/logs)
+- **Switch:** `ringnav_v70`. DEFAULT OFF in `data/v70/ringnav.json`; env `REACH_RINGNAV_V70`; PLAY_SAFE line `set "REACH_RINGNAV_V70=off"`.
+- **How the game serves it:** `sim/v70/ringnav/ringnav.gd` + a hook in `sim/v67/desertrim/rim.gd path()`. The game serves `nav_<class>.bin` from `data/v70/ringnav/` only when that folder's `nav_index.json` stamp equals the LIVE stamp. Otherwise the old grids load, with one warning.
+  - The live stamp covers: the base props sha; the ringcover state; and on/off for F2, F3, F5 and ringshape, each with the sha of its data file (moves.json, ringvar.json, tors.json, pieces.json).
+  - It wins over ringcover's grids. Props are untouched.
+- **Bake:** `python -I tools/desert/ringnav_v70.py all --godot <exe>`, run in the play env.
+  1. Dump the props the game builds (tools/desert/ringnav_dump.gd: Loader.json + RingVar.apply).
+  2. Run bake_nav.py.
+  3. Stamp.
+  The folder is gitignored and baked per machine.
+- **Rule check:** `python -I tools/desert/ringnav_rules.py [--bat PLAY.bat]`.
+  - RED when a rock-changing ring switch is ON and ringnav is off, unbaked, or stamped for another set or other data.
+  - PASS when all are off (the old grids load) or when the stamp matches.
+  - Logs: all off PASS; Monday + ringnav PASS; ringnav off RED; ringtor flipped after the bake RED (names the switch).
+- **Gauge `tests/v70ringnav/ri_ringnav.gd`** (cloud bake of the Monday set):
+  - ON: RN-1/2/3 PASS. Grids are served from data/v70/ringnav. Tor pieces closed 32/32 and moved rocks closed 784/784 in the grid the game's own pathfinder loads.
+  - Red env off: FAIL. The old grids load, and 0/32 tors and 25/784 moved rocks are closed.
+  - Red stale (ringtor flipped): FAIL. Not served, with the warning.
+- **ringshape:** its reader is not in this tree (it is the RINGSHAPE diff), so it counts as off here. With the RINGSHAPE diff applied, the same code covers it: SWITCHES lists `fps/v70/ringshape/ringshape.gd` and `data/v70/ringshape/pieces.json`.
+- Parse: the 6 changed scripts load in Godot 4.7.2.
+
+### R1 v3 chain step 5 (REFILL 17)
+Queued. When R1 v3, ringshape draft 3 and F2 v3 / F4 v2 land: refresh keep_lanes.json from R1 v3 and set heavy_gates, rebake, run nav_check, write the PC rows. Output goes to CRV17C/R1V3/nav/.
