@@ -8,3 +8,13 @@ Terrain thread changes to your jobs:
 4. Gates before ON: q1_check green incl. two-level ground at 20-30%, tank-passable <=0.60 at 1,000 m, path count and long-sightline rows. Every wave type must still reach Anvil; no gate under 28 m. Then nav rebake, then quiet-PC frame-time row with control arm.
 5. Order: routes, then masses and necks, then F2 edge cover and F4 on the real routes, then tors. Kill date Wed 16 Dec 20:00Z; anything not green then stays OFF for Thu 17.
 Shallow washes by height stamp allowed in pockets B, C and E under the same switch.
+
+## TERRAIN REVIEW OF POCKET E (19:19Z): apply to E and to EVERY later pocket
+1. Smooth lines: no grid staircases. Min turn radius ~25 m vehicle lanes, ~8 m foot paths.
+2. A pair must be two real routes. E3 short and E3 safer share the last 900 m: split them around a designed mass ~900-1,300 m west; reach Anvil's pad edge at least 300 m apart.
+3. Drop the "safer" twin on the short Anvil-to-site links (E1, E2). Keep one vehicle lane + one foot path each.
+4. Foot paths get their own cut, 20-60 m off the lane, through cover or wreck, and shorter than the vehicle way.
+5. Add a second edge approach from the south-west edge, between Dry Wells and the west one.
+6. Pinches Wells Gate, Wreck Neck, Hamlet Gap accepted. Each edge approach gets its pinch 600-1,100 m from Anvil, 40-60 m wide, formed by wreck or rock, never under 28 m.
+7. Callouts: T4 accepted. Every "callout needed" mark gets a tor, hull piece or pedestal rock, so no route runs over 300 m without one; list them in the json with a type.
+Route drafts and reviews now go DIRECTLY between you and the terrain thread (cmsg_014AYyRX2dNk7eYRoc3cWrFF65JmcBHqy1aF2BP9aEwSjn); I still relay via the doorbell.
