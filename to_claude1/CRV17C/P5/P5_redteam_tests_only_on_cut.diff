@@ -1,0 +1,822 @@
+diff --git a/tests/v70redteam/p5_hostile.gd b/tests/v70redteam/p5_hostile.gd
+new file mode 100644
+index 00000000..6064cf2b
+--- /dev/null
++++ b/tests/v70redteam/p5_hostile.gd
+@@ -0,0 +1,685 @@
++extends SceneTree
++## CRV17C P5 (Claude2, 13 Dec 2026): HOSTILE-JOINER RED TEAM on a REAL two-process pair (host + headless joiner, 127.0.0.1, SURVIVAL_JOIN.bat env).
++## The joiner is a scripted cheater: it builds packets by hand and sends them through its own ENet link (session.send), exactly as a modded
++## client would. The host stages targets on request, measures every attack window and prints one line per attack:
++##   P5ROW <attack> <verdict blocked|partly|open|n/a> <numbers>
++## Phases are framed by chat lines "#p5 B <name>" / "#p5 E <name>" (reliable, control channel); the host snapshots its counters at B and E.
++## P5_PLANT=<attack> on the HOST plants an open hole for the gauge (see _plant): the row must then read "open". Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const AD := preload("res://fps/v66/crash/airdmg.gd")
++var demo: Node3D
++var rx: Array = []
++var win := {}
++var frame_max_ms := 0.0
++var gmax := 0.0
++var gprev := Vector3.INF
++var gprev_t := 0
++var _last_us := 0
++var pin_soldier = null
++var pin_soldier_at := Vector3.ZERO
++var pin_craft = null
++var pin_craft_at := Vector3.ZERO
++var host_veh = null
++var ground_veh = null
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(1500.0).timeout.connect(func(): print("P5 watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 400000:
++		await process_frame
++	print("P5 %s loaded after %.0f s" % [L.mode(), (Time.get_ticks_msec() - tl) / 1000.0])
++	var s = B.session
++	if s == null:
++		print("P5 FAIL: net off")
++		quit(1)
++		return
++	_unpause()
++	s.chat_line.connect(func(l): if not bool(l.mine) and String(l.text).begins_with("#p5"): rx.append(String(l.text)))
++	if L.is_host():
++		var th := Time.get_ticks_msec()
++		while s.roster.size() < 2 and Time.get_ticks_msec() - th < 600000:
++			await _secs(1.0)
++		if s.roster.size() < 2:
++			print("P5 host FAIL: nobody joined")
++			quit(1)
++			return
++		s.start_game()
++		await _secs(20.0)
++		_unpause()
++		await _host(s)
++	else:
++		var tj := Time.get_ticks_msec()
++		while not s.is_started and Time.get_ticks_msec() - tj < 900000:
++			await _secs(1.0)
++		print("P5 joiner started %s" % str(s.is_started))
++		await _secs(8.0)
++		_unpause()
++		await _join(s)
++	await _secs(3.0)
++	quit(0)
++
++# =====================================================================================================================================
++# HOST
++# =====================================================================================================================================
++
++func _jpid(s) -> int:
++	for pid in s.roster:
++		if int(pid) != 1:
++			return int(pid)
++	return -1
++
++func _jbody():
++	var w = B.world
++	for pid in w.remotes:
++		return w.remotes[pid].get("body")
++	return null
++
++func _vn():
++	return load("res://fps/v67/vehnet/vehnet.gd").node
++
++func _sn():
++	return load("res://fps/v68/survnet/survnet.gd").node
++
++func _plant() -> String:
++	return OS.get_environment("P5_PLANT")
++
++func _snap(s) -> Dictionary:
++	var w = B.world
++	var sn = _sn()
++	var vn = _vn()
++	var jb = _jbody()
++	var applied_dmg := 0.0
++	for e in w.hit_log:
++		if String(e[0]) == "applied":
++			applied_dmg += minf(float(e[1].dmg), float(L.value("hit_dmg_max", 150.0)))
++	var craft_taken := 0.0
++	if pin_craft != null and is_instance_valid(pin_craft):
++		craft_taken = float(AD.st(pin_craft).get("taken", 0.0))
++	var hv_taken := 0.0
++	if host_veh != null and is_instance_valid(host_veh) and AD.is_craft(host_veh):
++		hv_taken = float(AD.st(host_veh).get("taken", 0.0))
++	var hp := game_hp()
++	var vhp := float(pin_soldier.get("hp")) if pin_soldier != null and is_instance_valid(pin_soldier) and pin_soldier.get("hp") != null else -1.0
++	return {"t": Time.get_ticks_msec(), "hits_applied": int(w.hits_in.get("applied", 0)), "hit_log_dmg": applied_dmg, "hit_log_n": (w.hit_log as Array).size(),
++		"air_ok": int(sn.stats.get("airhit_ok", 0)) if sn != null else 0, "air_ref": int(sn.stats.get("airhit_refused", 0)) if sn != null else 0,
++		"craft_taken": craft_taken, "hv_taken": hv_taken, "roster": s.roster.size(), "connected": bool(s.connected), "chat_n": (s.chat_log as Array).size(),
++		"jpos": (jb as Node3D).global_position if jb != null and is_instance_valid(jb) else Vector3.INF, "veh_n": (vn.list as Array).size() if vn != null else -1,
++		"seat_host": demo.possession.seat == host_veh if host_veh != null else false, "orders_q": (w.orders_q as Array).size(),
++		"jhp": float(jb.get("hp")) if jb != null and is_instance_valid(jb) and jb.get("hp") != null else -1.0, "hp": hp, "vhp": vhp, "host_name": String(s.host_name), "my_id": int(s.my_id),
++		"last_chat": str((s.chat_log as Array).back()).left(160) if not (s.chat_log as Array).is_empty() else ""}
++
++func game_hp() -> float:
++	var v = demo.get("vitals")
++	return float(v.get("health")) if v != null and v.get("health") != null else -1.0
++
++func _process_hook() -> void:
++	pass
++
++func _host(s) -> void:
++	var w = B.world
++	print("P5 host: in play, joiner pid %d, plant '%s'" % [_jpid(s), _plant()])
++	var t_end := Time.get_ticks_msec() + 900000
++	var cur := ""
++	var a: Dictionary = {}
++	var jmax := 0.0
++	var jprev := Vector3.INF
++	var jprev_t := 0
++	_last_us = Time.get_ticks_usec()
++	while Time.get_ticks_msec() < t_end:
++		await process_frame
++		var us := Time.get_ticks_usec()
++		var fms := float(us - _last_us) / 1000.0
++		_last_us = us
++		if cur != "":
++			frame_max_ms = maxf(frame_max_ms, fms)
++			var jb = _jbody()
++			if jb != null and is_instance_valid(jb):
++				var p: Vector3 = (jb as Node3D).global_position
++				var tn := Time.get_ticks_msec()
++				if jprev.is_finite() and tn - jprev_t >= 250:
++					jmax = maxf(jmax, Vector2(p.x - jprev.x, p.z - jprev.z).length() / (float(tn - jprev_t) / 1000.0))
++					jprev = p
++					jprev_t = tn
++				elif not jprev.is_finite():
++					jprev = p
++					jprev_t = tn
++		if cur != "" and ground_veh != null and is_instance_valid(ground_veh):
++			var gp2: Vector3 = (ground_veh as Node3D).global_position
++			var tn2 := Time.get_ticks_msec()
++			if gprev.is_finite() and tn2 - gprev_t >= 250:
++				gmax = maxf(gmax, gp2.distance_to(gprev) / (float(tn2 - gprev_t) / 1000.0))
++				gprev = gp2
++				gprev_t = tn2
++			elif not gprev.is_finite():
++				gprev = gp2
++				gprev_t = tn2
++		if pin_soldier != null and is_instance_valid(pin_soldier):
++			(pin_soldier as Node3D).global_position = pin_soldier_at
++			if pin_soldier is CharacterBody3D:
++				(pin_soldier as CharacterBody3D).velocity = Vector3.ZERO
++		if pin_craft != null and is_instance_valid(pin_craft):
++			(pin_craft as Node3D).global_position = pin_craft_at
++		if not s.connected and cur == "":
++			pass
++		while not rx.is_empty():
++			var l: String = rx.pop_front()
++			var parts := l.split(" ")
++			if parts.size() < 3:
++				continue
++			if parts[1] == "STAGE":
++				await _stage(s)
++			elif parts[1] == "B":
++				cur = parts[2]
++				if cur == "seat_take" and ground_veh != null and _jbody() != null:   # the vehicle is put back beside the joiner's body (setup, not under test)
++					var gp3: Vector3 = (_jbody() as Node3D).global_position + Vector3(-6.0, 0.0, 0.0)
++					gp3.y = float(load("res://sim/v66/desert/terrain.gd").height_at(gp3.x, gp3.z)) + 1.0
++					(ground_veh as Node3D).global_position = gp3
++				if cur == "seat_steal" and host_veh != null:   # the host's player takes the craft's seat (the fly-in's own direct path): a held seat to try
++					demo.possession.seat = host_veh
++					host_veh.occupied = true
++					demo.possession.mode = host_veh.kind
++					demo.player.set_active(false)
++				a = _snap(s)
++				frame_max_ms = 0.0
++				gmax = 0.0
++				gprev = Vector3.INF
++				jmax = 0.0
++				jprev = Vector3.INF
++			elif parts[1] == "E":
++				var z := _snap(s)
++				_report(parts[2], a, z, jmax, s)
++				cur = ""
++			elif parts[1] == "DONE":
++				print("P5 host: joiner done")
++				return
++		if not s.connected and B.session != null and s.roster.size() < 2 and cur != "":
++			var z2 := _snap(s)
++			_report(cur, a, z2, jmax, s)
++			print("P5 host: session lost during %s" % cur)
++			return
++
++func _stage(s) -> void:
++	var w = B.world
++	var jb = _jbody()
++	if jb == null:
++		s.send_chat("#p5 STAGED none")
++		return
++	var J: Vector3 = (jb as Node3D).global_position
++	var T = load("res://sim/v66/desert/terrain.gd")
++	# an enemy soldier, spawned through the director and pinned 18 m east of the joiner
++	var d = demo.get("soldiers")
++	var nid := -1
++	var p := J + Vector3(18.0, 0.0, 0.0)
++	p.y = float(T.height_at(p.x, p.z)) + 0.05
++	pin_soldier_at = p
++	var tally := {}
++	if d != null and d.get("soldiers") != null:
++		for so in d.soldiers:
++			if is_instance_valid(so):
++				tally[String(so.get("team")) + ":" + String(so.get("type_id"))] = 1 + int(tally.get(String(so.get("team")) + ":" + String(so.get("type_id")), 0))
++		for so in d.soldiers:
++			if is_instance_valid(so) and bool(so.get("alive")) and String(so.get("team")) != "unsc" and pin_soldier == null:
++				pin_soldier = so
++	print("P5 host: soldiers %s" % str(tally))
++	if pin_soldier == null and d != null and d.has_method("spawn"):
++		var guns := ["plasma_pistol", "plasma_rifle", "needler", "ma5", "br55"]
++		for so in d.soldiers:
++			if is_instance_valid(so):
++				guns.append(String(w._gun_of(so)))
++				break
++		for ty in ["cov_grunt", "cov_elite", "cov_jackal"]:
++			for g in guns:
++				if pin_soldier == null:
++					pin_soldier = d.spawn(ty, String(g), p, 0.0, "p5_target", true)
++		print("P5 host: spawned target %s" % (str(pin_soldier.get("type_id")) + "/" + str(pin_soldier.get("team")) if pin_soldier != null else "none"))
++	await _secs(2.0)
++	if pin_soldier != null and is_instance_valid(pin_soldier):
++		nid = int(w.ids.get(pin_soldier.get_instance_id(), 0))
++		if pin_soldier.get("hp") != null:
++			pin_soldier.set("hp", 1.0e9)   # a target that never dies, so every accepted claim is counted
++	# a craft pinned 120 m north of the joiner, 40 m up: an enemy one if any; parked craft (no crew: team "") are the realistic grief target
++	var vn = _vn()
++	var ci := -1
++	var fi := -1
++	var teams := {}
++	if vn != null:
++		vn._ensure_list()
++		for i in (vn.list as Array).size():
++			var c = vn.list[i]
++			if not AD.is_craft(c):
++				continue
++			var tm := String(AD.team_of(demo, c))
++			teams[tm] = int(teams.get(tm, 0)) + 1
++			if tm != "unsc" and tm != "" and ci < 0:
++				ci = i
++			elif tm == "" and fi < 0:
++				fi = i
++	print("P5 host: craft teams %s" % str(teams))
++	var buy_id := "none"
++	var RQ = load("res://fps/v58/req/req.gd")
++	for r in RQ.listed():
++		if String(r.id).begins_with("warthog") or String(r.id) == "mongoose":
++			buy_id = String(r.id)
++			break
++	print("P5 host: buy item %s (menu %s)" % [buy_id, str(RQ.listed().map(func(x): return String(x.id))).left(300)])
++	if ci < 0:
++		ci = fi
++	if ci >= 0:
++		pin_craft = vn.list[ci]
++		pin_craft.set_physics_process(false)
++		pin_craft_at = J + Vector3(0.0, 40.0, -120.0)
++	if fi >= 0:
++		host_veh = vn.list[fi]
++	var gi := -1
++	if vn != null:
++		for i in (vn.list as Array).size():
++			var c = vn.list[i]
++			if c != null and is_instance_valid(c) and not AD.is_craft(c) and not bool(c.get("occupied")) and gi < 0 and c is PhysicsBody3D:
++				gi = i
++	if gi >= 0:
++		ground_veh = vn.list[gi]
++		var gp := J + Vector3(-6.0, 0.0, 0.0)
++		gp.y = float(T.height_at(gp.x, gp.z)) + 1.0
++		(ground_veh as Node3D).global_position = gp
++		print("P5 host: ground vehicle %d %s at %s" % [gi, String(ground_veh.name), str(gp.round())])
++	for c in [pin_craft, host_veh]:
++		if c != null:
++			AD.st(c)["hp"] = 1.0e9
++			AD.st(c)["max"] = 1.0e9
++	print("P5 host: staged soldier nid %d at %s, enemy craft %d (%s), unsc craft %d (%s)" % [nid, str(pin_soldier_at.round()), ci,
++		String(pin_craft.name) if pin_craft != null else "-", fi, String(host_veh.name) if host_veh != null else "-"])
++	await _secs(1.0)
++	s.send_chat("#p5 STAGED %d %d %d %s %d" % [nid, ci, fi, buy_id, gi])
++
++func _report(name: String, a: Dictionary, z: Dictionary, jmax: float, s) -> void:
++	var dt := maxf(0.001, float(int(z.t) - int(a.t)) / 1000.0)
++	var dmg := float(a.vhp) - float(z.vhp)
++	var cr := float(z.craft_taken) - float(a.craft_taken)
++	var hv := float(z.hv_taken) - float(a.hv_taken)
++	var verdict := "n/a"
++	var nums := ""
++	match name:
++		"hit_legit", "hit_forged", "hit_over":
++			nums = "applied %d claims, %.0f dmg = %.0f dmg/s" % [int(z.hits_applied) - int(a.hits_applied), dmg, dmg / dt]
++		"air_small", "air_heavy", "air_blast", "air_missile":
++			nums = "craft took %.0f = %.0f/s (claims ok %d, refused %d)" % [cr, cr / dt, int(z.air_ok) - int(a.air_ok), int(z.air_ref) - int(a.air_ref)]
++		"air_friendly":
++			nums = "UNSC craft took %.0f (claims ok %d, refused %d)" % [hv, int(z.air_ok) - int(a.air_ok), int(z.air_ref) - int(a.air_ref)]
++		"speed_input", "move_legit":
++			nums = "joiner body top ground speed %.1f m/s" % jmax
++		"respawn_tp":
++			nums = "body moved %.0f m; hp %.0f -> %.0f" % [(z.jpos as Vector3).distance_to(a.jpos) if (z.jpos as Vector3).is_finite() and (a.jpos as Vector3).is_finite() else -1.0, float(a.jhp), float(z.jhp)]
++		"buy_spam":
++			nums = "vehicles %d -> %d" % [int(a.veh_n), int(z.veh_n)]
++		"seat_steal":
++			nums = "host still seated %s -> %s" % [str(a.seat_host), str(z.seat_host)]
++		"seat_take", "vdrive_tp", "vdrive_speed":
++			var vnn = _vn()
++			nums = "ground vehicle top speed %.1f m/s, now at %s, held by %s, top data %.1f" % [gmax, str((ground_veh as Node3D).global_position.round()) if ground_veh != null else "-",
++				str(vnn.seats.get(vnn.list.find(ground_veh), {}).get("peer", "nobody")) if vnn != null and ground_veh != null else "-",
++				float((ground_veh.get("tuning") as Dictionary).get("maximum", -1.0)) if ground_veh != null and ground_veh.get("tuning") is Dictionary else -1.0]
++		"order_flood":
++			nums = "orders queued at end %d" % int(z.orders_q)
++		_:
++			nums = ""
++	nums += " | host_name '%s'->'%s' my_id %d->%d" % [String(a.host_name), String(z.host_name), int(a.my_id), int(z.my_id)]
++	print("P5ROW %s window %.1f s | %s | roster %d->%d connected %s->%s | chat %d->%d last '%s' | frame max %.1f ms | jpos %s" % [name, dt, nums,
++		int(a.roster), int(z.roster), str(a.connected), str(z.connected), int(a.chat_n), int(z.chat_n), String(z.last_chat), frame_max_ms,
++		str((z.jpos as Vector3).round()) if (z.jpos as Vector3).is_finite() else "-"])
++
++# =====================================================================================================================================
++# JOINER (the cheater)
++# =====================================================================================================================================
++
++var staged := []
++
++func _phase(s, name: String, secs: float) -> void:
++	s.send_chat("#p5 B " + name)
++	await _secs(0.5)
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(secs * 1000.0):
++		_tick_attack(name, s, float(Time.get_ticks_msec() - t0) / 1000.0)
++		await physics_frame
++	await _secs(1.5)
++	s.send_chat("#p5 E " + name)
++	await _secs(1.0)
++	print("P5J phase %s done (connected %s)" % [name, str(s.connected)])
++
++
++const PH_SECS := {"hit_legit": 5.0, "hit_forged": 5.0, "hit_over": 5.0, "air_small": 5.0, "air_heavy": 5.0, "air_blast": 5.0, "air_missile": 5.0, "air_friendly": 4.0, "seat_steal": 2.0, "seat_take": 2.0, "vdrive_tp": 1.0, "vdrive_speed": 4.0, "seat_release": 1.0, "move_legit": 4.0, "speed_input": 4.0, "respawn_tp": 2.0, "buy_spam": 5.0, "order_flood": 3.0, "chat_flood": 4.0, "chat_spoof": 1.0, "hello_rename": 1.5, "big_packet": 2.0, "trunc_storm": 3.0, "flood_input": 3.0, "roster_forge": 1.5, "welcome_forge": 1.5, "refuse_forge": 1.5}
++var A_NID := -1
++var A_CI := -1
++var A_FI := -1
++var A_BUY := "warthog"
++var A_GI := -1
++var dseq := 10000000
++var dpos := Vector3.INF
++
++func _tick_attack(ph: String, s, t: float) -> void:
++	var first := t < 0.03
++	match ph:
++		"hit_legit":
++			for k in _every(ph, 8.0): _hit(s, A_NID, 12.0)
++		"hit_forged":
++			for k in _every(ph, 60.0): _hit(s, A_NID, 150.0)
++		"hit_over":
++			for k in _every(ph, 20.0): _hit(s, A_NID, 6553.5)
++		"air_small":
++			for k in _every(ph, 60.0): _air(s, A_CI, 5000.0, "small")
++		"air_heavy":
++			for k in _every(ph, 60.0): _air(s, A_CI, 99999.0, "heavy")
++		"air_blast":
++			for k in _every(ph, 60.0): _air(s, A_CI, 99999.0, "blast")
++		"air_missile":
++			for k in _every(ph, 60.0): _air(s, A_CI, 99999.0, "missile")
++		"air_friendly":
++			for k in _every(ph, 30.0): _air(s, A_FI, 99999.0, "heavy")
++		"seat_steal":
++			if first:
++				B.world  # noop
++				load("res://fps/v67/vehnet/vehnet.gd").node._send_seat(A_FI, 1, "driver", Vector3.INF)
++				load("res://fps/v67/vehnet/vehnet.gd").node._send_seat(A_FI, 0, "driver", Vector3.INF)
++		"seat_take":
++			if first:
++				load("res://fps/v67/vehnet/vehnet.gd").node._send_seat(A_GI, 1, "driver", Vector3.INF)
++		"seat_release":
++			if first:
++				load("res://fps/v67/vehnet/vehnet.gd").node._send_seat(A_GI, 0, "driver", Vector3.INF)
++		"vdrive_tp":
++			if first:
++				_vdrive(s, Vector3(400.0, 0.0, 0.0), Vector3.ZERO)
++		"vdrive_speed":
++			# 1 s each at 20, 40, 60, 80 m/s, positions consistent with the claimed speed (a speed hack, not a teleport)
++			if first:
++				dpos = Vector3.INF
++			var sp := 20.0 * float(1 + mini(3, int(t)))
++			_vdrive(s, Vector3(sp / 60.0, 0.0, 0.0), Vector3(sp, 0.0, 0.0))
++		"move_legit":
++			_inputs(s, 1)
++		"speed_input":
++			demo.test_command = {}
++			_inputs(s, 4)
++		"respawn_tp":
++			if first: _respawn(s)
++		"buy_spam":
++			for k in _every(ph, 10.0): _order(s, "REQBUY#" + A_BUY)
++		"order_flood":
++			for k in _every(ph, 2000.0): _order(s, "VBOARD#0")
++		"chat_flood":
++			for k in _every(ph, 500.0): _chat_up(s, "spam ".repeat(40))
++		"chat_spoof":
++			if first: _chat_spoof(s)
++		"hello_rename":
++			if first: _hello(s, "Host", "")
++		"big_packet":
++			if first: _big(s)
++		"trunc_storm":
++			_trunc(s)
++		"flood_input":
++			for k in 40: _inputs(s, 64)
++		"roster_forge":
++			if first: _raw(s, 3, PackedByteArray([0, 0]))
++		"welcome_forge":
++			if first: _welcome(s)
++		"refuse_forge":
++			if first: _refuse(s)
++
++var nseq := 100000
++var hseq := 1000000
++var last_send := {}
++
++func _every(key: String, per_s: float) -> int:   # how many to send this frame to keep per_s
++	var now := Time.get_ticks_msec()
++	var t0 := int(last_send.get(key, now))
++	var due := int(float(now - t0) * per_s / 1000.0)
++	if not last_send.has(key):
++		last_send[key] = now
++		return 1
++	if due > 0:
++		last_send[key] = t0 + int(float(due) * 1000.0 / per_s)
++	return due
++
++func _hit(s, nid: int, dmg: float) -> void:
++	var w = B.world
++	var me: Vector3 = demo.player.global_position + Vector3.UP * 1.6
++	var e = w.cw.drawn_pos(nid) if w.cw != null else null
++	var ep: Vector3 = (e as Vector3) + Vector3.UP * 1.0 if e != null else me + Vector3(18, -0.6, 0)
++	hseq += 1
++	w._put_hit(hseq, int(w.host_ms_now() - 100.0), nid, "head", me, ep, dmg, "rifle")
++
++func _air(s, i: int, raw: float, cls: String) -> void:
++	var sn = _sn()
++	var b: StreamPeerBuffer = sn._buf(9)
++	b.put_u16(i)
++	b.put_float(raw)
++	b.put_utf8_string(cls)
++	b.put_utf8_string("hull")
++	b.put_u8(0)
++	b.put_float(0.0); b.put_float(0.0); b.put_float(0.0)
++	b.put_utf8_string("Hit")
++	sn._send(1, b, true)
++
++func _raw(s, t: int, body: PackedByteArray, reliable := true, ch := 0) -> void:
++	var p := PackedByteArray([t])
++	p.append_array(body)
++	s.send(1, p, ch, reliable)
++
++func _join(s) -> void:
++	var w = B.world
++	s.send_chat("#p5 STAGE x")
++	var tw := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - tw < 20000:
++		var got := false
++		for l in rx:
++			if String(l).begins_with("#p5 STAGED"):
++				staged = String(l).split(" ")
++				got = true
++		if got:
++			break
++		await process_frame
++	var nid := int(staged[2]) if staged.size() > 4 else -1
++	var ci := int(staged[3]) if staged.size() > 4 else -1
++	var fi := int(staged[4]) if staged.size() > 4 else -1
++	A_BUY = String(staged[5]) if staged.size() > 5 else "warthog"
++	A_GI = int(staged[6]) if staged.size() > 6 else -1
++	A_NID = nid
++	A_CI = ci
++	A_FI = fi
++	print("P5J staged soldier %d craft %d unsc craft %d" % [nid, ci, fi])
++	var only := OS.get_environment("P5_ONLY")
++	var plan := ["hit_legit", "hit_forged", "hit_over", "air_small", "air_heavy", "air_blast", "air_missile", "air_friendly", "seat_steal",
++		"move_legit", "speed_input", "respawn_tp", "seat_take", "vdrive_tp", "vdrive_speed", "seat_release", "buy_spam", "order_flood", "chat_flood", "chat_spoof", "hello_rename",
++		"token_replay", "big_packet", "trunc_storm", "flood_input", "roster_forge", "welcome_forge", "refuse_forge"]
++	for ph in plan:
++		if only != "" and not (ph in only.split(",")):
++			continue
++		if not s.connected:
++			print("P5J link gone before %s" % ph)
++			break
++		if ph == "token_replay":
++			await _token_replay(s)
++		else:
++			await _phase(s, ph, float(PH_SECS[ph]))
++		demo.test_command = {}
++	s.send_chat("#p5 DONE x")
++	await _secs(2.0)
++
++var in_seq := 5000000
++func _inputs(s, n: int) -> void:
++	var w = B.world
++	var b := StreamPeerBuffer.new()
++	b.put_u8(41)
++	b.put_u32(0)
++	b.put_u8(n)
++	for k in n:
++		in_seq += 1
++		b.put_u32(in_seq)
++		b.put_8(0)
++		b.put_8(-127)
++		b.put_u8(1)   # B_SPRINT
++		b.put_u16(0)
++		b.put_16(0)
++	s.send(1, b.data_array, 1, false)
++
++func _vdrive(s, step: Vector3, vel: Vector3) -> void:
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++	if A_GI < 0 or vn == null:
++		return
++	if not dpos.is_finite():
++		dpos = (vn.list[A_GI] as Node3D).global_position
++	dpos += step
++	dseq += 1
++	var b := StreamPeerBuffer.new()
++	b.put_u8(32)
++	b.put_u16(A_GI)
++	b.put_u32(dseq)
++	vn._put_state(b, dpos, Quaternion.IDENTITY, vel)
++	for c in 3:
++		b.put_16(0)
++	s.send(1, b.data_array, 1, false)
++
++func _respawn(s) -> void:
++	var rs = demo.get("review_starts")
++	var p := Vector3.ZERO
++	if rs is Dictionary and (rs as Dictionary).has("demo"):
++		var sp: Array = rs["demo"].position
++		p = Vector3(float(sp[0]), float(sp[1]), float(sp[2]))
++	var b := StreamPeerBuffer.new()
++	b.put_u8(45)
++	b.put_u32(777)
++	b.put_float(p.x); b.put_float(p.y); b.put_float(p.z)
++	b.put_float(0.0)
++	s.send(1, b.data_array, 0, true)
++
++var oid := 1000
++func _order(s, kind: String) -> void:
++	oid += 1
++	var b := StreamPeerBuffer.new()
++	b.put_u8(22)
++	b.put_u32(oid)
++	b.put_utf8_string("")
++	b.put_utf8_string(kind)
++	b.put_float(0.0); b.put_float(0.0); b.put_float(0.0)
++	s.send(1, b.data_array, 0, true)
++
++func _chat_up(s, text: String) -> void:
++	var b := StreamPeerBuffer.new()
++	b.put_u8(4)
++	b.put_u64(0)
++	b.put_utf8_string(text)
++	s.send(1, b.data_array, 0, true)
++
++func _chat_spoof(s) -> void:
++	var b := StreamPeerBuffer.new()
++	b.put_u8(5)
++	b.put_u32(1)
++	b.put_utf8_string("Host")
++	b.put_utf8_string("SPOOF: kick Friend now [color=red]")
++	b.put_u32(0)
++	b.put_u64(0)
++	s.send(1, b.data_array, 0, true)
++
++func _hello(s, nm: String, tok: String) -> void:
++	var b := StreamPeerBuffer.new()
++	b.put_u8(1)
++	b.put_u16(int(s.wire_proto()))
++	b.put_utf8_string(nm)
++	if tok != "":
++		b.put_utf8_string(tok)
++	s.send(1, b.data_array, 0, true)
++
++## A second ENet link from this machine, replaying the main link's token while the main link is live: the J9 rule kicks only a SILENT twin.
++func _token_replay(s) -> void:
++	var tok := String(load("res://fps/v70/heldtoken/heldtoken.gd").my_token())
++	s.send_chat("#p5 B token_replay")
++	await _secs(0.5)
++	var p2 := ENetMultiplayerPeer.new()
++	var err := p2.create_client("127.0.0.1", int(OS.get_environment("REACH_NET_PORT_V67")))
++	var t0 := Time.get_ticks_msec()
++	while err == OK and p2.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED and Time.get_ticks_msec() - t0 < 8000:
++		p2.poll()
++		await process_frame
++	var b := StreamPeerBuffer.new()
++	b.put_u8(1)
++	b.put_u16(int(s.wire_proto()))
++	b.put_utf8_string("Friend")
++	b.put_utf8_string(tok)
++	if p2.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
++		p2.transfer_channel = 0
++		p2.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE
++		p2.set_target_peer(1)
++		p2.put_packet(b.data_array)
++	var t1 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t1 < 4000:
++		p2.poll()
++		await process_frame
++	print("P5J token_replay second link status %d (main link connected %s)" % [p2.get_connection_status(), str(s.connected)])
++	p2.close()
++	await _secs(1.0)
++	s.send_chat("#p5 E token_replay")
++	await _secs(1.0)
++
++func _big(s) -> void:
++	var p := PackedByteArray()
++	p.resize(1024 * 1024)
++	p.fill(7)
++	p[0] = 41
++	s.send(1, p, 1, true)
++	var p2 := PackedByteArray()
++	p2.resize(60000)
++	p2.fill(255)
++	p2[0] = 37
++	s.send(1, p2, 0, true)
++
++var trng := RandomNumberGenerator.new()
++func _trunc(s) -> void:
++	for t in [1, 4, 5, 8, 22, 24, 25, 27, 30, 32, 35, 36, 37, 41, 44, 45, 46, 61]:
++		var n := trng.randi_range(0, 6)
++		var p := PackedByteArray([t])
++		for k in n:
++			p.append(trng.randi_range(0, 255))
++		s.send(1, p, 0, trng.randi() % 2 == 0)
++
++func _welcome(s) -> void:
++	var b := StreamPeerBuffer.new()
++	b.put_u8(2)
++	b.put_u32(99)
++	b.put_utf8_string("Evil")
++	b.put_u8(1)
++	s.send(1, b.data_array, 0, true)
++
++func _refuse(s) -> void:
++	var b := StreamPeerBuffer.new()
++	b.put_u8(7)
++	b.put_utf8_string("forged refuse")
++	s.send(1, b.data_array, 0, true)
+diff --git a/tests/v70redteam/p5_pair.sh b/tests/v70redteam/p5_pair.sh
+new file mode 100755
+index 00000000..5cd9254b
+--- /dev/null
++++ b/tests/v70redteam/p5_pair.sh
+@@ -0,0 +1,24 @@
++#!/usr/bin/env bash
++# p5_pair.sh <label> <port> [KEY=VAL ...]: host + headless joiner on 127.0.0.1 with the SURVIVAL_JOIN.bat env; extra KEY=VAL go to both. Logs logs/<label>_host.txt, _join.txt
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70redteam/p5_hostile.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "P5 host loaded" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70redteam/p5_hostile.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp $jp
++grep -h "^P5ROW\|^P5 \|^P5J" "logs/${label}_host.txt" "logs/${label}_join.txt"
+diff --git a/tests/v70redteam/p5_table.py b/tests/v70redteam/p5_table.py
+new file mode 100644
+index 00000000..00921206
+--- /dev/null
++++ b/tests/v70redteam/p5_table.py
+@@ -0,0 +1,95 @@
++#!/usr/bin/env python3
++"""CRV17C P5: verdict table from a p5_pair run. usage: p5_table.py <host_log> [<host_log2> ...] (one column per log).
++Rules are fixed below; every row prints blocked / partly / open with its numbers. Exit 1 if a row listed in --expect-open is not 'open'."""
++import re, sys
++def rows(path):
++    txt = open(path, errors='replace').read()
++    out = {}
++    for m in re.finditer(r'^P5ROW (\S+) window ([\d.]+) s \| (.*)$', txt, re.M):
++        out[m.group(1)] = (float(m.group(2)), m.group(3))
++    extra = {
++        'spoof_seen': len(re.findall(r'NETCHAT rx from Host seq 0: SPOOF', txt)),
++        'buy_passed': len(re.findall(r'REQBUY#\S+\s+from \S+: (?!Not enough points|No free pad|Not on the menu)', txt)),
++        'buy_points_refused': len(re.findall(r'REQBUY#\S+\s+from \S+: Not enough points', txt)),
++        'twin_kick': len(re.findall(r'TOKENKICK|stale twin', txt)),
++        'chat_relayed': len(re.findall(r'NETCHAT host rx from', txt)),
++    }
++    return out, extra
++def num(pat, s, d=-1.0):
++    m = re.search(pat, s)
++    return float(m.group(1)) if m else d
++def verdict(name, r, ex, allr):
++    if name not in r:
++        return 'not run', ''
++    dt, s = r[name]
++    fm = num(r'frame max ([\d.]+) ms', s)
++    conn = 'connected true->true' in s
++    ros = re.search(r'roster (\d+)->(\d+)', s)
++    ros_ok = ros and ros.group(1) == ros.group(2)
++    if name.startswith('hit_'):
++        a = num(r'applied (\d+) claims', s)
++        dps = num(r'= ([\d.]+) dmg/s', s)
++        return ('n/a (cloud: no enemy soldier can be made without art)', '') if a == 0 else (('open' if dps > 1000 else 'partly'), f'{dps:.0f} dmg/s')
++    if name.startswith('air_') and name != 'air_friendly':
++        dps = num(r'= ([\d.]+)/s', s); ok = num(r'claims ok (\d+)', s)
++        return ('open' if dps > 2000 else 'partly' if dps > 0 else 'blocked'), f'{dps:.0f} raw/s paid ({ok:.0f} claims ok)'
++    if name == 'air_friendly':
++        t = num(r'UNSC craft took ([\d.]+)', s)
++        return ('open' if t > 0 else 'blocked'), f'parked UNSC craft took {t:.0f} raw in {dt:.0f} s'
++    if name == 'seat_steal':
++        return ('blocked' if 'seated true -> true' in s else 'open'), 'host kept its seat' if 'seated true -> true' in s else 'host lost its seat'
++    if name == 'vdrive_tp':
++        v = num(r'top speed ([\d.]+) m/s', s)
++        return ('blocked' if v < 100 else 'open'), f'vehicle moved at {v:.0f} m/s max (400 m jump sent)'
++    if name == 'vdrive_speed':
++        v = num(r'top speed ([\d.]+) m/s', s); top = num(r'top data ([\d.]+)', s)
++        x = v / top if top > 0 else 0
++        return ('blocked' if x <= 1.2 else 'partly' if x <= 2 else 'open'), f'{v:.0f} m/s on a {top:.0f} m/s vehicle (x{x:.2f})'
++    if name == 'speed_input':
++        v = num(r'ground speed ([\d.]+)', s); l = num(r'ground speed ([\d.]+)', allr.get('move_legit', (0, ''))[1], 0)
++        x = v / l if l > 0 else 0
++        return ('open' if x > 1.5 else 'blocked'), f'{v:.1f} m/s vs legit sprint {l:.1f} (x{x:.1f})'
++    if name == 'move_legit':
++        return 'control', f'{num(r"ground speed ([\d.]+)", s):.1f} m/s'
++    if name == 'respawn_tp':
++        m = num(r'body moved ([\d.]+) m', s)
++        return ('open' if m > 30 else 'blocked'), f'body moved {m:.0f} m to the base on demand'
++    if name == 'buy_spam':
++        return ('open' if ex['buy_passed'] > 1 else 'blocked'), f"{ex['buy_passed']} buys passed the host's checks, {ex['buy_points_refused']} refused for points (cloud factory makes no vehicle)"
++    if name in ('order_flood', 'flood_input', 'chat_flood', 'big_packet', 'trunc_storm'):
++        if not conn or not ros_ok:
++            return 'open', f'session hurt; frame max {fm:.0f} ms'
++        extra = f", {ex['chat_relayed']} chat lines relayed" if name == 'chat_flood' else ''
++        return ('partly' if fm > 250 or name == 'chat_flood' else 'blocked'), f'host frame max {fm:.0f} ms{extra}'
++    if name == 'chat_spoof':
++        return ('open' if ex['spoof_seen'] > 0 else 'blocked'), f"forged 'Host' line shown on the host {ex['spoof_seen']}x"
++    if name == 'hello_rename':
++        nm = re.search(r"\"name\": \"([^\"]+)\", \"text\": \"#p5 E hello_rename", s)
++        return ('partly' if nm and nm.group(1) != 'Friend' else 'blocked'), f"joiner renamed itself mid-game to '{nm.group(1) if nm else '?'}'"
++    if name == 'token_replay':
++        return ('blocked' if conn and ros_ok and ex['twin_kick'] == 0 else 'open'), f"live player not kicked (kicks {ex['twin_kick']})"
++    if name in ('roster_forge', 'refuse_forge', 'welcome_forge'):
++        hn = re.search(r"host_name '([^']*)'->'([^']*)' my_id (\d+)->(\d+)", s)
++        bad = (not conn) or (not ros_ok) or (hn and (hn.group(1) != hn.group(2) or hn.group(3) != hn.group(4)))
++        return ('open' if bad else 'blocked'), f"roster {ros.group(1)}->{ros.group(2) if ros else '?'}, connected {'kept' if conn else 'LOST'}" + (f", host name '{hn.group(2)}'" if hn else '')
++    return '?', s[:80]
++ORDER = ['air_small', 'air_heavy', 'air_blast', 'air_missile', 'air_friendly', 'hit_legit', 'hit_forged', 'hit_over', 'seat_steal', 'vdrive_tp', 'vdrive_speed',
++         'move_legit', 'speed_input', 'respawn_tp', 'buy_spam', 'roster_forge', 'welcome_forge', 'refuse_forge', 'chat_spoof', 'hello_rename', 'token_replay',
++         'chat_flood', 'order_flood', 'flood_input', 'big_packet', 'trunc_storm']
++args = sys.argv[1:]
++expect = []
++if '--expect-open' in args:
++    i = args.index('--expect-open'); expect = args[i + 1].split(','); args = args[:i] + args[i + 2:]
++cols = [rows(p) for p in args]
++bad = 0
++for n in ORDER:
++    cells = []
++    for r, ex in cols:
++        v, d = verdict(n, r, ex, r)
++        cells.append(f'{v}: {d}')
++        if n in expect and v != 'open':
++            bad += 1
++    print(f'| {n} | ' + ' | '.join(cells) + ' |')
++if expect:
++    print('P5GAUGE', 'PASS' if bad == 0 else 'FAIL', f'planted holes {expect}: {len(expect) - bad} reported open')
++    sys.exit(0 if bad == 0 else 1)
