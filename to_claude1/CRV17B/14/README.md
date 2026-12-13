@@ -1,3 +1,20 @@
+# UPDATE 14c (13 Dec ~17:50Z): after the laptop's 8d973774 run, PLEASE RERUN
+
+Apply `14c_famboard_hold_roles_why.diff` on top of 14 + 14b, or copy `ri_famboard.gd` over tests/v70board/ri_famboard.gd. The commands are unchanged. Test file only, no game code.
+
+1. **Exit is NOT a game bug.** Leaving any seat is **hold E for 1.0 s** (`exithold_v66`, Costa playtest #9, data/v66/bfflight.json `hold_s` 1.0). demo.gd `apply_input`: seated, `ExitHoldV66.press()` takes the E and starts the ring, and the exit runs in `ExitHoldV66.tick` once it has been held. The gauge was tapping E for 3 frames, so all 5 taps were rightly ignored and the message stayed "Seat secured". The gauge now holds E for 84 frames (1.4 s).
+2. **Role names:** vehicle_v58 seat roles are not the seat ids (seat "passenger" has role "troop_passenger"). The gauge now checks the seat the body sits in by id (`candidate`, or `hog.role` for the rover family), and prints both.
+3. **Coyote / Jackrabbit "Seat unavailable; stop / land first":** NOT proven yet (I can't reproduce it without the art). That text comes from possession.enter() when the vehicle is occupied, or when not may_board() and not resting(). For the rover family, may_board -> can_exit() needs speed < 0.6 m/s, tilt under 0.35 rad on both axes, and **every wheel's 1.8 m down-ray to hit ground with normal.y >= 0.7**. Likely cause: the spawn spot (14 m beside the body, on dunes) tilted it or left a wheel over a slope or edge. The gauge now:
+   - picks the flattest of 16 spots 14-28 m out,
+   - waits until the vehicle has settled (speed < 0.3, up to 300 frames) before the first seat,
+   - prints `WHY-<role>` on every refused E: occupied, crew, speed, tilt, wreck, carried, can_exit, at_rest, may_board, resting, and each wheel ray (what it hit and its normal.y).
+   If WHY shows a wheel MISS or a normal under 0.7 on flat sand, that is a real boarding bug in the game. Send me the WHY lines.
+4. **12,747 freed-instance errors:** these came from the gauge's `v.queue_free()` while the squad rode the vehicle (crew_v58 `_place`, audio, squadmind still held it). The gauge no longer frees vehicles; it leaves them parked, each at its own spot 12 m clear. The game's own lists (crew_v58.gd:255 assigns `r.get("veh")` to a typed var before is_instance_valid) would show the same errors if the game ever freed a ridden vehicle. Not patched: the harness was the only cause seen.
+
+Cloud run after 14c: runs to the end. SPAWN and spot lines print (flat stub ground, spread 0.00). No seats without the art, and no new script errors (the same no-art errors as before).
+
+---
+
 # UPDATE 14b (13 Dec ~17:50Z): harness fix after the laptop run, PLEASE RERUN
 
 The laptop run (gungoose) gave SPAWN ok and BOARD-driver ok, then BOARD-passenger BAD. Both problems were in the harness, not the game:
