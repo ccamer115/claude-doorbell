@@ -4,10 +4,10 @@ Source data: the map's own files from Claude1's extract (`bar_maps_extracted.tar
 
 ![overhead sketch](sketch_boulder_beach_v1.png)
 
-The sketch is drawn by our script from the heightmap and feature list (terrain classes, contours, lanes, chokes, peaks, scatter). No game image is used.
+The sketch is drawn by our script from the heightmap and feature list (terrain classes, contours, lanes, chokes, peaks, scatter). No game image is used. Correction (13 Dec ~19:05Z): the dots drawn as "rocks" in this sketch include the 443 palms; only 47 are rocks (see the scatter section).
 
 ## What it is
-Mirror-symmetric west vs east. Each side is a raised coastal shelf; between them is a wide, shallow, fordable channel (shallow ford covers ~12% of the map) with deep pools and round islets. Cliff-edged headlands push out into the channel and pinch the crossings. This is the only one of the three maps with real rock scatter.
+Mirror-symmetric west vs east. Each side is a raised coastal shelf; between them is a wide, shallow, fordable channel (shallow ford covers ~12% of the map) with deep pools and round islets. Cliff-edged headlands push out into the channel and pinch the crossings. It is the only one of the three maps with any rocks, and there are only 47 of them (most of what looked like rock scatter is palms; see the correction below).
 
 ## Ground shape (MEASURED)
 | Item | Value |
@@ -40,15 +40,19 @@ Clark-Evans R: 1.0 = random, below 1 = clumped. Lane affinity: share of features
 
 | Class | Count on land | Per km² (ring-fit) | Typical gap to nearest | Clark-Evans R | Clumps (150 e link) | Lane affinity |
 |---|---|---|---|---|---|---|
-| rock | 490 | 53 | 43 e (~21 m) | 0.41 | 106 clumps, median 3, max 21, 19 loners | 0.67 |
+| rock (agorm_rock, 5 models) | 47 | 5 | 36 e (~17 m) | 0.34 | 23 clumps, median 2, max 3, 7 loners | 1.34 (but 0 rocks within 100 e of a lane) |
+| palm (ad0_senegal, 14 models) | 443 | 48 | 43 e (~21 m) | 0.37 | 89 clumps, median 3, max 21, 15 loners | lane-shy: 17x fewer within 50 e |
 | tree | 789 | 85 | 40 e (~20 m) | 0.43 | 51 clumps, median 5, max 168, 9 loners | 1.01 |
 
 Models and variety: 55 distinct models, top five allpinesb_ad0_green_a_xs x91, allpinesb_ad0_brown_a_xs x90, allpinesb_ad0_brown_b_xs x74, allpinesb_ad0_green_c_xs x70, allpinesb_ad0_green_a_s x69.
-**Rocks: 490 boulders from only 19 models** (7 shapes in a normal and a '_large' size plus 5 others), split almost evenly large/small (241/249). No model is more than 9% of the rocks. All are at scale 1.0 (size variety comes from the separate large models), and 487 of 490 have a unique rotation. Rocks are clumped (R 0.41) into 106 groups: median 3 rocks, biggest 21, only 19 loners. **Lanes are swept clean**: within 50 e of a lane centre there are 0.2% of rocks versus 3.6% of land (17x fewer); the shortfall eases to near-normal at 200-400 e (ratio 0.84-0.94); 63% of rocks are over 1,000 e from any lane (vs 42% of land). Rocks sit on flat and gentle ground (54% flat, 43% at 5-27°, only 4% steeper). Pines (789 on land) are neutral to lanes (1.01).
+**CORRECTED 13 Dec ~19:05Z.** The first version counted 490 "rocks". Read from each feature's own definition file (features/*.lua, as text), 443 of them are palms ("ad0_senegal", description "Palm Tree", category Vegetation) and only **47 are rocks** ("agorm_rock1-5", description "rock"). The script's name filter wrongly put "senegal" with the rocks. Numbers below are re-measured.
+**Rocks: 47 boulders from 5 models** (top model 28 %), every rotation unique, all at scale 1.0. They sit in 23 tight groups (median 2, max 3, 7 alone; R 0.34). **No rock lies within 100 e of a lane** (6.8 % of land does); rocks crowd the 200-400 e band (2.2x land) and the slopes: 74 % stand on 5-27° ground, 19 % on 27°+, and their median distance to a steep or water edge is 58 e vs 144 e for land. So the rocks mark **slope and cliff feet beside the lanes**, not the open floor. Density is very low: ~5 per km² at ring-fit.
+**Palms: 443 from 14 models** (7 shapes in a normal and a "_large" size; top model 9.9 %), every rotation unique, clumped (R 0.37, groups median 3). **Palms are what sweeps the lanes:** 0.2 % of palms within 50 e of a lane centre vs 3.6 % of land (17x fewer), easing to near-normal at 200-400 e; 58 % stand on flat ground. Pines (789 on land) are neutral to lanes (1.01).
 
 ## What it teaches for the Anvil ring
-- Rocks never sit in a lane: the travel line is clear for ~50-100 e (~25-50 m ring-fit) either side, rocks start to appear from ~100-200 e (~50-100 m), and most rocks sit out in the rough. The clean strip itself is what marks the path.
-- Rock variety comes from a few model families in two sizes plus random rotation, placed in small groups of about 3; few rocks stand alone.
+- Lanes are clean: no rock within 100 e (~50 m ring-fit) and 17x fewer palms within 50 e (~25 m). The clean strip itself is what marks the path.
+- The few rocks sit in groups of 2-3 at the foot of slopes and cliffs, 100-400 e (~50-200 m) off the lanes: rocks belong to the landform, not the open floor.
+- Variety: 5 rock models for 47 rocks (about 9 per model) and 14 palm models (7 shapes x 2 sizes) for 443 palms, every rotation unique. Repetition stays low because each model is used only a handful of times nearby.
 - Crossings are narrow and long: two main lanes ~7,500 e long with narrowest points of 226-233 e (~110-115 m ring-fit) where headlands pinch, and the most up and down of the three maps (~4.4 e per 100 e).
 - The headland cliffs block sight: the median sightline is just 592 e, though open water gives some long rays (90th pct 3,880 e).
 

@@ -7,7 +7,7 @@ L5 found that 97.6% of the 27,527 Rim rocks are 3 boulder meshes, always at scal
 1. **Its own size**: 0.72 up to a cap.
 2. **A shape family**: normal; slab, wider and lower, 25%; or tall, narrower and higher, 20%. These are the "extra variants", made from the same meshes with no new art.
 3. **A tilt** of up to 8° about a random level axis, sunk so the lifted edge stays in the sand.
-4. **A size order in clumps**: in 18% of the 16 m cells, one boulder is the "hero" at full allowed size and its mates stay at 0.92 or below. This gives the bigger-rock-with-smaller-ones look from MAPSTUDY-2 (Boulder Beach: clumps of about 3).
+4. **A size order in clumps**: in 18% of the 16 m cells, one boulder is the "hero" at full allowed size and its mates stay at 0.92 or below. This gives the bigger-rock-with-smaller-ones look from MAPSTUDY-2 (Boulder Beach: rocks in groups of 2-3, palms about 3; corrected 13 Dec, the map has 47 rocks + 443 palms).
 
 All values are an integer hash of the rock's x/z: the same on every machine and every boot, with nothing stored.
 
