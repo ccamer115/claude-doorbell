@@ -1,0 +1,209 @@
+diff --git a/data/v67/dropin.json b/data/v67/dropin.json
+index 0a9a8a5f..adb06307 100644
+--- a/data/v67/dropin.json
++++ b/data/v67/dropin.json
+@@ -3,7 +3,8 @@
+  "flags": {
+   "dropin_v67": true,
+   "basedrop_v67": true,
+-  "dropstall_v67": true
++  "dropstall_v67": true,
++  "cutsync_v70": true
+  },
+  "values": {
+   "craft_actor": "pelican",
+diff --git a/fps/v67/dropin/dropin.gd b/fps/v67/dropin/dropin.gd
+index 1d65e9cd..def530aa 100644
+--- a/fps/v67/dropin/dropin.gd
++++ b/fps/v67/dropin/dropin.gd
+@@ -21,6 +21,7 @@ const L := preload("res://fps/v67/dropin/loader.gd")
+ const BaseDrop := preload("res://fps/v67/dropin/basedrop.gd")
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const STEP := 1.0 / 60.0
++const CutSync := preload("res://fps/v70/cutsync/cutsync.gd")   # CUTSYNC_V70 (cutsync_v70, CRV17 item 15)
+ 
+ var game: Node = null
+ var host: Node = null
+@@ -182,6 +183,9 @@ func _physics_process(dt: float) -> void:
+ func _begin() -> void:
+ 	state = "play"
+ 	game.set_meta("dropin_v67_state", "play")
++	var cs_n := CutSync.resync(game)   # CUTSYNC_V70: bodies moved while the server was off (parked survival craft + proxies) placed before this first play step, no sweep (off: 0)
++	if CutSync.on():
++		print("CUTSYNC_V70 parked bodies placed without a sweep: %d" % cs_n)
+ 	player_start = (game.player as Node3D).global_position
+ 	if L.flag("dropin_v67"):
+ 		craft = _find_craft()
+@@ -375,7 +379,10 @@ func _fly() -> void:
+ 	var xf := a.interpolate_with(b, clampf(f - float(i), 0.0, 1.0))
+ 	var before := craft.global_position
+ 	craft.set("paused", true)   # the controller is held for the shot (the Esc menu's own hold); re-said every tick: the host's resume un-holds every craft
+-	craft.global_transform = xf
++	if CutSync.on():
++		CutSync.place(craft, xf)   # CUTSYNC_V70: the first tick's pad -> route-start lift (~1.7 km) without a sweep; every later tick a plain move
++	else:
++		craft.global_transform = xf
+ 	craft.set("velocity", vels[i])
+ 	craft.set("landed", false)
+ 	craft.set("throttle", clampf((vels[i] as Vector3).length() / float(L.value("cruise_mps", 95.0)), 0.0, 1.0))
+@@ -391,7 +398,10 @@ func _fly() -> void:
+ 
+ 
+ func _park_craft() -> void:
+-	craft.global_transform = home
++	if CutSync.on():
++		CutSync.place(craft, home)   # CUTSYNC_V70: back to the pad without a sweep
++	else:
++		craft.global_transform = home
+ 	if host != null and host.has_method("_put"):
+ 		pass   # its pad pose is the one _put gave it at load (home): already exact
+ 	craft.set("velocity", Vector3.ZERO)
+@@ -495,7 +505,10 @@ func _place_body(at: Vector3, yaw: float) -> void:
+ 	var p = game.get("player")
+ 	if p == null:
+ 		return
+-	(p as Node3D).global_position = at
++	if CutSync.on():
++		CutSync.place(p as Node3D, Transform3D((p as Node3D).global_transform.basis, at))   # CUTSYNC_V70: the body to the hold spot / spawn without a sweep
++	else:
++		(p as Node3D).global_position = at
+ 	(p as Node3D).rotation = Vector3(0, yaw, 0)
+ 	if p.get("velocity") != null:
+ 		p.velocity = Vector3.ZERO
+diff --git a/fps/v70/cutsync/cutsync.gd b/fps/v70/cutsync/cutsync.gd
+new file mode 100644
+index 00000000..ee2720db
+--- /dev/null
++++ b/fps/v70/cutsync/cutsync.gd
+@@ -0,0 +1,69 @@
++## CUTSYNC_V70 (CRV17 item 15, Claude2 13 Dec 2026; switch cutsync_v70 in data/v67/dropin.json "flags", env REACH_CUTSYNC_V70=on|off wins,
++## data default ON per Claude1 16:56Z; env =off is the off switch and the red). Fiction: a video game.
++## The V67 drop-in cutscene (fps/v67/dropin/dropin.gd: flyin_v69 off, e.g. PLAY_SAFE) had the same first-play-step hitch FLYHITCH fixed in the fly-in:
++## GodotPhysics3D reads a teleport of a KINEMATIC body as one tick of motion and sweeps its shapes along the whole jump on the next step.
++## Measured in the cloud (tests/v70cuthitch/ri_cuthitch.gd, ri_flyin --row=off): 127,019 broadphase pairs on the first play step.
++## Sources: the parked survival craft and their CraftProxyV66 bodies (server place still (0,0,0), node at the pool slots km away; moved while the
++## physics server was off), the Drawbridge lifted from its pad to the route start (~1.7 km), the player's body sent to the hold spot and back.
++## On: the flyhitch method. place(): a kinematic body (and every kinematic body under it) that jumps more than JUMP_M is set STATIC for the move and
++## back to KINEMATIC (first_time_kinematic: nothing to sweep); a short move is a plain assignment (normal kinematic motion, as before).
++## resync(): once, at the cutscene's first play tick (before that physics step), every kinematic body whose server place is more than JUMP_M from
++## its node is placed the same way. Off: plain assignments, no resync = V67 exactly. Red control: REACH_CUTSYNC_V70=off.
++extends RefCounted
++
++const JUMP_M := 20.0
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_CUTSYNC_V70").strip_edges().to_lower()
++	if env == "on":
++		return true
++	if env == "off":
++		return false
++	return load("res://fps/v67/dropin/loader.gd").flag("cutsync_v70")
++
++
++## b.global_transform = xf; when on and the jump is long, without a physics sweep (b and its kinematic child bodies)
++static func place(b: Node3D, xf: Transform3D) -> void:
++	if b == null:
++		return
++	if not on() or not b.is_inside_tree() or b.global_position.distance_to(xf.origin) <= JUMP_M:
++		b.global_transform = xf
++		return
++	var held: Array = []
++	_hold(b, held)
++	b.global_transform = xf
++	for rid in held:
++		PhysicsServer3D.body_set_mode(rid, PhysicsServer3D.BODY_MODE_KINEMATIC)
++
++
++static func _hold(n: Node, held: Array) -> void:
++	if n is PhysicsBody3D:
++		var rid := (n as PhysicsBody3D).get_rid()
++		if PhysicsServer3D.body_get_mode(rid) == PhysicsServer3D.BODY_MODE_KINEMATIC:
++			PhysicsServer3D.body_set_mode(rid, PhysicsServer3D.BODY_MODE_STATIC)
++			held.append(rid)
++	for c in n.get_children():
++		_hold(c, held)
++
++
++## every kinematic body under root whose physics-server place is more than JUMP_M from its node: placed at its node without a sweep; returns how many
++static func resync(root: Node) -> int:
++	if not on() or root == null:
++		return 0
++	var n := 0
++	var stack: Array = [root]
++	while not stack.is_empty():
++		var nd: Node = stack.pop_back()
++		stack.append_array(nd.get_children())
++		if nd is PhysicsBody3D:
++			var rid := (nd as PhysicsBody3D).get_rid()
++			if PhysicsServer3D.body_get_mode(rid) != PhysicsServer3D.BODY_MODE_KINEMATIC:
++				continue
++			var srv: Transform3D = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_TRANSFORM)
++			if srv.origin.distance_to((nd as Node3D).global_position) > JUMP_M:
++				PhysicsServer3D.body_set_mode(rid, PhysicsServer3D.BODY_MODE_STATIC)
++				PhysicsServer3D.body_set_state(rid, PhysicsServer3D.BODY_STATE_TRANSFORM, (nd as Node3D).global_transform)
++				PhysicsServer3D.body_set_mode(rid, PhysicsServer3D.BODY_MODE_KINEMATIC)
++				n += 1
++	return n
+diff --git a/tests/v70cuthitch/ri_cuthitch.gd b/tests/v70cuthitch/ri_cuthitch.gd
+new file mode 100644
+index 00000000..a329e4f8
+--- /dev/null
++++ b/tests/v70cuthitch/ri_cuthitch.gd
+@@ -0,0 +1,56 @@
++## CUTHITCH gauge (CRV17 item 15, Claude2 13 Dec 2026): the V67 drop-in cutscene path (flyin_v69 off) must not sweep teleported bodies.
++## Runs FLYHITCH's watcher (tests/v70flyhitch/ri_flyhitch.gd) on ri_flyin --row=off (REACH_FLYIN_V69=off: dropin.gd plays) and also keeps the
++## largest broadphase pair count over every later play frame (the cutscene's craft lift, the hand-over teleports).
++## PASS = base row passes AND first 3 play frames <= 5,000 pairs AND every later frame <= 5,000. Pass it --row=off (the runner's args).
++## Red: REACH_CUTSYNC_V70=off must FAIL on pairs (cloud: 127,019 on the first play step). Fiction: a video game. Test-only.
++extends "res://tests/v70flyhitch/ri_flyhitch.gd"
++
++class Later extends Node:
++	var w = null
++	var pmax := 0
++	var at := -1
++	var f := 0
++	func _physics_process(_d: float) -> void:
++		if w != null and w.after >= 3:
++			f += 1
++			var p := int(Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS))
++			if p > pmax:
++				pmax = p
++				at = f
++
++var later: Later
++
++func _initialize() -> void:
++	super._initialize()
++	later = Later.new()
++	later.process_mode = Node.PROCESS_MODE_ALWAYS
++	root.add_child.call_deferred(later)
++
++var _held := false
++
++## the base row decides after a few play frames; the gauge first lets the cutscene play PLAY_S, then skips it (finish(true): the craft back to its
++## pad, the body to its spawn) and reads 30 more steps, so the hand-over teleports are measured too
++const PLAY_S := 4.0
++
++func _finish(verdict: String, text: String) -> void:
++	if not _held and not done:
++		_held = true
++		_later_finish(verdict, text)
++		return
++	if not done and watch != null and later != null:
++		later.w = watch
++		var ok := verdict == "PASS" and watch.after >= 3 and watch.pairs_max <= PAIRS_MAX and later.pmax <= PAIRS_MAX
++		print("RI-CUTHITCH: %s first 3 play frames pairs max %d, later max %d (play step %d of %d), limit %d, first frames ms %s, cutsync %s, base row %s" % [
++			"PASS" if ok else "FAIL", watch.pairs_max, later.pmax, later.at, later.f, PAIRS_MAX, str(watch.ms.map(func(x): return snappedf(x, 0.1))),
++			str(load("res://fps/v70/cutsync/cutsync.gd").on()), "ok" if verdict == "PASS" else "bad"])
++	super._finish(verdict, text)
++
++
++func _later_finish(verdict: String, text: String) -> void:
++	later.w = watch
++	await create_timer(PLAY_S).timeout
++	if fly != null and is_instance_valid(fly) and fly.has_method("finish"):
++		fly.finish(true)
++	for i in 30:
++		await physics_frame
++	_finish(verdict, text + ", cutscene skipped after %.0f s" % PLAY_S)

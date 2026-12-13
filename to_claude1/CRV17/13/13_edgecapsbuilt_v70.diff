@@ -1,0 +1,130 @@
+diff --git a/data/v68/edgecaps/edgecaps.json b/data/v68/edgecaps/edgecaps.json
+index 44bfaa6d..c058e985 100644
+--- a/data/v68/edgecaps/edgecaps.json
++++ b/data/v68/edgecaps/edgecaps.json
+@@ -1 +1 @@
+-{"_comment": "EDGECAPS_V68 switches (fps/v68/edgecaps/edgecaps.gd). Env REACH_EDGECAPS_V68=on|off wins. Fiction: a video game.", "flags": {"edgecaps_v68": true}}
++{"_comment": "EDGECAPS_V68 switches (fps/v68/edgecaps/edgecaps.gd). Env REACH_EDGECAPS_V68=on|off wins. edgecapsbuilt_v70 (CRV17 item 13): caps of pieces the layout did not build are skipped on one line, not warned and refused (env REACH_EDGECAPSBUILT_V70). Fiction: a video game.", "flags": {"edgecaps_v68": true, "edgecapsbuilt_v70": true}}
+diff --git a/fps/v68/edgecaps/edgecaps.gd b/fps/v68/edgecaps/edgecaps.gd
+index 8d7cd269..330841ab 100644
+--- a/fps/v68/edgecaps/edgecaps.gd
++++ b/fps/v68/edgecaps/edgecaps.gd
+@@ -70,6 +70,17 @@ static func on() -> bool:
+ 	return flag("edgecaps_v68")
+ 
+ 
++## EDGECAPSBUILT_V70 (CRV17 item 13, 13 Dec; switch edgecapsbuilt_v70, env REACH_EDGECAPSBUILT_V70=on|off wins, data default ON per Claude1 16:56Z; env =off is the off switch and the red):
++## CRV-02 read "522/532 Anvil caps fail to place in merged mode". Diagnosis (cloud, stand-in GLBs): 532 = the caps x places of all ten buildings
++## and the full wall kit. The S4g base (s4gstart_v67, ON in PLAY/HOST) builds only Command, the Vehicle Depot and the Air Pad and no wall kit, so
++## Command's 8 + the Depot's 2 = 10 caps is every cap that has a body to go on: 10 of 10 placed. The other 522 belong to pieces that are not in the
++## world (nothing to snag on). They were logged as 79 warnings (one per cap, one per "only" index) and 47 `refused` entries. On: a piece absent
++## from a non-empty places map is skipped, counted and named on one print line; nothing is refused for it. An empty places map (the layout lost
++## all its pieces, probe_anvil68 --redrefuse) and an "only" index past the end of a BUILT piece still warn and refuse, as before.
++static func built_on() -> bool:
++	return flag("edgecapsbuilt_v70")
++
++
+ static func _pts(a: Array) -> PackedVector3Array:
+ 	var o := PackedVector3Array()
+ 	o.resize(a.size() / 3)
+@@ -97,9 +108,14 @@ static func apply(root: Node, key: String, places: Dictionary = {}) -> int:
+ 			return 0
+ 	var n := 0
+ 	var i := 0
++	var built := built_on() and not places.is_empty()   # EDGECAPSBUILT_V70: a piece the layout did not build is skipped, not refused (off: as before)
++	var skipped := {}   # EDGECAPSBUILT_V70: piece -> place-caps skipped (the piece is not in this layout, e.g. S4g's 3-building base)
+ 	for c in d.get("caps", []):
+ 		i += 1
+ 		if c.has("piece"):
++			if built and not places.has(String(c["piece"])):   # EDGECAPSBUILT_V70: no copy of this piece was built, so it has no edge to cap
++				skipped[String(c["piece"])] = int(skipped.get(String(c["piece"]), 0)) + 1
++				continue
+ 			var at: Array = places.get(String(c["piece"]), [])
+ 			if c.has("only"):   # ANVIL_c: only these places of the piece (indices in build order; the stamp holds the layout json they come from)
+ 				var sel := []
+@@ -149,6 +165,13 @@ static func apply(root: Node, key: String, places: Dictionary = {}) -> int:
+ 		n += 1
+ 	added += n
+ 	print("EDGECAPS_V68 %s: %d caps added (%s)" % [key, n, path])
++	if built and not skipped.is_empty():   # EDGECAPSBUILT_V70: one line, not a warning per cap and place
++		var ks := skipped.keys()
++		ks.sort()
++		var tot := 0
++		for k in ks:
++			tot += int(skipped[k])
++		print("EDGECAPS_V68 %s: %d cap entries skipped, their pieces not built in this layout: %s" % [key, tot, ", ".join(PackedStringArray(ks))])
+ 	return n
+ 
+ 
+diff --git a/tests/v70capsplace/ri_capsplace.gd b/tests/v70capsplace/ri_capsplace.gd
+new file mode 100644
+index 00000000..636aaaec
+--- /dev/null
++++ b/tests/v70capsplace/ri_capsplace.gd
+@@ -0,0 +1,66 @@
++extends SceneTree
++## CAPSPLACE gauge, CRV17 item 13 (EDGECAPSBUILT_V70), Claude2 13 Dec 2026. Fiction: a video game. Test code only, headless.
++## Builds the real AnvilLayoutV66 (setup) in the run's env (PLAY.bat: survival + s4gstart_v67 on = 3-building base, no wall kit) and checks the
++## Anvil edge caps against an expectation computed HERE from data (anvil_layout.json buildings/walls filtered by s4g.keep_building / walls_on, times
++## each cap's places or its "only" list), not from the loader:
++##   ADDED   EdgeCapV68_* shapes under the layout == edgecaps.gd `added` == expected (every cap of every BUILT piece is on)
++##   REFUSE  no "anvil_v68" entry in edgecaps.gd `refused` (absent pieces must not count as refusals / warnings)
++## PASS line: CAPSPLACE: PASS added=<n> expected=<n> refused=0. Any check false: CAPSPLACE: FAIL ...
++## Red: REACH_EDGECAPSBUILT_V70=off -> REFUSE fails (47 refusals, 79 warnings with the S4g base). Full-base arm: REACH_S4G_CONTROL=allbuildings
++## -> expected 532 (all ten buildings + the wall kit) and must still PASS (the placement itself was never broken).
++## Needs the Anvil GLBs to be loadable (the real art, or cloud stand-in GLBs that hold one empty node): the places come from the loaded scenes.
++const EC := preload("res://fps/v68/edgecaps/edgecaps.gd")
++const S4G := preload("res://fps/v67/s4g/s4g.gd")
++
++
++func _initialize() -> void:
++	var L = load("res://fps/v66/desert/anvil_layout.gd")
++	if not L.coll_on() or not EC.on():
++		print("CAPSPLACE: FAIL setup (anvil coll %s, edgecaps %s)" % [L.coll_on(), EC.on()])
++		quit(2)
++		return
++	var lay := Node3D.new()
++	lay.set_script(L)
++	root.add_child(lay)
++	lay.setup(null)
++	var shapes := lay.find_children("EdgeCapV68_*", "CollisionShape3D", true, false).size()
++	var exp := _expected()
++	var ref := 0
++	for r in EC.refused:
++		if String(r) == "anvil_v68" or String(r).begins_with("anvil_v68:"):
++			ref += 1
++	var ok_add: bool = shapes == exp and EC.added == exp
++	var ok_ref := ref == 0
++	print("CAPSPLACE ADDED %s shapes=%d added=%d expected=%d" % ["ok" if ok_add else "BAD", shapes, EC.added, exp])
++	print("CAPSPLACE REFUSE %s anvil refusals=%d" % ["ok" if ok_ref else "BAD", ref])
++	print("CAPSPLACE switch edgecapsbuilt_v70=%s s4gstart=%s control=%s" % [EC.built_on(), S4G.start_on(), S4G.control()])
++	if ok_add and ok_ref:
++		print("CAPSPLACE: PASS added=%d expected=%d refused=0" % [EC.added, exp])
++		quit(0)
++	else:
++		print("CAPSPLACE: FAIL added=%d expected=%d refused=%d%s%s" % [EC.added, exp, ref, "" if ok_add else " [ADDED]", "" if ok_ref else " [REFUSE]"])
++		quit(1)
++
++
++func _expected() -> int:
++	var cfg = JSON.parse_string(FileAccess.get_file_as_string("res://data/v66/desert/anvil_layout.json"))
++	var cnt := {}
++	for b in cfg["buildings"]:
++		if S4G.keep_building(String(b["id"])):
++			var f := String(b["source_glb"]).get_file()
++			cnt[f] = int(cnt.get(f, 0)) + 1
++	if S4G.walls_on():
++		for w in cfg["walls"]:
++			var f := String(w["glb"]).get_file()
++			cnt[f] = int(cnt.get(f, 0)) + 1
++	var d = JSON.parse_string(FileAccess.get_file_as_string("res://data/v68/edgecaps/anvil_v68.json"))
++	var n := 0
++	for c in d["caps"]:
++		var have := int(cnt.get(String(c["piece"]), 0))
++		if c.has("only"):
++			for k in c["only"]:
++				if int(k) < have:
++					n += 1
++		else:
++			n += have
++	return n
