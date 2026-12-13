@@ -1,0 +1,94 @@
+diff --git a/tests/v69stallflight/stallflight.gd b/tests/v69stallflight/stallflight.gd
+index e3582519..a9ea6aa5 100644
+--- a/tests/v69stallflight/stallflight.gd
++++ b/tests/v69stallflight/stallflight.gd
+@@ -15,6 +15,9 @@ extends SceneTree
+ ##               speed and stops there; the craft still stalls and has to dive for the rest; the height the entry costs is printed. reds: --set=boost_to_stall_frac=0, --control=autoboost
+ ##   transition  the optional lift-jet transition (transition_max_s 25, off by default): from a standstill at full throttle the lift jets carry it (under 15 m lost) until flying speed, then are OFF:
+ ##               shut the throttle afterwards and it stalls.                                                                         red: --control=holdup
++##   slowlevel   CRV17C B5 (n03, "the Drawbridge won't fly slower than 90 m/s"): a pilot holds height and asks for 70 m/s (1.1 x the Drawbridge's 63.6 m/s stall;
++##               --at= another speed) with the lever and the nose (no pull past 16 deg of angle of attack; the stall is 18) for 45 s: it settles under 75 m/s, level, unstalled.
++##               reds: --control=oldmodel (stall flight off: the old minspeed_v571 floor 0.4 x top = 90 m/s), --set=induced=3.2 --set=thrust_static_g=0.6 (the numbers before fl_01 oomph)
+ ##   trace       no verdict: one flight (--speed= m/s, --pitch= deg nose up, --bank= deg, --lever= 0..1, --pull= held stick, --ease= deg: the pull is let go above this angle of attack, --secs=), printed twice a second.
+ ## --craft flies another craft's own tuning row (sabre, bombard = longsword, trebuchet = vulture, or any id in the tuning table / the CRAFTW1 rows); every
+ ## speed in the arms scales with that craft's top speed over the Drawbridge's 225. A craft with no fast-flight mode in this tree prints SKIP.
+@@ -52,6 +55,7 @@ class Rig extends Node3D:
+ 	var tgt_on := false
+ 	var tgt := 0.0
+ 	var shift := false   # the pilot holds the Shift boost key
++	var aoa_cap := 12.0   # the steering pilot's angle-of-attack limit (deg)
+ 	var lever := -1.0   # >= 0: the throttle lever is held here (the W/S keys are not pressed in these arms)
+ 	var rec: Array = []
+ 	func _physics_process(dt: float) -> void:
+@@ -63,7 +67,7 @@ class Rig extends Node3D:
+ 		if tgt_on:   # the in-game rows' pilot: steer the nose to tgt (at most 4 deg ahead), no pull past 12 deg of angle of attack
+ 			var now := rad_to_deg(asin(clampf((-craft.global_basis.z).y, -1.0, 1.0)))
+ 			var a := float(craft.get_meta("sf69", {}).get("aoa", 0.0))
+-			if not ((tgt > now and a > 12.0) or (tgt < now and a < -12.0)):
++			if not ((tgt > now and a > aoa_cap) or (tgt < now and a < -aoa_cap)):
+ 				craft.request_pitch((deg_to_rad(clampf(tgt, now - 4.0, now + 4.0) - now) - float(craft.pitch_pending)) * 0.5)
+ 		if pull != 0.0 and (ease <= 0.0 or float(craft.get_meta("sf69", {}).get("aoa", 0.0)) < ease):   # ease: the pilot lets go of the pull above this angle of attack (deg)
+ 			craft.request_pitch(pull)
+@@ -98,7 +102,7 @@ const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "lon
+ var sets: Dictionary = {}
+ const MUST := {"unit": ["UNIT-OWNSTALL", "UNIT-ALTFADE", "UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
+ 	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
+-	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "extra": ["EXTRA-PUSH", "EXTRA-STOPS"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "oomph": ["OOMPH-NOSTALL", "OOMPH-SPEED", "OOMPH-HEIGHT"], "hithover": ["HITHOVER-CONTACT", "HITHOVER-DAMAGE", "HITHOVER-SOFT"], "hitplane": ["HITPLANE-CONTACT", "HITPLANE-DAMAGE", "HITPLANE-NOCRAWL", "HITPLANE-NOBACK"], "boost_fixedwing": ["BOOST-FIXEDWING-NONE"], "skip": ["SKIP-DATA", "SKIP-OLDMODEL", "SKIP-OTHERS-FLY"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
++	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "extra": ["EXTRA-PUSH", "EXTRA-STOPS"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "oomph": ["OOMPH-NOSTALL", "OOMPH-SPEED", "OOMPH-HEIGHT"], "hithover": ["HITHOVER-CONTACT", "HITHOVER-DAMAGE", "HITHOVER-SOFT"], "hitplane": ["HITPLANE-CONTACT", "HITPLANE-DAMAGE", "HITPLANE-NOCRAWL", "HITPLANE-NOBACK"], "boost_fixedwing": ["BOOST-FIXEDWING-NONE"], "skip": ["SKIP-DATA", "SKIP-OLDMODEL", "SKIP-OTHERS-FLY"], "slowlevel": ["SLOW-SPEED", "SLOW-LEVEL", "SLOW-NOSTALL"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
+ 
+ 
+ func _initialize() -> void:
+@@ -203,6 +207,7 @@ func _run() -> void:
+ 		"extra": await arm_extra()
+ 		"skip": await arm_skip()
+ 		"flyseq": await arm_flyseq()
++		"slowlevel": await arm_slowlevel()
+ 		"trace": await arm_trace()
+ 		_:
+ 			print("STALLFLIGHT-%s: FAIL (unknown arm)" % arm.to_upper())
+@@ -424,6 +429,45 @@ func arm_nostop() -> void:
+ 	_check("NOSTOP-STALL", stalled and lost > 100.0, "it stalled %s and came down %.0f m" % [str(stalled), lost])
+ 
+ 
++## CRV17C B5 (n03): slow level flight. The pilot steers the nose for zero climb and a steady height (the rig's 12 deg angle-of-attack limit) and works the lever for the asked speed.
++func arm_slowlevel() -> void:
++	if control == "oldmodel":   # red: the old throttle-speed model, whose minspeed_v571 floor keeps a dropship at 0.4 x its top speed
++		SF.override["stallflight_v69"] = false
++	var want := (float(arg.at) if float(arg.at) > 0.0 else 70.0)
++	await spawn(4000.0, 110.0, 0.0, 0.0, 0.5)
++	want *= kk
++	var y0 := float(rig.craft.global_position.y)
++	rig.tgt_on = true
++	rig.tgt = 0.0
++	rig.aoa_cap = 16.0   # slow level flight needs ~15 deg (lift_g 2: CL 0.83 at 70 m/s); the stall is 18
++	var lever := 0.5
++	for i in 2700:   # 45 s
++		await physics_frame
++		var r: Dictionary = rig.rec[-1]
++		var vy := float((rig.craft.velocity as Vector3).y)
++		rig.tgt = clampf(1.5 - 1.2 * vy - 0.08 * (float(r.y) - y0), -12.0, 25.0)
++		lever = clampf(lever + (want - float(r.v)) * 0.02 / 60.0 * 10.0, 0.0, 1.0)
++		rig.lever = lever
++	var n := rig.rec.size()
++	var tail: Array = rig.rec.slice(n - 900)   # the last 15 s
++	var vsum := 0.0
++	for r in tail:
++		vsum += float(r.v)
++	var vmean := vsum / maxf(1.0, float(tail.size()))
++	var drift := float(tail[-1].y) - float(tail[0].y)
++	var stalled_late := false
++	for r in rig.rec.slice(n - 1800):   # the last 30 s
++		stalled_late = stalled_late or bool(r.stalled)
++	var vmin := 1e9
++	for r in rig.rec:
++		vmin = minf(vmin, float(r.v))
++	var vs := float(rig.craft.get_meta("sf69", {}).get("vs", 0.0)) if rig.craft.has_meta("sf69") else 0.0
++	notes.append("asked %.0f m/s; stall speed %.1f m/s; lever %.2f at the end; lowest airspeed %.0f m/s; height %+.0f m over the run" % [want, vs, lever, vmin, float(rig.rec[-1].y) - y0])
++	_check("SLOW-SPEED", vmean < want + 5.0 * kk and vmean < 90.0 * kk, "mean airspeed over the last 15 s %.1f m/s (asked %.0f, the old floor 90)" % [vmean, want])
++	_check("SLOW-LEVEL", absf(drift) < 30.0, "height change over the last 15 s %+.1f m" % drift)
++	_check("SLOW-NOSTALL", not stalled_late, "stalled in the last 30 s: %s" % str(stalled_late))
++
++
+ func arm_topspeed() -> void:
+ 	await spawn(12000.0, 150.0, 1.5, 0.0, 1.0)
+ 	var vmax := 0.0
