@@ -30,3 +30,12 @@ Cloud stand-ins: flat height grids for the untracked .r16 bakes (G16_REGPACK too
 
 ## Not run
 The 2-process LAN pair (tests/v69lan) with a joiner walking far: worth one PC/laptop row with the switch on before the cut.
+
+## Addendum 17:45Z: REAL 2-process LAN pair (cloud, host + headless joiner, 127.0.0.1, SURVIVAL_JOIN.bat env)
+Tree: 8d973774 + CRV17B/16 ALL diff + CRV17 00 + 16 + this A1 + A6. Script `pair/a1_pair.gd` + `pair/a1_pair.sh` (put in tests/v70netpair/; built on c2_pair's boot).
+Host player 5 km east of the firebase, the joiner's host-run body stood 1,500 m south (setup), 15 s watched.
+| Row | ON | red REACH_REMOTEWATCH_V70=off (host) |
+|---|---|---|
+| A1PAIR-GROUND (host) | PASS: body on the floor at (0, 0, -1500), 0.0 m above terrain, tiles live 99 | **FAIL: body hangs 1.0 m up, not on floor (no tile under it), tiles live 90** |
+| A1PAIR-JOINER (joiner) | PASS: the joiner's own player corrected to (0, 0, -1500) on the ground | PASS on its row, but the joiner stays at (3, 0, 4) while the host holds its body 1,500 m away: the split the review describes (row only checks height; a better bar is distance to the host's copy) |
+Logs: pair/A1PAIR_on.txt, pair/A1PAIR_red.txt.

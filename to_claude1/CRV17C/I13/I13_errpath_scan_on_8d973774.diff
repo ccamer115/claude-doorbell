@@ -1,0 +1,61 @@
+diff --git a/tests/v70errpath/scan_errpath.py b/tests/v70errpath/scan_errpath.py
+new file mode 100644
+index 00000000..d8e099ca
+--- /dev/null
++++ b/tests/v70errpath/scan_errpath.py
+@@ -0,0 +1,55 @@
++#!/usr/bin/env python3
++"""CRV17C I13 error-path scan: on the lines a stack ADDS to non-test .gd files (git diff --cached -U0 in the tree), flag
++  GETVAR   get_var( / bytes_to_var( without allow_objects false
++  FOPEN    var f := FileAccess.open(...) with no null test of f in the next 4 lines
++  JSON     var d = JSON.parse_string(...) whose result is used (d.get / d[ / d.x) within 6 lines with no `is Dictionary`/`is Array`/`== null` test
++  GETNODE  get_node( (not get_node_or_null) in net code (fps/v67/net, vehnet, survnet, v69/lan*, v70 net helpers)
++Prints `I13 <KIND> <file>:<line> <code>` and `I13SCAN <n> flagged`; exit 1 if any (the gauge). Fiction: a video game."""
++import re, subprocess, sys
++tree = sys.argv[1]
++base = sys.argv[2] if len(sys.argv) > 2 else "HEAD"
++files = subprocess.run(["git", "-C", tree, "diff", "--name-only", base, "--", "*.gd"], capture_output=True, text=True).stdout.split()
++files = [f for f in files if not f.startswith("tests/") and not f.startswith("tools/")]
++NET = re.compile(r'fps/v67/net/|vehnet|survnet|fps/v69/lan|fps/v70/(survremote|remotewatch|heldtoken|beaconfirst|respawnsync|drivewall|snaponce)')
++flag = []
++for f in files:
++    d = subprocess.run(["git", "-C", tree, "diff", "-U0", base, "--", f], capture_output=True, text=True).stdout
++    added = set()
++    ln = 0
++    for l in d.split("\n"):
++        m = re.match(r'^@@ -\S+ \+(\d+)(?:,(\d+))? @@', l)
++        if m:
++            ln = int(m.group(1)); continue
++        if l.startswith("+") and not l.startswith("+++"):
++            added.add(ln); ln += 1
++    try:
++        src = open(tree + "/" + f, encoding="utf-8", errors="replace").read().split("\n")
++    except FileNotFoundError:
++        continue
++    for n in sorted(added):
++        s = src[n - 1] if n - 1 < len(src) else ""
++        code = s.split("#")[0]
++        if re.search(r'(get_var|bytes_to_var)\(', code) and not re.search(r'(get_var|bytes_to_var)\([^)]*false', code):
++            flag.append(("GETVAR", f, n, s.strip()))
++        m = re.search(r'var\s+(\w+)\s*:?=\s*FileAccess\.open\(', code)
++        if m:
++            v = m.group(1)
++            nxt = "\n".join(src[n:n + 4])
++            if not re.search(r'\b%s\s*(==|!=)\s*null|if\s+(not\s+)?%s\b|%s\s*==\s*null|is_instance_valid\(%s\)' % (v, v, v, v), nxt):
++                flag.append(("FOPEN", f, n, s.strip()))
++        if re.search(r'FileAccess\.open\([^)]*\)\s*\.', code):
++            flag.append(("FOPEN", f, n, s.strip()))
++        m = re.search(r'var\s+(\w+)\s*:?=\s*JSON\.parse_string\(', code)
++        if m:
++            v = m.group(1)
++            nxt = "\n".join([s] + src[n:n + 6])
++            uses = re.search(r'\b%s(\.get\(|\[|\.\w+)' % v, "\n".join(src[n:n + 6]))
++            guard = re.search(r'%s\s+is\s+(Dictionary|Array)|%s\s*(==|!=)\s*null|if\s+(not\s+)?%s\b' % (v, v, v), nxt)
++            if uses and not guard:
++                flag.append(("JSON", f, n, s.strip()))
++        if NET.search(f) and re.search(r'\bget_node\(', code):
++            flag.append(("GETNODE", f, n, s.strip()))
++for k, f, n, s in flag:
++    print("I13 %s %s:%d %s" % (k, f, n, s[:160]))
++print("I13SCAN %d flagged in %d changed game files" % (len(flag), len(files)))
++sys.exit(1 if flag else 0)

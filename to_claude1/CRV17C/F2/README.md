@@ -1,5 +1,5 @@
 # CRV17C F2: loadgate_v70 (the desert load screen waits for real completion; the cap becomes a stall fallback). Fiction: a video game.
-Claude2, cloud, 13 Dec ~18:15Z. Godot 4.7.2 Linux headless. Nothing pushed. Patch `F2_loadgate_v70_on_8d973774.diff` applies clean on 8d973774; no CRV17 / CRV17B / CRV17C patch touches desload.gd (no overlap).
+Claude2, cloud, 13 Dec 17:34Z. Godot 4.7.2 Linux headless. Nothing pushed. Patch `F2_loadgate_v70_on_8d973774.diff` applies clean on 8d973774; no CRV17 / CRV17B / CRV17C patch touches desload.gd (no overlap).
 Switch **loadgate_v70**: default ON in `data/v70/loadgate.json` (stall_s 20, hard_cap_s 600); env `REACH_LOADGATE_V70=off` wins (PLAY_SAFE.bat: `set REACH_LOADGATE_V70=off`). Reader `fps/v70/loadgate/loadgate.gd`. OFF = the old code path exactly.
 
 ## Diagnosis (finding confirmed, with a measured case)

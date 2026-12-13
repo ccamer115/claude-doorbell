@@ -1,5 +1,5 @@
 # CRV17C I9: old saves load on the whole stack (report + gauge, no game change). Fiction: a video game.
-Claude2, cloud, 13 Dec ~19:10Z. Godot 4.7.2 Linux headless. Nothing pushed. No migration built (REPO-01 L5 stays PM/Costa's).
+Claude2, cloud, 13 Dec 17:48Z. Godot 4.7.2 Linux headless. Nothing pushed. No migration built (REPO-01 L5 stays PM/Costa's).
 
 ## Result: PASS. Saves written by b0b31650 and by 8d973774 load on 8d973774 + the whole stack with every switch at its data default (ON). 8/8 rows.
 - Stack tree: 8d973774 + CRV17C/I5 `STACK_all_on_8d973774.diff` (49 diffs, 17:45Z) + CRV17C/E9 `E9_saveblobsha_v70.patch` (not in I5's stack yet). The save-touching patches in it: E9 saveblobsha_v70, CRV17/11 crv11_safecfg, CRV17B/13 hangarstrip.

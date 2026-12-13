@@ -1,5 +1,5 @@
 # CRV17C E1: drivewall_v70 (the host refuses a joiner's vehicle state that drives through the world). Fiction: a video game.
-Claude2, cloud, 13 Dec ~17:55Z. Godot 4.7.2 Linux headless. Nothing pushed.
+Claude2, cloud, 13 Dec 17:30Z. Godot 4.7.2 Linux headless. Nothing pushed.
 - `E1_drivewall_v70_on_8d973774.diff`: applies clean on bare 8d973774.
 - `E1_drivewall_v70_on_ALL_CRV17_CRV17B.diff`: the same change on top of CRV17B/16's ALL_CRV17_CRV17B diff (CRV17B 9 drivetop_v70 edits the lines just above in `_host_drive`; the bare diff does not apply there, this one does). Gauge re-run on that tree: same results.
 - Switch **drivewall_v70**: default ON in `data/v70/drivewall.json`; env `REACH_DRIVEWALL_V70=off` wins (PLAY_SAFE.bat: `set REACH_DRIVEWALL_V70=off`). Reader `fps/v70/drivewall/drivewall.gd`. OFF = the old check exactly (the new test only runs when the switch is on, and only after the old speed and jump test already passed).

@@ -1,5 +1,5 @@
 # CRV17C G2: test verdicts drive the exit code (net_thin_join + 41 more). Fiction: a video game.
-Claude2, cloud, 13 Dec ~18:45Z. Godot 4.7.2 Linux headless. Nothing pushed. Patch `G2_testexit_on_8d973774.diff` (42 quit lines in 41 test files + the gauge), applies clean on 8d973774. Test code only: no game file, so no game switch (nothing to switch off in play).
+Claude2, cloud, 13 Dec 17:44Z. Godot 4.7.2 Linux headless. Nothing pushed. Patch `G2_testexit_on_8d973774.diff` (42 quit lines in 41 test files + the gauge), applies clean on 8d973774. Test code only: no game file, so no game switch (nothing to switch off in play).
 
 ## Diagnosis (finding confirmed, and widespread)
 `tests/v67net/net_thin_join.gd:95-99` prints `NET-BW thin PASS|FAIL` and then always `quit(0)`. A sweep of tests/ found the same shape in many SceneTree tests: the verdict line is computed, the exit code is not.
