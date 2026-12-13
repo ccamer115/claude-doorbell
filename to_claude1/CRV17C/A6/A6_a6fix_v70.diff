@@ -1,0 +1,226 @@
+diff --git a/data/v70/a6fix.json b/data/v70/a6fix.json
+new file mode 100644
+index 00000000..b94a84c1
+--- /dev/null
++++ b/data/v70/a6fix.json
+@@ -0,0 +1,7 @@
++{
++ "_comment": "V70 A6FIX (CRV17C A6, CRV-02 review leftovers). Read only by fps/v70/a6fix/a6fix.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); env REACH_<FLAG upper case>=off (PLAY_SAFE.bat) turns one off and is its red. netlast_v70: the joiner hands a soldier's state to its proxy when it differs from the state it LAST handed over (was: from the acked delta base, so A->B->A left B on screen; Astra #8). brainsafe_v70: env REACH_BRAINTHREADS_V66=off really keeps the C++ brain worker pool from starting (was ignored since the switch was folded; Astra #10). Fiction: a video game.",
++ "flags": {
++  "netlast_v70": true,
++  "brainsafe_v70": true
++ }
++}
+diff --git a/fps/v66/brains/brains.gd b/fps/v66/brains/brains.gd
+index 9f2c1e49..67277d0a 100644
+--- a/fps/v66/brains/brains.gd
++++ b/fps/v66/brains/brains.gd
+@@ -71,7 +71,12 @@ static func _rec(d: Node):
+ 	if closed:
+ 		return null
+ 	var rec = null
+-	if ClassDB.class_exists(CLASS_NAME):
++	if load("res://fps/v70/a6fix/a6fix.gd").brains_blocked():   # V70 A6FIX brainsafe_v70 (Astra #10): REACH_BRAINTHREADS_V66=off keeps the pool off (GDScript brains, as with no library)
++		stats["safe_off"] = int(stats.get("safe_off", 0)) + 1
++		if not _warned:
++			_warned = true
++			print("BRAINTHREADS: off (REACH_BRAINTHREADS_V66=off): no worker pool, the brains stay in GDScript")
++	elif ClassDB.class_exists(CLASS_NAME):
+ 		var p = ClassDB.instantiate(CLASS_NAME)
+ 		p.start(int(value("workers", 3)))
+ 		_hook_exit()
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index b4ad40e2..806c234f 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -123,6 +123,7 @@ var host_hold := false                ## the soft pause (boot.soft_pause): this
+ var my_net_id := 0
+ var have_body := false
+ var c_hist: Dictionary = {}           ## seq -> {id: record}
++var _c_noted: Dictionary = {}         ## V70 A6FIX netlast_v70: id -> the record last handed to its proxy (note_state)
+ var c_latest := 0
+ var c_acked := 0
+ var in_seq := 0
+@@ -929,19 +930,26 @@ func _client_snap(r) -> void:
+ 	_srv_tick = srv_tick
+ 	_srv_tick_at = now_ms()
+ 	var ts := (float(srv_ms) - clock_off) / 1000.0      # the capture time on THIS machine's clock (seconds): the motion layer draws behind it
++	var netlast: bool = load("res://fps/v70/a6fix/a6fix.gd").on("netlast_v70")   # V70 A6FIX netlast_v70 (Astra #8): compare with what the proxy last got, not the delta base
++	var noted_now: Dictionary = {}
+ 	for nid in w:
+ 		var rec: PackedInt32Array = w[nid]
+ 		if int(nid) == own:
+ 			_reconcile(rec, ack_in)
+ 			_own_hp(float(rec[C.R_HP]))
+ 			continue
+-		if cw != null and cw.has_method("note_state") and (base.get(nid, PackedInt32Array()) != rec or not cw.by_id.has(nid)):
++		var seen_rec: PackedInt32Array = (_c_noted.get(nid, PackedInt32Array()) as PackedInt32Array) if netlast else (base.get(nid, PackedInt32Array()) as PackedInt32Array)   # V70 A6FIX netlast_v70 (Astra #8)
++		if netlast:
++			noted_now[nid] = rec
++		if cw != null and cw.has_method("note_state") and (seen_rec != rec or not cw.by_id.has(nid)):
+ 			var v := C.vel(rec)
+ 			var yaw := C.dq_yaw(rec[C.R_YAW])
+ 			cw.note_state(int(nid), {"p": C.pos(rec), "y": yaw, "v": [v.x, v.z], "hp": float(rec[C.R_HP]), "sh": float(rec[C.R_SH]),
+ 				"al": rec[C.R_FLG] & C.F_ALIVE != 0, "cr": 1.0 if rec[C.R_FLG] & C.F_CROUCH != 0 else 0.0, "ts": ts, "sp": Vector2(v.x, v.z).length(),
+ 				"lk": yaw, "tr": 1 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0, "av": 1 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0, "rs": 1.0 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0.0})
+ 				# (soldier.apply_net_state reads the walk velocity "v" and the gun pose only with "lk": the proxy walks and raises its gun as the host's does)
++	if netlast:
++		_c_noted = noted_now   # only the things in this snapshot (a removed id drops out)
+ 
+ 
+ func _reconcile(r: PackedInt32Array, ack_in: int) -> void:
+diff --git a/fps/v70/a6fix/a6fix.gd b/fps/v70/a6fix/a6fix.gd
+new file mode 100644
+index 00000000..9690f0f1
+--- /dev/null
++++ b/fps/v70/a6fix/a6fix.gd
+@@ -0,0 +1,42 @@
++## V70 A6FIX (CRV17C A6; CRV-02 review leftovers). Switches in data/v70/a6fix.json, default ON; env REACH_<NAME>=on|off wins (PLAY_SAFE.bat: =off).
++##   netlast_v70   (Astra #8) fps/v67/net/world.gd _client_snap: a decoded soldier record goes to its proxy when it differs from the record LAST
++##                 handed to that proxy. Off: compared with the delta base (the acked snapshot), which can differ from what is on screen: a remote
++##                 that went A -> B -> A before the host saw an ack is sent B (differs from base A) then left out (A = base A), and B stays drawn.
++##   brainsafe_v70 (Astra #10) fps/v66/brains/brains.gd _rec: env REACH_BRAINTHREADS_V66=off keeps the worker pool from starting (the soldiers
++##                 think in GDScript, the same path as a missing C++ library). Off: the pool starts whenever the class exists (brainthreads_v66 was
++##                 folded ON, so the safe launcher's off line did nothing). Unset env = no change in either case.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/a6fix.json"
++static var _doc = null
++static var _cache: Dictionary = {}
++
++
++static func on(name: String) -> bool:
++	if _cache.has(name):
++		return bool(_cache[name])
++	var env := OS.get_environment("REACH_" + name.to_upper()).strip_edges().to_lower()
++	var v: bool
++	if env in ["on", "1", "true"]:
++		v = true
++	elif env in ["off", "0", "false"]:
++		v = false
++	else:
++		if _doc == null:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_doc = d if d is Dictionary else {}
++		v = bool((_doc.get("flags", {}) as Dictionary).get(name, false))
++	_cache[name] = v
++	return v
++
++
++## gauges: forget the cached reads
++static func reset() -> void:
++	_cache.clear()
++	_doc = null
++
++
++## brainsafe_v70: true = do not start the brain worker pool (the safe launcher asked for brain threads off)
++static func brains_blocked() -> bool:
++	return on("brainsafe_v70") and OS.get_environment("REACH_BRAINTHREADS_V66").strip_edges().to_lower() == "off"
+diff --git a/tests/v70a6fix/a6fix.gd b/tests/v70a6fix/a6fix.gd
+new file mode 100644
+index 00000000..6241b88e
+--- /dev/null
++++ b/tests/v70a6fix/a6fix.gd
+@@ -0,0 +1,101 @@
++## V70 A6FIX gauge (CRV17C A6). Headless: godot --headless --path . --script res://tests/v70a6fix/a6fix.gd [-- --control=off]
++##   NETLAST  (Astra #8) real fps/v67/net/world.gd _client_snap + real codec: a remote soldier goes A -> B -> A while the host's delta base stays the
++##            snapshot holding A (its ack not back yet). The proxy must end on A. Stand-in client world records note_state calls.
++##   BRAINSAFE (Astra #10) real fps/v66/brains/brains.gd _rec with env REACH_BRAINTHREADS_V66=off: the safe-off branch must be taken (no pool made).
++##            In the cloud the C++ class is missing, so the old code also makes no pool; the row reads which branch _rec took (stats.safe_off).
++##   UNSET    env REACH_BRAINTHREADS_V66 unset: the safe-off branch is NOT taken (no change for normal play).
++## --control=off: env REACH_NETLAST_V70=off + REACH_BRAINSAFE_V70=off, the red control (must FAIL NETLAST and BRAINSAFE). Fiction: a video game.
++extends SceneTree
++
++const A6 := preload("res://fps/v70/a6fix/a6fix.gd")
++const C := preload("res://fps/v67/net/codec.gd")
++const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
++const Brains := preload("res://fps/v66/brains/brains.gd")
++
++var fails: Array = []
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	for n in ["REACH_NETLAST_V70", "REACH_BRAINSAFE_V70"]:
++		if off:
++			OS.set_environment(n, "off")
++		else:
++			OS.unset_environment(n)
++	A6.reset()
++	print("A6FIX gauge, %s: netlast %s, brainsafe %s" % ["env =off (red control)" if off else "env unset, data default", "ON" if A6.on("netlast_v70") else "OFF", "ON" if A6.on("brainsafe_v70") else "OFF"])
++	_run.call_deferred()
++
++
++func _snap(w: Node, seq: int, base_seq: int, base: Dictionary, cur: Dictionary) -> void:
++	var b := StreamPeerBuffer.new()
++	b.put_u32(seq)
++	b.put_u32(base_seq)
++	b.put_u32(seq * 3)
++	b.put_u32(1000 + seq * 50)
++	b.put_u32(0)
++	b.put_u16(0)   # own net id 0: not in the world below
++	C.encode_world(base, cur, b, [])
++	b.seek(0)
++	w._client_snap(SafeBuf.new(b))
++
++
++func _run() -> void:
++	# ---- NETLAST
++	var ses := Node.new()
++	ses.set_script(_stub("extends Node\nvar role := \"join\"\nfunc rtt_ms(_p := 1) -> float: return 40.0\nfunc send(_a, _b, _c, _d): pass\n"))
++	root.add_child(ses)
++	var cw := Node.new()
++	cw.set_script(_stub("extends Node\nvar by_id := {}\nvar shown := {}\nvar calls := 0\nfunc note_state(nid: int, st: Dictionary) -> void:\n\tcalls += 1\n\tshown[nid] = st.p\n\tby_id[nid] = self\n"))
++	root.add_child(cw)
++	var w: Node = load("res://fps/v67/net/world.gd").new()
++	w.session = ses
++	w.role = "join"
++	w.cw = cw
++	var A := C.make(Vector3(10, 0, 5), 0.0, 0.0, Vector3.ZERO, 100.0, 0.0, C.F_ALIVE)
++	var B := C.make(Vector3(10, 0, 6.5), 0.0, 0.0, Vector3.ZERO, 100.0, 0.0, C.F_ALIVE)
++	var s1 := {7: A}
++	_snap(w, 1, 0, {}, s1)                 # full snapshot: A
++	_snap(w, 2, 1, s1, {7: B})             # built on acked 1: B differs from A, sent
++	_snap(w, 3, 1, s1, {7: A})             # still built on 1 (the ack of 2 not back): A equals the base, left out of the body
++	var p: Vector3 = cw.shown.get(7, Vector3.INF)
++	var ok: bool = p.distance_to(C.pos(A)) < 0.05
++	print("A6FIX NETLAST %s: host A -> B -> A on base 1, proxy shows z %.2f (A %.2f, B %.2f), note_state calls %d" % ["PASS" if ok else "FAIL", p.z, C.pos(A).z, C.pos(B).z, int(cw.calls)])
++	if not ok:
++		fails.append("NETLAST")
++	# a fourth snapshot with no change must not hand the proxy anything new (no extra calls: the switch only fixes the stale case)
++	var calls_before: int = cw.calls
++	_snap(w, 4, 3, {7: A}, {7: A})
++	var ok2: bool = int(cw.calls) == calls_before
++	print("A6FIX NETQUIET %s: unchanged snapshot, note_state calls +%d" % ["PASS" if ok2 else "FAIL", int(cw.calls) - calls_before])
++	if not ok2:
++		fails.append("NETQUIET")
++	# ---- BRAINSAFE
++	var d := Node.new()
++	root.add_child(d)
++	OS.set_environment("REACH_BRAINTHREADS_V66", "off")
++	Brains.stats.erase("safe_off")
++	var rec = Brains._rec(d)
++	var took: int = int(Brains.stats.get("safe_off", 0))
++	var ok3: bool = rec == null and took == 1
++	print("A6FIX BRAINSAFE %s: env REACH_BRAINTHREADS_V66=off -> pool %s, safe-off branch taken %d (C++ class here: %s)" % ["PASS" if ok3 else "FAIL", "none" if rec == null else "MADE", took, str(ClassDB.class_exists(Brains.CLASS_NAME))])
++	if not ok3:
++		fails.append("BRAINSAFE")
++	Brains.pools.clear()
++	OS.unset_environment("REACH_BRAINTHREADS_V66")
++	Brains.stats.erase("safe_off")
++	Brains._rec(d)
++	var ok4: bool = int(Brains.stats.get("safe_off", 0)) == 0
++	print("A6FIX UNSET %s: env unset -> safe-off branch taken %d (normal play unchanged)" % ["PASS" if ok4 else "FAIL", int(Brains.stats.get("safe_off", 0))])
++	if not ok4:
++		fails.append("UNSET")
++	Brains.pools.clear()
++	print("A6FIX RESULT %s" % ("PASS" if fails.is_empty() else "FAIL " + " ".join(fails)))
++	quit(0 if fails.is_empty() else 1)

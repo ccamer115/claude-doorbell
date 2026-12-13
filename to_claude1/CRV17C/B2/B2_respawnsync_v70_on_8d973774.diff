@@ -1,0 +1,430 @@
+diff --git a/data/v70/respawnsync.json b/data/v70/respawnsync.json
+new file mode 100644
+index 00000000..a160ac00
+--- /dev/null
++++ b/data/v70/respawnsync.json
+@@ -0,0 +1,11 @@
++{
++ "_comment": "V70 RESPAWNSYNC (CRV17C B2, tracker n20: a LAN joiner snaps back after a respawn and its rifle hits are refused 'not from the body'). A joiner whose OWN game respawned it (a death the host did not cause: a hard landing, its own strike, a wreck while seated, local health under the host's) tells the host where it now stands; the host moves its copy there if that spot is near the base respawn target or the game start. Reader fps/v70/respawnsync/respawnsync.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_RESPAWNSYNC_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "respawnsync_v70": true
++ },
++ "values": {
++  "accept_m": 30.0,
++  "hp_hold_s": 2.0,
++  "_doc": "accept_m (GUESS): the claimed spot must be within this of BaseRespawn.target or review_starts demo (baserespawn rings reach 14 m + ok_radius 8 m). hp_hold_s: after its own respawn the joiner reads no hit point DROP from the host until the host's record is back to full, at most this long (an older snapshot still carries the pre-death hp)."
++ }
++}
+diff --git a/fps/systems/vitals.gd b/fps/systems/vitals.gd
+index bcc8f736..7f4e8f16 100644
+--- a/fps/systems/vitals.gd
++++ b/fps/systems/vitals.gd
+@@ -31,6 +31,7 @@ func _recover_c1() -> void:
+ 		game.possession.message = "Respawned at the deployed Elephant"
+ 		ele_br68 = true
+ 	load("res://fps/v68/baserespawn/baserespawn.gd").apply(game, died_at, ele_br68)   # V68 BASERESPAWN (baserespawn_v68; off: nothing): always the base start, never the death spot
++	load("res://fps/v70/respawnsync/respawnsync.gd").after_respawn(game)   # V70 RESPAWNSYNC (respawnsync_v70; off or not a joiner: nothing): tell the host where I stand now
+ func heal() -> void:
+ 	health = 100
+ 	hurt_left = 0
+diff --git a/fps/v58/foefire_v58.gd b/fps/v58/foefire_v58.gd
+index 0e27014e..abece115 100644
+--- a/fps/v58/foefire_v58.gd
++++ b/fps/v58/foefire_v58.gd
+@@ -200,6 +200,7 @@ static func _player_up_c1(game, msg: String) -> void:
+ 		game.possession.message = "Respawned at the deployed Elephant"
+ 		ele_br68 = true
+ 	load("res://fps/v68/baserespawn/baserespawn.gd").apply(game, died_at, ele_br68)   # V68 BASERESPAWN (baserespawn_v68; off: nothing): always the base start, never the death spot
++	load("res://fps/v70/respawnsync/respawnsync.gd").after_respawn(game)   # V70 RESPAWNSYNC (respawnsync_v70; off or not a joiner: nothing): tell the host where I stand now
+ 
+ 
+ ## The hull is empty: the vehicle is knocked out with the player in it.
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index c3b6043b..220a136e 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -738,7 +738,7 @@ const NET_STR_MAX := 256              ## names, squads, order kinds, reasons, hi
+ 
+ ## Step 5.1: every packet is read through SafeBuf (size-checked); a short or malformed one is dropped whole before it changes anything.
+ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+-	if not (t in _WORLD_TYPES):
++	if not (t in _WORLD_TYPES) and not (t == 45 and load("res://fps/v70/respawnsync/respawnsync.gd").on()):   # V70 RESPAWNSYNC: + 45 T_RESPAWN (c->h)
+ 		return
+ 	b.seek(1)      # right after the type byte, whoever read the buffer before us
+ 	var r = SafeBuf.new(b)
+@@ -789,6 +789,8 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				orders_q.append({"peer": from, "rx": now_ms(), "id": oid0, "squad": squad, "kind": kind, "at": at, "who": String(session.roster.get(from, {}).get("name", "?"))})
+ 			T_HIT:
+ 				_host_hit(from, r)
++			45:   # V70 RESPAWNSYNC T_RESPAWN (fps/v70/respawnsync/respawnsync.gd): the joiner's own game respawned it
++				load("res://fps/v70/respawnsync/respawnsync.gd").host_respawn(self, from, r)
+ 			T_VIEW:
+ 				var n2: int = r.count_u8(VIEW_REC_BYTES, 64)      # the joiner sends at most 12
+ 				if not r.ok:
+@@ -1368,6 +1370,8 @@ func _hit_check(r: Dictionary, c: Dictionary) -> String:
+ 
+ ## joiner: the host's word on my hit points: a drop is damage to the game's own vitals (its own death and return to the start, as for any hit)
+ func _own_hp(hp: float) -> void:
++	if load("res://fps/v70/respawnsync/respawnsync.gd").hold_hp(self, hp):   # V70 RESPAWNSYNC: after my own respawn, no hp drop until the host's record is full again
++		return
+ 	if my_hp >= 0.0 and hp < my_hp - 0.01 and game.get("vitals") != null:
+ 		var d := my_hp - hp
+ 		dmg_taken += d
+diff --git a/fps/v70/respawnsync/respawnsync.gd b/fps/v70/respawnsync/respawnsync.gd
+new file mode 100644
+index 00000000..56cfb0ad
+--- /dev/null
++++ b/fps/v70/respawnsync/respawnsync.gd
+@@ -0,0 +1,135 @@
++## V70 RESPAWNSYNC (respawnsync_v70, CRV17C backlog B2; tracker n20 "LAN joiner snaps back on respawn and rifle hits are refused after death").
++## lan_17 (main) fixed the death the HOST causes (world.on_proxy_hit: its copy now goes to BaseRespawn.target, the spot the joiner's game uses).
++## The remainder: every death the joiner's OWN game decides (a hard landing, its own orbital strike, a wreck while seated, Titan Beetle splash, or
++## local health that fell below the host's record) respawns the joiner at the base while the host's copy stays where it died. The next snapshot
++## is > snap_err_m away, so the joiner is put back at the death spot (the "snap back"), and until then every rifle claim fails "not from the body".
++## On: the joiner's two death doors (vitals._recover_c1, foefire._player_up_c1), after their respawn, send T_RESPAWN (c->h, reliable ch 0:
++## input seq u32, position 3 x f32, yaw f32). The host checks the spot is within accept_m of BaseRespawn.target or the game start, moves its copy
++## there, sets its hp to full, drops queued inputs from before the respawn and every later-arriving older one. The joiner forgets its pending
++## predictions from before the respawn and reads no hp drop until the host's record is full again (hp_hold_s at most), so an old snapshot's hp is
++## not a second death. OFF = exactly the old code. Default ON in data/v70/respawnsync.json (Claude1 ruling 13 Dec 16:56Z); env
++## REACH_RESPAWNSYNC_V70=off (PLAY_SAFE.bat) wins. Fiction: a video game.
++extends RefCounted
++
++const T_RESPAWN := 45     ## world ids: 20-27, 38, 40-41; vehnet 28-36 + 44; survnet 37; gearnet 60-61
++const PATH := "res://data/v70/respawnsync.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++static var stats := {"sent": 0, "applied": 0, "refused": 0, "hp_held": 0, "last_refused": ""}
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func value(key: String, dflt):
++	return (_data().get("values", {}) as Dictionary).get(key, dflt)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_RESPAWNSYNC_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("respawnsync_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## the death doors, after their respawn (vitals._recover_c1, foefire._player_up_c1): a joiner tells the host where its game put it
++static func after_respawn(game) -> void:
++	if not on() or game == null:
++		return
++	var w = load("res://fps/v67/net/boot.gd").world
++	if w == null or not is_instance_valid(w) or String(w.get("role")) != "join" or not bool(w.get("have_body")):
++		return
++	var p = game.get("player")
++	if p == null or not (p as Node3D).is_inside_tree():
++		return
++	var pos: Vector3 = (p as Node3D).global_position
++	var seq := int(w.get("in_seq"))
++	(w.pending as Dictionary).clear()       # predictions made before the respawn: their host answers are from the old place
++	w.set_meta("respawnsync_hold_ms", Time.get_ticks_msec() + int(float(value("hp_hold_s", 2.0)) * 1000.0))
++	w.my_hp = 100.0
++	var b: StreamPeerBuffer = load("res://fps/v67/net/session.gd").buf(T_RESPAWN)
++	b.put_u32(seq)
++	b.put_float(pos.x)
++	b.put_float(pos.y)
++	b.put_float(pos.z)
++	b.put_float((p as Node3D).rotation.y)
++	w.session.send(1, b.data_array, 0, true)
++	stats.sent = int(stats.sent) + 1
++	print("RESPAWNSYNC join: my game respawned me at %s (input %d): told the host" % [str(pos.snapped(Vector3.ONE * 0.1)), seq])
++
++
++## world._own_hp, first line: true = this hp reading is not used (the host has not seen my respawn yet)
++static func hold_hp(w, hp: float) -> bool:
++	if not on() or not w.has_meta("respawnsync_hold_ms"):
++		return false
++	if hp >= 99.9 or Time.get_ticks_msec() > int(w.get_meta("respawnsync_hold_ms")):
++		w.remove_meta("respawnsync_hold_ms")
++		w.my_hp = hp      # from here the host's word counts again (no damage read across the gap)
++		return true
++	stats.hp_held = int(stats.hp_held) + 1
++	return true
++
++
++## host: a joiner's T_RESPAWN (r = SafeBuf right after the type byte)
++static func host_respawn(w, from: int, r) -> void:
++	var rm = (w.remotes as Dictionary).get(from)
++	if rm == null:
++		return
++	var seq: int = r.u32()
++	var pos := Vector3(r.f32(), r.f32(), r.f32())
++	var yaw: float = r.f32()
++	if not r.ok or not pos.is_finite():
++		return
++	var game = w.game
++	var near := INF
++	var BR = load("res://fps/v68/baserespawn/baserespawn.gd")
++	var t: Dictionary = BR.target(game) if BR.on() else {}
++	if not t.is_empty():
++		near = minf(near, (t.pos as Vector3).distance_to(pos))
++	var rs = game.get("review_starts")
++	if rs is Dictionary and (rs as Dictionary).has("demo"):
++		var sp: Array = rs["demo"].position
++		near = minf(near, Vector3(float(sp[0]), float(sp[1]), float(sp[2])).distance_to(pos))
++	var body = rm.body
++	if near > float(value("accept_m", 30.0)) or not is_instance_valid(body):
++		stats.refused = int(stats.refused) + 1
++		stats.last_refused = "%.1f m from the base and the start" % near
++		print("RESPAWNSYNC host: %s's respawn at %s refused (%s)" % [String(rm.name), str(pos.snapped(Vector3.ONE * 0.1)), String(stats.last_refused)])
++		return
++	var was: Vector3 = (body as Node3D).global_position
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++	if is_instance_valid(vn):
++		vn.release_peer(int(from), rm, "player respawn")
++	(body as Node3D).global_position = pos
++	(body as Node3D).rotation.y = yaw
++	(body as CharacterBody3D).velocity = Vector3.ZERO
++	(body as Node3D).reset_physics_interpolation()
++	var keep: Array = []
++	for inp in (rm.q as Array):
++		if int(inp.seq) > seq:
++			keep.append(inp)
++	rm.q = keep
++	rm.last_seq = maxi(int(rm.last_seq), seq)    # an older input still in flight is dropped by T_INPUT (seq <= last)
++	if float(rm.get("hp", 100.0)) < 99.9:
++		rm["deaths"] = int(rm.get("deaths", 0)) + 1
++	rm.hp = 100.0
++	rm.frozen = false
++	stats.applied = int(stats.applied) + 1
++	print("RESPAWNSYNC host: %s respawned by its own game: copy %s -> %s (%.1f m), inputs to %d dropped" % [String(rm.name), str(was.snapped(Vector3.ONE * 0.1)), str(pos.snapped(Vector3.ONE * 0.1)), was.distance_to(pos), seq])
+diff --git a/tests/v70respawnsync/ri_respawnsync.gd b/tests/v70respawnsync/ri_respawnsync.gd
+new file mode 100644
+index 00000000..b2f63b7b
+--- /dev/null
++++ b/tests/v70respawnsync/ri_respawnsync.gd
+@@ -0,0 +1,192 @@
++extends SceneTree
++## V70 RESPAWNSYNC gauge (CRV17C B2; tracker n20: a LAN joiner snaps back after respawning and its rifle hits are refused). Two processes on one
++## machine, the game's real scene (fps/systems/demo.gd, hangar row as tests/v67net_core/net_core.gd: a flat floor under everything, no art), real
++## ENet, a host and a joiner. Rows (the joiner leads, the host answers in chat):
++##   LOCAL     the joiner (at the hangar start, ~750 m from the base respawn spot): its OWN game kills it (vitals.damage "Hard landing": a death the host never sees) and respawns it.
++##             3 s later: the joiner must still stand where its game put it (no snap back) and the host's copy within 2 m of it (the rifle check's
++##             "not from the body" limit is 1 m + hit_tol_m = 2 m across).                                      red: REACH_RESPAWNSYNC_V70=off on both
++##   HOSTKILL  lan_17 keep row: the host's AI kills the joiner's copy (world.on_proxy_hit); both end at the same spot, exactly one death.
++## Run: tests/v70respawnsync/run_pair.sh [off]   (host + joiner, logs in /tmp/rs_host.log /tmp/rs_join.log). Exit 0 = PASS.
++## Fiction: a video game. Test code only.
++const K := preload("res://tests/v67net/keys.gd")
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++var lines_rx: Array = []
++var fails: Array = []
++
++
++func _initialize() -> void:
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	var fl := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(3000, 1, 3000)
++	cs.shape = bx
++	fl.add_child(cs)
++	fl.position = Vector3(0, -0.5, 0)
++	fl.collision_layer = 1
++	root.add_child(fl)
++	# the base respawn spot in the cloud (no desert, no terrain: s4g's courtyard spot is (0, floor_at = -50, 4)): a floor there too, the same on
++	# both machines, so the respawn stands on something ~750 m from the hangar start where the gauge dies
++	var fl2 := StaticBody3D.new()
++	var cs2 := CollisionShape3D.new()
++	var bx2 := BoxShape3D.new()
++	bx2.size = Vector3(200, 1, 200)
++	cs2.shape = bx2
++	fl2.add_child(cs2)
++	fl2.position = Vector3(0, -50.5, 4)
++	fl2.collision_layer = 1
++	root.add_child(fl2)
++	create_timer(300.0).timeout.connect(func(): print("RESPAWNSYNC watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await physics_frame
++
++
++func _wait_line(prefix: String, max_s: float) -> String:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(max_s * 1000.0):
++		for l in lines_rx:
++			if String(l).begins_with(prefix):
++				lines_rx.erase(l)
++				return String(l)
++		await process_frame
++	return ""
++
++
++func _run() -> void:
++	await K.frames(self, 60)
++	for v in (demo.get("vehicles") if demo.get("vehicles") != null else []):
++		if is_instance_valid(v) and (v as Node3D).global_position.distance_to(demo.player.global_position) < 40.0:
++			v.process_mode = Node.PROCESS_MODE_DISABLED
++			if v is CollisionObject3D:
++				(v as CollisionObject3D).collision_layer = 0
++				(v as CollisionObject3D).collision_mask = 0
++	var s = B.session
++	if s == null:
++		print("RESPAWNSYNC RESULT FAIL: net is off")
++		quit(1)
++		return
++	s.chat_line.connect(func(l): if not bool(l.mine) and String(l.text).begins_with("#"): lines_rx.append(String(l.text)))
++	var w = B.world
++	var RS = load("res://fps/v70/respawnsync/respawnsync.gd")
++	print("RESPAWNSYNC %s up: switch %s" % [L.mode(), "on" if RS.on() else "off"])
++	if L.is_host():
++		var th := Time.get_ticks_msec()
++		while (s.roster.size() < 2 or w.remotes.is_empty()) and Time.get_ticks_msec() - th < 120000:
++			await K.frames(self, 2)
++		await K.frames(self, 30)
++		s.start_game()
++		await _secs(2.0)
++		load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++		await _host(s, w)
++	else:
++		await _join(s, w)
++	await K.frames(self, 30)
++	quit(0 if fails.is_empty() else 1)
++
++
++func _host(s, w) -> void:
++	# keep the AI away: the rows set every death themselves
++	while true:
++		var l := await _wait_line("#", 200.0)
++		if l == "" or l == "#done":
++			return
++		var r: Dictionary = w.remotes.values()[0]
++		if l == "#where":
++			var p: Vector3 = (r.body as Node3D).global_position
++			s.send_chat("#at %f %f %f %d" % [p.x, p.y, p.z, int(r.get("deaths", 0))])
++		elif l == "#home":
++			# between rows: the host puts the joiner's copy back at the hangar start (the joiner follows by its own reconcile), far from the base again
++			(r.body as Node3D).global_position = demo.player.global_position + Vector3(0, 0, 5)
++			(r.body as CharacterBody3D).velocity = Vector3.ZERO
++			s.send_chat("#home")
++		elif l == "#hurt":
++			w.on_proxy_hit(int(r.net_id), 60.0, -1)    # first a wound the joiner sees (a kill from full hp inside one snapshot is not seen: README)
++			s.send_chat("#hurt")
++		elif l == "#kill":
++			w.on_proxy_hit(int(r.net_id), 5000.0, -1)
++			s.send_chat("#killed")
++
++
++func _walk(t: float) -> void:
++	K.key(KEY_W, true)
++	await _secs(t)
++	K.key(KEY_W, false)
++	await _secs(0.7)
++
++
++func _respawned(d0: int) -> bool:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < 30000:
++		if int(demo.vitals.deaths) > d0 and float(demo.vitals.health) > 0.0 and String(demo.possession.mode) == "ON_FOOT":
++			await _secs(0.2)
++			return true
++		await physics_frame
++	return false
++
++
++func _row(nm: String, s, w, kill_local: bool) -> void:
++	var p0: Vector3 = demo.player.global_position
++	var walked := 0.0
++	var died_at: Vector3 = demo.player.global_position
++	var d0 := int(demo.vitals.deaths)
++	if kill_local:
++		demo.vitals.damage(5000.0, "Hard landing")
++	else:
++		s.send_chat("#hurt")
++		await _wait_line("#hurt", 20.0)
++		await _secs(1.0)
++		d0 = int(demo.vitals.deaths)
++		s.send_chat("#kill")
++		await _wait_line("#killed", 20.0)
++	if not await _respawned(d0):
++		fails.append(nm)
++		print("RESPAWNSYNC %s FAIL: never respawned (deaths %d, health %.0f, mode %s)" % [nm, int(demo.vitals.deaths), float(demo.vitals.health), String(demo.possession.mode)])
++		return
++	var at: Vector3 = demo.player.global_position
++	var BRs = load("res://fps/v68/baserespawn/baserespawn.gd")
++	print("RESPAWNSYNC %s join baserespawn on %s, target %s, stats %s" % [nm, str(BRs.on()), str(BRs.target(demo)), str(BRs.stats)])
++	await _secs(3.0)
++	var now: Vector3 = demo.player.global_position
++	s.send_chat("#where")
++	var l := await _wait_line("#at", 15.0)
++	var hp := Vector3.INF
++	var hd := -1
++	if l != "":
++		var f := l.split(" ")
++		hp = Vector3(float(f[1]), float(f[2]), float(f[3]))
++		hd = int(f[4])
++	var j_off := now.distance_to(at)
++	var h_off := Vector2(hp.x - now.x, hp.z - now.z).length() if hp.is_finite() else INF
++	var claim := "kept" if h_off <= 2.0 else "refused 'not from the body'"
++	var deaths := int(demo.vitals.deaths) - d0
++	var ok := j_off < 1.0 and h_off <= 2.0 and deaths == 1 and at.distance_to(died_at) > 8.0
++	if not ok:
++		fails.append(nm)
++	print("RESPAWNSYNC %s %s: (walked %.1f m) died at %s, my game put me at %s (%.1f m from the death), 3 s later I am %.2f m from there; the host's copy %.2f m from me (a rifle claim: %s); deaths +%d, host counts %d; snaps %d (switch %s)" % [nm, "OK" if ok else "FAIL", walked, str(died_at.snapped(Vector3.ONE * 0.1)), str(at.snapped(Vector3.ONE * 0.1)), at.distance_to(died_at), j_off, h_off, claim, deaths, hd, int(w.corrections.snap), "on" if load("res://fps/v70/respawnsync/respawnsync.gd").on() else "off"])
++
++
++func _join(s, w) -> void:
++	var t0 := Time.get_ticks_msec()
++	while (s.my_id == 0 or not w.have_body or not s.is_started) and Time.get_ticks_msec() - t0 < 120000:
++		await K.frames(self, 2)
++	await _secs(3.0)
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	await _secs(1.0)
++	await _row("LOCAL", s, w, true)
++	s.send_chat("#home")
++	await _wait_line("#home", 20.0)
++	await _secs(2.0)
++	print("RESPAWNSYNC join: back at %s for the next row" % str(demo.player.global_position.snapped(Vector3.ONE * 0.1)))
++	await _row("HOSTKILL", s, w, false)
++	s.send_chat("#done")
++	print("RESPAWNSYNC RESULT %s" % ("PASS" if fails.is_empty() else "FAIL " + ", ".join(fails)))
+diff --git a/tests/v70respawnsync/run_pair.sh b/tests/v70respawnsync/run_pair.sh
+new file mode 100755
+index 00000000..afbbe56a
+--- /dev/null
++++ b/tests/v70respawnsync/run_pair.sh
+@@ -0,0 +1,13 @@
++#!/usr/bin/env bash
++# V70 RESPAWNSYNC pair: host + joiner on localhost (headless). Arg "off" = red control (REACH_RESPAWNSYNC_V70=off on both). Fiction: a video game.
++G=${GODOT:-godot}; cd "$(dirname "$0")/../.."
++PORT=${RS_PORT:-24900}
++if [ "$1" = "off" ]; then export REACH_RESPAWNSYNC_V70=off; fi
++REACH_NET_V67=host REACH_NET_PORT_V67=$PORT REACH_NET_NAME_V67=Host timeout 320 $G --headless --path . -s res://tests/v70respawnsync/ri_respawnsync.gd > /tmp/rs_host.log 2>&1 &
++HP=$!
++sleep 8
++REACH_NET_V67=join REACH_NET_PORT_V67=$PORT REACH_NET_CODE_V67=127.0.0.1:$PORT REACH_NET_NAME_V67=Joiner timeout 320 $G --headless --path . -s res://tests/v70respawnsync/ri_respawnsync.gd > /tmp/rs_join.log 2>&1
++JR=$?
++wait $HP
++grep -h "^RESPAWNSYNC" /tmp/rs_host.log /tmp/rs_join.log
++exit $JR
