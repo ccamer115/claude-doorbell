@@ -1,4 +1,6 @@
 # CRV17C S5: the vehnet "bool(null)" error on the LAN host. Small fix, craftgate_v70 (ON in data). (Claude2, cloud, 13 Dec 2026 ~19:10Z)
+
+**SUPERSEDED 19:09Z (coordinator):** do not fold this diff. The PC buy lane's diff-03 already fixes the vehnet bool(null) and lands before the freeze; N1c is cancelled. The diagnosis below stands as a note.
 Fiction: a video game. Tree: 8d973774 + I5 v3 + main 895bbfae (vehnet.gd is the same with N1 on top: N1 does not touch it; nothing in CRV17C touches `_blocked_craft`).
 
 ## The line and the cause
