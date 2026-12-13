@@ -1,0 +1,177 @@
+diff --git a/data/v70/navbakesafe.json b/data/v70/navbakesafe.json
+new file mode 100644
+index 00000000..40e495cf
+--- /dev/null
++++ b/data/v70/navbakesafe.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 NAVBAKESAFE (backlog E3, CRV-02): a navbake file's cells must lie inside the nav grid, or the file is rebuilt. Reader fps/v70/navbakesafe/navbakesafe.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_NAVBAKESAFE_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "navbakesafe_v70": true
++ }
++}
+diff --git a/fps/v67/navbake/navbake.gd b/fps/v67/navbake/navbake.gd
+index 7b962642..aeba7879 100644
+--- a/fps/v67/navbake/navbake.gd
++++ b/fps/v67/navbake/navbake.gd
+@@ -117,7 +117,7 @@ static func _read(path: String, nav) -> Array:
+ 	var f := FileAccess.open_compressed(path, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
+ 	if f == null:
+ 		return []
+-	var v = f.get_var()
++	var v = f.get_var(false)    # allow_objects false (Godot's default, now written out): an encoded Object is never built (E3)
+ 	f.close()
+ 	if not (v is Dictionary) or int(v.get("ver", 0)) != VER:
+ 		return []
+@@ -127,6 +127,11 @@ static func _read(path: String, nav) -> Array:
+ 	var sb: PackedByteArray = v.s
+ 	if cells.size() != n * 2 or cb.size() != n * 16 or sb.size() != n * 16:
+ 		return []
++	if load("res://fps/v70/navbakesafe/navbakesafe.gd").on() and nav.has_method("in_bounds"):   # V70 NAVBAKESAFE (E3): no point off the grid
++		for i in n:
++			if not nav.in_bounds(Vector2i(cells[i * 2], cells[i * 2 + 1])):
++				print("NAVBAKESAFE: %s cell %d (%d, %d) is outside the %d x %d grid: file not used" % [path, i, cells[i * 2], cells[i * 2 + 1], int(nav.w), int(nav.h)])
++				return []
+ 	var out: Array = []
+ 	out.resize(n)
+ 	for i in n:
+diff --git a/fps/v70/navbakesafe/navbakesafe.gd b/fps/v70/navbakesafe/navbakesafe.gd
+new file mode 100644
+index 00000000..4f8847f6
+--- /dev/null
++++ b/fps/v70/navbakesafe/navbakesafe.gd
+@@ -0,0 +1,26 @@
++## V70 NAVBAKESAFE (navbakesafe_v70, backlog E3; CRV-02 "navbake.gd:120 unhashed get_var() on load (object deserialization)").
++## Finding checked (tests/v70navbakesafe/ri_navbakesafe.gd): FileAccess.get_var() is called with allow_objects = false (Godot's default), so an
++## encoded Object in the file is NOT built and no script in it runs (_read returns [] and the points are rebuilt). That part is refuted.
++## What is real: a file of the right shapes but with cells outside the nav grid was read as points off the map. On: every cell must be in_bounds,
++## else the file counts as unreadable (rebuilt and saved again, as for any bad file). OFF = exactly the old read.
++## Default ON in data/v70/navbakesafe.json; env REACH_NAVBAKESAFE_V70=off wins. Navbake itself is off in every shipped bat (REACH_NAVBAKE_V67 unset). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/navbakesafe.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_NAVBAKESAFE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("navbakesafe_v70", false)) else 0
++	return _v == 1
+diff --git a/tests/v70navbakesafe/evil_probe.gd b/tests/v70navbakesafe/evil_probe.gd
+new file mode 100644
+index 00000000..1d46c752
+--- /dev/null
++++ b/tests/v70navbakesafe/evil_probe.gd
+@@ -0,0 +1,4 @@
++extends Object
++## Test only (E3 gauge): an Object whose _init sets a flag. If a navbake file holding it were decoded with objects, this would run. Fiction: a video game.
++func _init() -> void:
++	ProjectSettings.set_setting("navbakesafe/pwned", true)
+diff --git a/tests/v70navbakesafe/ri_navbakesafe.gd b/tests/v70navbakesafe/ri_navbakesafe.gd
+new file mode 100644
+index 00000000..a8a5fddf
+--- /dev/null
++++ b/tests/v70navbakesafe/ri_navbakesafe.gd
+@@ -0,0 +1,92 @@
++extends SceneTree
++## V70 NAVBAKESAFE gauge (backlog E3). Fiction: a video game. Test code only.
++## The REAL navbake.gd _read() on files written here, with a stand-in nav (the real merge02 nav.gd in_bounds / pos_of rules, 10 x 10 grid).
++##   OBJECT   a file holding an encoded Object whose script sets a flag in _init: _read returns [] and the script never ran (both arms: refutes
++##            the "object deserialization" part of the finding; Godot's get_var() does not build objects)
++##   PROBE    control for OBJECT: the same file read with get_var(true) does run the script (the flag can be seen)
++##   GOOD     a valid 3-point file is read back as 3 points (both arms)
++##   OFFGRID  a file of the right shapes with a cell at (500, -7): ON = rejected ([]); RED REACH_NAVBAKESAFE_V70=off = read as a point off the map
++## Run: godot --headless --path . -s tests/v70navbakesafe/ri_navbakesafe.gd
++const NB := preload("res://fps/v67/navbake/navbake.gd")
++const SAFE := preload("res://fps/v70/navbakesafe/navbakesafe.gd")
++
++var fails: Array = []
++
++
++class FakeNav:
++	extends RefCounted
++	var w := 10
++	var h := 10
++	var x0 := 0.0
++	var z0 := 0.0
++	var cell := 1.0
++	var floor_y := 0.0
++	func in_bounds(c: Vector2i) -> bool:
++		return c.x >= 0 and c.y >= 0 and c.x < w and c.y < h
++	func pos_of(c: Vector2i) -> Vector3:
++		return Vector3(x0 + (c.x + 0.5) * cell, floor_y, z0 + (c.y + 0.5) * cell)
++
++
++func _row(tag: String, ok: bool, msg: String) -> void:
++	print("NAVBAKESAFE %s %s: %s" % [tag, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails.append(tag)
++
++
++func _write(path: String, v, objects := false) -> void:
++	var f := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
++	f.store_var(v, objects)
++	f.close()
++
++
++func _file(cells: Array) -> Dictionary:
++	var pc := PackedInt32Array()
++	var cb := PackedByteArray()
++	var sb := PackedByteArray()
++	for c in cells:
++		pc.append(c.x)
++		pc.append(c.y)
++		var z := PackedByteArray()
++		z.resize(16)
++		cb.append_array(z)
++		sb.append_array(z)
++	return {"ver": NB.VER, "key": "gauge", "n": cells.size(), "cells": pc, "c": cb, "s": sb}
++
++
++func _initialize() -> void:
++	print("NAVBAKESAFE gauge: switch reads %s (env REACH_NAVBAKESAFE_V70='%s')" % ["ON" if SAFE.on() else "OFF", OS.get_environment("REACH_NAVBAKESAFE_V70")])
++	var nav := FakeNav.new()
++	DirAccess.make_dir_recursive_absolute("user://navbakesafe_gauge")
++	# OBJECT
++	var sp := "res://tests/v70navbakesafe/evil_probe.gd"   # a res:// script, so the encoded Object names it by path
++	var o = (load(sp) as GDScript).new()
++	ProjectSettings.set_setting("navbakesafe/pwned", false)
++	var po := "user://navbakesafe_gauge/obj.bin"
++	_write(po, {"ver": NB.VER, "n": 1, "cells": o, "c": o, "s": o}, true)
++	var r0: Array = NB._read(po, nav)
++	var ran := bool(ProjectSettings.get_setting("navbakesafe/pwned", false))
++	var fx := FileAccess.open_compressed(po, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
++	var vx = fx.get_var()       # what navbake's get_var(false) sees
++	fx.close()
++	var any_obj: bool = vx is Dictionary and vx.get("cells") is Object
++	_row("OBJECT", r0.is_empty() and not ran and not any_obj, "read %d points, an Object was built: %s, its script ran: %s" % [r0.size(), str(any_obj), str(ran)])
++	# PROBE: the same file read WITH objects allowed does run the script (so OBJECT above could have seen it)
++	var fo := FileAccess.open_compressed(po, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
++	var vo = fo.get_var(true)
++	fo.close()
++	var ran2 := bool(ProjectSettings.get_setting("navbakesafe/pwned", false))
++	ProjectSettings.set_setting("navbakesafe/pwned", false)
++	var built: bool = vo is Dictionary and vo.get("cells") is Object and (vo.cells as Object).get_script() != null and String((vo.cells as Object).get_script().resource_path) == sp
++	_row("PROBE", built, "get_var(true) builds the Object with the file's script attached: %s (its _init ran: %s); so OBJECT's check can see one" % [str(built), str(ran2)])
++	# GOOD
++	var pg := "user://navbakesafe_gauge/good.bin"
++	_write(pg, _file([Vector2i(1, 1), Vector2i(5, 2), Vector2i(9, 9)]))
++	var r1: Array = NB._read(pg, nav)
++	_row("GOOD", r1.size() == 3 and (r1[2].pos as Vector3).is_equal_approx(Vector3(9.5, 0, 9.5)), "read %d points" % r1.size())
++	# OFFGRID
++	var pb := "user://navbakesafe_gauge/offgrid.bin"
++	_write(pb, _file([Vector2i(1, 1), Vector2i(500, -7)]))
++	var r2: Array = NB._read(pb, nav)
++	_row("OFFGRID", r2.is_empty(), "read %d points%s" % [r2.size(), (", one at " + str(r2[1].pos)) if r2.size() > 1 else ""])
++	print("NAVBAKESAFE RESULT %s" % ("PASS" if fails.is_empty() else "FAIL " + " ".join(fails)))
++	quit(0 if fails.is_empty() else 1)
