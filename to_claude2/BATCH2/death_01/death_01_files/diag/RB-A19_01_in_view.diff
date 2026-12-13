@@ -1,0 +1,406 @@
+Model: gpt-6.3-astra | Reasoning: high
+
+diff --git a/fps/v66/crash/mgr.gd b/fps/v66/crash/mgr.gd
+--- a/fps/v66/crash/mgr.gd
++++ b/fps/v66/crash/mgr.gd
+@@ -577,6 +577,7 @@
+ 		_hide_craft(c)
+ 		lost.append({"craft": c, "t": 0.0})
+ 		return
++	var a19_start := Time.get_ticks_usec()
+ 	var v0: Vector3 = c.velocity
+ 	var w := StaticBody3D.new()
+ 	w.name = "WreckV66_%s_%d" % [String(c.name), _seq]
+@@ -597,6 +598,7 @@
+ 	var mdl: Node3D = null
+ 	var tw0 := Time.get_ticks_usec()   # measurement (REACH_CRASHPROF=on): the wreck's steps
+ 	mdl = load("res://fps/v67/firstshot/firstshot.gd").spare_for(mpath, null)   # crash lane 12 Dec: take the warm spare FIRST (it used to instantiate a fresh copy, then free it when a spare existed: ~4 ms wasted)
++	var a19_spare := mdl != null
+ 	if mdl == null and ResourceLoader.exists(mpath):
+ 		var ps = load(mpath)
+ 		if ps is PackedScene:
+@@ -604,6 +606,7 @@
+ 	var tw1 := Time.get_ticks_usec()
+ 	var tw2 := tw1
+ 	var tw3 := tw1
++	var a19_mats := -1
+ 	if mdl != null:
+ 		var sd: float = float(c.get("sit_drop")) if c.get("sit_drop") != null else 0.0
+ 		mdl.position.y -= sd
+@@ -611,7 +614,8 @@
+ 		tw2 = Time.get_ticks_usec()
+ 		HullDmg.apply_to_model(c, mdl)   # V66 CRASH (hulldmg_v66): the wreck keeps the craft's crumpled areas and missing engines
+ 		tw3 = Time.get_ticks_usec()
+-		_soot(w, float(_cfg("wreck", "darken_" + kind, 0.55)))   # Costa 27 Nov: sooted, not black
++		a19_mats = _soot(w, float(_cfg("wreck", "darken_" + kind, 0.55)))   # Costa 27 Nov: sooted, not black
++	var a19_soot_end := Time.get_ticks_usec()
+ 	if OS.get_environment("REACH_CRASHPROF") == "on":
+ 		print("CRASHPROF wreck %s: load+instantiate %.1f, add_child %.1f, apply_to_model %.1f, soot %.1f ms" % [mpath.get_file(), (tw1 - tw0) / 1000.0, (tw2 - tw1) / 1000.0, (tw3 - tw2) / 1000.0, (Time.get_ticks_usec() - tw3) / 1000.0])
+ 	var life := float(_cfg("wreck", "wreck_s", 600.0))
+@@ -651,6 +655,10 @@
+ 	_hide_craft(c)
+ 	if OS.get_environment("REACH_CRASHPROF") == "on": print("CRASHPROF wreck step hide %.1f ms" % ((Time.get_ticks_usec() - tq_hide) / 1000.0))
+ 	lost.append({"craft": c, "t": 0.0})
++	# RB-A19 test instrumentation. Only the probe reads this on the first visible post.
++	w.set_meta("a19_us", {"start": a19_start, "body_setup": tw0 - a19_start, "spare": a19_spare,
++		"obtain": tw1 - tw0, "attach": tw2 - tw1, "copy": tw3 - tw2, "soot": a19_soot_end - tw3,
++		"soot_materials": a19_mats, "total": Time.get_ticks_usec() - a19_start})
+ 
+ 
+ ## A recovery (controller.safe_reset): the craft leaves the pad timer and the slide, and is visible and solid again. Its wreck, if any, stays.
+@@ -788,7 +796,7 @@
+ 
+ 
+ ## The approved model's own colours scaled by k (sooted, not black); the first time only.
+-func _soot(n: Node, k: float) -> void:
++func _soot(n: Node, k: float) -> int:
+ 	var cache := {}
+ 	for mi in n.find_children("*", "MeshInstance3D", true, false):
+ 		var m := mi as MeshInstance3D
+@@ -810,6 +818,7 @@
+ 					dup.emission_energy_multiplier *= k
+ 				cache[key] = dup
+ 			m.set_surface_override_material(i, dup)
++	return cache.size()
+ 
+ 
+ func _hide_craft(c) -> void:
+diff --git a/tests/v66crash/probe_ship_death.gd b/tests/v66crash/probe_ship_death.gd
+new file mode 100644
+--- /dev/null
++++ b/tests/v66crash/probe_ship_death.gd
+@@ -0,0 +1,334 @@
++# Model: gpt-6.3-astra | Reasoning: high
++# RB-A19. One windowed process per case. Test-only fixture, no game switches.
++extends SceneTree
++
++const AD := preload("res://fps/v66/crash/airdmg.gd")
++const DS := preload("res://fps/v66/crash/deadstick.gd")
++const SD := preload("res://fps/v67/survdrop/survdrop.gd")
++const Wait := preload("res://tests/v67surv/dropin_wait.gd")
++const Ter := preload("res://sim/v66/desert/terrain.gd")
++const CASES := ["cicada", "dragonfly", "pelican", "falcon", "sabre", "seraph",
++	"banshee", "space_banshee", "gigas", "lich", "hawk", "longsword", "vulture"]
++const SITE := Vector3(302, 0, 264)
++var actor := ""
++var route := ""
++var arm := ""
++var game
++var sv
++var cm
++var c
++var pilot
++var cam: Camera3D
++var witness: MeshInstance3D
++var wreck := {}
++var phase := "stage"
++var prev := 0
++var pre := 0
++var shots := 0
++var slow := 0
++var worst := 0
++var bad := ""
++var end_run := false
++var row_index := 0
++var initial_blasts := 0
++var initial_lands := 0
++var tick_zero := 0
++var cfx_count := 0
++var delayed_post := -1
++var delay_detected := false
++var settled_at := -1
++var population := 0
++var idle_fire := 0
++var early_fire := 0
++var first_fire := -1
++
++func _fire_pre() -> void:
++	if game.fx == null:
++		return
++	var smoke = game.fx.get_node_or_null("VehSmokeV68")
++	if smoke == null or smoke.mm_fire == null or smoke.mm_fire.visible_instance_count <= 0:
++		return
++	if phase == "stage":
++		if smoke.flames.is_empty():
++			idle_fire += 1
++		else:
++			early_fire += 1
++	elif first_fire < 0 and not smoke.flames.is_empty():
++		first_fire = shots + 1
++		print("A19 FIRST_FIRE post=", first_fire, " phase=", phase)
++
++func _initialize() -> void:
++	var args := OS.get_cmdline_user_args()
++	if args.size() != 3 or DisplayServer.get_name() == "headless":
++		_invalid("need a window and <actor> <fatal|hard|air> <base|lit|delay>")
++		return
++	actor = args[0]
++	route = args[1]
++	arm = args[2]
++	if actor not in CASES or route not in ["fatal", "hard", "air"] or arm not in ["base", "lit", "delay"]:
++		_invalid("unknown case")
++		return
++	seed(190012)
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	var found := false
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			found = true
++			for k in r.env:
++				OS.set_environment(String(k), String(r.env[k]))
++	if not found:
++		_invalid("medium row missing")
++		return
++	root.size = Vector2i(1600, 900)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	Wait.quiet(game)
++	root.add_child(game)
++	RenderingServer.frame_pre_draw.connect(_fire_pre)
++	create_timer(600.0, true, false, true).timeout.connect(_invalid.bind("watchdog"))
++	_run.call_deferred()
++
++func _invalid(why: String) -> void:
++	if end_run:
++		return
++	end_run = true
++	print("A19 INVALID ", actor, " ", route, " ", arm, " ", why)
++	quit(2)
++
++func _select() -> void:
++	if actor in ["cicada", "dragonfly"]:
++		var pool: Array = sv.ships if actor == "cicada" else sv.bombers
++		if pool.is_empty() or not pool[0].is_free():
++			return
++		pilot = pool[0]
++		c = pilot.c
++		if actor == "cicada":
++			pilot.launch({"wave": 1, "k": 0, "n": 1, "load": {}})
++		else:
++			pilot.launch()
++		return
++	for a in game.aircraft:
++		if is_instance_valid(a) and not String(a.name).begins_with("Surv") and AD.aid(a) == actor:
++			c = a
++			return
++
++func _mesh(n: Node) -> MeshInstance3D:
++	var best: MeshInstance3D = null
++	var score := -1.0
++	for obj in n.find_children("*", "MeshInstance3D", true, false):
++		var m := obj as MeshInstance3D
++		if m.mesh == null or not m.is_visible_in_tree() or (m.layers & cam.cull_mask) == 0:
++			continue
++		var size := (m.global_transform * m.get_aabb()).size.length_squared()
++		if size > score and size > 0.0:
++			score = size
++			best = m
++	return best
++
++func _in_view(m: MeshInstance3D) -> bool:
++	return is_instance_valid(m) and m.is_visible_in_tree() and (m.layers & cam.cull_mask) != 0 and cam.is_position_in_frustum(m.global_transform * m.get_aabb().get_center())
++
++func _alive() -> int:
++	var total := 0
++	if game.soldiers != null:
++		for s in game.soldiers.soldiers:
++			if is_instance_valid(s) and s.alive:
++				total += 1
++	return total
++
++func _step() -> void:
++	game.fx.tick(1.0 / float(Engine.physics_ticks_per_second))
++	if pilot != null and AD.down(c):
++		pilot.tick(1.0 / float(Engine.physics_ticks_per_second))
++
++func _render_fx() -> void:
++	game.fx.render_frame()
++
++func _added(n: Node) -> void:
++	if n.get_script() is Script and (n.get_script() as Script).resource_path == SD.CFX:
++		cfx_count += 1
++		print("A19 CFX post=", shots + 1, " us=", Time.get_ticks_usec())
++
++func _pre() -> void:
++	if root.get_camera_3d() != cam or paused or bool(game.paused) or root.size != Vector2i(1600, 900):
++		bad = "camera/pause/window"
++	if wreck.is_empty():
++		for e in cm.wrecks:
++			if String(e.craft_id) == String(c.name):
++				wreck = e
++				witness = _mesh(e.node)
++				var costs: Dictionary = e.node.get_meta("a19_us", {})
++				if int(costs.get("soot_materials", -1)) < 0:
++					bad = "missing model or stage instrumentation"
++				print("A19 BUILD post=", shots + 1, " us=", costs)
++				print("A19 WRECK post=", shots + 1, " kind=", e.kind, " us=", Time.get_ticks_usec())
++				break
++	if not _in_view(witness):
++		witness = _mesh(c.model if wreck.is_empty() else wreck.node)
++		if not _in_view(witness):
++			bad = "mesh outside view"
++	if _alive() != population:
++		bad = "population changed"
++	if not wreck.is_empty() and int(wreck.n) > 0 and settled_at < 0:
++		settled_at = shots + 1
++		print("A19 REST_FX post=", settled_at)
++	while row_index < cm.log_rows.size():
++		var r: Dictionary = cm.log_rows[row_index]
++		row_index += 1
++		if r.get("ev", "") in ["touchdown", "destroyed", "wreck", "roll_hop", "hull_landed", "climbed_out", "stopped"]:
++			if String(r.get("craft", "")) != String(c.name):
++				bad = "another crash"
++			print("A19 EVENT post=", shots + 1, " ", r)
++	pre = Time.get_ticks_usec()
++
++func _post() -> void:
++	var now := Time.get_ticks_usec()
++	shots += 1
++	if prev > 0:
++		if pre < prev or pre > now:
++			bad = "missing or reversed pre"
++		var gap := now - prev
++		if phase in ["disable", "impact", "tail"]:
++			worst = maxi(worst, gap)
++			if gap > 100000:
++				slow += 1
++				if shots == delayed_post and gap >= 120000:
++					delay_detected = true
++		if gap > 100000:
++			print("A19 LONG ", actor, " ", route, " ", arm, " ", phase, " post=", shots, " start_us=", prev,
++				" pre_us=", pre, " end_us=", now, " gap_us=", gap, " draw_us=", now - pre, " other_us=", pre - prev)
++	prev = now
++	pre = 0
++
++func _run() -> void:
++	for i in 20:
++		await process_frame
++	while load("res://client/v60/loadscreen/loadscreen.gd").active():
++		await process_frame
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("A19 drop ", await Wait.clear(self, game))
++	sv = load("res://fps/v67/survival/surv.gd").get_for(game)
++	if sv == null or not AD.on() or not game.desert_v66 or game.fx == null or not SD.on():
++		_invalid("desert/survival/crash/FX unavailable")
++		return
++	while not load("res://fps/v66/wfxwarm/warm.gd").done or game.has_node("VulghostLateRound"):
++		await process_frame
++	if game.paused or paused or sv.lost or sv.ships_busy() != 0 or sv.bombers_busy() != 0:
++		_invalid("need quiet pre-wave survival")
++		return
++	# Stop command, camera and wave drivers. Keep crash, visual nodes and rendering live.
++	game.set_physics_process(false)
++	game.set_process(false)
++	sv.set_physics_process(false)
++	population = _alive()
++	cm = load("res://fps/v66/crash/mgr.gd").get_for(game)
++	row_index = cm.log_rows.size()
++	_select()
++	var expected := String({"cicada": "phantom", "dragonfly": "seraph"}.get(actor, actor))
++	if not AD.is_craft(c) or AD.aid(c) != expected or AD.state(c) != "ok" or c.model == null:
++		_invalid("missing or wrong actor")
++		return
++	var bx: AABB = cm._local_box(c)
++	var at := SITE
++	at.y = Ter.height_at(at.x, at.z) - bx.position.y + (38.0 if route == "air" else 0.03)
++	c.global_transform = Transform3D(Basis.IDENTITY, at)
++	c.velocity = Vector3.ZERO
++	c.visible = true
++	if pilot != null:
++		pilot.pos = at
++		pilot.vel = Vector3.ZERO
++	cam = Camera3D.new()
++	root.add_child(cam)
++	cam.far = 3500.0
++	var focus := at + bx.get_center()
++	cam.global_position = focus + Vector3(85, 78, 125)
++	cam.look_at(focus, Vector3.UP)
++	cam.make_current()
++	witness = _mesh(c.model)
++	if not _in_view(witness):
++		_invalid("no visible model")
++		return
++	physics_frame.connect(_step)
++	process_frame.connect(_render_fx)
++	RenderingServer.frame_pre_draw.connect(_pre)
++	RenderingServer.frame_post_draw.connect(_post)
++	node_added.connect(_added)
++	print("A19 START ", actor, " ", route, " ", arm, " node=", c.name, " model=", c.tuning.get("model", ""),
++		" pose=", at, " camera=", cam.global_position, " pop=", population, " seed=190012 hz=", Engine.physics_ticks_per_second)
++	var lamp := OmniLight3D.new()
++	lamp.shadow_enabled = false
++	lamp.omni_range = 121.5
++	lamp.light_energy = 0.02
++	lamp.visible = arm == "lit"
++	game.add_child(lamp)
++	lamp.global_position = at + Vector3.UP
++	for i in 30:
++		await RenderingServer.frame_post_draw
++	lamp.queue_free()
++	for i in 30:
++		await RenderingServer.frame_post_draw
++	await physics_frame
++	if bad != "" or shots < 60 or AD.state(c) != "ok" or not wreck.is_empty() or cfx_count != 0:
++		_invalid("staging " + bad)
++		return
++	initial_blasts = int(SD.stats.blasts)
++	initial_lands = int(SD.stats.land_blasts)
++	print("A19 FIRE idle_posts=", idle_fire, " early_live_posts=", early_fire)
++	phase = "disable"
++	tick_zero = Engine.get_physics_frames()
++	AD.disable(game, c, "", {})
++	if pilot != null:
++		pilot.tick(1.0 / float(Engine.physics_ticks_per_second))
++	for i in 15:
++		await physics_frame
++	if AD.state(c) != "disabled" or not _in_view(witness) or bad != "":
++		_invalid("disable " + bad)
++		return
++	phase = "impact"
++	var impact_post := shots + 1
++	if cfx_count > 0:
++		_invalid("unrelated blast")
++		return
++	var t0 := Time.get_ticks_usec()
++	if route == "air":
++		AD.destroy(game, c, "shot_down", {})
++	else:
++		c.velocity = Vector3(0, -17.0 if route == "hard" else -36.0, 0)
++		var j: Dictionary = DS.judge(c, c.velocity, Vector3.UP, 100.0)
++		if String(j.outcome) != route:
++			_invalid("judge mismatch")
++			return
++		cm.on_touchdown(c, j, null)
++	var sync_us := Time.get_ticks_usec() - t0
++	if actor == "cicada":
++		SD.watch(pilot)
++	print("A19 IMPACT post=", impact_post, " us=", t0, " sync_us=", sync_us, " with_watch_us=", Time.get_ticks_usec() - t0)
++	if arm == "delay":
++		delayed_post = impact_post
++		OS.delay_msec(125)
++	await RenderingServer.frame_post_draw
++	phase = "tail"
++	while Engine.get_physics_frames() - tick_zero < 15 * Engine.physics_ticks_per_second or settled_at < 0 or shots - settled_at < 12:
++		await RenderingServer.frame_post_draw
++		if Engine.get_physics_frames() - tick_zero > 30 * Engine.physics_ticks_per_second or bad != "":
++			_invalid("rest/FX timeout or " + bad)
++			return
++	var why := String({"air": "shot_down", "fatal": "fatal_touchdown", "hard": "hard"}[route])
++	var kind := "wreck" if bool(AD.row(c).wreck) else ("crashed" if route == "hard" else "burnt")
++	var blasts := int(SD.stats.blasts) - initial_blasts
++	var lands := int(SD.stats.land_blasts) - initial_lands
++	if bad != "" or AD.state(c) != "down" or String(AD.st(c).why) != why or String(wreck.kind) != kind or not _in_view(witness):
++		_invalid("wrong outcome or " + bad)
++		return
++	if blasts != int(actor == "cicada") or lands != int(actor == "cicada" and route == "air") or cfx_count != blasts + lands:
++		_invalid("CFX mismatch %d/%d/%d" % [blasts, lands, cfx_count])
++		return
++	if first_fire < 0:
++		_invalid("no live fire submitted")
++		return
++	if arm == "delay" and not delay_detected:
++		_invalid("delay missed")
++		return
++	end_run = true
++	print("A19 RESULT ", actor, " ", route, " ", arm, " ", "RED" if slow > 0 else "CLEAN",
++		" why=", why, " kind=", kind, " blasts=", blasts, " lands=", lands, " posts=", shots, " worst_us=", worst, " over100=", slow)
++	quit(1 if slow > 0 else 0)
