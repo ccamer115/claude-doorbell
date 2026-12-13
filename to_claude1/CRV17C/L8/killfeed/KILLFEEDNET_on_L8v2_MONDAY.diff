@@ -1,0 +1,332 @@
+diff --git a/data/v70/killfeednet.json b/data/v70/killfeednet.json
+new file mode 100644
+index 00000000..b39f0d7e
+--- /dev/null
++++ b/data/v70/killfeednet.json
+@@ -0,0 +1,2 @@
++{"_comment": "KILLFEEDNET (killfeednet_v70, REFILL 19 update 2, 13 Dec 2026). Read only by fps/v70/killfeednet/killfeednet.gd. On a LAN game the HOST's kill feed line for every kill (its own, a joiner's, the AI's) goes to every joiner (survnet OP_KILLFEED 21, reliable), and a joiner's kill reads with the joiner's name (6f-3 credits it to -2000 - net id, which the feed showed as '?'). The killer sees 'YOU'. Hit markers are untouched (the shooter's own only). Env REACH_KILLFEEDNET_V70=on|off wins; =off is the red and the PLAY_SAFE value. Fiction: a video game.",
++ "flags": {"killfeednet_v70": true}}
+diff --git a/fps/v64/feel/feel_director.gd b/fps/v64/feel/feel_director.gd
+index a8a5891e..ed0754a7 100644
+--- a/fps/v64/feel/feel_director.gd
++++ b/fps/v64/feel/feel_director.gd
+@@ -591,7 +591,14 @@ func sound_override(id: String) -> String:
+ func on_death(director: Node, victim: Node, killer_id: int) -> void:
+ 	var by = director.get("by_id")
+ 	var killer = (by as Dictionary).get(killer_id) if by is Dictionary else null
+-	hud.feed(_name(killer, killer_id), _team(killer, killer_id), _name(victim, int(victim.get("id"))), String(victim.get("team")), victim.get_instance_id())   # V64 FEEL1: + the victim's instance id (score events name it)
++	var KF = load("res://fps/v70/killfeednet/killfeednet.gd")   # V70 KILLFEEDNET (killfeednet_v70): a joiner's kill by its name; every line to every joiner (off: as before)
++	var jk: Array = KF.joiner_killer(killer_id)
++	var a: String = _name(killer, killer_id) if jk.is_empty() else String(jk[0])
++	var at: String = _team(killer, killer_id) if jk.is_empty() else String(jk[1])
++	var vb := _name(victim, int(victim.get("id")))
++	hud.feed(a, at, vb, String(victim.get("team")), victim.get_instance_id())   # V64 FEEL1: + the victim's instance id (score events name it)
++	KF.add_local(a, at, vb, String(victim.get("team")))
++	KF.host_line(a, at, vb, String(victim.get("team")), killer_id)
+ 
+ 
+ func _name(s, sid: int) -> String:
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index de701e30..ce9ad69d 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -955,6 +955,10 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			OP_STRIKE:
+ 				_host_strike(from, b)
+ 		return
++	if op == 21:   # V70 KILLFEEDNET (killfeednet_v70) OP_KILLFEED h->c reliable: one kill feed line (killer net id, names, teams); off: ignored
++		if load("res://fps/v67/net/loader.gd").is_client():
++			load("res://fps/v70/killfeednet/killfeednet.gd").join_rx(r)
++		return
+ 	if op == 12:   # LANVEH (Step 5.3) OP_REQSPAWN h->c reliable: a pad vehicle the host made (name, item, transform, buyer): the joiner makes its copy
+ 		load("res://fps/v69/lanveh/lanveh.gd").join_spawn(self, r)
+ 		return
+diff --git a/fps/v70/killfeednet/killfeednet.gd b/fps/v70/killfeednet/killfeednet.gd
+new file mode 100644
+index 00000000..afe0682e
+--- /dev/null
++++ b/fps/v70/killfeednet/killfeednet.gd
+@@ -0,0 +1,112 @@
++## KILLFEEDNET (killfeednet_v70, REFILL 19 update 2, 13 Dec 2026). Fiction: a video game. The one reader of res://data/v70/killfeednet.json.
++## The kill feed shows EVERYONE's kills to ALL players, with names:
++##  - host: feel_director.on_death names a joiner's kill (killer id -2000 - net id, Step 6f-3) with the joiner's roster name (was "?"), then
++##    host_line sends the line to every joiner (survnet OP_KILLFEED 21, reliable): killer net id (0 = the host's player, 65535 = not a player),
++##    the killer's name as everyone else should read it (the host's player: its name, not "YOU"), its team, the victim's name and team.
++##  - joiner: join_rx puts the line in its own feed; its OWN kill reads "YOU".
++## Hit markers are not touched: they stay the shooter's own (hitfeed / feel_bus pay -1000 only, so the host draws none for a joiner's hit).
++## on(): env REACH_KILLFEEDNET_V70=on|off wins, else the data flag (default false). Off: nothing is named or sent, a received line is ignored.
++extends RefCounted
++
++const PATH := "res://data/v70/killfeednet.json"
++const OP_KILLFEED := 21   ## survnet h->c reliable (20 = killcredit OP_EARN; 13/14 = 6f UPLINK/STRIKE)
++const NOT_PLAYER := 65535
++
++static var _on := -1
++static var stats := {"named": 0, "tx": 0, "rx": 0, "rx_mine": 0}
++static var lines: Array = []   ## the last 16 lines this machine added through here (gauges read them): [a, at, b, bt]
++
++
++static func on() -> bool:
++	if _on < 0:
++		var env := OS.get_environment("REACH_KILLFEEDNET_V70").to_lower()
++		if env == "on" or env == "off":
++			_on = 1 if env == "on" else 0
++		else:
++			_on = 0
++			var f := FileAccess.open(PATH, FileAccess.READ)
++			if f != null:
++				var dd = JSON.parse_string(f.get_as_text())
++				if dd is Dictionary and bool((dd.get("flags", {}) as Dictionary).get("killfeednet_v70", false)):
++					_on = 1
++	return _on == 1
++
++
++static func _world():
++	return load("res://fps/v67/net/boot.gd").world
++
++
++## host: [name, team] for a LAN joiner's killer id (-2000 - net id), [] otherwise (or off)
++static func joiner_killer(killer_id: int) -> Array:
++	if not on() or killer_id > -2000:
++		return []
++	var nid := -2000 - killer_id
++	var w = _world()
++	if w != null and is_instance_valid(w):
++		for pid in (w.remotes as Dictionary):
++			var r: Dictionary = w.remotes[pid]
++			if int(r.get("net_id", 0)) == nid:
++				stats.named = int(stats.named) + 1
++				return [String(r.get("name", "Friend")), "player"]
++	stats.named = int(stats.named) + 1
++	return ["Friend", "player"]
++
++
++## host, after its own feed line: the same kill to every joiner
++static func host_line(a: String, at: String, b: String, bt: String, killer_id: int) -> void:
++	if not on() or not load("res://fps/v67/net/loader.gd").is_host():
++		return
++	var sn = load("res://fps/v68/survnet/survnet.gd").node
++	if sn == null or not is_instance_valid(sn):
++		return
++	var kn := NOT_PLAYER
++	var an := a
++	if killer_id == -1000:
++		kn = 0
++		var s = sn.get("session")
++		an = String(s.get("my_name")) if s != null and String(s.get("my_name")) != "" else "Host"
++	elif killer_id <= -2000:
++		kn = clampi(-2000 - killer_id, 0, NOT_PLAYER - 1)
++	var buf: StreamPeerBuffer = sn._buf(OP_KILLFEED)
++	buf.put_u16(kn)
++	buf.put_utf8_string(an.left(48))
++	buf.put_utf8_string(at.left(16))
++	buf.put_utf8_string(b.left(48))
++	buf.put_utf8_string(bt.left(16))
++	sn._to_all(buf, true)
++	stats.tx = int(stats.tx) + 1
++
++
++## joiner: survnet _on_packet op 21. r is a SafeBuf.
++static func join_rx(r) -> void:
++	var kn: int = r.u16()
++	var a: String = r.utf8(64)
++	var at: String = r.utf8(32)
++	var b: String = r.utf8(64)
++	var bt: String = r.utf8(32)
++	if not r.ok or not on():
++		return
++	stats.rx = int(stats.rx) + 1
++	var w = _world()
++	if kn != NOT_PLAYER and kn != 0 and w != null and is_instance_valid(w) and int(w.get("my_net_id")) == kn:
++		a = "YOU"
++		stats.rx_mine = int(stats.rx_mine) + 1
++	add(a, at, b, bt)
++
++
++## host: its own feed line (already drawn by feel_director) kept for gauges; nothing drawn twice
++static func add_local(a: String, at: String, b: String, bt: String) -> void:
++	if not on():
++		return
++	lines.append([a, at, b, bt])
++	while lines.size() > 16:
++		lines.pop_front()
++
++
++static func add(a: String, at: String, b: String, bt: String) -> void:
++	lines.append([a, at, b, bt])
++	while lines.size() > 16:
++		lines.pop_front()
++	var FB = load("res://fps/v64/feel/feel_bus.gd")
++	if FB.live() and FB.d.get("hud") != null:
++		FB.d.hud.feed(a, at, b, bt, 0)
+diff --git a/tests/v70killfeednet/kf_pair.gd b/tests/v70killfeednet/kf_pair.gd
+new file mode 100644
+index 00000000..d97b2d2b
+--- /dev/null
++++ b/tests/v70killfeednet/kf_pair.gd
+@@ -0,0 +1,136 @@
++extends SceneTree
++## KILLFEEDNET pair gauge (killfeednet_v70, REFILL 19 update 2): host + 2 loopback joiners, real ENet, real survnet, real feel kill feed.
++## kf_pair.sh starts them. Host: once both joiners play, it kills 3 live Amalgam soldiers through the real soldier.take_damage, credited to
++## joiner A (-2000 - nid A), joiner B (-2000 - nid B) and its own player (-1000). Then it checks its own feed rows and prints KFH lines.
++## Joiners: print KFJ lines and a verdict: its own kill reads "YOU", the other joiner's kill reads that joiner's name, the host's kill reads
++## the host's name. Hit markers: the host's hit feed must not take a joiner's shot (player_gun(-2000 - nid) false), its own yes.
++## Red: REACH_KILLFEEDNET_V70=off on all three -> FAIL (host rows "?", joiners get nothing). Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const KF := preload("res://fps/v70/killfeednet/killfeednet.gd")
++var demo: Node3D
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(1800.0).timeout.connect(func(): print("KF watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 600000:
++		await process_frame
++	_unpause()
++	print("KF%s loaded, switch %s, feel live %s" % ["H" if L.is_host() else "J", str(KF.on()), str(load("res://fps/v64/feel/feel_bus.gd").live())])
++	if L.is_host():
++		await _host()
++	else:
++		await _join()
++
++func _host() -> void:
++	var s = B.session
++	var th := Time.get_ticks_msec()
++	while s.roster.size() < 3 and Time.get_ticks_msec() - th < 900000:
++		await _secs(1.0)
++	s.start_game()
++	var w = B.world
++	while true:   # both joiners have a body (net id) and have taken snapshots for a while
++		await _secs(1.0)
++		_unpause()
++		w = B.world
++		var ok: bool = w != null and w.remotes.size() >= 2
++		if ok:
++			for pid in w.remotes:
++				ok = ok and int(w.remotes[pid].get("net_id", 0)) > 0
++		if ok:
++			break
++	await _secs(20.0)
++	var who: Array = []   # [killer id, want name on host]
++	for pid in w.remotes:
++		who.append([-2000 - int(w.remotes[pid].net_id), String(w.remotes[pid].name)])
++	who.append([-1000, "YOU"])
++	var d = demo.get("soldiers")
++	var fails: Array = []
++	var FB = load("res://fps/v64/feel/feel_bus.gd")
++	var hud_rows: Array = []
++	for k in who:
++		var near := Vector3.ZERO   # our own victim: a fresh Amalgam grunt by the first soldier there is (survival waves come later)
++		for sd in d.soldiers:
++			if is_instance_valid(sd) and sd.alive:
++				near = (sd as Node3D).global_position
++				break
++		var victim = d.spawn("cov_grunt", "plasma_pistol", near + Vector3(25.0 + 4.0 * who.find(k), 0, 25.0), 0.0)
++		if victim == null:
++			fails.append("could not spawn an Amalgam grunt for %d" % int(k[0]))
++			continue
++		await _secs(0.5)
++		victim.take_damage(100000.0, "torso", (victim as Node3D).global_position + Vector3(0, 1, 5), int(k[0]), "player_rifle")
++		print("KFH killed %s %d by %d (want '%s')" % [String(victim.type_id), int(victim.id), int(k[0]), String(k[1])])
++		await _secs(0.3)   # the HUD feed holds a row 3.5 s: read it right after each kill
++		if FB.live():
++			for r in FB.d.hud.feed_rows:
++				if not hud_rows.has(String(r.get("a", ""))):
++					hud_rows.append(String(r.get("a", "")))
++	var rows: Array = KF.lines.duplicate()
++	print("KFH feed rows %s hud %s" % [str(rows), str(hud_rows)])
++	for k in who:
++		if not hud_rows.has(String(k[1])):
++			fails.append("host feed has no '%s' row" % String(k[1]))
++	var CK = load("res://fps/v68/crewfix/killcredit.gd")
++	if CK.player_gun(int(who[0][0]), "player_rifle"):
++		fails.append("host hit marker would fire for a joiner's shot")
++	if not CK.player_gun(-1000, "player_rifle"):
++		fails.append("host hit marker would not fire for its own shot")
++	print("KFH tx %d named %d" % [int(KF.stats.tx), int(KF.stats.named)])
++	print("KFH RESULT %s %s" % ["PASS" if fails.is_empty() else "FAIL", "; ".join(fails)])
++	await _secs(25.0)
++	quit(0 if fails.is_empty() else 1)
++
++func _join() -> void:
++	var t0 := Time.get_ticks_msec()
++	var me := OS.get_environment("REACH_NET_NAME_V67")
++	var other := OS.get_environment("KF_OTHER")
++	var host := OS.get_environment("KF_HOST")
++	while Time.get_ticks_msec() - t0 < 240000:   # the host kills ~30 s after all three play
++		await _secs(2.0)
++		_unpause()
++		if KF.lines.size() >= 3:
++			break
++	await _secs(3.0)
++	var names: Array = []
++	for l in KF.lines:
++		names.append(String(l[0]))
++	var fails: Array = []
++	for want in ["YOU", other, host]:
++		if not names.has(want):
++			fails.append("no '%s' row" % want)
++	if names.has(me):
++		fails.append("its own kill read '%s', not YOU" % me)
++	var w = B.world
++	print("KFJ %s net id %d rows %s rx %d mine %d" % [me, int(w.get("my_net_id")) if w else -1, str(KF.lines), int(KF.stats.rx), int(KF.stats.rx_mine)])
++	print("KFJ RESULT %s %s" % ["PASS" if fails.is_empty() else "FAIL", "; ".join(fails)])
++	quit(0 if fails.is_empty() else 1)
+diff --git a/tests/v70killfeednet/kf_pair.sh b/tests/v70killfeednet/kf_pair.sh
+new file mode 100755
+index 00000000..6dfe4d6d
+--- /dev/null
++++ b/tests/v70killfeednet/kf_pair.sh
+@@ -0,0 +1,23 @@
++#!/usr/bin/env bash
++# kf_pair.sh <label> <port> [KEY=VAL ...]: KILLFEEDNET 3-process gauge (host + joiners FriendA, FriendB). GODOT=path. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"; O=logs/kf_$label; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1900 "$G" --headless --path . --script res://tests/v70killfeednet/kf_pair.gd ) 2>&1 | grep -a --line-buffered "^KF\|SCRIPT ERROR" > $O/host.txt &
++hp=$!
++for i in $(seq 1 900); do grep -q "KFH loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++for n in A B; do o=B; [ $n = B ] && o=A
++  ( export REACH_SETTINGS_DIR=$sd/$n REACH_SAVES_ROOT_V53=$sd/${n}s REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port REACH_NET_NAME_V67=Friend$n KF_OTHER=Friend$o KF_HOST=Host
++    exec timeout 1800 "$G" --headless --path . --script res://tests/v70killfeednet/kf_pair.gd ) 2>&1 | grep -a --line-buffered "^KF\|SCRIPT ERROR" > $O/join$n.txt &
++  sleep 5
++done
++wait
++grep -h "^KF[HJ] \(RESULT\|killed\|feed\|tx\)\|^KFJ Friend" $O/host.txt $O/joinA.txt $O/joinB.txt
