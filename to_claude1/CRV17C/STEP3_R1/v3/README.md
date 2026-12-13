@@ -82,3 +82,15 @@ Both tools now take `--extra_props <ringshape pieces.json>`: F2 puts no clump wi
   - D1 156 m (r 1,004) and B2 112 m (r 1,457) sit on Beetle paths;
   - E3 118 m and B1 140 m are on survival Beetle lines near Anvil.
 - Option, if the bare entries matter: shrink entry_keep to 90 m (the 20:29Z number). Not done: the ask was 150 m.
+
+## R1 v3.2 (routes 2db1053a, beetle_lines c522bb49, 13 Dec ~21:55Z) -> v32/. **CURRENT: use v32/, not v31/.**
+- The check found the v31 files needed a patch. They had 0 rocks in the v3.2 heavy gates, but 35 F2 and 26 F4 rocks sat within 40 m of the v3.2 Beetle lines.
+- Rerun (no-spokes):
+  - lanes from v3.2 routes;
+  - gates = v3.2 Kilo (711,-462) and Hamlet (-803,283), 78 m, kept by half width + 10 m;
+  - Beetle keep 40 m from beetle_paths_v32.json (the 6 v3.2 beetle_lines + the 12 AA1 walker paths on draft 3);
+  - entry keep 150 m; ringshape d3 pieces kept.
+- F2: 737 moved / 204 clumps. 0 in gates, 0 within 40 m of a Beetle line.
+- F4: 213 clumps, **657 boulders** (426 cleats), **+754,776 tris**. Gates 0, Beetle lines min 40.1 m, entries min 150.5 m.
+- Corridor rocks 17 (PASS). Foot strips 26.
+- Foot hops over 54 m: 7.8 % (p90 34 m). The 150 m entry keep and the 40 m Beetle keep leave those stretches bare.
