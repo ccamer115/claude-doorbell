@@ -1,6 +1,6 @@
 """R1 WHOLE-RING routes v2 (Costa 19:16Z one pass; Claude1 terrain review 19:19Z). Base = pocket E router (CRV17C/R1/E/scripts/pocket_e.py). Fiction: a video game.
 Usage: python3 -I ring_v2.py <ring.pkl> <tree> <outdir>"""
-import json, math, pickle, sys
+import json, math, os, pickle, sys
 import numpy as np
 from scipy import ndimage as ndi
 from skimage.graph import MCP_Geometric
@@ -17,10 +17,16 @@ dm = json.load(open(tree + '/data/v68/ridgefix/desert_map.json')); pois = dm['po
 cp = json.load(open(tree + '/data/v68/ridgefix/cover_plan.json'))
 props = json.load(open(tree + '/data/v68/ridgefix/props.json'))['props']
 # --- clearances
+# tor T5 as moved by X1 (CRV17C/X1/README.md): (528, -1133), ~18 m footprint -> solid for every route
+_ii, _jj = np.mgrid[0:n, 0:n]; OCC = OCC | (np.hypot(-B + _jj * S - 528.0, -B + _ii * S + 1133.0) <= 20.0)
 veh_block = (SL >= 22) | OCC
 foot_block = (SL >= 38) | OCC
-clr_v = ndi.distance_transform_edt(~veh_block) * S      # m to the nearest vehicle blocker
-clr_f = ndi.distance_transform_edt(~foot_block) * S
+# v3: clearances from the game's real 2 m nav grids (Y1 ring_gates method: sampler-triangle slope over the class limit, or a nav prop + 0.5 m,
+# is closed; wraith 22 deg for every vehicle lane, soldier 38 deg for foot), min-pooled onto this 4 m grid. Built by realw.py (incl. T5 at its X1 spot).
+_rw = np.load(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), 'realw', 'clr2.npz'))
+_o = int((float(_rw['half']) - B - 2.0) / 2.0)
+def _pool(a2): a2 = a2[_o:_o + 2 * n, _o:_o + 2 * n]; return np.minimum(np.minimum(a2[0::2, 0::2], a2[1::2, 0::2]), np.minimum(a2[0::2, 1::2], a2[1::2, 1::2])).astype(np.float64)
+clr_v = _pool(_rw['wraith']); clr_f = _pool(_rw['soldier'])
 # pads are kept as they are: no route inside a pad except its end point
 padmask = np.zeros_like(OCC)
 I, J = np.mgrid[0:n, 0:n]; X = -B + J * S; Z = -B + I * S

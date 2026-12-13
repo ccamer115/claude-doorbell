@@ -23,26 +23,34 @@ for bdeg in (225, 315, 30, 80, 140):
 for lab, bdeg in (('A  north: open vehicle ground', 270), ('B  NE neck', 345), ('C  SE canyon', 55), ('D  south butte', 110), ('E  W wreck field', 182)):
     t = math.radians(bdeg); ax.text(2100 * math.cos(t), 2100 * math.sin(t), lab, fontsize=10, ha='center', va='center', weight='bold', bbox=dict(fc='white', alpha=0.8, ec='none'))
 col = {'short_risky': '#d7191c', 'lane': '#d7191c', 'safer': '#2b83ba', 'foot': '#ff9f1c'}
+named = set()
 for r in dr['routes']:
     P = r['_P']; v = r['mode'] == 'vehicle'
     if v: ax.plot(P[:, 0], P[:, 1], color=col[r['kind']], lw=7, alpha=0.18, solid_capstyle='round')
     ax.plot(P[:, 0], P[:, 1], color=col[r['kind']], lw=2.2 if v else 1.3, ls='-' if v else (0, (3, 1.5)))
     pk = r['pinch']; ax.plot(pk['x'], pk['z'], marker='D', color=col[r['kind']], ms=7 if v else 5, mec='k')
+    for q in pk.get('posts', []): ax.add_patch(plt.Circle((q['x'], q['z']), max(q['footprint_radius_m'], 8), color='#4d004b' if v else '#b35806', alpha=0.85))
+    if v and pk['name'] not in named:
+        named.add(pk['name']); ax.annotate(pk['name'], (pk['x'], pk['z']), xytext=(12, -12), textcoords='offset points', fontsize=8, weight='bold', color='#4d004b', bbox=dict(fc='#fff7bc', alpha=0.85, ec='none', pad=1))
     if r['kind'] in ('short_risky', 'lane'):
         k = len(P) // 3; ax.text(P[k, 0], P[k, 1], r['id'].split('-')[0], fontsize=10, weight='bold', color='k', bbox=dict(fc='white', alpha=0.7, ec='none', pad=1))
-mk = {'pedestal rock': ('o', '#8c510a'), 'tor': ('^', '#7b3294'), 'hull piece': ('s', '#404040')}
+mk = {'low shelf piece': ('v', '#a6611a'), 'pedestal rock': ('o', '#8c510a'), 'tor': ('^', '#7b3294'), 'hull piece': ('s', '#404040')}
 for p in dr['proposed']:
     m, c = mk[p['type']]; ax.plot(p['x'], p['z'], marker=m, color=c, ms=5, mec='yellow', mew=0.8)
 for c in dr['calls2']:
     if c['kind'].startswith('tor'): ax.plot(c['x'], c['z'], marker='*', color='m', ms=13, mec='k'); ax.text(c['x'] + 35, c['z'], c['name'].replace('Tor ', ''), fontsize=7, color='m', weight='bold')
 for g in dr['gates']: ax.add_patch(plt.Circle((g['x'], g['z']), 18, color='m', alpha=0.6))
+for hg in dr.get('heavy', []):
+    for q in hg['posts']: ax.add_patch(plt.Circle((q['x'], q['z']), 14, color='#000000', alpha=0.85))
+    ax.annotate(hg['name'] + ' (75-80 m)', (hg['x'], hg['z']), xytext=(12, 12), textcoords='offset points', fontsize=8, weight='bold', color='k', bbox=dict(fc='#fdae61', alpha=0.9, ec='none', pad=1))
+th = np.radians(np.linspace(-5, 95, 60)); ax.fill(np.r_[0, 525 * np.cos(th), 0], np.r_[0, 525 * np.sin(th), 0], color='#d01c8b', alpha=0.10); ax.text(380, 300, 'Titan Beetle\nkeep-out', fontsize=7, color='#d01c8b')
 for m in dr['masses']: ax.plot(m['x'], m['z'], marker='h', color='#1a9641', ms=13, mec='k'); ax.text(m['x'] + 30, m['z'] + 30, 'mass ' + m['pair'], fontsize=7, color='#1a9641', weight='bold')
 h = [Line2D([], [], color=col['short_risky'], lw=2.2, label='vehicle: short risky lane (links: the one lane)'), Line2D([], [], color=col['safer'], lw=2.2, label='vehicle: safer lane (own Anvil arrival >= 300 m away)'),
-     Line2D([], [], color=col['foot'], lw=1.3, ls=(0, (3, 1.5)), label='foot cut (20-60 m off the lane)'), Line2D([], [], marker='D', ls='', color='gray', mec='k', label='pinch (edge approaches 600-1,100 m out)'),
+     Line2D([], [], color=col['foot'], lw=1.3, ls=(0, (3, 1.5)), label='foot cut (20-60 m off the lane)'), Line2D([], [], marker='D', ls='', color='gray', mec='k', label='pinch (yellow label = name); dark dots = its 2 staggered posts'),
      Line2D([], [], marker='*', ls='', color='m', mec='k', ms=12, label='tor (F5; T1+T3 = B gate posts, T5 moved)'), Line2D([], [], marker='h', ls='', color='#1a9641', mec='k', ms=11, label='designed mass splitting a pair'),
      Line2D([], [], marker='o', ls='', color='#8c510a', mec='yellow', label='PROPOSED pedestal rock'), Line2D([], [], marker='^', ls='', color='#7b3294', mec='yellow', label='PROPOSED tor'),
-     Line2D([], [], marker='s', ls='', color='#404040', mec='yellow', label='PROPOSED hull piece'), Line2D([], [], ls='--', color='white', label='pad edge (radius pad_m)')]
+     Line2D([], [], marker='s', ls='', color='#404040', mec='yellow', label='PROPOSED hull piece'), Line2D([], [], marker='v', ls='', color='#a6611a', mec='yellow', label='PROPOSED low shelf piece (pocket A)'), Line2D([], [], ls='--', color='white', label='pad edge (radius pad_m)')]
 ax.legend(handles=h, loc='lower right', fontsize=8, framealpha=0.88)
 ax.set_xlim(X0, X1); ax.set_ylim(Z1, Z0)
-ax.set_title('R1 whole 2 km ring, pockets A-E: DRAFT routes on today\'s ground (Rim v4 + ridgefix props), v2 after the pocket E review\nnorth up (-z), Anvil at 0,0, metres. Claude2 cloud draft, nothing built. Fiction: a video game.', fontsize=11)
+ax.set_title('R1 whole 2 km ring, pockets A-E: DRAFT routes on today\'s ground (Rim v4 + ridgefix props), v3 after the 19:53Z review (merged trunks, Butte Gate, staggered pinch posts)\nnorth up (-z), Anvil at 0,0, metres. Claude2 cloud draft, nothing built. Fiction: a video game.', fontsize=11)
 ax.set_xlabel('x (m, east)'); ax.set_ylabel('z (m, south)'); plt.tight_layout(); plt.savefig(outp)
