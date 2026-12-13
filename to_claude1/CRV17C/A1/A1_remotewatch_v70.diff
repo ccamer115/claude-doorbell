@@ -1,0 +1,300 @@
+diff --git a/data/v70/remotewatch.json b/data/v70/remotewatch.json
+new file mode 100644
+index 00000000..8cf3efd0
+--- /dev/null
++++ b/data/v70/remotewatch.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 REMOTEWATCH (CRV17C A1; CRV-02 Astra #3): the host's desert collision tiles also stream round every joiner's body (held bodies too). Reader fps/v70/remotewatch/remotewatch.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_REMOTEWATCH_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "remotewatch_v70": true
++ }
++}
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index b4ad40e2..d41feba8 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -16,6 +16,7 @@ extends Node
+ 
+ const L := preload("res://fps/v67/net/loader.gd")
+ const C := preload("res://fps/v67/net/codec.gd")
++const RemoteWatchV70 := preload("res://fps/v70/remotewatch/remotewatch.gd")   # V70 REMOTEWATCH (CRV17C A1, Astra #3): joiner bodies get desert hit tiles
+ const S := preload("res://fps/v67/net/session.gd")
+ const Infantry := preload("res://fps/actors/infantry/controller.gd")
+ const Soldier := preload("res://fps/merge02/soldier.gd")
+@@ -378,6 +379,9 @@ func _add_remote(pid: int) -> void:
+ 		var land: Vector3 = dn.spawn_at if String(dn.state) == "play" else dn._spawn_point()
+ 		at = land + off
+ 		print("NET host: %s joined during the host's drop-in (%s): body placed at the landing spot" % [nm, String(dn.state)])
++	if RemoteWatchV70.on():   # V70 REMOTEWATCH: the body's ground tiles exist before the floor ray (off: the ray finds only tiles some other body made)
++		body.global_position = at + Vector3.UP * 0.3
++		RemoteWatchV70.add(game, body)
+ 	var q := PhysicsRayQueryParameters3D.create(at + Vector3.UP * 3.0, at - Vector3.UP * 20.0, body.collision_mask)   # NETFIX: one ray down onto whatever the body stands on (its own mask: terrain, building floors, walk fills)
+ 	var hit := (game.player as Node3D).get_world_3d().direct_space_state.intersect_ray(q)
+ 	if not hit.is_empty():
+@@ -494,6 +498,8 @@ func on_proxy_hit(nid: int, dmg: float, shooter_id: int) -> void:
+ func _host_tick(dt: float) -> void:
+ 	# joiners' bodies: one input a tick each (the host's own body was ticked by the game)
+ 	var log_now := OS.get_environment("NET_PRED_DUMP") == "1" and tick_n % maxi(1, phys_hz) == 0
++	if RemoteWatchV70.on():   # V70 REMOTEWATCH (CRV17C A1): every joiner body (and held body) keeps its desert hit tiles; gone bodies leave the list
++		RemoteWatchV70.sync(game, remotes, held)
+ 	for pid in remotes:
+ 		var r: Dictionary = remotes[pid]
+ 		var body: CharacterBody3D = r.body
+diff --git a/fps/v70/remotewatch/remotewatch.gd b/fps/v70/remotewatch/remotewatch.gd
+new file mode 100644
+index 00000000..9607b3fb
+--- /dev/null
++++ b/fps/v70/remotewatch/remotewatch.gd
+@@ -0,0 +1,85 @@
++## V70 REMOTEWATCH (remotewatch_v70, CRV17C A1; CRV-02 Astra #3 "a remote walker can lose the ground"). Fiction: a video game.
++## The desert's hit tiles (fps/v66/desert/terrain_collide.gd) exist only round WATCHED bodies. desert_game_node.gd watches the host's player and
++## every vehicle; the host's body for a joiner (fps/v67/net/world.gd _add_remote, a CharacterBody3D the host moves with the joiner's inputs) was
++## never watched. A joiner walking more than one tile ring (~200-320 m) from the host and every vehicle had its floor freed under it on the host:
++## the host body fell, the joiner's own prediction still had ground.
++## On: once a host tick, every live joiner body and every held (dropped, in grace) body is on the watch list, and a body that left both
++## (freed, despawned) is taken off it. A new body's tiles are made at once (before the spawn floor ray). OFF = exactly the old code.
++## Default ON in data/v70/remotewatch.json; env REACH_REMOTEWATCH_V70=off (PLAY_SAFE.bat) wins.
++extends RefCounted
++
++const PATH := "res://data/v70/remotewatch.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_REMOTEWATCH_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("remotewatch_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## the desert's collision streamer under this game (null off the desert). Same lookup as fps/v66/c1/mapteleport.gd, without its tree walk.
++static func collide_of(game: Node) -> Node:
++	if game == null or not is_instance_valid(game):
++		return null
++	var node = game.get_node_or_null("DesertGame")
++	var col = node.get("collide") if node != null else null
++	if col is Node and is_instance_valid(col) and col.has_method("watch"):
++		return col
++	return null
++
++
++## one new body: watched, and its tiles made now (so the spawn floor ray in _add_remote has ground under a far body)
++static func add(game: Node, body: Node3D) -> void:
++	var col = collide_of(game)
++	if col == null or body == null or not is_instance_valid(body):
++		return
++	col.watch(body)
++	col.refresh()
++
++
++## once a host tick: the watch list holds every live joiner body and every held body; NetBody entries no longer in either go.
++## Returns how many bodies were added (gauges).
++static func sync(game: Node, remotes: Dictionary, held: Dictionary) -> int:
++	var col = collide_of(game)
++	if col == null:
++		return 0
++	var want: Array = []
++	for pid in remotes:
++		var b = (remotes[pid] as Dictionary).get("body")
++		if b is Node3D and is_instance_valid(b):
++			want.append(b)
++	for nm in held:
++		var b = (held[nm] as Dictionary).get("body")
++		if b is Node3D and is_instance_valid(b):
++			want.append(b)
++	var added := 0
++	for b in want:
++		if not col.watched.has(b):
++			col.watch(b)
++			added += 1
++	for i in range(col.watched.size() - 1, -1, -1):   # freed bodies, or joiner bodies no longer anyone's (the player and vehicles are never touched)
++		var w = col.watched[i]
++		if not is_instance_valid(w):
++			col.watched.remove_at(i)
++		elif bool((w as Node).get_meta("remotewatch_v70", false)) and not want.has(w):
++			col.watched.remove_at(i)
++	for b in want:
++		(b as Node).set_meta("remotewatch_v70", true)
++	return added
+diff --git a/tests/v70remotewatch/ri_remotewatch.gd b/tests/v70remotewatch/ri_remotewatch.gd
+new file mode 100644
+index 00000000..74745112
+--- /dev/null
++++ b/tests/v70remotewatch/ri_remotewatch.gd
+@@ -0,0 +1,160 @@
++## V70 REMOTEWATCH gauge (CRV17C A1, CRV-02 Astra #3). Headless: godot --headless --path . --script res://tests/v70remotewatch/ri_remotewatch.gd [-- --control=off]
++## Real fps/v66/desert/terrain_collide.gd (the desert's hit-tile streamer) under a stand-in game's "DesertGame" node, real fps/v67/net/world.gd
++## _host_tick() driving a joiner body with queued inputs (the body is a stand-in CharacterBody3D: capsule, gravity, move_and_slide).
++## The host's player stands at the origin and is the only body desert_game_node.gd would watch.
++##   WALK  the joiner walks +x to 1,500 m (far past the host's tile ring): it must still stand on the floor there (y > -2 m, on_floor).
++##   HELD  the joiner drops (body moves to `held`, as _on_peer_left does) 1,500 m out: 60 ticks later its tile must still exist.
++##   GONE  the held body's grace ends (freed, out of `held`): no joiner body left on the watch list; the host's player still on it.
++##   SPAWN a frozen joiner body made 2,000 m out (the _add_remote hook + world.gd's frozen floor-ray loop): it must unfreeze onto the floor within 120 ticks.
++## --control=off: the same rows with env REACH_REMOTEWATCH_V70=off, the red control (must FAIL WALK, HELD and SPAWN). Fiction: a video game.
++extends SceneTree
++
++const RW := preload("res://fps/v70/remotewatch/remotewatch.gd")
++const Collide := preload("res://fps/v66/desert/terrain_collide.gd")
++
++var fails: Array = []
++var game: Node3D
++var col: Node3D
++var w: Node
++var body: CharacterBody3D
++var drv: Node
++var phase := "walk"
++var t := 0
++var max_refresh_ms := 0.0
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	if off:
++		OS.set_environment("REACH_REMOTEWATCH_V70", "off")   # the real off switch (PLAY_SAFE.bat)
++	else:
++		OS.unset_environment("REACH_REMOTEWATCH_V70")   # no env: the data default (ON)
++	RW.reset()
++	print("REMOTEWATCH gauge, %s: switch reads %s" % ["env REACH_REMOTEWATCH_V70=off (red control)" if off else "env unset, data default", "ON" if RW.on() else "OFF"])
++	_build.call_deferred()
++
++
++func _build() -> void:
++	game = Node3D.new()
++	game.name = "GameStub"
++	game.set_script(_stub("extends Node3D\nvar player\nvar vehicles = []\n"))
++	root.add_child(game)
++	var dg := Node3D.new()
++	dg.name = "DesertGame"
++	dg.set_script(_stub("extends Node3D\nvar collide\n"))
++	game.add_child(dg)
++	col = Collide.new()
++	dg.add_child(col)
++	dg.collide = col
++	var pl := CharacterBody3D.new()
++	pl.name = "HostPlayer"
++	game.add_child(pl)
++	pl.global_position = Vector3(0, 1, 0)
++	game.player = pl
++	col.watch(pl)   # what desert_game_node.gd setup() does
++	col.refresh()
++	body = CharacterBody3D.new()
++	body.name = "NetBody_2"
++	body.set_script(_stub("extends CharacterBody3D\nvar eye: Node3D\nfunc _init():\n\teye = Node3D.new()\n\tadd_child(eye)\n\tvar cs := CollisionShape3D.new()\n\tvar c := CapsuleShape3D.new()\n\tc.radius = 0.35\n\tc.height = 1.8\n\tcs.shape = c\n\tcs.position.y = 0.9\n\tadd_child(cs)\n\tcollision_layer = 0\n\tcollision_mask = 1\nfunc tick(dt: float, cmd: Dictionary) -> void:\n\tvar mv: Vector2 = cmd.move\n\tvelocity.x = mv.x * 120.0\n\tvelocity.z = 0.0\n\tvelocity.y = 0.0 if is_on_floor() else velocity.y - 9.8 * dt\n\tmove_and_slide()\n"))
++	game.add_child(body)
++	body.global_position = Vector3(10, 0.3, 0)
++	var ses := Node.new()
++	ses.set_script(_stub("extends Node\nvar sent := 0\nvar roster := {}\nvar role := \"host\"\nfunc send(_a, _b, _c, _d): sent += 1\n"))
++	root.add_child(ses)
++	w = load("res://fps/v67/net/world.gd").new()   # NOT in the tree: its _host_tick is driven below, after the tile streamer's tick
++	w.game = game
++	w.session = ses
++	w.role = "host"
++	w.tick_n = 1   # never a snapshot tick (snap every 3rd)
++	w.proxy_dir = Node3D.new()
++	w.proxy_dir.set_script(_stub("extends Node3D\nvar by_id := {}\nfunc note_state(_n, _d): pass\nfunc note_despawn(_n): pass\n"))
++	w.remotes[7] = {"name": "Alex", "net_id": 2, "body": body, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 100.0, "hit_t": [], "frozen": false}
++	drv = Node.new()
++	drv.name = "Driver"
++	drv.set_script(_stub("extends Node\nvar cb: Callable\nfunc _physics_process(dt):\n\tcb.call(dt)\n"))
++	drv.cb = _tick
++	root.add_child(drv)   # after GameStub: the tile streamer's _physics_process runs first each tick, as in the game
++
++
++func _tick(dt: float) -> void:
++	t += 1
++	var t0 := Time.get_ticks_usec()
++	if phase == "walk":
++		var r: Dictionary = w.remotes[7]
++		if body.global_position.x < 1500.0:
++			(r.q as Array).append({"seq": t, "yaw": 0.0, "pitch": 0.0, "b": 0, "mx": 127, "my": 0})
++		w._host_tick(dt)
++		max_refresh_ms = maxf(max_refresh_ms, (Time.get_ticks_usec() - t0) / 1000.0)
++		if body.global_position.x >= 1500.0 and int(r.get("settle", 0)) < 30 or body.global_position.y < -50.0 or t > 2000:
++			r["settle"] = int(r.get("settle", 0)) + 1
++		if int(r.get("settle", 0)) >= 30 or body.global_position.y < -50.0 or t > 2000:
++			var p := body.global_position
++			var ok: bool = p.x >= 1500.0 and p.y > -2.0 and body.is_on_floor()
++			print("REMOTEWATCH WALK %s: joiner body at %s on_floor %s after %d ticks (host at origin; tiles live %d, built %d; watched %d; max host tick %.1f ms)" % ["PASS" if ok else "FAIL", str(p.snapped(Vector3.ONE * 0.1)), str(body.is_on_floor()), t, col.tiles.size(), col.built_total, col.watched.size(), max_refresh_ms])
++			if not ok:
++				fails.append("WALK")
++			# HELD: what _on_peer_left does (remotes -> held); put the body back on the ground 1,500 m out so HELD is judged on its own
++			body.global_position = Vector3(1500.0, 0.3, 0.0)
++			body.velocity = Vector3.ZERO
++			w.held["Alex"] = {"nid": 2, "body": body, "hp": 40.0, "gen": 1, "frozen": false}
++			w.remotes.erase(7)
++			w.remotes[8] = {"name": "Bo", "net_id": 3, "body": null, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 100.0, "hit_t": [], "frozen": false}   # another joiner (body not made yet) keeps _host_tick's remote loop running
++			phase = "held"
++			t = 0
++	elif phase == "held":
++		w._host_tick(dt)
++		if t >= 60:
++			var k: Vector2i = Collide.tile_of(body.global_position.x, body.global_position.z)
++			var ok: bool = col.tiles.has(k) and col.watched.has(body)
++			print("REMOTEWATCH HELD %s: held body at x %.0f, its tile %s %s, on watch list %s" % ["PASS" if ok else "FAIL", body.global_position.x, str(k), "live" if col.tiles.has(k) else "FREED", str(col.watched.has(body))])
++			if not ok:
++				fails.append("HELD")
++			w.held.erase("Alex")   # grace over: _on_peer_left's timer erases and frees
++			body.queue_free()
++			phase = "gone"
++			t = 0
++	elif phase == "gone":
++		w._host_tick(dt)
++		if t >= 5:
++			var net_left := 0
++			for b in col.watched:
++				if not is_instance_valid(b) or String((b as Node).name).begins_with("NetBody"):
++					net_left += 1
++			var ok: bool = net_left == 0 and col.watched.has(game.player)
++			print("REMOTEWATCH GONE %s: joiner entries left on watch list %d, host player watched %s (watched %d)" % ["PASS" if ok else "FAIL", net_left, str(col.watched.has(game.player)), col.watched.size()])
++			if not ok:
++				fails.append("GONE")
++			phase = "spawn"
++			t = 0
++	elif phase == "spawn":
++		# a joiner body made 2,000 m from the host and every vehicle, frozen as _add_remote makes it (NETFIX2): world.gd's frozen loop casts a
++		# floor ray each tick and unfreezes the body onto what it hits. No tile there = the ray never hits = the body stays frozen (Astra #4's case too).
++		if t == 1:
++			var nb: CharacterBody3D = CharacterBody3D.new()
++			nb.name = "NetBody_3"
++			nb.collision_mask = 1
++			game.add_child(nb)
++			nb.global_position = Vector3(-2000.0, 0.3, 0.0)
++			set_meta("spawn_before", col.tiles.has(Collide.tile_of(-2000.0, 0.0)))
++			if RW.on():   # the _add_remote hook, as written in world.gd
++				RW.add(game, nb)
++			w.remotes[9] = {"name": "Cy", "net_id": 4, "body": nb, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 100.0, "hit_t": [], "frozen": true}
++			return
++		w._host_tick(dt)
++		var r: Dictionary = w.remotes[9]
++		if not bool(r.frozen) or t >= 120:
++			var nb: CharacterBody3D = r.body
++			var ok: bool = not bool(get_meta("spawn_before")) and not bool(r.frozen)
++			print("REMOTEWATCH SPAWN %s: frozen body at x -2000 (no tile there before: %s) %s" % ["PASS" if ok else "FAIL", str(not bool(get_meta("spawn_before"))), ("unfrozen on the floor at y %.2f after %d ticks" % [nb.global_position.y, t - 1]) if not bool(r.frozen) else "STILL FROZEN after %d ticks" % (t - 1)])
++			if not ok:
++				fails.append("SPAWN")
++			phase = "done"
++			print("REMOTEWATCH RESULT %s" % ("PASS" if fails.is_empty() else "FAIL " + " ".join(fails)))
++			quit(0 if fails.is_empty() else 1)
