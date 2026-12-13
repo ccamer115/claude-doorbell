@@ -1,0 +1,341 @@
+diff --git a/data/v70/heldtoken.json b/data/v70/heldtoken.json
+new file mode 100644
+index 00000000..e24b36d6
+--- /dev/null
++++ b/data/v70/heldtoken.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 HELDTOKEN (backlog A3, CRV-02 Astra #6): a dropped LAN player's held body goes back only to the same name AND the same machine token. Reader fps/v70/heldtoken/heldtoken.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_HELDTOKEN_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "heldtoken_v70": true
++ }
++}
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index bbabaaec..2978944e 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -8,6 +8,7 @@ extends Node
+ const L := preload("res://fps/v67/net/loader.gd")
+ const JoinCode := preload("res://fps/v67/net/joincode.gd")
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
++const HeldToken := preload("res://fps/v70/heldtoken/heldtoken.gd")   # V70 HELDTOKEN (A3, Astra #6): the joiner's machine token in HELLO
+ 
+ const PROTO := 2      # NET_V67 CORE (Claude1, 2 Dec): 2 = + 26 SHOT, 27 HIT (a proto-1 joiner is refused with the build message below)
+ const CH_CTRL := 0
+@@ -52,7 +53,8 @@ var address := ""
+ var port := 0
+ var connected := false
+ var is_started := false
+-var roster: Dictionary = {}                 ## peer id -> {name}
++var roster: Dictionary = {}                 ## peer id -> {name} (host, heldtoken_v70 on: + token; never sent: the roster packet carries names only)
++var held_view: Callable                      ## host: world.gd's held bodies (name -> {.., token}); heldtoken_v70: a name held for another machine is taken
+ var chat_log: Array = []                    ## lines as shown
+ var chat_seq := 0
+ var _pending_chat: Dictionary = {}          ## my client_ms stamp -> text (client) / seq -> sent ms (host)
+@@ -279,6 +281,8 @@ func _on_peer_connected(id: int) -> void:
+ 		var b := buf(T_HELLO)
+ 		b.put_u16(wire_proto())   # V67 VEHNET: proto 3 while vehnet is on (a proto-2 build would draw vehicles that never move)
+ 		b.put_utf8_string(my_name)
++		if HeldToken.on():
++			b.put_utf8_string(HeldToken.my_token())   # V70 HELDTOKEN: after the name, so a host with the switch off reads the same HELLO as before
+ 		connected = true          # ENet's link is up; the host answers HELLO with WELCOME
+ 		send(1, b.data_array, CH_CTRL, true)
+ 		say("NET join: link up to %s:%d after %d ms" % [address, port, now_ms() - t_connect])
+@@ -359,12 +363,18 @@ func _on_peer_disconnected(id: int) -> void:
+ 	peer_left.emit(id)
+ 
+ 
+-## A name no other CONNECTED peer has (the host counts). A dropped player's held name is free, so a rejoin under it gets its own body back.
+-func _unique_name(nm: String, from: int) -> String:
++## A name no other CONNECTED peer has (the host counts). A dropped player's held name is free, so a rejoin under it gets its own body back
++## (heldtoken_v70 on: free only to the machine it was held for).
++func _unique_name(nm: String, from: int, tok: String = "") -> String:
+ 	var taken := {}
+ 	for id in roster:
+ 		if int(id) != from:
+ 			taken[String(roster[id].name).to_lower()] = true
++	if HeldToken.on() and held_view.is_valid():   # V70 HELDTOKEN: a name held for ANOTHER machine is taken too (its owner may still come back)
++		var hv: Dictionary = held_view.call()
++		for hn in hv:
++			if not HeldToken.owns(hv[hn], tok):
++				taken[String(hn).to_lower()] = true
+ 	if not taken.has(nm.to_lower()):
+ 		return nm
+ 	for k in range(2, 100):
+@@ -388,6 +398,11 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			var nm := r.utf8(64).strip_edges().substr(0, 24)
+ 			if not r.ok:
+ 				return
++			var tok := ""
++			if HeldToken.on() and r.avail() > 0:
++				tok = r.utf8(64)       # V70 HELDTOKEN: optional; a HELLO without it (joiner switch off) is "" and keeps the old name rule
++				if not r.ok:
++					return
+ 			if proto != wire_proto() and L.control() != "noproto":   # V67 VEHNET: proto 3 while vehnet is on (a proto-2 build would draw vehicles that never move)
+ 				var rb := buf(T_REFUSE)
+ 				rb.put_utf8_string("this build speaks net %d, the host %d: use the same build" % [proto, wire_proto()])   # V67 VEHNET: proto 3 while vehnet is on (a proto-2 build would draw vehicles that never move)
+@@ -401,8 +416,8 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				return
+ 			if nm == "":
+ 				nm = "Player %d" % roster.size()
+-			nm = _unique_name(nm, from)   # 12 Dec: two machines with the same name get "Name 2" (a rejoin under a free name still finds its body)
+-			roster[from] = {"name": nm}
++			nm = _unique_name(nm, from, tok)   # 12 Dec: two machines with the same name get "Name 2" (a rejoin under a free name still finds its body)
++			roster[from] = {"name": nm, "token": tok} if HeldToken.on() else {"name": nm}
+ 			var w := buf(T_WELCOME)
+ 			w.put_u32(from)
+ 			w.put_utf8_string(host_name)
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index c3b6043b..1f9e31fd 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -106,6 +106,7 @@ var net_shot_packets_sent := 0        ## host: shot packets sent (one per broadc
+ var net_shot_bytes_sent := 0          ## host: their bytes (type byte included; per broadcast, so the wire carries this x joiners)
+ var hits_in := {"applied": 0}         ## host: HIT claims by outcome (applied / refused: <reason>)
+ var hit_log: Array = []               ## host: [outcome, claim] (the gauge reads the planted claim's)
++const HeldToken := preload("res://fps/v70/heldtoken/heldtoken.gd")   # V70 HELDTOKEN (A3, Astra #6): a held body goes back to the same machine only
+ var held: Dictionary = {}             ## host: name -> {nid, body, hp, gen}: a dropped player's body, kept grace_s for a rejoin under the same name
+ var _held_gen := 0
+ var shots_rx: Dictionary = {}         ## joiner: SHOT ids drawn
+@@ -152,6 +153,7 @@ func setup(g: Node, s: Node) -> void:
+ 	s.peer_left.connect(_on_peer_left)
+ 	if role == "host":
+ 		s.load_ready = _loaded_here
++		s.held_view = func(): return held      # V70 HELDTOKEN: session._unique_name sees who each held name is kept for
+ 		s.started.connect(func(): _host_start_ms = now_ms())
+ 		proxy_dir = Node3D.new()
+ 		proxy_dir.name = "NetProxiesV67"
+@@ -342,6 +344,8 @@ func _on_peer_left(pid: int) -> void:
+ 	var nm := String(r.name)
+ 	if L.control() != "newbody":
+ 		held[nm] = {"nid": nid, "body": body, "hp": float(r.get("hp", 100.0)), "gen": gen, "frozen": bool(r.get("frozen", false))}   # rebuild (Astra): a body held during the opening drop stays frozen until a floor
++		if HeldToken.on():
++			held[nm]["token"] = String(r.get("token", ""))    # V70 HELDTOKEN: whose machine this body is kept for
+ 	print("NETREJOIN host: %s dropped, body %d held %.0f s" % [nm, nid, float(L.value("grace_s", 30))])
+ 	get_tree().create_timer(float(L.value("grace_s", 30))).timeout.connect(func():
+ 		if held.has(nm) and int(held[nm].gen) != gen:
+@@ -359,7 +363,7 @@ func _on_peer_left(pid: int) -> void:
+ 
+ func _add_remote(pid: int) -> void:
+ 	var nm := String(session.roster.get(pid, {}).get("name", "Player"))
+-	if held.has(nm) and is_instance_valid(held[nm].body):
++	if _held_for(pid, nm):
+ 		_rejoin(pid, nm)
+ 		return
+ 	var nid := next_player_id
+@@ -385,6 +389,8 @@ func _add_remote(pid: int) -> void:
+ 	body.sync_camera()
+ 	body.collision_layer = 0      # NET_V67 CORE: rounds go to the proxy's hit boxes below, not the walking body (layer 2 is the HOST player's in MASK_SHOT)
+ 	remotes[pid] = {"name": nm, "net_id": nid, "body": body, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 100.0, "hit_t": [], "frozen": true}   # NETFIX2: frozen until the host's drop-in is done and a floor ray hits under it
++	if HeldToken.on():
++		remotes[pid]["token"] = String(session.roster.get(pid, {}).get("token", ""))   # V70 HELDTOKEN: kept with the body for a later hold
+ 	_spawn_player(pid, nid, nm, body)
+ 	for k in spawned:
+ 		_send_spawn(pid, int(k))
+@@ -410,6 +416,22 @@ static func _join_offset(nid: int, gb: Basis) -> Vector3:
+ 	return gb.x * o.x + gb.z * o.z
+ 
+ 
++## the joiner pid takes back the body held under nm (NET_V67 CORE item 3; V70 HELDTOKEN adds the machine token check)
++func _held_for(pid: int, nm: String) -> bool:
++	return held.has(nm) and is_instance_valid(held[nm].body) and held_is_theirs(pid, nm)
++
++
++## V70 HELDTOKEN (A3, Astra #6): the body held under nm is this joiner's (same machine token). Off: the name alone decides (old rule).
++func held_is_theirs(pid: int, nm: String) -> bool:
++	if not HeldToken.on() or not held.has(nm):
++		return true
++	var tok := String(session.roster.get(pid, {}).get("token", ""))
++	if HeldToken.owns(held[nm], tok):
++		return true
++	print("HELDTOKEN host: %s (peer %d) is not the machine body %d is held for: a new body; the held one waits for its owner" % [nm, pid, int(held[nm].nid)])
++	return false
++
++
+ ## NET_V67 CORE (item 3): the same player back inside grace_s: the held body, net id and hit points are theirs again
+ func _rejoin(pid: int, nm: String) -> void:
+ 	var h: Dictionary = held[nm]
+@@ -417,6 +439,8 @@ func _rejoin(pid: int, nm: String) -> void:
+ 	var nid := int(h.nid)
+ 	var body: CharacterBody3D = h.body
+ 	remotes[pid] = {"name": nm, "net_id": nid, "body": body, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": float(h.hp), "hit_t": [], "frozen": bool(h.get("frozen", false))}
++	if HeldToken.on():
++		remotes[pid]["token"] = String(h.get("token", ""))
+ 	if bool(h.get("frozen", false)):
+ 		print("NETREJOIN host: %s back during the drop: body %d stays frozen until a floor is under it" % [nm, nid])
+ 	spawned[nid]["peer"] = pid
+diff --git a/fps/v70/heldtoken/heldtoken.gd b/fps/v70/heldtoken/heldtoken.gd
+new file mode 100644
+index 00000000..ab368754
+--- /dev/null
++++ b/fps/v70/heldtoken/heldtoken.gd
+@@ -0,0 +1,56 @@
++## V70 HELDTOKEN (heldtoken_v70, backlog A3; CRV-02 Astra #6 "held bodies keyed by name alone").
++## Before: the host keeps a dropped joiner's body grace_s (30 s) under the player's NAME (world.gd held[name]), and session._unique_name treats a
++## held name as free. So a DIFFERENT machine joining as "Alex" inside the grace window got the old Alex's body, place and hit points.
++## On: every joiner sends a machine token after its name in HELLO (16 hex chars, made once and kept in user://net_token_v70.txt, so the same
++## machine keeps it across an early re-join and a game restart). The host keeps it in roster[pid].token (never sent to anyone: the roster packet
++## carries names only), stores it with the held body, and gives the body back only when name AND token match. A different machine under a held
++## name is named "Alex 2" (the held name is taken for it) and gets a new body; the held body stays for its owner until grace_s ends.
++## A HELLO without a token (switch off on that joiner) has token "": it matches only a held body that was also held with "" (the old name rule).
++## OFF = exactly the old code (every hook is `if HeldToken.on():`). Default ON in data/v70/heldtoken.json; env REACH_HELDTOKEN_V70=off wins. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/heldtoken.json"
++const TOKEN_FILE := "user://net_token_v70.txt"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _tok := ""
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_HELDTOKEN_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("heldtoken_v70", false)) else 0
++	return _v == 1
++
++
++## This machine's token: env REACH_NET_TOKEN (gauges, two joiners on one machine) wins, then the kept file, else a new random one (kept).
++static func my_token() -> String:
++	if _tok != "":
++		return _tok
++	var env := OS.get_environment("REACH_NET_TOKEN").strip_edges()
++	if env != "":
++		_tok = env.substr(0, 32)
++		return _tok
++	if FileAccess.file_exists(TOKEN_FILE):
++		var t := FileAccess.get_file_as_string(TOKEN_FILE).strip_edges()
++		if t.length() == 16 and t.is_valid_hex_number():
++			_tok = t
++			return _tok
++	_tok = Crypto.new().generate_random_bytes(8).hex_encode()
++	var f := FileAccess.open(TOKEN_FILE, FileAccess.WRITE)
++	if f != null:
++		f.store_string(_tok)
++	return _tok
++
++
++## The held body under `nm` belongs to this joiner (same name already looked up; this adds the token).
++static func owns(held_entry: Dictionary, token: String) -> bool:
++	return String(held_entry.get("token", "")) == token
+diff --git a/tests/v70heldtoken/ri_heldtoken.gd b/tests/v70heldtoken/ri_heldtoken.gd
+new file mode 100644
+index 00000000..06737260
+--- /dev/null
++++ b/tests/v70heldtoken/ri_heldtoken.gd
+@@ -0,0 +1,107 @@
++extends SceneTree
++## V70 HELDTOKEN gauge (heldtoken_v70, backlog A3; CRV-02 Astra #6). Fiction: a video game. Test code only.
++## The REAL session.gd (HELLO parse, _unique_name, roster) and the REAL world.gd (_on_peer_left hold, _held_for, _add_remote -> _rejoin) on the host,
++## no ENet (send() returns false with no peer). Stand-ins: a CharacterBody3D for Alex's body, a spawned record, the remotes entry for Alex's first join
++## (the part of _add_remote that builds an Infantry body needs the desert; the token it stores is read from the same roster entry here).
++## Rows:
++##   TOKEN    this machine's token: 16 hex, the same on a second call, kept in user://net_token_v70.txt
++##   HOLD     Alex (machine A) drops at 12 hp: the body is held under "Alex" (with A's token when on)
++##   IMPOSTOR another machine B joins as "Alex" inside grace_s: it must NOT get A's body (named "Alex 2", no rejoin), the hold stays   red: env off
++##   IMPOSTOR2 the same check on world.gd alone, B under the exact name "Alex" (second layer)               red: env off
++##   OWNER    A comes back as "Alex": same net id, 12 hp
++##   OLDHELLO a HELLO with no token still parses (token "")
++## Run: godot --headless --path . -s tests/v70heldtoken/ri_heldtoken.gd   (env unset = data default ON; red: REACH_HELDTOKEN_V70=off)
++const S := preload("res://fps/v67/net/session.gd")
++const W := preload("res://fps/v67/net/world.gd")
++const HeldToken := preload("res://fps/v70/heldtoken/heldtoken.gd")
++const TOK_A := "a1a1a1a1a1a1a1a1"
++const TOK_B := "b2b2b2b2b2b2b2b2"
++
++var fails: Array = []
++
++
++func _row(tag: String, ok: bool, msg: String) -> void:
++	print("HELDTOKEN %s %s: %s" % [tag, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails.append(tag)
++
++
++func _hello(s: Node, from: int, nm: String, tok: String) -> void:
++	var b := S.buf(S.T_HELLO)
++	b.put_u16(S.wire_proto())
++	b.put_utf8_string(nm)
++	if tok != "<none>":
++		b.put_utf8_string(tok)
++	b.seek(1)      # _dispatch reads after the type byte
++	s._dispatch(from, S.T_HELLO, b)
++
++
++func _initialize() -> void:
++	call_deferred("_run")
++
++
++func _run() -> void:
++	print("HELDTOKEN gauge: switch reads %s (env REACH_HELDTOKEN_V70='%s')" % ["ON" if HeldToken.on() else "OFF", OS.get_environment("REACH_HELDTOKEN_V70")])
++	# TOKEN
++	var t1 := HeldToken.my_token()
++	HeldToken._tok = ""
++	var t2 := HeldToken.my_token()
++	var kept := FileAccess.get_file_as_string(HeldToken.TOKEN_FILE).strip_edges() if FileAccess.file_exists(HeldToken.TOKEN_FILE) else ""
++	_row("TOKEN", t1.length() == 16 and t1.is_valid_hex_number() and t1 == t2 and kept == t1, "'%s' then '%s', file '%s'" % [t1, t2, kept])
++
++	var s: Node = Node.new()
++	s.set_script(S)
++	s.role = "host"
++	s.is_started = true
++	root.add_child(s)
++	var w: Node = Node.new()
++	w.set_script(W)
++	w.role = "host"
++	w.session = s
++	root.add_child(w)
++	s.held_view = func(): return w.held     # as world.setup() does on the host
++
++	# Alex (A) joins and plays: the remotes entry as _add_remote leaves it
++	_hello(s, 2, "Alex", TOK_A)
++	var body := CharacterBody3D.new()
++	root.add_child(body)
++	body.global_position = Vector3(10, 0, 20)
++	var nid := 7
++	w.spawned[nid] = {"kind": W.KIND_PLAYER, "peer": 2, "ty": "", "gun": "", "team": "unsc", "squad": "", "name": "Alex"}
++	w.remotes[2] = {"name": String(s.roster[2].name), "net_id": nid, "body": body, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 12.0, "hit_t": [], "frozen": false}
++	if HeldToken.on():
++		w.remotes[2]["token"] = String(s.roster[2].get("token", ""))
++	# A drops
++	s.roster.erase(2)
++	w._on_peer_left(2)
++	var h: Dictionary = w.held.get("Alex", {})
++	_row("HOLD", not h.is_empty() and int(h.nid) == nid and (not HeldToken.on() or String(h.get("token", "")) == TOK_A), "held %s" % str(h.keys()) + (" token '%s'" % String(h.get("token", "")) if not h.is_empty() else ""))
++
++	# IMPOSTOR: B as "Alex" inside grace
++	_hello(s, 3, "Alex", TOK_B)
++	var bn := String(s.roster.get(3, {}).get("name", ""))
++	var takes: bool = w._held_for(3, bn)
++	if takes:
++		w._add_remote(3)        # the real path: _rejoin hands A's body over
++	var stolen: bool = w.remotes.has(3) and int(w.remotes[3].net_id) == nid
++	_row("IMPOSTOR", not takes and not stolen and w.held.has("Alex"), "B named '%s', would take the held body %s, got net id %s hp %s, hold kept %s" % [bn, str(takes), str(w.remotes[3].net_id) if w.remotes.has(3) else "-", str(w.remotes[3].hp) if w.remotes.has(3) else "-", str(w.held.has("Alex"))])
++
++	# IMPOSTOR2: the body check alone (as if B had been named "Alex"): world.gd must still refuse it
++	var raw: bool = w._held_for(3, "Alex")
++	_row("IMPOSTOR2", not raw, "B under the exact held name would take it: %s" % str(raw))
++
++	# OWNER: A comes back
++	_hello(s, 4, "Alex", TOK_A)
++	var an := String(s.roster.get(4, {}).get("name", ""))
++	var back: bool = w._held_for(4, an)
++	if back:
++		w._add_remote(4)
++	var ok_o: bool = back and w.remotes.has(4) and int(w.remotes[4].net_id) == nid and is_equal_approx(float(w.remotes[4].hp), 12.0)
++	_row("OWNER", ok_o, "A named '%s', takes the body %s, net id %s, hp %s" % [an, str(back), str(w.remotes[4].net_id) if w.remotes.has(4) else "-", str(w.remotes[4].hp) if w.remotes.has(4) else "-"])
++
++	# OLDHELLO
++	_hello(s, 5, "Old", "<none>")
++	_row("OLDHELLO", s.roster.has(5) and String(s.roster[5].get("token", "")) == "", "roster %s" % str(s.roster.get(5, "missing")))
++
++	print("HELDTOKEN RESULT %s" % ("PASS" if fails.is_empty() else "FAIL " + " ".join(fails)))
++	quit(0 if fails.is_empty() else 1)
