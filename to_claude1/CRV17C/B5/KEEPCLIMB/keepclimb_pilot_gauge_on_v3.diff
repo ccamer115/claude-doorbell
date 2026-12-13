@@ -1,0 +1,97 @@
+diff --git a/tests/v69stallflight/stallflight.gd b/tests/v69stallflight/stallflight.gd
+index 94795751..19a05444 100644
+--- a/tests/v69stallflight/stallflight.gd
++++ b/tests/v69stallflight/stallflight.gd
+@@ -7,6 +7,7 @@ extends SceneTree
+ ##   handsoff    NO ASSISTS: unstalled, hands off, the nose and the bank stay where they were left for 5 s.                            red: --set=weathervane_past_stall_only=0
+ ##   dive        gravity: a 30 degree dive at full throttle ends faster than the table's top speed; level flight does not.            red: --control=nogravity
+ ##   climb       a steep climb bleeds speed, the wing stalls, the nose falls through to 10 degrees below the horizon, speed comes back.             red: --control=noswing
++##               the Drawbridge (CRV17C B5, Costa 13 Dec 18:09Z): a pilot pushes the nose down after the stall and pulls back to level; height lost printed.  red: --control=nostick; the old hands-off bar: --control=handsoff
+ ##   nostop      throttle shut, level: it never parks in the air (airspeed stays over 15 m/s), it stalls and loses height.            red: --control=nogravity
+ ##   topspeed    full throttle, shallow: settles within 12 % of the table's top speed and never 5 % past it.                         red: --control=freethrust
+ ##   nohelp      THE DEFAULT (Costa 9 Dec: "No help at all"): into FLIGHT from a standstill nothing carries the craft: it drops, the nose falls,
+@@ -96,13 +97,13 @@ var bad: Array = []
+ var ran: Array = []
+ var notes: Array = []
+ var lane := 0
+-var arg := {"speed": 185.0, "pitch": 0.0, "bank": 0.0, "lever": 1.0, "pull": 0.0, "secs": 30.0, "top": 0.0, "h": 3000.0, "ease": 0.0, "at": 0.0}
++var arg := {"lostmax": 0.0, "speed": 185.0, "pitch": 0.0, "bank": 0.0, "lever": 1.0, "pull": 0.0, "secs": 30.0, "top": 0.0, "h": 3000.0, "ease": 0.0, "at": 0.0}
+ var craft_id := "dropship"
+ var kk := 1.0   # this craft's top speed over the Drawbridge's 225: every speed in the arms scales with it
+ const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "longsword", "trebuchet": "vulture"}
+ var sets: Dictionary = {}
+ const MUST := {"unit": ["UNIT-OWNSTALL", "UNIT-ALTFADE", "UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
+-	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
++	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "climb_pilot": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-PUSH", "CLIMB-PILOT-OUT"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
+ 	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "extra": ["EXTRA-PUSH", "EXTRA-STOPS"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "oomph": ["OOMPH-NOSTALL", "OOMPH-SPEED", "OOMPH-HEIGHT"], "hithover": ["HITHOVER-CONTACT", "HITHOVER-DAMAGE", "HITHOVER-SOFT"], "hitplane": ["HITPLANE-CONTACT", "HITPLANE-DAMAGE", "HITPLANE-NOCRAWL", "HITPLANE-NOBACK"], "boost_fixedwing": ["BOOST-FIXEDWING-NONE"], "skip": ["SKIP-DATA", "SKIP-OLDMODEL", "SKIP-OTHERS-FLY"], "slowlevel": ["SLOW-SPEED", "SLOW-LEVEL", "SLOW-NOSTALL"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
+ 
+ 
+@@ -376,6 +377,9 @@ func arm_dive() -> void:
+ 
+ 
+ func arm_climb() -> void:
++	if craft_id == "dropship" and control != "handsoff":
++		await arm_climb_pilot()
++		return
+ 	await spawn(float(arg.h), 185.0, 75.0, 0.0, 1.0)
+ 	var t_stall := -1
+ 	var vmin := 1e9
+@@ -402,6 +406,58 @@ func arm_climb() -> void:
+ 	_check("CLIMB-RECOVER", t_through > 0 and v_end > vs and not bool(rig.rec[-1].stalled), "15 s later: %.0f m/s (stall speed %.0f), flying again %s, height lost from the top %.0f m" % [v_end, vs, str(not bool(rig.rec[-1].stalled)), _peak_y() - float(rig.rec[-1].y)])
+ 
+ 
++## CRV17C B5 (Costa 13 Dec 18:09Z via Claude1, the Drawbridge with its 50 m/s stall): "It's not the ship's fault for not dropping its nose. It could
++## enter a free fall, and it's just on the player to pull it back. As long as they still have some control of the ship and could still pitch, yaw or
++## something like that, they can get the nose down, gain speed, and retain lift." So for the Drawbridge the climb arm no longer asks the nose to fall
++## through by itself (that bar is kept for every other craft, and here under --control=handsoff). The same 75 deg climb at full throttle until the wing
++## stalls; then a pilot: stick forward to put the nose 30 deg down (no push past 12 deg of negative angle of attack), hands on the nose until 2.4 x stall
++## speed is in hand, then a measured pull back to level (no pull past 12 deg of angle of attack). Measured: the height from the top of the climb to the
++## lowest point of the recovery. red: --control=nostick (the stick is ignored: the pilot's inputs never reach the craft) must FAIL.
++func arm_climb_pilot() -> void:
++	must_arm = "climb_pilot"
++	await spawn(float(arg.h), 185.0, 75.0, 0.0, 1.0)
++	var nostick := control == "nostick"
++	var t_stall := -1
++	var t_push := -1
++	var t_out := -1
++	var phase := 0   # 0 climbing, 1 stalled: push the nose down, 2 speed in hand: pull to level, 3 out
++	var vmin := 1e9
++	var nose_min := 90.0
++	var low := 1e9
++	for i in 9000:
++		await physics_frame
++		var r: Dictionary = rig.rec[-1]
++		var vs := float(rig.craft.get_meta("sf69", {}).get("vs", 60.0))
++		vmin = minf(vmin, float(r.v))
++		if t_stall >= 0:
++			nose_min = minf(nose_min, float(r.nose))
++			low = minf(low, float(r.y))
++		if phase == 0 and bool(r.stalled):
++			t_stall = i
++			phase = 1
++			rig.aoa_cap = 12.0
++			rig.tgt = -30.0
++			rig.tgt_on = not nostick
++		elif phase == 1:
++			if t_push < 0 and float(r.nose) < -10.0:
++				t_push = i
++			if float(r.v) >= 2.4 * vs and not bool(r.stalled):
++				phase = 2
++				rig.tgt = 0.0
++		elif phase == 2 and float(r.nose) >= -2.0 and float(r.v) >= vs and not bool(r.stalled):
++			phase = 3
++			t_out = i
++			break
++	rig.tgt_on = false
++	var vs_end := float(rig.craft.get_meta("sf69", {}).get("vs", 60.0))
++	var lost := _peak_y() - low
++	var bar := float(arg.get("lostmax", 0.0)) if float(arg.get("lostmax", 0.0)) > 0.0 else 1000.0
++	_check("CLIMB-BLEED", vmin < 0.6 * 185.0 * kk, "75 deg climb at full throttle: speed fell from %.0f to %.0f m/s" % [185.0 * kk, vmin])
++	_check("CLIMB-STALL", t_stall > 0, "the wing stalled after %.1f s (stall speed %.1f m/s)" % [t_stall / 60.0, vs_end])
++	_check("CLIMB-PUSH", t_push > 0, "the pilot's stick put the nose 10 deg under the horizon %.1f s after the stall (lowest %.0f deg)%s" % [(t_push - t_stall) / 60.0, nose_min, " [stick ignored: red]" if nostick else ""])
++	_check("CLIMB-PILOT-OUT", t_out > 0 and lost <= bar and String(rig.rec[-1].crawl) == "", "level again %.1f s after the stall at %.0f m/s, flying %s; height lost from the top of the climb %.0f m (bar %.0f m; hands-off reference 537 m at the old 63.6 m/s stall)" % [(t_out - t_stall) / 60.0 if t_out > 0 else -1.0, float(rig.rec[-1].v), str(not bool(rig.rec[-1].stalled)), lost, bar])
++
++
+ func _peak_y() -> float:
+ 	var p := -1e9
+ 	for r in rig.rec:

@@ -1,41 +1,37 @@
-# CRV17C B5 KEEPCLIMB: keep_climb red with the 50 m/s Drawbridge stall, diagnosed and fixed (cloud, 13 Dec ~18:40Z)
+# CRV17C B5 KEEPCLIMB: the Drawbridge with a 50 m/s stall recovers with player input (cloud, 13 Dec ~19:00Z)
 Fiction: a video game. Tree: 8d973774 + main 895bbfae + I5 v3 (61f92b37), stand-in model, flat ground, sync PLAY.bat env. Nothing pushed.
+This follows Costa's 18:09Z ruling: "It's not the ship's fault for not dropping its nose ... it's just on the player to pull it back." No flight-model change.
 
-## Two diffs on v3 (both `git apply --check` clean on v3)
-1. `dbstall50_OFF_on_v3.diff` (sha 0d414da7): the stopgap. One data line, dbstall50_v70 false. PLAY_SAFE line kept.
-2. `dbstall50_swing_fix_on_v3.diff`: the fix. It keeps the 50 m/s stall and the nose falls through again. Use it INSTEAD of diff 1 (with diff 1 the fix does nothing, because it only acts while dbstall50_v70 is on).
-
-## Cause (measured, `logs/tron.log` vs `logs/troff.log`, 75 deg climb at full throttle, no stick)
-- This is not mushing and not a deep stall. In both runs the wing stalls, the air swings the nose onto the fall, and speed comes back at once.
-- The swing stops when the angle of attack is back under 0.35 x the 18 deg stall angle (stallflight.json `stall_swing_until`). After that, the nose holds where it is, as the no-assist rule says.
-- With the old 63.6 m/s stall, the swing ended with the nose at **-10.3 deg** (at 79.8 m/s). That passed the -10 bar by 0.3 deg, so it was a near miss already.
-- With 50 m/s, the wing flies again sooner (at 68.6 m/s), so the swing ends earlier, with the nose at **-8.6 deg**.
-- The craft then holds a -8.6 deg dive at full throttle. The 5,202 m "sink" is a gauge artifact: the arm never sees -10, so it runs its full 200 s of hands-off dive (259 m/s, past the top speed by diving).
-- Its real height loss to recovery was smaller than before (peak 7,396 m, flying again at about 7,359 m).
-- So the -10 bar was tuned on the old stall. But the feel point behind it is real: with 50 m/s the nose stops just under the horizon and the craft sits in a shallow dive instead of falling through. That is less of a "nose falls through" than Costa's rule asks for.
-
-## The fix (switch dbstall50_swing_v70, ON in data, under dbstall50_v70, Drawbridge only)
-- `data/v70/dbstall50.json`: values.stall_swing_until 0.25 for craft_ids ["pelican"], plus flag dbstall50_swing_v70 true.
-- `fps/v70/dbstall50/dbstall50.gd`: `swing_on()` and `swing_until(id, d)`. The env `REACH_DBSTALL50_SWING_V70=on|off` wins.
-- `fps/v69/stallflight/stallflight.gd`: one line, where the swing ends. It uses the Drawbridge's 0.25 only while dbstall50 is on. A test `--set=stall_swing_until=` still wins. Every other craft, and the Drawbridge with dbstall50 off, reads 0.35 as before.
-- No assist is added. It is the same air swing onto the fall, which now ends at a smaller angle. There is no stick input and no recovery help.
-
-## Results (logs/)
-| Run | keep_climb | Lowest nose | Height lost from the top | Stall speed |
+## Result: GREEN. With dbstall50 ON and a pilot on the stick, the Drawbridge loses 428 m and is level again 17.9 s after the stall.
+| Run (75 deg climb at full throttle, then the stall) | keep_climb | Lowest nose | Height lost from the top of the climb | Level again |
 |---|---|---|---|---|
-| v3 as is (dbstall50 on, no fix) | FAIL | -9 (-8.6) | 5,202 (gauge never stops) | 50 |
-| **fix ON** | **PASS** | **-13** | **555 m** (old 537) | **50.00** |
-| red `REACH_DBSTALL50_SWING_V70=off` | FAIL | -9 | 5,202 | 50 |
-| dbstall50 off (old Drawbridge) | PASS | -10 | 537 | 63.6, unchanged |
-| Crossbow climb (`--craft=falcon`) | PASS | -10 | 448 | 50, unchanged |
-- stall50 slowlevel (`--arm=slowlevel --control=stall50`): PASS, stall 50.00, holds 60 m/s level. unit arm: PASS.
-- **G16 regression pack on the fixed tree: 27/27 OK** (4 reds fail on purpose). `logs/g16_regpack_27rows_fixed.txt`.
-- **J7 stall table: identical** to /mnt/project-files/CRV17C/J7/table_on.md (13 rows). The fix changes no stall speed.
-- The two changed .gd files have 0 parse errors (--check-only).
+| **dbstall50 ON, pilot (new keep_climb)** | **PASS** | -30 (stick) | **428 m** | 17.9 s after the stall, 138 m/s |
+| RED `--control=nostick` (pilot inputs ignored) | **FAIL** (CLIMB-PUSH, CLIMB-PILOT-OUT) | -9 | 3,131 m and never level in 150 s | never |
+| dbstall50 off (63.6 m/s), same pilot | PASS | -30 | 708 m | 21.2 s, 164 m/s |
+| reference: old hands-off bar, 63.6 m/s | (old PASS) | -10 | 537 m | - |
+| reference: old hands-off bar, 50 m/s (`--control=handsoff`) | FAIL | -9 | 5,202 m (a 200 s hands-off dive) | - |
+With the pilot, the 50 m/s Drawbridge recovers in less height than the old stall does with the same pilot (428 vs 708 m), and in less than the old hands-off case (537 m). It is a sane recovery: no feel problem.
 
-## Feel change, flagged for Costa
-After a hands-off stall, the Drawbridge's nose now falls to about -13 deg before it holds (old 63.6 m/s stall: -10; 50 m/s without the fix: -8.6), and it loses about 555 m (old 537).
-Tried: 0.20 gives -16 deg and 643 m; 0.216 (0.35 x (50/63.6)^2, a rule that scales with the stall speed) gives -15 deg and 614 m. 0.25 is the value closest to the old height loss.
+## What to land on v3
+- `keepclimb_pilot_gauge_on_v3.diff`: the gauge change only (tests/v69stallflight/stallflight.gd). It is `git apply --check` clean on v3.
+- **No data diff is needed for dbstall50.** v3 already has dbstall50_v70 true in data/v70/dbstall50.json, so "flip back ON" means: do NOT apply `dbstall50_OFF_on_v3.diff` (the stopgap; it stays here only for reference). The PLAY_SAFE line `REACH_DBSTALL50_V70=off` stays.
+- `SUPERSEDED_nose_swing_fix/`: the earlier flight-model fix (nose swing 0.25). It is withdrawn per the 18:09Z ruling. Do not apply it.
+
+## The gauge change (keep_climb for the Drawbridge)
+- The Drawbridge's climb arm is now `arm_climb_pilot`. It flies the same 75 deg climb at full throttle until the wing stalls.
+- Then a pilot takes over, through the controller's own request_pitch (the same stick the in-game rows use):
+  - stick forward to put the nose 30 deg down, with no push past 12 deg of negative angle of attack;
+  - hold until 2.4 x stall speed is in hand;
+  - a measured pull back to level, with no pull past 12 deg of angle of attack.
+- MUST rows:
+  - CLIMB-BLEED
+  - CLIMB-STALL
+  - CLIMB-PUSH: the stick puts the nose under -10 deg.
+  - CLIMB-PILOT-OUT: level again (nose >= -2 deg, above stall speed, not stalled, no crash state), with the height lost from the top under the bar of 1,000 m (`--lostmax=` to change it).
+- Red: `--control=nostick`. The pilot's inputs never reach the craft, and it must FAIL.
+- The old "nose falls through by itself" bar is retired for the Drawbridge. It is kept for every other craft, unchanged (Crossbow climb PASS, -10 deg, 448 m), and for the Drawbridge under `--control=handsoff`.
+- Checks: G16 regression pack 27/27 OK with this gauge (`logs_pilot/g16_regpack_27rows.txt`, keep_climb row PASS). 0 parse errors in the changed gauge.
 
 ## Rerun
-`climb.sh <tree> <tag> --arm=climb` (sources the sync PLAY.bat env; extra env goes in `EXTRA="K=V ..."`). The cloud trap applies here too: move fps/assets/models/dropship.glb.import aside first.
+`EXTRA="..." climb.sh <tree> <tag> --arm=climb [--control=nostick|handsoff]` (sources the sync PLAY.bat env). Cloud trap: move fps/assets/models/dropship.glb.import aside first, or the arm prints SKIP.
+Logs: `logs_pilot/`. The earlier diagnosis logs are in `logs/`; why the nose stops at -8.6 deg hands-off is explained in SUPERSEDED_nose_swing_fix/README_swing_fix.md.
