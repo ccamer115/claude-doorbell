@@ -1,0 +1,403 @@
+diff --git a/data/v70/poseguard.json b/data/v70/poseguard.json
+new file mode 100644
+index 00000000..3d7f6f76
+--- /dev/null
++++ b/data/v70/poseguard.json
+@@ -0,0 +1,2 @@
++{"_comment": "POSEGUARD_V70 (CRV17B item 2): ReachPose checks each of its 18 cached node pointers against the engine's ObjectDB before it touches them. Reader fps/v70/poseguard/poseguard.gd. Default ON (Claude1 16:56Z ruling); env REACH_POSEGUARD_V70=on|off wins, =off is the red control (the old raw-pointer path). Fiction: a video game.",
++ "flags": {"poseguard_v70": true}}
+diff --git a/fps/v70/poseguard/poseguard.gd b/fps/v70/poseguard/poseguard.gd
+new file mode 100644
+index 00000000..3091de96
+--- /dev/null
++++ b/fps/v70/poseguard/poseguard.gd
+@@ -0,0 +1,30 @@
++## POSEGUARD_V70 (CRV17B item 2, 13 Dec): switch for the ReachPose ObjectID guard (native/reach_soldier/src/pose.cpp).
++## data/v70/poseguard.json flags.poseguard_v70 (default true); env REACH_POSEGUARD_V70=on|off wins (=off is the red: the old raw pointers).
++## Any script that makes a ReachPose calls PoseGuardV70.apply(rp) right after ClassDB.instantiate("ReachPose"). The C++ default is guarded,
++## so a caller that forgets still gets the guard. Fiction: a video game.
++class_name PoseGuardV70
++extends RefCounted
++
++const PATH := "res://data/v70/poseguard.json"
++const NAME := "poseguard_v70"
++static var _f = null
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env == "on":
++		return true
++	if env == "off":
++		return false
++	if _f == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_f = d.get("flags", {}) if d is Dictionary and d.get("flags") is Dictionary else {}
++	return bool(_f.get(NAME, false))
++
++
++## Sets the guard on a ReachPose from the switch. A DLL built before POSEGUARD_V70 has no set_guard: returns false (old DLL = no guard).
++static func apply(rp: Object) -> bool:
++	if rp == null or not rp.has_method("set_guard"):
++		return false
++	rp.call("set_guard", on())
++	return true
+diff --git a/native/reach_soldier/src/pose.cpp b/native/reach_soldier/src/pose.cpp
+index bf4467d6..0b2d9f51 100644
+--- a/native/reach_soldier/src/pose.cpp
++++ b/native/reach_soldier/src/pose.cpp
+@@ -5,6 +5,7 @@
+ #include <godot_cpp/classes/mesh_instance3d.hpp>
+ #include <godot_cpp/classes/character_body3d.hpp>
+ #include <godot_cpp/variant/utility_functions.hpp>
++#include <godot_cpp/core/object.hpp>
+ #include <cmath>
+ 
+ using namespace godot;
+@@ -40,6 +41,58 @@ void ReachPose::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("pose", "in"), &ReachPose::pose);
+ 	ClassDB::bind_method(D_METHOD("snapshot"), &ReachPose::snapshot);
+ 	ClassDB::bind_method(D_METHOD("render", "in"), &ReachPose::render);
++	ClassDB::bind_method(D_METHOD("set_guard", "on"), &ReachPose::set_guard);   // POSEGUARD_V70
++	ClassDB::bind_method(D_METHOD("get_guard"), &ReachPose::get_guard);
++	ClassDB::bind_method(D_METHOD("get_stale"), &ReachPose::get_stale);
++	ClassDB::bind_method(D_METHOD("get_skipped"), &ReachPose::get_skipped);
++}
++
++// ---- POSEGUARD_V70: ObjectID checks for the 18 node slots
++void ReachPose::bind_slot_(int i, Object *o) {
++	Node3D *n = o != nullptr ? Object::cast_to<Node3D>(o) : nullptr;
++	n_[i] = n;
++	id_[i] = n != nullptr ? (uint64_t)n->get_instance_id() : 0;
++}
++
++// true = every slot still points at a live object. A freed slot is cleared (and counted once).
++// An ObjectID is never reused for another object (the engine's validator bits), so a live id means the cached pointer is the same object.
++bool ReachPose::refresh_() {
++	bool all = true;
++	for (int i = 0; i < 18; i++) {
++		if (id_[i] == 0) {
++			continue;
++		}
++		// the engine-side lookup only (ObjectDB::get_instance minus its instance-binding step, which we do not need: the pointer is cached)
++		if (::godot::gdextension_interface::object_get_instance_from_id(id_[i]) == nullptr) {
++			n_[i] = nullptr;
++			id_[i] = 0;
++			stale_ += 1;
++			all = false;
++		}
++	}
++	return all;
++}
++
++// the nodes a pose (or render) call dereferences without its own null test
++bool ReachPose::nodes_ok_(bool with_render) const {
++	static const int need[] = { 0, 1, 2, 7, 8, 9, 10 };
++	for (int i : need) {
++		if (n_[i] == nullptr) {
++			return false;
++		}
++	}
++	for (int i = 0; i < 2; i++) {
++		if (kit_[i].on && (n_[3 + 2 * i] == nullptr || n_[4 + 2 * i] == nullptr)) {
++			return false;
++		}
++	}
++	if (kit_arms_ && (n_[11] == nullptr || n_[12] == nullptr)) {
++		return false;
++	}
++	if (with_render && (n_[16] == nullptr || n_[17] == nullptr)) {
++		return false;
++	}
++	return true;
+ }
+ 
+ void ReachPose::set_cfg(const PackedFloat64Array &v) {
+@@ -51,7 +104,7 @@ void ReachPose::set_cfg(const PackedFloat64Array &v) {
+ 
+ void ReachPose::setup(const Array &nodes, const PackedFloat64Array &k) {
+ 	for (int i = 0; i < 18; i++) {
+-		n_[i] = i < nodes.size() ? Object::cast_to<Node3D>((Object *)nodes[i]) : nullptr;
++		bind_slot_(i, i < nodes.size() ? (Object *)nodes[i] : nullptr);
+ 	}
+ 	hips_home_ = k[0];
+ 	leg_home_[0] = Vector3(k[1], k[2], k[3]);
+@@ -76,7 +129,7 @@ void ReachPose::setup(const Array &nodes, const PackedFloat64Array &k) {
+ }
+ 
+ void ReachPose::set_gun(Object *gun) {
+-	n_[15] = gun ? Object::cast_to<Node3D>(gun) : nullptr;
++	bind_slot_(15, gun);
+ }
+ 
+ // ---- state layout (motion.gd members; the GDScript side packs the same order: fps/v68/cppb/posecpp2.gd)
+@@ -371,6 +424,13 @@ void ReachPose::arms(double swing_l, double swing_r, double pitch, double raise,
+ 
+ // ---- _pose (motion.gd 960-1343, minus _roll_pose and _tint, which stay in GDScript)
+ PackedFloat64Array ReachPose::pose(const PackedFloat64Array &in) {
++	if (guard_) {
++		refresh_();
++		if (in.size() < 23 || !nodes_ok_(false)) {
++			skipped_ += 1;   // a node it needs is gone (or the input is short): write nothing this call
++			return lean_out(false);
++		}
++	}
+ 	pose_core(in, Vector3((real_t)in[1], (real_t)in[2], (real_t)in[3]), in[4]);
+ 	return lean_out(false);
+ }
+@@ -805,6 +865,13 @@ void ReachPose::pose_core(const PackedFloat64Array &in, const Vector3 &P, const
+ // [25] physics frames, [26] tick_serial, [27..29] _own_acc, [30] span_v61, [31] floorwalk identity, [32..43] floorwalk transform (columns x, y, z,
+ // origin), [44] frames (already counted), [45] body.teleport_m, [46..47] foot_bot. out: lean_out(true) (+ d_pos, d_yaw, "_own_acc was consumed").
+ PackedFloat64Array ReachPose::render(const PackedFloat64Array &in) {
++	if (guard_) {
++		refresh_();
++		if (in.size() < 48 || !nodes_ok_(true)) {
++			skipped_ += 1;
++			return lean_out(true);
++		}
++	}
+ 	const double delta = in[0];
+ 	const int mode = (int)in[23];
+ 	const double alpha = in[24];
+@@ -923,6 +990,9 @@ PackedFloat64Array ReachPose::render(const PackedFloat64Array &in) {
+ }
+ 
+ PackedFloat64Array ReachPose::snapshot() const {
++	if (guard_) {
++		const_cast<ReachPose *>(this)->refresh_();   // POSEGUARD_V70: a freed slot reads as -9999 (the same as an empty one)
++	}
+ 	PackedFloat64Array s;
+ 	auto put_v = [&](const Vector3 &v) { s.push_back(v.x); s.push_back(v.y); s.push_back(v.z); };
+ 	auto put_b = [&](const Basis &b) { for (int r = 0; r < 3; r++) { put_v(b.rows[r]); } };
+diff --git a/native/reach_soldier/src/pose.h b/native/reach_soldier/src/pose.h
+index fd0f410d..6f006725 100644
+--- a/native/reach_soldier/src/pose.h
++++ b/native/reach_soldier/src/pose.h
+@@ -28,6 +28,15 @@ class ReachPose : public RefCounted {
+ 
+ 	// nodes: 0 Hips 1 LegL 2 LegR 3 ShinL 4 FootL 5 ShinR 6 FootR 7 Torso 8 Head 9 ArmL 10 ArmR 11 ForearmL 12 ForearmR 13 leg_mesh0 14 leg_mesh1 15 gun 16 soldier 17 model
+ 	Node3D *n_[18] = {};
++	// POSEGUARD_V70 (CRV17B item 2, 13 Dec): each slot's ObjectID next to the cached pointer. Before every call that touches the nodes,
++	// refresh_() asks the engine's ObjectDB whether each id is still alive; a freed node's slot becomes nullptr (counted in stale_), and a call
++	// whose required nodes are gone writes nothing (counted in skipped_). guard_ false = the old raw-pointer path (the red: REACH_POSEGUARD_V70=off).
++	uint64_t id_[18] = {};
++	bool guard_ = true;
++	int64_t stale_ = 0, skipped_ = 0;
++	void bind_slot_(int i, Object *o);
++	bool refresh_();
++	bool nodes_ok_(bool with_render) const;
+ 	double hips_home_ = 0.9;
+ 	Vector3 leg_home_[2];
+ 	Vector2 hip_b_[2], foot_off_[2];
+@@ -74,6 +83,10 @@ public:
+ 	void setup(const Array &nodes, const PackedFloat64Array &consts);
+ 	void set_gun(Object *gun);
+ 	void set_control(int64_t c) { control_ = (int)c; }
++	void set_guard(bool on) { guard_ = on; }   // POSEGUARD_V70
++	bool get_guard() const { return guard_; }
++	int64_t get_stale() const { return stale_; }
++	int64_t get_skipped() const { return skipped_; }
+ 	void set_state(const PackedFloat64Array &st);
+ 	PackedFloat64Array get_state() const;
+ 	PackedFloat64Array pose(const PackedFloat64Array &in);   // returns [phase, moving, vs, hips_y, le, mode0, mode1]
+diff --git a/tests/v70poseguard/bench.gd b/tests/v70poseguard/bench.gd
+new file mode 100644
+index 00000000..4e9c3818
+--- /dev/null
++++ b/tests/v70poseguard/bench.gd
+@@ -0,0 +1,42 @@
++## POSEGUARD cost bench (not a gate): 200 rigs, render() 300 rounds each, guard on vs off alternating in blocks. Fiction: a video game.
++extends SceneTree
++
++func _rig() -> Object:
++	var soldier := CharacterBody3D.new()
++	root.add_child(soldier)
++	var model := Node3D.new(); soldier.add_child(model)
++	var n: Array = []
++	for i in 16:
++		var x: Node3D = MeshInstance3D.new() if i in [13, 14, 15] else Node3D.new()
++		model.add_child(x); n.append(x)
++	n.append(soldier); n.append(model)
++	var rp = ClassDB.instantiate("ReachPose")
++	var cfg := PackedFloat64Array(); cfg.resize(64); cfg.fill(1.0); cfg[8] = 0.9
++	rp.set_cfg(cfg)
++	var k := PackedFloat64Array(); k.resize(40); k[0] = 0.9
++	rp.setup(n, k)
++	return rp
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _run() -> void:
++	var rps: Array = []
++	for i in 200:
++		rps.append(_rig())
++	var a := PackedFloat64Array(); a.resize(48); a[0] = 1.0 / 60.0; a[8] = -1.0; a[11] = -1.0; a[24] = 0.5; a[30] = 1; a[31] = 1.0; a[45] = 5.0
++	var tot := {true: 0, false: 0}
++	var serial := 1
++	for blk in 10:
++		for g in [true, false]:
++			for rp in rps:
++				rp.set_guard(g)
++			var t0 := Time.get_ticks_usec()
++			for r in 30:
++				a[25] = serial; a[26] = serial; serial += 1
++				for rp in rps:
++					rp.render(a)
++			tot[g] += Time.get_ticks_usec() - t0
++	var n := 200 * 300
++	print("POSEGUARD BENCH calls=%d guard_on=%.3f us/call guard_off=%.3f us/call extra=%.3f us/call (= %.1f us per frame at 200 soldiers)" % [n, float(tot[true]) / n, float(tot[false]) / n, float(tot[true] - tot[false]) / n, float(tot[true] - tot[false]) / n * 200.0])
++	quit(0)
+diff --git a/tests/v70poseguard/poseguard.gd b/tests/v70poseguard/poseguard.gd
+new file mode 100644
+index 00000000..7d7fadd7
+--- /dev/null
++++ b/tests/v70poseguard/poseguard.gd
+@@ -0,0 +1,147 @@
++## POSEGUARD gauge (CRV17B item 2, 13 Dec). Fiction: a video game.
++## A real ReachPose (reach_soldier library) bound to an 18-node stand-in rig; nodes are freed while it is bound, then pose/render/snapshot run.
++## Rows: LIVE (all nodes alive: writes, no stale), GUN (gun freed, the CRV-02 case: no crash, slot cleared, the rest of the pose still runs),
++## TORSO (a required node freed: the call writes nothing), BODY (the soldier body freed: render writes nothing), SNAP (snapshot reads freed slots as empty).
++## Green: env unset (data default ON). Red control: REACH_POSEGUARD_V70=off = the old raw pointers: the GUN row FAILS (stale not seen) or the process
++## dies in the native call (no RESULT line = FAIL). Run: godot --headless --path <tree> -s res://tests/v70poseguard/poseguard.gd
++extends SceneTree
++
++const PG := preload("res://fps/v70/poseguard/poseguard.gd")
++var rp: Object
++var nodes: Array = []
++var fails: Array = []
++var rows := 0
++
++
++func _row(name: String, ok: bool, detail: String) -> void:
++	rows += 1
++	print("POSEGUARD ROW %s %s %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		fails.append(name)
++
++
++func _render_in(serial: int) -> PackedFloat64Array:
++	var a := PackedFloat64Array()
++	a.resize(48)
++	a[0] = 1.0 / 60.0
++	a[6] = 0.0; a[7] = 0.0; a[8] = -1.0      # aim
++	a[9] = 0.0; a[10] = 0.0; a[11] = -1.0    # look
++	a[23] = 0.0       # mode 0: interpolate from the body
++	a[24] = 0.5       # alpha
++	a[25] = serial
++	a[26] = serial
++	a[30] = 1         # span_v61
++	a[31] = 1.0       # floorwalk identity
++	a[45] = 5.0       # teleport_m
++	return a
++
++
++func _build() -> void:
++	var soldier := CharacterBody3D.new()
++	soldier.name = "Soldier"
++	root.add_child(soldier)
++	var model := Node3D.new()
++	soldier.add_child(model)
++	var mk := func(parent: Node, cls: String) -> Node3D:
++		var n: Node3D = MeshInstance3D.new() if cls == "mesh" else Node3D.new()
++		parent.add_child(n)
++		return n
++	var hips: Node3D = mk.call(model, "n")
++	var leg_l: Node3D = mk.call(hips, "n")
++	var leg_r: Node3D = mk.call(hips, "n")
++	var shin_l: Node3D = mk.call(leg_l, "n")
++	var foot_l: Node3D = mk.call(shin_l, "n")
++	var shin_r: Node3D = mk.call(leg_r, "n")
++	var foot_r: Node3D = mk.call(shin_r, "n")
++	var torso: Node3D = mk.call(hips, "n")
++	var head: Node3D = mk.call(torso, "n")
++	var arm_l: Node3D = mk.call(torso, "n")
++	var arm_r: Node3D = mk.call(torso, "n")
++	var fa_l: Node3D = mk.call(arm_l, "n")
++	var fa_r: Node3D = mk.call(arm_r, "n")
++	var lm0: Node3D = mk.call(leg_l, "mesh")
++	var lm1: Node3D = mk.call(leg_r, "mesh")
++	var gun: Node3D = mk.call(arm_r, "mesh")
++	nodes = [hips, leg_l, leg_r, shin_l, foot_l, shin_r, foot_r, torso, head, arm_l, arm_r, fa_l, fa_r, lm0, lm1, gun, soldier, model]
++	rp = ClassDB.instantiate("ReachPose")
++	var cfg := PackedFloat64Array()
++	cfg.resize(64)
++	cfg.fill(1.0)
++	cfg[8] = 0.9
++	rp.call("set_cfg", cfg)
++	var k := PackedFloat64Array()
++	k.resize(40)
++	k[0] = 0.9
++	k[1] = -0.1; k[2] = 0.0; k[3] = 0.0
++	k[4] = 0.1; k[5] = 0.0; k[6] = 0.0
++	rp.call("setup", nodes, k)
++
++
++func _churn() -> void:
++	# reuse the freed memory so a stale pointer points at something else
++	var junk: Array = []
++	for i in 400:
++		junk.append(Node3D.new())
++	for n in junk:
++		n.free()
++
++
++func _initialize() -> void:
++	_run.call_deferred()   # the rig must be inside the tree (global transforms)
++
++
++func _run() -> void:
++	if not ClassDB.class_exists("ReachPose"):
++		print("POSEGUARD RESULT FAIL NOCLASS (reach_soldier library not loaded)")
++		quit(1)
++		return
++	_build()
++	var applied := PG.apply(rp)
++	var guard: bool = rp.call("get_guard") if rp.has_method("get_guard") else false
++	print("POSEGUARD switch on=%s applied=%s guard=%s" % [PG.on(), applied, guard])
++	var serial := 1
++	# LIVE
++	for i in 10:
++		rp.call("render", _render_in(serial)); serial += 1
++	var hy: float = nodes[0].position.y
++	var st: int = rp.call("get_stale") if guard else 0
++	var sk: int = rp.call("get_skipped") if guard else 0
++	_row("LIVE", st == 0 and sk == 0 and hy > 0.5 and hy < 1.0, "stale=%d skipped=%d hips_y=%.3f (written by the pose)" % [st, sk, hy])
++	# GUN: the CRV-02 failing case (a soldier's weapon node freed while ReachPose holds n_[15])
++	var hips: Node3D = nodes[0]
++	nodes[15].free()
++	_churn()
++	print("POSEGUARD calling render with the gun freed")
++	hips.position.y = 5.0
++	for i in 10:
++		rp.call("render", _render_in(serial)); serial += 1
++	st = rp.call("get_stale") if rp.has_method("get_stale") else 0
++	sk = rp.call("get_skipped") if rp.has_method("get_skipped") else 0
++	_row("GUN", st == 1 and sk == 0 and hips.position.y < 4.0, "stale=%d skipped=%d hips_y=%.3f (pose still ran)" % [st, sk, hips.position.y])
++	# TORSO: a required node freed (with its children: head, arms, forearms) -> the call writes nothing
++	nodes[7].free()
++	_churn()
++	hips.position.y = 7.0
++	var sk0 := sk
++	rp.call("render", _render_in(serial)); serial += 1
++	rp.call("pose", _render_in(serial)); serial += 1
++	st = rp.call("get_stale") if rp.has_method("get_stale") else 0
++	sk = rp.call("get_skipped") if rp.has_method("get_skipped") else 0
++	_row("TORSO", st == 7 and sk == sk0 + 2 and is_equal_approx(hips.position.y, 7.0), "stale=%d (gun + torso, head, 2 arms, 2 forearms) skipped=%d hips_y=%.3f (untouched)" % [st, sk, hips.position.y])
++	# SNAP: snapshot reads the freed slots as empty (-9999)
++	var s: PackedFloat64Array = rp.call("snapshot")
++	var empties := 0
++	for v in s:
++		if v == -9999.0:
++			empties += 1
++	_row("SNAP", empties == 7, "empty_slots=%d of 17 (gun + the torso branch)" % empties)
++	# BODY: the soldier body freed (its children with it) -> render writes nothing, no crash
++	nodes[16].free()
++	_churn()
++	sk0 = sk
++	rp.call("render", _render_in(serial)); serial += 1
++	sk = rp.call("get_skipped") if rp.has_method("get_skipped") else 0
++	st = rp.call("get_stale") if rp.has_method("get_stale") else 0
++	_row("BODY", sk == sk0 + 1 and st == 18, "stale=%d (every slot) skipped=%d" % [st, sk])
++	print("POSEGUARD RESULT %s rows=%d%s" % ["PASS" if fails.is_empty() else "FAIL", rows, "" if fails.is_empty() else " " + " ".join(fails)])
++	quit(0 if fails.is_empty() else 1)
