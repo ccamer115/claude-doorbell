@@ -1,0 +1,229 @@
+diff --git a/tests/v70soak/s4_soak.gd b/tests/v70soak/s4_soak.gd
+new file mode 100644
+index 00000000..f91081ee
+--- /dev/null
++++ b/tests/v70soak/s4_soak.gd
+@@ -0,0 +1,184 @@
++extends SceneTree
++## CRV17C S4 (Claude2, 13 Dec 2026): cloud LAN soak, test code only. Host + joiner A (stays, drives) + joiner B (join, clean leave,
++## rejoin, SIGKILL, rejoin) on 127.0.0.1; s4_soak.sh runs it. Role by env S4_ROLE = host | A | B. Prints S4H / S4A / S4B lines.
++## Host: 10 min after the first join (S4_SOAK_S), fires its weapon in bursts, logs remotes/held/roster/snap every 2 s and the vehnet refusals.
++## Joiner A: boards the nearest driver seat, drives a scripted line, and twice puts its car 6 m under the ground for one tick (a state the
++## host must refuse: the E1/M8 refusal and re-anchor path, synthetic). Fiction: a video game.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++var role := OS.get_environment("S4_ROLE")
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(2400.0).timeout.connect(func(): print("S4 watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _vehnet():
++	for n in root.find_children("*", "Node", true, false):
++		var sc = n.get_script()
++		if sc != null and String(sc.resource_path).ends_with("vehnet/vehnet.gd"):
++			return n
++	return null
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 600000:
++		await process_frame
++	demo.qa_mode = role != "B"   # test_command drives the host fire and A's car
++	print("S4%s loaded after %.0f s" % [role, (Time.get_ticks_msec() - tl) / 1000.0])
++	_unpause()
++	if role == "host":
++		await _host(B.session)
++	elif role == "A":
++		await _drive()
++	else:
++		await _idle()
++
++func _host(s) -> void:
++	var th := Time.get_ticks_msec()
++	while s.roster.size() < 2 and Time.get_ticks_msec() - th < 900000:
++		await _secs(1.0)
++	s.start_game()
++	print("S4H game started, roster %d" % s.roster.size())
++	var soak := float(OS.get_environment("S4_SOAK_S") if OS.get_environment("S4_SOAK_S") != "" else "600")
++	var t0 := Time.get_ticks_msec()
++	var seen := {}
++	var joins := 0
++	var drops := 0
++	var max_rem := 0
++	var stuck := 0
++	var last_snap := -1
++	var roster_low := 0
++	while true:
++		await _secs(2.0)
++		_unpause()
++		var t := (Time.get_ticks_msec() - t0) / 1000.0
++		if int(t) % 10 < 4 and demo.get("test_command") != null:   # host fire: 4 s bursts every 10 s
++			demo.test_command = {"fire": true}
++		elif demo.get("test_command") != null:
++			demo.test_command = {}
++		var w = B.world
++		if w == null:
++			continue
++		for pid in w.remotes:
++			if not seen.has(pid):
++				seen[pid] = true
++				joins += 1
++				print("S4H JOIN #%d t %.0f peer %s name %s nid %d" % [joins, t, str(pid), String(w.remotes[pid].get("name", "")), int(w.remotes[pid].get("net_id", 0))])
++		for pid in seen.keys():
++			if seen[pid] and not w.remotes.has(pid):
++				seen[pid] = false
++				drops += 1
++				print("S4H DROP #%d t %.0f peer %s held %s" % [drops, t, str(pid), str(w.held.keys())])
++		max_rem = maxi(max_rem, w.remotes.size())
++		if int(w.snap_seq) == last_snap and w.remotes.size() > 0:
++			stuck += 1
++		last_snap = int(w.snap_seq)
++		if s.roster.size() < 1 + w.remotes.size():
++			roster_low += 1
++		var vn = _vehnet()
++		print("S4H t %.0f remotes %d roster %d held %s snap %d refused %s" % [t, w.remotes.size(), s.roster.size(), str(w.held.keys()), int(w.snap_seq), str(vn.get("drive_refused")) if vn != null else "-"])
++		if t >= soak:
++			break
++	var w2 = B.world
++	var vn2 = _vehnet()
++	print("S4H END joins %d drops %d max_remotes %d snap_stalls %d roster_short %d refused %s remotes %d held %s roster %d" % [joins, drops, max_rem, stuck, roster_low, str(vn2.get("drive_refused")) if vn2 != null else "-", w2.remotes.size(), str(w2.held.keys()), s.roster.size()])
++	quit(0)
++
++func _idle() -> void:
++	var t0 := Time.get_ticks_msec()
++	var leave := float(OS.get_environment("S4_LEAVE_S") if OS.get_environment("S4_LEAVE_S") != "" else "0")
++	while true:
++		await _secs(2.0)
++		_unpause()
++		var w = B.world
++		var t := (Time.get_ticks_msec() - t0) / 1000.0
++		if w != null:
++			print("S4%s t %.0f net id %d body %s hp %.0f latest %d" % [role, t, int(w.get("my_net_id")), str(w.get("have_body")), float(w.get("my_hp")), int(w.get("c_latest"))])
++		if leave > 0.0 and t >= leave:
++			print("S4%s clean leave at %.0f s" % [role, t])
++			B.session.stop()
++			await _secs(1.0)
++			quit(0)
++			return
++		if t > 1500.0:
++			quit(0)
++			return
++
++func _drive() -> void:
++	var t0 := Time.get_ticks_msec()
++	var w = null
++	while (w == null or int(w.get("c_latest")) <= 0) and Time.get_ticks_msec() - t0 < 300000:
++		await _secs(1.0)
++		_unpause()
++		w = B.world
++	await _secs(20.0)
++	var vn = _vehnet()
++	var best = null
++	var bd := INF
++	var p: Node3D = demo.player
++	if vn != null:
++		for v in vn.list:
++			if is_instance_valid(v) and v is RigidBody3D and v.get("role") == "driver" and v.get("occupied") != true:
++				var d: float = (v as Node3D).global_position.distance_to(p.global_position)
++				if d < bd:
++					bd = d; best = v
++	if best == null:
++		print("S4A no free driver seat found (list %d)" % [vn.list.size() if vn != null else -1])
++		await _idle()
++		return
++	var ok := false
++	for tries in 4:   # the host checks the seat claim against ITS copy of my body: let the move reach it first
++		p.global_position = (best as Node3D).global_position + Vector3(3, 1, 0)
++		await _secs(6.0)
++		ok = demo.possession.enter(best, false)
++		await _secs(3.0)
++		print("S4A board try %d %s ok %s (from %.0f m) seat %d own %d" % [tries + 1, best.name, str(ok), bd, int(vn.get("my_seat")), int(vn.get("own"))])
++		if int(vn.get("own")) >= 0:
++			break
++		if demo.possession.get("seat") != null:
++			demo.possession.release()
++	var t1 := Time.get_ticks_msec()
++	var under := 0
++	while (Time.get_ticks_msec() - t1) < 520000:
++		await physics_frame
++		_unpause()
++		if not is_instance_valid(best):
++			print("S4A car gone"); break
++		var ts := (Time.get_ticks_msec() - t1) / 1000.0
++		demo.test_command = {"throttle": 1.0, "steer": sin(ts * 0.2) * 0.4}
++		if (int(ts) == 120 or int(ts) == 240) and under < (1 if int(ts) == 120 else 2):
++			under += 1
++			var b: RigidBody3D = best
++			print("S4A under-ground state #%d at %.0f s, car at %s" % [under, ts, str(b.global_position)])
++			b.global_position += Vector3(0, -6, 0)
++		if int(ts) % 10 == 0 and Engine.get_physics_frames() % 60 == 0:
++			var ww = B.world
++			print("S4A t %.0f car %s speed %.1f latest %d seat %d own %d" % [ts, str((best as Node3D).global_position.round()), (best as RigidBody3D).linear_velocity.length(), int(ww.get("c_latest")) if ww else -1, int(vn.get("my_seat")), int(vn.get("own"))])
++	await _idle()
+diff --git a/tests/v70soak/s4_soak.sh b/tests/v70soak/s4_soak.sh
+new file mode 100755
+index 00000000..20f27e36
+--- /dev/null
++++ b/tests/v70soak/s4_soak.sh
+@@ -0,0 +1,33 @@
++#!/usr/bin/env bash
++# s4_soak.sh <label> <port>: CRV17C S4 cloud LAN soak (host + joiner A + joiner B with leave/rejoin/kill). GODOT=path. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"; O=logs/s4_$label; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++run() { # name role extra-env...
++  local nm=$1 r=$2; shift 2
++  ( export S4_ROLE=$r "$@"; exec timeout 2400 "$G" --headless --path . --script res://tests/v70soak/s4_soak.gd ) >> "$O/$nm.txt" 2>&1 & echo $!; }
++hp=$(run host host REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host)
++for i in $(seq 1 900); do grep -q "S4host loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++J="REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port"
++ap=$(run A A REACH_SETTINGS_DIR=$sd/a REACH_SAVES_ROOT_V53=$sd/as $J REACH_NET_NAME_V67=FriendA)
++sleep 20
++note() { echo "S4SH $(date -u +%H:%M:%S) $*" | tee -a $O/script.txt; }
++note "B run 1 (clean leave at 120 s of play)"
++b1=$(run B1 B REACH_SETTINGS_DIR=$sd/b REACH_SAVES_ROOT_V53=$sd/bs $J REACH_NET_NAME_V67=FriendB S4_LEAVE_S=120); wait $b1 2>/dev/null; while kill -0 $b1 2>/dev/null; do sleep 2; done
++note "B run 1 ended"; sleep 15
++note "B run 2 (SIGKILL 90 s after its first snapshot)"
++b2=$(run B2 B REACH_SETTINGS_DIR=$sd/b REACH_SAVES_ROOT_V53=$sd/bs $J REACH_NET_NAME_V67=FriendB)
++for i in $(seq 1 900); do grep -qE "S4B t [0-9]+ net id [1-9][0-9]* .* latest [1-9]" $O/B2.txt 2>/dev/null && break; sleep 1; done
++sleep 90; note "kill B run 2"; pkill -KILL -P $b2 2>/dev/null; kill -KILL $b2 2>/dev/null; sleep 3
++note "B run 3 (crash-rejoin, stays)"
++b3=$(run B3 B REACH_SETTINGS_DIR=$sd/b REACH_SAVES_ROOT_V53=$sd/bs $J REACH_NET_NAME_V67=FriendB)
++while kill -0 $hp 2>/dev/null; do sleep 5; done
++note "host ended"; kill $ap $b3 2>/dev/null; sleep 2; pkill -P $ap 2>/dev/null; pkill -P $b3 2>/dev/null
++grep -h "^S4H \(JOIN\|DROP\|END\)" $O/host.txt
