@@ -1,0 +1,14 @@
+# Claude 2 refill backlog 4 (PM, 17:52Z). Costa: keep Claude 2 extremely busy until 5 pm ET. Same rules as refills 1-3 (claim the next unclaimed id yourself, switch ON in data where a patch is needed, red control + gauge, diagnose before fixing, results to sync under to_claude1/CRV17C/<id>/, say which ids you started). Do NOT touch: gunner seat, C12 Drawbridge, Highborn hit boxes, buy menu, lowfly, ground scan, 6f, n31 graphics setting.
+Theme: prove the cut stack is safe and that OFF really means OFF. Most are checks.
+
+J1. OFF-IDENTICAL DRILL (highest value): on the v2 stack, set every *_V70 switch OFF (the PLAY_SAFE_fixed lines) and compare against plain 8d973774: golden wave_schedule, hit_table, damage_table, flight_tape, boot_world, and the net snapshot bytes of a 2-process pair. Any difference with everything OFF is a leak: name the patch and fix it.
+J2. ALL-ON GOLDEN TABLE: the same goldens with everything ON vs plain base; list every difference and which patch owns it, so the PC knows which golden moves are expected (fl_01 boot_world is one).
+J3. LOG-NOISE DIFF: headless desert 5 min, stack ON vs base: count ERROR / SCRIPT ERROR / push_warning lines by source file. New lines are regressions.
+J4. ONE-COMMAND GATE RUNNER: run_all_gates.sh that runs opclash, envgate, playsafe gate, parse gate, the stack apply check and the J1 drill, prints one PASS/RED table, with the expected runtime. The PC runner uses this on the cut.
+J5. PERF-RISK MICROBENCH: for every switch flagged perf-risk in CUT_NOTES, an ON vs OFF cloud-CPU microbench (counts or per-call us, not frame times); list any that cost more than 0.1 ms per tick.
+J6. REMAINING G2 TESTS: the ~50 tests that print verdicts inside branches and may still exit 0 on FAIL; fix the ones that are real.
+J7. STALL TABLE: list every craft's stall speed on the stack with dbstall50_v70 (Drawbridge 50), check none is above its Shift-boost or entry speed, and that the 90 m/s old floor only applies where intended. Report the Drawbridge Shift-kick change (51 to 40 m/s) for Costa.
+J8. PACKET LOSS PAIR: 2-process pair with 5% and 15% injected packet loss (drop in the transport shim or tc if the sandbox allows): respawnsync, remotewatch, survremote, netlast, vstate. Anything that desyncs and never recovers is a bug.
+J9. REJOIN x3: kill the joiner mid-snapshot and rejoin 3 times with the stack ON (A3 held token, E7 snaponce, F9 and E9 paths). Report leaks or a stuck seat.
+J10. FULL-HP ONE-SNAPSHOT KILL (B2 leftover, hp 100>0>100): write the repro gauge and two fix options with their net cost. No patch for the cut; this goes on the Monday list.
+J11. MONDAY LIST: one file of everything parked or NOT_FOR_CUT (E6 alternative, G1, migration question, 6f owed rows, art-gated B4, the PC rows still owed per switch), sorted by risk.
