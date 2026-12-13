@@ -65,3 +65,39 @@ Then these can overwrite it in the same tick:
   - `crash_state`, `in_space`
   - `Input.is_action_pressed("boost")`, `boost_active`
 - Or run my probe on the laptop tree as it is: `godot --path <tree> --fixed-fps 60 --script res://tests/v70boostfighter/realpath.gd -- --actor=banshee --sp=900 --wfr=150 --wz=30` (the path that gave 239/240 here). Then send its `RP` lines.
+
+---
+# UPDATE 21:35Z: cause found. The laptop rig crashes the Bombard into CRAWL, and CRAWL turns boost off by design.
+
+**Method:** I ran the **laptop's own rig** (`video_boost.gd`, copied unchanged except two things: `force_boost` is off, and one extra line per 15 frames, `C2X`) in the cloud at --fixed-fps 30. The extra line prints crash_state, plane_speed, real_speed, height, rolltakeoff/boost state, airdmg state, stuck_t, rotation_blocked and the flight message. File: `logs/laptoprig_in_cloud/video_boost_cloudcopy_with_C2X_lines.gd`; logs `vb_long.log`, `vb_bans.log`.
+
+**The Bombard (longsword), measured:**
+| frame (30 fps) | what happens |
+|---|---|
+| settle 0-60 | The rig warps it +80 m with velocity 0 and **plane_speed never set (0 m/s)**. That's a jet in FLIGHT at zero airspeed, so stall flight does what Costa's no-assist rule says: "STALL · 6 m/s · nose -8°", then nose -60° at 32 m/s, falling 78 → 43 m |
+| settle 75 | it hits the ground (y 28): rotation_blocked true, plane 0, "STALL · 8 m/s · path +5°" |
+| settle 90 → end | **crash_state 'crawl'**: "STUCK · CRAWL: W/S slow ahead/astern ..." (controller.gd:375-382, stuck rule). plane_speed then sits at the crawl speed (45.2 = crawl_frac 0.15 × 300) for the rest of the run |
+| boost_on (W + real Shift, 75 frames) | the key is pressed, every logged gate is true, airdmg state ok, **crash_state 'crawl' → boost_active false for all 75 frames** (flight_plane.gd:132 `not crawling`) |
+
+**The laptop's log matches:**
+- The same rig, the same flight_state "flight", throttle 1.0 and charge 1.0, and the same constant speed (about 66 m/s |velocity|; the rig also writes velocity every frame).
+- The craft is at y 80 at boost_on, which is real desert ground there. The cloud's stand-in ground is flat, so it came down at a different height.
+- **The laptop rig doesn't print crash_state**, which is why every gate looked true.
+
+**Why the Moth boosts with the same rig:**
+- It stalls and comes down too. In the cloud it sat on the ground at y 9.5 with real speed 0 from frame 60.
+- But **a craft with a HOVER mode is never put in CRAWL**: controller.gd:378, `dropmode_v65==null or stuck_crawl_hover`, part of the GROUNDHIT change of 13 Dec. So no gate stops it, and boost_active goes true.
+- Side finding, logged only: while it sat stopped against the ground, its plane_speed rose 305 → 420 m/s with boost. The speed value climbs while the hull can't move. It doesn't crash anything, but it is wrong.
+
+**So there is no Shift bug on the Bombard.** Boost is off because the staged craft has crashed into CRAWL. Flying for real at speed, the Bombard boosts 179/180 (the original README: staged **with** plane_speed at 80% of top, above its 89 m/s flying speed).
+
+## What changes on the laptop (rig only; no game fix)
+- **Rig fix:** after the warp, set `plane_speed` (and `velocity`) to a flying speed above the craft's stall speed (Bombard "flying speed 89" m/s, so use 0.8 × top), as boostprobe.gd does. Stop writing `velocity` every frame, because the flight tick owns it. Also print `crash_state` and `flight_message`.
+- **realpath.gd v2**, with the three laptop fixes (`realpath_v2_laptopfixes.gd`; copy it to `tests/v70boostfighter/realpath.gd`):
+  1. `possession.exit_vehicle()` out of the start Pelican, with the player put at the craft's `board_anchor`.
+  2. `awaiting_release = false` after boarding.
+  3. Unpause on every tick if focus loss paused the game.
+- Cloud re-run of v2, Moth: 239/240 (`rp_fix_b.log`). The Bombard's real roll takeoff still can't be flown in the cloud: on the stand-in ground the roll hits something at 46 m/s. The laptop has the real runway.
+- **Possible follow-up for Costa/Claude1 (not a fix here):**
+  - Should Shift be refused silently in CRAWL? The HUD gives no hint.
+  - The Moth's plane_speed climbs while it's stuck against the ground.
