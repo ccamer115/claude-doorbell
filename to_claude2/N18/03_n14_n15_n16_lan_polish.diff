@@ -1,0 +1,70 @@
+Model: Gemini 4 Carbon High
+Base: Experiments\x_rebuild_2026-12-12\source @ b0b31650008e060187e47bc6ac0477f7bcf2ad0f (land-death-1)
+Scope: Bugs n14, n15, n16 — name tag parenting on s.model (SIX-TAGS 0.00 m), hover-landed craft re-boarding & door gun, AI squad door-gun yield
+
+--- a/fps/v67/net/client_world.gd
++++ b/fps/v67/net/client_world.gd
+@@ -258,7 +258,8 @@
+ 	l.font_size = 48
+ 	l.pixel_size = 0.004
+ 	l.no_depth_test = false
+-	s.add_child(l)
++	var host_n: Node3D = (s.get("model") as Node3D) if s.get("model") is Node3D else s
++	host_n.add_child(l)
+ 
+ 
+ ## The drawn place of a proxy (what the player sees): its model's, else its own
+--- a/fps/v66/bfflight/doorseat.gd
++++ b/fps/v66/bfflight/doorseat.gd
+@@ -64,8 +64,12 @@
+ 	return is_instance_valid(VN.node) and is_instance_valid(VN.node.session) and VN.node.session.connected
+ 
+ 
++static func _boardable(c) -> bool:
++	return String(c.get("flight_state")) == "parked" or bool(c.get("landed")) or load("res://fps/v66/l2feel/settle.gd").resting(c) or load("res://fps/v69/bayexit/bayexit.gd").at_rest(c)
++
++
+ static func pick(game, c, pos: Vector3) -> Dictionary:
+-	if not applies(c) or (bool(c.get("occupied")) and not _lan_live()) or String(c.get("flight_state")) != "parked":   # LAN15: on LAN a friend may already sit in the pilot's seat (the gunner rides, the friend flies)
++	if not applies(c) or (bool(c.get("occupied")) and not _lan_live()) or not _boardable(c):   # LAN15: on LAN a friend may already sit in the pilot's seat (the gunner rides, the friend flies)
+ 		return {}
+ 	var reach := float(_cfg().get("door_reach_m", 1.6))
+ 	var pilot_d := INF
+@@ -126,7 +130,7 @@
+ 		return false
+ 	var D = load("res://fps/v59/seatdoor/door.gd")
+ 	var role := String(r.get("role", ""))
+-	if _lan_live() and (not applies(c) or not rows(c).has(r) or _taken(game, c, role) or str(c.flight_state) != "parked"):
++	if _lan_live() and (not applies(c) or not rows(c).has(r) or _taken(game, c, role) or not _boardable(c)):
+ 		return false
+ 	(c as Object).set_meta(META, role)   # v14d: before the seat call, so the squad's boarding ask (run inside it) already sees the player's seat
+ 	var ok: bool = bool(D.enter(game, game.player, c, "", {"enforce_reach": false}).ok) if D.on() else bool(game.possession.enter(c, false))
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -263,7 +263,16 @@
+ 
+ func _blocked_craft(v) -> bool:
+ 	var air = load("res://fps/v66/crash/airdmg.gd")
+-	return air.is_craft(v) and (not v.visible or air.state(v) != "ok" or str(v.flight_state) != "parked")
++	var on_ground: bool = str(v.get("flight_state")) == "parked" or bool(v.get("landed")) or load("res://fps/v66/l2feel/settle.gd").resting(v) or load("res://fps/v69/bayexit/bayexit.gd").at_rest(v)
++	return air.is_craft(v) and (not v.visible or air.state(v) != "ok" or not on_ground)
++
++
++func _door_taken_after_ai_yield(v, role: String) -> bool:
++	var D = load("res://fps/v59/seatdoor/door.gd")
++	for e in D.riders(game, v):
++		if String(e.role) == role and not D.is_player(game, e.body):
++			D.exit(game, e.body, "yield")
++	return load("res://fps/v66/bfflight/doorseat.gd")._taken(game, v, role)
+ 
+ 
+ func _kinematic(v, k: bool) -> void:
+@@ -567,7 +576,7 @@
+ 		why = "already seated"
+ 	elif not _real_row(v, role) or _blocked_craft(v):
+ 		why = "no available door row"
+-	elif load("res://fps/v66/bfflight/doorseat.gd")._taken(game, v, role):
++	elif _door_taken_after_ai_yield(v, role):
+ 		why = "seat taken"
+ 	elif load("res://fps/v58/vehdmg_v58.gd").wrecked(v):
+ 		why = "wreck"

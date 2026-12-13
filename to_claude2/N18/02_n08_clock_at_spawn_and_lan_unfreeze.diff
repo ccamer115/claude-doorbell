@@ -1,0 +1,87 @@
+Model: Gemini 4 Carbon High
+Base: Experiments\x_rebuild_2026-12-12\source @ b0b31650008e060187e47bc6ac0477f7bcf2ad0f (land-death-1)
+Scope: Bug n08 (Survival countdown runs from spawn while seated) + LAN joiner floor unfreeze once BaseDrop finishes
+
+--- a/fps/v67/dropin/dropin.gd
++++ b/fps/v67/dropin/dropin.gd
+@@ -85,6 +85,27 @@
+ ## the survival clock (fps/v67/survival) and anything else that must wait for the player to have control asks this
+ static func holding(g: Node) -> bool:
+ 	return g != null and g.has_meta("dropin_v67_state") and String(g.get_meta("dropin_v67_state")) != "done"
++
++
++## n08 (Costa 13 Dec): under flyin_v69 the pilot has full control at spawn ("play"), so the survival clock starts immediately without waiting for E-out
++static func holding_clock(g: Node) -> bool:
++	if g != null and bool(g.get_meta("flyin_v69", false)) and g.has_meta("dropin_v67_state"):
++		return String(g.get_meta("dropin_v67_state")) == "wait"
++	return holding(g)
++
++
++## LAN joiner floor guard (net/world.gd:507): true only while BaseDrop is about to lift or still dropping the base buildings; unfreezes joiners once the base lands
++static func holding_floor(g: Node) -> bool:
++	if not holding(g):
++		return false
++	if g != null and bool(g.get_meta("flyin_v69", false)) and String(g.get_meta("dropin_v67_state")) == "play":
++		var dn := g.get_tree().root.get_node_or_null("DropInV67") if g.is_inside_tree() else null
++		if dn != null:
++			if bool(dn.get("drop_on")) and int(dn.get("arm_us")) < 0:
++				return true
++			var dr = dn.get("drop")
++			return dr != null and not bool(dr.finished)
++	return true
+ 
+ 
+ func _ready() -> void:
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -361,7 +361,7 @@
+ 		return
+ 	if load("res://fps/v68/survnet/survnet.gd").mirror_tick(self, dt):   # V68 SURVNET: a joiner's mirror runs no director (the host's clock, bombs and state come over the network)
+ 		return
+-	if load("res://fps/v67/dropin/dropin.gd").holding(game): return   # V67 DROPIN: the run clock starts when the player has control (S2)
++	if load("res://fps/v67/dropin/dropin.gd").holding_clock(game): return   # V67 DROPIN / n08: the run clock starts at spawn when the player has control
+ 	if not clock_held and not lost:
+ 		clock += dt
+ 		started = true
+--- a/fps/v67/crashobj/crashobj.gd
++++ b/fps/v67/crashobj/crashobj.gd
+@@ -344,7 +344,7 @@
+ 		return
+ 	if bool(game.get("paused")):
+ 		return
+-	if ResourceLoader.exists("res://fps/v67/dropin/dropin.gd") and load("res://fps/v67/dropin/dropin.gd").holding(game):
++	if ResourceLoader.exists("res://fps/v67/dropin/dropin.gd") and load("res://fps/v67/dropin/dropin.gd").holding_clock(game):
+ 		return   # the run clock starts when the player has control (S2)
+ 	clock += dt
+ 	if stage == "wait":
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -504,7 +504,7 @@
+ 			# world (J-125 run 3: km-scale error). Held still, inputs dropped, until the drop-in is done and a ray finds a floor under the body.
+ 			body.velocity = Vector3.ZERO
+ 			(r.q as Array).clear()
+-			if not load("res://fps/v67/dropin/dropin.gd").holding(game):
++			if not load("res://fps/v67/dropin/dropin.gd").holding_floor(game):
+ 				var fq := PhysicsRayQueryParameters3D.create(body.global_position + Vector3.UP * 3.0, body.global_position - Vector3.UP * 20.0, body.collision_mask)
+ 				var fh := body.get_world_3d().direct_space_state.intersect_ray(fq)
+ 				if not fh.is_empty():
+--- a/tests/v69flyin/ri_flyin.gd
++++ b/tests/v69flyin/ri_flyin.gd
+@@ -3,7 +3,7 @@
+ ##   godot --headless --fixed-fps 60 --path . --script res://tests/v69flyin/ri_flyin.gd -- --row=<start|land|crash|cap|skip|off> [--control=<red>]
+ ## rows
+ ##   start  menu closes -> the player is in the pilot seat (possession DROPSHIP), the craft is out over the desert (>= 3 km, >= 250 m up, >= 100 m/s,
+-##          FLIGHT), not held, visible with collision and processed (not left put away by survclear_v67); holding() true; then 5 s on its own controller: it flies >= 350 m, stays in the seat, and the survival clock stays at 0.
++##          FLIGHT), not held, visible with collision and processed (not left put away by survclear_v67); holding() true; then 5 s on its own controller: it flies >= 350 m, stays in the seat, and the survival clock runs from spawn (n08).
+ ##          reds: noseat, nofly
+ ##   high   v1.2: from the top of the flight box, 30 s hands-off on the start's nose-down line: it comes down >= 1,500 m, never stopped or
+ ##          jumped by the state guard (no tick moves it > 20 m or stops it), still seated and holding, nothing past the box top.   red: nofly
+@@ -147,7 +147,7 @@
+ 	var moved: float = (craft.global_position as Vector3).distance_to(p0)
+ 	if moved < 350.0: fails.append("flew %.0f m in 5 s" % moved)
+ 	if not seated(): fails.append("left the seat in flight")
+-	if clock() > c0 + 0.01: fails.append("survival clock ran %.2f -> %.2f" % [c0, clock()])
++	if surv != null and clock() < c0 + 3.0: fails.append("survival clock held at spawn %.2f -> %.2f" % [c0, clock()])
+ 	var txt := "flew %.0f m in 5 s, speed %.0f, agl %.0f, world y %.0f (box top %.0f), state %s, clock %.2f, start %.0f m / %.0f m up / %.0f m/s" % [moved, (craft.velocity as Vector3).length(), agl(), craft.global_position.y, float(fly.box_top), String(craft.flight_state), clock(), float(fly.start_dist), float(fly.start_agl), float(fly.start_speed)]
+ 	_finish("PASS" if fails.is_empty() else "FAIL", txt + ("" if fails.is_empty() else " | " + "; ".join(fails)))
+ 
