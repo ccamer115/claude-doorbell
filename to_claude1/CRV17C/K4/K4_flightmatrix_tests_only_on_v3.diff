@@ -1,0 +1,107 @@
+diff --git atests/v70flightmatrix/fm.gd b/tmp/stk2/tests/v70flightmatrix/fm.gd
+new file mode 100644
+index 0000000..f206589
+--- /dev/null
++++ btests/v70flightmatrix/fm.gd
+@@ -0,0 +1,101 @@
++extends SceneTree
++## CRV17C K4 flight regression matrix: the golden flight tape's boot (plain desert, crafts parked on their pads; tests/golden/g_flight_tape.gd) for ANY
++## parked craft: --actor=<actor_id> (--actor=list prints the ids). Real input only (tools/realinput/ri.gd), the craft's state is never set:
++##   takeoff  Space held 8 s
++##   level    W held 5 s
++##   dive     W + mouse down 2 s
++##   stall    W released, mouse up 3 s (nose high, no throttle)
++##   recover  W + mouse down 2 s
++##   mode     Z tapped (HOVER/FLIGHT toggle where the craft has one), Space 2 s, then 2 s hands off (hover exit / coast)
++## Samples every 30 ticks: position, velocity (mm, mm/s), Euler (mrad), flight_state, plane_speed (mm/s), seat mode. Dump only; compare two trees' dumps.
++## --mutate=takeoff_long: Space held 6 ticks longer (the red control: the comparison must see it). Fiction: a video game. Test code only.
++const G := preload("res://tests/golden/golden_lib.gd")
++const RI := preload("res://tools/realinput/ri.gd")
++var game: Node3D
++var craft: Node3D
++var samples: Array = []
++var tick := 0
++
++
++func _initialize() -> void:
++	for k in ["REACH_DESERTGAME_V66", "REACH_AIRDMG_V66", "REACH_ENGINEDMG_V66", "REACH_FLIGHTDMG_V67", "REACH_CRAFTW1_ROSTER_V66", "REACH_CRAFTW1_V66", "REACH_CRAFTW1_ZONES_V66", "REACH_CRAFTW1_WALK_V66"]:
++		OS.set_environment(k, "on")
++	OS.set_environment("REACH_DESERT_SOLDIERS", "4")
++	for k in ["REACH_SURVIVAL_V67", "REACH_SURVCLEAR_V67", "REACH_DROPIN_V67", "REACH_BASEDROP_V67", "REACH_FLYIN_V69", "REACH_S4GSTART_V67"]:
++		OS.set_environment(k, "off")
++	G.watchdog(self, "flight_matrix", 600.0)
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	_run.call_deferred()
++
++
++func _sample(phase: String) -> void:
++	var v: Vector3 = craft.get("linear_velocity") if craft.get("linear_velocity") is Vector3 else (craft.get("velocity") if craft.get("velocity") is Vector3 else Vector3.ZERO)
++	samples.append({"t": tick, "phase": phase, "pos_mm": G.v3mm(craft.global_position), "vel_mm": G.v3mm(v), "euler_mrad": G.v3mm(craft.global_basis.get_euler()),
++		"flight_state": str(craft.get("flight_state")), "plane_mm_s": G.mm(float(craft.get("plane_speed") if craft.get("plane_speed") != null else 0.0)), "mode": String(game.possession.mode), "hull": G.mm(float(craft.get("hull_hp") if craft.get("hull_hp") != null else -1.0)), "crashes": int(craft.get("crashes") if craft.get("crashes") != null else 0)})
++
++
++func _frames(n: int, phase: String, look := Vector2.ZERO) -> void:
++	for i in n:
++		if look != Vector2.ZERO:
++			RI.look(look)
++		await physics_frame
++		tick += 1
++		if tick % 30 == 0:
++			_sample(phase)
++
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	await RI.tap(self, KEY_ESCAPE, 4)
++	await RI.frames(self, 120)
++	var want := G.arg("--actor", "pelican")
++	var all: Array = []
++	if game.get("dropship") != null:
++		all.append(game.dropship)
++	for a in (game.get("aircraft") if game.get("aircraft") != null else []):
++		if a != null and is_instance_valid(a) and not all.has(a):
++			all.append(a)
++	if want == "list":
++		var ids := {}
++		for a in all:
++			ids[String(a.get("actor_id"))] = int(ids.get(String(a.get("actor_id")), 0)) + 1
++		print("FMATRIX ids %s" % JSON.stringify(ids))
++		quit(0)
++		return
++	for a in all:
++		if String(a.get("actor_id")) == want:
++			craft = a
++			break
++	if craft == null:
++		print("GOLDEN-DUMP-FAIL flight_matrix (no %s parked)" % want)
++		quit(1)
++		return
++	var seated: bool = game.possession.seat == craft
++	if not seated and bool(game.possession.enter(craft, false)):
++		await RI.frames(self, 20)
++		seated = game.possession.seat == craft
++	if not seated:
++		print("GOLDEN-DUMP-FAIL flight_matrix (not seated in %s: '%s')" % [want, str(game.possession.get("message"))])
++		quit(1)
++		return
++	_sample("start")
++	RI.key(KEY_SPACE, true)
++	await _frames(480 + (6 if G.mutate() == "takeoff_long" else 0), "takeoff")   # 8 s: clear of the pad, the hangar and the towers
++	RI.key(KEY_SPACE, false)
++	RI.key(KEY_W, true)
++	await _frames(300, "level")
++	await _frames(120, "dive", Vector2(0.0, 1.0))
++	RI.key(KEY_W, false)
++	await _frames(180, "stall", Vector2(0.0, -1.5))
++	RI.key(KEY_W, true)
++	await _frames(120, "recover", Vector2(0.0, 1.0))
++	RI.key(KEY_W, false)
++	await RI.tap(self, KEY_Z, 2)
++	RI.key(KEY_SPACE, true)
++	await _frames(120, "mode")
++	RI.key(KEY_SPACE, false)
++	await _frames(120, "handsoff")
++	RI.release_all([KEY_SPACE, KEY_W])
++	G.dump(self, "flight_matrix", {"actor_id": want, "seated": seated, "start_pos_mm": samples[0].pos_mm, "samples": samples})

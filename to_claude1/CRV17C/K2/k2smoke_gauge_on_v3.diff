@@ -1,0 +1,84 @@
+diff --git a/tests/k2smoke/smoke.gd b/tests/k2smoke/smoke.gd
+new file mode 100644
+index 00000000..746a82da
+--- /dev/null
++++ b/tests/k2smoke/smoke.gd
+@@ -0,0 +1,78 @@
++## CRV17C K2 CUT-DAY SMOKE (Claude2, 13 Dec 2026). Test code only. Fiction: a video game.
++## Boots the real game scene (fps/scenes/main.tscn) with the env it is given (the PLAY.bat / PLAY_SAFE.bat set lines), then:
++##   --stage=menu      120 frames: the opening menu is up (the game is paused under it), no stage work
++##   --stage=desert    the load screen ends, the menu is closed (unpause_v66), the drop-in cutscene skipped, then --secs of game time (default 60)
++##   --stage=survival  REACH_SURVIVAL_V67=on (start 0:00): as desert, then --secs of game time (default 300); the survival node must exist and its clock run
++## Prints SMOKE-<STAGE>: DONE|FAIL <why> plus counts. The runner (smoke.sh) counts SCRIPT ERROR / Parse Error / missing-resource lines in the log.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/k2smoke/smoke.gd -- --stage=desert [--secs=60]
++extends SceneTree
++
++const DropInWait := preload("res://tests/v67surv/dropin_wait.gd")
++
++var stage := "menu"
++var secs := -1.0
++var game: Node = null
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		var s := String(a)
++		if s.begins_with("--stage="):
++			stage = s.substr(8)
++		elif s.begins_with("--secs="):
++			secs = float(s.substr(7))
++	if secs < 0.0:
++		secs = {"menu": 2.0, "desert": 60.0, "survival": 300.0}.get(stage, 60.0)
++	if stage == "survival":
++		OS.set_environment("REACH_SURVIVAL_V67", "on")
++		if OS.get_environment("REACH_SURVIVAL_START_S") == "":
++			OS.set_environment("REACH_SURVIVAL_START_S", "0")
++	create_timer(3000.0).timeout.connect(func():
++		print("SMOKE-%s: FAIL watchdog (50 min of wall time)" % stage.to_upper())
++		quit(3))
++	root.size = Vector2i(1600, 900)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	DropInWait.quiet(game)
++	root.add_child(game)
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var t0 := Time.get_ticks_msec()
++	if stage == "menu":
++		for i in 120:
++			await physics_frame
++		print("SMOKE-MENU: DONE paused %s, nodes %d, %.1f s wall" % [str(game.get("paused")), get_node_count(), (Time.get_ticks_msec() - t0) / 1000.0])
++		quit(0)
++		return
++	var LS = load("res://client/v60/loadscreen/loadscreen.gd") if ResourceLoader.exists("res://client/v60/loadscreen/loadscreen.gd") else null
++	for i in 20:
++		await process_frame
++	var w := 0.0
++	while LS != null and LS.active() and w < 180.0:
++		await create_timer(0.5, true, false, true).timeout
++		w += 0.5
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("SMOKE start: load %.1f s wall, dropin %s" % [(Time.get_ticks_msec() - t0) / 1000.0, await DropInWait.clear(self, game)])
++	var surv: Node = null
++	var c0 := 0.0
++	if stage == "survival":
++		surv = load("res://fps/v67/survival/surv.gd").get_for(game)
++		if surv == null:
++			print("SMOKE-SURVIVAL: FAIL no survival node")
++			quit(1)
++			return
++		c0 = float(surv.clock)
++	var n := int(secs * 60.0)
++	var t1 := Time.get_ticks_msec()
++	for i in n:
++		await physics_frame
++		if i % 3600 == 3599:
++			print("SMOKE tick %d s: nodes %d, paused %s%s" % [(i + 1) / 60, get_node_count(), str(game.get("paused")), (", surv clock %.0f alive Amalgam %d" % [float(surv.clock), int(surv.alive_cov)]) if surv != null else ""])
++	var ok := not bool(game.get("paused"))
++	var why := "" if ok else "game paused"
++	if surv != null and float(surv.clock) - c0 < secs * 0.9:
++		ok = false
++		why = "survival clock ran %.0f of %.0f s" % [float(surv.clock) - c0, secs]
++	print("SMOKE-%s: %s %.0f s of game time in %.1f s wall, nodes %d%s %s" % [stage.to_upper(), "DONE" if ok else "FAIL", secs, (Time.get_ticks_msec() - t1) / 1000.0, get_node_count(), (", surv clock %.0f" % float(surv.clock)) if surv != null else "", why])
++	quit(0 if ok else 1)

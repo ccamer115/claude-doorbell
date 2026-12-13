@@ -1,0 +1,138 @@
+diff --git a/tests/v70swgap2/bfcamlag.gd b/tests/v70swgap2/bfcamlag.gd
+new file mode 100644
+index 00000000..46aaa6d7
+--- /dev/null
++++ b/tests/v70swgap2/bfcamlag.gd
+@@ -0,0 +1,50 @@
++extends SceneTree
++## I12 gauge: bfcamlag_v66 (J-92 #4 Sabre camera jitter). The real camera director (fps/systems/camera_director.gd) chases a stand-in flown
++## craft at 325 m/s in open air while the frame time steps 17 <-> 30 ms every 40 frames (the J-92 frame swing). The camera's trail behind the craft along
++## its path must not swing with the frame time. PASS = swing <= 0.3 m. Red: --control=off (bfcamlag_v66 forced off = the old world-space ease:
++## J-92 measured 1.3-3.9 m). godot --headless --path . -s res://tests/v70swgap2/bfcamlag.gd [-- --control=off]. Fiction: a video game.
++const STUB := """extends CharacterBody3D
++var kind := "DROPSHIP"
++var tuning := {"cameraHeight": 3.0, "cameraLength": 25.0, "cameraMinimum": 19.0}
++var look_yaw := 0.0
++var look_pitch := 0.0
++func plane_mode() -> bool:
++	return true
++"""
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	var BF = load("res://fps/v66/bfflight/loader.gd")
++	BF.force("bfcamlag_v66", not off)
++	var gs := GDScript.new()
++	gs.source_code = STUB
++	gs.reload()
++	var v: CharacterBody3D = gs.new()
++	root.add_child(v)
++	v.global_position = Vector3(0, 500, 0)
++	v.rotation.y = PI / 2.0       # facing -x (Godot forward is -z; yaw 90 deg turns it to -x)
++	var d: Node3D = load("res://fps/systems/camera_director.gd").new()
++	root.add_child(d)
++	await physics_frame
++	d.select_vehicle(v)
++	var fwd: Vector3 = -v.global_basis.z
++	var speed := 325.0
++	v.velocity = fwd * speed
++	var trail: Array = []
++	for i in 320:
++		var dt := 1.0 / 60.0 if (i / 40) % 2 == 0 else 1.0 / 33.0   # the frame time steps between 17 and 30 ms every 40 frames
++		v.global_position += fwd * speed * dt
++		d.tick(dt)
++		if i >= 120:
++			trail.append((v.global_position - d.global_position).dot(fwd))
++	var lo: float = trail.min()
++	var hi: float = trail.max()
++	var swing := hi - lo
++	var ok := swing <= 0.3
++	print("BFCAMLAG %s: bfcamlag_v66 %s, 325 m/s, frame 17<->30 ms blocks: camera trail %.2f..%.2f m behind, swing %.2f m (want <= 0.3)" % ["PASS" if ok else "FAIL", "off" if off else "on", lo, hi, swing])
++	quit(0 if ok else 1)
+diff --git a/tests/v70swgap2/crashctl.gd b/tests/v70swgap2/crashctl.gd
+new file mode 100644
+index 00000000..fe543647
+--- /dev/null
++++ b/tests/v70swgap2/crashctl.gd
+@@ -0,0 +1,37 @@
++extends "res://tests/v66/crash/test_crash.gd"
++## I12 gauge: crashctl_v66 (Costa 27 Nov: a disabled craft "doesn't let you pull up pretty much, you can push yourself down faster but can't pull up").
++## The crash lab's rig (tests/v66/crash/test_crash.gd: the game's own controller from its tuning row, real keys through Input.parse_input_event).
++## A Pelican and a Sabre are disabled by rounds through VEHDMG at 600 m, then S (pull) is held 3 s, then W (push) 3 s.
++## PASS per craft: with S held it never climbs (no tick higher than the one before plus 0.05 m) and loses > 10 m; W sinks faster than hands off.
++## Red: REACH_CRASHCTL_V66=off (the disabled craft flies V65's controller: S climbs).
++## godot --headless --fixed-fps 60 --path . --script res://tests/v70swgap2/crashctl.gd. Fiction: a video game.
++
++func _run() -> void:
++	await _f(2)
++	arm = "crashctl"
++	var x := 0.0
++	for id in ["pelican", "sabre"]:
++		var c := spawn(id, 600.0, 21.0 if id == "pelican" else 70.0)
++		c.global_position.x = x
++		x += 3000.0
++		disable_by_rounds(c, 50.0)
++		_check("CTL-DISABLED-" + id, AirDmg.state(c) == "disabled", "%s state %s" % [id, AirDmg.state(c)])
++		await _fly(c, [], 90)
++		var r1: Array = await _fly(c, [KEY_S], 180)
++		var y0: float = (r1[0].pos as Vector3).y
++		var y1: float = (r1[r1.size() - 1].pos as Vector3).y
++		var rise := 0.0
++		var ymin := y0
++		for e in r1:
++			var y: float = (e.pos as Vector3).y
++			rise = maxf(rise, y - ymin)
++			ymin = minf(ymin, y)
++		_check("CTL-NOCLIMB-" + id, y1 < y0 - 10.0 and rise <= 0.05, "%s S held 3 s: %.1f -> %.1f m, largest climb %.2f m" % [id, y0, y1, rise])
++		var a: Array = await _fly(c, [], 120)
++		var free_drop: float = (a[a.size() - 61].pos as Vector3).y - (a[a.size() - 1].pos as Vector3).y
++		var b: Array = await _fly(c, [KEY_W], 120)
++		var push_drop: float = (b[b.size() - 61].pos as Vector3).y - (b[b.size() - 1].pos as Vector3).y
++		_check("CTL-PUSH-" + id, push_drop > free_drop + 2.0, "%s last second hands off %.1f m down, W held %.1f m down" % [id, free_drop, push_drop])
++		rig.craft = null
++		c.queue_free()
++	_done()
+diff --git a/tests/v70swgap2/vehspeed.gd b/tests/v70swgap2/vehspeed.gd
+new file mode 100644
+index 00000000..03daa061
+--- /dev/null
++++ b/tests/v70swgap2/vehspeed.gd
+@@ -0,0 +1,33 @@
++extends SceneTree
++## I12 gauge: vehsweep_speed_v66 (Costa 28 Nov "Yes bump those numbers up!", fighters 450 since 29 Nov, bombers 370, Pelican FLIGHT 300).
++## Reads the speeds the game really loads, through the three real readers: demo.gd's tuning.json build (overlay_tuning), the flyfeel profiles
++## (fps/v65/flyfeel/loader.gd) and the dropmode craft blocks (fps/v65/dropmode/loader.gd). PASS = every row at Costa's number.
++## Red: REACH_VEHSWEEP_SPEED_V66=off (the desert build's 110/90 m/s). godot --headless --path . -s res://tests/v70swgap2/vehspeed.gd
++## Fiction: a video game.
++
++func _initialize() -> void:
++	var bad := 0
++	var rows: Array = []
++	var tuning = JSON.parse_string(FileAccess.get_file_as_string("res://fps/data/tuning.json"))
++	tuning = load("res://fps/v66/vehsweep/speed.gd").overlay_tuning(tuning)
++	var FF = load("res://fps/v65/flyfeel/loader.gd")
++	var DM = load("res://fps/v65/dropmode/loader.gd")
++	var pel: Dictionary = DM.craft("pelican")
++	var want := [
++		["tuning sabre maximum", float(tuning.sabre.maximum), 450.0],
++		["tuning sabre boostMaximum", float(tuning.sabre.get("boostMaximum", 0)), 630.0],
++		["tuning longsword maximum", float(tuning.longsword.maximum), 370.0],
++		["flyfeel sabre top", float(FF.profile("sabre").get("maximum", 0)), 450.0],
++		["flyfeel sabre boost", float(FF.profile("sabre").get("boost_maximum", 0)), 630.0],
++		["flyfeel banshee top", float(FF.profile("banshee").get("maximum", 0)), 450.0],
++		["flyfeel seraph top", float(FF.profile("seraph").get("maximum", 0)), 370.0],
++		["flyfeel longsword top", float(FF.profile("longsword").get("maximum", 0)), 370.0],
++		["dropmode pelican FLIGHT top", float((pel.get("flight", {}) as Dictionary).get("top_ms", 0)), 300.0],
++	]
++	for w in want:
++		var ok: bool = absf(float(w[1]) - float(w[2])) < 0.01
++		if not ok:
++			bad += 1
++		print("VEHSPEED %-30s %7.1f want %7.1f %s" % [w[0], w[1], w[2], "OK" if ok else "FAIL"])
++	print("VEHSPEED %s (%d of %d rows off)" % ["PASS" if bad == 0 else "FAIL", bad, want.size()])
++	quit(0 if bad == 0 else 1)
