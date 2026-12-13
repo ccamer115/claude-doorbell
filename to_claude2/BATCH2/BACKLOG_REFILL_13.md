@@ -13,3 +13,7 @@ Q1 piece counts and draw cost were guesses. From game data, count per proposed f
 Headless host + 2 joiners (loopback) on the cut stack (v3+main+N1+N1b), all new switches ON, 10 min: join, leave, rejoin, one joiner crash-rejoin (J9 path), a vehicle drive across the bridge/walls (M8 path), host weapon fire. Report desync counters, refusals, SCRIPT ERRORs, role-check hits, and anything that differs from plain 8d973774. Counts only. CRV17C/S4/LAN_SOAK.md.
 
 PRIORITY: finish N1b (N1 + drivewall2, PLAY_SAFE line, gate rerun) and tell me the moment it is packed: the coordinator sends it to the PC as one item.
+
+## S5 (CUT-RELEVANT, do first) vehnet "bool(null)" error on the LAN host
+The PC still sees a vehnet `bool(null)` script error on the LAN host in Check B (main be98dcaf). Find the line and cause on main 895bbfae + v3 (+ N1/N1b). If small: pack a switch diff (ON in data, env off red, PLAY_SAFE line, gauge seen failing once) for N1b before ~20:30Z. If not small: write a diagnosis with the exact line, the trigger, and what the player sees. CRV17C/S5/.
+CORRECTION to the Check B switch list: Check B's PLAY_SAFE has REACH_N18_V70=off.
