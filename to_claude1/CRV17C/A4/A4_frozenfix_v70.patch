@@ -1,0 +1,193 @@
+diff --git a/data/v70/frozenfix.json b/data/v70/frozenfix.json
+new file mode 100644
+index 00000000..cf42135a
+--- /dev/null
++++ b/data/v70/frozenfix.json
+@@ -0,0 +1,9 @@
++{
++ "_comment": "V70 FROZENFIX (CRV17C A4, Astra #4): a frozen new joiner body whose 20 m floor ray misses gets a second ray down to long_drop_m and is put on what it hits. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_FROZENFIX_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "frozenfix_v70": true
++ },
++ "values": {
++  "long_drop_m": 3000.0
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index b4ad40e2..180efa51 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -21,6 +21,7 @@ const Infantry := preload("res://fps/actors/infantry/controller.gd")
+ const Soldier := preload("res://fps/merge02/soldier.gd")
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")   # rebuild Step 5.1: every receive path reads through the size-checked reader
+ const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP (CRV17 item 3): dead soldiers' ids leave `ids`
++const FrozenFixV70 := preload("res://fps/v70/frozenfix/frozenfix.gd")   # V70 FROZENFIX (CRV17C A4)
+ 
+ const T_SNAP := 40
+ const T_INPUT := 41
+@@ -509,6 +510,9 @@ func _host_tick(dt: float) -> void:
+ 			if not load("res://fps/v67/dropin/dropin.gd").holding_floor(game):
+ 				var fq := PhysicsRayQueryParameters3D.create(body.global_position + Vector3.UP * 3.0, body.global_position - Vector3.UP * 20.0, body.collision_mask)
+ 				var fh := body.get_world_3d().direct_space_state.intersect_ray(fq)
++				if fh.is_empty() and FrozenFixV70.on():   # V70 FROZENFIX (CRV17C A4, Astra #4): placed high in the air (the host was flying): look further down
++					fq = PhysicsRayQueryParameters3D.create(body.global_position + Vector3.UP * 3.0, body.global_position - Vector3.UP * FrozenFixV70.long_drop_m(), body.collision_mask)
++					fh = body.get_world_3d().direct_space_state.intersect_ray(fq)
+ 				if not fh.is_empty():
+ 					body.global_position = (fh.position as Vector3) + Vector3.UP * 0.05
+ 					body.reset_physics_interpolation()
+diff --git a/fps/v70/frozenfix/frozenfix.gd b/fps/v70/frozenfix/frozenfix.gd
+new file mode 100644
+index 00000000..caec5514
+--- /dev/null
++++ b/fps/v70/frozenfix/frozenfix.gd
+@@ -0,0 +1,38 @@
++## V70 FROZENFIX switch (CRV17C A4; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
++## Env REACH_FROZENFIX_V70=on|off wins; otherwise data/v70/frozenfix.json flags.frozenfix_v70 (true). Read once. Fiction: a video game.
++## CRV-02 Astra #4 "a new arrival can stay frozen". world.gd's frozen loop (NETFIX2) unfreezes a new joiner body only when a ray from 3 m above
++## to 20 m below it hits a floor. A joiner placed more than 20 m above the nearest floor (he joins while the host is in a craft in the air:
++## _add_remote places him at the host player + offset, and a seated player rides at the seat) never gets a hit, inputs are cleared every tick,
++## and he hangs there for good. f0fd2fe2 (holding_floor) only fixed the drop-in hold; A1 (remotewatch_v70) only fixed missing tiles far from the
++## host. On: when the short ray misses, a second ray goes down to values.long_drop_m (3,000 m) and the body is put on what it hits.
++extends RefCounted
++
++const PATH := "res://data/v70/frozenfix.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_FROZENFIX_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("frozenfix_v70", false)) else 0
++	return _v == 1
++
++
++static func long_drop_m() -> float:
++	var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++	return float((d.get("values", {}) as Dictionary).get("long_drop_m", 3000.0)) if d is Dictionary else 3000.0
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
+diff --git a/tests/v70frozenfix/frozenfix.gd b/tests/v70frozenfix/frozenfix.gd
+new file mode 100644
+index 00000000..081114b9
+--- /dev/null
++++ b/tests/v70frozenfix/frozenfix.gd
+@@ -0,0 +1,105 @@
++## V70 FROZENFIX gauge (CRV17C A4, Astra #4). Headless: godot --headless --path . --script res://tests/v70frozenfix/frozenfix.gd [-- --control=off]
++## The real world.gd _host_tick frozen loop (NETFIX2 + f0fd2fe2's holding_floor), stand-in game/session/proxies, a flat static floor at y 0.
++##   HIGH   a new joiner body made frozen 300 m above the floor (he joined while the host flew a craft: _add_remote puts him at the host player +
++##          offset, and the seated player rides at the seat): within 5 ticks it must be unfrozen standing on the floor.
++##   NEAR   a frozen body 2 m above the floor unfreezes on tick 1 exactly as before (the old 20 m ray).
++##   HOLD   while the drop-in still holds the floor (dropin_v67_state 'drop', not flyin), the high body stays frozen (the guard is kept).
++## --control=off: env REACH_FROZENFIX_V70=off (8d973774 + f0fd2fe2 as is): HIGH stays frozen -> FAIL. Fiction: a video game.
++extends SceneTree
++
++const FF := preload("res://fps/v70/frozenfix/frozenfix.gd")
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++var bodysrc: GDScript
++
++
++func _body(at: Vector3) -> CharacterBody3D:
++	var b := CharacterBody3D.new()
++	b.set_script(bodysrc)
++	root.add_child(b)
++	b.global_position = at
++	return b
++
++
++func _rem(b: Node, nid: int) -> Dictionary:
++	return {"name": "J%d" % nid, "net_id": nid, "body": b, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 100.0, "hit_t": [], "frozen": true}
++
++
++func _run() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	if off:
++		OS.set_environment("REACH_FROZENFIX_V70", "off")
++	else:
++		OS.unset_environment("REACH_FROZENFIX_V70")
++	FF.reset()
++	print("FROZENFIX gauge, %s: switch reads %s" % ["env REACH_FROZENFIX_V70=off (red control)" if off else "env unset, data default", "ON" if FF.on() else "OFF"])
++	var floor_b := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(4000, 1, 4000)
++	cs.shape = bx
++	floor_b.add_child(cs)
++	root.add_child(floor_b)
++	floor_b.global_position = Vector3(0, -0.5, 0)
++	bodysrc = _stub("extends CharacterBody3D\nvar eye: Node3D\nfunc _init():\n\teye = Node3D.new()\n\tadd_child(eye)\n\tcollision_layer = 0\n\tcollision_mask = 1\nfunc tick(_dt, _c): pass\n")
++	var game := Node3D.new()
++	game.set_script(_stub("extends Node3D\nvar player\nvar vehicles = []\n"))
++	root.add_child(game)
++	var pl := CharacterBody3D.new()
++	pl.set_script(_stub("extends CharacterBody3D\nvar crouched := false\nvar eye = null\n"))
++	game.add_child(pl)
++	game.player = pl
++	var ses := Node.new()
++	ses.set_script(_stub("extends Node\nvar roster := {}\nvar role := \"host\"\nfunc send(_a, _b, _c, _d): pass\n"))
++	root.add_child(ses)
++	var w: Node = load("res://fps/v67/net/world.gd").new()
++	w.game = game
++	w.session = ses
++	w.role = "host"
++	w.phys_hz = 60
++	w.proxy_dir = Node3D.new()
++	w.proxy_dir.set_script(_stub("extends Node3D\nvar by_id := {}\nfunc note_state(_n, _d): pass\n"))
++	var hi := _body(Vector3(100, 300, 0))
++	var lo := _body(Vector3(-100, 2, 0))
++	w.remotes[2] = _rem(hi, 2)
++	w.remotes[3] = _rem(lo, 3)
++	await physics_frame
++	await physics_frame
++	var lo_t := -1
++	var hi_t := -1
++	for t in 5:
++		w._host_tick(1.0 / 60.0)
++		if lo_t < 0 and not bool(w.remotes[3].frozen):
++			lo_t = t + 1
++		if hi_t < 0 and not bool(w.remotes[2].frozen):
++			hi_t = t + 1
++		await physics_frame
++	var high_ok: bool = hi_t > 0 and absf(hi.global_position.y - 0.05) < 0.01
++	var near_ok: bool = lo_t == 1
++	print("FROZENFIX HIGH: body 300 m up %s (y %.2f) -> %s" % [("unfrozen on the floor on tick %d" % hi_t) if hi_t > 0 else "STILL FROZEN after 5 ticks", hi.global_position.y, "PASS" if high_ok else "FAIL"])
++	print("FROZENFIX NEAR: body 2 m up unfrozen on tick %d (want 1, as before) -> %s" % [lo_t, "PASS" if near_ok else "FAIL"])
++	# HOLD: the drop-in still holds the floor: no unfreeze, long ray or not
++	var hb := _body(Vector3(300, 300, 0))
++	w.remotes.clear()
++	w.remotes[4] = _rem(hb, 4)
++	game.set_meta("dropin_v67_state", "drop")
++	await physics_frame
++	for t in 5:
++		w._host_tick(1.0 / 60.0)
++		await physics_frame
++	var hold_ok: bool = bool(w.remotes[4].frozen) and absf(hb.global_position.y - 300.0) < 0.01
++	print("FROZENFIX HOLD: drop-in holding the floor: body still frozen at y %.1f -> %s" % [hb.global_position.y, "PASS" if hold_ok else "FAIL"])
++	var ok: bool = high_ok and near_ok and hold_ok
++	print("FROZENFIX RESULT %s" % ("PASS" if ok else "FAIL" + ("" if high_ok else " HIGH") + ("" if near_ok else " NEAR") + ("" if hold_ok else " HOLD")))
++	quit(0 if ok else 1)
