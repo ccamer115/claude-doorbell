@@ -24,3 +24,20 @@ Cloud, Godot 4.7.2, tree = 8d973774 + main 895bbfae + v3 + M7 diff. All numbers 
 ## Files
 - `M7_ADD1_fitgauge_on_M7.diff`: apply after the M7 diff (new gauge + 2-line rockfit_gauge patch). Overlay copies in files/tests/.
 - fit_on.txt, fit_off.txt, fit_red_unitbody.txt.
+
+## Follow-up (coordinator 18:44Z): the both-ways check on M7 + N2 rockfade
+Tree = M7 tree + `N2_rockfade_v70_MONDAY_on_v3_main895.diff`. A 3-way merge (git merge-file against the v3 base) gives the same file as `patch -p1`, with no conflict. Same gauge, same 200 spots, same seed.
+| row | M7 only (N2 off) | M7 + N2 |
+|---|---|---|
+| bodies built | 20,710 | 20,710 |
+| bodies for rocks NOT drawn | 7,123 (34.4 %) | **0 (0 %)** |
+| of them in the 850-950 m band | 2,384 | **0** |
+| undrawn bodies within 50 m of the player | 344 | **0** |
+| spots with >= 1 invisible body | 86 / 200 (43 %) | **0 / 200** |
+| drawn rocks within 300 m | 11,203 | 20,710 |
+| drawn rocks within 300 m with no body | 0 | 0 |
+| drawn rocks 300-900 m with no body | 54,703 | 125,531 (by design: bodies stop at 300 m) |
+| FIT rows (shape match) | PASS 0.009 / 0.193 m | PASS 0.009 / 0.193 m (red unit-body still FAILS 2.733 / 2.091 m) |
+Verdict: with N2 on, the "bodies for undrawn rocks" source is **gone** in both directions within the player's 300 m body range. The 300-900 m rows count only rocks that the gauge sees as drawn but that have no body, which only an AI vehicle far from the player could meet. The count rises because N2 now draws them (before N2 they were popped out), and this is not new invisible collision.
+Limit: the gauge models Godot's range rule (box centre vs end ± margin). It does not model the fade alpha. With N2 every rock within 900 m sits fully inside its range end, so no body is under a faded rock.
+Logs: fit_M7N2_on.txt, fit_M7N2_red_unitbody.txt, fit_M7N2_fadeoff.txt (REACH_ROCKFADE_V70=off reproduces the M7-only numbers).
