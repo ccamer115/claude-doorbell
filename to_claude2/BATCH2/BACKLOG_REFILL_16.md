@@ -40,3 +40,6 @@ T1 and T3 become pocket B's gate posts; T5 moves out.
 The PC stack smoke on v3+main+N1b shows 12 SCRIPT ERRORs at posts_r7.gd:24, a file v3 doesn't touch. Diagnose on v3+main+N1b: line, cause, trigger, effect for the player, and whether it is in BASE (8d973774 and main be98dcaf) too. If small: switch diff / one-line fix with gauge. CRV17C/Z1/.
 ## Z2 be98dcaf is on sync (for L0 storm rows 4/4b)
 to_claude2/MAIN_be98dcaf/895bbfae_to_be98dcaf.diff + G16c_manifest.json. The Check B stage = be98dcaf + the manifest settings. L7 rows 4/4b can now run on L0.
+
+## Z3 (HEAVY) PC ri_flyin "crash" row FAILS on main, with or without flyhitch
+On the PC the ri_flyin "crash" row FAILS on main 50040a12 (= be98dcaf + flyhitch), with or without the flyhitch fix: the craft freezes at 300 m with speed 0 for 90 s. Your cloud passed it under the sunday_lan env. Find why the PC run differs (env vars, bat lines, data/manifest settings, survival-park trap REACH_SURVIVAL_V67 etc.) and say which is right. Flyhitch landed with NO switch: if its diff is available, propose a flyhitch switch (ON, env off red, PLAY_SAFE line). Needs the flyhitch diff / main 50040a12 delta: broker is fetching it to sync to_claude2/MAIN_be98dcaf/; start from G16c_manifest.json and the PC row log if provided. CRV17C/Z3/.
