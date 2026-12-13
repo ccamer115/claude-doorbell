@@ -1,0 +1,1049 @@
+extends SceneTree
+## V66 lane CRASH gauges (S-2026-11-27-CRASH). One arm per run; each prints exactly one "CRASH-<ARM>: PASS|FAIL ..." line. Everything here is fiction (a video game).
+## The rig is the flight lab's (tests/v65/flyfeel/test_flyfeel.gd): the game's own craft controller built from its tuning row as demo.gd builds it, the game's own
+## input map (input_router.gd install) and command reader every physics tick, mouse motion to request_yaw/request_pitch as demo.gd does. Player actions in the
+## flight arms are synthetic events through Input.parse_input_event (tools/realinput/ri.gd, Rule 12). A flat ground slab (layer 1) lies under the craft.
+## Damage reaches the craft through VEHDMG's own entry points (fps/v58/vehdmg_v58.gd damage / splash / player_round), never by setting its state.
+##   godot --headless --fixed-fps 60 --script res://tests/v66/crash/test_crash.gd -- --arm=<rule|pool|stick|flare|wreck|nav|off> [--control=<red>]
+## Arms and their red controls (each red must read FAIL):
+##   (path model, Costa 27 Nov 21:17Z) flare: no pull = fatal, a pull in the window = belly-in at speed, late = hard, early (130 m) = stall; the glide is fast
+##          (FLARE-FASTGLIDE).   red: --control=noflare.   skid: hard ground 1-2 skips and a long skid, sand no skip and a short plough.   red: --control=noskip
+##   rule   the touchdown table (Costa Q4 A) at and around every edge.                          red: --control=widen (belly sink edge moved to 30 m/s)
+##   pool   rounds through VEHDMG disable the Sabre at 10 % and the Pelican at 20 % hull left; a splash reaches a craft; one big hit skips to destroyed;
+##          a disabled craft shot to zero is destroyed; the player's own team cannot hurt the craft he flies; an ENGINE_L hit disables with the left jammed,
+##          a TAIL hit (not a HULL hit) halves the turn.  red: --control=nodisable; --control=nozones (zone tags ignored)
+##   stick  a disabled Pelican by real keys: S (pull) held at height never climbs, W (push) sinks faster, the jammed side rolls at <= 0.25 of the free side.
+##          red: --control=nolimits (the disabled limits off)
+##   flare  dead-stick touchdowns by real keys: hands off = hard; S held from 13 m (Pelican), 11 m (Sabre) = belly-in; S held from 30 m = runs out of speed (not belly). Pelican, then
+##          Sabre with its own heights.   red: --control=noflare (the flare cuts nothing)
+##   wreck  after a belly-in: the Pelican leaves a wreck (layer 1, its own pieces, the craft hidden), it lasts 600 s, waits for a near player, sinks over 20 s,
+##          the craft is back on its pad at 90 s; a Sabre's crashed hull sinks at 60 s; a 9th wreck sinks the oldest.  red: --control=notimer
+##   nav    a wreck cuts its footprint into a nav with the desert map's API (add_obstacle(id, poly_xz, margin)), the polygon holds the hull, and it is
+##          removed when the wreck sinks.   red: --control=nonav
+##   off    (run with REACH_AIRDMG_V66=off) damage leaves a craft untouched and the controller flies V65's path to the bit (byte copy of V65's controller).
+##          red: --control=on (switch on with the craft disabled: the path must differ)
+
+const RI := preload("res://tools/realinput/ri.gd")
+const Inputs := preload("res://fps/systems/input_router.gd")
+const L := preload("res://fps/v66/crash/loader.gd")
+const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
+const DS := preload("res://fps/v66/crash/deadstick.gd")
+const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")
+const CTRL_PATH := "res://fps/actors/dropship/controller.gd"
+const V65_PATH := "res://tests/v66/crash/fixtures/controller_v65.gd"
+const ALL_KEYS := [KEY_W, KEY_S, KEY_A, KEY_D, KEY_Z, KEY_C, KEY_Q, KEY_SHIFT, KEY_SPACE]
+
+
+class Poss extends RefCounted:
+	var mode := "ON_FOOT"
+	var seat = null
+	var message := ""
+
+
+## The smallest stand-in for demo.gd the pool, wreck and nav arms need: aircraft, possession, player, paused, fx (null), soldiers (null).
+class FakeGame extends Node3D:
+	var aircraft: Array = []
+	var possession := Poss.new()
+	var player: Node3D = null
+	var paused := false
+	var fx = null
+	var soldiers = null
+
+
+class FakeVehicle extends VehicleBody3D:
+	var vd_wreck := true
+
+
+class FakePlayer extends CharacterBody3D:
+	var active := true
+
+
+class FakeNav extends RefCounted:
+	var adds: Array = []
+	var removes: Array = []
+	func add_obstacle(id: String, poly_xz: PackedVector2Array, margin_m: float = 1.0) -> int:
+		adds.append({"id": id, "poly": poly_xz, "margin": margin_m})
+		return 1
+	func remove_obstacle(id: String) -> bool:
+		removes.append(id)
+		return true
+
+
+class Rig extends Node3D:
+	var craft = null
+	var rec: Array = []
+	func _input(e: InputEvent) -> void:
+		if e is InputEventMouseMotion and craft != null:
+			craft.request_yaw(-e.relative.x * 0.002)
+			craft.request_pitch(-e.relative.y * 0.002)
+	func _physics_process(dt: float) -> void:
+		if craft == null or not is_instance_valid(craft):
+			return
+		craft.in_space = false
+		craft.tick(dt, Inputs.command(false))
+		var s: Dictionary = craft.get_meta("cr66", {})
+		rec.append({"pos": craft.global_position, "nose": DS.nose_deg(craft), "roll": craft.rotation.z, "rv": float(craft.roll_velocity), "vel": craft.velocity, "state": String(s.get("state", "ok")),
+			"agl": float(s.get("ds_agl", INF)), "sink": float(s.get("ds_s", 0.0)), "v": float(s.get("ds_v", 0.0))})
+
+
+var arm := ""
+var control := ""
+var tuning: Dictionary = {}
+var game: FakeGame = null
+var rig: Rig = null
+var bad: Array = []
+var notes: Array = []
+
+
+func _initialize() -> void:
+	for a in OS.get_cmdline_user_args():
+		var s := String(a)
+		if s.begins_with("--arm="):
+			arm = s.trim_prefix("--arm=")
+		elif s.begins_with("--control="):
+			control = s.trim_prefix("--control=")
+	var tun: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://fps/data/tuning.json"))
+	tuning["pelican"] = tun["dropship"]
+	tuning["sabre"] = tun["sabre"]
+	tuning["longsword"] = tun["longsword"]
+	for k in tuning: tuning[k]["model"] = "res://tests/v70wreckdig/stub_model.tscn"
+	Inputs.install()
+	game = FakeGame.new()
+	game.name = "CrashGame"
+	root.add_child(game)
+	rig = Rig.new()
+	rig.name = "CrashRig"
+	game.add_child(rig)
+	var floor_body := StaticBody3D.new()
+	floor_body.collision_layer = 1
+	var cs := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(40000, 2, 40000)
+	cs.shape = box
+	floor_body.add_child(cs)
+	game.add_child(floor_body)
+	floor_body.position = Vector3(0, -1, 0)
+	create_timer(900.0).timeout.connect(func():
+		print("CRASH-%s: FAIL (watchdog 900 s)" % arm.to_upper())
+		quit(2))
+	_run.call_deferred()
+
+
+func _check(tag: String, ok: bool, msg: String) -> void:
+	print(("[PASS] " if ok else "[FAIL] ") + tag + " " + msg)
+	ran.append(tag)
+	if not ok:
+		bad.append(tag)
+
+
+func _f(n: int) -> void:
+	for i in n:
+		await physics_frame
+
+
+func _release_all() -> void:
+	for k in ALL_KEYS:
+		RI.key(k, false)
+
+
+## A craft built as demo.gd builds one, in the fake game's aircraft list, flying level at `speed` and `height` over the slab, seated (occupied).
+func spawn(id: String, height: float, speed: float, script_path: String = CTRL_PATH) -> CharacterBody3D:
+	var c: CharacterBody3D = load(script_path).new()
+	c.name = id.capitalize() + str(game.get_child_count())
+	game.add_child(c)
+	c.setup(tuning[id])
+	c.spawn_pose = Transform3D(Basis.IDENTITY, Vector3(-500.0 - 100.0 * game.aircraft.size(), 0.5, 0))
+	c.global_transform = Transform3D(Basis.IDENTITY, Vector3(0, height, 0))
+	c.reset_physics_interpolation()
+	c.in_space = false
+	c.occupied = true
+	c.flight_state = "flight"
+	c.landed = false
+	c.throttle = clampf(speed / float(tuning[id].maximum), 0.0, 1.0)
+	c.plane_speed = speed
+	c.velocity = Vector3.FORWARD * speed
+	c.set_paused(false)
+	load("res://tests/v66common/unpause_v66.gd").close_menus(c)   # UNPAUSE_V66 (J-115 r6): set_paused(false) leaves the Esc menu up; the body then drops every player command
+	game.aircraft.append(c)
+	return c
+
+
+## Damage through VEHDMG's entry point until the craft is disabled (heavy rounds of `step`), as a shooter of team "cov" would.
+func disable_by_rounds(c, step: float) -> int:
+	var n := 0
+	while AirDmg.state(c) == "ok" and n < 400:
+		VehDmg.damage(game, c, step, "heavy", {"team": "cov", "id": 7, "label": "Gauge round"})
+		n += 1
+	return n
+
+
+## Every check an arm must reach: a SCRIPT ERROR stops an arm part-way without a FAIL line (it once printed PASS that way), so a missing check is a FAIL.
+const MUST := {"momentum": ["MOMENTUM-FATAL", "MOMENTUM-SKID", "MOMENTUM-SIZE", "MOMENTUM-ROLLOVER", "MOMENTUM-SAND"], "bake": ["BAKE-FILE", "BAKE-PLAYS"]}
+var ran: Array = []
+
+func _done() -> void:
+	_release_all()
+	for tag in MUST.get(arm, []):
+		if not ran.has(tag):
+			bad.append(tag + "(never ran)")
+	var line := "CRASH-%s: %s" % [arm.to_upper(), "PASS" if bad.is_empty() else "FAIL " + ",".join(bad)]
+	if not notes.is_empty():
+		line += " (" + "; ".join(notes) + ")"
+	print(line)
+	quit(0 if bad.is_empty() else 1)
+
+
+func _run() -> void:
+	await _f(2)
+	match arm:
+		"rule": await arm_rule()
+		"pool": await arm_pool()
+		"stick": await arm_stick()
+		"flare": await arm_flare()
+		"wreck": await arm_wreck()
+		"nav": await arm_nav()
+		"off": await arm_off()
+		"sweep": await arm_sweep()
+		"hull": await arm_hull()
+		"skid": await arm_skid()
+		"momentum": await arm_momentum()
+		"bake": await arm_bake()
+		_:
+			print("CRASH-%s: FAIL (unknown arm)" % arm.to_upper())
+			quit(2)
+			return
+	_done()
+
+
+# ------------------------------------------------------------------------------------------------ rule
+
+func arm_rule() -> void:
+	var bf := float((L.sub("touchdown", "belly", {}) as Dictionary).get("ground_frac", 0.25))   # Costa 27 Nov 23:04Z raised the survivable speeds: the ground-speed edges come from the data
+	var hf := float((L.sub("touchdown", "hard", {}) as Dictionary).get("ground_frac", 0.5))
+	if control == "widen":
+		L.override["touchdown.belly"] = {"sink_mps": 30.0, "tilt_deg": 15.0, "ground_frac": bf}
+	var cases := [
+		[7.9, 10.0, 0.20, "belly"], [8.1, 10.0, 0.20, "hard"], [17.9, 10.0, 0.20, "hard"], [18.1, 10.0, 0.20, "fatal"],
+		[5.0, 14.9, 0.20, "belly"], [5.0, 15.1, 0.20, "hard"], [5.0, 35.1, 0.20, "fatal"],
+		[5.0, 10.0, bf - 0.001, "belly"], [5.0, 10.0, bf + 0.001, "hard"], [5.0, 10.0, hf + 0.001, "fatal"],
+		[12.0, 30.0, 0.5 * (bf + hf), "hard"], [2.0, 90.0, 0.10, "fatal"], [25.0, 5.0, 0.05, "fatal"]]
+	for cse in cases:
+		var o: Dictionary = DS.outcome(float(cse[0]), float(cse[1]), float(cse[2]))
+		_check("RULE-%s-%s-%s" % [cse[0], cse[1], cse[2]], String(o.outcome) == String(cse[3]), "sink %s tilt %s ground %s -> %s (want %s, worst %s)" % [cse[0], cse[1], cse[2], o.outcome, cse[3], o.worst])
+	var h1: Dictionary = DS.outcome(9.0, 5.0, 0.1)
+	var h2: Dictionary = DS.outcome(17.0, 5.0, 0.1)
+	_check("RULE-SEVERITY", float(h2.severity) > float(h1.severity), "hard severity rises with sink (%.2f -> %.2f)" % [h1.severity, h2.severity])
+
+
+# ------------------------------------------------------------------------------------------------ pool
+
+func arm_pool() -> void:
+	if control == "nodisable":
+		AirDmg.control_no_disable = true
+	if control == "nozones":
+		AirDmg.control_no_zones = true
+	for id in ["sabre", "pelican"]:
+		var c := spawn(id, 3000.0, 60.0)
+		var mx := float(AirDmg.st(c).max)
+		var n := disable_by_rounds(c, mx * 0.01)
+		var hp := float(AirDmg.st(c).hp)
+		var want := 0.10 if id == "sabre" else 0.20
+		_check("POOL-DISABLE-" + id.to_upper(), AirDmg.state(c) == "disabled" and absf(hp / mx - want) <= 0.015, "%s disabled after %d rounds at %.1f %% hull (want %.0f %%), state %s" % [id, n, 100.0 * hp / mx, 100.0 * want, AirDmg.state(c)])
+		VehDmg.damage(game, c, mx, "heavy", {"team": "cov", "id": 7, "label": "Gauge round"})
+		_check("POOL-SHOTDOWN-" + id.to_upper(), AirDmg.state(c) == "down", "%s disabled then shot to zero -> %s" % [id, AirDmg.state(c)])
+	var o := spawn("pelican", 3000.0, 60.0)
+	VehDmg.damage(game, o, float(AirDmg.st(o).max) * 1.3, "heavy", {"team": "cov", "id": 7, "label": "Gauge rocket"})
+	_check("POOL-OVERKILL", AirDmg.state(o) == "down" and int(AirDmg.st(o).disabled_n) == 0, "one hit of 130 %% -> %s, disabled first %d times" % [AirDmg.state(o), int(AirDmg.st(o).disabled_n)])
+	var p := spawn("sabre", 3000.0, 60.0)
+	var t := VehDmg.splash(game, p.global_position + Vector3(0, 0, 6), 12.0, 80.0, "blast", {"team": "cov", "id": 7, "label": "Gauge grenade"})
+	_check("POOL-SPLASH", t.has(p) and float(t[p]) > 0.0, "a burst 6 m away wears the Sabre (%s)" % str(t.get(p, 0.0)))
+	var f := spawn("sabre", 3000.0, 60.0)
+	game.possession.mode = "DROPSHIP"
+	game.possession.seat = f
+	var took := VehDmg.player_round(game, f, 50.0, "Own rifle")
+	var hp_f := float(AirDmg.st(f).hp)
+	VehDmg.damage(game, f, 200.0, "small", {"team": "unsc", "id": -1000, "label": "Own team"})
+	_check("POOL-FRIENDLY", took and absf(float(AirDmg.st(f).hp) - hp_f) < 0.01 and hp_f == float(AirDmg.st(f).max), "the player's own team leaves the craft he flies whole (hp %.0f of %.0f)" % [float(AirDmg.st(f).hp), float(AirDmg.st(f).max)])
+	game.possession.mode = "ON_FOOT"
+	game.possession.seat = null
+	# zones (the craft thread's Wave 1 tags: meta dmgzone_v66 on the hit CollisionShape3D; the gauge tags two of a Sabre's pieces as the package would)
+	var z := spawn("sabre", 3000.0, 60.0)
+	var parts: Array = z.get("parts")
+	(parts[0] as Object).set_meta("dmgzone_v66", "ENGINE_L")
+	VehDmg.player_round(game, z, 10.0, "Gauge rifle", _shape_index(z, parts[0]))
+	_check("POOL-ZONE-ENGINE", AirDmg.state(z) == "disabled" and String(AirDmg.st(z).jam) == "left", "one small round on ENGINE_L -> %s, jam %s (hull %.0f %%)" % [AirDmg.state(z), String(AirDmg.st(z).jam), 100.0 * float(AirDmg.st(z).hp) / float(AirDmg.st(z).max)])
+	var tz := spawn("sabre", 3000.0, 60.0)
+	var tparts: Array = tz.get("parts")
+	(tparts[1] as Object).set_meta("dmgzone_v66", "TAIL")
+	(tparts[2] as Object).set_meta("dmgzone_v66", "HULL")
+	VehDmg.player_round(game, tz, 10.0, "Gauge rifle", _shape_index(tz, tparts[2]))
+	var hull_tail := AirDmg.tail_hit(tz)
+	VehDmg.player_round(game, tz, 10.0, "Gauge rifle", _shape_index(tz, tparts[1]))
+	_check("POOL-ZONE-TAIL", not hull_tail and AirDmg.tail_hit(tz) and AirDmg.state(tz) == "ok", "a HULL hit leaves the turn whole, a TAIL hit halves it (tail %s, state %s)" % [str(AirDmg.tail_hit(tz)), AirDmg.state(tz)])
+
+
+## The body's shape index of one CollisionShape3D (what a ray hit reports as "shape").
+func _shape_index(body: CollisionObject3D, cs: Node) -> int:
+	var idx := 0
+	for oid in body.get_shape_owners():
+		var n := body.shape_owner_get_shape_count(oid)
+		if body.shape_owner_get_owner(oid) == cs:
+			return idx
+		idx += n
+	return -1
+
+
+# ------------------------------------------------------------------------------------------------ stick (real keys)
+
+func _fly(c, keys: Array, frames: int) -> Array:
+	rig.rec.clear()
+	rig.craft = c
+	for k in keys:
+		RI.key(k, true)
+	await _f(frames)
+	for k in keys:
+		RI.key(k, false)
+	return rig.rec.duplicate()
+
+
+## Roll rate (rad/s) over the last second of a flight record: the hull's own roll rate about its nose (the controller's roll_velocity, read, never set).
+## (Euler z mixes in yaw and pitch while the jam turns the hull; V66 CRASH first runs read it and wandered 0.22-0.28 run to run.)
+func _roll_rate(r: Array) -> float:
+	if r.size() < 61:
+		return 0.0
+	var s := 0.0
+	for i in range(r.size() - 60, r.size()):
+		s += float(r[i].rv)
+	return s / 60.0
+
+
+func arm_stick() -> void:
+	if control == "nolimits":
+		DS.control_no_limits = true
+	L.override["deadstick.buffet_roll_dps"] = 0.0   # this arm measures the jam alone (the buffet is a separate shake on top)
+	L.override["deadstick.buffet_pitch_dps"] = 0.0
+	if control == "nozones":
+		AirDmg.control_no_zones = true
+	var c := spawn("pelican", 600.0, 21.0)
+	disable_by_rounds(c, 50.0)
+	_check("STICK-DISABLED", AirDmg.state(c) == "disabled", "the Pelican is disabled by rounds (%s)" % AirDmg.state(c))
+	await _fly(c, [], 90)
+	var r1: Array = await _fly(c, [KEY_S], 180)   # pull up at height: 3 s
+	var y0: float = (r1[0].pos as Vector3).y
+	var y1: float = (r1[r1.size() - 1].pos as Vector3).y
+	var maxnose := -90.0
+	for e in r1:
+		maxnose = maxf(maxnose, float(e.nose))
+	_check("STICK-NOCLIMB", y1 < y0 - 10.0 and maxnose <= 1.0, "S held 3 s at %.0f m: height %.1f -> %.1f m, nose max %.1f deg" % [y0, y0, y1, maxnose])
+	await _fly(c, [], 120)
+	var free_sink: float = float(AirDmg.st(c).ds_s)
+	var r2: Array = await _fly(c, [KEY_W], 180)
+	var push_sink: float = float(r2[r2.size() - 1].sink)
+	_check("STICK-PUSH", push_sink > free_sink + 4.0, "W held 3 s: sink %.1f -> %.1f m/s" % [free_sink, push_sink])
+	await _fly(c, [KEY_S], 120)   # back toward level
+	var jam := String(AirDmg.st(c).jam)
+	var jam_key := KEY_A if jam == "left" else KEY_D
+	var free_key := KEY_D if jam == "left" else KEY_A
+	var r_none := _roll_rate(await _fly(c, [], 180))
+	var r_jam := _roll_rate(await _fly(c, [jam_key], 180))
+	await _fly(c, [], 120)
+	var r_free := _roll_rate(await _fly(c, [free_key], 180))
+	var auth_jam := absf(r_jam - r_none)
+	var auth_free := absf(r_free - r_none)
+	_check("STICK-JAM", auth_free > 0.05 and auth_jam <= 0.25 * auth_free, "%s jammed: steady roll rate hands off %.3f, jammed key %.3f, free key %.3f rad/s (authority %.3f vs %.3f)" % [jam, r_none, r_jam, r_free, auth_jam, auth_free])
+	rig.craft = null
+	# tail hit: half every turn, mouse and keys (Costa Q9 A; the re-check found the mouse untouched before the fix)
+	var turns: Array = []
+	for tail in [false, true]:
+		var s := spawn("sabre", 1500.0, 70.0)
+		s.global_position.x = 2000.0 + 400.0 * float(turns.size())
+		if tail:
+			var sp: Array = s.get("parts")
+			(sp[1] as Object).set_meta("dmgzone_v66", "TAIL")
+			VehDmg.player_round(game, s, 10.0, "Gauge rifle", _shape_index(s, sp[1]))
+		rig.craft = s
+		await _f(10)
+		var f0: Vector3 = -s.global_basis.z
+		for i in 60:
+			RI.look(Vector2(20, 0))
+			await physics_frame
+		await _f(30)
+		var f1: Vector3 = -s.global_basis.z
+		var roll0 := s.rotation.z
+		RI.key(KEY_A, true)
+		await _f(45)
+		RI.key(KEY_A, false)
+		turns.append({"yaw": rad_to_deg(Vector2(f0.x, f0.z).angle_to(Vector2(f1.x, f1.z))), "roll": rad_to_deg(angle_difference(roll0, s.rotation.z))})
+		rig.craft = null
+	var ry: float = absf(float(turns[1].yaw)) / maxf(0.01, absf(float(turns[0].yaw)))
+	var rr: float = absf(float(turns[1].roll)) / maxf(0.01, absf(float(turns[0].roll)))
+	_check("STICK-TAIL", ry <= 0.65 and rr <= 0.65 and absf(float(turns[0].yaw)) > 5.0, "Sabre, same mouse sweep and A hold: heading %.1f -> %.1f deg (x%.2f), roll %.1f -> %.1f deg (x%.2f) after a TAIL hit" % [absf(float(turns[0].yaw)), absf(float(turns[1].yaw)), ry, absf(float(turns[0].roll)), absf(float(turns[1].roll)), rr])
+
+
+# ------------------------------------------------------------------------------------------------ flare (real keys)
+
+## One dead-stick approach: disabled at `h0`, hands off until the ground is `pull_at` m below (or never), then S held to the ground. Returns the touchdown row.
+func approach(id: String, pull_at: float, level := true, h0 := -1.0) -> Dictionary:
+	if h0 < 0.0:
+		h0 = 300.0 if String(L.sub("deadstick", "model", "sink")) == "path" else 80.0
+	var c := spawn(id, h0, float(tuning[id].maximum) * 0.35)
+	c.global_position.x = 400.0 * game.aircraft.size()   # its own lane: never the wreck of the last approach
+	c.reset_physics_interpolation()
+	disable_by_rounds(c, float(AirDmg.st(c).max) * 0.05)
+	rig.rec.clear()
+	rig.craft = c
+	var pulled := false
+	var n := 0
+	var held_roll := -1
+	while AirDmg.state(c) == "disabled" and n < 3600:
+		if level:
+			held_roll = _wings_level(c, held_roll)
+		var a := float(AirDmg.st(c).get("ds_agl", INF))
+		if not pulled and pull_at >= 0.0 and a <= pull_at:
+			RI.key(KEY_S, true)
+			pulled = true
+		await physics_frame
+		n += 1
+	RI.key(KEY_S, false)
+	if OS.get_environment("CRASH_DUMP") == "1":
+		var rr: Array = rig.rec
+		for i in range(maxi(0, rr.size() - 150), rr.size(), 6):
+			print("  dump %s pull %.0f i%d agl %.1f nose %.1f sink %.1f v %.1f" % [id, pull_at, i, float(rr[i].agl), float(rr[i].nose), float(rr[i].sink), float(rr[i].v)])
+	if held_roll >= 0:
+		RI.key(held_roll, false)
+	rig.craft = null
+	var touch: Dictionary = AirDmg.st(c).get("touch", {})
+	var out := {"craft": c, "outcome": String(touch.get("outcome", "none:" + AirDmg.state(c) + ":" + String(AirDmg.st(c).get("why", "")))), "touch": touch}
+	await _f(5)
+	return out
+
+
+## The pilot holds the wings level against the jam's drift with real A/D presses, reading the hull's bank (as tools/realinput/body.gd reads the pose to steer).
+## Returns the key now held (-1 none). Bank: the right wing's height (basis.x.y); positive = rolled left.
+func _wings_level(c, held: int) -> int:
+	var bank: float = float((c.global_basis.x as Vector3).y)
+	var want := -1
+	if bank > sin(deg_to_rad(2.0)) or (held == KEY_D and bank > sin(deg_to_rad(0.3))):
+		want = KEY_D
+	elif bank < -sin(deg_to_rad(2.0)) or (held == KEY_A and bank < -sin(deg_to_rad(0.3))):
+		want = KEY_A
+	if want != held:
+		if held >= 0:
+			RI.key(held, false)
+		if want >= 0:
+			RI.key(want, true)
+	return want
+
+
+func arm_flare() -> void:
+	if control == "noflare":
+		DS.control_no_flare = true
+	if String(L.sub("deadstick", "model", "sink")) == "path":
+		await arm_flare_path()
+		return
+	for spec in [["pelican", 13.0], ["sabre", 11.0]]:
+		var id: String = spec[0]
+		var hands := await approach(id, -1.0)
+		_check("FLARE-HANDSOFF-" + id.to_upper(), String(hands.outcome) == "hard", "%s wings held level, no flare -> %s %s" % [id, hands.outcome, _t(hands.touch)])
+		var good := await approach(id, float(spec[1]))
+		_check("FLARE-GOOD-" + id.to_upper(), String(good.outcome) == "belly", "%s S from %.0f m -> %s %s" % [id, spec[1], good.outcome, _t(good.touch)])
+		var loose := await approach(id, -1.0, false)
+		print("[INFO] FLARE-UNATTENDED-%s nobody on the stick (the jam rolls it) -> %s %s" % [id.to_upper(), loose.outcome, _t(loose.touch)])
+		var early := await approach(id, 30.0)
+		_check("FLARE-EARLY-" + id.to_upper(), String(early.outcome) != "belly" and float(early.touch.get("stall_s", 0.0)) > 0.0, "%s S from 30 m -> %s %s" % [id, early.outcome, _t(early.touch)])
+
+
+## Tuning aid, no verdict: the outcome for each pull height (prints SWEEP rows; the arm line says SHAKEOUT).
+func arm_sweep() -> void:
+	for id in ["pelican", "longsword", "sabre"]:
+		var row := []
+		var hs := [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28, 32]
+		if String(L.sub("deadstick", "model", "sink")) == "path":
+			hs = [0, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70, 80, 100, 130]
+		for h in hs:
+			var r := await approach(id, float(h))
+			row.append("%d:%s" % [h, String(r.outcome).substr(0, 1)])
+			print("  SWEEP %s pull %d -> %s %s" % [id, h, r.outcome, _t(r.touch)])
+		print("SWEEPROW %s %s" % [id, " ".join(row)])
+	notes.append("shakeout, no verdict")
+
+
+func arm_flare_path() -> void:
+	for spec in [["pelican", 30.0, 15.0], ["longsword", 35.0, 15.0], ["sabre", 40.0, 15.0]]:
+		var id: String = spec[0]
+		var none := await approach(id, -1.0)
+		_check("FLARE-NOFLARE-" + id.to_upper(), String(none.outcome) == "fatal", "%s wings level, no pull: the fast glide hits -> %s %s" % [id, none.outcome, _t(none.touch)])
+		var good := await approach(id, float(spec[1]))
+		_check("FLARE-GOOD-" + id.to_upper(), String(good.outcome) == "belly" and float(good.touch.get("ground_frac", 0.0)) > 0.08, "%s pull from %.0f m -> %s, skids in fast %s" % [id, spec[1], good.outcome, _t(good.touch)])
+		var late := await approach(id, float(spec[2]))
+		_check("FLARE-LATE-" + id.to_upper(), String(late.outcome) != "belly", "%s pull from %.0f m (late) -> %s %s" % [id, spec[2], late.outcome, _t(late.touch)])
+		var early := await approach(id, 130.0)
+		_check("FLARE-EARLY-" + id.to_upper(), String(early.outcome) != "belly" and float(early.touch.get("stall_s", 0.0)) > 0.0, "%s pull from 130 m (early) -> %s %s" % [id, early.outcome, _t(early.touch)])
+	# the glide is fast now: the speed at the pull is about glide_frac x top (Pelican 300 m/s top: about 90 m/s)
+	var c := spawn("pelican", 400.0, 21.0)
+	disable_by_rounds(c, 50.0)
+	rig.craft = c
+	await _f(240)
+	rig.craft = null
+	var v := float(AirDmg.st(c).get("ds_v", 0.0))
+	var nose := DS.nose_deg(c)
+	_check("FLARE-FASTGLIDE", v > 70.0 and nose < -14.0 and nose > -26.0, "a disabled Pelican after 4 s: %.0f m/s along a %.0f deg dive (Costa: 15-25 deg, fast)" % [v, -nose])
+
+
+## Skips and the skid (scripted): hard ground skips 1-2 times and skids a long way with a screech; sand stops hard after a short plough.
+func arm_skid() -> void:
+	var M = load("res://fps/v66/crash/mgr.gd")
+	if control == "noskip":
+		L.override["touchdown.skips_max"] = 0
+		L.override["touchdown.skip_k"] = 0.0
+	var res := {}
+	for g in ["hard", "sand"]:
+		M.force_ground = g
+		var r := await approach("pelican", 30.0)
+		var c = r.craft
+		await _settle(c, 1800)
+		var m = _mgr()
+		var skips := 0
+		var slid := 0.0
+		var stop_t := 0.0
+		for row in m.log_rows:
+			if String(row.get("craft", "")) == String(c.name) and String(row.get("ev", "")) == "stopped":
+				skips = int(row.skips)
+				slid = float(row.slid_m)
+				stop_t = float(row.t)
+		res[g] = {"outcome": r.outcome, "skips": skips, "slid": slid, "t": stop_t}
+		print("[INFO] SKID %s: %s" % [g, str(res[g])])
+	M.force_ground = ""
+	var h: Dictionary = res.hard
+	var s: Dictionary = res.sand
+	_check("SKID-HARD", String(h.outcome) == "belly" and int(h.skips) >= 1 and int(h.skips) <= 2 and float(h.slid) > 40.0, "hard ground: %d skip(s), skid %.0f m in %.1f s" % [int(h.skips), float(h.slid), float(h.t)])
+	_check("SKID-SAND", String(s.outcome) == "belly" and int(s.skips) == 0 and float(s.slid) > 5.0 and float(s.slid) < 0.6 * float(h.slid), "sand: no skip, ploughs %.0f m in %.1f s (hard ground %.0f m)" % [float(s.slid), float(s.t), float(h.slid)])
+
+
+## Costa 27 Nov 21:49Z: "I really dont like the sticking landings where it crashes and doesnt move ... the landings still need to be a bit more violent".
+## MOMENTUM-FATAL: an unattended dive (nobody pulls) destroys the Pelican; its hull must carry on (tumble, cartwheel or slide) well past the impact before it settles,
+## then be solid cover. MOMENTUM-SKID: a belly-in on hard ground swings round (the ground loop) and rocks side to side. MOMENTUM-SAND: sand keeps it going too.
+## Controls: noroll (the hull stays where it died: MOMENTUM-FATAL red), noviolent (no loop, no rock, no slam: MOMENTUM-SKID red).
+func arm_momentum() -> void:
+	var M = load("res://fps/v66/crash/mgr.gd")
+	if control == "noroll":
+		M.control_no_roll = true
+	if control == "nosize":
+		M.control_no_size = true
+	if control == "norollover":
+		L.override["touchdown.rollover_sev"] = 2.0
+	if control == "noviolent":
+		for k in ["loop_deg_belly", "loop_deg_hard", "wob_roll_deg_belly", "wob_roll_deg_hard", "slam_pitch_deg_belly", "slam_pitch_deg_hard", "slide_yaw_dps"]:
+			L.override["touchdown." + k] = 0.0
+	var m = null
+	# 1. fatal: nobody on the stick
+	M.force_ground = "hard"
+	var r := await approach("pelican", -1.0)
+	var c = r.craft
+	await _settle(c, 1800)
+	m = _mgr()
+	await _await_roll(m, String(c.name), 1800)
+	var row := {}
+	var mode := "-"
+	for x in m.log_rows:
+		if String(x.get("craft", "")) == String(c.name) and String(x.get("ev", "")) == "hull_landed":
+			row = x
+		if String(x.get("craft", "")) == String(c.name) and String(x.get("ev", "")) == "roll":
+			mode = String(x.mode)
+	var ws: Array = _wrecks_of(m, String(c.name))
+	var solid: bool = not ws.is_empty() and is_instance_valid(ws[0].node) and int(ws[0].node.collision_layer) == 1
+	var slid := float(row.get("slid_m", 0.0))
+	var lying := 0.0   # it ends lying on its belly, a side or its back (never stood on its nose): the best of those axes against up
+	if not ws.is_empty() and is_instance_valid(ws[0].node):
+		var wb: Basis = (ws[0].node as Node3D).global_basis
+		lying = maxf(absf(wb.y.y), absf(wb.x.y))
+	print("[INFO] MOMENTUM fatal: outcome %s mode %s row %s" % [r.outcome, mode, str(row)])
+	for x in m.log_rows:
+		if String(x.get("craft", "")) == String(c.name): print("[INFO] ROW ", str(x))
+	_check("MOMENTUM-FATAL", String(r.outcome) == "fatal" and slid > 40.0 and solid and lying > cos(deg_to_rad(6.0)), "an unattended Pelican dive: %s, the hull %s on for %.0f m in %.1f s (%d hops), then solid cover %s, lying flat to %.1f deg" % [r.outcome, mode, slid, float(row.get("t", 0.0)), int(row.get("hops", 0)), str(solid), rad_to_deg(acos(clampf(lying, -1.0, 1.0)))])
+	# 2. a belly-in on hard ground: the ground loop and the rock (watched every frame)
+	var yaw0 := 0.0
+	var yaw_max := 0.0
+	var roll_max := 0.0
+	var bank_lo := INF
+	var bank_hi := -INF
+	var c2 = null
+	var started := false
+	M.force_ground = "hard"
+	var r2 := await approach("pelican", 30.0)
+	c2 = r2.craft
+	for e in m.sliding:
+		if e.craft == c2:
+			started = true
+	yaw0 = (c2 as Node3D).global_rotation.y
+	var n := 0
+	while is_instance_valid(c2) and (c2 as Node3D).visible and n < 1800:
+		var dyaw := absf(wrapf((c2 as Node3D).global_rotation.y - yaw0, -PI, PI))
+		yaw_max = maxf(yaw_max, dyaw)
+		var bank := rad_to_deg(asin(clampf(float(((c2 as Node3D).global_basis.x as Vector3).y), -1.0, 1.0)))   # the rock: how far the bank swings while it slides (not how it was banked when it met the ground)
+		bank_lo = minf(bank_lo, bank)
+		bank_hi = maxf(bank_hi, bank)
+		roll_max = bank_hi - bank_lo
+		await physics_frame
+		n += 1
+	var hard_slid := 0.0
+	for x in m.log_rows:
+		if String(x.get("craft", "")) == String(c2.name) and String(x.get("ev", "")) == "stopped":
+			hard_slid = float(x.slid_m)
+	_check("MOMENTUM-SKID", String(r2.outcome) == "belly" and started and rad_to_deg(yaw_max) >= 12.0 and roll_max >= 6.0 and hard_slid > 100.0,
+		"a belly-in on hard ground: swung %.0f deg, rocked through %.1f deg, slid %.0f m" % [rad_to_deg(yaw_max), roll_max, hard_slid])
+	# 3. sand: it still carries on (a plough, never a dead stop)
+	M.force_ground = "sand"
+	var r3 := await approach("pelican", 30.0)
+	await _settle(r3.craft, 1800)
+	var sand_slid := 0.0
+	var sand_t := 0.0
+	for x in m.log_rows:
+		if String(x.get("craft", "")) == String(r3.craft.name) and String(x.get("ev", "")) == "stopped":
+			sand_slid = float(x.slid_m)
+			sand_t = float(x.t)
+	# 4. size (Costa 22:08Z: heavy skips and slides shorter, light farther): the same touchdown, a light Sabre against a medium Pelican, hard ground (the fixture has no large-class tuning)
+	M.force_ground = "hard"
+	var dist := {}
+	for id in ["sabre", "pelican"]:
+		var cz = _touch_direct(id, Vector3(-9000.0 if id == "sabre" else -9600.0, 0.0, 2000.0), {"outcome": "belly", "severity": 0.3, "sink": 6.0, "slide_mps": 50.0})
+		await _settle(cz, 1800)
+		for x in m.log_rows:
+			if String(x.get("craft", "")) == String(cz.name) and String(x.get("ev", "")) == "stopped":
+				dist[id] = [float(x.slid_m), int(x.skips)]
+	print("[INFO] MOMENTUM size: %s" % str(dist))
+	var ds: Array = dist.get("sabre", [0.0, 0])
+	var dv: Array = dist.get("pelican", [0.0, 0])
+	_check("MOMENTUM-SIZE", float(ds[0]) > 1.2 * float(dv[0]) and float(dv[0]) > 20.0 and int(ds[1]) >= int(dv[1]), "the same 50 m/s belly-in: a light Sabre slides %.0f m (%d skips), a heavier Pelican %.0f m (%d skips)" % [float(ds[0]), int(ds[1]), float(dv[0]), int(dv[1])])
+	# 5. the worst hard crash rolls onto its side (Costa 3C), losing an engine on the way
+	var cr = _touch_direct("pelican", Vector3(-10400.0, 0.0, 2000.0), {"outcome": "hard", "severity": 0.9, "sink": 15.0, "slide_mps": 60.0})
+	var bank_max := 0.0
+	var nr := 0
+	while is_instance_valid(cr) and (cr as Node3D).visible and nr < 1800:
+		bank_max = maxf(bank_max, absf(rad_to_deg(asin(clampf(float(((cr as Node3D).global_basis.x as Vector3).y), -1.0, 1.0)))))
+		await physics_frame
+		nr += 1
+	var lost_eng: int = (HD_.st(cr).get("engines_out", {}) as Dictionary).size()
+	var rolled := false
+	for x in m.log_rows:
+		if String(x.get("craft", "")) == String(cr.name) and String(x.get("ev", "")) == "rollover":
+			rolled = true
+	_check("MOMENTUM-ROLLOVER", rolled and bank_max >= 70.0 and lost_eng >= 1, "a severity 0.9 hard crash: rolled over %s, banked to %.0f deg, engines lost %d" % [str(rolled), bank_max, lost_eng])
+	M.force_ground = ""
+	_check("MOMENTUM-SAND", String(r3.outcome) == "belly" and sand_slid > 30.0 and sand_t > 1.5, "a belly-in on sand: ploughs %.0f m over %.1f s" % [sand_slid, sand_t])
+
+
+const HD_ := preload("res://fps/v66/crash/hulldmg.gd")
+
+## crashbake_v66 (Costa 23:01Z: physics offline, the game copies the result). BAKE-FILE: the Vulture's baked file loads (256 clips over hard and sand).
+## BAKE-PLAYS: a known clip (25 m/s straight on, rolling 90 deg over 2 s) laid in for the test craft; a belly-in must follow it: 50 m along its heading and
+## on its side at the end, then the crew climbs out as after a skid. Control nobake: the switch off (the scripted skid runs: the hull ends elsewhere, upright).
+func arm_bake() -> void:
+	var M = load("res://fps/v66/crash/mgr.gd")
+	var vb: Dictionary = M.bake_of("vulture")
+	var n_hard := 0
+	var n_sand := 0
+	for cl in vb.get("clips", []):
+		if String(cl.ground) == "hard":
+			n_hard += 1
+		elif String(cl.ground) == "sand":
+			n_sand += 1
+	_check("BAKE-FILE", n_hard >= 100 and n_sand >= 100 and not (vb.clips[0].frames as Array).is_empty(), "data/v66/crash_bake/vulture.json: %d hard + %d sand clips" % [n_hard, n_sand])
+	L.override["crashbake_v66"] = control != "nobake"
+	M.force_ground = "hard"
+	var frames: Array = []
+	for i in 61:
+		var tt := float(i) / 30.0
+		var q := Quaternion(Vector3.FORWARD, deg_to_rad(90.0) * tt / 2.0)
+		frames.append([0.0, 0.0, -25.0 * tt, q.x, q.y, q.z, q.w])
+	var clip := {"speed": 50.0, "sink": 6.0, "pitch": 0.0, "bank": 0.0, "ground": "hard", "slid": 50.0, "pose": "on its side", "frames": frames}
+	var c = spawn("pelican", 1.0, 0.0)
+	M._bakes[String(c.actor_id)] = {"clips": [clip]}
+	c.queue_free()
+	game.aircraft.erase(c)
+	var cz = _touch_direct("pelican", Vector3(-11200.0, 0.0, 2000.0), {"outcome": "belly", "severity": 0.3, "sink": 6.0, "slide_mps": 50.0})
+	var p0: Vector3 = (cz as Node3D).global_position
+	var side := 0.0
+	var moved := 0.0
+	var n := 0
+	while is_instance_valid(cz) and (cz as Node3D).visible and n < 600:
+		await physics_frame
+		n += 1
+		moved = Vector2(p0.x, p0.z).distance_to(Vector2((cz as Node3D).global_position.x, (cz as Node3D).global_position.z))
+		side = rad_to_deg(asin(clampf(absf(float(((cz as Node3D).global_basis.x as Vector3).y)), 0.0, 1.0)))
+		var m = _mgr()
+		if m != null and m.sliding.any(func(e): return e.craft == cz and float(e.settled_t) >= 0.0):
+			break
+	M.force_ground = ""
+	_check("BAKE-PLAYS", absf(moved - 50.0) < 3.0 and side > 80.0, "a belly-in on the laid-in clip: moved %.1f m (clip 50), ended rolled %.0f deg (clip 90)" % [moved, side])
+
+## A touchdown handed straight to the crash manager (sim outcome, not a player action): a disabled craft resting on the ground, the row the judge would give.
+func _touch_direct(id: String, at: Vector3, j: Dictionary):
+	var c := spawn(id, 1.0, 0.0)
+	c.global_position = at + Vector3(0, 1.0, 0)
+	c.reset_physics_interpolation()
+	disable_by_rounds(c, float(AirDmg.st(c).max) * 0.05)
+	var row := {"outcome": "belly", "severity": 0.3, "sink": 6.0, "tilt": 3.0, "ground_frac": 0.2, "worst": "sink", "normal": Vector3.UP, "slide_mps": 50.0}
+	row.merge(j, true)
+	_mgr().on_touchdown(c, row, null)
+	return c
+
+
+func _t(t: Dictionary) -> String:
+	if t.is_empty():
+		return "(no touchdown)"
+	return "(sink %.1f m/s, tilt %.1f deg, ground %.2f of top, flare %.1f s, stall %.1f s)" % [float(t.get("sink", 0)), float(t.get("tilt", 0)), float(t.get("ground_frac", 0)), float(t.get("flare_s", 0)), float(t.get("stall_s", 0))]
+
+
+# ------------------------------------------------------------------------------------------------ wreck
+
+func _mgr():
+	return game.get_node_or_null("CrashMgrV66")
+
+
+func _settle(c, max_frames := 900) -> void:
+	var n := 0
+	while is_instance_valid(c) and (c as Node3D).visible and n < max_frames:
+		await physics_frame
+		n += 1
+
+
+## Waits until the named craft's hull has stopped rolling (Costa 21:49Z: hulls keep their speed, then settle).
+func _await_roll(m, name: String, max_frames := 1500) -> void:
+	var n := 0
+	while n < max_frames:
+		var busy := false
+		for e in _wrecks_of(m, name):
+			if bool(e.get("roll", false)) or bool(e.get("falling", false)):
+				busy = true
+		if not busy:
+			return
+		await physics_frame
+		n += 1
+
+
+func _wrecks_of(m, name: String) -> Array:
+	var out: Array = []
+	for e in m.wrecks:
+		if String(e.craft_id) == name:
+			out.append(e)
+	return out
+
+
+## The first alpha-blended override material's alpha on a node's meshes (-1 none): the fade.
+func _alpha_of(n) -> float:
+	if n == null or not is_instance_valid(n):
+		return -1.0
+	for mi in (n as Node).find_children("*", "MeshInstance3D", true, false):
+		var m := mi as MeshInstance3D
+		if m.mesh == null:
+			continue
+		for i in m.mesh.get_surface_count():
+			var mat := m.get_surface_override_material(i) as BaseMaterial3D
+			if mat != null and mat.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA:
+				return mat.albedo_color.a
+	return -1.0
+
+
+func _step_mgr(m, seconds: float) -> void:
+	var t := 0.0
+	while t < seconds:
+		m._tick_wrecks(1.0)
+		m._tick_lost(1.0)
+		t += 1.0
+
+
+func arm_wreck() -> void:
+	if control == "notimer":
+		load("res://fps/v66/crash/mgr.gd").control_no_timer = true
+	var pel := await approach("pelican", 13.0)
+	var c = pel.craft
+	await _settle(c, 2400)   # longer skids since the survivable speeds rose (Costa 23:04Z)
+	var m = _mgr()
+	if m != null:
+		await _await_roll(m, String(c.name))
+	var ws: Array = _wrecks_of(m, String(c.name)) if m != null else []
+	var w = ws[0].node if not ws.is_empty() else null
+	_check("WRECK-MADE", w != null and int(w.collision_layer) == 1 and w.get_child_count() >= 2 and not (c as Node3D).visible and String(ws[0].kind) == "wreck",
+		"Pelican after %s: wreck %s, layer %s, children %s, craft hidden %s" % [pel.outcome, str(w != null), str(w.collision_layer) if w != null else "-", str(w.get_child_count()) if w != null else "-", str(not c.visible)])
+	if w == null:
+		return
+	# a player on foot, far off at first
+	var pl := Node3D.new()
+	game.add_child(pl)
+	game.player = pl
+	pl.global_position = (ws[0].centre as Vector3) + Vector3(200, 0, 0)
+	_step_mgr(m, 89.0)
+	_check("WRECK-PAD-WAIT", not c.visible, "the craft is still off its pad at 89 s")
+	if c.visible:
+		var evs: Array = []
+		for r in m.log_rows:
+			if String(r.get("craft", "")) == String(c.name):
+				evs.append(String(r.ev))
+		print("[INFO] PAD-WAIT debug: events %s" % str(evs))
+	_step_mgr(m, 2.0)
+	_check("WRECK-PAD", c.visible and (c.global_position - c.spawn_pose.origin).length() < 0.5, "the craft is back on its pad at 91 s (visible %s)" % str(c.visible))
+	_step_mgr(m, 507.0)   # 598 s
+	_check("WRECK-HOLD-600", not bool(ws[0].sinking), "no sinking before 600 s (age %.0f)" % float(ws[0].age))
+	pl.global_position = (ws[0].centre as Vector3) + Vector3(10, 0, 0)   # walks up to it
+	_step_mgr(m, 60.0)
+	_check("WRECK-WAITS-NEAR", not bool(ws[0].sinking) and float(ws[0].wait_t) > 50.0, "a player 10 m away holds it (waited %.0f s)" % float(ws[0].wait_t))
+	pl.global_position = (ws[0].centre as Vector3) + Vector3(200, 0, 0)
+	_step_mgr(m, 3.0)
+	var alpha := _alpha_of(w)
+	_check("WRECK-SINKS", bool(ws[0].sinking) and alpha < 0.9 and alpha >= 0.0, "the player walks off: it fades (alpha %.2f after 3 s of 8)" % alpha)
+	_step_mgr(m, 8.0)
+	_check("WRECK-GONE", not is_instance_valid(w) or w.is_queued_for_deletion(), "gone when the fade ends")
+	game.player = null
+	# the Sabre: a crashed hull, 60 s
+	var sab := await approach("sabre", 40.0 if String(L.sub("deadstick", "model", "sink")) == "path" else 11.0)
+	await _settle(sab.craft, 2400)
+	await _await_roll(m, String(sab.craft.name))
+	var sw: Array = _wrecks_of(m, String(sab.craft.name))
+	_check("WRECK-CRASHED-KIND", not sw.is_empty() and String(sw[0].kind) == "crashed" and absf(float(sw[0].life) - 60.0) < 0.01, "Sabre after %s leaves a crashed hull of %s s" % [sab.outcome, str(sw[0].life) if not sw.is_empty() else "-"])
+	if not sw.is_empty():
+		_step_mgr(m, 59.0)
+		var early_sink := bool(sw[0].sinking)
+		_step_mgr(m, 2.0)
+		_check("WRECK-CRASHED-60", not early_sink and bool(sw[0].sinking), "it sinks at 60 s, not before")
+	# a Pelican parked on the ground and shot to its disabled line: a crashed hull (people step out), never a 10-minute wreck
+	var pk := spawn("pelican", 0.5, 0.0)
+	pk.global_position = Vector3(-3000, 0.5, 0)
+	pk.flight_state = "parked"
+	pk.landed = true
+	pk.velocity = Vector3.ZERO
+	pk.plane_speed = 0.0
+	disable_by_rounds(pk, 50.0)
+	rig.craft = pk
+	await _settle(pk)
+	rig.craft = null
+	var pkw: Array = _wrecks_of(m, String(pk.name))
+	var blew := false
+	for r in m.log_rows:
+		if String(r.get("ev", "")) == "grounded_blew" and String(r.get("craft", "")) == String(pk.name):
+			blew = true
+	_check("WRECK-PARKED", blew and not pkw.is_empty() and String(pkw[0].kind) == "crashed" and String(AirDmg.st(pk).get("touch", {}).get("outcome", "")) == "grounded",
+		"a parked Pelican shot to 20 %%: blew up, -> %s, outcome %s" % [String(pkw[0].kind) if not pkw.is_empty() else "no hull", String(AirDmg.st(pk).get("touch", {}).get("outcome", "-"))])
+	# recovery (F5 / the state guard go through safe_reset): a disabled craft comes back whole and stays whole
+	var rc := spawn("pelican", 300.0, 21.0)
+	rc.global_position = Vector3(3000, 300, 0)
+	rc.spawn_pose = Transform3D(Basis.IDENTITY, Vector3(3000, 0.02, 400))
+	disable_by_rounds(rc, 50.0)
+	var fp := FakePlayer.new()
+	game.add_child(fp)
+	fp.global_position = Vector3(9000, 0, 9000)
+	var ok_reset: bool = rc.safe_reset(fp)
+	rig.craft = rc
+	await _f(180)
+	rig.craft = null
+	_check("WRECK-RECOVER", ok_reset and AirDmg.state(rc) == "ok" and rc.visible and String(rc.flight_state) == "parked", "a disabled Pelican recovered to its pad: reset %s, state %s, visible %s, %s, 3 s later" % [str(ok_reset), AirDmg.state(rc), str(rc.visible), String(rc.flight_state)])
+	# destroyed in the air (one big hit at 60 m): the hull falls and lands, never hangs in the sky; nobody can board the hidden craft beside it
+	var ak := spawn("pelican", 60.0, 21.0)
+	ak.global_position = Vector3(-6000, 60, 0)
+	VehDmg.damage(game, ak, float(AirDmg.st(ak).max) * 1.4, "heavy", {"team": "cov", "id": 7, "label": "Gauge rocket"})
+	var akw: Array = _wrecks_of(m, String(ak.name))
+	var y_start: float = (akw[0].node as Node3D).global_position.y if not akw.is_empty() else -1.0
+	await _f(60)
+	await _await_roll(m, String(ak.name))
+	var y_end: float = (akw[0].node as Node3D).global_position.y if not akw.is_empty() else -1.0
+	_check("WRECK-FALLS", not akw.is_empty() and y_start > 50.0 and absf(y_end) < 0.6 and not bool(akw[0].falling), "a Pelican destroyed at 60 m: hull from y %.1f to %.2f once it stopped (falling %s)" % [y_start, y_end, str(akw[0].falling) if not akw.is_empty() else "-"])
+	_check("WRECK-NOBOARD", (ak.board_anchor as Vector3).y < -100.0 and (ak.exit_candidates as Array).is_empty(), "the hidden craft's boarding point is moved off the map (%s)" % str(ak.board_anchor))
+	# a ground-vehicle wreck fades too (Costa 27 Nov), then hides until a repair
+	var fv := FakeVehicle.new()
+	game.add_child(fv)
+	var fm := MeshInstance3D.new()
+	fm.mesh = BoxMesh.new()
+	var fmat := StandardMaterial3D.new()
+	fm.mesh.surface_set_material(0, fmat)
+	fv.add_child(fm)
+	fv.collision_layer = 4
+	m.vehicle_wreck(fv)
+	for i in 599:
+		m._tick_vwrecks(1.0)
+	var vis_599: bool = fv.visible
+	for i in 4:
+		m._tick_vwrecks(1.0)
+	var mid_alpha := _alpha_of(fv)
+	for i in 6:
+		m._tick_vwrecks(1.0)
+	_check("WRECK-VEHICLE-FADES", vis_599 and mid_alpha > 0.0 and mid_alpha < 0.9 and not fv.visible and int(fv.collision_layer) == 0, "a ground-vehicle wreck: visible at 599 s %s, alpha %.2f at 603 s, hidden and not solid at 609 s %s" % [str(vis_599), mid_alpha, str(not fv.visible)])
+	# the cap: 9 wrecks, the oldest sinks
+	m.wrecks.clear()
+	var made: Array = []
+	for i in 9:
+		var cc := spawn("pelican", 2.0 + 0.0 * i, 0.0)
+		cc.global_position = Vector3(300.0 * (i + 1), 0.5, 3000)
+		m._to_wreck(cc, "wreck")
+		m._tick_wrecks(1.0)
+		made.append(m.wrecks.back())
+	_check("WRECK-CAP", float(made[0].life) <= float(made[0].age) + 0.01 and float(made[1].life) > 500.0, "a 9th wreck ends the oldest's life (life %.0f at age %.0f), the 2nd keeps %.0f s" % [float(made[0].life), float(made[0].age), float(made[1].life)])
+
+
+# ------------------------------------------------------------------------------------------------ nav
+
+func arm_nav() -> void:
+	if control == "nonav":
+		load("res://fps/v66/crash/mgr.gd").control_no_nav = true
+	var nav := FakeNav.new()
+	game.set_meta("cr66_nav", nav)
+	var pel := await approach("pelican", 13.0)
+	var c = pel.craft
+	await _settle(c, 2400)
+	var m = _mgr()
+	if m != null:
+		await _await_roll(m, String(c.name))
+	var ws: Array = _wrecks_of(m, String(c.name)) if m != null else []
+	var ok_add := nav.adds.size() == 1
+	var inside := false
+	var area := 0.0
+	if ok_add and not ws.is_empty():
+		var poly: PackedVector2Array = nav.adds[0].poly
+		var cen: Vector3 = ws[0].centre
+		inside = Geometry2D.is_point_in_polygon(Vector2(cen.x, cen.z), poly)
+		for i in poly.size():
+			var a: Vector2 = poly[i]
+			var b: Vector2 = poly[(i + 1) % poly.size()]
+			area += a.x * b.y - b.x * a.y
+		area = absf(area) * 0.5
+	_check("NAV-ADD", ok_add and inside and area > 60.0, "add_obstacle called %d time(s), polygon area %.0f m2, holds the hull centre %s, margin %s" % [nav.adds.size(), area, str(inside), str(nav.adds[0].margin) if ok_add else "-"])
+	if not ws.is_empty():
+		_step_mgr(m, 640.0)
+		_check("NAV-REMOVE", nav.removes.size() == 1 and ok_add and String(nav.removes[0]) == String(nav.adds[0].id), "remove_obstacle on sink (%d call(s))" % nav.removes.size())
+
+
+# ------------------------------------------------------------------------------------------------ hull (hulldmg_v66)
+
+func _part_xf(c, prefix: String) -> Array:
+	var HD = load("res://fps/v66/crash/hulldmg.gd")
+	var out: Array = []
+	for e in HD.parts(c, c.model):
+		if String((e.node as Node).name).begins_with(prefix):
+			out.append((e.node as Node3D).transform)
+	return out
+
+
+func arm_hull() -> void:
+	var HD = load("res://fps/v66/crash/hulldmg.gd")
+	L.override["hulldmg_v66"] = true
+	if control == "onearea":
+		HD.control_one_area = true
+	if control == "nodetach":
+		HD.control_no_detach = true
+	var c := spawn("pelican", 3000.0, 21.0)
+	var b: AABB = HD.box_of(c)
+	var nose: Vector3 = Vector3(b.get_center().x, b.get_center().y, b.position.z + 0.05 * b.size.z)
+	var tail: Vector3 = Vector3(b.get_center().x, b.get_center().y, b.end.z - 0.05 * b.size.z)
+	var wing: Vector3 = Vector3(b.position.x + 0.05 * b.size.x, b.position.y + 0.6 * b.size.y, b.get_center().z)
+	var got := [HD.area_at(c, nose), HD.area_at(c, tail), HD.area_at(c, wing), HD.area_at(c, Vector3(-wing.x, wing.y, wing.z)), HD.area_at(c, b.get_center())]
+	_check("HULL-AREAS", got == ["nose", "tail", "wings", "wings", "belly"], "Pelican areas at nose / tail / left wing / right wing / middle: %s" % str(got))
+	# a burst at the nose crumples the nose, not the tail
+	var tail0: Array = _part_xf(c, "TailBoom")
+	var cock0: Array = _part_xf(c, "CockpitDivider")
+	VehDmg.splash(game, c.global_transform * nose + Vector3(0, 0, -1), 6.0, 400.0, "heavy", {"team": "cov", "id": 7, "label": "Gauge rocket"})
+	var hs: Dictionary = HD.st(c)
+	var cock1: Array = _part_xf(c, "CockpitDivider")
+	var tail1: Array = _part_xf(c, "TailBoom")
+	_check("HULL-HIT-NOSE", float(hs.crush.get("nose", 0.0)) > 0.1 and float(hs.crush.get("tail", 0.0)) == 0.0 and cock0 != cock1 and tail0 == tail1,
+		"a rocket at the nose: crush %s; cockpit divider (the nose part) moved %s, tail boom untouched %s" % [str(hs.crush), str(cock0 != cock1), str(tail0 == tail1)])
+	# an engine shot out: the left pod tears off and drops; its parts hide on the craft
+	var e := spawn("pelican", 25.0, 21.0)
+	e.global_position = Vector3(-9000, 25, 0)
+	var ep: Array = e.get("parts")
+	var left_part = null
+	for pp in ep:   # the Pelican's left wing box (built by setup_pelican_collision: centre x -9.5)
+		if (pp as Node3D).position.x < -8.0:
+			left_part = pp
+			break
+	(left_part as Object).set_meta("dmgzone_v66", "ENGINE_L")
+	VehDmg.player_round(game, e, 10.0, "Gauge rifle", _shape_index(e, left_part))
+	await _f(5)
+	var piece = game.get_node_or_null("EnginePieceV66_%s_left" % String(e.name))
+	var hidden := 0
+	for n in HD.engine_nodes(e, e.model, "left"):
+		if not (n as Node3D).visible:
+			hidden += 1
+	var y0: float = (piece as Node3D).global_position.y if piece != null else -1.0
+	await _f(300)
+	var y1: float = (piece as Node3D).global_position.y if piece != null and is_instance_valid(piece) else -1.0
+	var v1 := -1.0
+	var mg = _mgr()
+	if mg != null and piece != null:
+		for pe in mg.pieces:
+			if pe.body == piece:
+				v1 = 0.0 if bool(pe.get("settled", false)) else (pe.vel as Vector3).length()   # a scripted piece: 0 once it lies on the ground
+	_check("HULL-ENGINE", AirDmg.state(e) == "disabled" and String(AirDmg.st(e).jam) == "left" and piece != null and hidden >= 2 and y1 < y0 - 10.0 and y1 > -1.0 and v1 < 1.0,
+		"ENGINE_L hit at 25 m: %s, jam %s; piece %s, %d left-pod parts hidden, piece y %.1f -> %.1f, speed %.2f m/s after 5 s" % [AirDmg.state(e), String(AirDmg.st(e).jam), str(piece != null), hidden, y0, y1, v1])
+	# the touchdown crumples the area that meets the ground; the wreck keeps it; the replacement comes back whole
+	var t := await approach("pelican", 13.0)
+	var tc = t.craft
+	await _settle(tc, 2400)
+	var ths: Dictionary = HD.st(tc) if tc.has_meta("hull66") else {}
+	var area := String(ths.get("touch_area", ""))
+	var m = _mgr()
+	var ws: Array = _wrecks_of(m, String(tc.name))
+	var same := false
+	if not ws.is_empty() and area != "":
+		var wm: Node3D = null
+		for ch in (ws[0].node as Node).get_children():
+			if ch is Node3D and not (ch is CollisionShape3D):
+				wm = ch
+		var wby := {}
+		for e2 in (HD.parts(tc, wm) if wm != null else []):
+			wby[str(wm.get_path_to(e2.node))] = e2.node
+		var moved := 0
+		var match_n := 0
+		var total := 0
+		for e2 in HD.parts(tc, tc.model):
+			var rel := str((tc.model as Node).get_path_to(e2.node))
+			if not wby.has(rel):
+				continue
+			total += 1
+			if (e2.node as Node3D).transform.is_equal_approx((wby[rel] as Node3D).transform):
+				match_n += 1
+			if HD.st(tc).saved.has(str((e2.node as Node).get_path())):
+				moved += 1
+		same = total > 10 and match_n == total and moved > 0
+	_check("HULL-TOUCH", area != "" and float(ths.get("crush", {}).get(area, 0.0)) > 0.2 and same, "belly-in: area %s crush %s; the wreck's parts match the crumpled craft %s" % [area, str(ths.get("crush", {})), str(same)])
+	_step_mgr(m, 95.0)
+	var back: bool = tc.visible and not tc.has_meta("hull66")
+	_check("HULL-RESET", back, "the pad replacement at 95 s comes back whole (visible %s, damage cleared %s)" % [str(tc.visible), str(not tc.has_meta("hull66"))])
+
+
+# ------------------------------------------------------------------------------------------------ off
+
+func _sturn(script_path: String, pre_disable: bool) -> Array:
+	var c := spawn("sabre", 1500.0, 70.0, script_path)
+	if pre_disable:
+		AirDmg.disable(game, c, "", {"label": "Gauge"})   # the control arm only: forces the state the path must then show
+	var seq := [[KEY_A, 40], [-1, 20], [KEY_D, 40], [-1, 60]]
+	rig.rec.clear()
+	rig.craft = c
+	for st in seq:
+		if int(st[0]) >= 0:
+			RI.key(int(st[0]), true)
+		await _f(int(st[1]))
+		if int(st[0]) >= 0:
+			RI.key(int(st[0]), false)
+	rig.craft = null
+	var path: Array = []
+	for e in rig.rec:
+		path.append(e.pos)
+	c.queue_free()
+	game.aircraft.erase(c)
+	return path
+
+
+func arm_off() -> void:
+	var on := AirDmg.on()
+	var should_be_on := control == "on"
+	_check("OFF-SWITCH", on == should_be_on, "airdmg_v66 is %s" % ("on" if on else "off"))
+	var c := spawn("pelican", 3000.0, 60.0)
+	var t := VehDmg.damage(game, c, 5000.0, "heavy", {"team": "cov", "id": 7, "label": "Gauge"})
+	if not should_be_on:
+		_check("OFF-NODAMAGE", t == 0.0 and not c.has_meta("cr66"), "VEHDMG leaves the craft untouched (took %.0f)" % t)
+	var a: Array = await _sturn(CTRL_PATH, should_be_on)
+	var b: Array = await _sturn(V65_PATH, false)
+	var gap := 0.0
+	for i in mini(a.size(), b.size()):
+		gap = maxf(gap, ((a[i] as Vector3) - (b[i] as Vector3)).length())
+	_check("OFF-PATH", a.size() == b.size() and gap == 0.0, "the lane's controller vs V65's byte copy, same S-turn by real keys: %d vs %d ticks, max gap %.4f m" % [a.size(), b.size(), gap])
