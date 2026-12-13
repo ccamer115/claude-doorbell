@@ -1,0 +1,299 @@
+diff --git a/data/v70/rockcell.json b/data/v70/rockcell.json
+new file mode 100644
+index 00000000..dff81b07
+--- /dev/null
++++ b/data/v70/rockcell.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 ROCKCELL (CRV17C REFILL 24 candidates 1 and 2): boulder cells of 512 m (mode c512) or 1,024 m (c1024), each cell's range = the kind's fade end + half its box diagonal, every rock dithers out on its own (fade shader in rockcell.gd: the instance's own distance to the player camera, and its drawn size). DEFAULT OFF: nothing ON before the PC frame rows. Env REACH_ROCKCELL_V70=off|c512|c1024|on wins. Reader fps/v70/rockcell/rockcell.gd. Values GUESS. Fiction: a video game.",
++ "flags": {"rockcell_v70": false},
++ "values": {"mode": "c512", "base_end_m": 900.0, "start_per_m": 10.0, "band_m": 60.0, "band_per_m": 15.0, "max_end_m": 1600.0, "max_rock_scale": 2.0,
++  "_doc": "fade start = base_end_m + start_per_m x size (cleat 925 m, table 955 m, cliff 35 m: 1,250 m); end = start + band_m + band_per_m x size (cleat 1,022 m, table 1,098 m), capped at max_end_m"}
++}
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index 0324b6f6..9c446fc9 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -12,6 +12,7 @@ const RockVaryV70 := preload("res://fps/v70/rockvary/rockvary.gd")   # V70 ROCKV
+ const SpawnHitchV66 := preload("res://fps/v66/spawnhitch/spawnhitch.gd")   # SPAWNHITCH (spawnstagger_v66, unpausecap_v66): waves made one soldier at a time; the unpause catch-up capped
+ const DrawBudget := preload("res://fps/v66/desert/drawbudget.gd")
+ const RockFadeV70 := preload("res://fps/v70/rockfade/rockfade.gd")   # V70 ROCKFADE (N2, MONDAY)
++const RockCellV70 := preload("res://fps/v70/rockcell/rockcell.gd")   # V70 ROCKCELL (REFILL 24, DEFAULT OFF)
+ const LiveMerge := preload("res://fps/v66/drawmerge/livemerge.gd")   # J-95 livemerge_v66: a flown, driven or moving vehicle drawn as merged rigid groups
+ const DrawMerge := preload("res://fps/v66/desert/drawmerge.gd")   # desmerge_v66: rigid groups drawn as one mesh per material   # desdraw_v66: draw distances, shadow range, soldier cards
+ const DgTickV66 := preload("res://fps/v66/desert/dgtick.gd")   # DGTICK_V66 (J-127): far parked craft looked at every 6th tick
+@@ -544,9 +545,12 @@ func _rock_cells(src: MeshInstance3D, rows: Array) -> void:
+ 		cell = float(OS.get_environment("CITYM_ROCKCELL"))
+ 	var ab := src.mesh.get_aabb()
+ 	var small := maxf(ab.size.x, maxf(ab.size.y, ab.size.z)) < float(Loader.value("rock_small_m", 8.0))
+-	var fade70: bool = small and RockFadeV70.on()   # V70 ROCKFADE (N2, MONDAY): boulders in small cells, the range from the rock's side, a faded edge
++	var mode70: String = RockCellV70.mode() if small else ""   # V70 ROCKCELL (REFILL 24, DEFAULT OFF): bigger boulder cells + a per-rock dither fade (off: "")
++	var fade70: bool = small and RockFadeV70.on() and mode70 == ""   # V70 ROCKFADE (N2, MONDAY): boulders in small cells, the range from the rock's side, a faded edge
+ 	if fade70:
+ 		cell = RockFadeV70.cell_m()
++	if mode70 != "":
++		cell = RockCellV70.cell_m()
+ 	var cells := {}
+ 	for r in rows:
+ 		var k := Vector2i(floori(float(r["x"]) / cell), floori(float(r["z"]) / cell))
+@@ -568,8 +572,8 @@ func _rock_cells(src: MeshInstance3D, rows: Array) -> void:
+ 				mm.set_instance_transform(i, RockVaryV70.xform(r, org) * src.transform)
+ 				continue
+ 			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"])) - org) * src.transform)
+-		var box70 := AABB()   # V70 ROCKFADE: the batch's box (cell-local) from the rocks' spots, each grown by the mesh's full diagonal (covers any yaw, tilt or
+-		if fade70:            # per-rock size another switch gives it); worked out here, the same on every renderer
++		var box70 := AABB()   # V70 ROCKFADE / ROCKCELL: the batch's box (cell-local) from the rocks' spots, each grown by the mesh's full diagonal (covers any yaw, tilt or
++		if fade70 or mode70 != "":   # per-rock size another switch gives it); worked out here, the same on every renderer
+ 			var rad := ab.size.length()
+ 			for j in list.size():
+ 				var o := Vector3(float(list[j]["x"]), float(list[j]["y"]), float(list[j]["z"])) - org
+@@ -580,7 +584,11 @@ func _rock_cells(src: MeshInstance3D, rows: Array) -> void:
+ 		mmi.multimesh = mm
+ 		mmi.material_override = src.get_active_material(0)
+ 		mmi.position = org
+-		if fade70:   # V70 ROCKFADE: end = base_end_m + half this batch's box diagonal + the margin; fade SELF over the margin
++		if mode70 != "":   # V70 ROCKCELL: the cell stays while any of its rocks can still be seen (end = the kind's fade end + half the box diagonal);
++			mmi.visibility_range_end = RockCellV70.end_for(box70, ab)   # each rock dithers out by its OWN distance (instance origin) and size
++			mmi.material_override = RockCellV70.fade_material(src.get_active_material(0), ab)
++			RockCellV70.track(self)
++		elif fade70:   # V70 ROCKFADE: end = base_end_m + half this batch's box diagonal + the margin; fade SELF over the margin
+ 			mmi.visibility_range_end = RockFadeV70.end_for(box70)
+ 			mmi.visibility_range_end_margin = RockFadeV70.margin_m()
+ 			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+diff --git a/fps/v70/rockcell/rockcell.gd b/fps/v70/rockcell/rockcell.gd
+new file mode 100644
+index 00000000..068d5c0e
+--- /dev/null
++++ b/fps/v70/rockcell/rockcell.gd
+@@ -0,0 +1,168 @@
++## V70 ROCKCELL (rockcell_v70, CRV17C REFILL 24 candidates; DEFAULT OFF, nothing ON before the PC frame rows). Fiction: a video game.
++## Before: boulders in 2,048 m cells with a hard 900 m range measured from the cell box's centre, so the cells round Anvil (centres ~1.4 km
++## out) are never drawn (FF2). N2 (rockfade_v70) = 256 m cells, range 900 m + half the box diagonal, the whole cell fades (SELF).
++## On (one switch, a mode): boulder kinds (and the ring's "rv" cells) in bigger cells, mode c512 = 512 m or c1024 = 1,024 m. Each cell's range end =
++## the kind's fade end + half the cell box's diagonal, so the cell is never culled while one of its rocks may still show (nothing within
++## base_end_m is hidden). Inside the cell every rock dithers out ON ITS OWN: the kind's material is swapped for a fade shader (SHADER below)
++## that measures from each MultiMesh instance's own spot to the PLAYER's camera (global shader value, set every frame by a small tracker
++## node, so the shadow pass fades by the same distance and not by the light's camera). Bigger kinds fade later and over a wider band:
++## start = base_end_m + start_per_m x size, end = start + band_m + band_per_m x size (size = the mesh's longest side), capped at max_end_m.
++## Cost: one LOD per cell (LOD is picked per MultiMesh), dither = discard in the rock shader; past the end the vertices collapse (no pixels,
++## but the cell's triangles are still sent). Mode wins over N2 for these kinds.
++## Env REACH_ROCKCELL_V70 = off | c512 | c1024 | on (= data mode) wins; data flag rockcell_v70 false.
++extends RefCounted
++
++const PATH := "res://data/v70/rockcell.json"
++static var _m := "?"
++static var _doc: Dictionary = {}
++static var _mats := {}
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++static func value(key: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(key, d))
++
++## "" = off, else "c512" or "c1024"
++static func mode() -> String:
++	if _m == "?":
++		var env := OS.get_environment("REACH_ROCKCELL_V70").strip_edges().to_lower()
++		var dm := String((_data().get("values", {}) as Dictionary).get("mode", "c512"))
++		if env in ["c512", "c1024"]:
++			_m = env
++		elif env in ["on", "1", "true"]:
++			_m = dm
++		elif env in ["off", "0", "false"]:
++			_m = ""
++		else:
++			_m = dm if bool((_data().get("flags", {}) as Dictionary).get("rockcell_v70", false)) else ""
++	return _m
++
++static func reset() -> void:
++	_m = "?"
++	_mats.clear()
++
++static func cell_m() -> float:
++	return 1024.0 if mode() == "c1024" else 512.0
++
++static func _size(ab: AABB) -> float:
++	return maxf(ab.size.x, maxf(ab.size.y, ab.size.z))
++
++static func fade_start(ab: AABB) -> float:
++	return minf(value("base_end_m", 900.0) + value("start_per_m", 10.0) * _size(ab), value("max_end_m", 1600.0))
++
++static func fade_end(ab: AABB) -> float:
++	return minf(fade_start(ab) + value("band_m", 60.0) + value("band_per_m", 15.0) * _size(ab), value("max_end_m", 1600.0))
++
++## the cell's range end: the kind's fade end + half the batch box's diagonal (Godot 4.7.2 measures the range from the box centre)
++static func end_for(box: AABB, ab: AABB) -> float:   # the largest per-rock scale another switch may give (M7 rv) widens the fade, so the cell waits for it
++	var big := AABB(ab.position, ab.size * value("max_rock_scale", 2.0))
++	return fade_end(big) + box.size.length() * 0.5
++
++## The per-rock fade shader. Godot's own distance fade (OBJECT_DITHER) measures from the NODE's origin, so on a MultiMesh every rock of a cell
++## fades together (checked in the cloud: both test instances followed the node). This shader measures from each instance's own spot
++## (MODEL_MATRIX[3] = the instance on a MultiMesh, checked: the 10 m rock drawn, the 50 m rock gone with fade 20-30 m) and scales the fade
++## band by the rock's drawn size (instance scale x mesh size). The distance is to rockcell_cam_v70 (global shader value = the current
++## camera, set each frame by Tracker): CAMERA_POSITION_WORLD in the shadow pass is the LIGHT's camera, which hid every rock shadow (checked). Inside the band a 4x4 ordered dither drops pixels; past the end the rock's
++## vertices collapse to one point (no pixels at all). The look copies the kit material's maps (albedo, normal, roughness, metallic, AO).
++const SHADER := """shader_type spatial;
++uniform vec4 albedo_color : source_color = vec4(1.0);
++uniform sampler2D albedo_tex : source_color, filter_linear_mipmap, repeat_enable;
++uniform bool use_normal = false;
++uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap, repeat_enable;
++uniform float normal_scale = 1.0;
++uniform float roughness = 1.0;
++uniform sampler2D roughness_tex : hint_roughness_g, filter_linear_mipmap, repeat_enable;
++uniform bool use_roughness_tex = false;
++uniform float metallic = 0.0;
++uniform sampler2D metallic_tex : hint_default_black, filter_linear_mipmap, repeat_enable;
++uniform bool use_metallic_tex = false;
++uniform sampler2D ao_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
++uniform bool use_ao = false;
++global uniform vec3 rockcell_cam_v70;
++uniform float mesh_size = 4.0;
++uniform float base_end_m = 900.0;
++uniform float start_per_m = 10.0;
++uniform float band_m = 60.0;
++uniform float band_per_m = 15.0;
++uniform float max_end_m = 1600.0;
++varying float vis;
++void vertex() {
++	vec3 o = MODEL_MATRIX[3].xyz;
++	float sz = mesh_size * max(length(MODEL_MATRIX[0].xyz), max(length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz)));
++	float s = min(base_end_m + start_per_m * sz, max_end_m);
++	float e = min(s + band_m + band_per_m * sz, max_end_m);
++	vis = 1.0 - smoothstep(s, max(e, s + 1.0), length(o - rockcell_cam_v70));
++	if (vis <= 0.0) { VERTEX = vec3(0.0); }
++}
++void fragment() {
++	if (vis < 1.0) {
++		int x = int(FRAGCOORD.x) % 4; int y = int(FRAGCOORD.y) % 4;
++		const float b[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
++		if (vis <= (b[y * 4 + x] + 0.5) / 16.0) { discard; }
++	}
++	vec4 a = texture(albedo_tex, UV) * albedo_color;
++	ALBEDO = a.rgb;
++	ROUGHNESS = use_roughness_tex ? texture(roughness_tex, UV).g * roughness : roughness;
++	METALLIC = use_metallic_tex ? texture(metallic_tex, UV).b * metallic : metallic;
++	if (use_ao) { AO = texture(ao_tex, UV).r; }
++	if (use_normal) { NORMAL_MAP = texture(normal_tex, UV).rgb; NORMAL_MAP_DEPTH = normal_scale; }
++}
++"""
++static var _shader: Shader
++const CAM := &"rockcell_cam_v70"
++
++## sets the global camera spot for the fade shader every frame (one per scene; added by track())
++class Tracker extends Node:
++	func _process(_dt: float) -> void:
++		var c := get_viewport().get_camera_3d()
++		if c != null:
++			RenderingServer.global_shader_parameter_set(&"rockcell_cam_v70", c.global_position)
++
++static var _global_ok := false
++
++static func _ensure_global() -> void:
++	if not _global_ok:
++		_global_ok = true
++		RenderingServer.global_shader_parameter_add(CAM, RenderingServer.GLOBAL_VAR_TYPE_VEC3, Vector3.ZERO)
++
++## call once from the node that builds the rock cells (desert_game_node) when mode() != ""
++static func track(parent: Node) -> void:
++	_ensure_global()
++	if parent.get_node_or_null("RockCellTrackerV70") == null:
++		var t := Tracker.new()
++		t.name = "RockCellTrackerV70"
++		t.process_priority = -100
++		parent.add_child(t)
++
++## the kind's material with the per-rock fade (one copy per source material and kind size; the source material is not changed)
++static func fade_material(src: Material, ab: AABB) -> Material:
++	var key := [src, snappedf(_size(ab), 0.01)]
++	if _mats.has(key):
++		return _mats[key]
++	if _shader == null:
++		_ensure_global()
++		_shader = Shader.new()
++		_shader.code = SHADER
++		if OS.get_environment("REACH_ROCKCELL_CONTROL") == "lightcam":   # gauge red only: the old distance (shadow pass = the light's camera)
++			_shader.code = SHADER.replace("length(o - rockcell_cam_v70)", "length(o - CAMERA_POSITION_WORLD)")
++	var m := ShaderMaterial.new()
++	m.shader = _shader
++	if src is BaseMaterial3D:
++		var b := src as BaseMaterial3D
++		m.set_shader_parameter("albedo_color", b.albedo_color)
++		if b.albedo_texture != null: m.set_shader_parameter("albedo_tex", b.albedo_texture)
++		if b.normal_enabled and b.normal_texture != null:
++			m.set_shader_parameter("use_normal", true); m.set_shader_parameter("normal_tex", b.normal_texture); m.set_shader_parameter("normal_scale", b.normal_scale)
++		m.set_shader_parameter("roughness", b.roughness); m.set_shader_parameter("metallic", b.metallic)
++		if b.roughness_texture != null: m.set_shader_parameter("use_roughness_tex", true); m.set_shader_parameter("roughness_tex", b.roughness_texture)
++		if b.metallic_texture != null: m.set_shader_parameter("use_metallic_tex", true); m.set_shader_parameter("metallic_tex", b.metallic_texture)
++		if b.ao_enabled and b.ao_texture != null: m.set_shader_parameter("use_ao", true); m.set_shader_parameter("ao_tex", b.ao_texture)
++	m.set_shader_parameter("mesh_size", _size(ab))
++	for k in ["base_end_m", "start_per_m", "band_m", "band_per_m", "max_end_m"]:
++		m.set_shader_parameter(k, value(k, {"base_end_m": 900.0, "start_per_m": 10.0, "band_m": 60.0, "band_per_m": 15.0, "max_end_m": 1600.0}[k]))
++	_mats[key] = m
++	return m
+diff --git a/tests/v70rockcell/ri_rockcell.gd b/tests/v70rockcell/ri_rockcell.gd
+new file mode 100644
+index 00000000..6569435a
+--- /dev/null
++++ b/tests/v70rockcell/ri_rockcell.gd
+@@ -0,0 +1,57 @@
++## V70 ROCKCELL gauge (REFILL 24): the per-rock fade shader of fps/v70/rockcell/rockcell.gd, run on a real renderer
++## (lavapipe in the cloud: VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a godot --path . --rendering-driver vulkan -s tests/v70rockcell/ri_rockcell.gd).
++## One MultiMesh, two box rocks, fade 20-30 m: rock A at 10 m must draw, rock B at 50 m must not (each instance fades by its OWN spot, which
++## Godot's OBJECT_DITHER can't do on a MultiMesh), and A's shadow must be there (shadow pixels at least 80 % of a plain-material control).
++## Red: REACH_ROCKCELL_CONTROL=lightcam (the shader measures from CAMERA_POSITION_WORLD, the light's camera in the shadow pass) -> shadow FAIL.
++## Headless has no renderer: the gauge prints SKIP there. Fiction: a video game.
++extends SceneTree
++const RC := preload("res://fps/v70/rockcell/rockcell.gd")
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _shot(plain: bool) -> Dictionary:
++	var sv := SubViewport.new(); sv.size = Vector2i(320, 180); sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS; root.add_child(sv)
++	var env := Environment.new(); env.background_mode = Environment.BG_COLOR; env.background_color = Color(0, 0, 1)
++	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; env.ambient_light_color = Color(0.2, 0.2, 0.2)
++	var we := WorldEnvironment.new(); we.environment = env; sv.add_child(we)
++	var cam := Camera3D.new(); sv.add_child(cam); cam.position = Vector3(0, 6, 0); cam.rotation_degrees = Vector3(-20, 0, 0); cam.make_current()
++	var sun := DirectionalLight3D.new(); sun.shadow_enabled = true; sun.rotation_degrees = Vector3(-45, 150, 0); sv.add_child(sun)
++	var gm := StandardMaterial3D.new(); gm.albedo_color = Color(0.8, 0.8, 0.8)
++	var g := MeshInstance3D.new(); var pm := PlaneMesh.new(); pm.size = Vector2(400, 400); g.mesh = pm; g.material_override = gm; sv.add_child(g)
++	var red := StandardMaterial3D.new(); red.albedo_color = Color(1, 0, 0)
++	var bm := BoxMesh.new(); bm.size = Vector3(2, 4, 2)
++	var mm := MultiMesh.new(); mm.transform_format = MultiMesh.TRANSFORM_3D; mm.mesh = bm; mm.instance_count = 2
++	mm.set_instance_transform(0, Transform3D(Basis(), Vector3(3, 2, -10)))
++	mm.set_instance_transform(1, Transform3D(Basis(), Vector3(8, 2, -50)))
++	var mmi := MultiMeshInstance3D.new(); mmi.multimesh = mm; sv.add_child(mmi)
++	mmi.material_override = red if plain else RC.fade_material(red, bm.get_aabb())
++	if not plain:
++		RC.track(sv)
++	for i in 10:
++		await RenderingServer.frame_post_draw
++	var img := sv.get_texture().get_image()
++	var out := {"a": img.get_pixelv(Vector2i(cam.unproject_position(Vector3(3, 2, -10)))), "b": img.get_pixelv(Vector2i(cam.unproject_position(Vector3(8, 2, -50)))), "shadow": 0}
++	for y in range(60, 180):
++		for x in 320:
++			var c := img.get_pixel(x, y)
++			if absf(c.r - c.g) < 0.02 and c.r < 0.5:
++				out.shadow += 1
++	sv.queue_free()
++	return out
++
++func _run() -> void:
++	if DisplayServer.get_name() == "headless":
++		print("RCGAUGE SKIP (headless: no renderer)"); quit(0); return
++	RC._doc = {"flags": {"rockcell_v70": true}, "values": {"mode": "c512", "base_end_m": 20.0, "start_per_m": 0.0, "band_m": 10.0, "band_per_m": 0.0, "max_end_m": 1600.0}}
++	RC.reset()
++	var ctrl: Dictionary = await _shot(true)
++	var on: Dictionary = await _shot(false)
++	var red_a := func(c: Color) -> bool: return c.r > 0.1 and c.g < 0.05 and c.b < 0.05
++	var rows := [["RC-1 near rock A (10 m) drawn", red_a.call(on.a)], ["RC-2 far rock B (50 m) of the SAME MultiMesh hidden", not red_a.call(on.b)],
++		["RC-3 control draws B (plain material)", red_a.call(ctrl.b)], ["RC-4 A's shadow kept (%d px vs control %d)" % [on.shadow, ctrl.shadow], ctrl.shadow > 200 and on.shadow >= 0.8 * ctrl.shadow]]
++	var ok := true
++	for r in rows:
++		print("RCGAUGE %s %s" % ["PASS" if r[1] else "FAIL", r[0]]); ok = ok and r[1]
++	print("RCGAUGE %s (control=%s)" % ["PASS" if ok else "FAIL", OS.get_environment("REACH_ROCKCELL_CONTROL")])
++	quit(0 if ok else 1)
