@@ -1,0 +1,212 @@
+diff --git a/tests/v70savedrill/run_drill.py b/tests/v70savedrill/run_drill.py
+new file mode 100644
+index 0000000..6b1be56
+--- /dev/null
++++ b/tests/v70savedrill/run_drill.py
+@@ -0,0 +1,51 @@
++#!/usr/bin/env python3
++"""K6 save crash drill runner (Linux). Fiction: a video game.
++run_drill.py <label> <trials> [writer args...]   (env GODOT = the Godot binary; run from anywhere)
++Each trial: a fresh save folder; savedrill.gd --mode=writer makes 3 good saves, then saves back to back. This runner waits for the
++file step of a save to START (save.json.tmp appears; with --control=inplace: save.json is truncated), then sleeps a random 0-K6_MAX_MS ms (default 4: a 6 MB save file step takes ~2-5 ms here)
++and sends SIGKILL, so the kill lands in the bytes / roll / rename window (or just after it). A fresh process then loads
++(--mode=check). One K6CHECK line per trial in /tmp/k6/<label>.txt, plus how far the file step got when the kill landed."""
++import os, random, signal, subprocess, sys, time, glob, shutil
++G = os.environ["GODOT"]; ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++label, n, extra = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
++inplace = "--control=inplace" in extra
++UD = sorted(glob.glob(os.path.expanduser("~/.local/share/godot/app_userdata/*/")))[0]
++os.makedirs("/tmp/k6", exist_ok=True)
++out = open(f"/tmp/k6/{label}.txt", "w")
++for i in range(1, n + 1):
++    d = f"k6_{label}_{i}"; p = os.path.join(UD, d); shutil.rmtree(p, ignore_errors=True)
++    w = subprocess.Popen([G, "--headless", "--path", ROOT, "--script", "res://tests/v70savedrill/savedrill.gd", "--",
++                          "--mode=writer", f"--dir=user://{d}"] + extra, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++    log = os.path.join(p, "drill_log.txt"); live = os.path.join(p, "save.json"); tmp = live + ".tmp"
++    t0 = time.time()
++    while time.time() - t0 < 120 and not (os.path.exists(log) and "ready" in open(log).read()):
++        time.sleep(0.05)
++    skip = random.randint(0, 2)          # let 0-2 whole saves land first
++    seen = 0; prev = os.path.getsize(live) if os.path.exists(live) else 0; deadline = time.time() + 60
++    while time.time() < deadline:
++        if inplace:
++            sz = os.path.getsize(live) if os.path.exists(live) else 0
++            hit = sz < prev; prev = sz
++        else:
++            hit = os.path.exists(tmp)
++        if hit:
++            if seen >= skip:
++                break
++            seen += 1
++            while (os.path.exists(tmp) if not inplace else False):
++                time.sleep(0.0002)
++            if inplace:
++                time.sleep(0.05)
++        time.sleep(0.0002)
++    delay_ms = random.uniform(0, float(os.environ.get("K6_MAX_MS", "4")))
++    time.sleep(delay_ms / 1000.0)
++    state = "tmp" if os.path.exists(tmp) else "no_tmp"
++    w.send_signal(signal.SIGKILL); w.wait()
++    lines = open(log).read().split("\n") if os.path.exists(log) else []
++    done_n = sum(1 for l in lines if l.startswith("done")); last = [l for l in lines if l][-1].split(" ")[0] if lines else "-"
++    files = " ".join(sorted(f for f in os.listdir(p) if f.startswith("save")))
++    r = subprocess.run([G, "--headless", "--path", ROOT, "--script", "res://tests/v70savedrill/savedrill.gd", "--", "--mode=check",
++                        f"--dir=user://{d}"], capture_output=True, text=True).stdout
++    chk = next((l for l in r.split("\n") if l.startswith("K6CHECK")), "K6CHECK missing")
++    out.write(f"trial={i} delay_ms={delay_ms:.1f} at_kill={state} saves_done={done_n} last_log={last} files=[{files}] {chk}\n"); out.flush()
++    shutil.rmtree(p, ignore_errors=True)
+diff --git a/tests/v70savedrill/savedrill.gd b/tests/v70savedrill/savedrill.gd
+new file mode 100644
+index 0000000..3c6a634
+--- /dev/null
++++ b/tests/v70savedrill/savedrill.gd
+@@ -0,0 +1,149 @@
++extends SceneTree
++
++## CRV17C K6 SAVE CRASH DRILL (13 Dec 2026). Fiction: a video game. A real process is killed (SIGKILL / TerminateProcess) while it writes the
++## save, then a FRESH process loads the way the game does. The save code under test is the real one: sim/save/save_file.gd (tmp + rename,
++## rolling save.1-3.json) and the CRV17C E9 blob check sum (saveblobsha_v70).
++##
++##   --mode=writer --dir=<user dir>             3 good saves, then saves back to back for ever (the drill kills it at a random moment)
++##   --mode=writer --dir=<d> --stage=<s>        3 good saves, then ONE save done step by step with the real calls, killing itself at <s>:
++##                                              tmp_half   half the bytes in save.json.tmp, file still open
++##                                              tmp_done   tmp written and closed, nothing rolled yet
++##                                              after_roll SaveFile._roll ran (save.json -> save.1.json), the rename tmp -> save.json not yet
++##                                              after_rename the save landed
++##   --mode=check --dir=<d>                     what the game does on the next start (client/save/save_ui.gd load_save with no path: save.json
++##                                              only), then every rolled copy. Prints one K6CHECK line.
++##   --control=inplace (writer)                 red: SaveFile.control_write_in_place (no tmp, no rename): a kill tears save.json
++## Every loaded save's state hash is checked against the hashes the writer logged (drill_log.txt, flushed after each step), so a torn file that
++## still loads would show up as FOREIGN.
++
++const SaveFile := preload("res://sim/save/save_file.gd")
++const SaveData := preload("res://sim/save/loader.gd")
++const HB := preload("res://tools/headless_battle.gd")
++const DT := 1.0 / 60.0
++const FIXTURE := "main"
++
++var _log: FileAccess = null
++
++
++func _arg(name: String, dflt: String) -> String:
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("--%s=" % name):
++			return String(a).trim_prefix("--%s=" % name)
++	return dflt
++
++
++func _initialize() -> void:
++	SaveData.dir_override = _arg("dir", "user://k6drill")
++	SaveData.force(true)
++	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(SaveData.dir_override))
++	if _arg("mode", "check") == "writer":
++		_writer()
++	else:
++		_check()
++	quit(0)
++
++
++func _note(line: String) -> void:
++	if _log == null:
++		var p: String = SaveData.dir_override.path_join("drill_log.txt")
++		_log = FileAccess.open(p, FileAccess.READ_WRITE if FileAccess.file_exists(p) else FileAccess.WRITE)
++		_log.seek_end()
++	_log.store_line(line)
++	_log.flush()
++
++
++func _die() -> void:
++	OS.kill(OS.get_process_id())   # a real kill: no close, no flush, no rename
++
++
++func _meta(sim: BattleSim) -> Dictionary:
++	return {"kind": "battle", "scenario": FIXTURE, "time": sim.time, "seed": 0, "by": "player", "name": "k6"}
++
++
++func _writer() -> void:
++	if _arg("control", "") == "inplace":
++		SaveFile.control_write_in_place = true
++	var sim: BattleSim = ShipData.build_named(FIXTURE)
++	for i in range(3):
++		for k in range(120):
++			sim.step(DT)
++		var w: Dictionary = SaveFile.write(sim, _meta(sim))
++		_note("good %s %d" % [HB.state_hash(sim), int(w["bytes"])])
++	var stage: String = _arg("stage", "")
++	if stage == "":
++		_note("ready")
++		print("K6WRITER ready")
++		var seq := 0
++		while true:
++			sim.step(DT)
++			seq += 1
++			var h: String = HB.state_hash(sim)
++			_note("begin %s" % h)
++			SaveFile.write(sim, _meta(sim))
++			_note("done %s" % h)
++		return
++	# one save, step by step with the real calls (the same order as SaveFile.write_bytes)
++	for k in range(120):
++		sim.step(DT)
++	var h2: String = HB.state_hash(sim)
++	SaveFile.write(sim, _meta(sim), "k6_bytes.json")   # the exact bytes write() makes, parked in a side file
++	var bytes: PackedByteArray = FileAccess.get_file_as_bytes(SaveFile.save_path("k6_bytes.json"))
++	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveFile.save_path("k6_bytes.json")))
++	_note("begin %s" % h2)
++	var final_path: String = SaveFile.save_path()
++	var tmp_path: String = final_path + SaveFile.TMP_SUFFIX
++	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
++	if stage == "tmp_half":
++		f.store_buffer(bytes.slice(0, bytes.size() / 2))
++		_die()
++		return
++	f.store_buffer(bytes)
++	f.close()
++	if stage == "tmp_done":
++		_die()
++		return
++	SaveFile._roll("")
++	if stage == "after_roll":
++		_die()
++		return
++	DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp_path), ProjectSettings.globalize_path(final_path))
++	_note("done %s" % h2)
++	_die()
++
++
++func _known() -> Dictionary:
++	var out := {}
++	var p: String = SaveData.dir_override.path_join("drill_log.txt")
++	if not FileAccess.file_exists(p):
++		return out
++	for line in FileAccess.get_file_as_string(p).split("\n"):
++		var parts: PackedStringArray = line.split(" ")
++		if parts.size() >= 2 and parts[0] in ["good", "begin", "done"]:
++			out[parts[1]] = true
++	return out
++
++
++func _try(path: String, known: Dictionary) -> String:
++	if not FileAccess.file_exists(ProjectSettings.globalize_path(path)):
++		return "none"
++	var r: Dictionary = SaveFile.load_root(path, ShipData.build_named(FIXTURE))
++	if not bool(r["ok"]):
++		return "refused(%s)" % String(r["error"]).left(60).replace(" ", "_")
++	var h: String = HB.state_hash(r["root"])
++	return "ok" if known.has(h) else "FOREIGN"
++
++
++func _check() -> void:
++	var known: Dictionary = _known()
++	# the game's own path: save_ui.load_save("") reads save.json only ("No save yet" when it is missing)
++	var game: String = "no_save" if not SaveFile.exists() else _try(SaveFile.save_path(), known)
++	var copies: Array = []
++	var best := ""
++	for k in range(0, SaveData.rolling_copies() + 1):
++		var p: String = SaveFile.save_path() if k == 0 else SaveFile.save_path(SaveFile.rolled_name(k))
++		var res: String = _try(p, known)
++		copies.append("%s=%s" % [p.get_file(), res])
++		if best == "" and res == "ok":
++			best = p.get_file()
++	var tmp: bool = FileAccess.file_exists(SaveFile.save_path() + SaveFile.TMP_SUFFIX)
++	print("K6CHECK game=%s best=%s tmp_left=%s %s" % [game, best if best != "" else "NONE", str(tmp), " ".join(copies)])
