@@ -4,11 +4,14 @@ To turn anything off, use the one line from the field guide (O3).
 
 # PART 1: CHECK B, 2:45 pm (main only: be98dcaf + the Check B stage)
 Check B does NOT have v3, the cut add-ons, C12 or the wreck fix. Those land in the 5 pm cut, so judge them in Part 2.
-**Every item below is "expected, confirm against the PC runner's Check B switch list"**. It is built from main 895bbfae and what is known to have landed after it. That list hasn't arrived yet.
+**CONFIRMED against the PC runner's Check B switch list** (checkB_switches_G16c.tsv, sha 895bc986, main be98dcaf, stage G16c_2026-12-13_1328, checked 18:59Z):
+- The only V70 switch that is ON in PLAY.bat is shellair (not set in PLAY.bat, so it takes its data default of ON; PLAY_SAFE sets it off).
+- The other V70 names in the list (buynew, buyold, engoff, netring) are older ones that keep their usual setting.
+- REACH_N18_V70 (the storm fix) is not set in any bat, so it stays at its default of OFF.
 
 | What's on (expected) | Look for (10 s) | Wrong if |
 |---|---|---|
-| Bull shells hurt aircraft (shellair, main 895bbfae) | 2 shells into a parked or hovering Trebuchet | the bar barely moves (about 70 -> 57 after 5 shells, the old way), or one shell kills it. Right is about 70 -> 50 -> 30, down on the 4th |
+| Bull shells hurt aircraft (shellair, CONFIRMED in the list) | 2 shells into a parked or hovering Trebuchet | the bar barely moves (about 70 -> 57 after 5 shells, the old way), or one shell kills it. Right is about 70 -> 50 -> 30, down on the 4th |
 | Everything already in main before today (flight, fly-in hint, LAN polish, liftoff trim) | play as usual | anything that worked at the last build now behaves differently |
 
 **OFF in Check B, so don't judge it:**
@@ -16,7 +19,7 @@ Check B does NOT have v3, the cut add-ons, C12 or the wreck fix. Those land in t
 - Wrecks: they still bounce (the fix is in the 5 pm cut).
 - Everything in Part 2.
 
-**If the runner's list shows more switches in the stage,** each one has its row in Part 2. Read that row for it.
+**Careful with PLAY_SAFE in Check B:** it turns off 52 switches. Most are older flight and vehicle features from V66 to V69 (stall flight, boost, fly-in, hover trim, tilt safety, ship collision, wreck rest, smoke and more), not just today's work. A problem that goes away in PLAY_SAFE may come from an older feature. To test today's change alone, set only `REACH_SHELLAIR_V70=off`.
 
 # PART 2: THE 5 PM CUT GUIDE, for the 6 pm hand check
 The 5 pm cut = main + v3 + the cut add-ons + the wreck fix. For each thing that is ON, the 10-second look and the sign it is wrong.
