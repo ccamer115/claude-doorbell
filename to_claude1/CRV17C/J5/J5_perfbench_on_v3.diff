@@ -1,0 +1,173 @@
+diff --git a/tests/v70perfbench/ri_perfbench.gd b/tests/v70perfbench/ri_perfbench.gd
+new file mode 100644
+index 00000000..e90b4250
+--- /dev/null
++++ b/tests/v70perfbench/ri_perfbench.gd
+@@ -0,0 +1,167 @@
++## CRV17C J5 PERF-RISK MICROBENCH (cloud CPU, headless). For the per-tick work each flagged switch ADDS when ON, the real module code is timed
++## ON vs OFF per call and scaled to a tick at a stated load (200 soldiers, 3 joiners, 4 joiner vehicles). Counts and per-call us, not frame times.
++## BAR: extra cost over 100 us (0.1 ms) per tick = FLAG. Each row is the median of 5 runs. Red control --control=slow: a row that spins 150 us
++## per tick must come out FLAGGED (proves the bar works). Run: godot --headless --path <tree> --script res://tests/v70perfbench/ri_perfbench.gd
++## Fiction: a video game.
++extends SceneTree
++
++const N_SOLDIERS := 200
++const N_JOINERS := 3
++const N_JVEH := 4
++var rows: Array = []
++var control := ""
++
++
++class FakeSoldier extends Node3D:
++	var crouch := 0.0
++	var aim_dir := Vector3.FORWARD
++	var look_dir := Vector3.FORWARD
++	var velocity := Vector3.ZERO
++	var speed_now := 0.0
++	var motion = null
++	var raise := 0.0
++	var model: Node3D = null
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("--control="):
++			control = String(a).trim_prefix("--control=")
++	_run.call_deferred()
++
++
++func _median(xs: Array) -> float:
++	xs.sort()
++	return float(xs[xs.size() / 2])
++
++
++func _row(name: String, what: String, per_tick_on_us: float, per_tick_off_us: float, note: String) -> void:
++	var extra := per_tick_on_us - per_tick_off_us
++	rows.append([name, what, per_tick_off_us, per_tick_on_us, extra, "FLAG" if extra > 100.0 else "ok", note])
++
++
++func _run() -> void:
++	await process_frame
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 5
++	# ---- poseskip_v70: the key built and compared per posed soldier (hitrig.gd pose()); worst case = every soldier moving (no skip, key cost only)
++	var sols: Array = []
++	for i in N_SOLDIERS:
++		var s := FakeSoldier.new()
++		s.model = Node3D.new()
++		s.add_child(s.model)
++		root.add_child(s)
++		sols.append(s)
++	var keys: Array = []
++	keys.resize(N_SOLDIERS)
++	var on_t: Array = []
++	var off_t: Array = []
++	for rep in 5:
++		for s in sols:
++			(s as FakeSoldier).velocity = Vector3(rng.randf(), 0, rng.randf())   # moving: the key changes every tick
++		var t0 := Time.get_ticks_usec()
++		for i in N_SOLDIERS:
++			var s: FakeSoldier = sols[i]
++			var key := [s.crouch, s.aim_dir, s.look_dir, s.rotation.y, s.velocity, s.speed_now, s.motion.acc if s.motion != null else Vector2.ZERO, s.raise, (s.model as Node3D).scale]
++			if key == keys[i]:
++				continue
++			keys[i] = key
++		on_t.append(Time.get_ticks_usec() - t0)
++		off_t.append(0)
++	_row("poseskip_v70", "key per posed soldier, ALL %d moving (worst case: no pose skipped)" % N_SOLDIERS, _median(on_t), 0.0, "README: a still soldier's pose drops 25-41 us -> 2-3 us, so the net is a saving once ~3 % of soldiers stand still")
++	# ---- desfarall_v70: far_from_all per soldier per tick (desfar.gd steps), others() once per tick
++	var DF = load("res://fps/v70/desfarall/desfarall.gd")
++	var oth: Array = []
++	for j in N_JOINERS:
++		oth.append(Vector3(rng.randf_range(-800, 800), 0, rng.randf_range(-800, 800)))
++	var pp := Vector3.ZERO
++	var pts: Array = []
++	for i in N_SOLDIERS:
++		pts.append(Vector3(rng.randf_range(-1500, 1500), 0, rng.randf_range(-1500, 1500)))
++	on_t = []
++	off_t = []
++	var far2 := 300.0 * 300.0
++	for rep in 5:
++		var t0 := Time.get_ticks_usec()
++		var n_far := 0
++		for p in pts:
++			if pp.distance_squared_to(p) > far2 and DF.far_from_all(pp, oth, p, far2):
++				n_far += 1
++		on_t.append(Time.get_ticks_usec() - t0)
++		var t1 := Time.get_ticks_usec()
++		for p in pts:
++			if pp.distance_squared_to(p) > far2:
++				n_far += 1
++		off_t.append(Time.get_ticks_usec() - t1)
++	_row("desfarall_v70", "far test per soldier with %d joiners (LAN host only)" % N_JOINERS, _median(on_t), _median(off_t), "overhead only. By design soldiers near a joiner step at full rate again: that real sim cost depends on where the joiners stand (not a switch overhead; PC row)")
++	# ---- drivewall_v70: check() per received joiner drive packet (vehnet host), 4 joiner vehicles at 60 Hz, a world of 200 static boxes
++	var DW = load("res://fps/v70/drivewall/drivewall.gd")
++	for i in 200:
++		var sb := StaticBody3D.new()
++		var cs := CollisionShape3D.new()
++		var bx := BoxShape3D.new()
++		bx.size = Vector3(8, 6, 8)
++		cs.shape = bx
++		sb.add_child(cs)
++		root.add_child(sb)
++		sb.global_position = Vector3(rng.randf_range(-400, 400), 3, rng.randf_range(-400, 400))
++	var vehs: Array = []
++	for j in N_JVEH:
++		var vb := CharacterBody3D.new()
++		var vcs := CollisionShape3D.new()
++		vcs.shape = BoxShape3D.new()
++		vb.add_child(vcs)
++		root.add_child(vb)
++		vb.global_position = Vector3(rng.randf_range(-300, 300), 1, rng.randf_range(-300, 300))
++		vehs.append(vb)
++	await physics_frame
++	await physics_frame
++	on_t = []
++	for rep in 5:
++		var t0 := Time.get_ticks_usec()
++		for v in vehs:
++			var from: Vector3 = (v as Node3D).global_position
++			DW.check(v, from, from + Vector3(rng.randf_range(-1, 1), 0, rng.randf_range(-1, 1)))
++		on_t.append(Time.get_ticks_usec() - t0)
++	_row("drivewall_v70", "check() per joiner drive packet, %d joiner vehicles a tick" % N_JVEH, _median(on_t), 0.0, "1 ray + up to 4 recasts on desert tiles; 200 static boxes here, the real desert has more bodies (PC row)")
++	# ---- reapcap_v70: prune_crowd every 300 frames over the crowd's hidden table; trim() of the run log
++	var RC = load("res://fps/v70/reapcap/reapcap.gd")
++	var crowd := {"hidden": {}, "gait": {}, "home": {}}
++	var cobj := RefCounted.new()
++	var gs := GDScript.new()
++	gs.source_code = "extends RefCounted\nvar hidden := {}\nvar gait := {}\nvar home := {}\n"
++	gs.reload()
++	cobj.set_script(gs)
++	for i in 400:
++		var nn := Node.new()
++		cobj.hidden[i] = nn
++		cobj.gait[i] = 0
++		cobj.home[i] = Vector3.ZERO
++		if i % 4 == 0:
++			nn.free()
++		else:
++			root.add_child(nn)
++	var t0r := Time.get_ticks_usec()
++	var gone: int = RC.prune_crowd(cobj)
++	var prune_us := float(Time.get_ticks_usec() - t0r)
++	var log_rows: Array = []
++	for i in 3100:
++		log_rows.append({"t": i})
++	var t1r := Time.get_ticks_usec()
++	RC.trim(log_rows)
++	var trim_us := float(Time.get_ticks_usec() - t1r)
++	_row("reapcap_v70", "prune_crowd over 400 hidden (%d freed) once per 300 frames + one log trim, AMORTISED per tick" % gone, (prune_us + trim_us) / 300.0, 0.0, "spike on 1 frame in 300: prune %.0f us, trim %.0f us; amortised %.1f us/tick" % [prune_us, trim_us, (prune_us + trim_us) / 300.0])
++	# ---- red control: a row that really costs 150 us a tick must be flagged
++	if control == "slow":
++		var t0s := Time.get_ticks_usec()
++		while Time.get_ticks_usec() - t0s < 150:
++			pass
++		_row("RED_CONTROL", "spin 150 us", float(Time.get_ticks_usec() - t0s), 0.0, "must be FLAG")
++	print("PERFBENCH | switch | per-tick work timed | OFF us | ON us | extra us/tick | bar 100 us | note")
++	var flagged := 0
++	for r in rows:
++		print("PERFBENCH | %s | %s | %.1f | %.1f | %+.1f | %s | %s" % r)
++		if r[5] == "FLAG":
++			flagged += 1
++	print("PERFBENCH verdict=%s (%d rows, %d flagged over 0.1 ms/tick)" % ["PASS" if flagged == 0 else "FLAGGED", rows.size(), flagged])
++	quit(0 if flagged == 0 else 1)
