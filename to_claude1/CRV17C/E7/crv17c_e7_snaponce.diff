@@ -1,0 +1,134 @@
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index c3b6043b..855d5da4 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -75,6 +75,7 @@ var snap_seq := 0
+ var hist: Dictionary = {}             ## seq -> {id: record}   (shared by every joiner)
+ var hist_ms: Dictionary = {}          ## seq -> host ms of the capture
+ var host_cost_ms: Array = []          ## per snapshot: capture + encode + send (all joiners)
++var snap_encodes := 0   ## CRV17C E7 gauge sensor: world bodies encoded (on: one per distinct base snapshot per tick)
+ var resent_same := 0                  ## things sent again unchanged since the joiner's ack (NET-DELTA; the nodelta red makes this large)
+ var things_sent := 0
+ var orders_q: Array = []
+@@ -684,6 +685,7 @@ func _host_snapshot() -> void:
+ 		hist_ms.erase(snap_seq - keep)
+ 	var nodelta := L.control() in ["nodelta", "fullworld"]
+ 	var counts := []
++	var once: Dictionary = {} if load("res://fps/v70/crv/crv.gd").on("crv17c_e7_snaponce") else {"off": true}   # CRV17C E7 (crv17c_e7_snaponce): one world body per base snapshot, shared by every peer acked on it (off: encoded per peer)
+ 	for pid in remotes:
+ 		var r: Dictionary = remotes[pid]
+ 		var base_seq := int(r.acked)
+@@ -697,7 +699,17 @@ func _host_snapshot() -> void:
+ 		b.put_u32(hist_ms[snap_seq])
+ 		b.put_u32(int(r.last_seq))
+ 		b.put_u16(int(r.net_id))
+-		C.encode_world(base, cur, b, counts)
++		if once.has("off"):
++			C.encode_world(base, cur, b, counts)
++		else:
++			if not once.has(base_seq):
++				var wb := StreamPeerBuffer.new()
++				var wc := []
++				C.encode_world(base, cur, wb, wc)
++				once[base_seq] = [wb.data_array, wc]
++				snap_encodes += 1
++			b.put_data(once[base_seq][0])
++			counts = (once[base_seq][1] as Array).duplicate()
+ 		# NET-DELTA: of the things sent, how many the joiner already had exactly as they are (its acked snapshot): "send only changes" says none
+ 		var had: Dictionary = hist.get(int(r.acked), {})
+ 		var same := 0
+diff --git a/tests/crv17c/e7_snaponce.gd b/tests/crv17c/e7_snaponce.gd
+new file mode 100644
+index 00000000..180df057
+--- /dev/null
++++ b/tests/crv17c/e7_snaponce.gd
+@@ -0,0 +1,89 @@
++## CRV17C E7 gauge: the host's snapshot (world.gd _host_snapshot) encodes the world body once per base snapshot, not once per peer, and every peer
++## still gets byte-identical packets. Stands in only _capture (a moving 300-thing world) and session.send (records bytes); the real _host_snapshot runs.
++## 6 joiners: 3 acked on one snapshot, 2 on another, 1 never acked (full world). 30 ticks with acks moving.
++## PASS (on) = packets byte-identical to the per-peer encode (switch off, same run) AND encodes per tick <= distinct bases (3) instead of 6.
++## Red: REACH_CRV17C_E7_SNAPONCE=off -> encodes not counted (0) -> FAIL. Run: godot --headless --path . -s tests/crv17c/e7_snaponce.gd
++## Fiction: a video game.
++extends SceneTree
++
++const C := preload("res://fps/v67/net/codec.gd")
++const W := "res://fps/v67/net/world.gd"
++
++
++class Rec extends Node:
++	var sent: Array = []
++	func send(pid: int, data: PackedByteArray, _ch: int, _rel: bool) -> void:
++		sent.append([pid, data])
++
++
++func _world_node() -> Node:
++	var s := GDScript.new()
++	s.source_code = "extends \"%s\"\nvar t_cur := {}\nvar t_ms := 1000\nfunc _capture() -> Dictionary:\n\treturn t_cur.duplicate()\nfunc now_ms() -> int:\n\tt_ms += 50\n\treturn t_ms\n" % W
++	s.reload()
++	var n := Node.new()
++	n.set_script(s)
++	return n
++
++
++func _frame(k: int) -> Dictionary:
++	var d := {}
++	for id in 300:
++		if (id + k) % 97 == 0:
++			continue   # some things come and go
++		var moving := id % 3 == 0
++		d[id + 1] = C.make(Vector3(id, 0, k * 0.5 if moving else 0.0), 0.0, 0.0, Vector3.ZERO, 100.0, 0.0, 0)
++	return d
++
++
++func _run_once(mode: String) -> Array:
++	OS.set_environment("REACH_CRV17C_E7_SNAPONCE", mode)
++	var w := _world_node()
++	var rec := Rec.new()
++	w.session = rec
++	root.add_child(w)
++	for p in 6:
++		w.remotes[100 + p] = {"net_id": p + 1, "acked": 0, "last_seq": 0}
++	var per_tick: Array = []
++	for k in 30:
++		w.t_cur = _frame(k)
++		var e0: int = int(w.get("snap_encodes")) if w.get("snap_encodes") != null else 0
++		w._host_snapshot()
++		var e1: int = int(w.get("snap_encodes")) if w.get("snap_encodes") != null else 0
++		per_tick.append(e1 - e0)
++		var s: int = int(w.snap_seq)
++		for p in 6:   # acks: peers 0-2 on s-1, 3-4 on s-2, 5 never
++			w.remotes[100 + p].acked = (s if p < 3 else (s - 1 if p < 5 else 0))
++	var ms := 0.0
++	for v in w.host_cost_ms:
++		ms += float(v)
++	var out := [rec.sent.duplicate(), per_tick, ms / maxf(1.0, float((w.host_cost_ms as Array).size()))]
++	w.queue_free()
++	return out
++
++
++func _initialize() -> void:
++	_go.call_deferred()
++
++
++func _go() -> void:
++	var want := OS.get_environment("REACH_CRV17C_E7_SNAPONCE")
++	var ref: Array = _run_once("off")
++	var got: Array = _run_once(want if want != "" else "on")
++	var same: bool = (ref[0] as Array).size() == (got[0] as Array).size()
++	var bytes := 0
++	if same:
++		for i in (ref[0] as Array).size():
++			if ref[0][i][0] != got[0][i][0] or ref[0][i][1] != got[0][i][1]:
++				same = false
++				break
++			bytes += (ref[0][i][1] as PackedByteArray).size()
++	var mx := 0
++	var tot := 0
++	for e in got[1]:
++		mx = maxi(mx, int(e))
++		tot += int(e)
++	var ok := same and tot > 0 and mx <= 3
++	print("E7 packets %d byte_identical=%s (%d bytes) | encodes per tick max %d, total %d over 30 ticks (per-peer encode = 180)" % [(got[0] as Array).size(), same, bytes, mx, tot])
++	print("E7 host cost per snapshot (capture+encode+send, 6 peers, 300 things): per-peer %.3f ms, once %.3f ms (cloud, noisy)" % [float(ref[2]), float(got[2])])
++	print("E7_RESULT %s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)
