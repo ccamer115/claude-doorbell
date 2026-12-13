@@ -1,0 +1,126 @@
+diff --git a/fps/v66/crash/mgr.gd b/fps/v66/crash/mgr.gd
+index 7dc1aae4..515de6db 100644
+--- a/fps/v66/crash/mgr.gd
++++ b/fps/v66/crash/mgr.gd
+@@ -789,8 +789,19 @@ func _ground_gap(w: Node3D, from_above := 0.0) -> float:
+ 
+ 
+ ## The approved model's own colours scaled by k (sooted, not black); the first time only.
++## SOOTSHARE_V70 (CRV17B item 11, sootshare_v70 in data/v70/crv17b_c2.json, env REACH_SOOTSHARE_V70=off = red): every wreck of a type used to copy
++## all its materials again (244 for one Cicada, ~19 ms cloud). On: one sooted copy per (source material, k) for the whole run, shared by every
++## wreck. Safe to share: nothing edits a soot copy afterwards (_fade_prep makes its own alpha copy per wreck before the fade touches it).
++## Capped at SOOT_CAP entries (cleared when full: a long run with per-craft hull materials cannot grow it without end). Off: a fresh cache per wreck.
++static var _soot_shared := {}
++const SOOT_CAP := 4096
++static var soot_made := 0   ## sensor: soot copies made this run
++
+ func _soot(n: Node, k: float) -> void:
+-	var cache := {}
++	var share: bool = load("res://fps/v70/c2b/flags.gd").on("sootshare_v70")
++	if share and _soot_shared.size() > SOOT_CAP:
++		_soot_shared.clear()
++	var cache := _soot_shared if share else {}
+ 	for mi in n.find_children("*", "MeshInstance3D", true, false):
+ 		var m := mi as MeshInstance3D
+ 		if m.mesh == null:
+@@ -801,9 +812,10 @@ func _soot(n: Node, k: float) -> void:
+ 				src = m.mesh.surface_get_material(i)
+ 			if not (src is BaseMaterial3D):
+ 				continue
+-			var key := src.get_instance_id()
++			var key = ("%d|%.4f" % [src.get_instance_id(), k]) if share else src.get_instance_id()   # SOOTSHARE_V70: k is part of the key (crashed / burnt darken differ)
+ 			var dup: BaseMaterial3D = cache.get(key)
+ 			if dup == null:
++				soot_made += 1
+ 				dup = (src as BaseMaterial3D).duplicate() as BaseMaterial3D
+ 				dup.albedo_color = Color(dup.albedo_color.r * k, dup.albedo_color.g * k * 0.97, dup.albedo_color.b * k * 0.93, dup.albedo_color.a)
+ 				dup.roughness = minf(1.0, dup.roughness + 0.25)
+diff --git a/tests/v70sootshare/g_sootshare.gd b/tests/v70sootshare/g_sootshare.gd
+new file mode 100644
+index 00000000..c3ab3f04
+--- /dev/null
++++ b/tests/v70sootshare/g_sootshare.gd
+@@ -0,0 +1,83 @@
++extends SceneTree
++## SOOTSHARE gauge (CRV17B item 11, Claude2 13 Dec 2026). Fiction: a video game. Test code only, headless, ~2 s.
++## A stand-in model with the Cicada's material count (61 meshes x 4 surfaces = 244 BaseMaterial3D, one shared mesh set like a glb instance)
++## is wrecked 3 times through the real fps/v66/crash/mgr.gd _soot (crashed k 0.55, then 0.55, then burnt 0.35). Checks:
++##   MADE   soot copies made over the 3 wrecks = 244 x the distinct k values (2) = 488 at most, and the 2nd 0.55 wreck makes 0 new ones
++##   COLOUR every surface of every wreck shows its source colour x k (r k, g 0.97k, b 0.93k) and roughness +0.25: the look is unchanged
++##   FADE   _fade_prep + _fade_set(0.3) on wreck 1 leaves wreck 2's materials opaque (alpha 1, no transparency): sharing leaks no fade
++## Also prints ms per _soot call (cloud CPU). Red: REACH_SOOTSHARE_V70=off -> MADE fails (732 copies, 244 on the 2nd wreck).
++## Line: SOOTSHARE: PASS|FAIL ...
++const N_MI := 61
++const N_SURF := 4
++var fails := 0
++
++
++func _check(id: String, ok: bool, why: String) -> void:
++	if not ok:
++		fails += 1
++	print("SOOTSHARE %s %s %s" % [id, "ok" if ok else "BAD", why])
++
++
++func _model(meshes: Array) -> Node3D:
++	var r := Node3D.new()
++	for m in meshes:
++		var mi := MeshInstance3D.new()
++		mi.mesh = m
++		r.add_child(mi)
++	return r
++
++
++func _initialize() -> void:
++	var meshes: Array = []
++	for i in N_MI:
++		var am := ArrayMesh.new()
++		for s in N_SURF:
++			var arr := []
++			arr.resize(Mesh.ARRAY_MAX)
++			arr[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.RIGHT, Vector3.BACK])
++			am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
++			var mat := StandardMaterial3D.new()
++			mat.albedo_color = Color(0.2 + 0.01 * s, 0.5, 0.8 - 0.002 * i)
++			mat.roughness = 0.4
++			am.surface_set_material(s, mat)
++		meshes.append(am)
++	var mgr = load("res://fps/v66/crash/mgr.gd").new()
++	var ks := [0.55, 0.55, 0.35]
++	var w: Array = []
++	var made: Array = []
++	var ms: Array = []
++	for k in ks:
++		var m := _model(meshes)
++		root.add_child(m)
++		var before: int = mgr.soot_made
++		var t0 := Time.get_ticks_usec()
++		mgr._soot(m, k)
++		ms.append(snappedf((Time.get_ticks_usec() - t0) / 1000.0, 0.01))
++		made.append(mgr.soot_made - before)
++		w.append(m)
++	var total: int = made[0] + made[1] + made[2]
++	_check("MADE", made[1] == 0 and total <= N_MI * N_SURF * 2, "copies per wreck %s, total %d (%d materials a model)" % [str(made), total, N_MI * N_SURF])
++	var bad := 0
++	for j in w.size():
++		var k: float = ks[j]
++		for mi in (w[j] as Node).get_children():
++			for s in N_SURF:
++				var src := (mi as MeshInstance3D).mesh.surface_get_material(s) as StandardMaterial3D
++				var o := (mi as MeshInstance3D).get_surface_override_material(s) as StandardMaterial3D
++				var want := Color(src.albedo_color.r * k, src.albedo_color.g * k * 0.97, src.albedo_color.b * k * 0.93, src.albedo_color.a)
++				if o == null or not o.albedo_color.is_equal_approx(want) or not is_equal_approx(o.roughness, 0.65):
++					bad += 1
++	_check("COLOUR", bad == 0, "%d of %d surfaces off" % [bad, 3 * N_MI * N_SURF])
++	mgr._fade_prep(w[0])
++	mgr._fade_set(w[0], 0.3)
++	var leak := 0
++	for mi in (w[1] as Node).get_children():
++		for s in N_SURF:
++			var o := (mi as MeshInstance3D).get_surface_override_material(s) as StandardMaterial3D
++			if o.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED or o.albedo_color.a < 0.999:
++				leak += 1
++	_check("FADE", leak == 0, "wreck 2 surfaces touched by wreck 1's fade: %d" % leak)
++	print("SOOTSHARE ms per _soot call %s (cloud CPU, stand-in model)" % str(ms))
++	print("SOOTSHARE: %s (%d) switch %s" % ["PASS" if fails == 0 else "FAIL", fails, OS.get_environment("REACH_SOOTSHARE_V70")])
++	mgr.free()
++	quit(0 if fails == 0 else 1)
