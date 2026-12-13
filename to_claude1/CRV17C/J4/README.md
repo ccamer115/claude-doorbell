@@ -34,3 +34,9 @@ I planted a commit with `var x := {}.get("a")` and used the sync PLAY_SAFE.bat. 
 
 ## Files
 run_all_gates.sh, gates/ (playsafe_gate.py from I2, stack_parse_gate.sh from I5), stack_cloud.txt, PLAY_SAFE_v3.bat (CRLF; the sync PLAY_SAFE + I2 lines + the 3 new lines - poolwarm), J4_drop_poolwarm_on_v3.diff (small diff on top of v3), logs/, SHA256.txt.
+
+## Update 18:25Z: poolwarm, use item 10 OR my diff, never both
+CRV17B 10 (`10_poolwarm_v70_on_v3.diff`, 17:59Z) lands poolwarm's code with the flag **false** in data. **Apply either that diff or `J4_drop_poolwarm_on_v3.diff`, not both.** Item 10 is the better choice now that its code exists.
+- Checked: v3 + I3 + item 10 (+ the J10 test-only gauge) gives **ALLGATES PASS** (APPLY, PARSE 227/227, OPCLASH, ENVGATE, PLAYSAFE 54/54 GREEN; J1 MISSING, allowed). Log: `logs/run_green_item10.txt`, list: `stack_item10.txt`.
+- With item 10, use **`PLAY_SAFE_v3_item10.bat`**, which keeps `REACH_POOLWARM_V70=off`. The line is harmless while the flag is false, and it stays right if the data is ever flipped ON. With my drop diff instead, use `PLAY_SAFE_v3.bat` (no poolwarm line), or ENVGATE goes RED on the dead line.
+- The runner now resolves a relative `--stack` path (run_all_gates.sh re-copied). It also caught that the J10 gauge files were in the tree but not in the list ("TREE DIFFERS"). That is the APPLY row doing its job.

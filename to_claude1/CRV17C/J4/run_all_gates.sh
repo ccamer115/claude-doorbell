@@ -29,6 +29,7 @@ G=${GODOT:-godot}
 PY=${PYTHON:-python3}
 [ -n "$TREE" ] && [ -n "$BASE" ] && [ -n "$BATS" ] || { echo "usage: see the header"; exit 2; }
 TREE=$(cd "$TREE" && pwd); BATS=$(cd "$BATS" && pwd)
+[ -n "$STACK" ] && [ -f "$STACK" ] && STACK=$(cd "$(dirname "$STACK")" && pwd)/$(basename "$STACK")
 LOGS=${LOGS:-$TREE/../gates_logs_$(date -u +%Y%m%d_%H%M%S)}
 mkdir -p "$LOGS"; LOGS=$(cd "$LOGS" && pwd)
 tool() { if [ -f "$TREE/tools/v70/cut/$1" ]; then echo "$TREE/tools/v70/cut/$1"; elif [ -f "$HERE/gates/$1" ]; then echo "$HERE/gates/$1"; else echo ""; fi; }

@@ -45,10 +45,10 @@
 | CRV17C/A5 |  | NOT IN TREE | - |
 | CRV17C/A6 | A6_a6fix_v70.diff | clean -p1 | PASS: A6FIX RESULT PASS |
 | CRV17C/B1 |  | NO PATCH | - |
-| CRV17C/B2 | B2_respawnsync_v70_on_8d973774.diff | clean -p1 | FAIL LOCAL (run_pair.sh). Same FAIL with B2 alone on 8d973774, so NOT a stack clash: the cloud pair here dies at (0,0,1.5) not 749 m out; owner recheck |
+| CRV17C/B2 | B2_respawnsync_v70_on_8d973774.diff | clean -p1 | PASS (run_pair.sh, without flat stand-in .r16 heights; red off FAIL LOCAL). With the stand-in heights it FAILs on spawn distance, a cloud setup artifact |
 | CRV17C/B3 | B3_lanhog_gauge.patch | clean -p1 | PASS: LANHOG RESULT PASS |
 | CRV17C/B4 |  | NO PATCH | - |
-| CRV17C/B5 | B5_stall50_with_gauge_on_8d973774.diff | clean -p1 | PASS (--arm=slowlevel --control=stall50: stall 50.0, lowest 57 m/s). BUT regpack keep_climb FAILS with it, see finding 1 |
+| CRV17C/B5 | B5_stall50_with_gauge_on_8d973774.diff | clean -p1 | PASS (--arm=slowlevel --control=stall50: stall 50.0, lowest 57 m/s). regpack keep_climb PASS with the KEEPCLIMB pilot gauge (9cdeed6c) |
 | CRV17C/B6 | crv17c_b6_gauge.diff | clean -p1 | FAIL on 8d973774+v3 (needs shellair_v70 from main 895bbfae); PASS on 895bbfae+v3 |
 | CRV17C/B7 |  | NOT IN TREE | - |
 | CRV17C/C1 |  | NO PATCH | - |

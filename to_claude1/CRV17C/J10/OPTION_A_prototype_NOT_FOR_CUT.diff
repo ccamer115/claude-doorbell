@@ -1,0 +1,55 @@
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index f2a256ca..f79b51dc 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -648,7 +648,7 @@ func _capture() -> Dictionary:
+ 	for pid in remotes:
+ 		var r: Dictionary = remotes[pid]
+ 		if is_instance_valid(r.body):
+-			w[int(r.net_id)] = _rec_player(r.body, float(r.get("hp", 100.0)))
++			w[int(r.net_id)] = _rec_player(r.body, float(r.get("hp", 100.0)), int(r.get("deaths", 0)))
+ 	for nm in held:
+ 		if is_instance_valid(held[nm].body):
+ 			w[int(held[nm].nid)] = _rec_player(held[nm].body, float(held[nm].hp))      # a held body stays in the world (it stands where it was)
+@@ -703,8 +703,8 @@ static func _gun_of(s: Node) -> String:
+ 	return "assault_rifle"
+ 
+ 
+-func _rec_player(p: CharacterBody3D, hp := 100.0) -> PackedInt32Array:
+-	var f := C.F_ALIVE | (C.F_CROUCH if bool(p.get("crouched")) else 0) | (0 if p.is_on_floor() else C.F_AIRBORNE)
++func _rec_player(p: CharacterBody3D, hp := 100.0, lives := 0) -> PackedInt32Array:
++	var f := ((lives & 15) << 4) | C.F_ALIVE | (C.F_CROUCH if bool(p.get("crouched")) else 0) | (0 if p.is_on_floor() else C.F_AIRBORNE)
+ 	var pitch: float = p.eye.rotation.x if p.get("eye") != null else 0.0
+ 	return C.make(p.global_position, p.rotation.y, pitch, p.velocity, hp, 0, f)
+ 
+@@ -984,7 +984,7 @@ func _client_snap(r) -> void:
+ 		var rec: PackedInt32Array = w[nid]
+ 		if int(nid) == own:
+ 			_reconcile(rec, ack_in)
+-			_own_hp(float(rec[C.R_HP]))
++			_own_hp(float(rec[C.R_HP]), (int(rec[C.R_FLG]) >> 4) & 15)
+ 			continue
+ 		var seen_rec: PackedInt32Array = (_c_noted.get(nid, PackedInt32Array()) as PackedInt32Array) if netlast else (base.get(nid, PackedInt32Array()) as PackedInt32Array)   # V70 A6FIX netlast_v70 (Astra #8)
+ 		if netlast:
+@@ -1430,7 +1430,20 @@ func _hit_check(r: Dictionary, c: Dictionary) -> String:
+ 
+ 
+ ## joiner: the host's word on my hit points: a drop is damage to the game's own vitals (its own death and return to the start, as for any hit)
+-func _own_hp(hp: float) -> void:
++var my_lives := -1   # J10 PROTO option A
++func _own_hp(hp: float, lives := -1) -> void:
++	if lives >= 0:
++		if my_lives >= 0 and lives != my_lives and game.get("vitals") != null:
++			my_lives = lives
++			deaths_seen += 1
++			dmg_taken += maxf(my_hp, 0.0)
++			my_hp = hp
++			game.vitals.damage(100000.0, "Enemy fire")
++			return
++		my_lives = lives
++		if my_hp >= 0.0 and my_hp < 99.9 and hp >= 99.9:
++			my_hp = hp   # a full-hp record after a death this side already counted (lives unchanged): heal, no second death
++			return
+ 	if load("res://fps/v70/respawnsync/respawnsync.gd").hold_hp(self, hp):   # V70 RESPAWNSYNC: after my own respawn, no hp drop until the host's record is full again
+ 		return
+ 	if my_hp >= 0.0 and hp < my_hp - 0.01 and game.get("vitals") != null:
