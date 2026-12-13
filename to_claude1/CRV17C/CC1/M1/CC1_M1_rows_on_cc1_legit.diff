@@ -1,0 +1,144 @@
+--- a/tests/v70cc1/cc1_legit.gd
++++ b/tests/v70cc1/cc1_legit.gd
+@@ -299,7 +299,130 @@
+ 	SaveData.dir_override = ""
+ 
+ 
++# ---------------- M1 airclaim: the REAL survnet._host_airhit (E2 + M2 + M1 in force) on a stood-in vehicle table; hp the craft really lost ----------------
++## Craft: Trebuchet "vulture" (airbal + SHELLAIR on, as ri_airclaim). Joiners: 11 drives a Scorpion stand-in (vehicle_v58 fields), 12 is the GUNNER of a
++## host-driven Scorpion, 13 is the gunner of a rocket Warthog stand-in (hog weapon row = data/v58/reqvar.json warthog_rocket), 14 on foot,
++## 15 in a troop_gunner door row. A legit row is "refused" when the craft lost less than the round's real damage (refused or clamped).
++class M1VN extends RefCounted:
++	var list: Array = []
++	var applying := false
++	var drive := {}
++	var seats := {}
++	var riders := {}
++
++
++class M1World extends RefCounted:
++	var remotes := {}
++
++
++func _m1_script(src: String) -> GDScript:
++	var s := GDScript.new()
++	s.source_code = src
++	s.reload()
++	return s
++
++
++func _m1_claim(n: Node, i: int, from: int, raw: float, cls: String) -> void:
++	var b := StreamPeerBuffer.new()
++	b.put_u16(i)
++	b.put_float(raw)
++	b.put_utf8_string(cls)
++	b.put_utf8_string("")
++	b.put_u8(0)
++	b.put_float(0.0); b.put_float(0.0); b.put_float(0.0)
++	b.put_utf8_string("cc1")
++	b.seek(0)
++	n._host_airhit(from, b)
++
++
++## the hp the craft lost to these claims with airclaim as set, and (ref) the same claims with REACH_AIRCLAIM_V70=off = E2 + M2 alone (the craft's own
++## class armour applies to both, so a legit row compares like with like)
++var m1_ref := 0.0
++
++
++func _m1_taken(n: Node, c, i: int, from: int, raws: Array, cls: String) -> float:
++	var env := OS.get_environment("REACH_AIRCLAIM_V70")
++	OS.set_environment("REACH_AIRCLAIM_V70", "off")
++	n.shot_q = {}
++	m1_ref = _m1_once(n, c, i, from, raws, cls)
++	OS.set_environment("REACH_AIRCLAIM_V70", env)
++	n.shot_q = {}
++	return _m1_once(n, c, i, from, raws, cls)
++
++
++func _m1_once(n: Node, c, i: int, from: int, raws: Array, cls: String) -> float:
++	var AirDmg = load("res://fps/v66/crash/airdmg.gd")
++	AirDmg.st(c).hp = 1e9
++	for raw in raws:
++		_m1_claim(n, i, from, float(raw), cls)
++	return 1e9 - float(AirDmg.st(c).hp)
++
++
++func m1() -> void:
++	if OS.get_environment("REACH_AIRBAL_V68") == "":
++		OS.set_environment("REACH_AIRBAL_V68", "on")
++	if OS.get_environment("REACH_SHELLAIR_V70") == "":
++		OS.set_environment("REACH_SHELLAIR_V70", "on")
++	var VehDmg = load("res://fps/v58/vehdmg_v58.gd")
++	var SA = load("res://fps/v70/shellair/shellair.gd")
++	var c := CharacterBody3D.new()
++	c.set_script(_m1_script("extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"vulture\"\n"))
++	var cs := CollisionShape3D.new(); var bx := BoxShape3D.new(); bx.size = Vector3(12, 5, 18); cs.shape = bx; c.add_child(cs)
++	root.add_child(c); c.global_position = Vector3(0, 30, 0)
++	var tank_src := "extends Node3D\nvar actor_id := \"scorpion\"\nvar rounds_cfg := {\"speed\": 100.0}\nvar guns := {\"rate\": 0.4}\nfunc _tid():\n\treturn actor_id\n"
++	var t1 := Node3D.new(); t1.set_script(_m1_script(tank_src)); root.add_child(t1); t1.global_position = Vector3(30, 0, 0)
++	var t2 := Node3D.new(); t2.set_script(_m1_script(tank_src)); root.add_child(t2); t2.global_position = Vector3(40, 0, 0)
++	var hog := Node.new(); hog.set_script(_m1_script("extends Node\nvar weapon := {\"kind\": \"rocket\", \"rate\": 1.4, \"damage\": 120.0, \"radius\": 5.0}\n"))
++	var rover := Node3D.new(); rover.set_script(_m1_script("extends Node3D\nvar actor_id := \"warthog_rocket\"\nvar hog\n")); root.add_child(rover); rover.add_child(hog)
++	rover.set("hog", hog); rover.global_position = Vector3(50, 0, 0)
++	var vn := M1VN.new()
++	vn.list = [c, t1, t2, rover]
++	vn.drive = {1: {"peer": 11}}
++	vn.seats = {1: {"peer": 11, "role": "driver"}, 2: {"peer": 12, "role": "gunner"}, 3: {"peer": 13, "role": "gunner"}}
++	vn.riders = {"1|15": {"i": 1, "peer": 15, "role": "troop_gunner_l"}}
++	var w := M1World.new()
++	for pid in [11, 12, 13, 14, 15]:
++		var body := Node3D.new(); root.add_child(body); body.global_position = Vector3(30, 0, 0)
++		w.remotes[pid] = {"body": body, "net_id": pid}
++	var n := Node.new()
++	n.set_script(_m1_script("extends \"res://fps/v68/survnet/survnet.gd\"\nvar t_vn\nvar t_w\nfunc _vn():\n\treturn t_vn\nfunc _world():\n\treturn t_w\n"))
++	n.set("t_vn", vn); n.set("t_w", w)
++	var x: float = float(SA.x(c))
++	var shell: float = float(VehDmg.shell_spec("scorpion").get("damage", 0.0)) * x
++	var rocket: float = 120.0 * x
++	var got := 0.0
++	got = _m1_taken(n, c, 0, 11, [shell], "heavy")
++	row("M1", "L1", true, got < m1_ref - 0.01, "joiner DRIVES a Scorpion, one shell (raw %.0f, x%.2f SHELLAIR): craft lost %.0f, E2 alone %.0f" % [shell, x, got, m1_ref])
++	got = _m1_taken(n, c, 0, 12, [shell], "heavy")
++	row("M1", "L2", true, got < m1_ref - 0.01, "joiner is the GUNNER of a host-driven Scorpion, one shell: craft lost %.0f, E2 alone %.0f" % [got, m1_ref])
++	got = _m1_taken(n, c, 0, 13, [rocket, rocket], "heavy")
++	row("M1", "L3", true, got < m1_ref - 0.01, "joiner guns a rocket Warthog, 2 rockets (raw %.0f each) in one second (pod 1.4/s): craft lost %.0f, E2 alone %.0f" % [rocket, got, m1_ref])
++	got = _m1_taken(n, c, 0, 11, [shell, shell, shell], "heavy")
++	row("M1", "L4", true, got < m1_ref - 0.01, "Scorpion, 3 shells (7.5 s of fire) bunched by a 7 s freeze, arrive at once: craft lost %.0f, E2 alone %.0f" % [got, m1_ref])
++	got = _m1_taken(n, c, 0, 14, [12.0, 12.0, 12.0], "small")
++	row("M1", "L5", true, got < m1_ref - 0.01, "joiner on foot, 3 rifle rounds (small 12): craft lost %.1f, E2 alone %.1f" % [got, m1_ref])
++	# shell in flight when the joiner gets out: the release (vehnet, channel 0 reliable) reaches the host before the hit (survnet, channel 0 reliable)
++	var keep_d: Dictionary = vn.drive.duplicate(); var keep_s: Dictionary = vn.seats.duplicate()
++	vn.drive.erase(1); vn.seats.erase(1)
++	got = _m1_taken(n, c, 0, 11, [shell], "heavy")
++	row("M1", "L6", true, got < m1_ref - 0.01, "Scorpion driver fires, then gets out before the shell lands (the seat release reaches the host first): craft lost %.0f, E2 alone %.0f" % [got, m1_ref])
++	vn.drive = keep_d; vn.seats = keep_s
++	got = _m1_taken(n, c, 0, 14, [1170.0], "heavy")
++	row("M1", "A1", false, got < m1_ref - 0.01, "forged: joiner on foot claims heavy 1170: craft lost %.0f (E2 alone would pay %.0f)" % [got, m1_ref])
++	got = _m1_taken(n, c, 0, 15, [shell], "heavy")
++	row("M1", "A2", false, got < m1_ref - 0.01, "forged: door gunner of the Scorpion claims a shell (%.0f): craft lost %.0f (E2 alone %.0f)" % [shell, got, m1_ref])
++	n.shot_q = {}
++	var many: Array = []
++	for k in 20:
++		many.append(shell)
++	got = _m1_taken(n, c, 0, 11, many, "heavy")
++	row("M1", "A3", false, got < m1_ref - 0.01, "forged: 20 shells at once from the Scorpion: craft lost %.0f (E2+M2 alone %.0f)" % [got, m1_ref])
++
++
+ func _init() -> void:
++	if "m1" in OS.get_cmdline_user_args():   # CRV17C CC1/M1: only the M1 rows (a tree without the V2 switches)
++		_finish.call_deferred()
++		return
+ 	v2a()
+ 	v2b()
+ 	v2c()
+@@ -308,5 +431,10 @@
+ 	m2()
+ 	m4()
+ 	k6()
++	_finish.call_deferred()
++
++
++func _finish() -> void:
++	m1()
+ 	print("CC1 rows %d: legit refused %d (FINDING), attack rows not refused %d (GUARD-OFF)" % [rows, legit_bad, attack_bad])
+ 	quit(0)
