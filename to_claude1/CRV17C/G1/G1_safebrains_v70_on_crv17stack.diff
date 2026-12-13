@@ -1,0 +1,133 @@
+diff --git a/data/v70/safebrains.json b/data/v70/safebrains.json
+new file mode 100644
+index 00000000..f8789e0b
+--- /dev/null
++++ b/data/v70/safebrains.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 SAFEBRAINS (backlog G1, CRV-02): REACH_BRAINTHREADS_V66=off (PLAY_SAFE.bat) really stops the brain worker pool. Reader fps/v70/safebrains/safebrains.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); env REACH_SAFEBRAINS_V70=off restores the old (ignored) behaviour. Fiction: a video game.",
++ "flags": {
++  "safebrains_v70": true
++ }
++}
+diff --git a/fps/v66/brains/brains.gd b/fps/v66/brains/brains.gd
+index 7fde43f6..2bc0494e 100644
+--- a/fps/v66/brains/brains.gd
++++ b/fps/v66/brains/brains.gd
+@@ -17,6 +17,8 @@ static var _warned := false
+ static var pools: Dictionary = {}        ## director instance id -> {pool, nodes: id -> node, tick, ans_tick}
+ static var closed := false               ## crash fixes 1.1: true after shutdown() (process ending): no new worker pool is started
+ static var _exit_hooked := false
++static var pool_maker: Callable              ## gauges only (tests/v70safebrains): stands in for the native ReachBrainPool where the .so is absent
++static var safe_said := false
+ static var stats := {"published": 0, "taken": 0, "used": 0, "stale": 0, "missing": 0, "lock_waits": 0, "lock_timeouts": 0, "fil_used": 0, "squad_used": 0, "squad_learned": 0, "squad_assigned": 0, "on_tick_us": 0, "think_us": 0, "skipped": 0, "jobs": 0, "pose_skipped": 0, "from_store": 0, "far_thinks": 0}
+ 
+ 
+@@ -72,7 +74,19 @@ static func _rec(d: Node):
+ 	if closed:
+ 		return null
+ 	var rec = null
+-	if ClassDB.class_exists(CLASS_NAME):
++	# V70 SAFEBRAINS (backlog G1): PLAY_SAFE.bat sets REACH_BRAINTHREADS_V66=off, but on() was folded to true and nothing read that env any more:
++	# the worker pool still started. On: that env = off means no pool (the brains stay in GDScript, the same path as a missing library).
++	if load("res://fps/v70/safebrains/safebrains.gd").on() and OS.get_environment("REACH_BRAINTHREADS_V66").strip_edges().to_lower() == "off":
++		if not safe_said:
++			safe_said = true
++			print("BRAINTHREADS off (REACH_BRAINTHREADS_V66=off): no worker pool, the brains stay in GDScript")
++		pools[k] = null
++		return null
++	if pool_maker.is_valid():
++		var gp = pool_maker.call()
++		gp.start(int(value("workers", 3)))
++		rec = {"pool": gp, "nodes": {}, "tick": -1, "ans_tick": -1, "teams": {}}
++	elif ClassDB.class_exists(CLASS_NAME):
+ 		var p = ClassDB.instantiate(CLASS_NAME)
+ 		p.start(int(value("workers", 3)))
+ 		_hook_exit()
+diff --git a/fps/v70/safebrains/safebrains.gd b/fps/v70/safebrains/safebrains.gd
+new file mode 100644
+index 00000000..aa05caae
+--- /dev/null
++++ b/fps/v70/safebrains/safebrains.gd
+@@ -0,0 +1,24 @@
++## V70 SAFEBRAINS (safebrains_v70, backlog G1; CRV-02 "PLAY_SAFE.bat:256 and brains.gd:53,76: the safe launcher's brain-thread-off flag is ignored").
++## Confirmed: brains.gd on() returns true and _rec() starts the native worker pool whatever REACH_BRAINTHREADS_V66 says, so PLAY_SAFE.bat's
++## `set REACH_BRAINTHREADS_V66=off` did nothing. On: _rec() honours =off (no pool; the GDScript brains, the path a missing library already takes).
++## OFF = exactly the old code. Default ON in data/v70/safebrains.json; env REACH_SAFEBRAINS_V70=off wins. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/safebrains.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SAFEBRAINS_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("safebrains_v70", false)) else 0
++	return _v == 1
+diff --git a/tests/v70safebrains/ri_safebrains.gd b/tests/v70safebrains/ri_safebrains.gd
+new file mode 100644
+index 00000000..8aa3e37a
+--- /dev/null
++++ b/tests/v70safebrains/ri_safebrains.gd
+@@ -0,0 +1,51 @@
++extends SceneTree
++## V70 SAFEBRAINS gauge (backlog G1). Fiction: a video game. Test code only. The REAL brains.gd _rec() / on_tick(); a GDScript stand-in pool (pool_maker)
++## plays the native ReachBrainPool, which the cloud has no .so for.
++##   SAFE    REACH_BRAINTHREADS_V66=off (as PLAY_SAFE.bat sets it): no pool started, on_tick runs without one       red REACH_SAFEBRAINS_V70=off: FAIL
++##   NORMAL  env unset (PLAY.bat): the pool starts (both arms)
++const B := preload("res://fps/v66/brains/brains.gd")
++const SB := preload("res://fps/v70/safebrains/safebrains.gd")
++
++var fails: Array = []
++var started := 0
++
++
++class FakePool:
++	extends RefCounted
++	var owner_test = null
++	func start(_n: int) -> void:
++		owner_test.started += 1
++	func take() -> int:
++		return -1
++	func stop() -> void:
++		pass
++
++
++func _row(tag: String, ok: bool, msg: String) -> void:
++	print("SAFEBRAINS %s %s: %s" % [tag, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails.append(tag)
++
++
++func _initialize() -> void:
++	print("SAFEBRAINS gauge: switch reads %s (env REACH_SAFEBRAINS_V70='%s')" % ["ON" if SB.on() else "OFF", OS.get_environment("REACH_SAFEBRAINS_V70")])
++	B.pool_maker = func():
++		var p := FakePool.new()
++		p.owner_test = self
++		return p
++	var d1 := Node.new()
++	root.add_child(d1)
++	OS.set_environment("REACH_BRAINTHREADS_V66", "off")
++	var r1 = B._rec(d1)
++	B.on_tick(d1, 1)
++	_row("SAFE", r1 == null and started == 0, "REACH_BRAINTHREADS_V66=off: pool %s, pools started %d" % ["none" if r1 == null else "STARTED", started])
++	var d2 := Node.new()
++	root.add_child(d2)
++	OS.set_environment("REACH_BRAINTHREADS_V66", "")
++	var s0 := started
++	var r2 = B._rec(d2)
++	_row("NORMAL", r2 != null and started == s0 + 1, "env unset: pool %s" % ["started" if r2 != null else "none"])
++	B.shutdown()
++	B.pool_maker = Callable()
++	print("SAFEBRAINS RESULT %s" % ("PASS" if fails.is_empty() else "FAIL " + " ".join(fails)))
++	quit(0 if fails.is_empty() else 1)
