@@ -1,0 +1,355 @@
+diff --git a/data/v70/beaconfirst.json b/data/v70/beaconfirst.json
+new file mode 100644
+index 00000000..1a61e9f6
+--- /dev/null
++++ b/data/v70/beaconfirst.json
+@@ -0,0 +1,9 @@
++{
++ "_comment": "V70 BEACONFIRST (CRV17C A2, Astra CRV-02 #5): a joiner whose only address came from the OneDrive mailbox listens for the host's LAN beacon first (wait_s), joins the address the beacon gives, and uses the mailbox address only if no beacon is heard; a beacon heard later still wins over a mailbox address that was never welcomed. An address typed or given to the bat is kept as before. Reader fps/v70/beaconfirst/beaconfirst.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_BEACONFIRST_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "beaconfirst_v70": true
++ },
++ "values": {
++  "wait_s": 3.0
++ }
++}
+diff --git a/fps/v67/net/beacon.gd b/fps/v67/net/beacon.gd
+index f5312a57..f61cf2ef 100644
+--- a/fps/v67/net/beacon.gd
++++ b/fps/v67/net/beacon.gd
+@@ -17,6 +17,11 @@ var found := ""          ## joiner: "ip:port" of the host it heard ("" = none ye
+ var beacons_sent := 0
+ var beacons_heard := 0
+ var skipped := {}         ## joiner: "ip:port" -> net version of a host of another build (said once, never joined)
++## V70 BEACONFIRST (beaconfirst_v70): a mailbox address the joiner may use if no beacon is heard ("" = none: the old behaviour exactly)
++var hint := ""
++var hint_used := false     ## the hint was joined (no beacon in time, or the beacon port could not be opened)
++var hint_at_ms := 0        ## when the hint is joined if no beacon came first
++var took_over := 0         ## times a beacon replaced an unwelcomed hint join (a gauge reads it)
+ 
+ 
+ static func beacon_port() -> int:
+@@ -30,7 +35,23 @@ func setup(s: Node, p_role: String) -> void:
+ 	process_mode = Node.PROCESS_MODE_ALWAYS
+ 
+ 
++## V70 BEACONFIRST: boot.gd hands over the mailbox address before the node enters the tree
++func set_hint(addr: String) -> void:
++	hint = addr
++	hint_at_ms = Time.get_ticks_msec() + int(load("res://fps/v70/beaconfirst/beaconfirst.gd").wait_ms())
++
++
++func _use_hint(why: String) -> void:
++	if hint == "" or hint_used or session == null or not is_instance_valid(session):
++		return
++	hint_used = true
++	print("NET beacon: %s: joining the mailbox address %s" % [why, hint])
++	session.call("start_join", hint)
++
++
+ func _ready() -> void:
++	if hint != "":
++		hint_at_ms = Time.get_ticks_msec() + int(load("res://fps/v70/beaconfirst/beaconfirst.gd").wait_ms())   # the wait starts when listening starts
+ 	udp = PacketPeerUDP.new()
+ 	if role == "host":
+ 		udp.set_broadcast_enabled(true)
+@@ -48,8 +69,12 @@ func _ready() -> void:
+ 			print("NET beacon: joiner could not listen on %d (err %d): type the host's code" % [beacon_port(), err])
+ 			udp = null
+ 			set_process(false)
++			_use_hint.call_deferred("no beacon port")   # V70 BEACONFIRST: no listening possible: the mailbox address at once
+ 			return
+-		print("NET beacon: joiner listening on %d for a host" % beacon_port())
++		if hint != "":
++			print("NET beacon: joiner listening on %d for a host first (mailbox address %s kept as a fallback, %d ms)" % [beacon_port(), hint, int(load("res://fps/v70/beaconfirst/beaconfirst.gd").wait_ms())])
++		else:
++			print("NET beacon: joiner listening on %d for a host" % beacon_port())
+ 
+ 
+ func _process(_dt: float) -> void:
+@@ -87,7 +112,9 @@ func _join_tick() -> void:
+ 		if f.size() < 6 or f[0] != MAGIC or not f[2].is_valid_int():
+ 			continue
+ 		beacons_heard += 1
+-		if found != "" or session.get("peer") != null or bool(session.get("connected")):
++		if hint_used and found == "" and _hint_unwelcomed():
++			pass   # V70 BEACONFIRST: a live host's beacon may replace a mailbox join that was never welcomed (checked below)
++		elif found != "" or session.get("peer") != null or bool(session.get("connected")):
+ 			continue
+ 		var p := int(f[2])
+ 		if p <= 0 or p > 65535:
+@@ -102,10 +129,33 @@ func _join_tick() -> void:
+ 					session.emit_signal("failed", "found %s, but it runs a different build (net %s, this one %d): still looking" % [f[3], f[1], mine])
+ 			continue
+ 		found = "%s:%d" % [ip, p]
+-		print("NET beacon: found host %s at %s (%s/%s players), joining" % [f[3], found, f[4], f[5]])
++		if hint_used and session.get("peer") != null:
++			# V70 BEACONFIRST: the mailbox join never got a WELCOME. Same host: keep that attempt. Another address: the beacon wins.
++			if String(session.get("address")) == ip and int(session.get("port")) == p:
++				print("NET beacon: found host %s at %s, the mailbox address already points there: keeping that join" % [f[3], found])
++				continue
++			took_over += 1
++			print("NET beacon: found host %s at %s (%s/%s players); the mailbox address %s never answered: joining the beacon's host" % [f[3], found, f[4], f[5], hint])
++			session.call("stop")
++		else:
++			print("NET beacon: found host %s at %s (%s/%s players), joining" % [f[3], found, f[4], f[5]])
+ 		session.call("start_join", found)
++	# V70 BEACONFIRST: no beacon within wait_s: the mailbox address
++	if hint != "" and not hint_used and found == "" and Time.get_ticks_msec() >= hint_at_ms and session.get("peer") == null:
++		_use_hint("no host beacon in %d ms" % int(load("res://fps/v70/beaconfirst/beaconfirst.gd").wait_ms()))
++	# a hint join that was welcomed: stop listening as below
++	if hint_used and found == "" and not _hint_unwelcomed() and bool(session.get("connected")):
++		udp.close()
++		udp = null
++		set_process(false)
++		return
+ 	# once linked, stop listening (frees the port; nothing else needs it)
+ 	if found != "" and bool(session.get("connected")):
+ 		udp.close()
+ 		udp = null
+ 		set_process(false)
++
++
++## V70 BEACONFIRST: the session is (re)trying the mailbox address and the host there never welcomed it
++func _hint_unwelcomed() -> bool:
++	return String(session.get("join_text")) == hint and not bool(session.get("_had_welcome"))
+diff --git a/fps/v67/net/boot.gd b/fps/v67/net/boot.gd
+index 5981147b..6725ad59 100644
+--- a/fps/v67/net/boot.gd
++++ b/fps/v67/net/boot.gd
+@@ -62,20 +62,30 @@ static func attach(game: Node) -> void:
+ 		session.start_host(L.port())
+ 		_add_beacon(game, "host")      # LAN find (12 Dec): joiners on the same network find this host without a code
+ 	else:
+-		var code := OS.get_environment("REACH_NET_CODE_V67").strip_edges()
+-		if code != "":
+-			session.start_join(code)
+-		else:
+-			_add_beacon(game, "join")  # no code: listen for a host on the LAN; the lobby's code field still works
++		_join_side(game, OS.get_environment("REACH_NET_CODE_V67").strip_edges())
+ 	game.tree_exiting.connect(func(): shutdown())
+ 	print("NET_V67 on: %s (port %d, snapshots %d Hz, control '%s')" % [L.mode(), L.port(), int(L.value("snap_hz", 20)), L.control()])
+ 
+ 
+-static func _add_beacon(game: Node, p_role: String) -> void:
++## the joiner's start (split out of attach for the beaconfirst_v70 gauge; off = the old lines exactly)
++static func _join_side(game: Node, code: String) -> void:
++	if code != "":
++		# V70 BEACONFIRST: an address from the OneDrive mailbox is only a hint: the LAN beacon goes first (CRV-02 Astra #5)
++		if load("res://fps/v70/beaconfirst/beaconfirst.gd").on() and load("res://fps/v70/beaconfirst/beaconfirst.gd").from_mailbox() and L.control() != "nobeacon":
++			_add_beacon(game, "join", code)
++			return
++		session.start_join(code)
++	else:
++		_add_beacon(game, "join")  # no code: listen for a host on the LAN; the lobby's code field still works
++
++
++static func _add_beacon(game: Node, p_role: String, hint := "") -> void:
+ 	if L.control() == "nobeacon":
+ 		return
+ 	var bn: Node = load("res://fps/v67/net/beacon.gd").new()
+ 	bn.setup(session, p_role)
++	if hint != "":
++		bn.set_hint(hint)   # V70 BEACONFIRST
+ 	game.add_child(bn)
+ 
+ 
+diff --git a/fps/v70/beaconfirst/beaconfirst.gd b/fps/v70/beaconfirst/beaconfirst.gd
+new file mode 100644
+index 00000000..21d65b8e
+--- /dev/null
++++ b/fps/v70/beaconfirst/beaconfirst.gd
+@@ -0,0 +1,51 @@
++## V70 BEACONFIRST (beaconfirst_v70, CRV17C backlog A2; CRV-02 Astra review #5 "an old address can prevent automatic discovery").
++## Before: SURVIVAL_JOIN.bat read a mailbox address (net_host_addr.txt, up to 30 min old) into REACH_NET_CODE_V67; boot.gd then joined it and
++## never started the LAN beacon listener, and every early retry went to the same address. A host restarted at another address was never found.
++## On: when the bat says the address came from the mailbox (REACH_NET_CODE_SRC_V70=mailbox), boot.gd starts the beacon listener with that address
++## as a HINT only: the first beacon heard is joined; with no beacon after wait_s (or when the beacon port can't be opened) the hint is joined; a
++## beacon heard later still replaces a hint join that was never welcomed. A code typed in the lobby or given to the bat is kept as before.
++## OFF = exactly the old code. Default ON in data/v70/beaconfirst.json (Claude1 ruling 13 Dec 16:56Z); env REACH_BEACONFIRST_V70=off wins.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/beaconfirst.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_BEACONFIRST_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("beaconfirst_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## true = the bat found this address in the OneDrive mailbox (not typed, not given to the bat)
++static func from_mailbox() -> bool:
++	return OS.get_environment("REACH_NET_CODE_SRC_V70").strip_edges().to_lower() == "mailbox"
++
++
++## how long the beacon listener waits for a host before it joins the mailbox address
++static func wait_ms() -> int:
++	return int(float((_data().get("values", {}) as Dictionary).get("wait_s", 3.0)) * 1000.0)
+diff --git a/tests/v70beaconfirst/ri_beaconfirst.gd b/tests/v70beaconfirst/ri_beaconfirst.gd
+new file mode 100644
+index 00000000..5c551ec2
+--- /dev/null
++++ b/tests/v70beaconfirst/ri_beaconfirst.gd
+@@ -0,0 +1,118 @@
++extends SceneTree
++## V70 BEACONFIRST gauge (CRV17C A2; CRV-02 Astra #5 "an old address can prevent automatic discovery"). One process, no game, real ENet on
++## localhost: a real host session (session.gd start_host) and a real joiner session started through boot.gd _join_side() with the real beacon.gd;
++## the host's LAN beacon is sent to 127.0.0.1 on the beacon port by this script (a broadcast is not needed to test the joiner's side).
++## Rows:
++##   STALE    mailbox address is old (nothing there); the host beacons from the start   -> welcomed by the beacon's host
++##   LATE     mailbox address is old; the host only beacons after the mailbox join began -> the beacon replaces it, welcomed
++##   FRESH    mailbox address is right; no beacon at all (blocked)                     -> the mailbox address is joined after wait_s, welcomed
++##   SAME     mailbox address is right AND the host beacons                            -> welcomed, no take-over
++##   TYPED    an address given to the bat (not the mailbox), old; host beacons          -> kept as before (never replaced; not welcomed)
++## PASS = all five. Red control: REACH_BEACONFIRST_V70=off -> STALE and LATE fail (the old code joins the old address and never listens).
++##   godot --headless --path . -s res://tests/v70beaconfirst/ri_beaconfirst.gd      (red: REACH_BEACONFIRST_V70=off in the env)
++## Exit 0 = PASS, 1 = FAIL. Fiction: a video game. Test code only.
++
++const BOOT := "res://fps/v67/net/boot.gd"
++const NET_PORT := 24800          # beacon port = 24801
++const HOST_PORT := 24810
++const STALE := "127.0.0.1:24820"  # nothing listens there (the host's address before its restart)
++
++var host: Node
++var tx := PacketPeerUDP.new()
++var results: Array = []
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_NET_PORT_V67", str(NET_PORT))
++	OS.set_environment("REACH_NET_NAME_V67", "Gauge")
++	_run.call_deferred()
++
++
++func _secs(t: float) -> void:
++	await create_timer(t, true).timeout
++
++
++func _beacon_once() -> void:
++	var S = load("res://fps/v67/net/session.gd")
++	tx.set_dest_address("127.0.0.1", NET_PORT + 1)
++	tx.put_packet(("RCHB1|%d|%d|RestartedHost|1|6" % [int(S.wire_proto()), HOST_PORT]).to_utf8_buffer())
++
++
++func _row(nm: String, hint: String, src_mailbox: bool, beacon_from_s: float, want_welcome: bool, want_port: int, want_takeover: int, limit_s: float) -> void:
++	var B = load(BOOT)
++	var BF = load("res://fps/v70/beaconfirst/beaconfirst.gd")
++	BF.reset()
++	OS.set_environment("REACH_NET_CODE_SRC_V70", "mailbox" if src_mailbox else "")
++	var holder := Node.new()
++	holder.name = "Game_" + nm
++	root.add_child(holder)
++	var s: Node = load("res://fps/v67/net/session.gd").new()
++	holder.add_child(s)
++	B.session = s
++	B._join_side(holder, hint)
++	var t0 := Time.get_ticks_msec()
++	var welcomed_ms := -1
++	var next_beacon := beacon_from_s
++	while (Time.get_ticks_msec() - t0) < int(limit_s * 1000.0):
++		var t := (Time.get_ticks_msec() - t0) / 1000.0
++		if beacon_from_s >= 0.0 and t >= next_beacon:
++			_beacon_once()
++			next_beacon += 1.0
++		if welcomed_ms < 0 and int(s.my_id) != 0:
++			welcomed_ms = Time.get_ticks_msec() - t0
++			if not want_welcome:
++				break
++			await _secs(0.5)    # let the beacon see the welcome and close
++			break
++		await _secs(0.05)
++	var bn: Node = null
++	for c in holder.get_children():
++		if String(c.name) == "NetBeaconV69":
++			bn = c
++	var took := int(bn.get("took_over")) if bn != null and bn.get("took_over") != null else 0
++	var joined_port := int(s.port)
++	var ok := true
++	var why := []
++	if want_welcome:
++		if welcomed_ms < 0:
++			ok = false; why.append("never welcomed (joined %s:%d, join_text %s)" % [s.address, joined_port, s.join_text])
++		elif joined_port != want_port:
++			ok = false; why.append("welcomed on port %d, want %d" % [joined_port, want_port])
++	else:
++		if welcomed_ms >= 0:
++			ok = false; why.append("welcomed at %d ms on port %d, want the given address kept" % [welcomed_ms, joined_port])
++		if String(s.join_text) != hint:
++			ok = false; why.append("join_text %s, want %s" % [s.join_text, hint])
++	if want_takeover >= 0 and took != want_takeover:
++		ok = false; why.append("took_over %d, want %d" % [took, want_takeover])
++	var line := "BEACONFIRST %s %s: switch %s, welcomed %s, port %d, took_over %d, beacon listener %s%s" % [nm, "OK" if ok else "FAIL", "on" if BF.on() else "off", ("at %d ms" % welcomed_ms) if welcomed_ms >= 0 else "never", joined_port, took, "made" if bn != null else "none", ("; " + "; ".join(why)) if not why.is_empty() else ""]
++	print(line)
++	results.append([nm, ok])
++	s.stop()
++	B.session = null
++	holder.queue_free()
++	await _secs(1.5)    # the host drops the link; the beacon port is free again
++
++
++func _run() -> void:
++	host = load("res://fps/v67/net/session.gd").new()
++	host.name = "HostSession"
++	root.add_child(host)
++	if not host.start_host(HOST_PORT):
++		print("BEACONFIRST RESULT FAIL: could not host on %d" % HOST_PORT)
++		quit(1)
++		return
++	var fresh := "127.0.0.1:%d" % HOST_PORT
++	await _row("STALE", STALE, true, 0.5, true, HOST_PORT, -1, 12.0)
++	await _row("LATE", STALE, true, 6.0, true, HOST_PORT, 1, 16.0)
++	await _row("FRESH", fresh, true, -1.0, true, HOST_PORT, 0, 10.0)
++	await _row("SAME", fresh, true, 0.5, true, HOST_PORT, 0, 10.0)
++	await _row("TYPED", STALE, false, 0.5, false, HOST_PORT, 0, 8.0)
++	var bad := []
++	for r in results:
++		if not bool(r[1]):
++			bad.append(String(r[0]))
++	print("BEACONFIRST RESULT %s" % ("PASS" if bad.is_empty() else "FAIL " + ", ".join(bad)))
++	host.stop()
++	await _secs(0.3)
++	quit(0 if bad.is_empty() else 1)
+diff --git a/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat b/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
+index 01185946..9ac6c582 100644
+--- a/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++++ b/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
+@@ -174,8 +174,12 @@ set "OD=%OneDrive%"
+ if "%OD%"=="" set "OD=%USERPROFILE%\OneDrive"
+ set "ADDR=%OD%\Project Reach\Claude2\deliverables\J-125\net_host_addr.txt"
+ if "%HOSTADDR%"=="" if exist "%ADDR%" for /f "usebackq delims=" %%a in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "if((Get-Item $env:ADDR).LastWriteTime -gt (Get-Date).AddMinutes(-30)){ $l=(Get-Content $env:ADDR -TotalCount 1).Split(' ')[0]; if($l -match '^[0-9.]+:[0-9]+$'){ Write-Output $l } }"`) do set "HOSTADDR=%%a"
++rem V70 BEACONFIRST (CRV-02 Astra #5): a mailbox address is only a fallback; the game listens for the host's LAN beacon first (a restarted host
++rem at a new address is found). An address given to this bat is used as before.
++set "REACH_NET_CODE_SRC_V70="
++if "%~1"=="" if not "%HOSTADDR%"=="" set "REACH_NET_CODE_SRC_V70=mailbox"
+ set "REACH_NET_CODE_V67=%HOSTADDR%"
+-if "%HOSTADDR%"=="" (echo Looking for the host on this network. If it is not found, type or paste ^(Ctrl+V^) the code the host shows.) else (echo Joining %HOSTADDR%)
++if "%HOSTADDR%"=="" (echo Looking for the host on this network. If it is not found, type or paste ^(Ctrl+V^) the code the host shows.) else if "%REACH_NET_CODE_SRC_V70%"=="mailbox" (echo Looking for the host on this network first; mailbox address %HOSTADDR% if none answers) else (echo Joining %HOSTADDR%)
+ set "REACH_TANKCAM_V67=on"
+ set "REACH_BOMBARDLAG_V67=on"
+ set "REACH_SURVCLEAR_V67=on"
