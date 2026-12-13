@@ -1,4 +1,4 @@
-# What's new in G17 (tonight's build): player notes for the hand check
+# What's new in G17 (tonight's build): player notes for the hand check (FINAL, 21:40Z)
 Sorted by how likely you are to notice. Each one has a 30-second try, then what good and bad look like. Fiction: a video game.
 New since the 2:45 pm Check B build (G16c). The big cloud stack from today (the "v3" items) is NOT in this build: it is held for Monday.
 
@@ -20,10 +20,12 @@ New since the 2:45 pm Check B build (G16c). The big cloud stack from today (the 
 - Bad: the old model, a missing part, or a frame-rate drop near it (its speed is still being checked).
 
 **4. The intro fly-in and the first take-off have less hitch.**
+- Try: start a fresh game and watch the first second of play.
 - Bad: a freeze of a second or more on the first play.
 
-**5. Low / High graphics setting (if you see it in Esc > Settings).**
-- Good: Low is visibly lighter and faster; High looks like before.
+**5. Low / High graphics setting in Esc > Settings.**
+- Try: switch between Low and High.
+- Good: Low is visibly lighter and faster; High looks like before. (PLAY_SAFE hides the setting.)
 
 ## Already in since Check B (still worth 30 seconds)
 - **The Bull's shells hurt aircraft:** a Trebuchet goes about 70 -> 50 -> 30 -> 10 and is down on the 4th shell. Bad: the bar barely moves, or one shell kills it.
