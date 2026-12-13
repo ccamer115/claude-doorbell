@@ -1,0 +1,475 @@
+diff --git a/fps/v66/desert/storm/storm_view.gd b/fps/v66/desert/storm/storm_view.gd
+index 04eff5c..e29f796 100644
+--- a/fps/v66/desert/storm/storm_view.gd
++++ b/fps/v66/desert/storm/storm_view.gd
+@@ -57,6 +57,7 @@ var next_strike := 0
+ var strike_real := -100.0        # real time the current flash started
+ var strike_pos := Vector3.ZERO
+ var strike_outside := false
++var strike_near := false
+ var strike_u := 0.5
+ var strikes_fired := 0
+ var applied := false
+@@ -126,10 +127,19 @@ func _ready() -> void:
+ 	bm.disable_fog = true
+ 	bm.cull_mode = BaseMaterial3D.CULL_DISABLED
+ 	bolt.material_override = bm if bolt_soft == null else bolt_soft
++	var bq := QuadMesh.new()
++	bq.size = Vector2(0.01, 0.01)
++	bolt.mesh = bq   # non-null at _ready so DesWarm compiles storm_bolt.gdshader behind the load screen
+ 	bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+ 	bolt.visible = false
+ 	add_child(bolt)
+ 	schedule = Storm.strikes(seed_v, 0.0, Storm.total_s())
++	if DisplayServer.get_name() != "headless":
++		var sp = load("res://fps/v67/s4g/sndpick.gd")
++		if sp.on():
++			for b in (sp._cfg().get("thunder", []) as Array):
++				for fn in (b.get("files", []) as Array):
++					sp.stream(String(fn))
+ 	print("DESSTORM: on (fallback fog path: gl_compatibility has no volumetric fog; quality %s, %d strikes scheduled, seed %d)" % [quality, schedule.size(), seed_v])
+ 
+ 
+@@ -440,9 +450,9 @@ func _lightning(cp: Vector3) -> void:
+ 		_strike(cp, 70.0, 0.6, true, 1)
+ 		strike_real = -50.0
+ 	var inside := depth >= 0.5
+-	light.visible = f > 0.001 and inside and not strike_outside
++	light.visible = f > 0.001 and inside and not strike_outside and strike_near
+ 	light.light_energy = (2.5 if calm else 9.0) * f
+-	bolt.visible = f > 0.05 and inside and bolt.mesh != null
++	bolt.visible = f > 0.05 and inside and not strike_outside and strike_near
+ 	if bolt.material_override is ShaderMaterial:   # v2: partly swallowed by the dust: through-light falls with distance over ~3 sight ranges
+ 		var sm2 := bolt.material_override as ShaderMaterial
+ 		sm2.set_shader_parameter("flash", f)
+@@ -459,12 +469,14 @@ func _strike(cp: Vector3, dist: float, bearing: float, near: bool, k: int) -> vo
+ 	strikes_fired += 1
+ 	strike_real = since
+ 	strike_outside = depth < 0.5
++	strike_near = near
+ 	strike_u = 0.2 + 0.6 * fposmod(bearing / TAU, 1.0)
+ 	var gp := cp + Vector3(cos(bearing), 0.0, sin(bearing)) * dist
+ 	gp.y = cp.y - 1.5
+ 	strike_pos = gp + Vector3(0, 35, 0)
+ 	light.global_position = strike_pos
+-	bolt.mesh = _bolt_mesh(gp, cp, k) if near and not strike_outside else null
++	if near and not strike_outside:
++		bolt.mesh = _bolt_mesh(gp, cp, k)
+ 	load("res://fps/v67/s4g/sndpick.gd").thunder(self, dist, k)   # V67S4h SNDPICK (sndpick_v67): Costa's picked thunder by distance; off: nothing
+ 
+ 
+diff --git a/fps/v66/wfxwarm/warm.gd b/fps/v66/wfxwarm/warm.gd
+index 72824d2..0599b0f 100644
+--- a/fps/v66/wfxwarm/warm.gd
++++ b/fps/v66/wfxwarm/warm.gd
+@@ -216,6 +216,9 @@ func _exit_tree() -> void:   # V66 SNDGUARD C (#73): freed before it finished (a
+ 	if muted_bus >= 0 and load("res://fps/v66/sndguard/sndguard.gd").on():
+ 		load("res://fps/v66/sndguard/sndguard.gd").release(muted_bus)
+ 		muted_bus = -1
++	if lit6b_rig != null and is_instance_valid(lit6b_rig):
++		lit6b_rig.queue_free()
++		lit6b_rig = null
+ var mv_i := 0
+ var stages: Array = []   ## [SubViewport] one small stage per package (its own camera on that vehicle, the game's world)
+ var queue: Array = []
+@@ -226,6 +229,12 @@ const FF_STEP := 0.2    ## shot seconds per drawn warm frame
+ const FF_LIFE := 15.0   ## shot seconds to cover (the longest package fade ends at 14.32 s)
+ var hk := 0
+ var t0 := 0
++var lit6b_state := 0
++var lit6b_queue: Array = []
++var lit6b_live: Array = []
++var lit6b_rig: Node3D = null
++var lit6b_n := 0
++var lit6b_t0 := 0
+ 
+ 
+ static var _on := -1
+@@ -431,6 +440,16 @@ func _process(dt: float) -> void:
+ 				_harvest(sv)
+ 		return
+ 	if queue.is_empty():
++		if lit6b_state == 0:
++			_lit6b_begin()
++			for sv in stages:   # the stages and the main-view warm host go (kept, they cost ~0.7 ms render CPU a frame); materials stay alive in `mats`, scenes in `keep`
++				(sv as Node).queue_free()
++			stages.clear()
++			if mhost != null and is_instance_valid(mhost):
++				mhost.queue_free()
++				mhost = null
++		if not _lit6b_step():   # V69 LANE FPS patch 6b: one extra pass under the load screen, spread over frames (no new switch)
++			return
+ 		done = true
+ 		if muted_bus >= 0 and load("res://fps/v66/sndguard/sndguard.gd").on():   # V66 SNDGUARD B (#73)
+ 			load("res://fps/v66/sndguard/sndguard.gd").release(muted_bus)
+@@ -439,13 +458,7 @@ func _process(dt: float) -> void:
+ 			AudioServer.set_bus_mute(muted_bus, false)
+ 		log_lines.append("WFXWARM done in %d ms (%d materials and shaders kept)" % [Time.get_ticks_msec() - t0, mats.size()])
+ 		print(log_lines.back())
+-		for sv in stages:   # the stages and the main-view warm host go (kept, they cost ~0.7 ms render CPU a frame); materials stay alive in `mats`, scenes in `keep`
+-			(sv as Node).queue_free()
+-		stages.clear()
+-		if mhost != null and is_instance_valid(mhost):
+-			mhost.queue_free()
+-			mhost = null
+-		if real_cov66():   # VULGHOST (vgwarm_v66): the late real round (see LateRound66)
++		if real_cov66():   # VULGHOST (vgwarm_v66): the late real round (see LateRound66; LITKEY stays intact post-LIFT)
+ 			var lr66 := LateRound66.new()
+ 			lr66.name = "VulghostLateRound"
+ 			lr66.game = game
+@@ -603,3 +616,355 @@ func _oldfx() -> bool:
+ 	if k66 > 0:
+ 		log_lines.append("WFXWARM vulghost %d meshes drawn" % k66)
+ 	return true
++
++const LIT6B_PER_FRAME := 4
++const LIT6B_FMT_BITS := Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TANGENT | Mesh.ARRAY_FORMAT_COLOR | Mesh.ARRAY_FORMAT_TEX_UV | Mesh.ARRAY_FORMAT_TEX_UV2 | Mesh.ARRAY_FORMAT_BONES | Mesh.ARRAY_FORMAT_WEIGHTS | Mesh.ARRAY_FLAG_USE_8_BONE_WEIGHTS | Mesh.ARRAY_FLAG_USE_2D_VERTICES
++
++
++func _lit6b_step() -> bool:
++	if DisplayServer.get_name() == "headless":
++		lit6b_state = 2
++		return true
++	if lit6b_state == 2:
++		return true
++	for i in range(lit6b_live.size() - 1, -1, -1):
++		lit6b_live[i][1] = int(lit6b_live[i][1]) - 1
++		if int(lit6b_live[i][1]) <= 0:
++			var n := lit6b_live[i][0] as Node
++			if n != null and is_instance_valid(n):
++				n.queue_free()
++			lit6b_live.remove_at(i)
++	var made := 0
++	while made < LIT6B_PER_FRAME and not lit6b_queue.is_empty():
++		var item: Dictionary = lit6b_queue.pop_front()
++		var nd := _lit6b_spawn(item, made)
++		if nd != null:
++			lit6b_live.append([nd, 2])
++			lit6b_n += 1
++		made += 1
++	if lit6b_queue.is_empty() and lit6b_live.is_empty():
++		if lit6b_rig != null and is_instance_valid(lit6b_rig):
++			lit6b_rig.queue_free()
++			lit6b_rig = null
++		lit6b_state = 2
++		var msg6b := "WFXWARM lit6b: %d shaded variants drawn under dim omni + spot in %d ms" % [lit6b_n, Time.get_ticks_msec() - lit6b_t0]
++		log_lines.append(msg6b)
++		print(msg6b)
++		return true
++	return false
++
++
++func _lit6b_begin() -> void:
++	lit6b_state = 1
++	lit6b_t0 = Time.get_ticks_msec()
++	lit6b_n = 0
++	lit6b_queue.clear()
++	lit6b_live.clear()
++	if DisplayServer.get_name() == "headless":
++		return
++	var cam := game.get_viewport().get_camera_3d()
++	if cam == null:
++		return
++	lit6b_rig = Node3D.new()
++	lit6b_rig.name = "WfxWarmLit6b"
++	lit6b_rig.process_mode = Node.PROCESS_MODE_ALWAYS
++	game.add_child(lit6b_rig)
++	var fwd := -cam.global_basis.z
++	lit6b_rig.global_position = cam.global_position + fwd * 5.0
++	var om := OmniLight3D.new()
++	om.name = "WfxWarmOmni6b"
++	om.omni_range = 30.0
++	om.light_energy = 0.02
++	om.shadow_enabled = false
++	om.position = Vector3(0.0, 1.5, 1.5)
++	lit6b_rig.add_child(om)
++	var sp := SpotLight3D.new()
++	sp.name = "WfxWarmSpot6b"
++	sp.spot_range = 30.0
++	sp.spot_angle = 85.0
++	sp.light_energy = 0.02
++	sp.shadow_enabled = false
++	sp.position = Vector3(0.0, 1.5, 2.5)
++	lit6b_rig.add_child(sp)
++	sp.look_at(lit6b_rig.global_position, Vector3.UP if absf(fwd.y) < 0.98 else Vector3.RIGHT)
++	var seen := {}
++	var roots: Array = [game]
++	roots.append_array(stages)
++	if mhost != null and is_instance_valid(mhost):
++		roots.append(mhost)
++	for rt in roots:
++		if rt == null or not is_instance_valid(rt):
++			continue
++		for gi in (rt as Node).find_children("*", "GeometryInstance3D", true, false):
++			_lit6b_collect_gi(gi, seen)
++	_lit6b_collect_extra(seen)
++
++
++static func _lit6b_unshaded(m: Material) -> bool:
++	if m == null:
++		return false
++	if m is BaseMaterial3D:
++		return (m as BaseMaterial3D).shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED
++	if m is ShaderMaterial:
++		var sh := (m as ShaderMaterial).shader
++		if sh == null or sh.get_mode() != Shader.MODE_SPATIAL:
++			return true
++		for l in sh.code.split("\n"):
++			var s := l.strip_edges()
++			if s.begins_with("render_mode") and s.contains("unshaded"):
++				return true
++	return false
++
++
++static func _lit6b_prog_key(m: Material) -> String:
++	if m == null:
++		return "-"
++	if m is ShaderMaterial:
++		var sh := (m as ShaderMaterial).shader
++		return "S%d" % (sh.get_rid().get_id() if sh != null else 0)
++	if not (m is BaseMaterial3D):
++		return "R%d" % m.get_rid().get_id()
++	var out := PackedStringArray([m.get_class()])
++	for p in m.get_property_list():
++		if not (int(p.usage) & PROPERTY_USAGE_STORAGE):
++			continue
++		var v = m.get(p.name)
++		if v is Texture:
++			out.append("T")
++		elif v == null:
++			out.append("-")
++		elif v is bool or v is int:
++			out.append(str(v))
++	if m.next_pass != null:
++		out.append("N" + _lit6b_prog_key(m.next_pass))
++	return "B%d" % hash("".join(out))
++
++
++func _lit6b_collect_gi(gi: Node, seen: Dictionary) -> void:
++	if not (gi is GeometryInstance3D):
++		return
++	var g := gi as GeometryInstance3D
++	if g.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
++		return
++	var mesh: Mesh = null
++	var multi := false
++	var mm_colors := false
++	var mm_custom := false
++	var skel_bones: Array = []
++	var skin: Skin = null
++	if gi is MeshInstance3D:
++		var mi := gi as MeshInstance3D
++		mesh = mi.mesh
++		skin = mi.skin
++		if mi.skeleton != NodePath(""):
++			var sk := mi.get_node_or_null(mi.skeleton) as Skeleton3D
++			if sk != null and skin != null:
++				for bi in sk.get_bone_count():
++					skel_bones.append([sk.get_bone_name(bi), sk.get_bone_parent(bi), sk.get_bone_rest(bi)])
++	elif gi is MultiMeshInstance3D and (gi as MultiMeshInstance3D).multimesh != null:
++		var mm := (gi as MultiMeshInstance3D).multimesh
++		mesh = mm.mesh
++		multi = true
++		mm_colors = mm.use_colors
++		mm_custom = mm.use_custom_data
++	if mesh == null:
++		return
++	var mats_arr: Array = []
++	var any_shaded := false
++	var key := ("M" if multi else "S") + ("K" if (not skel_bones.is_empty() and skin != null) else "R")
++	if multi:
++		key += ("C" if mm_colors else "-") + ("D" if mm_custom else "-")
++	key += "|M%d|" % (mesh.get_blend_shape_count() if mesh is ArrayMesh else 0)
++	for si in mesh.get_surface_count():
++		var m: Material = g.material_override
++		if m == null and gi is MeshInstance3D:
++			m = (gi as MeshInstance3D).get_active_material(si)
++		elif m == null:
++			m = mesh.surface_get_material(si)
++		mats_arr.append(m)
++		if not _lit6b_unshaded(m):
++			any_shaded = true
++		var fmt: int = (mesh.surface_get_format(si) & LIT6B_FMT_BITS) if mesh is ArrayMesh else 0
++		key += "%d:%s|" % [fmt, _lit6b_prog_key(m)]
++	if not any_shaded or seen.has(key):
++		return
++	seen[key] = true
++	for m in mats_arr:
++		_keep_mat(m)
++	lit6b_queue.append({"mesh": mesh, "mats": mats_arr, "multi": multi, "mm_colors": mm_colors, "mm_custom": mm_custom, "skel_bones": skel_bones, "skin": skin})
++
++
++func _lit6b_queue_synth(mesh: Mesh, mat: Material, seen: Dictionary, multi := false, mm_colors := false, mm_custom := false) -> void:
++	if mesh == null or mat == null or _lit6b_unshaded(mat):
++		return
++	var fmt: int = (mesh.surface_get_format(0) & LIT6B_FMT_BITS) if mesh is ArrayMesh and mesh.get_surface_count() > 0 else 0
++	var key := ("M" if multi else "S") + "R" + (("C" if mm_colors else "-") + ("D" if mm_custom else "-") if multi else "") + "|M0|%d:%s|" % [fmt, _lit6b_prog_key(mat)]
++	if seen.has(key):
++		return
++	seen[key] = true
++	_keep_mat(mat)
++	lit6b_queue.append({"mesh": mesh, "mats": [mat], "multi": multi, "mm_colors": mm_colors, "mm_custom": mm_custom, "skel_bones": [], "skin": null})
++
++
++func _lit6b_collect_extra(seen: Dictionary) -> void:
++	var DM = load("res://fps/v66/desert/drawmerge.gd")
++	var st := SurfaceTool.new()
++	st.begin(Mesh.PRIMITIVE_TRIANGLES)
++	st.set_normal(Vector3.UP); st.set_color(Color.WHITE); st.set_uv(Vector2.ZERO); st.set_uv2(Vector2(0.2, 0.7))
++	st.add_vertex(Vector3(-0.5, -0.5, 0.0)); st.add_vertex(Vector3(0.5, -0.5, 0.0)); st.add_vertex(Vector3(0.0, 0.5, 0.0))
++	var am_vcol := st.commit()
++	for cmode in [BaseMaterial3D.CULL_BACK, BaseMaterial3D.CULL_DISABLED]:
++		var dm_m := StandardMaterial3D.new()
++		dm_m.cull_mode = cmode
++		var fk: String = DM._flat_key(dm_m)
++		if fk != "":
++			_lit6b_queue_synth(am_vcol, DM._flat_mat(fk, dm_m), seen, false)
++	var flat_m := StandardMaterial3D.new()
++	flat_m.vertex_color_use_as_albedo = true
++	flat_m.vertex_color_is_srgb = true
++	flat_m.cull_mode = BaseMaterial3D.CULL_DISABLED
++	_lit6b_queue_synth(am_vcol, flat_m, seen, false)
++	_lit6b_queue_synth(am_vcol, flat_m, seen, true, false, false)
++	var crowd_op := StandardMaterial3D.new()
++	crowd_op.cull_mode = BaseMaterial3D.CULL_DISABLED
++	_lit6b_queue_synth(am_vcol, crowd_op, seen, true, false, false)
++	var sk_mat: ShaderMaterial = null
++	if ResourceLoader.exists("res://fps/v66/skin/soldier_skin.gdshader"):
++		var sk_sh := load("res://fps/v66/skin/soldier_skin.gdshader") as Shader
++		if sk_sh != null:
++			sk_mat = ShaderMaterial.new()
++			sk_mat.shader = sk_sh
++			_lit6b_queue_synth(am_vcol, sk_mat, seen, false)
++			_lit6b_queue_synth(am_vcol, sk_mat, seen, true, false, false)
++	var hb_p := "res://assets/j122/highborn/Highborn_skin_step4.glb"
++	if ResourceLoader.exists(hb_p):
++		var ps_hb = load(hb_p)
++		if ps_hb is PackedScene:
++			keep.append(ps_hb)
++			var inst_hb: Node = (ps_hb as PackedScene).instantiate()
++			for gi in inst_hb.find_children("*", "GeometryInstance3D", true, false):
++				if sk_mat != null and gi is MeshInstance3D:
++					(gi as MeshInstance3D).material_override = sk_mat
++				_lit6b_collect_gi(gi, seen)
++			inst_hb.free()
++	var fade_m := StandardMaterial3D.new()
++	fade_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
++	fade_m.cull_mode = BaseMaterial3D.CULL_DISABLED
++	_lit6b_queue_synth(BoxMesh.new(), fade_m, seen, false)
++	var scan_glbs: Array = [
++		"res://assets/c2/ctr01_v68/CTR_01_wreck.glb",
++		"res://assets/c2/ctr01_v68/CTR_01_damaged.glb",
++		"res://assets/official/FPS/guns/frontier_G5/gun_ar_frontier_G5.glb",
++	]
++	var af := FileAccess.open("res://data/v58/arms.json", FileAccess.READ)
++	var ad = JSON.parse_string(af.get_as_text()) if af != null else null
++	if ad is Dictionary:
++		var wmap: Dictionary = (ad.get("values", {}) as Dictionary).get("weapons", {})
++		for wk in wmap:
++			var gp := String((wmap[wk] as Dictionary).get("glb", ""))
++			if gp != "" and not scan_glbs.has(gp):
++				scan_glbs.append(gp)
++	for gp in scan_glbs:
++		if ResourceLoader.exists(gp):
++			var ps_g = load(gp)
++			if ps_g is PackedScene:
++				keep.append(ps_g)
++				var inst_g: Node = (ps_g as PackedScene).instantiate()
++				for gi in inst_g.find_children("*", "GeometryInstance3D", true, false):
++					_lit6b_collect_gi(gi, seen)
++				inst_g.free()
++	var fb_p := "res://fps/v67/survdrop/cfx01/fb_lobe.gdshader"
++	if ResourceLoader.exists(fb_p):
++		var fb_mat := ShaderMaterial.new()
++		fb_mat.shader = load(fb_p) as Shader
++		_lit6b_queue_synth(SphereMesh.new(), fb_mat, seen, true, true, true)
++	var dec_p := "res://assets/candidates/astra/n07_b8/fx_decal.gdshader"
++	if ResourceLoader.exists(dec_p):
++		var dec_mat := ShaderMaterial.new()
++		dec_mat.shader = load(dec_p) as Shader
++		_lit6b_queue_synth(BoxMesh.new(), dec_mat, seen, false)
++	var soft_m := StandardMaterial3D.new()
++	soft_m.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
++	soft_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
++	soft_m.cull_mode = BaseMaterial3D.CULL_DISABLED
++	soft_m.emission_enabled = true
++	soft_m.proximity_fade_enabled = true
++	_lit6b_queue_synth(SphereMesh.new(), soft_m, seen, false)
++	if ResourceLoader.exists("res://fps/v66/gunlook/rounds.gd"):
++		var R = load("res://fps/v66/gunlook/rounds.gd")
++		var r_sh := Shader.new()
++		r_sh.code = String(R.SOLID_SHADER)
++		var r_mat := ShaderMaterial.new()
++		r_mat.shader = r_sh
++		_lit6b_queue_synth(am_vcol, r_mat, seen, true, true, true)
++	var dust_m := StandardMaterial3D.new()
++	dust_m.shading_mode = BaseMaterial3D.SHADING_MODE_PER_VERTEX
++	dust_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
++	dust_m.vertex_color_use_as_albedo = true
++	_lit6b_queue_synth(am_vcol, dust_m, seen, false)
++	if ResourceLoader.exists("res://fps/v69/strike/strike.gd") and load("res://fps/v69/strike/strike.gd").on():
++		var up_f = load("res://fps/v69/strike/uplink_factory.gd")
++		var dish: Node3D = up_f.build_dish()
++		for gi in dish.find_children("*", "GeometryInstance3D", true, false):
++			_lit6b_collect_gi(gi, seen)
++		up_f.wreck(dish)
++		for gi in dish.find_children("*", "GeometryInstance3D", true, false):
++			_lit6b_collect_gi(gi, seen)
++		dish.free()
++		_lit6b_queue_synth(CylinderMesh.new(), StandardMaterial3D.new(), seen, false)
++
++
++func _lit6b_spawn(item: Dictionary, slot: int) -> Node3D:
++	if lit6b_rig == null or not is_instance_valid(lit6b_rig):
++		return null
++	var holder := Node3D.new()
++	lit6b_rig.add_child(holder)
++	var mesh: Mesh = item.mesh
++	var aabb: AABB = mesh.get_aabb()
++	var sz := maxf(0.001, maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z)))
++	var sc := 0.15 / sz
++	var off := Vector3((float(slot % 2) - 0.5) * 0.25, (float(slot / 2) - 0.5) * 0.25, 0.0)
++	var gi: GeometryInstance3D
++	if bool(item.multi):
++		var mm := MultiMesh.new()
++		mm.transform_format = MultiMesh.TRANSFORM_3D
++		mm.use_colors = bool(item.mm_colors)
++		mm.use_custom_data = bool(item.mm_custom)
++		mm.mesh = mesh
++		mm.instance_count = 1
++		mm.visible_instance_count = 1
++		mm.set_instance_transform(0, Transform3D.IDENTITY)
++		if bool(item.mm_colors):
++			mm.set_instance_color(0, Color.WHITE)
++		if bool(item.mm_custom):
++			mm.set_instance_custom_data(0, Color(0.5, 1.0, 0.1, 0.1))
++		var mmi := MultiMeshInstance3D.new()
++		mmi.multimesh = mm
++		gi = mmi
++	else:
++		var mi := MeshInstance3D.new()
++		mi.mesh = mesh
++		var bones: Array = item.get("skel_bones", [])
++		var src_skin = item.get("skin")
++		if not bones.is_empty() and src_skin is Skin:
++			var sk := Skeleton3D.new()
++			for b in bones:
++				sk.add_bone(String(b[0]))
++			for bi in bones.size():
++				sk.set_bone_parent(bi, int(bones[bi][1]))
++				sk.set_bone_rest(bi, bones[bi][2] as Transform3D)
++			sk.reset_bone_poses()
++			holder.add_child(sk)
++			sk.add_child(mi)
++			mi.skeleton = NodePath("..")
++			mi.skin = src_skin as Skin
++		var ms: Array = item.mats
++		for si in ms.size():
++			if ms[si] != null:
++				mi.set_surface_override_material(si, ms[si])
++		gi = mi
++	gi.extra_cull_margin = 16384.0
++	if gi.get_parent() == null:
++		holder.add_child(gi)
++	holder.transform = Transform3D(Basis.from_scale(Vector3.ONE * sc), off) * Transform3D(Basis.IDENTITY, -aabb.get_center())
++	return holder

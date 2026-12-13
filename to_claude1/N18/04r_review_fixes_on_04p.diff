@@ -1,0 +1,91 @@
+diff --git a/fps/v66/wfxwarm/warm.gd b/fps/v66/wfxwarm/warm.gd
+index 0599b0f..63b77fc 100644
+--- a/fps/v66/wfxwarm/warm.gd
++++ b/fps/v66/wfxwarm/warm.gd
+@@ -647,7 +647,7 @@ func _lit6b_step() -> bool:
+ 			lit6b_rig.queue_free()
+ 			lit6b_rig = null
+ 		lit6b_state = 2
+-		var msg6b := "WFXWARM lit6b: %d shaded variants drawn under dim omni + spot in %d ms" % [lit6b_n, Time.get_ticks_msec() - lit6b_t0]
++		var msg6b := "WFXWARM lit6b: %d shaded variants drawn under a dim omni in %d ms" % [lit6b_n, Time.get_ticks_msec() - lit6b_t0]
+ 		log_lines.append(msg6b)
+ 		print(msg6b)
+ 		return true
+@@ -678,15 +678,7 @@ func _lit6b_begin() -> void:
+ 	om.shadow_enabled = false
+ 	om.position = Vector3(0.0, 1.5, 1.5)
+ 	lit6b_rig.add_child(om)
+-	var sp := SpotLight3D.new()
+-	sp.name = "WfxWarmSpot6b"
+-	sp.spot_range = 30.0
+-	sp.spot_angle = 85.0
+-	sp.light_energy = 0.02
+-	sp.shadow_enabled = false
+-	sp.position = Vector3(0.0, 1.5, 2.5)
+-	lit6b_rig.add_child(sp)
+-	sp.look_at(lit6b_rig.global_position, Vector3.UP if absf(fwd.y) < 0.98 else Vector3.RIGHT)
++	# N18 review fix 1 (13 Dec): no WfxWarmSpot6b. Survival has 0 SpotLight3D in play, and omni + spot compiles the omni+spot key, not gameplay's omni-only key.
+ 	var seen := {}
+ 	var roots: Array = [game]
+ 	roots.append_array(stages)
+@@ -716,7 +708,21 @@ static func _lit6b_unshaded(m: Material) -> bool:
+ 	return false
+ 
+ 
++static var _lit6b_key_cache := {}   # N18 review fix 2 (13 Dec): one get_property_list() walk per material, not per surface
++
++
+ static func _lit6b_prog_key(m: Material) -> String:
++	if m == null:
++		return "-"
++	var mid := m.get_instance_id()
++	if _lit6b_key_cache.has(mid):
++		return String(_lit6b_key_cache[mid])
++	var k := _lit6b_prog_key_raw(m)
++	_lit6b_key_cache[mid] = k
++	return k
++
++
++static func _lit6b_prog_key_raw(m: Material) -> String:
+ 	if m == null:
+ 		return "-"
+ 	if m is ShaderMaterial:
+@@ -851,19 +857,9 @@ func _lit6b_collect_extra(seen: Dictionary) -> void:
+ 	fade_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+ 	fade_m.cull_mode = BaseMaterial3D.CULL_DISABLED
+ 	_lit6b_queue_synth(BoxMesh.new(), fade_m, seen, false)
+-	var scan_glbs: Array = [
++	var scan_glbs: Array = [   # N18 review fix 3 (13 Dec, drop #1): only the wreck; CTR_01_damaged, frontier G5 and the v58 arms.json guns are retired or off
+ 		"res://assets/c2/ctr01_v68/CTR_01_wreck.glb",
+-		"res://assets/c2/ctr01_v68/CTR_01_damaged.glb",
+-		"res://assets/official/FPS/guns/frontier_G5/gun_ar_frontier_G5.glb",
+ 	]
+-	var af := FileAccess.open("res://data/v58/arms.json", FileAccess.READ)
+-	var ad = JSON.parse_string(af.get_as_text()) if af != null else null
+-	if ad is Dictionary:
+-		var wmap: Dictionary = (ad.get("values", {}) as Dictionary).get("weapons", {})
+-		for wk in wmap:
+-			var gp := String((wmap[wk] as Dictionary).get("glb", ""))
+-			if gp != "" and not scan_glbs.has(gp):
+-				scan_glbs.append(gp)
+ 	for gp in scan_glbs:
+ 		if ResourceLoader.exists(gp):
+ 			var ps_g = load(gp)
+@@ -902,16 +898,7 @@ func _lit6b_collect_extra(seen: Dictionary) -> void:
+ 	dust_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+ 	dust_m.vertex_color_use_as_albedo = true
+ 	_lit6b_queue_synth(am_vcol, dust_m, seen, false)
+-	if ResourceLoader.exists("res://fps/v69/strike/strike.gd") and load("res://fps/v69/strike/strike.gd").on():
+-		var up_f = load("res://fps/v69/strike/uplink_factory.gd")
+-		var dish: Node3D = up_f.build_dish()
+-		for gi in dish.find_children("*", "GeometryInstance3D", true, false):
+-			_lit6b_collect_gi(gi, seen)
+-		up_f.wreck(dish)
+-		for gi in dish.find_children("*", "GeometryInstance3D", true, false):
+-			_lit6b_collect_gi(gi, seen)
+-		dish.free()
+-		_lit6b_queue_synth(CylinderMesh.new(), StandardMaterial3D.new(), seen, false)
++	# N18 review fix 3 (13 Dec, drop #1): the strike uplink dish is not warmed (strike_v69 is off)
+ 
+ 
+ func _lit6b_spawn(item: Dictionary, slot: int) -> Node3D:
