@@ -1,0 +1,131 @@
+diff --git a/tests/crv17/g16_body_route.gd b/tests/crv17/g16_body_route.gd
+new file mode 100644
+index 00000000..f615eb14
+--- /dev/null
++++ b/tests/crv17/g16_body_route.gd
+@@ -0,0 +1,71 @@
++## CRV17 item 16 gauge: the real-input body harness (tools/realinput/body.gd, used by the REQVAR / MONGOOSE / CREWYIELD gauges to walk to a seat)
++## must route on the desert's walk grids (fps/v66/desert/nav_desert.gd: find_path, no AStarGrid2D `grid`) and still on the hangar grid (fps/merge02/nav.gd).
++## Pure arms, stand-in navs (no map): Fiction: a video game.   godot --headless --path <tree> --script res://tests/crv17/g16_body_route.gd
++##   DESERT  a built nav with find_path and NO grid: route_info answers ok true, its points, the end within 6 m
++##   HANGAR  a built nav WITH an AStarGrid2D grid: route_info answers as before (ok true, grid ids reach the target)
++## Red: main 8d973774 (body.gd reads nv.grid on any nav: DESERT errors, answers nothing).
++extends SceneTree
++
++class DesertNav:   # the shape of fps/v66/desert/nav_desert.gd: cell queries and find_path, no `grid`
++	extends RefCounted
++	var built := true
++	func cell_of(p: Vector3) -> Vector2i:
++		return Vector2i(int(p.x / 2.0), int(p.z / 2.0))
++	func pos_of(c: Vector2i) -> Vector3:
++		return Vector3(c.x * 2.0, 0, c.y * 2.0)
++	func nearest_free(p: Vector3) -> Vector3:
++		return p
++	func find_path(a: Vector3, b: Vector3) -> PackedVector3Array:
++		return PackedVector3Array([a, (a + b) * 0.5, b])
++
++class HangarNav:
++	extends RefCounted
++	var built := true
++	var grid := AStarGrid2D.new()
++	func _init() -> void:
++		grid.region = Rect2i(0, 0, 40, 40)
++		grid.cell_size = Vector2(1, 1)
++		grid.update()
++	func cell_of(p: Vector3) -> Vector2i:
++		return Vector2i(clampi(int(p.x), 0, 39), clampi(int(p.z), 0, 39))
++	func pos_of(c: Vector2i) -> Vector3:
++		return Vector3(c.x, 0, c.y)
++	func nearest_free(p: Vector3) -> Vector3:
++		return p
++	func find_path(a: Vector3, b: Vector3) -> PackedVector3Array:
++		return PackedVector3Array([a, b])
++
++class Dir:
++	extends Node
++	var nav
++
++class Demo:
++	extends Node3D
++	var soldiers
++	var player: Node3D
++
++func _route(nav) -> Variant:
++	var d := Demo.new()
++	d.player = Node3D.new()
++	d.add_child(d.player)
++	root.add_child(d)
++	var sd := Dir.new()
++	sd.nav = nav
++	d.soldiers = sd
++	d.player.global_position = Vector3(2, 0, 2)
++	var body = load("res://tools/realinput/body.gd").new(self, d)
++	var r = body.route_info(Vector3(30, 0, 30))
++	d.queue_free()
++	return r
++
++func _initialize() -> void:
++	create_timer(20.0).timeout.connect(func(): print("G16 FAIL: route_info never answered (script error above)"); quit(1))
++	_run.call_deferred()
++
++func _run() -> void:
++	var rd = _route(DesertNav.new())
++	var rh = _route(HangarNav.new())
++	var okd: bool = rd is Dictionary and bool(rd.ok) and (rd.pts as PackedVector3Array).size() == 3
++	var okh: bool = rh is Dictionary and bool(rh.ok) and float(rh.ends_m) <= 1.0
++	print("G16 %s: DESERT route_info %s; HANGAR route_info %s" % ["PASS" if okd and okh else "FAIL", str(rd), str(rh)])
++	quit(0 if okd and okh else 1)
+diff --git a/tests/v58/test_reqvar.gd b/tests/v58/test_reqvar.gd
+index 463972b6..4c4624bc 100644
+--- a/tests/v58/test_reqvar.gd
++++ b/tests/v58/test_reqvar.gd
+@@ -641,7 +641,7 @@ func _scene(d: Node) -> Dictionary:
+ 		for it in Obj.trench_pieces():
+ 			cover.append({"pos": [it.pos.x, it.pos.z], "size": [3.24, 1.25, 0.65], "yaw": 90.0, "kind": "trench"})
+ 	var nav: Dictionary = {}
+-	if d.nav != null and d.nav.built:
++	if d.nav != null and d.nav.built and (not load("res://fps/v70/crv/crv.gd").on("crv16_desertroute") or d.nav.get("solid") is PackedByteArray and (d.nav.solid as PackedByteArray).size() == int(d.nav.w) * int(d.nav.h)):   # CRV17 item 16 (switch crv16_desertroute): the desert walk grids have no `solid` (6000 x 6000 cells): no hangar map then
+ 		var rows: Array = []
+ 		for gz in d.nav.h:
+ 			var r := ""
+diff --git a/tests/v58/test_vehcrew.gd b/tests/v58/test_vehcrew.gd
+index 6bd00429..74a37614 100644
+--- a/tests/v58/test_vehcrew.gd
++++ b/tests/v58/test_vehcrew.gd
+@@ -644,7 +644,7 @@ func _scene(d: Node) -> Dictionary:
+ 		for it in Obj.trench_pieces():
+ 			cover.append({"pos": [it.pos.x, it.pos.z], "size": [3.24, 1.25, 0.65], "yaw": 90.0, "kind": "trench"})
+ 	var nav: Dictionary = {}
+-	if d.nav != null and d.nav.built:
++	if d.nav != null and d.nav.built and (not load("res://fps/v70/crv/crv.gd").on("crv16_desertroute") or d.nav.get("solid") is PackedByteArray and (d.nav.solid as PackedByteArray).size() == int(d.nav.w) * int(d.nav.h)):   # CRV17 item 16 (switch crv16_desertroute): the desert walk grids have no `solid` (6000 x 6000 cells): no hangar map then
+ 		var rows: Array = []
+ 		for gz in d.nav.h:
+ 			var r := ""
+diff --git a/tests/v58/test_vehdmg.gd b/tests/v58/test_vehdmg.gd
+index 54dfc8b8..6783c32b 100644
+--- a/tests/v58/test_vehdmg.gd
++++ b/tests/v58/test_vehdmg.gd
+@@ -713,7 +713,7 @@ func _scene(d: Node) -> Dictionary:
+ 		for it in Obj.trench_pieces():
+ 			cover.append({"pos": [it.pos.x, it.pos.z], "size": [3.24, 1.25, 0.65], "yaw": 90.0, "kind": "trench"})
+ 	var nav: Dictionary = {}
+-	if d.nav != null and d.nav.built:
++	if d.nav != null and d.nav.built and (not load("res://fps/v70/crv/crv.gd").on("crv16_desertroute") or d.nav.get("solid") is PackedByteArray and (d.nav.solid as PackedByteArray).size() == int(d.nav.w) * int(d.nav.h)):   # CRV17 item 16 (switch crv16_desertroute): the desert walk grids have no `solid` (6000 x 6000 cells): no hangar map then
+ 		var rows: Array = []
+ 		for gz in d.nav.h:
+ 			var r := ""
+diff --git a/tools/realinput/body.gd b/tools/realinput/body.gd
+index 6f66ee30..f578397e 100644
+--- a/tools/realinput/body.gd
++++ b/tools/realinput/body.gd
+@@ -144,6 +144,10 @@ func route_info(target: Vector3) -> Dictionary:
+ 	if nv == null:
+ 		return {"ok": false, "pts": PackedVector3Array(), "ends_m": -1.0, "grid": false}
+ 	var a: Vector3 = demo.player.global_position
++	if nv.get("grid") == null and load("res://fps/v70/crv/crv.gd").on("crv16_desertroute"):   # CRV17 item 16 (switch crv16_desertroute; env REACH_CRV16_DESERTROUTE=off): the desert's walk grids (fps/v66/desert/nav_desert.gd) have no AStarGrid2D `grid`: judge the path's own end instead
++		var dp: PackedVector3Array = nv.find_path(a, target)
++		var de := 1e9 if dp.is_empty() else Vector2(dp[dp.size() - 1].x - target.x, dp[dp.size() - 1].z - target.z).length()
++		return {"ok": (not dp.is_empty()) and de <= 6.0, "pts": dp, "ends_m": de, "grid": true}
+ 	var ids: Array = nv.grid.get_id_path(nv.cell_of(nv.nearest_free(a)), nv.cell_of(nv.nearest_free(target)))
+ 	var pts: PackedVector3Array = nv.find_path(a, target)
+ 	var ends := 1e9
