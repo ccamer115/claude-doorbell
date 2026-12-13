@@ -1,0 +1,98 @@
+diff --git a/fps/v66/lance/guns.gd b/fps/v66/lance/guns.gd
+index 80af7f67..dcc51ff4 100644
+--- a/fps/v66/lance/guns.gd
++++ b/fps/v66/lance/guns.gd
+@@ -254,7 +254,17 @@ static func _runner(craft) -> Node:
+ ## The rounds in flight land when their time is up (after the seat is left too).
+ class Runner extends Node:
+ 	var craft
++	var phys := false   ## V70 LANCETICK (lancetick_v70, CRV17 item 9): rounds land (and hit) on the physics tick, as the soldiers' sim and hit boxes step
++	func _ready() -> void:
++		phys = L.flag("lancetick_v70")   # env REACH_LANCETICK_V70=on or data flags; default off = rounds land in _process as before
++		set_physics_process(phys)
++	func _physics_process(dt: float) -> void:
++		_step(dt)
+ 	func _process(dt: float) -> void:
++		if phys:
++			return
++		_step(dt)
++	func _step(dt: float) -> void:
+ 		if craft == null or not craft.has_meta("lanceguns_v66"):
+ 			return
+ 		var s: Dictionary = craft.get_meta("lanceguns_v66")
+diff --git a/tests/v70lancetick/lancetick.gd b/tests/v70lancetick/lancetick.gd
+new file mode 100644
+index 00000000..7ff315ae
+--- /dev/null
++++ b/tests/v70lancetick/lancetick.gd
+@@ -0,0 +1,70 @@
++## V70 LANCETICK gauge (CRV17 item 9). Headless: godot --headless --path . --script res://tests/v70lancetick/lancetick.gd [-- --control=off]
++## The Lance's rounds in flight (guns.gd Runner) land and apply their hit when their flight time is up. 12 rounds with flight times 0.05-0.6 s
++## at a stand-in target whose hit() records where it was called from.
++##   PHYS   every hit is applied inside a physics tick (Engine.is_in_physics_frame), like the soldiers' sim and hit boxes.
++##   TICKS  each round lands on physics frame ceil(T * 60) after it was put in flight (+-1): a fixed step, not the render frame rate.
++## --control=off: lancetick_v70 off (old _process landing): PHYS FAIL. Fiction: a video game.
++extends SceneTree
++
++var hits: Array = []   ## [in physics frame, physics frames since start]
++var f0 := 0
++
++
++func _stub(src: String) -> Object:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func on_hit(k: int) -> void:
++	hits.append([Engine.is_in_physics_frame(), Engine.get_physics_frames() - f0, k])
++
++
++func _run() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	OS.set_environment("REACH_LANCETICK_V70", "off" if off else "on")
++	var L = load("res://fps/v66/lance/loader.gd")
++	L.reset()
++	print("LANCETICK gauge, switch %s (flag reads %s)" % ["OFF (red control)" if off else "ON", str(L.flag("lancetick_v70"))])
++	var G = load("res://fps/v66/lance/guns.gd")
++	var game := Node3D.new()
++	root.add_child(game)
++	var craft := Node3D.new()
++	game.add_child(craft)
++	var tgt_s: Object = _stub("extends Node3D\nvar gauge\nvar k := 0\nfunc hit():\n\tgauge.on_hit(k)\n")
++	var live: Array = []
++	var want := {}
++	await physics_frame
++	f0 = Engine.get_physics_frames()
++	for i in 12:
++		var tg := Node3D.new()
++		tg.set_script(tgt_s)
++		tg.gauge = self
++		tg.k = i
++		game.add_child(tg)
++		var T := 0.05 + 0.05 * i
++		want[i] = int(ceil(T * 60.0 - 0.001))
++		live.append({"t": 0.0, "T": T, "hit": {"position": Vector3.ZERO, "normal": Vector3.UP, "collider": tg}, "to": Vector3.ZERO, "dir": Vector3.FORWARD, "k": 1})
++	craft.set_meta("lanceguns_v66", {"live": live})
++	G._runner(craft)
++	for i in 90:
++		await process_frame
++	var n_phys := 0
++	var bad_ticks: Array = []
++	for h in hits:
++		if bool(h[0]):
++			n_phys += 1
++		if absi(int(h[1]) - int(want[int(h[2])])) > 1:
++			bad_ticks.append("r%d %d vs %d" % [int(h[2]), int(h[1]), int(want[int(h[2])])])
++	var phys_ok: bool = hits.size() == 12 and n_phys == 12
++	var tick_ok: bool = hits.size() == 12 and bad_ticks.is_empty()
++	print("LANCETICK PHYS: %d of %d hits applied inside a physics tick (want 12 of 12) -> %s" % [n_phys, hits.size(), "PASS" if phys_ok else "FAIL"])
++	print("LANCETICK TICKS: landing physics frame vs ceil(T*60): %s -> %s" % ["all within 1" if bad_ticks.is_empty() else ", ".join(bad_ticks), "PASS" if tick_ok else "FAIL"])
++	var ok: bool = phys_ok and tick_ok
++	print("LANCETICK RESULT %s" % ("PASS" if ok else "FAIL" + ("" if phys_ok else " PHYS") + ("" if tick_ok else " TICKS")))
++	quit(0 if ok else 1)

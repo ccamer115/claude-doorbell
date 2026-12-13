@@ -1,0 +1,127 @@
+diff --git a/fps/v68/fortturret/fortturret.gd b/fps/v68/fortturret/fortturret.gd
+index 76135235..b5288240 100644
+--- a/fps/v68/fortturret/fortturret.gd
++++ b/fps/v68/fortturret/fortturret.gd
+@@ -520,6 +520,10 @@ func _aim(t: Dictionary, dt: float) -> void:
+ 	if tg == null or not is_instance_valid(tg) or not (tg as Node3D).visible:
+ 		t.target = null
+ 		return
++	if _deadstop_v70() and not _target_live_v70(t, tg):   # V70 DEADSTOP (CRV17 item 8): a target that died (or was downed / wrecked) since the last scan
++		t.target = null   # is dropped now, and the next frame scans again, instead of being shot until the next scan (scan_s, 0.3 s)
++		t.scan = 0.0
++		return
+ 	var c: Dictionary = FortWeap.corner(FT.val("air" if String(t.tkind) == "air" else "ground", {}))   # V69 FORTWEAP: machine gun
+ 	var at: Vector3 = (tg as Node3D).global_position + Vector3(0, float(c.get("aim_up_m", 0.0)), 0)   # ground: low on the body, so a short round still bursts beside him
+ 	var key: int = (tg as Object).get_instance_id()
+@@ -550,6 +554,32 @@ func _aim(t: Dictionary, dt: float) -> void:
+ 		_fire_auto(t, fwd, c)
+ 
+ 
++## V70 DEADSTOP (deadstop_v70, CRV17 item 8; CRV-02 "FortTurrets shoot corpses"). Env REACH_DEADSTOP_V70=on; default OFF = the old aim (the target stays until the next scan).
++static var _deadstop_env := "?"
++static var deadstop_override := -1   ## gauges: 1 on, 0 off
++
++
++static func _deadstop_v70() -> bool:
++	if deadstop_override >= 0:
++		return deadstop_override == 1
++	if _deadstop_env == "?":
++		_deadstop_env = OS.get_environment("REACH_DEADSTOP_V70").to_lower()
++	return _deadstop_env in ["on", "1", "true"]
++
++
++## the same tests _class() makes at a scan, for the one target the gun holds now
++func _target_live_v70(t: Dictionary, tg) -> bool:
++	if tg.get("alive") != null:
++		return bool(tg.alive)   # a soldier
++	if String(t.tkind) == "air":
++		return AirDmg.state(tg) == "ok"
++	if surv != null and surv.get("beetles") != null:
++		for b in surv.beetles:
++			if b.v == tg:
++				return b.busy()
++	return not VehDmg.wrecked(tg)
++
++
+ func _barrel_dir(t: Dictionary) -> Vector3:
+ 	var cp := cos(float(t.pitch))
+ 	var dl := Vector3(sin(float(t.yaw)) * cp, sin(float(t.pitch)), cos(float(t.yaw)) * cp)
+diff --git a/tests/v70deadstop/deadstop.gd b/tests/v70deadstop/deadstop.gd
+new file mode 100644
+index 00000000..d72a3149
+--- /dev/null
++++ b/tests/v70deadstop/deadstop.gd
+@@ -0,0 +1,73 @@
++## V70 DEADSTOP gauge (CRV17 item 8). Headless: godot --headless --path . --script res://tests/v70deadstop/deadstop.gd [-- --control=off]
++## One fortress corner turret (the real fortturret.gd _aim / _fire_auto, stand-in nodes), its barrel already on an Amalgam soldier 80 m ahead.
++##   LIVE   the soldier alive: the gun fires (shots > 0) - the fix does not stop a good target.
++##   DEAD   the soldier dies right after the scan picked him (scan 0.3 s, so up to 18 frames before the next one): the gun fires 0 rounds at him and
++##          drops the target at once (target null, scan due now).
++## --control=off: deadstop_v70 off (old aim): DEAD fires at the corpse until the next scan -> FAIL. Fiction: a video game.
++extends SceneTree
++
++
++func _stub(src: String) -> Object:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _turret(ft: Node, tg: Node3D) -> Dictionary:
++	var rootn := Node3D.new()
++	root.add_child(rootn)
++	var yaw := Node3D.new()
++	rootn.add_child(yaw)
++	var pitch := Node3D.new()
++	yaw.add_child(pitch)
++	var muzzle := Node3D.new()
++	pitch.add_child(muzzle)
++	muzzle.position = Vector3(0, 0, 1.0)
++	return {"root": rootn, "yaw_n": yaw, "pitch_n": pitch, "muzzle": muzzle, "yaw": 0.0, "pitch": 0.0, "target": tg, "tkind": "ground",
++		"cool": 0.0, "scan": 0.3, "last": {}, "shots": 0, "idx": 0, "aim_err": 0.0, "state": "intact", "hp": 100.0, "max": 100.0}
++
++
++func _frames(ft: Node, t: Dictionary, n: int) -> void:
++	for i in n:
++		t.cool = maxf(0.0, float(t.cool) - 1.0 / 60.0)
++		ft._aim(t, 1.0 / 60.0)
++
++
++func _run() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	var FTS = load("res://fps/v68/fortturret/fortturret.gd")
++	FTS.deadstop_override = 0 if off else 1
++	print("DEADSTOP gauge, switch %s" % ("OFF (red control)" if off else "ON"))
++	var game := Node3D.new()
++	game.set_script(_stub("extends Node3D\nvar fx = null\n"))
++	root.add_child(game)
++	var ft: Node = FTS.new()
++	ft.game = game
++	var sol: Object = _stub("extends Node3D\nvar alive := true\nvar team := \"cov\"\n")
++	# LIVE
++	var s1 := Node3D.new()
++	s1.set_script(sol)
++	root.add_child(s1)
++	s1.global_position = Vector3(0, 0.0, 80.0)
++	var t1 := _turret(ft, s1)
++	_frames(ft, t1, 18)
++	var live_ok: bool = int(t1.shots) > 0 and t1.target == s1
++	print("DEADSTOP LIVE: shots %d in 18 frames, still on target %s -> %s" % [int(t1.shots), str(t1.target == s1), "PASS" if live_ok else "FAIL"])
++	# DEAD
++	var s2 := Node3D.new()
++	s2.set_script(sol)
++	root.add_child(s2)
++	s2.global_position = Vector3(0, 0.0, 80.0)
++	var t2 := _turret(ft, s2)
++	s2.alive = false   # dies in his death clip: still visible, still a valid node
++	_frames(ft, t2, 18)
++	var dead_ok: bool = int(t2.shots) == 0 and t2.target == null
++	print("DEADSTOP DEAD: shots at the corpse %d in 18 frames (want 0), target dropped %s, scan due %s -> %s" % [int(t2.shots), str(t2.target == null), str(float(t2.scan) <= 0.0), "PASS" if dead_ok else "FAIL"])
++	var ok: bool = live_ok and dead_ok
++	print("DEADSTOP RESULT %s" % ("PASS" if ok else "FAIL" + ("" if live_ok else " LIVE") + ("" if dead_ok else " DEAD")))
++	quit(0 if ok else 1)

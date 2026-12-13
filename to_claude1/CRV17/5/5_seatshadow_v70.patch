@@ -1,0 +1,93 @@
+diff --git a/fps/v68/perf68/perf68_node.gd b/fps/v68/perf68/perf68_node.gd
+index c8956247..efd8674e 100644
+--- a/fps/v68/perf68/perf68_node.gd
++++ b/fps/v68/perf68/perf68_node.gd
+@@ -119,6 +119,8 @@ func _process(dt: float) -> void:
+ 		return
+ 	var cp := cam.global_position
+ 	var own = game.possession.get("current") if game != null and game.get("possession") != null else null
++	if own == null and P.flag("seatshadow_v70") and game != null and game.get("possession") != null:   # V70 SEATSHADOW (CRV17 item 5): Possession has no "current", so own was always null and
++		own = game.possession.get("seat")   # the player's own vehicle lost its shadow past shadow_cut_m like any other; seat = the vehicle he is in (null on foot)
+ 	var per_frame := maxi(64, int(ceil(shadow_list.size() / 15.0)))
+ 	var n := 0
+ 	while n < per_frame:
+diff --git a/tests/v70seatshadow/seatshadow.gd b/tests/v70seatshadow/seatshadow.gd
+new file mode 100644
+index 00000000..633a46b4
+--- /dev/null
++++ b/tests/v70seatshadow/seatshadow.gd
+@@ -0,0 +1,74 @@
++## V70 SEATSHADOW gauge (CRV17 item 5). Headless: godot --headless --path . --script res://tests/v70seatshadow/seatshadow.gd [-- --control=off]
++## Perf68 shadowcut_v68 on, camera at the origin, two vehicles 200 m away (past shadow_cut_m 60 m). The player sits in vehicle A.
++##   MINE   A's part keeps casting its shadow (the player's own vehicle).
++##   OTHER  B's part is cut (the cut itself still works).
++## --control=off: seatshadow_v70 off (the old read of possession "current"): MINE must FAIL. Fiction: a video game.
++extends SceneTree
++
++const P := preload("res://fps/v68/perf68/perf68.gd")
++
++
++func _stub(src: String) -> Object:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _veh(at: Vector3) -> Node3D:
++	var v := Node3D.new()
++	root.add_child(v)
++	v.global_position = at
++	var mi := MeshInstance3D.new()
++	mi.mesh = BoxMesh.new()
++	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
++	v.add_child(mi)
++	return v
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	P._flags["shadowcut_v68"] = true
++	P._flags["visrange_v68"] = false
++	P._flags["seatshadow_v70"] = not off
++	print("SEATSHADOW gauge, switch %s" % ("OFF (red control)" if off else "ON"))
++	var cam := Camera3D.new()
++	root.add_child(cam)
++	cam.make_current()
++	var a := _veh(Vector3(200, 0, 0))
++	var b := _veh(Vector3(-200, 0, 0))
++	var game := Node3D.new()
++	game.set_script(_stub("extends Node3D\nvar possession\nvar vehicles: Array = []\n"))
++	root.add_child(game)
++	var pos: RefCounted = _stub("extends RefCounted\nvar mode := \"ON_FOOT\"\nvar seat = null\n").new()
++	pos.mode = "WARTHOG"
++	pos.seat = a
++	game.possession = pos
++	game.vehicles = [a, b]
++	var host := Node3D.new()
++	root.add_child(host)
++	var n: Node = load("res://fps/v68/perf68/perf68_node.gd").new()
++	n.host = host
++	n.game = game
++	host.add_child(n)
++	for f in 40:
++		await process_frame
++	var ma := a.get_child(0) as GeometryInstance3D
++	var mb := b.get_child(0) as GeometryInstance3D
++	var mine_ok := ma.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	var other_ok := mb.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	print("SEATSHADOW watched %d, cut_m %.0f; MINE (seated, 200 m) casts %s -> %s; OTHER (200 m) casts %s -> %s" % [n.shadow_list.size(), n.cut_m,
++		str(ma.cast_shadow), "PASS" if mine_ok else "FAIL", str(mb.cast_shadow), "PASS" if other_ok else "FAIL"])
++	pos.mode = "ON_FOOT"
++	pos.seat = null
++	for f in 40:
++		await process_frame
++	var foot_ok := ma.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	print("SEATSHADOW FOOT (player got out): A casts %s -> %s" % [str(ma.cast_shadow), "PASS" if foot_ok else "FAIL"])
++	var ok := mine_ok and other_ok and foot_ok
++	print("SEATSHADOW RESULT %s" % ("PASS" if ok else "FAIL" + ("" if mine_ok else " MINE") + ("" if other_ok else " OTHER") + ("" if foot_ok else " FOOT")))
++	quit(0 if ok else 1)
