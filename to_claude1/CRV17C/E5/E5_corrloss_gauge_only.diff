@@ -1,0 +1,120 @@
+diff --git a/tests/v70corrloss/ri_corrloss.gd b/tests/v70corrloss/ri_corrloss.gd
+new file mode 100644
+index 00000000..10ec635f
+--- /dev/null
++++ b/tests/v70corrloss/ri_corrloss.gd
+@@ -0,0 +1,114 @@
++extends SceneTree
++## Backlog E5 repro (CRV-02 Astra #9, "a lost correction leaves a driver out of sync"). Fiction: a video game. Test code only.
++## The REAL vehnet.gd host side (_host_drive refusals, corr_due, _send_snap with F_CORR) with a stand-in session that records every VSNAP and
++## DROPS the first N corrections (the unreliable channel losing them). A stand-in joiner sits at a wrong pose P 40 m from where the host's copy is
++## (a refused teleport), stationary, sending its drive state every physics tick as _join_tick does, and snaps to the first correction it receives.
++##   RECOVER  the joiner gets a correction within RECOVER_MS (default 1000) of the first refusal even though the first one was lost
++##   red: CORR_DROP=all (every correction lost): RECOVER must FAIL (the gauge sees a driver that never comes back)
++## Prints the delay from the first refusal to the delivered correction, and how many corrections the host sent. Run headless.
++const VN := preload("res://fps/v67/vehnet/vehnet.gd")
++
++var drops_left := 1
++var drop_all := false
++var sent_corr := 0
++var got_corr_ms := -1
++var corr_pos := Vector3.INF
++
++
++class FakeSession:
++	extends Node
++	var owner_test = null
++	var connected := false   # the node's own tick stays idle: this gauge drives _host_drive / _send_snap itself
++	var role := "host"
++	var my_id := 1
++	func rtt_ms(_p: int = 1) -> float:
++		return 40.0
++	func send(to: int, bytes: PackedByteArray, ch: int, rel: bool) -> bool:
++		owner_test._on_send(to, bytes, ch, rel)
++		return true
++
++
++func _on_send(_to: int, bytes: PackedByteArray, _ch: int, _rel: bool) -> void:
++	if bytes.is_empty() or bytes[0] != VN.T_VSNAP:
++		return
++	var b := StreamPeerBuffer.new()
++	b.data_array = bytes
++	b.get_u8()
++	b.get_u32()
++	var n := b.get_u8()
++	for k in n:
++		var i := b.get_u16()
++		var flags := b.get_u8()
++		var pos := Vector3(b.get_float(), b.get_float(), b.get_float())
++		for j in 7:
++			b.get_16()
++		if i == 0 and (flags & VN.F_CORR) != 0:
++			sent_corr += 1
++			if drop_all or drops_left > 0:
++				drops_left -= 1
++				print("CORRLOSS correction #%d DROPPED at %d ms" % [sent_corr, Time.get_ticks_msec()])
++			elif got_corr_ms < 0:
++				got_corr_ms = Time.get_ticks_msec()
++				corr_pos = pos
++				print("CORRLOSS correction #%d delivered at %d ms: joiner snaps to %s" % [sent_corr, got_corr_ms, str(pos)])
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var d := OS.get_environment("CORR_DROP").strip_edges()
++	drop_all = d == "all"
++	if d.is_valid_int():
++		drops_left = int(d)
++	var limit := int(OS.get_environment("RECOVER_MS")) if OS.get_environment("RECOVER_MS").is_valid_int() else 1000
++	var s := FakeSession.new()
++	s.owner_test = self
++	root.add_child(s)
++	var g := Node3D.new()
++	root.add_child(g)
++	var vn: Node = VN.new() if (VN as Script).can_instantiate() else null
++	if not (vn is Node):
++		vn = Node.new()
++		vn.set_script(VN)
++	vn.game = g
++	vn.session = s
++	root.add_child(vn)
++	var v := CharacterBody3D.new()
++	g.add_child(v)
++	v.global_position = Vector3(0, 0, 0)
++	vn.list = [v]
++	vn.drive[0] = {"peer": 2, "pos": Vector3.ZERO, "rot": Quaternion.IDENTITY, "vel": Vector3.ZERO, "spin": Vector3.ZERO, "rx_ms": Time.get_ticks_msec(), "seq": 0, "last_ok_pos": Vector3.ZERO, "last_ok_ms": Time.get_ticks_msec(), "corr_until_ms": 0}
++	vn.seats[0] = {"peer": 2, "role": "driver"}
++	var joiner_pos := Vector3(40, 0, 0)     # where the joiner thinks it is (the refused teleport)
++	var seq := 0
++	var t0 := -1
++	var every := maxi(1, int(round(float(Engine.physics_ticks_per_second) / float(VN.val("snap_hz", 20)))))
++	var tick := 0
++	var t_end := Time.get_ticks_msec() + 3000
++	while Time.get_ticks_msec() < t_end:
++		await physics_frame
++		tick += 1
++		if got_corr_ms >= 0 and joiner_pos != corr_pos:
++			joiner_pos = corr_pos                 # the joiner applies the correction (vehnet _join_snap F_CORR)
++		seq += 1
++		var b := StreamPeerBuffer.new()
++		b.put_u16(0)
++		b.put_u32(seq)
++		VN._put_state(b, joiner_pos, Quaternion.IDENTITY, Vector3.ZERO)
++		for c in 3:
++			b.put_16(0)
++		b.seek(0)
++		var before := int(vn.drive_refused)
++		vn._host_drive(2, b)
++		if t0 < 0 and int(vn.drive_refused) > before:
++			t0 = Time.get_ticks_msec()
++		if tick % every == 0:
++			vn._send_snap(2)
++	var delay := got_corr_ms - t0 if got_corr_ms >= 0 and t0 >= 0 else -1
++	var ok := delay >= 0 and delay <= limit and joiner_pos.distance_to(v.global_position) < 0.5
++	print("CORRLOSS RECOVER %s: first refusal at %d ms, corrections sent %d (dropped %s), delivered after %d ms (limit %d), joiner %.1f m from the host copy at the end (drop '%s')" % [
++		"PASS" if ok else "FAIL", t0, sent_corr, "all" if drop_all else str(maxi(0, sent_corr - (1 if got_corr_ms >= 0 else 0))), delay, limit, joiner_pos.distance_to(v.global_position), d])
++	print("CORRLOSS RESULT %s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)
