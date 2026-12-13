@@ -42,3 +42,76 @@ So from the air at 900 m the needed texel is about 2-3 m along the view, and the
 - Not recommended: the 2 m texture (+36-48 MB VRAM for dots that are still only visible from the air).
 
 Files: README.md, p4.py (python3 -I p4.py data/v66/desert/props.json), p4.txt, bake_compare_512m.png (a 512 m square at the densest rock spot: the 4 m bake, the 2 m bake, the true footprints).
+
+---
+# SECOND ARM (Claude1 6321558016, 18:50Z): a 1 m/px rock layer over a 1 km box next to Anvil (13 Dec ~19:25Z, cloud)
+**In short:** it is cheap: 1.0 MB of video memory (1.33 MB with mipmaps), one extra texture fetch per ground fragment, 0 draws, and a 0.08 s bake. The shimmer risk is solved by mipmaps **plus anisotropic filtering**. Plain trilinear did not help in my model. The look (contact shadow at eye level; speckle from the air) can only be judged on the PC stills. Same switch, rockbake_v70 (OFF), and the same kill date, **Tue 15 Dec**. Files are in `second_arm/`.
+
+## The box and the layer (measured, data/v66/desert/props.json; `second_arm/bake_rockao.py`, output `rockao_1m.json`)
+- **Box:** x -1,500..-476, z -1,000..24 (world m), 1,024 m square, west of Firebase Anvil (Anvil is at 0,0, pad 300 m; the box's near edge is 476 m out). Of every 1 km box next to the pad, it has the most boulders: **423**.
+- **Layer:** 1,024 x 1,024 single-channel 8-bit, linear (not sRGB), **1 m per texel**. Texel (row i, column j) covers x0+j..+1, z0+i..+1, so `uv = (world.xz - box.xy) / 1024`.
+- **Value:** how much to darken (0..1):
+  - 1 under the rock's footprint: an ellipse from the prop's dim x/z, rotated by its yaw, like the drawn rock;
+  - then a soft contact skirt falling off as (1 - d/w)² over w = max(1 m, 0.6 x rock height) outside it;
+  - supersampled 2 x 2 per texel.
+- Each boulder touches 25.6 texels and fills 8.2 solid ones. The 4 m whole-map slot gave 0.3, so at 1 m a boulder reads as its own shape: `second_arm/rockao_preview.png` shows the whole box on the left and a 120 m crop on the right.
+- **Bake:** 0.08 s, plain Python with numpy. The PNG is 20.9 KB. It needs only props.json: run it offline after any props change, and ship the PNG in data/v70/rockbake/ (or bake it at load; it is fast enough either way).
+
+## Cost
+| | value |
+|---|---|
+| Video memory | **1.0 MB** R8, **1.33 MB with the mip chain** (BC4: 0.5 / 0.67 MB) |
+| Draws | 0 (the ground mesh already draws every ground fragment) |
+| Shader | +1 texture fetch (anisotropic, mipmapped), 1 box test, 1 smoothstep, 1 multiply per ground fragment. Estimate well under 0.1 ms at 1080p; not measured (no GPU in the cloud) |
+| Load | Image load + generate_mipmaps on 1 MB: a few ms (E) |
+
+## How the ground shader samples it (terrain_skin.gdshader, 6 lines, behind rockbake_v70)
+```glsl
+uniform sampler2D rock_ao : filter_linear_mipmap_anisotropic, repeat_disable;   // NOT source_color: linear data
+uniform vec4 rock_box = vec4(-1500.0, -1000.0, 1024.0, 0.0);   // x0, z0, size; .w = strength (0 = off: the switch writes 0)
+// in fragment(), next to the other derivative-using fetches (uniform control flow, so mips and aniso see real derivatives):
+vec2 ruv = (wpos.xz - rock_box.xy) / rock_box.z;
+float ra = texture(rock_ao, ruv).r;
+float rin = step(0.0, ruv.x) * step(ruv.x, 1.0) * step(0.0, ruv.y) * step(ruv.y, 1.0);
+ra = smoothstep(0.0, 1.0, ra) * rin * rock_box.w;               // smoothstep hides bilinear facets when one texel spans 40-165 px up close
+// after col is summed, before ALBEDO:
+col *= 1.0 - 0.45 * ra;
+```
+- Loader, in terrain_view.gd next to splat1: with the switch on, `img = Image.load_from_file(...)`, then `img.generate_mipmaps()`, then `ImageTexture.create_from_image(img)`. Set `rock_box.w` to 1.0. With the switch off, `rock_box.w` stays 0, so the fetch is still made but multiplies by 0 (or skip the uniform entirely).
+- **Eye level (a):** the 3D boulder is drawn there, so this is a contact shadow under it, with no distance fade. At 5 m one texel is ~165 px across, at 20 m ~41 px, so the patch is a soft blur, not a crisp edge. That is the right look for contact shadow (E). The sun's real shadow still comes from the shadow map; this adds the dark ring where rock meets sand.
+- **From the air (b):** the same layer gives a dark speckle under each rock cluster. Here 1-2 texels land per pixel (measured median 2.33 at 150 m up, 1.44 at 400 m up, over the box).
+- 0.45 is a start value (E). Tune it on the PC stills.
+
+## Mips and shimmer (measured on a CPU model: `second_arm/shimmer_sim.py`)
+- **Model:** flat ground; a 1920 x 1080 camera with 75° vertical fov, 300 m east of the box, flying west at 1 m per frame; 20 frames at 150 m and at 400 m up. Every 4th pixel is sampled three ways against an 8 x 8 supersampled "truth".
+- **Shimmer** = mean frame-to-frame change of (sample - truth), divided by the layer's mean, so it counts change that is not in the scene. **Error** = RMS vs truth, same scale.
+
+| sampling | 150 m up: shimmer / error | 400 m up: shimmer / error |
+|---|---|---|
+| no mipmaps (how the splat maps load today) | 0.43 / 2.72 | 0.23 / 1.55 |
+| mipmaps, plain trilinear (`filter_linear_mipmap`) | 0.77 / 3.30 (worse) | 0.37 / 2.08 (worse) |
+| **mipmaps + anisotropic, 4x (Godot's default level)** | **0.064 / 0.50** | **0.061 / 0.34** |
+| mipmaps + anisotropic, 16x | 0.033 / 0.18 | 0.061 / 0.34 |
+
+- **So:** at these grazing angles the pixel footprint is 2-6x longer than it is wide. Plain trilinear picks the LOD from the long side, over-blurs and swims. Anisotropic sampling picks it from the short side and takes taps along the long side.
+- **Rules:**
+  1. Make mipmaps at load (`generate_mipmaps`).
+  2. Use `filter_linear_mipmap_anisotropic`.
+  3. Keep the soft skirt so mip 0 has no one-texel spikes.
+- **Gauge:** PASS = the shipped path (mips + 4x aniso) shimmers at most half as much as no-mip, with no more error. Seen failing: `--control=nomip` (the layer loaded without mipmaps) gives `SHIMMER GAUGE FAIL`, rc 1 (`shimmer_red.txt`). PASS is in `shimmer_on.txt`, and the 16x numbers are in `shimmer_on_16x.txt`.
+- **Limit:** this is a CPU model, not the GPU. Real hardware anisotropic filtering differs in detail. The 10 s fly-over clip on the PC remains the real check.
+
+## Stills on the PC (switch on vs off, same camera)
+- **Air:** camera 300 m east of the box's east edge (x -176, z -488), at 150 m and at 400 m up, looking at the box centre (x -988, z -488). The box then spans ~300-1,300 m of range.
+- **Eye level (a):** three boulders from `rockao_eyelevel.json`: (-1386.6, -407.6), (-1383.8, -145.0) and (-1318.3, -780.3). Camera at 1.7 m eye height, 5, 10 and 20 m south-west of each rock, looking at it: 9 pairs.
+- **Success:** Costa can see the contact patch at eye level, or the speckle from the air, and says it helps. There is no shimmer in a 10 s fly-over. **Kill: Tue 15 Dec end of day**, same as arm 1.
+
+## If it works
+- Covering the whole 12 km map at 1 m would be 144 MB, so don't.
+- Instead, use one 1 km tile per fight area, or a 2 m layer over the 2 km ring (2,048², 4 MB, 5.3 MB with mips). The same shader works with a different `rock_box`.
+- Several tiles can live in a Texture2DArray indexed by box (E).
+
+Second-arm files (`second_arm/`):
+- bake_rockao.py: `python3 -I bake_rockao.py data/v66/desert/props.json OUT [x0 z0 size res]`
+- rockao_1m.png / .json, rockao_eyelevel.json, rockao_preview.png
+- shimmer_sim.py, shimmer_on.txt, shimmer_on_16x.txt, shimmer_red.txt
