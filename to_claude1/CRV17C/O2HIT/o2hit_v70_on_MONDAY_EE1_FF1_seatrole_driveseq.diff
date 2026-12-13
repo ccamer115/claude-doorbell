@@ -1,0 +1,605 @@
+diff --git a/data/v70/o2hit.json b/data/v70/o2hit.json
+new file mode 100644
+index 00000000..d63e9309
+--- /dev/null
++++ b/data/v70/o2hit.json
+@@ -0,0 +1,17 @@
++{
++ "_comment": "CRV17C REFILL 25 (FF1 O2, Claude2 cloud, 13 Dec 2026): o2hit_v70. A joiner's grenade, tank-shell and craft-gun hits on soldiers rode the LAST RIFLE ROUND's origin/end (client_world.gd emit -> send_hit(..., _shot)), so the host's _hit_check refused most of them (not from the body / target not there) and every claim over 150 (shell splash 180, kill 400; plasma stick 190) as damage. On: the joiner sends the burst point (grenade, shell) or its craft's place (craft rounds) as the origin and the victim's chest / the round's hit point as the end; the host judges those claims by kind instead of the rifle rule: the shooter must be able to make that hit (on foot in grenade reach; seated in a vehicle with a shell gun in a shell seat; piloting a craft), the victim must be inside the kind's radius of the burst (blast) or at the hit point (craft round), the damage under the kind's cap (the falloff cap outside the kill zone), and a per-joiner per-kind rate (bursts for blasts, rounds for craft guns) plus victims per burst. These claims do not draw on hitbudget_v70 (their own caps bound them); rifle claims are unchanged. Reader fps/v70/o2hit/o2hit.gd. Monday: DEFAULT OFF in data; env REACH_O2HIT_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {
++  "o2hit_v70": false
++ },
++ "values": {
++  "kinds": {
++   "grenade_frag":   {"blast": 1, "radius_m": 7.0,  "inner_m": 0.0, "dmg_max": 140.0, "splash_max": 140.0, "reach_m": 70.0,  "bursts_s": 0.5, "bank": 2.0, "victims_max": 12},
++   "grenade_plasma": {"blast": 1, "radius_m": 5.0,  "inner_m": 0.0, "dmg_max": 190.0, "splash_max": 110.0, "stick_m": 1.5, "reach_m": 70.0,  "bursts_s": 0.5, "bank": 2.0, "victims_max": 12},
++   "tank_shell":     {"blast": 1, "radius_m": 12.0, "inner_m": 5.4, "dmg_max": 400.0, "splash_max": 180.0, "reach_m": 900.0, "bursts_s": 0.8, "bank": 2.0, "victims_max": 14, "seat": "shell"},
++   "craft_":         {"blast": 0, "dmg_max": 65.0, "reach_m": 900.0, "rounds_s": 34.0, "bank": 34.0, "craft_tol_m": 25.0, "craft_lead_s": 0.75, "hit_tol_m": 1.5, "seat": "pilot"}
++  },
++  "victim_tol_m": 1.5,
++  "same_burst_ms": 600,
++  "_doc": "Numbers from the game's own tables: frag 140 r 7 (data/v58/arms.json), plasma 110 + stuck 80 r 5; shell kill 400 / splash 180, radius up to 12, inner 0.45 x radius (data/v66/l2feel.json shellkill, vehicle_v58.gd:1203); craft rounds: craftguns 30-45, lance 14, craft bolt 65 (main gun), fastest 30 rounds/s (Lance). reach: a throw 15 m/s x 4 s + slack; a shell / round range + slack. bursts_s / bank / victims_max: GUESSES above legit play (grenades 0.5/s bank 2: two thrown at once, then one each 2 s - a throw + 2.2 s fuse; a shell every ~1.5-2.5 s; a squad of 8-12)."
++ }
++}
+diff --git a/fps/v58/arms_v58.gd b/fps/v58/arms_v58.gd
+index 907ee17f..b03bc48e 100644
+--- a/fps/v58/arms_v58.gd
++++ b/fps/v58/arms_v58.gd
+@@ -598,6 +598,7 @@ func _explode(g: Dictionary) -> void:
+ 	var base: float = float(d["damage"])
+ 	var edge: float = float(d["edge_frac"])
+ 	var hits: Array = []
++	load("res://fps/v70/o2hit/o2hit.gd").note("grenade_" + String(g["type"]), pos, pos)   # CRV17C REFILL 25 (o2hit_v70): a joiner's claims carry this burst point (off: nothing kept)
+ 	if game.soldiers != null:
+ 		for s in game.soldiers.soldiers:
+ 			if not is_instance_valid(s) or not s.alive or s.team == "unsc":
+diff --git a/fps/v66/l2feel/loader.gd b/fps/v66/l2feel/loader.gd
+index 4bdf86b2..7dd35cfe 100644
+--- a/fps/v66/l2feel/loader.gd
++++ b/fps/v66/l2feel/loader.gd
+@@ -57,6 +57,8 @@ static func hurt_soldier(game, collider: Object, at: Vector3, dmg: float, gun: S
+ 	if String(victim.team) == "cov":
+ 		game.get_tree().call_group("hitmark_v572", "show_hit", String(collider.get_meta("part", "")))
+ 	var from: Vector3 = game.player.global_position if game.get("player") != null else at
++	var ps = game.get("possession").get("seat") if game.get("possession") != null else null
++	load("res://fps/v70/o2hit/o2hit.gd").note(gun, at if (gun == "tank_shell" or gun.begins_with("grenade_")) else ((ps as Node3D).global_position if ps is Node3D and is_instance_valid(ps) else from), at)   # CRV17C REFILL 25 (o2hit_v70): a joiner's claim carries the burst point / its craft's place (off: nothing kept)
+ 	victim.take_damage(dmg, String(collider.get_meta("part", "")), from, -1000, gun)
+ 	if game.soldiers.get("stats") is Dictionary:
+ 		game.soldiers.stats["hits"] = int(game.soldiers.stats.get("hits", 0)) + 1
+diff --git a/fps/v67/net/client_world.gd b/fps/v67/net/client_world.gd
+index 1613dc29..04497168 100644
+--- a/fps/v67/net/client_world.gd
++++ b/fps/v67/net/client_world.gd
+@@ -102,7 +102,7 @@ func emit(id: int, type: String, extra: Dictionary = {}) -> void:
+ 		# multiplies by the part again on the host).
+ 		var part := String(extra.get("part", "torso"))
+ 		var mult: float = float((Cfg.doc().hit_multipliers as Dictionary).get(part, 1.0))
+-		w.send_hit(vid, part, float(extra.get("dmg", 0.0)) / maxf(mult, 0.01), String(extra.get("gun", "")), _shot)
++		w.send_hit(vid, part, float(extra.get("dmg", 0.0)) / maxf(mult, 0.01), String(extra.get("gun", "")), load("res://fps/v70/o2hit/o2hit.gd").shot(String(extra.get("gun", "")), by_id.get(vid), _shot))   # CRV17C REFILL 25 (o2hit_v70): a grenade / shell / craft round sends its real origin and end (off: the last rifle round)
+ 
+ 
+ func on_death(_victim: Node, _killer_id: int) -> void:
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 2fbe643e..c61f7818 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -1396,11 +1396,12 @@ func _host_hit(from: int, sb) -> void:
+ 		"dmg": float(sb.u16()) / 10.0, "gun": sb.utf8(NET_STR_MAX), "peer": from}
+ 	if not sb.ok:
+ 		return      # Step 5.1: a claim cut short is no claim (not counted, not rate-limited, not logged)
+-	var why := _hit_check(r, c)
++	var o2: bool = load("res://fps/v70/o2hit/o2hit.gd").claims(c)   # CRV17C REFILL 25 (o2hit_v70): a grenade / shell / craft round judged by its kind (off: false, the rifle rule)
++	var why := _o2_check(r, c) if o2 else _hit_check(r, c)
+ 	var victim = _soldier_by_nid(int(c.nid))
+ 	if why == "" and victim != null:
+ 		var part := String(c.part) if String(c.part) in ["head", "torso", "arm", "leg"] else "torso"
+-		var hdmg: float = load("res://fps/v70/hitbudget/hitbudget.gd").pay(from, minf(float(c.dmg), float(L.value("hit_dmg_max", 150.0))), now_ms())   # CRV17C EE1 (hitbudget_v70): a per-joiner damage bucket (off: as claimed)
++		var hdmg: float = minf(float(c.dmg), load("res://fps/v70/o2hit/o2hit.gd").cap_of(c)) if o2 else load("res://fps/v70/hitbudget/hitbudget.gd").pay(from, minf(float(c.dmg), float(L.value("hit_dmg_max", 150.0))), now_ms())   # CRV17C REFILL 25 (o2hit_v70): its own caps, not hitbudget   # CRV17C EE1 (hitbudget_v70): a per-joiner damage bucket (off: as claimed)
+ 		if hdmg > 0.0:
+ 			victim.take_damage(hdmg, part, (r.body as Node3D).global_position, -1000, "net_" + String(c.gun))
+ 		var d = game.get("soldiers")
+@@ -1417,6 +1418,26 @@ func _host_hit(from: int, sb) -> void:
+ 		print("NETHIT host %s: claim %d from %s on %d (%s, %.0f dmg)" % [why, int(c.seq), String(r.name), int(c.nid), String(c.part), float(c.dmg)])
+ 
+ 
++## CRV17C REFILL 25 (o2hit_v70): a grenade / shell / craft-round claim: the rifle rule's soldier checks, then fps/v70/o2hit check by kind.
++func _o2_check(r: Dictionary, c: Dictionary) -> String:
++	var victim = _soldier_by_nid(int(c.nid))
++	if victim == null:
++		return "no such soldier"
++	if not bool(victim.alive):
++		return "already dead"
++	if String(victim.team) == String(spawned.get(int(r.net_id), {}).get("team", "unsc")):
++		return "friendly"
++	var t := float(c.ms)
++	var me = _host_pos_at(int(r.net_id), t)
++	var tg = _host_pos_at(int(c.nid), t)
++	if me == null or tg == null:
++		me = (r.body as Node3D).global_position
++		tg = (victim as Node3D).global_position
++		if absf(float(now_ms()) - t) > 1500.0:
++			return "too old"
++	return load("res://fps/v70/o2hit/o2hit.gd").check(c, me, tg, null, now_ms())
++
++
+ func _soldier_by_nid(nid: int):
+ 	var d = game.get("soldiers")
+ 	if d == null or d.get("soldiers") == null:
+diff --git a/fps/v70/o2hit/o2hit.gd b/fps/v70/o2hit/o2hit.gd
+new file mode 100644
+index 00000000..c0214084
+--- /dev/null
++++ b/fps/v70/o2hit/o2hit.gd
+@@ -0,0 +1,184 @@
++## CRV17C REFILL 25 (o2hit_v70, Claude2 cloud, 13 Dec 2026): a joiner's grenade / tank-shell / craft-gun hits on soldiers with their REAL
++## origin and end, judged on the host by kind (see data/v70/o2hit.json). Off: the old rifle-round path, to the bit. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/o2hit.json"
++const NAME := "o2hit_v70"
++static var _d = null
++static var stats := {}
++static var _note := {}       ## joiner: the area hit being dealt right now {gun, origin, at, frame}
++static var _b := {}          ## host: per joiner per kind bucket [level, ms]
++static var _burst := {}      ## host: per joiner per kind the open burst {key, ms, n}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++static func count(k: String) -> void:
++	stats[k] = int(stats.get(k, 0)) + 1
++
++
++## The kind row for a gun label ("grenade_frag", "tank_shell", "craft_longsword", ...): {} = not ours (the rifle rule).
++static func kind_of(gun: String) -> Dictionary:
++	var g := gun.trim_prefix("net_")
++	var ks: Dictionary = val("kinds", {})
++	if ks.has(g):
++		var r: Dictionary = ks[g]
++		r["_id"] = g
++		return r
++	if g.begins_with("craft_") and ks.has("craft_"):
++		var r2: Dictionary = ks["craft_"]
++		r2["_id"] = "craft_"
++		return r2
++	return {}
++
++
++# ============================================================================================================================ joiner
++## Before the shooter's own take_damage on a soldier (arms_v58 grenade burst, l2feel hurt_soldier): what this hit really is.
++static func note(gun: String, origin: Vector3, at: Vector3) -> void:
++	if not on():
++		return
++	_note = {"gun": gun, "origin": origin, "at": at, "frame": Engine.get_process_frames()}
++
++
++## client_world.emit: the shot to send with a hit claim. `old` = the last rifle round (the rifle rule's shot).
++static func shot(gun: String, victim, old: Dictionary) -> Dictionary:
++	if not on() or _note.is_empty() or String(_note.gun) != gun or int(_note.frame) != Engine.get_process_frames():
++		return old
++	var k := kind_of(gun)
++	if k.is_empty():
++		return old
++	var end: Vector3 = _note.at
++	if int(k.get("blast", 0)) == 1:
++		end = victim.chest_pos() if victim != null and is_instance_valid(victim) and victim.has_method("chest_pos") else (victim as Node3D).global_position + Vector3.UP * 1.1
++	count("sent_" + String(k._id))
++	return {"origin": _note.origin, "end": end}
++
++
++# ============================================================================================================================ host
++static func claims(c: Dictionary) -> bool:
++	return on() and not kind_of(String(c.get("gun", ""))).is_empty()
++
++
++static func _take(key: String, rate: float, bank: float, now: int) -> bool:
++	var b = _b.get(key)
++	if not (b is Array):
++		b = [bank, now]
++	var lvl := minf(bank, float(b[0]) + rate * float(now - int(b[1])) / 1000.0)
++	if lvl < 1.0:
++		_b[key] = [lvl, now]
++		return false
++	_b[key] = [lvl - 1.0, now]
++	return true
++
++
++## The joiner's seat as the host has it: {"v", "role"} or {} (vehnet seats / riders; M1's recent seat).
++static func _seat(from: int) -> Dictionary:
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node if ResourceLoader.exists("res://fps/v67/vehnet/vehnet.gd") else null
++	if vn == null or not is_instance_valid(vn):
++		return {}
++	return load("res://fps/v70/airclaim/airclaim.gd").seat_of(vn, from)
++
++
++## world._host_hit: "" = good; else why it is refused. me / tg = the shooter body's and the target's host positions at the claim's time,
++## veh = the joiner's seat ({} = on foot; passed in by the gauge, read from vehnet in the game), now = host ms.
++static func check(c: Dictionary, me: Vector3, tg: Vector3, seat, now: int) -> String:
++	var k := kind_of(String(c.gun))
++	var o: Vector3 = c.o
++	var e: Vector3 = c.e
++	var from := int(c.peer)
++	var dmg := float(c.dmg)
++	if not o.is_finite() or not e.is_finite():
++		return "o2 bad point"
++	var s: Dictionary = seat if seat is Dictionary else _seat(from)
++	var where: Vector3 = me
++	var v = s.get("v")
++	if String(k.get("seat", "")) == "shell":
++		if s.is_empty() or not is_instance_valid(v):
++			return "o2 no shell gun (on foot)"
++		var g: Dictionary = load("res://fps/v70/airclaim/airclaim.gd").heavy_gun(v, String(s.get("role", "")))
++		var rc = v.get("rounds_cfg")
++		if not (rc is Dictionary) or (rc as Dictionary).is_empty() or float(g.get("raw", 0.0)) <= 0.0:
++			return "o2 no shell gun in that seat"
++		where = (v as Node3D).global_position
++	elif String(k.get("seat", "")) == "pilot":
++		if s.is_empty() or not is_instance_valid(v) or not load("res://fps/v66/crash/airdmg.gd").is_craft(v) or String(s.get("role", "")) != "driver":
++			return "o2 not flying a craft"
++		where = (v as Node3D).global_position
++		var vel = v.get("velocity")
++		var lead := float(k.get("craft_lead_s", 0.75)) * ((vel as Vector3).length() if vel is Vector3 else 0.0)
++		if o.distance_to(where) > float(k.get("craft_tol_m", 25.0)) + lead:
++			return "o2 not from the craft"
++	elif not s.is_empty():
++		return "o2 a grenade from a seat"
++	var reach_from: Vector3 = e if String(k.get("seat", "")) == "pilot" else where   # a craft round: its flight o -> e; a burst: from the thrower / the gun
++	if o.distance_to(reach_from) > float(k.get("reach_m", 70.0)):
++		return "o2 out of reach"
++	var tol := float(val("victim_tol_m", 1.5))
++	var chest := tg + Vector3.UP * 1.1
++	var cap := float(k.get("dmg_max", 150.0))
++	if int(k.get("blast", 0)) == 1:
++		var d := o.distance_to(chest)
++		if d > float(k.get("radius_m", 7.0)) + tol:
++			return "o2 victim outside the burst"
++		if e.distance_to(chest) > tol + 1.0:
++			return "o2 end is not the victim"
++		var inner := float(k.get("inner_m", 0.0))
++		var stick := float(k.get("stick_m", 0.0))
++		if d > inner + tol and d > stick:
++			cap = float(k.get("splash_max", cap))
++	else:
++		if e.distance_to(chest) > float(k.get("hit_tol_m", 1.5)) + 1.3:
++			return "o2 target not there"
++	if dmg > cap + 0.05:
++		return "o2 damage over the %s cap %.0f" % [String(k._id), cap]
++	# rate: blasts by burst (claims sharing a burst point within same_burst_ms are one burst, victims_max at most), craft rounds one each
++	var bk := "%d|%s" % [from, String(k._id)]
++	if int(k.get("blast", 0)) == 1:
++		var key := str(o.snapped(Vector3.ONE * 0.1))
++		var ob = _burst.get(bk)
++		if ob is Dictionary and String(ob.key) == key and now - int(ob.ms) <= int(val("same_burst_ms", 600)):
++			if (ob.hit as Dictionary).has(int(c.nid)):
++				return "o2 victim already hit by this burst"
++			if int(ob.n) >= int(k.get("victims_max", 12)):
++				return "o2 too many victims in one burst"
++			ob.n = int(ob.n) + 1
++			ob.hit[int(c.nid)] = true
++		else:
++			if not _take(bk, float(k.get("bursts_s", 1.0)), float(k.get("bank", 2.0)), now):
++				return "o2 bursts too fast"
++			_burst[bk] = {"key": key, "ms": now, "n": 1, "hit": {int(c.nid): true}}
++	elif not _take(bk, float(k.get("rounds_s", 30.0)), float(k.get("bank", 30.0)), now):
++		return "o2 rounds too fast"
++	count("ok_" + String(k._id))
++	return ""
++
++
++static func cap_of(c: Dictionary) -> float:
++	return float(kind_of(String(c.gun)).get("dmg_max", 150.0))
++
++
++static func forget(from: int) -> void:
++	for k in _b.keys():
++		if String(k).begins_with("%d|" % from):
++			_b.erase(k)
++	for k in _burst.keys():
++		if String(k).begins_with("%d|" % from):
++			_burst.erase(k)
+diff --git a/tests/v70o2hit/g_o2hit.gd b/tests/v70o2hit/g_o2hit.gd
+new file mode 100644
+index 00000000..9de3197b
+--- /dev/null
++++ b/tests/v70o2hit/g_o2hit.gd
+@@ -0,0 +1,302 @@
++## CRV17C REFILL 25 gauge (o2hit_v70): a joiner's grenade / tank-shell / craft-gun hits on soldiers, end to end through the REAL code:
++## joiner side  = the game's own call sites (arms_v58-style burst note + take_damage, l2feel loader.hurt_soldier) -> REAL client_world.emit
++##               -> the send_hit arguments (origin / end / damage / gun) captured;
++## host side    = those bytes in the T_HIT layout -> REAL world.gd _host_hit (with _hit_check, hitbudget, o2hit) -> damage taken.
++## Stand-ins: soldiers, the tank, the craft, the vehicle table (the cloud has no soldier or vehicle art).
++## Run: godot --headless --path . -s res://tests/v70o2hit/g_o2hit.gd [-- red]   (red = REACH_O2HIT_V70=off: the legit rows must FAIL)
++## Verdict: "O2HIT PASS|FAIL legit_bad=<n> attacks_through=<n>". Fiction: a video game.
++extends SceneTree
++
++const SOLDIER := "extends Node3D\nvar id := 0\nvar alive := true\nvar team := \"cov\"\nvar hp := 9999.0\nvar director\nvar taken := 0.0\nfunc chest_pos() -> Vector3:\n\treturn global_position + Vector3.UP * 1.1\nfunc take_damage(amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = \"\", shot_id: int = -1) -> float:\n\ttaken += amount\n\tif director != null:\n\t\tdirector.emit(shooter_id, \"hit\", {\"victim\": id, \"part\": part, \"shot\": shot_id, \"dmg\": amount, \"gun\": gun})\n\treturn amount\n"
++
++var red := false
++var legit_bad := 0
++var atk_bad := 0
++var jw            # joiner's stand-in world: captures send_hit
++var cw            # REAL client_world (joiner)
++var hw            # REAL world.gd (host)
++var hgame         # host game stand-in
++var jgame         # joiner game stand-in
++var vn            # vehicle table stand-in (vehnet.node)
++var nid_next := 100
++var host_by_nid := {}
++const PEER := 4242
++
++
++func mk(src: String):
++	var s := GDScript.new()
++	s.source_code = src
++	s.reload()
++	return s.new()
++
++
++func _init() -> void:
++	red = "red" in OS.get_cmdline_user_args()
++	OS.set_environment("REACH_O2HIT_V70", "off" if red else "on")
++	OS.set_environment("REACH_HITBUDGET_V70", "on")
++	OS.set_environment("REACH_SEATGUN_V70", "on")
++	OS.set_environment("REACH_AIRCLAIM_V70", "on")
++	process_frame.connect(_go, CONNECT_ONE_SHOT)
++
++
++func _go() -> void:
++	# --- the joiner
++	jw = mk("extends Node\nvar sent := []\nfunc send_hit(t, part, dmg, gun, shot):\n\tsent.append({\"nid\": t, \"part\": part, \"dmg\": dmg, \"gun\": gun, \"shot\": shot})\n")
++	get_root().add_child(jw)
++	load("res://fps/v67/net/boot.gd").world = jw
++	cw = load("res://fps/v67/net/client_world.gd").new()
++	get_root().add_child(cw)
++	cw.host_side = false
++	jgame = mk("extends Node3D\nvar soldiers\nvar player\nvar possession\n")
++	get_root().add_child(jgame)
++	jgame.soldiers = cw
++	jgame.player = Node3D.new()
++	jgame.add_child(jgame.player)
++	jgame.possession = mk("extends Node\nvar seat\n")
++	jgame.add_child(jgame.possession)
++	# --- the host
++	hgame = mk("extends Node3D\nvar soldiers\n")
++	get_root().add_child(hgame)
++	hgame.soldiers = mk("extends Node\nvar soldiers := []\nvar stats := {}\n")
++	hgame.add_child(hgame.soldiers)
++	hw = load("res://fps/v67/net/world.gd").new()
++	hw.game = hgame
++	var body := Node3D.new()
++	hgame.add_child(body)
++	hw.remotes[PEER] = {"name": "Friend", "net_id": 5, "body": body, "hit_t": [], "q": []}
++	hw.spawned[5] = {"team": "unsc"}
++	vn = mk("extends Node\nvar list := []\nvar seats := {}\nvar drive := {}\nvar riders := {}\n")
++	get_root().add_child(vn)
++	load("res://fps/v67/vehnet/vehnet.gd").node = vn
++	await process_frame
++	await rows()
++	print("O2HIT %s legit_bad=%d attacks_through=%d mode=%s" % ["PASS" if legit_bad == 0 and atk_bad == 0 else "FAIL", legit_bad, atk_bad, "red" if red else "on"])
++	quit(0)
++
++
++## a soldier at p on both machines (the joiner's proxy and the host's soldier, same net id)
++func soldier(p: Vector3) -> Array:
++	nid_next += 1
++	var j = mk(SOLDIER)
++	jgame.add_child(j)
++	j.global_position = p
++	j.id = nid_next
++	j.director = cw
++	cw.by_id[nid_next] = j
++	var h = mk(SOLDIER)
++	hgame.add_child(h)
++	h.global_position = p
++	hgame.soldiers.soldiers.append(h)
++	hw.ids[h.get_instance_id()] = nid_next
++	return [j, h]
++
++
++func shooter_at(p: Vector3, seat) -> void:
++	(hw.remotes[PEER].body as Node3D).global_position = p
++	jgame.player.global_position = p + Vector3.UP * 1.6
++	jgame.possession.seat = seat
++	vn.seats.clear()
++	vn.list.clear()
++	if seat != null:
++		vn.list.append(seat)
++		vn.seats[0] = {"peer": PEER, "role": "driver", "rq": 1}
++	load("res://fps/v70/airclaim/airclaim.gd").recent.clear()
++	(hw.remotes[PEER].hit_t as Array).clear()
++
++
++## every captured claim -> host bytes -> world._host_hit. Returns [applied, refused, damage taken, first refusal]
++func deliver() -> Array:
++	var applied := 0
++	var refused := 0
++	var first := ""
++	var before := 0.0
++	for s in hgame.soldiers.soldiers:
++		before += float(s.taken)
++	for k in (jw.sent as Array).size():
++		var h: Dictionary = jw.sent[k]
++		var b := StreamPeerBuffer.new()
++		b.put_u32(k + 1)
++		b.put_u32(int(hw.now_ms()))
++		b.put_u16(int(h.nid))
++		b.put_utf8_string(String(h.part))
++		var o: Vector3 = (h.shot as Dictionary).get("origin", Vector3.ZERO)
++		var e: Vector3 = (h.shot as Dictionary).get("end", Vector3.ZERO)
++		for c in [o.x, o.y, o.z, e.x, e.y, e.z]:
++			b.put_32(int(roundf(c * 100.0)))
++		b.put_u16(clampi(int(roundf(float(h.dmg) * 10.0)), 0, 65535))
++		b.put_utf8_string(String(h.gun))
++		b.seek(0)
++		var n0 := int(hw.hits_in.applied)
++		hw._host_hit(PEER, load("res://fps/v67/net/safe_buf.gd").new(b))
++		if int(hw.hits_in.applied) > n0:
++			applied += 1
++		else:
++			refused += 1
++			if first == "":
++				first = String((hw.hit_log.back() as Array)[0])
++	jw.sent.clear()
++	var after := 0.0
++	for s in hgame.soldiers.soldiers:
++		after += float(s.taken)
++	return [applied, refused, after - before, first]
++
++
++func legit(name: String, want_dmg: float) -> void:
++	var r := deliver()
++	var ok := int(r[1]) == 0 and absf(float(r[2]) - want_dmg) < 0.5
++	if not ok:
++		legit_bad += 1
++	print("O2ROW %-52s legit  %s  applied %d refused %d, dmg %.0f of %.0f %s" % [name, "ok  " if ok else "FAIL", int(r[0]), int(r[1]), float(r[2]), want_dmg, "(" + String(r[3]) + ")" if String(r[3]) != "" else ""])
++
++
++func attack(name: String, max_applied: int) -> void:
++	var r := deliver()
++	var held := int(r[0]) <= max_applied
++	if not held:
++		atk_bad += 1
++	print("O2ROW %-52s attack %s  applied %d refused %d, dmg %.0f (first refusal: %s)" % [name, "held" if held else "THROUGH", int(r[0]), int(r[1]), float(r[2]), String(r[3])])
++
++
++func old_rifle_round(p: Vector3) -> void:   # the player's last rifle round, somewhere else (what the old path sends with every hit)
++	cw._shot = {"origin": p + Vector3.UP * 1.6, "end": p + Vector3(40.0, 1.0, 30.0), "t": Time.get_ticks_msec()}
++
++
++func grenade(burst: Vector3, kind: String, victims: Array, base: float, radius: float, edge: float) -> float:
++	var O2 = load("res://fps/v70/o2hit/o2hit.gd")
++	O2.note("grenade_" + kind, burst, burst)   # arms_v58._explode's line
++	var want := 0.0
++	for v in victims:
++		var j = v[0]
++		var d := (j.chest_pos() as Vector3).distance_to(burst)
++		var amount := base * lerpf(1.0, edge, d / radius)
++		want += minf(amount, 9999.0)
++		j.take_damage(amount, "torso", burst, -1000, "grenade_" + kind)
++	return want
++
++
++func rows() -> void:
++	var L2 = load("res://fps/v66/l2feel/loader.gd")
++	# ---------------------------------------------------------------- legit: a rifle round (unchanged path)
++	shooter_at(Vector3.ZERO, null)
++	var s0 := soldier(Vector3(30.0, 0.0, 0.0))
++	cw._shot = {"origin": Vector3(0.0, 1.6, 0.0), "end": (s0[0].chest_pos() as Vector3), "t": Time.get_ticks_msec()}
++	s0[0].take_damage(12.0, "torso", Vector3.ZERO, -1000, "player_assault_rifle")
++	legit("L0 rifle round (unchanged rule)", 12.0)
++	# ---------------------------------------------------------------- legit: frag into 6
++	shooter_at(Vector3.ZERO, null)
++	old_rifle_round(Vector3.ZERO)
++	var burst := Vector3(20.0, 0.3, 0.0)
++	var six := []
++	for k in 6:
++		six.append(soldier(burst + Vector3(cos(k) * (1.0 + 0.9 * k), -0.3, sin(k) * (1.0 + 0.9 * k))))
++	legit("L1 frag into 6 soldiers 1-5.5 m from the burst", grenade(burst, "frag", six, 140.0, 7.0, 0.25))
++	# plasma stuck to one (110 + 80 stuck) and 2 around
++	await process_frame
++	shooter_at(Vector3.ZERO, null)
++	var pb := Vector3(15.0, 1.1, 5.0)
++	var pl := [soldier(pb - Vector3.UP * 1.1), soldier(pb + Vector3(2.5, -1.1, 0.0)), soldier(pb + Vector3(0.0, -1.1, 3.5))]
++	var O2 = load("res://fps/v70/o2hit/o2hit.gd")
++	O2.note("grenade_plasma", pb, pb)
++	var pw := 0.0
++	for k in pl.size():
++		var d := (pl[k][0].chest_pos() as Vector3).distance_to(pb)
++		var amt := 110.0 * lerpf(1.0, 0.25, d / 5.0) + (80.0 if k == 0 else 0.0)
++		pw += amt
++		pl[k][0].take_damage(amt, "torso", pb, -1000, "grenade_plasma")
++	legit("L2 plasma stuck to one (190) + 2 around", pw)
++	# ---------------------------------------------------------------- legit: tank shell into a squad of 8 (2 in the kill zone)
++	await process_frame
++	var tank = mk("extends Node3D\nvar role := \"driver\"\nvar rounds_cfg := {\"vd_damage\": 150.0, \"inner\": 0.45}\nvar actor_id := \"scorpion\"\nvar guns := {\"rate\": 0.4}\nfunc _tid():\n\treturn \"scorpion\"\n")
++	get_root().add_child(tank)
++	shooter_at(Vector3.ZERO, tank)
++	old_rifle_round(Vector3.ZERO)
++	var sb := Vector3(150.0, 0.2, 10.0)
++	var sw := 0.0
++	var sq := []
++	for k in 8:
++		var r := 1.0 + 1.3 * k
++		sq.append(soldier(sb + Vector3(cos(k * 0.8) * r, -0.2, sin(k * 0.8) * r)))
++	for v in sq:
++		var d := (v[0].global_position as Vector3).distance_to(sb)
++		var dmg := 400.0 if d <= 5.4 else 180.0 * lerpf(1.0, 0.15, clampf((d - 5.4) / (10.0 - 5.4), 0.0, 1.0))
++		sw += dmg
++		L2.hurt_soldier(jgame, mkcol(v[0]), sb, dmg, "tank_shell")   # shellkill.soldier's own door
++	legit("L3 Scorpion shell into 8 (2 killed at 400, 6 splash)", sw)
++	# ---------------------------------------------------------------- legit: craft guns strafing (Longsword 10 rounds/s x 35, 3 s; a main-gun bolt 65)
++	await process_frame
++	var craft = mk("extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"longsword\"\n")
++	get_root().add_child(craft)
++	craft.global_position = Vector3(0.0, 80.0, 0.0)
++	craft.velocity = Vector3(90.0, 0.0, 0.0)
++	shooter_at(Vector3(0.0, 80.0, 0.0), craft)
++	old_rifle_round(Vector3(0.0, 80.0, 0.0))
++	var tgt := soldier(Vector3(260.0, 0.0, 30.0))
++	var cwant := 0.0
++	for k in 30:
++		L2.hurt_soldier(jgame, mkcol(tgt[0]), tgt[0].chest_pos(), 35.0, "craft_longsword")
++		cwant += 35.0
++		await create_timer(0.1).timeout
++	L2.hurt_soldier(jgame, mkcol(tgt[0]), tgt[0].chest_pos(), 65.0, "craft_bolt")
++	cwant += 65.0
++	legit("L4 Longsword 30 rounds in 3 s + a 65 bolt", cwant)
++	# ================================================================= attacks (ON must refuse; the red refuses them too, by the old rule)
++	shooter_at(Vector3.ZERO, null)
++	var far := soldier(Vector3(200.0, 0.0, 0.0))
++	O2.note("grenade_frag", far[0].global_position + Vector3.UP, far[0].global_position + Vector3.UP)
++	far[0].take_damage(140.0, "torso", Vector3.ZERO, -1000, "grenade_frag")
++	attack("A1 frag 'burst' 200 m from a joiner on foot", 0)
++	shooter_at(Vector3.ZERO, tank)
++	var sp := soldier(Vector3(100.0, 0.0, 0.0))
++	O2.note("tank_shell", Vector3(109.0, 0.2, 0.0), Vector3(109.0, 0.2, 0.0))
++	sp[0].take_damage(400.0, "torso", Vector3.ZERO, -1000, "tank_shell")
++	attack("A2 shell kill 400 on a soldier 9 m out (splash cap 180)", 0)
++	shooter_at(Vector3.ZERO, null)
++	var fo := soldier(Vector3(50.0, 0.0, 0.0))
++	O2.note("tank_shell", Vector3(50.0, 0.5, 0.0), Vector3(50.0, 0.5, 0.0))
++	fo[0].take_damage(400.0, "torso", Vector3.ZERO, -1000, "tank_shell")
++	attack("A3 tank shell from a joiner on foot", 0)
++	shooter_at(Vector3.ZERO, tank)
++	var spam := soldier(Vector3(80.0, 0.0, 0.0))
++	for k in 10:
++		var bp := Vector3(80.0, 0.5 + 0.01 * k, 0.0)
++		O2.note("tank_shell", bp, bp)
++		spam[0].take_damage(150.0, "torso", Vector3.ZERO, -1000, "tank_shell")
++	attack("A4 10 shell bursts in one frame (bank 2)", 2)
++	shooter_at(Vector3(0.0, 80.0, 0.0), craft)
++	var rr := soldier(Vector3(150.0, 0.0, 0.0))
++	for k in 100:
++		O2.note("craft_longsword", craft.global_position, rr[0].chest_pos())
++		rr[0].take_damage(35.0, "torso", Vector3.ZERO, -1000, "craft_longsword")
++	attack("A5 100 craft rounds at once (bank 34)", 34)
++	shooter_at(Vector3.ZERO, null)
++	var ow := soldier(Vector3(30.0, 0.0, 0.0))
++	O2.note("grenade_frag", Vector3(10.0, 0.5, 0.0), Vector3(10.0, 0.5, 0.0))
++	ow[0].take_damage(140.0, "torso", Vector3.ZERO, -1000, "grenade_frag")
++	attack("A6 victim 20 m outside the claimed burst", 0)
++	shooter_at(Vector3.ZERO, null)
++	var cf := soldier(Vector3(40.0, 0.0, 0.0))
++	O2.note("craft_longsword", Vector3(0.0, 1.6, 0.0), cf[0].chest_pos())
++	cf[0].take_damage(35.0, "torso", Vector3.ZERO, -1000, "craft_longsword")
++	attack("A7 craft round from a joiner on foot", 0)
++	shooter_at(Vector3(0.0, 80.0, 0.0), craft)
++	var big := soldier(Vector3(120.0, 0.0, 0.0))
++	O2.note("craft_longsword", craft.global_position, big[0].chest_pos())
++	big[0].take_damage(600.0, "torso", Vector3.ZERO, -1000, "craft_longsword")
++	attack("A8 craft round claiming 600", 0)
++	shooter_at(Vector3(0.0, 80.0, 0.0), craft)
++	var fc := soldier(Vector3(120.0, 0.0, 0.0))
++	O2.note("craft_longsword", Vector3(-300.0, 80.0, 0.0), fc[0].chest_pos())
++	fc[0].take_damage(35.0, "torso", Vector3.ZERO, -1000, "craft_longsword")
++	attack("A9 craft round whose origin is 300 m from the craft", 0)
++
++
++var _cols := {}
++func mkcol(s) -> Object:   # the soldier's hit shape (meta m02_soldier), as hurt_soldier takes it
++	if _cols.has(s):
++		return _cols[s]
++	var a := Area3D.new()
++	s.add_child(a)
++	a.set_meta("m02_soldier", s)
++	a.set_meta("part", "torso")
++	_cols[s] = a
++	return a
