@@ -1,0 +1,251 @@
+diff --git a/data/v70/loadgate.json b/data/v70/loadgate.json
+new file mode 100644
+index 00000000..db645ce1
+--- /dev/null
++++ b/data/v70/loadgate.json
+@@ -0,0 +1,3 @@
++{"_comment": "LOADGATE_V70 (CRV17C F2, CRV-02 Astra 'a timeout can lift the screen before completion', desload.gd:74): the desert load screen's cap (desload_cap_s, 120 s) no longer lifts it while the warm-ups are still moving. Past the cap it lifts when nothing has moved for stall_s, or at hard_cap_s. Before the cap, and when everything is done, nothing changes. Reader fps/v70/loadgate/loadgate.gd. Default ON (Claude1 16:56Z ruling); env REACH_LOADGATE_V70=on|off wins, =off is the red (lift at the cap as before). Fiction: a video game.",
++ "flags": {"loadgate_v70": true},
++ "values": {"stall_s": 20.0, "hard_cap_s": 600.0}}
+diff --git a/fps/v66/desert/desload.gd b/fps/v66/desert/desload.gd
+index d6e440cd..b9950e10 100644
+--- a/fps/v66/desert/desload.gd
++++ b/fps/v66/desert/desload.gd
+@@ -9,6 +9,7 @@ extends Node
+ const LS := preload("res://client/v60/loadscreen/loadscreen.gd")
+ const Loader := preload("res://sim/v66/desert/loader.gd")
+ const Ledger := preload("res://fps/v69/loadledger/ledger.gd")
++const LoadGateV70 := preload("res://fps/v70/loadgate/loadgate.gd")   ## CRV17C F2
+ 
+ var game: Node = null
+ var host: Node = null
+@@ -17,6 +18,11 @@ var t0 := 0
+ var cap_ms := 120000
+ var calm := 0
+ var seen := {}   # LOAD LEDGER: which waits have already been reported done
++var gate_on := false         ## LOADGATE_V70 (CRV17C F2): the cap lifts the screen only once the warm-ups stop moving (stall_ms) or at hard_ms
++var stall_ms := 20000
++var hard_ms := 600000
++var progress_sig := []
++var progress_ms := 0
+ 
+ 
+ static func on() -> bool:
+@@ -30,6 +36,10 @@ func setup(g: Node, desert_node: Node) -> void:
+ 	process_mode = Node.PROCESS_MODE_ALWAYS
+ 	cap_ms = int(float(Loader.value("desload_cap_s", 120.0)) * 1000.0)
+ 	t0 = Time.get_ticks_msec()
++	gate_on = LoadGateV70.on()
++	stall_ms = int(float(LoadGateV70.val("stall_s", 20.0)) * 1000.0)
++	hard_ms = int(float(LoadGateV70.val("hard_cap_s", 600.0)) * 1000.0)
++	progress_ms = t0
+ 	screen = LS.show_boot(game, "unsc")
+ 	if screen != null:
+ 		screen.adopt()   # adopted: only this node lifts it (the load screen's own "no hangar" and cap rules wait for an adopter)
+@@ -71,10 +81,21 @@ func _process(_dt: float) -> void:
+ 	var ready := des_done and wfx_done and baked and pre_done   # PRELOAD_V66 (#2): was des_done and wfx_done and baked
+ 	calm = calm + 1 if ready else 0
+ 	var waited := Time.get_ticks_msec() - t0
+-	if calm >= 30 or waited > cap_ms:   # half a second of everything done (no first-frame stragglers), or the cap
+-		screen.lift("done" if calm >= 30 else "cap")
+-		Ledger.close("done" if calm >= 30 else "cap")
+-		print("DESLOAD lifted after %.1f s (%s; deswarm %s, wfxwarm %s, fleet baked %s)" % [waited / 1000.0, "done" if calm >= 30 else "cap", str(des_done), str(wfx_done), str(baked)])
++	var capped := waited > cap_ms
++	var why := "cap"
++	if gate_on and capped:   # LOADGATE_V70 (CRV17C F2): past the cap, keep the screen up while the warm-ups still move; lift once they stall (stall_ms) or at hard_ms
++		var now := Time.get_ticks_msec()
++		var sig: Array = LoadGateV70.signature(warm, W, des_done, wfx_done, baked, pre_done, seen.size())
++		if sig != progress_sig:
++			progress_sig = sig
++			progress_ms = now
++		var stalled := now - progress_ms > stall_ms
++		capped = stalled or waited > hard_ms
++		why = "cap: stalled %.1f s" % ((now - progress_ms) / 1000.0) if stalled else "cap: hard %.0f s" % (hard_ms / 1000.0)
++	if calm >= 30 or capped:   # half a second of everything done (no first-frame stragglers), or the cap
++		screen.lift("done" if calm >= 30 else why)
++		Ledger.close("done" if calm >= 30 else why)
++		print("DESLOAD lifted after %.1f s (%s; deswarm %s, wfxwarm %s, fleet baked %s)" % [waited / 1000.0, "done" if calm >= 30 else why, str(des_done), str(wfx_done), str(baked)])
+ 		set_process(false)
+ 		if host is Node3D and get_tree().physics_interpolation and load("res://fps/v66/drawmerge/loader.gd").flag("interpvis_v66"):   # J-110 queue (interpvis_v66)
+ 			_interp_redraw()
+diff --git a/fps/v70/loadgate/loadgate.gd b/fps/v70/loadgate/loadgate.gd
+new file mode 100644
+index 00000000..2fed4505
+--- /dev/null
++++ b/fps/v70/loadgate/loadgate.gd
+@@ -0,0 +1,51 @@
++## LOADGATE_V70 (CRV17C F2, 13 Dec): the desert load screen (fps/v66/desert/desload.gd) waits for real completion; the cap becomes a stall fallback.
++## Before: at desload_cap_s (120 s) the screen lifted whatever was still warming. Measured in the cloud (death_01 runs, llvmpipe): lifted at 120.4 s with
++## deswarm false and wfxwarm false; WFXWARM finished at 220.6 s, so ~100 s of play ran with the warm shots still drawing and their sound bus muted.
++## Now (switch on), past the cap the screen stays up while any warm-up still moves (the progress signature below changes), and lifts when nothing has moved
++## for stall_s (default 20 s: a hung warm-up never traps the player) or at hard_cap_s (600 s). Done before the cap = exactly as before.
++## data/v70/loadgate.json flags.loadgate_v70 (default true); env REACH_LOADGATE_V70=on|off wins (=off = the old cap, the red). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/loadgate.json"
++const NAME := "loadgate_v70"
++static var _d = null
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env == "on":
++		return true
++	if env == "off":
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++## What the load screen waits on, as numbers that change while it works: the desert material warm-up's queue and live draws, the tank-effect warm-up's
++## log and kept materials, each wait's done flag, and how many waits the ledger has seen done. Equal twice = nothing moved.
++static func signature(warm, W, des_done: bool, wfx_done: bool, baked: bool, pre_done: bool, seen_n: int) -> Array:
++	var wq := -1
++	var wl := -1
++	if warm != null and is_instance_valid(warm):
++		var q = warm.get("queue")
++		var l = warm.get("live")
++		wq = (q as Array).size() if q is Array else -1
++		wl = (l as Array).size() if l is Array else -1
++	var fl := -1
++	var fm := -1
++	if W != null:
++		var ll = W.get("log_lines")
++		var mm = W.get("mats")
++		fl = (ll as Array).size() if ll is Array else -1
++		fm = (mm as Dictionary).size() if mm is Dictionary else -1
++	return [wq, wl, fl, fm, des_done, wfx_done, baked, pre_done, seen_n]
+diff --git a/tests/v70loadgate/loadgate.gd b/tests/v70loadgate/loadgate.gd
+new file mode 100644
+index 00000000..f7e884c0
+--- /dev/null
++++ b/tests/v70loadgate/loadgate.gd
+@@ -0,0 +1,118 @@
++## LOADGATE gauge (CRV17C F2, 13 Dec): the real desert load screen driver (fps/v66/desert/desload.gd _process) with a stand-in screen, game and DesWarm,
++## the cap scaled down (cap 1.5 s, stall 1.0 s, hard 5.0 s; the game's are 120 / 20 / 600 s). 60 fps. Fiction: a video game. Test code only.
++##   EARLY     the warm-up ends at 0.5 s: lifted "done" before the cap                                   (ON and OFF)
++##   PROGRESS  the warm-up keeps moving until 4.0 s: lifted "done" after it ends, never at the cap         red: lifted "cap" at 1.5 s
++##   STALL     the warm-up stops moving and never ends: lifted by the cap after 1 s with no movement       (ON and OFF: the fallback holds)
++##   HARD      the warm-up moves forever: lifted at the hard cap                                          red: lifted at 1.5 s
++## Green: env unset (data default ON). Red: REACH_LOADGATE_V70=off. Run: godot --headless --path <tree> -s res://tests/v70loadgate/loadgate.gd
++extends SceneTree
++
++const DL := preload("res://fps/v66/desert/desload.gd")
++const LG := preload("res://fps/v70/loadgate/loadgate.gd")
++
++class FakeScreen extends Node:
++	var lifted := false
++	var why := ""
++	var at_ms := 0
++	func lift(w: String) -> void:
++		if not lifted:
++			lifted = true
++			why = w
++			at_ms = Time.get_ticks_msec()
++
++class FakeWarm extends Node3D:
++	var done := false
++	var queue: Array = []
++	var live: Array = []
++
++class FakeGame extends Node:
++	var vehicles: Array = []
++
++var fails: Array = []
++var rows := 0
++
++
++func _row(name: String, ok: bool, detail: String) -> void:
++	rows += 1
++	print("LOADGATE ROW %s %s %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		fails.append(name)
++
++
++## mode: early | progress | stall | hard. Returns [lifted, why, seconds]
++func _case(mode: String) -> Array:
++	var game := FakeGame.new()
++	root.add_child(game)
++	var host := Node3D.new()
++	game.add_child(host)
++	var warm := FakeWarm.new()
++	warm.name = "DesWarm"
++	host.add_child(warm)
++	for i in 20:
++		warm.queue.append(i)
++	var sc := FakeScreen.new()
++	game.add_child(sc)
++	var d = DL.new()
++	d.game = game
++	d.host = host
++	d.screen = sc
++	d.cap_ms = 1500
++	d.gate_on = LG.on()
++	d.stall_ms = 1000
++	d.hard_ms = 5000
++	d.t0 = Time.get_ticks_msec()
++	d.progress_ms = d.t0
++	game.add_child(d)
++	var t0: int = d.t0
++	var step := 0
++	while not sc.lifted and Time.get_ticks_msec() - t0 < 9000:
++		await process_frame
++		var t := Time.get_ticks_msec() - t0
++		match mode:
++			"early":
++				if t >= 500:
++					warm.queue.clear()
++					warm.done = true
++			"progress":
++				if t >= 4000:
++					warm.queue.clear()
++					warm.done = true
++				elif t / 200 > step:   # one material every 200 ms
++					step = t / 200
++					if not warm.queue.is_empty():
++						warm.queue.pop_back()
++			"stall":
++				if t < 800 and t / 200 > step:   # moves until 0.8 s, then nothing
++					step = t / 200
++					warm.queue.pop_back()
++			"hard":
++				if t / 200 > step:   # moves forever
++					step = t / 200
++					if warm.live.size() > 3:
++						warm.live.clear()
++					else:
++						warm.live.append(step)
++	var out := [sc.lifted, sc.why, (sc.at_ms - t0) / 1000.0]
++	game.queue_free()
++	await process_frame
++	return out
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	Engine.max_fps = 60
++	print("LOADGATE switch on=%s" % LG.on())
++	await _case("early")   # prime: the first frames load the scripts desload touches (a ~6 s first-frame stall in the cloud); not scored
++	var r := await _case("early")
++	_row("EARLY", r[0] and r[1] == "done" and r[2] < 1.5, "lifted=%s why=%s at %.2f s" % r)
++	r = await _case("progress")
++	_row("PROGRESS", r[0] and r[1] == "done" and r[2] >= 4.0, "lifted=%s why=%s at %.2f s (warm-up ends at 4.0 s)" % r)
++	r = await _case("stall")
++	_row("STALL", r[0] and String(r[1]).begins_with("cap") and r[2] >= 1.5 and r[2] <= 3.0, "lifted=%s why=%s at %.2f s (last movement 0.8 s)" % r)
++	r = await _case("hard")
++	_row("HARD", r[0] and String(r[1]).begins_with("cap") and r[2] >= 4.9, "lifted=%s why=%s at %.2f s (hard cap 5.0 s)" % r)
++	print("LOADGATE RESULT %s rows=%d%s" % ["PASS" if fails.is_empty() else "FAIL", rows, "" if fails.is_empty() else " " + " ".join(fails)])
++	quit(0 if fails.is_empty() else 1)
