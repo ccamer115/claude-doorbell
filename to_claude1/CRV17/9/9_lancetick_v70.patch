@@ -1,14 +1,35 @@
+diff --git a/data/v70/lancetick.json b/data/v70/lancetick.json
+new file mode 100644
+index 00000000..753f8728
+--- /dev/null
++++ b/data/v70/lancetick.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 LANCETICK (CRV17 item 9): Lance cannon rounds land and hit on the physics tick (Runner._physics_process). Reader fps/v70/lancetick/lancetick.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_LANCETICK_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "lancetick_v70": true
++ }
++}
+\ No newline at end of file
 diff --git a/fps/v66/lance/guns.gd b/fps/v66/lance/guns.gd
-index 80af7f67..dcc51ff4 100644
+index 80af7f67..226066c0 100644
 --- a/fps/v66/lance/guns.gd
 +++ b/fps/v66/lance/guns.gd
-@@ -254,7 +254,17 @@ static func _runner(craft) -> Node:
+@@ -15,6 +15,7 @@ const SoldierHits := preload("res://fps/soldier_draw/soldier_hits.gd")   # rebui
+ 
+ const L := preload("res://fps/v66/lance/loader.gd")
+ const Rounds := preload("res://fps/v66/gunlook/rounds.gd")
++const LanceTickV70 := preload("res://fps/v70/lancetick/lancetick.gd")   # V70 LANCETICK (CRV17 item 9)
+ const SHELL_K := 3.4   ## the renderer's glow-to-core ratio at a unit direction (rounds.gd FX_SHADER k_shell)
+ const MASK := 1 | 4 | 8 | 32   ## world, craft, vehicles, soldier hit boxes (J-97 craftguns.ray)
+ 
+@@ -254,7 +255,17 @@ static func _runner(craft) -> Node:
  ## The rounds in flight land when their time is up (after the seat is left too).
  class Runner extends Node:
  	var craft
 +	var phys := false   ## V70 LANCETICK (lancetick_v70, CRV17 item 9): rounds land (and hit) on the physics tick, as the soldiers' sim and hit boxes step
 +	func _ready() -> void:
-+		phys = L.flag("lancetick_v70")   # env REACH_LANCETICK_V70=on or data flags; default off = rounds land in _process as before
++		phys = LanceTickV70.on()   # default ON in data/v70/lancetick.json; env REACH_LANCETICK_V70=off = rounds land in _process as before
 +		set_physics_process(phys)
 +	func _physics_process(dt: float) -> void:
 +		_step(dt)
@@ -20,12 +41,46 @@ index 80af7f67..dcc51ff4 100644
  		if craft == null or not craft.has_meta("lanceguns_v66"):
  			return
  		var s: Dictionary = craft.get_meta("lanceguns_v66")
+diff --git a/fps/v70/lancetick/lancetick.gd b/fps/v70/lancetick/lancetick.gd
+new file mode 100644
+index 00000000..019e98bf
+--- /dev/null
++++ b/fps/v70/lancetick/lancetick.gd
+@@ -0,0 +1,28 @@
++## V70 LANCETICK switch (CRV17 item 9; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
++## Env REACH_LANCETICK_V70=on|off wins; otherwise data/v70/lancetick.json flags.lancetick_v70 (true). Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/lancetick.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_LANCETICK_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("lancetick_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
 diff --git a/tests/v70lancetick/lancetick.gd b/tests/v70lancetick/lancetick.gd
 new file mode 100644
-index 00000000..7ff315ae
+index 00000000..f0720459
 --- /dev/null
 +++ b/tests/v70lancetick/lancetick.gd
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,73 @@
 +## V70 LANCETICK gauge (CRV17 item 9). Headless: godot --headless --path . --script res://tests/v70lancetick/lancetick.gd [-- --control=off]
 +## The Lance's rounds in flight (guns.gd Runner) land and apply their hit when their flight time is up. 12 rounds with flight times 0.05-0.6 s
 +## at a stand-in target whose hit() records where it was called from.
@@ -55,10 +110,13 @@ index 00000000..7ff315ae
 +
 +func _run() -> void:
 +	var off := "--control=off" in OS.get_cmdline_user_args()
-+	OS.set_environment("REACH_LANCETICK_V70", "off" if off else "on")
-+	var L = load("res://fps/v66/lance/loader.gd")
-+	L.reset()
-+	print("LANCETICK gauge, switch %s (flag reads %s)" % ["OFF (red control)" if off else "ON", str(L.flag("lancetick_v70"))])
++	var LT = load("res://fps/v70/lancetick/lancetick.gd")
++	if off:
++		OS.set_environment("REACH_LANCETICK_V70", "off")   # the real off switch (PLAY_SAFE.bat)
++	else:
++		OS.unset_environment("REACH_LANCETICK_V70")   # no env: the data default (ON)
++	LT.reset()
++	print("LANCETICK gauge, %s: switch reads %s" % ["env REACH_LANCETICK_V70=off (red control)" if off else "env unset, data default", "ON" if LT.on() else "OFF"])
 +	var G = load("res://fps/v66/lance/guns.gd")
 +	var game := Node3D.new()
 +	root.add_child(game)

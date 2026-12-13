@@ -1,5 +1,18 @@
+diff --git a/data/v70/heli2once.json b/data/v70/heli2once.json
+new file mode 100644
+index 00000000..e6847f68
+--- /dev/null
++++ b/data/v70/heli2once.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 HELI2ONCE (CRV17 item 6): hud.gd adds the heli2 'Old hover controls' option once, not twice. Reader fps/v70/heli2once/heli2once.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_HELI2ONCE_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "heli2once_v70": true
++ }
++}
+\ No newline at end of file
 diff --git a/fps/ui/hud.gd b/fps/ui/hud.gd
-index 70f316a6..12fc10b3 100644
+index 70f316a6..32c18f69 100644
 --- a/fps/ui/hud.gd
 +++ b/fps/ui/hud.gd
 @@ -170,7 +170,8 @@ func setup(g: Node) -> void:
@@ -7,17 +20,51 @@ index 70f316a6..12fc10b3 100644
  	load("res://fps/v66/heli2/heli2.gd").option(box, game)   # V66 HELI2 (#87): "Old hover controls"
  	load("res://fps/v66/yawmouse/yawmouse.gd").option(box, game)   # V66 YAWMOUSE (#80): option "Mouse X rolls (old jet controls)"
 -	load("res://fps/v66/heli2/heli2.gd").option(box, game)   # V66 HELI2 (#87): "Old hover controls"
-+	if not (OS.get_environment("REACH_HELI2ONCE_V70").to_lower() in ["on", "1", "true"]):   # V70 HELI2ONCE (CRV17 item 6): the same option was added twice (two "Old hover controls" boxes)
++	if not load("res://fps/v70/heli2once/heli2once.gd").on():   # V70 HELI2ONCE (CRV17 item 6): the same option was added twice (two "Old hover controls" boxes)
 +		load("res://fps/v66/heli2/heli2.gd").option(box, game)   # V66 HELI2 (#87): "Old hover controls"
  	var motion := OptionButton.new()
  	for text in ["Motion feedback: off","Motion feedback: reduced","Motion feedback: normal"]:
  		motion.add_item(text)
+diff --git a/fps/v70/heli2once/heli2once.gd b/fps/v70/heli2once/heli2once.gd
+new file mode 100644
+index 00000000..8d53bcea
+--- /dev/null
++++ b/fps/v70/heli2once/heli2once.gd
+@@ -0,0 +1,28 @@
++## V70 HELI2ONCE switch (CRV17 item 6; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
++## Env REACH_HELI2ONCE_V70=on|off wins; otherwise data/v70/heli2once.json flags.heli2once_v70 (true). Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/heli2once.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_HELI2ONCE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("heli2once_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
 diff --git a/tests/v70heli2once/heli2once.gd b/tests/v70heli2once/heli2once.gd
 new file mode 100644
-index 00000000..a371b27c
+index 00000000..f5faf807
 --- /dev/null
 +++ b/tests/v70heli2once/heli2once.gd
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,36 @@
 +## V70 HELI2ONCE gauge (CRV17 item 6). Headless: godot --headless --path . --script res://tests/v70heli2once/heli2once.gd [-- --control=off]
 +## heli2's option forced on (its _flag; in the game helischeme_v2_v66 is folded off, so option() returns at once and neither call draws anything),
 +## the real hud.gd setup() builds the pause menu: exactly ONE "Old hover controls" box must be in it.
@@ -31,8 +78,13 @@ index 00000000..a371b27c
 +
 +func _run() -> void:
 +	var off := "--control=off" in OS.get_cmdline_user_args()
-+	OS.set_environment("REACH_HELI2ONCE_V70", "off" if off else "on")
-+	print("HELI2ONCE gauge, switch %s" % ("OFF (red control)" if off else "ON"))
++	var H = load("res://fps/v70/heli2once/heli2once.gd")
++	if off:
++		OS.set_environment("REACH_HELI2ONCE_V70", "off")   # the real off switch (PLAY_SAFE.bat)
++	else:
++		OS.unset_environment("REACH_HELI2ONCE_V70")   # no env: the data default (ON)
++	H.reset()
++	print("HELI2ONCE gauge, %s: switch reads %s" % ["env REACH_HELI2ONCE_V70=off (red control)" if off else "env unset, data default", "ON" if H.on() else "OFF"])
 +	load("res://fps/v66/heli2/heli2.gd")._flag = true
 +	var game: Node3D = load("res://tests/v70heli2once/stub_game.gd").new()
 +	root.add_child(game)

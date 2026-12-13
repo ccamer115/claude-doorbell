@@ -1,3 +1,16 @@
+diff --git a/data/v70/reapcap.json b/data/v70/reapcap.json
+new file mode 100644
+index 00000000..dcc0fe7f
+--- /dev/null
++++ b/data/v70/reapcap.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 REAPCAP (CRV17 item 3): dead soldiers' net ids leave world.gd ids; survival + crash log_rows capped; CrowdV66 drops freed soldiers. Reader fps/v70/reapcap/reapcap.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_REAPCAP_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "reapcap_v70": true
++ }
++}
+\ No newline at end of file
 diff --git a/fps/v66/crash/mgr.gd b/fps/v66/crash/mgr.gd
 index 7dc1aae4..0d6ad08d 100644
 --- a/fps/v66/crash/mgr.gd
@@ -102,33 +115,47 @@ index ebda8ab8..9ba5b8b5 100644
  
 diff --git a/fps/v70/reapcap/reapcap.gd b/fps/v70/reapcap/reapcap.gd
 new file mode 100644
-index 00000000..fa6d1b2a
+index 00000000..1ae699c9
 --- /dev/null
 +++ b/fps/v70/reapcap/reapcap.gd
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,57 @@
 +## V70 REAPCAP (reapcap_v70, CRV17 item 3; CRV-02 review: Memory 3/10). Long-night memory: three things only grew.
 +##   - fps/v67/net/world.gd `ids` (soldier instance id -> net id): one entry per soldier ever seen, never erased. On: a reaped soldier's entry goes
 +##     when his reliable DESPAWN goes out (the net id itself is still never reused).
 +##   - `log_rows` of the survival run (surv.gd) and the crash lane (crash/mgr.gd): one row per event, never trimmed. On: past cap_rows the oldest
 +##     trim_rows go in one slice (gauges that read a short run never get near the cap).
 +##   - CrowdV66.hidden / gait / home: a soldier freed while the crowd drew him kept his entries. On: every prune_frames frames the freed ones go.
-+## OFF = exactly the old code (every hook is `if ReapCap.on():`). Env REACH_REAPCAP_V70=on|off; no data file, default OFF. Fiction: a video game.
++## OFF = exactly the old code (every hook is `if ReapCap.on():`). Default ON in data/v70/reapcap.json (Claude1 ruling 13 Dec 16:56Z); env REACH_REAPCAP_V70=off (PLAY_SAFE.bat) wins. Fiction: a video game.
 +extends RefCounted
 +
 +const CAP_ROWS := 4000
 +const TRIM_ROWS := 1000
 +const PRUNE_FRAMES := 300
 +
-+static var override := -1   ## gauges: 1 on, 0 off, -1 = the env
-+static var _env := "?"
++const PATH := "res://data/v70/reapcap.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
 +
 +
 +static func on() -> bool:
 +	if override >= 0:
 +		return override == 1
-+	if _env == "?":
-+		_env = OS.get_environment("REACH_REAPCAP_V70").to_lower()
-+	return _env == "on" or _env == "1" or _env == "true"
++	if _v < 0:
++		var env := OS.get_environment("REACH_REAPCAP_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("reapcap_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
 +
 +
 +## trims the oldest rows of a log once it passes CAP_ROWS, down to its newest CAP_ROWS - TRIM_ROWS (one slice, not one pop per row)
@@ -151,10 +178,10 @@ index 00000000..fa6d1b2a
 +	return gone
 diff --git a/tests/v70reapcap/reapcap.gd b/tests/v70reapcap/reapcap.gd
 new file mode 100644
-index 00000000..045263d2
+index 00000000..afebbf70
 --- /dev/null
 +++ b/tests/v70reapcap/reapcap.gd
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,113 @@
 +## V70 REAPCAP gauge (CRV17 item 3). Headless: godot --headless --path . --script res://tests/v70reapcap/reapcap.gd [-- --control=off]
 +## Three checks, logic only (no art, no network):
 +##   IDS   net world.gd host _capture(): 20 waves of 50 soldiers spawned then freed; `ids` must end at the live count (0), not 1000.
@@ -177,8 +204,12 @@ index 00000000..045263d2
 +
 +func _initialize() -> void:
 +	var off := "--control=off" in OS.get_cmdline_user_args()
-+	ReapCap.override = 0 if off else 1
-+	print("REAPCAP gauge, switch %s" % ("OFF (red control)" if off else "ON"))
++	if off:
++		OS.set_environment("REACH_REAPCAP_V70", "off")   # the real off switch (PLAY_SAFE.bat)
++	else:
++		OS.unset_environment("REACH_REAPCAP_V70")   # no env: the data default (ON)
++	ReapCap.reset()
++	print("REAPCAP gauge, %s: switch reads %s" % ["env REACH_REAPCAP_V70=off (red control)" if off else "env unset, data default", "ON" if ReapCap.on() else "OFF"])
 +	_run.call_deferred()
 +
 +

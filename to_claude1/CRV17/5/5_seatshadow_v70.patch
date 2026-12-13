@@ -1,22 +1,77 @@
+diff --git a/data/v70/seatshadow.json b/data/v70/seatshadow.json
+new file mode 100644
+index 00000000..6382884a
+--- /dev/null
++++ b/data/v70/seatshadow.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 SEATSHADOW (CRV17 item 5): Perf68 shadowcut keeps the shadow of the vehicle the player is in (possession.seat). Reader fps/v70/seatshadow/seatshadow.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_SEATSHADOW_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "seatshadow_v70": true
++ }
++}
+\ No newline at end of file
 diff --git a/fps/v68/perf68/perf68_node.gd b/fps/v68/perf68/perf68_node.gd
-index c8956247..efd8674e 100644
+index c8956247..80fcce11 100644
 --- a/fps/v68/perf68/perf68_node.gd
 +++ b/fps/v68/perf68/perf68_node.gd
-@@ -119,6 +119,8 @@ func _process(dt: float) -> void:
+@@ -10,6 +10,7 @@
+ ##     is in) further than shadow_cut_m from the camera casts no shadow; back inside shadow_cut_m - 5 m it casts its own setting again.
+ ## Values: data/v68/perf68.json values (GUESS, unratified).
+ const P := preload("res://fps/v68/perf68/perf68.gd")
++const SeatShadowV70 := preload("res://fps/v70/seatshadow/seatshadow.gd")   # V70 SEATSHADOW (CRV17 item 5)
+ 
+ var host: Node3D
+ var game
+@@ -119,6 +120,8 @@ func _process(dt: float) -> void:
  		return
  	var cp := cam.global_position
  	var own = game.possession.get("current") if game != null and game.get("possession") != null else null
-+	if own == null and P.flag("seatshadow_v70") and game != null and game.get("possession") != null:   # V70 SEATSHADOW (CRV17 item 5): Possession has no "current", so own was always null and
++	if own == null and SeatShadowV70.on() and game != null and game.get("possession") != null:   # V70 SEATSHADOW (CRV17 item 5): Possession has no "current", so own was always null and
 +		own = game.possession.get("seat")   # the player's own vehicle lost its shadow past shadow_cut_m like any other; seat = the vehicle he is in (null on foot)
  	var per_frame := maxi(64, int(ceil(shadow_list.size() / 15.0)))
  	var n := 0
  	while n < per_frame:
+diff --git a/fps/v70/seatshadow/seatshadow.gd b/fps/v70/seatshadow/seatshadow.gd
+new file mode 100644
+index 00000000..b241e97e
+--- /dev/null
++++ b/fps/v70/seatshadow/seatshadow.gd
+@@ -0,0 +1,28 @@
++## V70 SEATSHADOW switch (CRV17 item 5; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
++## Env REACH_SEATSHADOW_V70=on|off wins; otherwise data/v70/seatshadow.json flags.seatshadow_v70 (true). Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/seatshadow.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SEATSHADOW_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("seatshadow_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
 diff --git a/tests/v70seatshadow/seatshadow.gd b/tests/v70seatshadow/seatshadow.gd
 new file mode 100644
-index 00000000..633a46b4
+index 00000000..ee57d4d5
 --- /dev/null
 +++ b/tests/v70seatshadow/seatshadow.gd
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,79 @@
 +## V70 SEATSHADOW gauge (CRV17 item 5). Headless: godot --headless --path . --script res://tests/v70seatshadow/seatshadow.gd [-- --control=off]
 +## Perf68 shadowcut_v68 on, camera at the origin, two vehicles 200 m away (past shadow_cut_m 60 m). The player sits in vehicle A.
 +##   MINE   A's part keeps casting its shadow (the player's own vehicle).
@@ -25,6 +80,7 @@ index 00000000..633a46b4
 +extends SceneTree
 +
 +const P := preload("res://fps/v68/perf68/perf68.gd")
++const SS := preload("res://fps/v70/seatshadow/seatshadow.gd")
 +
 +
 +func _stub(src: String) -> Object:
@@ -53,8 +109,12 @@ index 00000000..633a46b4
 +	var off := "--control=off" in OS.get_cmdline_user_args()
 +	P._flags["shadowcut_v68"] = true
 +	P._flags["visrange_v68"] = false
-+	P._flags["seatshadow_v70"] = not off
-+	print("SEATSHADOW gauge, switch %s" % ("OFF (red control)" if off else "ON"))
++	if off:
++		OS.set_environment("REACH_SEATSHADOW_V70", "off")   # the real off switch (PLAY_SAFE.bat)
++	else:
++		OS.unset_environment("REACH_SEATSHADOW_V70")   # no env: the data default (ON)
++	SS.reset()
++	print("SEATSHADOW gauge, %s: switch reads %s" % ["env REACH_SEATSHADOW_V70=off (red control)" if off else "env unset, data default", "ON" if SS.on() else "OFF"])
 +	var cam := Camera3D.new()
 +	root.add_child(cam)
 +	cam.make_current()

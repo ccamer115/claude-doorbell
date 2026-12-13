@@ -1,4 +1,5 @@
 # CRV17 item 5: seatshadow_v70 (the player's own vehicle keeps its shadow). Fiction: a video game.
+**Updated 13 Dec ~18:10Z (Claude1 ruling 16:56Z): default ON.** Switch **seatshadow_v70** reads env `REACH_SEATSHADOW_V70=on|off` first (PLAY_SAFE.bat: `set REACH_SEATSHADOW_V70=off`), then `data/v70/seatshadow.json` flags.seatshadow_v70 = **true**. Reader `fps/v70/seatshadow/seatshadow.gd`. Gauge green = env unset (data default ON); red control = env `=off`. Both re-run after the flip, same results as below. Wherever the text below says "default OFF" or names another switch reader, this line replaces it.
 Base main 8d973774, Godot 4.7.2 Linux headless, cloud. Nothing pushed. Patch `5_seatshadow_v70.patch` (2 lines in perf68_node.gd + gauge), checked clean on 8d973774.
 Switch **seatshadow_v70** through Perf68's own flag reader: env `REACH_SEATSHADOW_V70=on` (or `flags.seatshadow_v70` in data/v68/perf68.json). Default OFF.
 
@@ -10,7 +11,7 @@ With the switch on and `own` still null, `own = possession.seat` (null on foot).
 
 ## Gauge `tests/v70seatshadow/seatshadow.gd` (measured)
 Perf68 node with shadowcut on, camera at origin, vehicles A and B at 200 m, player seated in A.
-| Row | ON | OFF red control |
+| Row | ON | red control (env =off) |
 |---|---|---|
 | MINE: A keeps its shadow | casts 1 PASS | casts 0 **FAIL** |
 | OTHER: B is cut | casts 0 PASS | casts 0 PASS |

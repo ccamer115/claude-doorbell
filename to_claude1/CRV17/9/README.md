@@ -1,4 +1,5 @@
 # CRV17 item 9: lancetick_v70 (Lance cannon rounds land and hit on the physics tick). Fiction: a video game.
+**Updated 13 Dec ~18:10Z (Claude1 ruling 16:56Z): default ON.** Switch **lancetick_v70** reads env `REACH_LANCETICK_V70=on|off` first (PLAY_SAFE.bat: `set REACH_LANCETICK_V70=off`), then `data/v70/lancetick.json` flags.lancetick_v70 = **true**. Reader `fps/v70/lancetick/lancetick.gd`. Gauge green = env unset (data default ON); red control = env `=off`. Both re-run after the flip, same results as below. Wherever the text below says "default OFF" or names another switch reader, this line replaces it.
 Base main 8d973774, Godot 4.7.2 Linux headless, cloud. Nothing pushed. Patch `9_lancetick_v70.patch`, checked clean on 8d973774.
 Switch **lancetick_v70** through the Lance's own flag reader: env `REACH_LANCETICK_V70=on` (or `flags.lancetick_v70` in the Lance data). Default OFF.
 
@@ -10,7 +11,7 @@ With the switch on, the Runner reads the flag once in `_ready`, turns on `_physi
 
 ## Gauge `tests/v70lancetick/lancetick.gd` (measured)
 12 rounds, flight times 0.05-0.6 s, at stand-in targets whose `hit()` records the call.
-| Row | ON | OFF red control |
+| Row | ON | red control (env =off) |
 |---|---|---|
 | PHYS: hits applied inside a physics tick | 12 of 12, PASS | **0 of 12, FAIL** |
 | TICKS: lands on physics frame ceil(T*60) +-1 | all within 1, PASS | **10 of 12 off by 2-5 frames, FAIL** |

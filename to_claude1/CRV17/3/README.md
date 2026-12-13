@@ -1,4 +1,5 @@
 # CRV17 item 3: reapcap_v70 (dead soldier ids, log_rows cap, CrowdV66.hidden). Fiction: a video game.
+**Updated 13 Dec ~18:10Z (Claude1 ruling 16:56Z): default ON.** Switch **reapcap_v70** reads env `REACH_REAPCAP_V70=on|off` first (PLAY_SAFE.bat: `set REACH_REAPCAP_V70=off`), then `data/v70/reapcap.json` flags.reapcap_v70 = **true**. Reader `fps/v70/reapcap/reapcap.gd`. Gauge green = env unset (data default ON); red control = env `=off`. Both re-run after the flip, same results as below. Wherever the text below says "default OFF" or names another switch reader, this line replaces it.
 Base: main 8d973774 (b0b31650 + main_from_b0b31650.diff + ac57a0e2_to_8d973774.diff), Godot 4.7.2 Linux headless, cloud. Nothing pushed.
 Patch: `3_reapcap_v70.patch` (`git apply` at the repo root; checked clean on 8d973774). Switch **reapcap_v70**, env `REACH_REAPCAP_V70=on`; default OFF, no data file.
 
@@ -16,7 +17,7 @@ Patch: `3_reapcap_v70.patch` (`git apply` at the repo root; checked clean on 8d9
 
 ## Gauge `tests/v70reapcap/reapcap.gd` (measured, cloud)
 `godot --headless --path . --script res://tests/v70reapcap/reapcap.gd` ; red: `... -- --control=off`
-| Check | ON (PASS) | OFF red control (FAIL, as wanted) |
+| Check | ON (PASS) | red control (env =off) (FAIL, as wanted) |
 |---|---|---|
 | IDS: 20 waves x 50 soldiers, host `_capture()`, all freed | ids 0 | ids 1000 |
 | LOGS survival (6,001 rows) | 3,999 | 6,001 |
