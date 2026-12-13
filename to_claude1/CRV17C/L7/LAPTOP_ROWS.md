@@ -33,7 +33,8 @@ git apply CRV17C\I5\STACK_all_v3_on_8d973774.diff
 | 1 | Laptop joiner to the PC host, joiner low-RAM (K3 rows 1-5, E1/B2/A3/A4/A1) | PC host up | 45 min across the 5 rows | each K3 row PASS; joiner RAM free stays >= 3 GB once loaded |
 | 2 | Joiner fps next to a Warthog (n21, B3) | PC host | 10 min | joiner fps near the Warthog within ~10% of fps away from it (no drop to 1 fps) |
 | 3 | Joiner sees the auto turrets fire (n17, B4 + aatgt_v70) | PC host, Anvil art | 10 min | turrets fire on the joiner's screen; AA missiles turn onto their target |
-| 4 | Storm first-strike ABAB (n18): 04F (REACH_N18_V70) + stormwarm together | art, GPU, fullscreen | 40 min (+30 min optional split) | see below |
+| 4 | Storm first-strike ABAB (n18): cut (stormwarm ON, 04F off) vs 04F on | art, GPU, fullscreen | 40 min | see below |
+| 4b | Storm: what stormwarm costs alone (stormwarm off + 04F off = base) vs the cut | art, GPU, fullscreen | 40 min, after 4 | see below |
 | 5 | Boarding family rerun (CRV17B 14 + 14b + 14c) | vehicle art | 15 min | FAMBOARD: PASS (0) |
 | 6 | Boost clip from behind (CRV17B 15) | craft art, window | 20 min | MP4 720p < 14 MB, Bombard / Moth / Drawbridge, ON vs off |
 | 7 | poolwarm exact cost (CRV17B 10) | survival art, GPU | 25 min | A19 first-arrival frame smaller ON; WFXWARM done-ms ON minus off < 300 ms |
@@ -59,17 +60,25 @@ git apply CRV17C\I5\STACK_all_v3_on_8d973774.diff
 **4. Storm ABAB (FPS21 method; 04F + stormwarm).**
 - Follow N18\FPS21_HOWTO.txt steps 3-5 exactly (cmd.exe, a fresh APPDATA per run, fullscreen opengl3, 2560x1600 asked; the laptop gives 1920x1078), on this v3 + main tree.
 - 04F's switch (Claude1 18:24Z): env `REACH_N18_V70`, data `data/v70/n18.json`, default OFF. The data key is probably `n18_v70`, which is unchecked until the main be98dcaf diff syncs. The tree must be on main be98dcaf or later: check the data file exists before starting.
-- Arms, each set in the cmd window right before its run:
-  - A (as the build ships today): `set REACH_N18_V70=off` and `set REACH_STORMWARM_V70=off`
-  - B (the storm fix): `set REACH_N18_V70=on` and `set REACH_STORMWARM_V70=on`
+- Arms for row 4, each set in the cmd window right before its run:
+  - A (exactly the cut): `set REACH_STORMWARM_V70=on` (the data default) and `set REACH_N18_V70=off`
+  - B (04F added): `set REACH_N18_V70=on`, with stormwarm still `on`
 - Order A1 B1 A2 B2 A3 B3, with logs named the same way. Unset both between runs, or close and reopen the window and set GODOT again.
 - Check per run: at the start, the log must show which arm is live. If a line names n18/04F, it must say on or off as set. If there is none, record that the arm could not be confirmed from the log.
-- Pass:
+- Pass (unchanged):
   - B's worst frame at the strike is no worse than A's, and better if the stutter shows in A.
   - Load is under +2.0 s versus A (the N18 laptop bar).
-  - B prints the STORMWARM_V70 line with N programs and ms.
-- Optional split, only if B passes and the lock allows (30 min): B vs C, where C = `REACH_N18_V70=on` + `REACH_STORMWARM_V70=off`. This shows whether stormwarm adds anything on top of 04F.
+  - Both arms print the STORMWARM_V70 line with N programs and ms.
 - Report: `L7-4 PASS|FAIL A worst <ms> / B worst <ms>, load A <s> / B <s>, STORMWARM N <n> <ms>, RAMmin <GB>`.
+
+**4b. What stormwarm costs alone (separate row, after 4).**
+- Same method, as an ABAB of the cut against base:
+  - A = the cut (`REACH_STORMWARM_V70=on`, `REACH_N18_V70=off`)
+  - C = base (`REACH_STORMWARM_V70=off`, `REACH_N18_V70=off`)
+  - Order A1 C1 A2 C2 A3 C3.
+- Pass (the same rule, with A in B's place): A's worst frame at the strike is no worse than C's, and A's load is under +2.0 s versus C.
+- Record the load difference A minus C: that is stormwarm's cost on its own.
+- Report: `L7-4b PASS|FAIL A worst <ms> / C worst <ms>, load A <s> / C <s> (stormwarm cost <s>), RAMmin <GB>`.
 
 **5. Boarding (art).**
 ```
