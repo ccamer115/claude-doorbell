@@ -1,0 +1,283 @@
+diff --git a/data/v70/tokenkick.json b/data/v70/tokenkick.json
+new file mode 100644
+index 00000000..6c3b98a9
+--- /dev/null
++++ b/data/v70/tokenkick.json
+@@ -0,0 +1,2 @@
++{"_comment": "CRV17C J9 (Claude2, 13 Dec 2026): tokenkick_v70. A HELLO from the same machine (heldtoken_v70 token) while that machine's old link is still in the roster but silent for tokenkick_silent_ms drops the old link first, so the player gets the name and body back. Env REACH_TOKENKICK_V70=on|off wins; off is the red control. Reader fps/v70/tokenkick/tokenkick.gd. Fiction: a video game.",
++ "flags": {"tokenkick_v70": true}}
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index 2978944e..374fca40 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -54,6 +54,7 @@ var port := 0
+ var connected := false
+ var is_started := false
+ var roster: Dictionary = {}                 ## peer id -> {name} (host, heldtoken_v70 on: + token; never sent: the roster packet carries names only)
++var _last_rx: Dictionary = {}                ## CRV17C J9 (tokenkick_v70): peer id -> ms of its last packet
+ var held_view: Callable                      ## host: world.gd's held bodies (name -> {.., token}); heldtoken_v70: a name held for another machine is taken
+ var chat_log: Array = []                    ## lines as shown
+ var chat_seq := 0
+@@ -224,6 +225,7 @@ func _pump_packets() -> void:
+ 		b.data_array = bytes
+ 		var t := b.get_u8()          # the buffer now stands right after the type byte (world.gd etc. read on from here)
+ 		payload_in[t] = int(payload_in.get(t, 0)) + bytes.size()
++		_last_rx[from] = Time.get_ticks_msec()   # CRV17C J9 (tokenkick_v70): when each link last spoke (a write only; read in T_HELLO)
+ 		_dispatch(from, t, b)
+ 	var host: ENetConnection = peer.host if peer != null and peer.get_connection_status() != MultiplayerPeer.CONNECTION_DISCONNECTED else null
+ 	if host != null:
+@@ -384,6 +386,27 @@ func _unique_name(nm: String, from: int, tok: String = "") -> String:
+ 	return "%s %d" % [nm.substr(0, 18), from]
+ 
+ 
++## CRV17C J9 (tokenkick_v70, Claude2 13 Dec): a joiner that dies in its first minute (before "in play" narrows ENet's timeout to 5-30 s) stays
++## on the 120 s load-time timeout, so when it comes straight back its old link is still in the roster: it got "Name 2", a NEW body, and its real
++## body sat there until the ghost link timed out and its hold expired (measured on the real pair, J9 early-kill row). Here: a HELLO whose machine
++## token matches another roster peer that has sent NOTHING for tokenkick_silent_ms (3 s; a live joiner sends inputs every tick) drops that old
++## link first, as a normal disconnect, so the body is held for this machine and the new link gets the name and the body back.
++## Two live game copies on one machine share the token file: both send every tick, so neither is ever silent and neither is kicked.
++func _kick_stale_twin(from: int, tok: String) -> void:
++	var now := Time.get_ticks_msec()
++	for old in roster.keys():
++		if int(old) == from or String(roster[old].get("token", "")) != tok:
++			continue
++		var quiet := now - int(_last_rx.get(old, now))
++		if quiet < int(L.value("tokenkick_silent_ms", 3000)):
++			continue
++		say("NET host: %s (%d) came back on a new link; its old link (silent %d ms) is dropped" % [String(roster[old].name), int(old), quiet])
++		if peer != null:
++			peer.disconnect_peer(int(old), true)
++		_on_peer_disconnected(int(old))
++		_last_rx.erase(old)
++
++
+ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 	if t >= 20 or b == null:
+ 		if b != null:
+@@ -408,6 +431,8 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				rb.put_utf8_string("this build speaks net %d, the host %d: use the same build" % [proto, wire_proto()])   # V67 VEHNET: proto 3 while vehnet is on (a proto-2 build would draw vehicles that never move)
+ 				send(from, rb.data_array, CH_CTRL, true)
+ 				return
++			if tok != "" and HeldToken.on() and load("res://fps/v70/tokenkick/tokenkick.gd").on():
++				_kick_stale_twin(from, tok)   # CRV17C J9: the same machine back on a new link while its old, dead link is still on the 120 s load-time timeout
+ 			var cap := max_players_cap()
+ 			if not roster.has(from) and roster.size() >= cap:
+ 				var rf := buf(T_REFUSE)
+diff --git a/fps/v70/tokenkick/tokenkick.gd b/fps/v70/tokenkick/tokenkick.gd
+new file mode 100644
+index 00000000..40f00c40
+--- /dev/null
++++ b/fps/v70/tokenkick/tokenkick.gd
+@@ -0,0 +1,15 @@
++## CRV17C J9 tokenkick_v70 reader (data/v70/tokenkick.json; env REACH_TOKENKICK_V70=on|off wins). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/tokenkick.json"
++static var _f = null
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_TOKENKICK_V70").strip_edges().to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	if _f == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_f = bool(((d.get("flags", {}) as Dictionary).get("tokenkick_v70", false))) if d is Dictionary and d.get("flags") is Dictionary else false
++	return bool(_f)
+diff --git a/tests/v70rejoin/j9_pair.gd b/tests/v70rejoin/j9_pair.gd
+new file mode 100644
+index 00000000..932a2633
+--- /dev/null
++++ b/tests/v70rejoin/j9_pair.gd
+@@ -0,0 +1,149 @@
++extends SceneTree
++## CRV17C J9 (Claude2, 13 Dec 2026): REJOIN x3 on a REAL two-process pair (host + headless joiner, 127.0.0.1, SURVIVAL_JOIN.bat env), the whole
++## stack ON. j9_pair.sh starts the host once and the joiner 4 times: runs 1-3 are SIGKILLed a few seconds after their first snapshots (mid-stream,
++## no goodbye), run 4 stays. Same settings dir and name each time (the same machine: heldtoken_v70's token file is kept).
++## Host prints J9H lines every 2 s and a verdict once run 4 has played 40 s:
++##   SAME-BODY  every join after a drop inside grace_s got the SAME net id back (held body), or a fresh one after the grace (and the old one went)
++##   NO-LEAK    after the last join: 1 remote, held empty (nothing kept for a gone machine), roster 2
++##   ALIVE      the host kept running and sending snapshots through every drop (snap_seq rose)
++## Joiner prints J9J lines (net id, hp, snapshots seen). Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(2400.0).timeout.connect(func(): print("J9 watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _run() -> void:
++	var s = B.session
++	if L.is_host():
++		await _host(s)
++	else:
++		await _join(s)
++
++func _state(w, s) -> Dictionary:
++	var rem: Array = []
++	for pid in w.remotes:
++		var r: Dictionary = w.remotes[pid]
++		rem.append("%s:%s nid %d" % [str(pid), String(r.get("name", "")), int(r.get("net_id", 0))])
++	var proxies := 0
++	if w.get("proxy_dir") != null and is_instance_valid(w.proxy_dir):
++		proxies = (w.proxy_dir as Node).get_child_count()
++	return {"remotes": w.remotes.size(), "rem": rem, "held": w.held.keys(), "proxies": proxies, "roster": s.roster.size(), "snap": int(w.snap_seq)}
++
++func _host(s) -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 600000:
++		await process_frame
++	print("J9H host loaded after %.0f s" % [(Time.get_ticks_msec() - tl) / 1000.0])
++	_unpause()
++	var th := Time.get_ticks_msec()
++	while s.roster.size() < 2 and Time.get_ticks_msec() - th < 900000:
++		await _secs(1.0)
++	s.start_game()
++	var w = B.world
++	var joins: Array = []          # [t_s, nid, held_before]
++	var drops: Array = []          # t_s
++	var seen := {}
++	var gone := {}
++	var last_rem := 0
++	var snap0 := -1
++	var stuck_snap := 0
++	var last_snap := -1
++	var t_last_join := -1.0
++	var grace := float(L.value("grace_s", 30.0))
++	while true:
++		await _secs(2.0)
++		_unpause()
++		w = B.world
++		if w == null:
++			continue
++		var st := _state(w, s)
++		var t := (Time.get_ticks_msec() - th) / 1000.0
++		if snap0 < 0:
++			snap0 = int(st.snap)
++		if int(st.snap) == last_snap and int(st.remotes) > 0:
++			stuck_snap += 1
++		last_snap = int(st.snap)
++		for pid in w.remotes:
++			if not seen.has(pid) and int(w.remotes[pid].get("net_id", 0)) > 0:
++				seen[pid] = true
++				var gap := (t - float(drops.back())) if not drops.is_empty() else -1.0
++				joins.append([t, int(w.remotes[pid].net_id), gap])
++				t_last_join = t
++				print("J9H JOIN #%d at %.0f s: peer %s net id %d (%.0f s after the last drop; grace %.0f s) held now %s" % [joins.size(), t, str(pid), int(w.remotes[pid].net_id), gap, grace, str(st.held)])
++		for pid in seen.keys():
++			if not w.remotes.has(pid) and not gone.has(pid):
++				gone[pid] = true
++				drops.append(t)
++				print("J9H DROP #%d at %.0f s: peer %s, held %s, proxies %d" % [drops.size(), t, str(pid), str(st.held), int(st.proxies)])
++		print("J9H t %.0f remotes %d %s held %s proxies %d roster %d snap %d" % [t, int(st.remotes), str(st.rem), str(st.held), int(st.proxies), int(st.roster), int(st.snap)])
++		if joins.size() >= 4 and t - t_last_join >= 40.0 and ((int(st.remotes) <= 1 and (st.held as Array).is_empty()) or t - t_last_join >= float(OS.get_environment("J9_SETTLE_S") if OS.get_environment("J9_SETTLE_S") != "" else "200")):   # wait for the ghosts to time out and their holds to expire
++			break
++		if t > 2000.0:
++			break
++	var st2 := _state(w, s)
++	var fails: Array = []
++	var nid0 := int(joins[0][1]) if not joins.is_empty() else -1
++	for i in range(1, joins.size()):   # every rejoin is the same machine back within seconds (well inside grace_s): it must get its own body back
++		if int(joins[i][1]) != nid0:
++			fails.append("rejoin %d got net id %d, not its body %d" % [i, int(joins[i][1]), nid0])
++	for pid in w.remotes:
++		if String(w.remotes[pid].get("name", "")) != "Friend":
++			fails.append("the player is named '%s', not 'Friend'" % String(w.remotes[pid].get("name", "")))
++	if joins.size() < 4:
++		fails.append("only %d joins seen" % joins.size())
++	if int(st2.remotes) != 1 or not (st2.held as Array).is_empty() or int(st2.roster) != 2:   # (proxy_dir children are printed only: the desert pair keeps none there)
++		fails.append("leak: remotes %d held %s roster %d (proxies %d)" % [int(st2.remotes), str(st2.held), int(st2.roster), int(st2.proxies)])
++	if int(st2.snap) <= snap0 or stuck_snap > 10:
++		fails.append("snapshots stalled (seq %d -> %d, %d still reads)" % [snap0, int(st2.snap), stuck_snap])
++	print("J9H joins %s drops %s" % [str(joins), str(drops)])
++	print("J9H RESULT %s %s" % ["PASS" if fails.is_empty() else "FAIL", "; ".join(fails)])
++	quit(0 if fails.is_empty() else 1)
++
++func _join(s) -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 600000:
++		await process_frame
++	print("J9J loaded after %.0f s" % [(Time.get_ticks_msec() - tl) / 1000.0])
++	_unpause()
++	var t0 := Time.get_ticks_msec()
++	while true:
++		await _secs(1.0)
++		_unpause()
++		var w = B.world
++		if w == null:
++			continue
++		print("J9J t %.0f net id %d body %s hp %.0f latest %d" % [(Time.get_ticks_msec() - t0) / 1000.0, int(w.get("my_net_id")), str(w.get("have_body")), float(w.get("my_hp")), int(w.get("c_latest"))])
++		if int(w.get("c_latest")) > 0 and not FileAccess.file_exists("user://j9_first_snap.txt"):
++			pass
++		if (Time.get_ticks_msec() - t0) / 1000.0 > 600.0:
++			break
++	quit(0)
+diff --git a/tests/v70rejoin/j9_pair.sh b/tests/v70rejoin/j9_pair.sh
+new file mode 100644
+index 00000000..17546831
+--- /dev/null
++++ b/tests/v70rejoin/j9_pair.sh
+@@ -0,0 +1,36 @@
++#!/usr/bin/env bash
++# j9_pair.sh <label> <port> [KEY=VAL ...]: CRV17C J9 rejoin x3. Host once; joiner 4 times, runs 1-3 SIGKILLed KILL_S (default 6) s after their
++# first "latest N>0" line (a snapshot came in), run 4 stays until the host's verdict. Logs logs/<label>_host.txt, _join<n>.txt. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"; KILL_S="${KILL_S:-6}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 2500 "$G" --headless --path . --script res://tests/v70rejoin/j9_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 900); do grep -q "J9H host loaded" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++for n in 1 2 3 4; do
++  ( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++    exec timeout 1500 "$G" --headless --path . --script res://tests/v70rejoin/j9_pair.gd ) > "logs/${label}_join$n.txt" 2>&1 &
++  jp=$!
++  if [ $n -lt 4 ]; then
++    for i in $(seq 1 1200); do grep -qE "J9J t [0-9]+ net id [1-9][0-9]* .* latest [1-9]" "logs/${label}_join$n.txt" 2>/dev/null && break; kill -0 $jp 2>/dev/null || break; sleep 1; done
++    sleep "$KILL_S"
++    echo "J9SH kill joiner run $n at $(date -u +%H:%M:%S)"
++    pkill -KILL -P $jp 2>/dev/null; kill -KILL $jp 2>/dev/null
++    sleep 2
++  fi
++done
++wait $hp; hrc=$?
++kill $jp 2>/dev/null
++grep -h "^J9H \(JOIN\|DROP\|RESULT\|joins\)" "logs/${label}_host.txt"
++echo "J9SH host rc=$hrc"
