@@ -1,0 +1,298 @@
+diff --git a/tests/v58/test_reqvar.gd b/tests/v58/test_reqvar.gd
+index 463972b6..8be7ce1d 100644
+--- a/tests/v58/test_reqvar.gd
++++ b/tests/v58/test_reqvar.gd
+@@ -26,6 +26,9 @@ const CrewV58 := preload("res://fps/v58/crew_v58.gd")
+ const Lib := preload("res://tests/merge02/lib.gd")
+ const Sc := preload("res://tests/merge02/scenarios.gd")
+ const Obj := preload("res://fps/v58/objective_v58.gd")
++const Family := preload("res://tests/v70board/family.gd")   # CRV17B item 14
++var fam: Dictionary = {}
++var spawn_error := ""
+ 
+ const EXPECT := {"freeze": "NPC-NOSTICK", "no_e": "BOARD-driver", "no_fwd": "DRIVE20", "no_fire": "FIRE", "off": "SPAWN", "noboard": "NPC-BOARD", "noorders": "NPC-LOOP", "nogun": "NPC-GUN", "stuck": "SWITCH-OFF", "park_off": "PARK-FOUR"}
+ const LOOP := [Vector3(-100.0, 0.0, 60.0), Vector3(-170.0, 0.0, 60.0), Vector3(-170.0, 0.0, 105.0), Vector3(-100.0, 0.0, 105.0)]   # the open floor south of the centre line (the landing zone): a loop of about 260 m
+@@ -66,6 +69,9 @@ func _initialize() -> void:
+ 			arm = s.trim_prefix("--arm=")
+ 		elif s.begins_with("--veh="):
+ 			vid = s.trim_prefix("--veh=")
++			fam = Family.resolve(vid)   # CRV17B item 14 (coyoteboard_v70): a family name (Coyote, Jackrabbit, Antelope, Coywolf, Lobo, Dingo) or id -> its id and factory
++			if String(fam.via) != "":
++				vid = String(fam.vid)
+ 		elif s.begins_with("--seeds="):
+ 			seeds = int(s.trim_prefix("--seeds="))
+ 		elif s.begins_with("--seed0="):
+@@ -203,7 +209,9 @@ func _leave() -> bool:
+ func _make(yaw: float, at_offset := Vector3(25.0, 0.0, 12.0)) -> bool:
+ 	var pp: Vector3 = demo.player.global_position
+ 	var pose := Transform3D(Basis(Vector3.UP, yaw), Vector3(pp.x + at_offset.x, 0.0, pp.z + at_offset.z))
+-	veh = Factory.make(demo, {"variant": vid}, pose)
++	var sp: Array = Family.spawn(demo, fam if not fam.is_empty() else Family.resolve(vid), pose)   # CRV17B item 14: the vehicle's own factory (off: the reqvar factory, as before)
++	veh = sp[0]
++	spawn_error = String(sp[1])
+ 	if veh != null:
+ 		await RI.frames(self, 90)   # the springs settle
+ 	return veh != null
+@@ -239,7 +247,7 @@ func _wall(ahead: float, along_camera := false) -> Node:
+ 
+ func _player_arm() -> void:
+ 	var made: bool = await _make(-PI * 0.5)   # nose toward +x: 40 m of open floor ahead
+-	_check("SPAWN", made and veh != null and demo.veh58.has(veh) and String(veh.actor_id) == vid, "the factory made %s at its pose (error '%s'; in game.veh58 %s; seats %s)" % [vid, Factory.last_error, str(veh != null and demo.veh58.has(veh)), str(_roles()) if veh != null else "-"])
++	_check("SPAWN", made and veh != null and demo.veh58.has(veh) and String(veh.actor_id) == vid, "the factory made %s at its pose (error '%s'; in game.veh58 %s; seats %s)" % [vid, spawn_error, str(veh != null and demo.veh58.has(veh)), str(_roles()) if veh != null else "-"])
+ 	if veh == null:
+ 		return
+ 	if control == "no_e":
+@@ -446,8 +454,10 @@ func _npc_arm() -> void:
+ 			veh = demo.rover
+ 		else:
+ 			var pose := Transform3D(Basis(Vector3.UP, PI * 0.5), Vector3(-100.0, 0.0, 88.0))
+-			veh = Factory.make(demo, {"variant": vid}, pose)
+-		_check("SPAWN", veh != null, tag + "the factory made %s (error '%s')" % [vid, Factory.last_error])
++			var sp2: Array = Family.spawn(demo, fam if not fam.is_empty() else Family.resolve(vid), pose)   # CRV17B item 14
++			veh = sp2[0]
++			spawn_error = String(sp2[1])
++		_check("SPAWN", veh != null, tag + "the factory made %s (error '%s')" % [vid, spawn_error])
+ 		if veh == null:
+ 			return
+ 		await RI.frames(self, 120)
+diff --git a/tests/v70board/family.gd b/tests/v70board/family.gd
+new file mode 100644
+index 00000000..df047d20
+--- /dev/null
++++ b/tests/v70board/family.gd
+@@ -0,0 +1,49 @@
++## CRV17B item 14 (Claude2 13 Dec 2026): the Coyote family in the REQVAR boarding harness (tests/v58/test_reqvar.gd). Test code only. Fiction: a video game.
++## test_reqvar only knew the four reqvar ids and spawned them all through fps/v58/reqvar/factory_v58.gd, so the new buy-menu family could not be
++## run: Coyote (warthog_lrv) and Jackrabbit (mongoose_r5) are made by fps/v58/req/factory_veh.gd, and the player-facing names (Antelope, Coywolf,
++## Lobo, Dingo) were not accepted. resolve() maps a name or id from the buy catalogues (data/v58/req.json, data/v58/reqvar.json) to the canonical
++## vehicle id and its factory; spawn() calls that factory. Switch coyoteboard_v70 (data/v70/crv17b_c2.json); REACH_COYOTEBOARD_V70=off = the old
++## harness (reqvar ids only, reqvar factory only): the red control.
++extends RefCounted
++
++const ReqVar := preload("res://fps/v58/reqvar/factory_v58.gd")
++const ReqVeh := preload("res://fps/v58/req/factory_veh.gd")
++
++
++static func on() -> bool:
++	return load("res://fps/v70/c2b/flags.gd").on("coyoteboard_v70")
++
++
++## {vid, via: reqvar|veh, spawn: {...}, name} for a catalogue name or id; via "" = unknown
++static func resolve(name: String) -> Dictionary:
++	var n := name.strip_edges().to_lower()
++	if not on():
++		return {"vid": name, "via": "reqvar", "spawn": {"variant": name}, "name": name}
++	for path in ["res://data/v58/reqvar.json", "res://data/v58/req.json"]:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(path))
++		var cat: Array = []
++		if d is Dictionary:
++			cat = (d.get("values", {}) as Dictionary).get("catalogue", d.get("catalogue", []))
++		for r in cat:
++			var sp: Dictionary = r.get("spawn", {})
++			var id := String(sp.get("variant", sp.get("vehicle", r.get("id", ""))))
++			if n in [String(r.get("id", "")).to_lower(), String(r.get("name", "")).to_lower(), id.to_lower()]:
++				if sp.has("variant"):
++					return {"vid": id, "via": "reqvar", "spawn": {"variant": id}, "name": String(r.get("name", id))}
++				if String(sp.get("factory", "")).ends_with("factory_veh.gd"):
++					return {"vid": id, "via": "veh", "spawn": {"vehicle": id}, "name": String(r.get("name", id))}
++	return {"vid": name, "via": "", "spawn": {}, "name": name}
++
++
++## [vehicle or null, error text]
++static func spawn(game: Node, f: Dictionary, pose: Transform3D) -> Array:
++	match String(f.get("via", "")):
++		"reqvar":
++			var v = ReqVar.make(game, f.spawn, pose)
++			return [v, ReqVar.last_error]
++		"veh":
++			if not ReqVeh.available(f.spawn):
++				return [null, "factory_veh has no row %s" % str(f.spawn)]
++			var v = ReqVeh.make(game, f.spawn, pose)
++			return [v, "" if v != null else "factory_veh.make returned null"]
++	return [null, "unknown vehicle %s" % String(f.get("vid", ""))]
+diff --git a/tests/v70board/g_family.gd b/tests/v70board/g_family.gd
+new file mode 100644
+index 00000000..322ca03e
+--- /dev/null
++++ b/tests/v70board/g_family.gd
+@@ -0,0 +1,25 @@
++extends SceneTree
++## FAMILY gauge (CRV17B item 14, Claude2 13 Dec 2026). Test code only, headless, no art needed. Fiction: a video game.
++## Each of the six family names resolves (tests/v70board/family.gd) to the vehicle id and factory the buy menu uses, and that factory has the row:
++##   Coyote -> warthog_lrv (factory_veh), Jackrabbit -> mongoose_r5 (factory_veh), Antelope -> gungoose, Coywolf -> warthog_gauss,
++##   Lobo -> warthog_rocket, Dingo -> warthog_troop (reqvar factory, variant on)
++## Red: REACH_COYOTEBOARD_V70=off (the old harness: every name goes to the reqvar factory as a variant id) -> FAIL.
++const WANT := {"Coyote": ["warthog_lrv", "veh"], "Jackrabbit": ["mongoose_r5", "veh"], "Antelope": ["gungoose", "reqvar"], "Coywolf": ["warthog_gauss", "reqvar"], "Lobo": ["warthog_rocket", "reqvar"], "Dingo": ["warthog_troop", "reqvar"]}
++
++
++func _initialize() -> void:
++	var F = load("res://tests/v70board/family.gd")
++	var fails := 0
++	for n in WANT:
++		var f: Dictionary = F.resolve(n)
++		var row_ok := false
++		if String(f.via) == "veh":
++			row_ok = load("res://fps/v58/req/factory_veh.gd").available(f.spawn)
++		elif String(f.via) == "reqvar":
++			row_ok = load("res://fps/v58/reqvar/factory_v58.gd").variant_on(String(f.vid))
++		var ok: bool = String(f.vid) == String(WANT[n][0]) and String(f.via) == String(WANT[n][1]) and row_ok
++		if not ok:
++			fails += 1
++		print("FAMILY %s %s -> %s via %s, factory row %s" % [n, "ok" if ok else "BAD", String(f.vid), String(f.via), str(row_ok)])
++	print("FAMILY: %s (%d) switch %s" % ["PASS" if fails == 0 else "FAIL", fails, OS.get_environment("REACH_COYOTEBOARD_V70")])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70board/ri_famboard.gd b/tests/v70board/ri_famboard.gd
+new file mode 100644
+index 00000000..e5659a2d
+--- /dev/null
++++ b/tests/v70board/ri_famboard.gd
+@@ -0,0 +1,149 @@
++extends SceneTree
++## FAMBOARD (CRV17B item 14, Claude2 13 Dec 2026): E-boarding of the Coyote family in the DESERT game. Fiction: a video game. Test code only.
++## Why a new boot: the REQVAR harness (tests/v58/test_reqvar.gd) drops into the merge02 hangar through tools/realinput/v58_craft_boot.gd drop_in(),
++## which waits for app.tscn's system_view(); on main that is null after 200 frames (laptop run 13 Dec, b0b31650 + CRV17 00 + 16), so the F8
++## hangar drop never happens and every vehicle FAILs at SETUP before any seat. This gauge boots the desert directly (fps/scenes/main.tscn, the
++## Tests menu row v66_desert_play_medium, as tests/v67s4_board/probe_boardcheck.gd does), unpauses it and, for each vehicle:
++##   SPAWN         its own factory (tests/v70board/family.gd: Coyote/Jackrabbit -> fps/v58/req/factory_veh.gd, Antelope/Coywolf/Lobo/Dingo -> reqvar)
++##                 makes it 14 m beside the body on the sand (fixture: the pose), then 90 frames settle
++##   BOARD-<role>  for EVERY seat the vehicle has: the body is put on that seat's boarding point (fixture: no walk, the walk is not the action
++##                 under test; the desert walk route is CRV17 item 16's), a REAL E (Input event) seats it there: possession.seat == the vehicle,
++##                 the vehicle's role == that seat; then a real E gets out again
++## Usage (windowed or headless; needs the vehicle art, so the PC or laptop):
++##   godot --path . --script res://tests/v70board/ri_famboard.gd -- [--veh=Coyote|Jackrabbit|Antelope|Coywolf|Lobo|Dingo|all] [--control=no_e]
++## Lines: FAMBOARD <name> SPAWN|BOARD-<role> ok|BAD ..., FAMBOARD <name>: PASS|FAIL, then FAMBOARD: PASS|FAIL (<n vehicles failed>)
++## Reds: --control=no_e (no E is pressed: every BOARD fails); REACH_COYOTEBOARD_V70=off (the old resolver: no vehicle spawns).
++const RI := preload("res://tools/realinput/ri.gd")
++const UNPAUSE := "res://tests/v66common/unpause_v66.gd"
++const Family := preload("res://tests/v70board/family.gd")
++const ALL := ["Coyote", "Jackrabbit", "Antelope", "Coywolf", "Lobo", "Dingo"]
++var game: Node = null
++var names: Array = ALL
++var control := ""
++var bad_veh := 0
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		var s := String(a)
++		if s.begins_with("--veh=") and s.substr(6).to_lower() != "all":
++			names = [s.substr(6)]
++		elif s.begins_with("--control="):
++			control = s.substr(10)
++	var menu = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	var env := _row_env(menu, "v66_desert_play_medium")
++	for k in env:
++		if OS.get_environment(k) == "":
++			OS.set_environment(k, str(env[k]))
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(900.0).timeout.connect(func(): print("FAMBOARD: FAIL watchdog"); quit(3))
++	_run.call_deferred()
++
++
++func _row_env(o, id: String) -> Dictionary:
++	if o is Dictionary:
++		if String(o.get("id", "")) == id:
++			return o.get("env", {})
++		for x in o.values():
++			var r := _row_env(x, id)
++			if not r.is_empty():
++				return r
++	elif o is Array:
++		for x in o:
++			var r := _row_env(x, id)
++			if not r.is_empty():
++				return r
++	return {}
++
++
++func _roles(v) -> Array:
++	if v.get("hog") != null:
++		return (v.hog.seat_table as Dictionary).keys()
++	var out: Array = []
++	if v.get("seats") is Array:
++		for s in v.seats:
++			out.append(String(s.id))
++	return out
++
++
++func _point(v, role: String) -> Vector3:
++	if v.get("hog") != null:
++		return v.hog.anchor_world(role)
++	if v.get("seats") is Array:
++		for s in v.seats:
++			if String(s.id) == role:
++				return v.to_global((s.boards as Array)[0])
++	return v.to_global(v.board_anchor)
++
++
++func _role_now(v) -> String:
++	if v.get("hog") != null:
++		return String(v.hog.role)
++	return String(v.get("role")) if v.get("role") != null else ""
++
++
++func _put_body(at: Vector3) -> void:   # fixture: the body stands on the boarding point
++	var p = game.player
++	(p as Node3D).global_position = at + Vector3.UP * 0.1
++	if p.get("velocity") != null:
++		p.velocity = Vector3.ZERO
++	(p as Node3D).reset_physics_interpolation()
++
++
++func _e() -> void:
++	if control != "no_e":
++		await RI.tap(self, KEY_E, 3)
++	await RI.frames(self, 25)
++
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	var w := 0
++	while w < 3600 and bool(game.get("paused")):
++		load(UNPAUSE).unpause(game)
++		await physics_frame
++		w += 1
++	if game.has_meta("dropin_v67_state"):   # the drop-in cutscene / fly-in, if any: skipped by the probes' own rule
++		var dn := root.get_node_or_null("DropInV67")
++		if dn != null and dn.has_method("finish"):
++			dn.finish(true)
++	await RI.frames(self, 60)
++	var T = load("res://sim/v66/desert/terrain.gd")
++	for n in names:
++		var f: Dictionary = Family.resolve(String(n))
++		var pp: Vector3 = (game.player as Node3D).global_position
++		var at := Vector3(pp.x + 14.0, 0.0, pp.z + 6.0)
++		at.y = float(T.height_at(at.x, at.z)) + 1.0
++		var sp: Array = Family.spawn(game, f, Transform3D(Basis(Vector3.UP, 0.4), at))
++		var v = sp[0]
++		var fails := 0
++		print("FAMBOARD %s SPAWN %s %s via %s (error '%s')" % [n, "ok" if v != null else "BAD", String(f.vid), String(f.via), String(sp[1])])
++		if v == null:
++			bad_veh += 1
++			print("FAMBOARD %s: FAIL (no vehicle)" % n)
++			continue
++		await RI.frames(self, 90)
++		var roles := _roles(v)
++		if roles.is_empty():
++			fails += 1
++			print("FAMBOARD %s SEATS BAD no seat read from the model" % n)
++		for role in roles:
++			_put_body(_point(v, String(role)))
++			await RI.frames(self, 5)
++			await _e()
++			var ok: bool = game.possession.seat == v and game.possession.mode != "ON_FOOT" and _role_now(v) == String(role)
++			if not ok:
++				fails += 1
++			print("FAMBOARD %s BOARD-%s %s mode %s role %s ('%s')" % [n, role, "ok" if ok else "BAD", game.possession.mode, _role_now(v), str(game.possession.get("message"))])
++			if game.possession.seat == v:
++				await RI.tap(self, KEY_E, 3)   # out again (a real E)
++				await RI.frames(self, 30)
++		print("FAMBOARD %s: %s (%d of %d seats failed)" % [n, "PASS" if fails == 0 else "FAIL", fails, roles.size()])
++		if fails > 0:
++			bad_veh += 1
++		v.queue_free()
++		await RI.frames(self, 10)
++	print("FAMBOARD: %s (%d) control '%s' switch %s" % ["PASS" if bad_veh == 0 else "FAIL", bad_veh, control, OS.get_environment("REACH_COYOTEBOARD_V70")])
++	quit(0 if bad_veh == 0 else 1)

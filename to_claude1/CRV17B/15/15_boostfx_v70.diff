@@ -1,0 +1,132 @@
+diff --git a/data/v66/ffx02/ffx02.json b/data/v66/ffx02/ffx02.json
+index be704790..1190b491 100644
+--- a/data/v66/ffx02/ffx02.json
++++ b/data/v66/ffx02/ffx02.json
+@@ -143,6 +143,7 @@
+    "driver": "propulsion",
+    "sockets_json": "res://assets/v66/ffx02/sockets/bombard.json",
+    "boost": false,
++   "boost_v70": true,
+    "plane": true
+   },
+   "vulture": {
+diff --git a/fps/systems/effects.gd b/fps/systems/effects.gd
+index e527cc1c..e937080d 100644
+--- a/fps/systems/effects.gd
++++ b/fps/systems/effects.gd
+@@ -413,7 +413,9 @@ func tick(dt: float) -> void:
+ 		var demand: float = clampf(craft.velocity.length()/float(craft.tuning.maximum),0,1) if active else 0.0
+ 		var target: float = 1.6 if craft.boost_active else 0.2+demand*0.8 if active else 0.035
+ 		if active and craft.actor_id=="pelican" and not craft.plane_mode():target=0.65 if not craft.boost_active else 1.15
+-		e.burn=lerpf(e.burn,target,1-exp(-9*dt))
++		var bfx: Array = load("res://fps/v70/c2b/boostfx.gd").plume(bool(craft.boost_active), target)   # BOOSTFX_V70 (boostfx_v70): a boosted plume kicks long and fast (off: [target, 9])
++		target = float(bfx[0])
++		e.burn=lerpf(e.burn,target,1-exp(-float(bfx[1])*dt))
+ 		var p: Vector3 = (e.sock as Node3D).global_position if e.has("sock") and is_instance_valid(e.sock) else craft.to_global(e.socket)   # V68 ENGGLOW: the trail starts at the drawn nozzle
+ 		var key: int = 100000+index
+ 		live[key]=true
+diff --git a/fps/v66/ffx02/bind.gd b/fps/v66/ffx02/bind.gd
+index 5aa04c83..f01bfeed 100644
+--- a/fps/v66/ffx02/bind.gd
++++ b/fps/v66/ffx02/bind.gd
+@@ -193,7 +193,7 @@ func command() -> Array:
+ 			thr = float(L.value("hover_hold", 0.67)) + (float(L.value("hover_climb", 0.96)) - float(L.value("hover_hold", 0.67))) * clampf(v.y / 6.0, 0.0, 1.0)
+ 		else:
+ 			thr = lerpf(float(L.value("flight_cruise", 0.55)), 1.0, clampf(Vector2(v.x, v.z).length() / maxf(1.0, float(t.get("maximum", 60.0))), 0.0, 1.0))
+-	var boost: bool = bool(c.get("boost_active")) and bool(row.get("boost", true))
++	var boost: bool = bool(c.get("boost_active")) and load("res://fps/v70/c2b/boostfx.gd").row_boost(row)   # BOOSTFX_V70 (boostfx_v70): the Bombard row's "boost_v70" lets its boost through (off: row "boost")
+ 	return [thr, boost, on]
+ 
+ 
+diff --git a/fps/v70/c2b/boostfx.gd b/fps/v70/c2b/boostfx.gd
+new file mode 100644
+index 00000000..fb448496
+--- /dev/null
++++ b/fps/v70/c2b/boostfx.gd
+@@ -0,0 +1,29 @@
++## BOOSTFX_V70 (CRV17B item 15, Claude2 13 Dec 2026; switch boostfx_v70 in data/v70/crv17b_c2.json, data default ON; env REACH_BOOSTFX_V70=off =
++## the off switch and the red control). Costa: "boost weak, no FX". Fiction: a video game.
++## Read in the code (no art in the cloud): every engine FX path already gets the craft's boost_active, except two:
++##   1. the Bombard (longsword): its FFX-02 row says "boost": false (data/v66/ffx02/ffx02.json), so its propulsion FX never sees the boost. On: the
++##      row's "boost_v70": true lets the boost through (fps/v66/ffx02/bind.gd command()).
++##   2. the generic plume (fps/systems/effects.gd: the Moth / banshee and every craft without its own FX-02 / torch / vulengines engines): boost only
++##      raised the plume's target length from 1.0 (top speed) to 1.6, eased in at 9/s, so a 1.5 s Moth DASH barely showed. On: the boosted target
++##      is BOOST_BURN (2.6 x the rest plume, longer and wider) and it eases in at BOOST_RATE (24/s: full in ~0.1 s), back out at the old rate.
++## Off: both exactly as before. Look not reviewed (no art in the cloud): a clip from behind the craft, boost on vs off, is owed on the laptop.
++extends RefCounted
++
++const BOOST_BURN := 2.6
++const BOOST_RATE := 24.0
++
++
++static func on() -> bool:
++	return load("res://fps/v70/c2b/flags.gd").on("boostfx_v70")
++
++
++## effects.gd: the generic plume's target and ease rate this tick. Off = (the old target, 9.0).
++static func plume(boost: bool, old_target: float) -> Array:
++	if not on() or not boost:
++		return [old_target, 9.0]
++	return [maxf(old_target, BOOST_BURN), BOOST_RATE]
++
++
++## ffx02 bind.gd command(): does this row pass the boost to its engine FX. Off = the row's own "boost".
++static func row_boost(row: Dictionary) -> bool:
++	return bool(row.get("boost", true)) or (on() and bool(row.get("boost_v70", false)))
+diff --git a/tests/v70boostfx/g_boostfx.gd b/tests/v70boostfx/g_boostfx.gd
+new file mode 100644
+index 00000000..199ee0ad
+--- /dev/null
++++ b/tests/v70boostfx/g_boostfx.gd
+@@ -0,0 +1,51 @@
++extends SceneTree
++## BOOSTFX gauge (CRV17B item 15, Claude2 13 Dec 2026). Fiction: a video game. Test code only, headless, <1 s. Logic only: the look needs art.
++##   BOMBARD  the real fps/v66/ffx02/bind.gd command() on a stand-in Bombard (actor longsword, flying, boost burning) with the real FFX-02 row from
++##            data/v66/ffx02/ffx02.json: its boost flag (command()[1]) is true; with boost not burning it is false (no boost FX without the key)
++##   PLUME    the generic plume's burn, stepped at 60 Hz with effects.gd's own line (lerp to fps/v70/c2b/boostfx.gd plume()'s target at its rate)
++##            from steady top speed (1.0): 0.25 s after the boost starts it is >= 2.0 (a visible kick), and with no boost it stays 1.0
++## Red: REACH_BOOSTFX_V70=off -> BOMBARD boost false and PLUME 1.48 at 0.25 s: FAIL. Line: BOOSTFX: PASS|FAIL (n)
++var fails := 0
++
++class FakeCraft extends Node3D:
++	var actor_id := "longsword"
++	var boost_active := false
++	var landed := false
++	var occupied := true
++	var velocity := Vector3(0, 0, -80)
++	var tuning := {"maximum": 120.0}
++
++
++func _check(id: String, ok: bool, why: String) -> void:
++	if not ok:
++		fails += 1
++	print("BOOSTFX %s %s %s" % [id, "ok" if ok else "BAD", why])
++
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/v66/ffx02/ffx02.json"))
++	var row: Dictionary = doc["craft"]["longsword"]
++	var b = load("res://fps/v66/ffx02/bind.gd").new()
++	var c := FakeCraft.new()
++	root.add_child(c)
++	b.craft = c
++	b.row = row
++	b.mode = 1.0
++	c.boost_active = true
++	var on_cmd: Array = b.command()
++	c.boost_active = false
++	var off_cmd: Array = b.command()
++	_check("BOMBARD", bool(on_cmd[1]) and not bool(off_cmd[1]), "row boost %s boost_v70 %s: command boost %s while burning, %s without" % [str(row.get("boost")), str(row.get("boost_v70")), str(on_cmd[1]), str(off_cmd[1])])
++	var BF = load("res://fps/v70/c2b/boostfx.gd")
++	var dt := 1.0 / 60.0
++	var burn := 1.0
++	var calm := 1.0
++	for i in 15:   # 0.25 s
++		var r: Array = BF.plume(true, 1.6)   # effects.gd: target 1.6 while boost_active (old rule), then the helper
++		burn = lerpf(burn, float(r[0]), 1 - exp(-float(r[1]) * dt))
++		var q: Array = BF.plume(false, 1.0)
++		calm = lerpf(calm, float(q[0]), 1 - exp(-float(q[1]) * dt))
++	_check("PLUME", burn >= 2.0 and is_equal_approx(calm, 1.0), "burn 0.25 s into the boost %.2f (rest plume 1.0), no boost %.2f" % [burn, calm])
++	print("BOOSTFX: %s (%d) switch %s" % ["PASS" if fails == 0 else "FAIL", fails, OS.get_environment("REACH_BOOSTFX_V70")])
++	b.free()
++	quit(0 if fails == 0 else 1)
