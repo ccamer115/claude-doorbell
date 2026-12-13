@@ -1,0 +1,221 @@
+--- "/mnt/user-data/uploads/Project Reach - Installation 00/Experiments/x_rebuild_2026-12-12/source/fps/merge02/soldier.gd"	2026-12-13 15:02:11.425503918 +0000
++++ files/fps/merge02/soldier.gd	2026-12-13 14:10:25.183164504 +0000
+@@ -38,6 +38,7 @@
+ const LAYER_HIT := 32
+ const HitBox := preload("res://fps/soldier_draw/hit_box.gd")   # rebuild 6a
+ const SoldierHits := preload("res://fps/soldier_draw/soldier_hits.gd")   # rebuild 6a
++const HitFillV70 := preload("res://fps/v70/hitfill/hitfill.gd")   # V70 HITFILL (hitfill_v70)
+ const WORLD_MASK := 1 | 4
+ 
+ var id := 0
+@@ -202,8 +203,16 @@
+ 	for kn in ["ForearmL", "ForearmR", "ShinL", "ShinR"]:      # V57_2 SOLDIERS: a body with elbows and knees gets forearm and shin boxes too (arm / leg)
+ 		if parts.has(kn):
+ 			hit_parts.append(kn)
++	var fill: Dictionary = HitFillV70.extra(type_id)   # V70 HITFILL: extra boxes {part: rule} for this type (empty when off)
++	var fill_nodes := {}   # V70 HITFILL
++	var built := {}   # V70 HITFILL: part -> [node, box] made so far (extra boxes are trimmed against these)
++	for fn in fill:   # V70 HITFILL: the model's own node of that name (not added to parts: other code compares parts with its tables)
++		var fnode = parts.get(fn) if parts.has(fn) else Loader.find(model, String(fn))   # V70 HITFILL
++		if fnode is Node3D and not hit_parts.has(fn):   # V70 HITFILL
++			hit_parts.append(fn)   # V70 HITFILL
++			fill_nodes[fn] = fnode   # V70 HITFILL
+ 	for pn in hit_parts:
+-		var node: Node3D = parts[pn]
++		var node: Node3D = fill_nodes.get(pn) if fill_nodes.has(pn) else parts[pn]   # V70 HITFILL (was parts[pn])
+ 		var mesh := _first_mesh(node)
+ 		if mesh == null:
+ 			continue
+@@ -211,7 +220,14 @@
+ 		# the mesh node may be offset from the part node (a part is a node with its own mesh in the glTF): express in the part frame
+ 		var to_part: Transform3D = node.global_transform.affine_inverse() * mesh.global_transform
+ 		box = to_part * box
++		if fill_nodes.has(pn):   # V70 HITFILL: an extra box never covers a standard one
++			box = HitFillV70.clip(box, node, fill[pn], built)   # V70 HITFILL
++			if box.size == Vector3.ZERO:   # V70 HITFILL
++				continue   # V70 HITFILL
++		built[pn] = [node, box]   # V70 HITFILL
+ 		var kind := "head" if pn == "Head" else "torso" if pn == "Torso" else "arm" if (pn.begins_with("Arm") or pn.begins_with("Forearm")) else "leg"
++		if fill_nodes.has(pn):   # V70 HITFILL: the data names the kind of an extra box
++			kind = HitFillV70.kind(fill[pn])   # V70 HITFILL
+ 		var body := HitBox.new()   # rebuild 6a: a plain node, tested by soldier_hits.gd (no physics body)
+ 		body.name = "Hit_" + pn
+ 		body.collision_layer = LAYER_HIT
+@@ -219,6 +235,7 @@
+ 		body.set_meta("part", kind)
+ 		body.set_meta("surface", "body")
+ 		body.half = box.size * 0.5
++		body.fill = fill_nodes.has(pn)   # V70 HITFILL
+ 		node.add_child(body)
+ 		body.position = box.get_center()
+ 		if SoldierHits.shadow:   # test only: the old physics box rides the new one (REACH_HITS_SHADOW=1)
+--- "/mnt/user-data/uploads/Project Reach - Installation 00/Experiments/x_rebuild_2026-12-12/source/fps/soldier_draw/hit_box.gd"	2026-12-13 15:02:11.393503916 +0000
++++ files/fps/soldier_draw/hit_box.gd	2026-12-13 14:10:25.178732449 +0000
+@@ -6,6 +6,7 @@
+ 
+ var half := Vector3(0.1, 0.1, 0.1)   ## half the box size, in this node's own frame (the box is centred on the node)
+ var collision_layer := 32             ## 0 = not hittable (a dead soldier's boxes); same meaning as the old body's layer
++var fill := false                     ## V70 HITFILL: an extra box (hitfill_v70); a shot takes it only when it finds no standard box
+ var _rid := RID()
+ 
+ 
+--- "/mnt/user-data/uploads/Project Reach - Installation 00/Experiments/x_rebuild_2026-12-12/source/fps/soldier_draw/soldier_hits.gd"	2026-12-13 15:02:11.329503912 +0000
++++ files/fps/soldier_draw/soldier_hits.gd	2026-12-13 15:06:29.137704519 +0000
+@@ -148,6 +148,9 @@
+ 	var best_t := tmax
+ 	var best_box: Node3D = null
+ 	var best_n := Vector3.ZERO
++	var fill_t := tmax   # V70 HITFILL: nearest extra box, used only when no standard box is found (so a standard hit never changes)
++	var fill_box: Node3D = null   # V70 HITFILL
++	var fill_n := Vector3.ZERO   # V70 HITFILL
+ 	var reach2 := (REACH + MOVE_MARGIN) * (REACH + MOVE_MARGIN)
+ 	for s in _candidates(a, a + seg * tmax):
+ 		if not is_instance_valid(s) or not (s as Node3D).is_inside_tree():
+@@ -160,6 +163,8 @@
+ 		for hb in s.hitboxes:
+ 			if hb == null or not is_instance_valid(hb) or int(hb.collision_layer) & mask == 0:
+ 				continue
++			if best_box != null and hb.get("fill") == true:   # V70 HITFILL: a standard box already won; extra boxes can't matter
++				continue   # V70 HITFILL
+ 			if not exclude.is_empty() and exclude.has(hb.get_rid()):
+ 				continue
+ 			stats.box_tests += 1
+@@ -206,16 +211,71 @@
+ 				var ln := Vector3.ZERO
+ 				ln[ax0] = -signf(d[ax0])
+ 				n = (inv.basis.transposed() * ln).normalized()
++			if hb.get("fill") == true:   # V70 HITFILL
++				if th < fill_t or (fill_box == null and th <= fill_t):   # V70 HITFILL
++					fill_t = th   # V70 HITFILL
++					fill_box = hb   # V70 HITFILL
++					fill_n = n   # V70 HITFILL
++				continue   # V70 HITFILL
+ 			if th < best_t or (best_box == null and th <= best_t):
+ 				best_t = th
+ 				best_box = hb
+ 				best_n = n
++	if best_box == null and fill_box != null and tmax >= 1.0 and _fill_ahead(fill_box, a, seg, fill_t, mask, exclude, server_xf):   # V70 HITFILL
++		fill_box = null   # V70 HITFILL: a standard box of the same soldier lies just past this step's end: a stepped shot reaches it next step, as it did with the switch off
++	if best_box == null and fill_box != null:   # V70 HITFILL: nothing standard on the ray: the extra box takes it
++		best_t = fill_t   # V70 HITFILL
++		best_box = fill_box   # V70 HITFILL
++		best_n = fill_n   # V70 HITFILL
+ 	if best_box == null:
+ 		return {}
+ 	return {"position": a + seg * best_t, "normal": best_n, "collider": best_box, "collider_id": best_box.get_instance_id(),
+ 		"rid": best_box.get_rid(), "shape": 0, "face_index": -1}
+ 
+ 
++## V70 HITFILL: true when a standard box of the extra box's own soldier lies on the line past the segment's end, within FILL_LOOK_M
++## (one body depth). A stepped projectile (bolt, round, grenade) casts short segments: without this it would stop on the extra box one
++## step before the head or arm box behind it that it hits with the switch off. Hitscan rays end at max range, so the look-ahead is moot.
++const FILL_LOOK_M := 2.5
++const FILL_LOOK_PAD := 0.05   ## standard boxes count as this much bigger in the look-ahead: an arcing shot (grenade, shell) bends off the straight line
++static func _fill_ahead(fb: Node3D, a: Vector3, seg: Vector3, t_from: float, mask: int, exclude: Array, server_xf: bool) -> bool:
++	var s = fb.get_meta("m02_soldier", null)
++	if s == null or not is_instance_valid(s):
++		return false
++	var t_to := 1.0 + FILL_LOOK_M / maxf(seg.length(), 1e-6)
++	for hb in s.hitboxes:
++		if hb == null or not is_instance_valid(hb) or hb.get("fill") == true or int(hb.collision_layer) & mask == 0:
++			continue
++		if not exclude.is_empty() and exclude.has(hb.get_rid()):
++			continue
++		var xf: Transform3D = (hb as Node3D).global_transform
++		if server_xf:
++			xf = PhysicsServer3D.body_get_state((hb.get_meta("shadow_body") as CollisionObject3D).get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM)
++		var inv := xf.affine_inverse()
++		var o: Vector3 = inv * a
++		var d: Vector3 = inv.basis * seg
++		var h: Vector3 = hb.half + Vector3.ONE * FILL_LOOK_PAD
++		var t0 := -INF
++		var t1 := INF
++		var miss := false
++		for k in 3:
++			if absf(d[k]) < 1e-12:
++				if o[k] < -h[k] or o[k] > h[k]:
++					miss = true
++					break
++				continue
++			var ta := (-h[k] - o[k]) / d[k]
++			var tb := (h[k] - o[k]) / d[k]
++			t0 = maxf(t0, minf(ta, tb))
++			t1 = minf(t1, maxf(ta, tb))
++			if t0 > t1:
++				miss = true
++				break
++		if not miss and t1 >= maxf(t_from, 1.0) and t0 <= t_to:   # only past this step's end: inside it, a standard box on the ray already won
++			return true
++	return false
++
++
+ ## intersect_shape with soldier boxes (sphere exact; box and capsule as their bounding box, SAT). World results first, then
+ ## soldier boxes nearest first, max_results in all (the old query had the same cap over bodies and boxes together).
+ static func shape(space: PhysicsDirectSpaceState3D, q: PhysicsShapeQueryParameters3D, max_results: int = 32) -> Array[Dictionary]:
+@@ -255,6 +315,8 @@
+ 				continue
+ 			if not q.exclude.is_empty() and q.exclude.has(hb.get_rid()):
+ 				continue
++			if hb.get("fill") == true:   # V70 HITFILL: blasts and shape tests see only the standard boxes, as before
++				continue   # V70 HITFILL
+ 			var xf: Transform3D = (hb as Node3D).global_transform
+ 			var ok := false
+ 			if sphere_r >= 0.0:
+--- "/mnt/user-data/uploads/Project Reach - Installation 00/Experiments/x_rebuild_2026-12-12/source/fps/v67/net/world.gd"	2026-12-13 15:02:12.269503968 +0000
++++ files/fps/v67/net/world.gd	2026-12-13 15:06:29.138425094 +0000
+@@ -1356,7 +1356,10 @@
+ 	var tol := float(L.value("hit_tol_m", 1.0))
+ 	if Vector2(o.x - me.x, o.z - me.z).length() > tol + 1.0 or o.y < me.y - 0.5 or o.y > me.y + 2.6:
+ 		return "not from the body"
+-	if Vector2(e.x - tg.x, e.z - tg.z).length() > tol or e.y < tg.y - 0.4 or e.y > tg.y + 2.4:
++	var top_m := 2.4   # V70 HITFILL: a tall body's boxes reach higher (Highborn 2.6 m; its chest/hump box tops out ~2.63 m)
++	if victim != null and victim.get("def") is Dictionary:   # V70 HITFILL
++		top_m = maxf(top_m, float((victim.get("def") as Dictionary).get("height_m", 0.0)) + 0.15)   # V70 HITFILL
++	if Vector2(e.x - tg.x, e.z - tg.z).length() > tol or e.y < tg.y - 0.4 or e.y > tg.y + top_m:   # V70 HITFILL (was + 2.4)
+ 		return "target not there"
+ 	# the world in between (not bodies: MASK_LOS = the world and parked hulls); a blocker within 0.4 m of the hit point is the hit's own surface
+ 	var q := PhysicsRayQueryParameters3D.create(o, e, 1 | 4)
+--- "/mnt/user-data/uploads/Project Reach - Installation 00/Experiments/x_rebuild_2026-12-12/source/tests/v58/test_covkit.gd"	2026-12-13 15:06:03.537517715 +0000
++++ files/tests/v58/test_covkit.gd	2026-12-13 15:06:35.366376993 +0000
+@@ -130,14 +130,15 @@
+ 			hb_top = maxf(hb_top, (hb as Node3D).global_position.y + (cs0.shape as BoxShape3D).size.y * 0.5)
+ 		_ok("HEIGHT", tid + " hit boxes", absf((hb_top - s.global_position.y) - H) <= 0.03 * H, "boxes reach %.3f m vs %.2f" % [hb_top - s.global_position.y, H])
+ 		var kinds := {}
+-		for hb in s.hitboxes:
++		var std_hb: Array = s.hitboxes.filter(func(x): return x.get("fill") != true)   # V70 HITFILL: count the standard boxes (hitfill_v70 adds extra Chest/Neck/Foot boxes on cov_elite)
++		for hb in std_hb:
+ 			kinds[String((hb as Node).get_meta("part"))] = int(kinds.get(String((hb as Node).get_meta("part")), 0)) + 1
+-		_ok("HITBOX", tid + " count", s.hitboxes.size() == 10 and int(kinds.get("arm", 0)) == 4 and int(kinds.get("leg", 0)) == 4 and kinds.get("head", 0) == 1 and kinds.get("torso", 0) == 1, "%d boxes %s" % [s.hitboxes.size(), str(kinds)])
++		_ok("HITBOX", tid + " count", std_hb.size() == 10 and int(kinds.get("arm", 0)) == 4 and int(kinds.get("leg", 0)) == 4 and kinds.get("head", 0) == 1 and kinds.get("torso", 0) == 1, "%d boxes %s" % [s.hitboxes.size(), str(kinds)])
+ 		var space: PhysicsDirectSpaceState3D = s.get_world_3d().direct_space_state
+ 		var bad := 0
+ 		var wrong: Array = []
+ 		var core_ok := true
+-		for hb in s.hitboxes:
++		for hb in std_hb:   # V70 HITFILL (was s.hitboxes)
+ 			var c: Vector3 = (hb as Node3D).global_position
+ 			var hit: Dictionary = space.intersect_ray(PhysicsRayQueryParameters3D.create(c + Vector3(0.0, 0.0, -3.0), c + Vector3(0.0, 0.0, 3.0), 32))
+ 			var got := "none" if hit.is_empty() else String(hit.collider.get_meta("part", "?"))
+--- "/mnt/user-data/uploads/Project Reach - Installation 00/Experiments/x_rebuild_2026-12-12/source/tests/merge02/test_soldiers.gd"	2026-12-13 15:06:03.541517715 +0000
++++ files/tests/merge02/test_soldiers.gd	2026-12-13 15:06:35.366012056 +0000
+@@ -128,7 +128,8 @@
+ 		var h := top - bottom
+ 		_check("BODY", absf(h - float(def.height_m)) < float(def.height_m) * 0.04, "%s model height %.2f m vs data %.2f m" % [tid, h, float(def.height_m)])
+ 		var want_hb := (6 + (4 if s.parts.has("ShinL") else 0)) if control != "no_hitbox" else 17       # V57_2 SOLDIERS: a body with elbows and knees has forearm and shin boxes too (4 more)
+-		_check("BODY", s.hitboxes.size() == want_hb, "%s has %d hitboxes (want %d: head, torso, 2 arms, 2 legs)" % [tid, s.hitboxes.size(), want_hb])
++		var std_n: int = s.hitboxes.filter(func(x): return x.get("fill") != true).size()   # V70 HITFILL: standard boxes only
++		_check("BODY", std_n == want_hb, "%s has %d hitboxes (want %d: head, torso, 2 arms, 2 legs)" % [tid, std_n, want_hb])
+ 		var kinds := {}
+ 		for hb in s.hitboxes:
+ 			kinds[String((hb as Node).get_meta("part"))] = true
+--- "/mnt/user-data/uploads/Project Reach - Installation 00/Experiments/x_rebuild_2026-12-12/source/tests/v66skin/probe_skin2.gd"	2026-12-13 15:02:11.797503940 +0000
++++ files/tests/v66skin/probe_skin2.gd	2026-12-13 15:06:35.366468368 +0000
+@@ -175,7 +175,7 @@
+ 			gun_surf = (mi as MeshInstance3D).mesh.get_surface_count()
+ 		if s0.gun_node is MeshInstance3D:
+ 			gun_surf = (s0.gun_node as MeshInstance3D).mesh.get_surface_count()
+-	_gate("S2-SETUP", attached == n and sk != null and bound == sk.get_bone_count() - extra_bones and drawn == 2 and gun_surf == 1 and s0.hitboxes.size() == 10 and s0.muzzle != null and is_instance_valid(s0.muzzle),
++	_gate("S2-SETUP", attached == n and sk != null and bound == sk.get_bone_count() - extra_bones and drawn == 2 and gun_surf == 1 and s0.hitboxes.filter(func(x): return x.get("fill") != true).size() == 10 and s0.muzzle != null and is_instance_valid(s0.muzzle),
+ 		"attached %d of %d, bones bound %d of %d, meshes drawn %d (want 2), gun surfaces %d, hit boxes %d, muzzle %s, cleared %d, stats %s" % [attached, n, bound,
+ 		sk.get_bone_count() - extra_bones if sk != null else -1, drawn, gun_surf, s0.hitboxes.size(), str(s0.muzzle != null and is_instance_valid(s0.muzzle)), int(SkinSoldier.stats.cleared_meshes), str(SkinSoldier.stats.why)])
+ 	# DRAWS
