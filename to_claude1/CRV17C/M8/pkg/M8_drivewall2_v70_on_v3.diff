@@ -1,0 +1,208 @@
+diff --git a/data/v70/drivewall2.json b/data/v70/drivewall2.json
+new file mode 100644
+index 00000000..4cebb726
+--- /dev/null
++++ b/data/v70/drivewall2.json
+@@ -0,0 +1,2 @@
++{"_comment": "DRIVEWALL2_V70 (CRV17C M8, review of E1 drivewall_v70): when the host refuses a joiner's drive state, vehnet re-anchors on the host's copy, which the host tick has moved up to extrap_ms (200 ms) ahead along the last velocity with no sweep (vehnet.gd host tick: d.pos + d.vel x age). Near a wall that copy can be past it, so a refusal carried the vehicle through the wall (a joiner could cross any wall in 3 packets; an honest fast driver refused near a wall could be snapped through). Now, with drivewall_v70 also on, the re-anchor point is checked with the same WALL/UNDER test from the last agreed state; if it crosses, the host re-anchors on the last agreed state instead. A clear copy re-anchors exactly as before. Env REACH_DRIVEWALL2_V70=on|off wins; off = the old re-anchor (the red). Does nothing when drivewall_v70 is off. Reader fps/v70/drivewall2/drivewall2.gd; gauge tests/v70drivewall/drivewall2.gd. Fiction: a video game.",
++ "flags": {"drivewall2_v70": true}}
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index b0789341..ff1ed522 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -934,7 +934,7 @@ func _host_drive(from: int, b: StreamPeerBuffer) -> void:
+ 		# refused. Consume the seq (an older in-flight state must not be judged again) and re-anchor on where the host's copy really is, which is
+ 		# where the correction will put the joiner: no extrapolation away from it, and the next state is judged from there, not from a stale pose.
+ 		d.seq = seq
+-		var auth: Vector3 = (v as Node3D).global_position
++		var auth: Vector3 = load("res://fps/v70/drivewall2/drivewall2.gd").anchor(v as Node3D, d.last_ok_pos, (v as Node3D).global_position)   # DRIVEWALL2_V70 (CRV17C M8): not past a wall (off: the copy as is)
+ 		d.pos = auth
+ 		d.vel = Vector3.ZERO
+ 		d.spin = Vector3.ZERO
+diff --git a/fps/v70/drivewall2/drivewall2.gd b/fps/v70/drivewall2/drivewall2.gd
+new file mode 100644
+index 00000000..a9556956
+--- /dev/null
++++ b/fps/v70/drivewall2/drivewall2.gd
+@@ -0,0 +1,35 @@
++## DRIVEWALL2_V70 (CRV17C M8): a refused joiner drive state re-anchors on the host's copy only if the copy did not cross the world since the last
++## agreed state (vehnet _host_drive refusal block). See data/v70/drivewall2.json. Env REACH_DRIVEWALL2_V70=on|off wins (read on every call). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/drivewall2.json"
++const DriveWall := preload("res://fps/v70/drivewall/drivewall.gd")
++static var _d = null
++static var held := 0   ## gauges: re-anchors moved back to the last agreed state
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_DRIVEWALL2_V70").strip_edges().to_lower()
++	if env == "on":
++		return true
++	if env == "off":
++		return false
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return bool((_d.get("flags", {}) as Dictionary).get("drivewall2_v70", false))
++
++
++## The point the host re-anchors on after a refusal: the copy `auth`, unless the move last_ok -> auth crosses the world (then last_ok).
++## Off, or drivewall_v70 off: auth unchanged (the old rule). Uses DriveWall's own tests without touching its gauge counters.
++static func anchor(v: Node3D, last_ok: Vector3, auth: Vector3) -> Vector3:
++	if not on() or not DriveWall.on():
++		return auth
++	var why := DriveWall._under(last_ok, auth)
++	if why == "":
++		why = DriveWall._wall(v, last_ok, auth)
++	if why == "":
++		return auth
++	held += 1
++	print("VEHNET host: the refused vehicle's copy was past the world (%s): back to the last agreed state" % why)
++	return last_ok
+diff --git a/tests/v70drivewall/drivewall2.gd b/tests/v70drivewall/drivewall2.gd
+new file mode 100644
+index 00000000..f8f97cba
+--- /dev/null
++++ b/tests/v70drivewall/drivewall2.gd
+@@ -0,0 +1,140 @@
++## DRIVEWALL2 gauge (CRV17C M8, 13 Dec): a refused joiner drive state must not re-anchor the vehicle past a wall or under the ground.
++## Real fps/v67/vehnet/vehnet.gd _host_drive fed real T_VDRIVE packets; the host tick's extrapolation line (vehnet.gd: d.pos + d.vel x age, age <= extrap_ms)
++## is run as written between packets. Harness = E1's tests/v70drivewall/drivewall.gd (stand-in vehicle layer 4, wall layer 1, flat ground sampler at 0),
++## except that the host copy is NOT put back by the gauge after a refusal (the real host doesn't).
++##   CROSS   accepted state 0.8 m before a 0.4 m wall at 40 m/s toward it, 0.2 s silence, a refused state: ON the host stays on the near side;
++##           red: re-anchored past the wall (x 17) and the next state there is taken (CROSSED)
++##   UNDERX  accepted state 1 m up at 40 m/s straight down, 0.2 s, a refused state: ON stays above ground; red: anchored 7 m under it
++##   OPEN    the same in open ground (copy clear): re-anchored on the copy exactly as before                                (ON and OFF)
++##   SIDE    refused while moving parallel to the wall 0.3 m from it: re-anchored on the copy as before                      (ON and OFF)
++## Green: env unset (data default ON). Red: REACH_DRIVEWALL2_V70=off. Run: godot --headless --path <tree> -s res://tests/v70drivewall/drivewall2.gd
++## Fiction: a video game. Test code only.
++extends SceneTree
++
++const VN_PATH := "res://fps/v67/vehnet/vehnet.gd"
++const T := preload("res://sim/v66/desert/terrain.gd")
++const DW := preload("res://fps/v70/drivewall/drivewall.gd")
++const DW2 := preload("res://fps/v70/drivewall2/drivewall2.gd")
++var vn: Node
++var veh: CharacterBody3D
++var seq := 0
++var fails: Array = []
++var rows := 0
++
++
++func _row(name: String, ok: bool, detail: String) -> void:
++	rows += 1
++	print("DRIVEWALL2 ROW %s %s %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		fails.append(name)
++
++
++func _box(parent: Node, cls, layer: int, pos: Vector3, size: Vector3, nm: String) -> CollisionObject3D:
++	var b: CollisionObject3D = cls.new()
++	b.name = nm
++	b.collision_layer = layer
++	b.collision_mask = 0
++	var cs := CollisionShape3D.new()
++	var sh := BoxShape3D.new()
++	sh.size = size
++	cs.shape = sh
++	b.add_child(cs)
++	parent.add_child(b)
++	b.global_position = pos
++	return b
++
++
++## the joiner's T_VDRIVE as vehnet sends it; returns true if the host took it
++func _send(p: Vector3, vel := Vector3(0, 0, 5)) -> bool:
++	var d: Dictionary = vn.drive[0]
++	d.last_ok_ms = vn.now_ms() - 100   # 0.1 s since the last agreed state (60 Hz drive with loss): jump allowance 50 * 0.1 + 2.5 = 7.5 m
++	seq += 1
++	var b := StreamPeerBuffer.new()
++	b.put_u8(32)
++	b.put_u16(0)
++	b.put_u32(seq)
++	vn._put_state(b, p, Quaternion.IDENTITY, vel)
++	for c in 3:
++		b.put_16(0)
++	b.seek(1)
++	var before: int = vn.drive_refused
++	var anchor = d.last_ok_pos
++	vn._host_drive(2, b)
++	var took: bool = (d.last_ok_pos as Vector3).is_equal_approx(p)
++	if took:
++		veh.global_position = p        # the host applies the agreed state (on a refusal the copy stays where the host tick put it)
++	return took and vn.drive_refused == before
++
++
++func _place(p: Vector3) -> void:
++	veh.global_position = p
++	var d: Dictionary = vn.drive[0]
++	d.last_ok_pos = p
++	d.pos = p
++	d.corr_until_ms = 0
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++## vehnet host tick, the joiner-driven line: the copy goes ahead of the last state by its velocity (age <= extrap_ms), no sweep
++func _tick(age_s: float) -> void:
++	var d: Dictionary = vn.drive[0]
++	var age: float = clampf(age_s, 0.0, float(vn.val("extrap_ms", 200)) / 1000.0)
++	veh.global_transform = Transform3D(Basis(d.rot as Quaternion), (d.pos as Vector3) + (d.vel as Vector3) * age)
++
++
++## accepted state at p0 with velocity vel, `quiet` s with no packet, then a refused state `bad` (velocity bad_vel). Returns the re-anchor point.
++func _scene(p0: Vector3, vel: Vector3, quiet: float, bad: Vector3, bad_vel: Vector3) -> Vector3:
++	_place(p0 - vel.normalized() * 1.0)
++	var a := _send(p0, vel)
++	_tick(quiet)
++	var copy := veh.global_position
++	var b := _send(bad, bad_vel)
++	var anc: Vector3 = vn.drive[0].last_ok_pos
++	print("DRIVEWALL2 scene from %s vel %s: accepted=%s, copy %s, refused=%s, re-anchored %s" % [str(p0), str(vel), a, str(copy), not b, str(anc)])
++	return anc
++
++
++func _run() -> void:
++	T.loaded = true
++	T.n = 4
++	T.step = 4000.0
++	T.half = 6000.0
++	T.offset_m = 0.0
++	T.code_m = 1.0
++	T.codes = PackedByteArray()
++	T.codes.resize(32)
++	var w := Node3D.new()
++	root.add_child(w)
++	veh = _box(w, CharacterBody3D, 4, Vector3(0, 1, 0), Vector3(2.5, 1.6, 4.5), "Bull") as CharacterBody3D
++	_box(w, StaticBody3D, 1, Vector3(10.0, 2.0, 0.0), Vector3(0.4, 4.0, 20.0), "Wall")   # x 9.8 .. 10.2, z -10 .. 10
++	vn = load(VN_PATH).new()
++	vn.name = "VehNetV67"
++	w.add_child(vn)
++	vn.set_process(false)
++	vn.set_physics_process(false)
++	vn.list = [veh]
++	vn.drive[0] = {"peer": 2, "seq": 0, "pos": veh.global_position, "rot": Quaternion.IDENTITY, "vel": Vector3.ZERO, "spin": Vector3.ZERO, "rx_ms": 0,
++		"last_ok_pos": veh.global_position, "last_ok_ms": 0, "corr_until_ms": 0}
++	await physics_frame
++	await physics_frame
++	print("DRIVEWALL2 switch drivewall2_v70=%s drivewall_v70=%s extrap_ms=%s" % [DW2.on(), DW.on(), str(vn.val("extrap_ms", 200))])
++	# CROSS: 9.0 toward the wall at 40 m/s; refused step through it; then the state beyond is offered
++	var anc := _scene(Vector3(9.0, 1, 0), Vector3(40, 0, 0), 0.2, Vector3(11.0, 1, 0), Vector3(40, 0, 0))
++	var next_ok := _send(anc + Vector3(1.0, 0, 0), Vector3(5, 0, 0))
++	var agreed: Vector3 = vn.drive[0].last_ok_pos
++	_row("CROSS", anc.x < 9.8 and agreed.x < 9.8, "re-anchored x=%.2f, next state taken=%s, agreed x=%.2f (wall 9.8..10.2) -> %s" % [anc.x, next_ok, agreed.x, "CROSSED" if agreed.x > 10.2 else "HELD"])
++	# UNDERX: 1 m up, 40 m/s straight down (copy 7 m under the ground after 0.2 s)
++	anc = _scene(Vector3(0, 1, 200), Vector3(0, -40, 0), 0.2, Vector3(0, -9, 200), Vector3(0, -40, 0))
++	_row("UNDERX", anc.y > -2.0, "re-anchored y=%.2f (ground 0, under_m 2)" % anc.y)
++	# OPEN: open ground, a too-fast state refused; the copy (8 m ahead) is clear -> re-anchored on it as before
++	anc = _scene(Vector3(0, 1, 100), Vector3(40, 0, 0), 0.2, Vector3(2, 1, 100), Vector3(200, 0, 0))
++	_row("OPEN", absf(anc.x - 8.0) < 0.01, "re-anchored x=%.2f (copy at 8.00, unchanged rule)" % anc.x)
++	# SIDE: parallel to the wall 0.3 m off its face, a too-fast state refused: copy clear -> re-anchored on it as before
++	anc = _scene(Vector3(9.5, 1, -8), Vector3(0, 0, 40), 0.2, Vector3(9.5, 1, -6), Vector3(0, 0, 200))
++	_row("SIDE", absf(anc.z - 0.0) < 0.01 and absf(anc.x - 9.5) < 0.01, "re-anchored (%.2f, %.2f) (copy at 9.50, 0.00, unchanged rule)" % [anc.x, anc.z])
++	print("DRIVEWALL2 held=%d host_refused=%d" % [DW2.held, vn.drive_refused])
++	print("DRIVEWALL2 RESULT %s rows=%d%s" % ["PASS" if fails.is_empty() else "FAIL", rows, "" if fails.is_empty() else " " + " ".join(fails)])
++	quit(0 if fails.is_empty() else 1)
