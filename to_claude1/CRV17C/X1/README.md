@@ -15,6 +15,62 @@ Fiction: a video game. Base tree: 8d973774 + I5 v3 + main 895bbfae (+ B7 bounce 
   - Worst collision bodies 280 -> **342**.
   - Without F4: +44 draws, +2.09 M triangles, worst bodies 301.
 
+## FOLLOW-UP 13 Dec ~20:20Z (terrain-plan ruling 19:38Z, points 2, 3, 5, 6): T5 moved, F3 write-up corrected, per-switch costs
+T1_ALL.diff is regenerated (same 33 files; only data/v70/ringtor/tors.json changed) and applies clean on the base. Files: followup_T5/.
+
+### Point 2: T5 moved (data only, tors.json)
+- **New T5: (528, -1,133), bearing 25.0°, 1,250 m out, ground 101.5 m.** Old: (1,020, -1,140), bearing 41.8°, 1,529 m.
+- How it was placed (t5_place.py; rerunning it gives the same file):
+  - Searched bearing 15-25° every 0.5° and 1,200-1,500 m every 10 m, using the same site tests as F5's tor_place.py.
+  - Required ≥ 50 m from every foot spoke and every tank lane (Wraith and Ghost corridors).
+  - Required ≥ 290 m from the Salt Pan centre (0, -800): pad_m 250 plus the 40 m band rule from the ringstrip gauge.
+  - Of 651 spots in the box, 219 failed on lanes and 173 on occupied ground.
+  - Among the rest, it picked the spot seen by the most gauge spots that see fewer than 3 landmarks.
+- **Clearances:** nearest foot spoke 428 m (0° and 45°), nearest tank lane 149 m, Salt Pan centre 624 m (334 m past the band), nearest other tor 329 m (T3).
+- It sits on the far edge of the allowed box (25°), because that is where it is seen most.
+- **In-game tor gauge** (tests/v70ringtor, live Rim v4 heights): PASS with the switch on: T5 25.9 m tall, 0 floating base pieces, W/N sector, props 33,510. FAIL with it off (the red).
+
+### Point 3: T3 stays
+- T3 already sits 28 m off the old T1-T5 line.
+- Moving it a further 20, 25, 30, 35 or 40 m (perpendicular, away from the line) lands on occupied ground in every case (occ2 within 30 m), so T3 does not move.
+- With T5 gone from bearing 42°, the three-in-a-line look is broken anyway. T1 and T3 alone are now 256 m apart on bearings 40° and 39°.
+
+### Point 6: q1_check and the F5 gauge after the move (q1/, q1_table.md; pre-move in q1_preT5/)
+- **Landmark spacing median: 284.5 m -> 275.6 m** (PASS, better).
+- **Landmarks visible within 1.5 km, p10 of spots: 3.0 -> 2.0 (FAIL).** F5 goes from 2/2 to 1/2 in every arm with F5 on.
+  - Gauge spots seeing fewer than 3 landmarks: 26 of 200. 14 of them are in the 45-90° sector that the old T5 covered.
+  - F5's README had already called this margin thin. No spot in the ruled box wins it back: the best gain there is 7 spots.
+  - Nothing else moved: every other q1 row is unchanged in all 5 rerun arms, except one F6 sightline median (F4+F5: 197 -> 198 m).
+- **Option, measured, NOT in T1_ALL.diff: a 9th tor, T9, at (1,860, 60).**
+  - Bearing 92°, 1,861 m out, ground 57.1 m, 150 m from the nearest spoke, 57 m from the nearest tank lane.
+  - With T9, F5 is back to PASS 2/2: spacing 282.8 m, p10 3.0 (followup_T5/q1_F5_with_T9_option.txt; tors_OPTION_T9.json).
+  - Inside F5's own W/N sectors (pocket B's 30-90° excluded), the best 9th tor gains only 2 spots (t9_place.py). T9 sits in the E, at the far edge of the area pocket B ("NE/E") may claim.
+  - Cost: +4 instances, +4 nav bodies, about +0.01 M triangles.
+  - The tor gauge's count must change to 9 tors / +36 props if it is taken.
+  - Alternative: accept F5 at 1/2 until the pocket B route lands, since its layered rock and the T1/T3 gate posts are landmarks in exactly that sector.
+  - **This is the terrain-plan owner's call.**
+
+### Point 5: F3's write-up corrected
+- CRV17C/T1/F3/README.md now opens with a CORRECTION box: +1.98 M ring triangles (6.01 -> 7.99 M, +33 %, from data).
+- It also states that **F3 does NOT go ON, not even Monday, before the PC frame-time row passes.**
+- The counts section now has the triangle line. PC row 1 asks for rendered primitives, and names cliff mix weight 0 as the first lever if the row fails.
+- The SHA256 is updated. The old README is in followup_T5/F3_README_before.md.
+
+### Cost per switch (each switch alone vs today, from data; counts.py, S3 rules; T5 move changes none of these)
+| switch | rock instances in ring | rock MultiMeshes, map (touching ring) = draws | ring LOD0 triangles | worst collision bodies within 300 m |
+|---|---|---|---|---|
+| today | 4,873 | 244 (27) | 6.01 M | 280 at (1,925, -125) |
+| F2 ringstrip | +0 | +0 (+0) | +0 | **+21** (301 at (550, 75): moved rocks bunch off the lanes) |
+| F3 ringvar | +0 | **+36 (+36)** | **+1.98 M** | +0 |
+| F4 ringcover (OFF) | **+728** | +0 (+0) | +0.88 M | **+39** (319 at (525, 125)) |
+| F5 ringtor | +32 | +8 (+8) | +0.09 M | +0 (8 tors x 4 bodies, none in the worst cell) |
+| rockbake | 0 | 0 (it is one texture in the existing ground shader) | 0 | 0 |
+| ALL without F4 (the Monday set) | +32 | +44 (+44) | +2.09 M | +21 (301) |
+| ALL incl. F4 | +760 | +44 (+44) | +3.29 M | +62 (342) |
+
+- Draws here are MultiMeshes, one per (mesh, 2,048 m cell). Each also has a shadow pass. Frame time is not measured in the cloud.
+- F3 is about 95 % of the Monday set's triangle cost.
+
 ## Apply (Q1 order: F2, F4, F5, F3, then rockbake) (logs/apply.log)
 | step | diff (sha8) | result |
 |---|---|---|
@@ -52,7 +108,8 @@ Fiction: a video game. Base tree: 8d973774 + I5 v3 + main 895bbfae (+ B7 bounce 
 | F3 sizes / stand class (>= 200 / >= 400) | 9 / 0 | 9 / 0 | **1758 / 2462** | 9 / 0 | 9 / 0 | **1749 / 2488** | 9 / 0 | 9 / 0 | **1749 / 2488** | **1749 / 2488** |
 | F4 hops > 54 m (<= 0.1) | 0.237 | 0.434 | 0.237 | **0.025** | 0.237 | 0.434 | 0.434 | **0.025** | 0.434 | 0.189 |
 | F4 worst hop / p90 (<= 120 / 60 m) | 556 / 124 | 756 / 232 | 556 / 124 | 502 / **28** | 556 / 124 | 756 / 232 | 756 / 232 | 502 / **28** | 756 / 232 | 600 / 82 |
-| F5 spacing median / p10 seen (<= 300 / >= 3) | 408 / 1 | 408 / 1 | 408 / 1 | 408 / 1 | **285 / 3** | 408 / 1 | **285 / 3** | **285 / 3** | **285 / 3** | **285 / 3** |
+| F5 spacing median / p10 seen (<= 300 / >= 3), T5 as first placed | 408 / 1 | 408 / 1 | 408 / 1 | 408 / 1 | **285 / 3** | 408 / 1 | **285 / 3** | **285 / 3** | **285 / 3** | **285 / 3** |
+| F5 after the T5 move (20:15Z) | | | | | **276** / 2 FAIL | | **276** / 2 FAIL | **276** / 2 FAIL | **276** / 2 FAIL | **276** / 2 FAIL |
 | F6 rays > 400 m (<= 0.12) | 0.236 | 0.240 | 0.237 | 0.228 | 0.234 | 0.237 | 0.238 | 0.226 | 0.235 | 0.229 |
 | RW second level 30 m (0.2-0.3) | 0.060 | 0.060 | 0.060 | 0.060 | 0.066 | 0.060 | 0.066 | 0.066 | 0.066 | 0.066 |
 | RW sector A second level (<= 0.15) | **0.006** | **0.006** | **0.006** | **0.006** | **0.014** | **0.006** | **0.014** | **0.014** | **0.014** | **0.014** |

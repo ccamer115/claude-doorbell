@@ -1,5 +1,7 @@
 # T1 F3: rock variety in the battle ring (ringvar_v70), DEFAULT OFF
 
+> **CORRECTION (13 Dec ~20:10Z, X1 follow-up, terrain-plan ruling 19:38Z):** turning F3 on adds about **+1.98 M triangles in the ring** (6.01 M -> 7.99 M, +33 %; CRV17C/X1 counts.py, LOD0 triangles of every rock instance inside r <= 2,000 m, computed from data, not a frame measurement). The shrunken outcrop and cliff meshes carry far more triangles per rock than the boulders they replace. This write-up first said only "+36 MultiMeshes" and left triangles unmeasured. **F3 does NOT go ON, not even Monday, before a PC frame-time row (row 1 below) passes.** Per-switch costs: CRV17C/X1/README.md.
+
 Delivered 13 Dec 2026 19:08Z (cloud). This is Monday work. It sits on top of v3 (STACK_all_v3_on_8d973774.diff, sha 61f92b37) and does not touch the cut stack. It is terrain pass 1, looks only, per Claude1's rulings of 19:03Z: no height stamps, and positions, counts and nav flags stay the same.
 
 ## What it does
@@ -37,13 +39,14 @@ The real reader runs in Godot on the real props.json (`tests/v70ringvar/ringvar_
 - **Instances per mesh** (whole map, off -> on): sail 12,472 -> 11,114; cleat 7,135 -> 6,809; table 7,099 -> 6,729; keel 165 -> 725; saddle 190 -> 654; stair 195 -> 692; ramp 33 -> 230; brow 31 -> 187; flute 37 -> 217. Total unchanged (33,478 props).
 - **Rock MultiMeshes:** 244 -> 280 (+36: 9 meshes × the 4 cells the ring touches). The new 36 are all culled at 900 m.
 - **Visible worst case:** about 36 more draws near Anvil (plus their shadow pass), against the 2,000 scene ceiling.
-- **Not measured (owed to the PC, rows below):** GPU cost of the bigger outcrop and cliff meshes (more triangles per rock than a boulder) and the real draw and ms delta.
+- **Triangles (added 20:10Z, X1):** ring LOD0 triangles 6.01 M -> **7.99 M (+1.98 M, +33 %)** when ON, from data. This is the biggest cost of F3, larger than the draw delta.
+- **Not measured (owed to the PC, rows below):** the real frame-time, primitive and draw delta.
 
 ## PLAY_SAFE line
 `set REACH_RINGVAR_V70=off`. The switch is already off in data, so the line guards against a later flip. P1's make_playsafe reports OK_DEFAULT_OFF either way.
 
-## PC rows owed (in order; the switch stays OFF until rows 1 and 2 pass)
-1. **Draw/perf row:** same perf_game walk as the reference pck, plus a slow 360° pan from the Anvil wall top and a flyover at r 1,000 m. Run A `REACH_RINGVAR_V70=off` vs B `=on`. Record draw calls, primitives and frame ms. Pass: draw delta <= +60 and frame delta <= +0.3 ms.
+## PC rows owed (in order; the switch stays OFF, Monday included, until rows 1 and 2 pass)
+1. **Draw/perf row:** same perf_game walk as the reference pck, plus a slow 360° pan from the Anvil wall top and a flyover at r 1,000 m. Run A `REACH_RINGVAR_V70=off` vs B `=on`. Record draw calls, **rendered primitives** and frame ms (expect about +2 M primitives in the ring from data). Pass: draw delta <= +60 and frame delta <= +0.3 ms. If it fails, setting the ramp/brow/flute (cliff) mix weights to 0 in data is the first lever.
 2. **No-snag row:**
    - On foot: sprint along 3 foot lanes and crouch and stand behind 10 scaled sails and tilted cliff stand-ins.
    - Warthog at 20 m/s through the 90° and 180° sectors.

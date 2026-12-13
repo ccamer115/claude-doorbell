@@ -14,8 +14,8 @@
 | F4 cover hops > 54 m (6 s sprint) on foot routes | <= 0.1 | 0.237 | 0.434 | 0.237 | **0.025** | 0.237 | 0.434 | 0.189 |
 | F4 worst cover hop on a foot route (m) | <= 120.0 | 556.000 | 756.000 | 556.000 | 502.000 | 556.000 | 756.000 | 600.000 |
 | F4 p90 cover hop (m) | <= 60.0 | 124.000 | 231.600 | 124.000 | **28.000** | 124.000 | 231.600 | 82.000 |
-| F5 landmark nearest-neighbour spacing, median (m) | <= 300.0 | 408.092 | 408.092 | 408.092 | 408.092 | **284.530** | **284.530** | **284.530** |
-| F5 landmarks visible within 1.5 km, p10 of spots | >= 3 | 1.000 | 1.000 | 1.000 | 1.000 | **3.000** | **3.000** | **3.000** |
+| F5 landmark nearest-neighbour spacing, median (m) | <= 300.0 | 408.092 | 408.092 | 408.092 | 408.092 | **275.585** | **275.585** | **275.585** |
+| F5 landmarks visible within 1.5 km, p10 of spots | >= 3 | 1.000 | 1.000 | 1.000 | 1.000 | 2.000 | 2.000 | 2.000 |
 | F6 sightline rays past 400 m | <= 0.12 | 0.236 | 0.240 | 0.237 | 0.228 | 0.234 | 0.235 | 0.229 |
 | F6 sightline median (m), keep in 120-250 | 120.0-250.0 | **202.000** | **206.000** | **202.000** | **198.000** | **200.000** | **202.000** | **198.000** |
 | F6 open share (64 m blocks < 3 objects), keep 60-75 % | 0.6-0.75 | **0.727** | **0.736** | **0.727** | **0.702** | **0.724** | **0.733** | **0.706** |
@@ -26,6 +26,8 @@
 | RW distinct least-cost tank paths from 16 bearings | <= 8 | 15 | 15 | 15 | 15 | 15 | 15 | 15 |
 | RW sightline rays past 400 m | <= 0.12 | 0.236 | 0.240 | 0.237 | 0.228 | 0.234 | 0.235 | 0.229 |
 
+After the T5 move (13 Dec ~20:15Z). Pre-move outputs: q1_preT5/.
+
 today: F1 FAIL (1/6); F2 FAIL (0/2); F3 FAIL (0/4); F4 FAIL (0/3); F5 FAIL (0/2); F6 FAIL (2/3); RW FAIL (1/6)
 
 F2: F1 FAIL (0/6); F2 PASS (2/2); F3 FAIL (0/4); F4 FAIL (0/3); F5 FAIL (0/2); F6 FAIL (2/3); RW FAIL (1/6)
@@ -34,8 +36,8 @@ F3: F1 FAIL (1/6); F2 FAIL (0/2); F3 PASS (4/4); F4 FAIL (0/3); F5 FAIL (0/2); F
 
 F4: F1 FAIL (1/6); F2 FAIL (0/2); F3 FAIL (0/4); F4 FAIL (2/3); F5 FAIL (0/2); F6 FAIL (2/3); RW FAIL (1/6)
 
-F5: F1 FAIL (1/6); F2 FAIL (0/2); F3 FAIL (0/4); F4 FAIL (0/3); F5 PASS (2/2); F6 FAIL (2/3); RW FAIL (1/6)
+F5: F1 FAIL (1/6); F2 FAIL (0/2); F3 FAIL (0/4); F4 FAIL (0/3); F5 FAIL (1/2); F6 FAIL (2/3); RW FAIL (1/6)
 
-ALL_noF4: F1 FAIL (1/6); F2 PASS (2/2); F3 PASS (4/4); F4 FAIL (0/3); F5 PASS (2/2); F6 FAIL (2/3); RW FAIL (1/6)
+ALL_noF4: F1 FAIL (1/6); F2 PASS (2/2); F3 PASS (4/4); F4 FAIL (0/3); F5 FAIL (1/2); F6 FAIL (2/3); RW FAIL (1/6)
 
-ALL: F1 FAIL (1/6); F2 FAIL (1/2); F3 PASS (4/4); F4 FAIL (0/3); F5 PASS (2/2); F6 FAIL (2/3); RW FAIL (1/6)
+ALL: F1 FAIL (1/6); F2 FAIL (1/2); F3 PASS (4/4); F4 FAIL (0/3); F5 FAIL (1/2); F6 FAIL (2/3); RW FAIL (1/6)
