@@ -9,3 +9,10 @@ Each its own switch (e.g. ringstrip_v70, ringvar_v70, ringcover_v70, ringtor_v70
 1. Height stamps allowed in PASS 2 only: shallow washes 1.5-2.5 m and small bowls, inside a test pocket, behind its own switch. Pass 1 stays looks-only.
 2. The five pockets (N salt pan, NE rock neck + gate posts, SE canyon, S butte, W wrecks + stilt huts) REPLACE uniform belts. F1 belts only appear where a pocket calls for a neck or shelf. F1 still HELD until Costa answers.
 3. Add 4 gauges to q1_check.py: ring-wide target (second level within 30 m on 20-30% of fight ground; today 4.9%) plus the three other gauges listed in MAPSTUDY3_SUMMARY section 5.
+
+## N1c CANCELLED (coordinator): the PC buy lane diff-03 already fixes the vehnet bool(null) error and lands before the freeze. Stop S5 packaging; keep your S5 diagnosis as a cross-check.
+
+## U1 (replaces S5 for that thread) M8 follow-up: rocks around joiner vehicles (Monday)
+M8's Monday option: stream collision rocks around joiner vehicles so fail-open past 300 m is no longer a hole. Design + diff behind a switch (default OFF), gauge seen failing once, cost in collision bodies (use S3 counts), PLAY_SAFE line. CRV17C/U1/.
+## U2 diff-03 conflict check (when the file arrives)
+Coordinator will push the PC buy lane diff-03 (vehnet fix) to sync to_claude2/BUYLANE/. Check it applies on N1b (drivewall2 also edits vehnet _host_drive) and report fuzz/conflicts. CRV17C/U2/.
