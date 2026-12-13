@@ -1,0 +1,181 @@
+diff --git a/data/v70/saveblobsha.json b/data/v70/saveblobsha.json
+new file mode 100644
+index 00000000..150dc22b
+--- /dev/null
++++ b/data/v70/saveblobsha.json
+@@ -0,0 +1,2 @@
++{"_comment": "CRV17C E9 SAVEBLOBSHA (13 Dec 2026): save.json carries a sha256 of its blob and a damaged one is refused before decoding; older saves (no key) load as before. Env REACH_SAVEBLOBSHA_V70=on|off wins; PLAY_SAFE sets it off. Fiction: a video game.",
++ "flags": {"saveblobsha_v70": true}}
+diff --git a/fps/v70/saveblobsha/saveblobsha.gd b/fps/v70/saveblobsha/saveblobsha.gd
+new file mode 100644
+index 00000000..217c577a
+--- /dev/null
++++ b/fps/v70/saveblobsha/saveblobsha.gd
+@@ -0,0 +1,48 @@
++## V70 SAVEBLOBSHA switch (CRV17C E9; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
++## Env REACH_SAVEBLOBSHA_V70=on|off wins; otherwise data/v70/saveblobsha.json flags.saveblobsha_v70 (true). Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/saveblobsha.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SAVEBLOBSHA_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("saveblobsha_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## CRV17C E9: the save envelope's blob carried no check sum (only the V59 on-foot section had one), so a damaged save.json decoded into whatever
++## bytes_to_var made of it. On: write() adds "blob_sha" (sha256 of the stored blob, after any compression) AFTER blob_b64 (the LOAD list's meta
++## prefix is unchanged); load_root() refuses a save whose blob does not match, before anything is decoded. A save without the key (every older save)
++## loads exactly as before. Off: no key written, none checked.
++static func sha(blob: PackedByteArray) -> String:
++	var h := HashingContext.new()
++	h.start(HashingContext.HASH_SHA256)
++	h.update(blob)
++	return h.finish().hex_encode()
++
++
++## "" = go on; else the refusal.
++static func check(header: Dictionary, blob: PackedByteArray) -> String:
++	if not on() or not header.has("blob_sha"):
++		return ""
++	if sha(blob) != String(header["blob_sha"]):
++		return "This save is damaged (its check sum does not match); the previous save (save.1.json) is kept beside it"
++	return ""
+diff --git a/sim/save/save_file.gd b/sim/save/save_file.gd
+index deea6bc5..f26d823d 100644
+--- a/sim/save/save_file.gd
++++ b/sim/save/save_file.gd
+@@ -1,5 +1,6 @@
+ extends RefCounted
+ const CompatV60 := preload("res://sim/save/compat_v60.gd")   ## V60 LOAD (save_compat_v60): the base build's saves load
++const SaveBlobShaV70 := preload("res://fps/v70/saveblobsha/saveblobsha.gd")   ## CRV17C E9 (saveblobsha_v70): the blob's check sum
+ 
+ ## X16 (S-2026-10-17-X16, WC4) — THE SAVE FILE: one file, atomic, rolling, build-stamped (T02, 19 Sep).
+ ##
+@@ -116,6 +117,8 @@ static func write(root: Object, meta: Dictionary, name: String = "") -> Dictiona
+ 	}
+ 	if raw_len != blob.size() or String(meta.get("kind", "battle")) == "galaxy":
+ 		env["blob_z"] = raw_len
++	if SaveBlobShaV70.on():   # CRV17C E9 (saveblobsha_v70): after blob_b64, so the meta prefix is unchanged (off: no key)
++		env["blob_sha"] = SaveBlobShaV70.sha(blob)
+ 	if SaveData.history_on():   # V53 SAVES: an autosave mark holds its own capture as the next in-memory snapshot (no second walk); a player save bundles the older one and the orders since it (autosaves carry none, SAVES-G3)
+ 		if String(meta.get("by", "")) == "autosave":
+ 			HistoryV53.push(meta, blob, raw_len, String(meta.get("kind", "battle")) == "galaxy")
+@@ -235,6 +238,9 @@ static func load_root(path: String = "", into: Object = null, member_into: Dicti
+ 	if HistoryV53.control_require_history and not header.has("history"):   # V53 SAVES OLDSAVE's negative control (never set in the game)
+ 		return {"ok": false, "root": null, "header": header, "error": "this save carries no history"}
+ 	var blob: PackedByteArray = Marshalls.base64_to_raw(String(header["blob_b64"]))
++	var damaged_v70: String = SaveBlobShaV70.check(header, blob)   # CRV17C E9 (saveblobsha_v70): a damaged blob is refused before it is decoded (no key / off: as before)
++	if damaged_v70 != "":
++		return {"ok": false, "root": null, "header": header, "error": damaged_v70, "refused": true}
+ 	if header.has("blob_z"):
+ 		blob = blob.decompress(int(header["blob_z"]), FileAccess.COMPRESSION_ZSTD)
+ 	var data = bytes_to_var(blob)
+diff --git a/tests/v70saveblobsha/saveblobsha.gd b/tests/v70saveblobsha/saveblobsha.gd
+new file mode 100644
+index 00000000..bb0ddcb6
+--- /dev/null
++++ b/tests/v70saveblobsha/saveblobsha.gd
+@@ -0,0 +1,83 @@
++## CRV17C E9 gauge: saveblobsha_v70 (save.json blob check sum). Headless:
++##   godot --headless --path . --script res://tests/v70saveblobsha/saveblobsha.gd [-- --control=off]
++## The real sim/save/save_file.gd write() / load_root() in a gauge folder (SaveData.dir_override, never the game's saves).
++##   GOOD    a fresh save loads (sha written after blob_b64, so the LOAD list's meta prefix still reads)
++##   DAMAGE  the same save with ONE base64 character of its blob changed is refused before decoding, with the plain message; nothing restored
++##   SILENT  60 one-character changes spread over the blob: none loads as a good save (off: the ones that still decode load silently)
++##   OLD     the same good save with its blob_sha removed (every save before this switch) loads exactly as before
++## --control=off: env REACH_SAVEBLOBSHA_V70=off. DAMAGE must FAIL (the damaged blob goes on to decode). Fiction: a video game.
++extends SceneTree
++
++const SF := preload("res://sim/save/save_file.gd")
++const SaveData := preload("res://sim/save/loader.gd")
++const DIR := "user://gauge_saveblobsha_v70"
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _write_text(p: String, t: String) -> void:
++	var f := FileAccess.open(p, FileAccess.WRITE)
++	f.store_string(t)
++	f.close()
++
++
++func _run() -> void:
++	var red := "--control=off" in OS.get_cmdline_user_args()
++	if red:
++		OS.set_environment("REACH_SAVEBLOBSHA_V70", "off")
++	OS.set_environment("REACH_SAVE_HISTORY_V53", "off")
++	SaveData.dir_override = DIR
++	var S = load("res://fps/v70/saveblobsha/saveblobsha.gd")
++	S.reset()
++	print("SAVEBLOBSHA gauge, %s (on=%s)" % ["RED control: REACH_SAVEBLOBSHA_V70=off" if red else "data default", str(S.on())])
++	var src := Node.new()
++	src.name = "GaugeRoot"
++	src.set_meta("score", 1234)
++	var w: Dictionary = SF.write(src, {"kind": "battle", "scenario": "gauge", "seed": 7, "time": 12.5})
++	var path: String = String(w.get("path", ""))
++	var text := FileAccess.get_file_as_string(path)
++	var env: Dictionary = JSON.parse_string(text)
++	var has_sha := env.has("blob_sha")
++	var meta_ok := not SF.read_meta_prefix(path).is_empty()
++	var good: Dictionary = SF.load_root(path, Node.new())
++	var good_ok: bool = bool(good.ok) and meta_ok and (has_sha == S.on())
++	print("SAVEBLOBSHA GOOD: write ok %s, blob_sha written %s, meta prefix reads %s, load ok %s ('%s') -> %s" % [str(w.ok), str(has_sha), str(meta_ok), str(good.ok), String(good.error), "PASS" if good_ok else "FAIL"])
++	# DAMAGE: one base64 character of the blob changed (still valid base64)
++	var b64: String = env.blob_b64
++	var k := b64.length() / 2
++	var ch := b64.substr(k, 1)
++	var env2 := env.duplicate()
++	env2.blob_b64 = b64.substr(0, k) + ("B" if ch != "B" else "C") + b64.substr(k + 1)
++	var p2 := DIR.path_join("damaged.json")
++	_write_text(p2, JSON.stringify(env2, "", false))
++	var dmg: Dictionary = SF.load_root(p2, Node.new())
++	var dmg_ok: bool = not bool(dmg.ok) and String(dmg.error).begins_with("This save is damaged") and dmg.root == null
++	print("SAVEBLOBSHA DAMAGE: one blob character changed: load ok %s, error '%s' -> %s" % [str(dmg.ok), String(dmg.error), "PASS" if dmg_ok else "FAIL"])
++	# SILENT: 60 single-character changes spread over the blob; how many still load as if nothing were wrong
++	var silent := 0
++	var p4 := DIR.path_join("silent.json")
++	for t in 60:
++		var kk := 8 + (b64.length() - 16) * t / 60
++		var c0 := b64.substr(kk, 1)
++		var e4 := env.duplicate()
++		e4.blob_b64 = b64.substr(0, kk) + ("A" if c0 != "A" else "Q") + b64.substr(kk + 1)
++		_write_text(p4, JSON.stringify(e4, "", false))
++		if bool(SF.load_root(p4, Node.new()).ok):
++			silent += 1
++	var silent_ok := silent == 0
++	print("SAVEBLOBSHA SILENT: of 60 one-character changes to the blob, %d still loaded as a good save (want 0) -> %s" % [silent, "PASS" if silent_ok else "FAIL"])
++	# OLD: no blob_sha
++	var env3 := env.duplicate()
++	env3.erase("blob_sha")
++	var p3 := DIR.path_join("old.json")
++	_write_text(p3, JSON.stringify(env3, "", false))
++	var old: Dictionary = SF.load_root(p3, Node.new())
++	var old_ok: bool = bool(old.ok)
++	print("SAVEBLOBSHA OLD: a save with no blob_sha: load ok %s ('%s') -> %s" % [str(old.ok), String(old.error), "PASS" if old_ok else "FAIL"])
++	for f in DirAccess.get_files_at(DIR):
++		DirAccess.remove_absolute(ProjectSettings.globalize_path(DIR.path_join(f)))
++	var ok := good_ok and dmg_ok and old_ok and silent_ok
++	print("SAVEBLOBSHA RESULT %s" % ("PASS" if ok else "FAIL" + ("" if good_ok else " GOOD") + ("" if dmg_ok else " DAMAGE") + ("" if old_ok else " OLD") + ("" if silent_ok else " SILENT")))
++	quit(0 if ok else 1)

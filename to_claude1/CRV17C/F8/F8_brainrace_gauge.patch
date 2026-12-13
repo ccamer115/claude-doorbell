@@ -1,0 +1,87 @@
+diff --git a/tests/v70brainrace/brainrace.cpp b/tests/v70brainrace/brainrace.cpp
+new file mode 100644
+index 00000000..57ba1f7e
+--- /dev/null
++++ b/tests/v70brainrace/brainrace.cpp
+@@ -0,0 +1,45 @@
++// CRV17C F8 gauge: the brain pool's main-thread reads under load, checked by ThreadSanitizer (plain C++, no engine: brain_core is std-only).
++//   bash tests/v70brainrace/brainrace.sh            -> builds native/reach_soldier/src/brain_core.cpp as shipped with -fsanitize=thread, runs 3 workers
++//                                                     under load (publish every pass, take every pass, 400 soldiers, 3,000 passes, plus BRAINLAG-style delay)
++//   bash tests/v70brainrace/brainrace.sh red        -> the same with Pool::take's lock_guard removed (sed, a temp copy): TSan must report a data race
++// Checks: RACE  ThreadSanitizer reports no data race (exit 0, no "WARNING: ThreadSanitizer")
++//         FRESH every answer set taken is whole: one tick for all ids, and that tick was published (no torn or half-written set)
++// Fiction: a video game.
++#include "brain_core.h"
++#include <cstdio>
++#include <set>
++
++int main() {
++	brain::Pool p;
++	p.start(3);
++	std::set<int64_t> published;
++	std::vector<brain::Answer> ans;
++	int torn = 0, takes = 0, with = 0;
++	for (int pass = 0; pass < 3000; pass++) {
++		brain::Snapshot s;
++		s.tick = pass;
++		for (int i = 0; i < 400; i++) {
++			brain::Soldier q;
++			q.id = i;
++			q.team = i % 2;
++			q.squad = i / 8;
++			q.alive = 1;
++			q.x = (float)((i * 37 + pass) % 500);
++			q.z = (float)((i * 91) % 500);
++			s.s.push_back(q);
++		}
++		published.insert(pass);
++		p.publish(s);
++		int64_t t = p.take(ans);
++		takes++;
++		if (t >= 0) {
++			with++;
++			if (!published.count(t)) torn++;
++			for (auto &a : ans)
++				if (a.tick != t) { torn++; break; }
++		}
++	}
++	p.stop();
++	std::printf("BRAINRACE FRESH: %d takes, %d with answers, %d torn or unpublished sets -> %s\n", takes, with, torn, torn == 0 && with > 0 ? "PASS" : "FAIL");
++	return torn == 0 && with > 0 ? 0 : 1;
++}
+diff --git a/tests/v70brainrace/brainrace.sh b/tests/v70brainrace/brainrace.sh
+new file mode 100644
+index 00000000..3806250a
+--- /dev/null
++++ b/tests/v70brainrace/brainrace.sh
+@@ -0,0 +1,30 @@
++#!/usr/bin/env bash
++# CRV17C F8 gauge runner (see brainrace.cpp). Arg "red": Pool::take without its lock (the finding's claim, made true on purpose).
++set -u
++here="$(cd "$(dirname "$0")" && pwd)"
++src="$here/../../native/reach_soldier/src"
++w="$(mktemp -d)"
++cp "$src/brain_core.h" "$src/brain_core.cpp" "$w/"
++if [ "${1:-}" = "red" ]; then
++	python3 - "$w/brain_core.cpp" <<'PY'
++import sys
++p=sys.argv[1]; s=open(p).read()
++old="int64_t Pool::take(std::vector<Answer> &out) {\n\tstd::lock_guard<std::mutex> g(m_);\n"
++assert old in s
++s=s.replace(old,"int64_t Pool::take(std::vector<Answer> &out) {\n")
++open(p,'w').write(s)
++PY
++	echo "BRAINRACE red control: Pool::take reads done_ without the lock"
++fi
++g++ -std=c++17 -O1 -g -fsanitize=thread -pthread -I"$w" "$w/brain_core.cpp" "$here/brainrace.cpp" -o "$w/br" || { echo "BRAINRACE RESULT FAIL BUILD"; exit 2; }
++TSAN_OPTIONS="halt_on_error=0 exitcode=66" "$w/br" > "$w/out.txt" 2> "$w/tsan.txt"
++rc=$?
++cat "$w/out.txt"
++races=$(grep -c "WARNING: ThreadSanitizer: data race" "$w/tsan.txt")
++grep -m1 -A6 "WARNING: ThreadSanitizer" "$w/tsan.txt" | sed 's/^/  tsan: /'
++ok_race=$([ "$races" -eq 0 ] && echo PASS || echo FAIL)
++echo "BRAINRACE RACE: ThreadSanitizer data-race reports $races (want 0) -> $ok_race"
++fresh=$(grep -c "FRESH.*PASS" "$w/out.txt")
++if [ "$ok_race" = PASS ] && [ "$fresh" = 1 ] && [ $rc -eq 0 ]; then echo "BRAINRACE RESULT PASS"; rm -rf "$w"; exit 0; fi
++echo "BRAINRACE RESULT FAIL$([ "$ok_race" = PASS ] || echo ' RACE')$([ "$fresh" = 1 ] || echo ' FRESH')"
++rm -rf "$w"; exit 1
