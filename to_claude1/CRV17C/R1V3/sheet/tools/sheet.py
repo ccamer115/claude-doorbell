@@ -26,6 +26,8 @@ for r in R1['routes']:
     ax.plot(pl[:,0],pl[:,1],'-',color='#ff9800' if veh else '#7CFC00',lw=1.8 if veh else 0.8,zorder=4,alpha=0.9)
     if veh and 'pinch' in r and 'Heavy' not in r['pinch']['name']:
         ax.text(r['pinch']['x']+15,r['pinch']['z'],r['pinch']['name'],color='#ffe0b2',fontsize=6.5,zorder=6)
+for hb in R1.get('heavy_lanes_beetle',[]):
+    pl=np.array(hb['pts']); ax.plot(pl[:,0],pl[:,1],':',color='black',lw=2.2,zorder=4)
 for g in R1.get('heavy_gates',[]):
     ax.add_patch(plt.Circle((g['x'],g['z']),70,fill=False,color='white',lw=2.2,zorder=6)); ax.text(g['x']+80,g['z']-20,g['name'],color='white',fontsize=9,weight='bold',zorder=6)
 for t in R1['b_gate_posts']+[dict(id='T5',**{k:R1['tor_T5_moved'][k] for k in ('x','z')})]:
@@ -41,12 +43,12 @@ for w in W:
 for r in (300,1000,1400,2000): ax.add_patch(plt.Circle((0,0),r,fill=False,ls=':',color='w',lw=0.7))
 for b,l in ((270,'A  Salt Pan (N), open'),(330,'B  neck (NE)'),(45,'C  canyon (SE)'),(105,'D  butte (S)'),(185,'E  wreck field (W)')):
     ax.text(2230*math.cos(math.radians(b)),2230*math.sin(math.radians(b)),l,color='yellow',fontsize=11,ha='center',weight='bold')
-leg=[Line2D([],[],color='#ff9800',lw=2,label='R1 v3.1 vehicle lane'),Line2D([],[],color='#7CFC00',lw=1,label='R1 foot path'),
+leg=[Line2D([],[],color='#ff9800',lw=2,label='R1 v3.2 vehicle lane'),Line2D([],[],color='#7CFC00',lw=1,label='R1 foot path'),
      Line2D([],[],marker='s',ls='',color='#8b1a1a',label='ringshape mass (split masses, ridges, maze, shelf)'),Line2D([],[],marker='s',ls='',color='#ff1a1a',label='pinch posts (40-60 m; A 80 m)'),
      Line2D([],[],marker='o',ls='',mfc='none',mec='white',mew=2,ms=10,label='heavy gate 75-80 m (white posts)'),Line2D([],[],marker='s',ls='',color='#ff33ff',label='callouts (tor, pedestal, hull, low shelf)'),
      Line2D([],[],marker='s',ls='',color='#1abc9c',label='standable texture outcrops'),Line2D([],[],marker='s',ls='',color='#3498db',label='sight fins'),
      Line2D([],[],marker='o',ls='',color='#c68642',ms=4,label='F2 v3 moved rocks (no-spokes)'),Line2D([],[],marker='o',ls='',color='#ffd400',ms=4,label='F4 v2 cover boulders'),
-     Line2D([],[],color='#ff1744',ls='--',lw=1.6,label='Beetle-size walker path (scarab grid); x = refused'),Line2D([],[],marker='s',ls='',color='#ff1744',alpha=0.3,ms=10,label='survival Titan Beetle spawn arc + keep-out')]
+     Line2D([],[],color='black',ls=':',lw=2,label='heavy lane = Beetle least-cost line (R1 v3.2)'),Line2D([],[],color='#ff1744',ls='--',lw=1.6,label='Beetle-size walker path (scarab grid); x = refused'),Line2D([],[],marker='s',ls='',color='#ff1744',alpha=0.3,ms=10,label='survival Titan Beetle spawn arc + keep-out')]
 ax.legend(handles=leg,loc='lower left',fontsize=8,framealpha=0.85)
 ax.set_xlim(-2450,2450); ax.set_ylim(2450,-2450); ax.set_title(title,fontsize=10); ax.set_xlabel('x m (east)'); ax.set_ylabel('z m (south); north is up')
 plt.tight_layout(); plt.savefig(sys.argv[7],dpi=100)

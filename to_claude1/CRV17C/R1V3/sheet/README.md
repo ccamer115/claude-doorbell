@@ -1,31 +1,31 @@
-# R1V3 FINAL SHEET: the whole 2 km ring on R1 v3.1 (refill 17, final step). Claude2 cloud, 13 Dec ~21:15Z. Fiction: a video game.
-**Picture:** `R1V3_sheet.png` (one sheet, north up). It shows the R1 v3.1 lanes and foot paths, the pinch names, both heavy gates, the ringshape draft 3 masses, pinches, callouts, texture and fins, the F2 v3 moved rocks (no-spokes), the F4 v2 cover boulders, the Beetle-size walker paths on all layers together (x = refused), and the survival Titan Beetle arc.
-Layers: R1 v3.1 `CRV17C/R1/routes.json` (20:59Z), ringshape draft 3 (`RINGSHAPE/draft3`, diff 29d53776, pieces f11b8206), F2 v3 no-spokes + F4 v2 (`STEP3_R1/v3/v31/*d3*`). All switches are DEFAULT OFF. Heights: Rim v4 57fd7601.
-The Y1 and nav step 5 runs from the other threads (`R1V3/y1/`, `R1V3/nav/`) had not landed at 21:15Z. Their rows below are marked "pending". The AA1 rows are my own run of the same AA1 tool on all layers together (props sha in `logs/aa1_all_layers.out`).
+# R1V3 FINAL SHEET: the whole 2 km ring on R1 v3.2 (refill 17, final step). Claude2 cloud, 13 Dec ~21:50Z. Fiction: a video game.
+**Picture:** `R1V3_sheet.png` (one sheet, north up). It shows R1 v3.2 lanes and foot paths, pinch names, both heavy gates on the Beetle least-cost lines (black dots), the ringshape draft 3.1 masses, pinches, callouts, texture and fins, the F2 v3 moved rocks, the F4 v2 cover boulders, the Beetle-size walker paths on all layers together (x = refused), and the survival Titan Beetle arc.
+**Stack:** R1 v3.2 (`R1/routes.json`, 21:19Z) + ringshape draft 3.1 (`RINGSHAPE/draft3_1`, diff 360cbdc3, 2,042 pieces) + F2 v3 no-spokes + F4 v2 (`STEP3_R1/v3/v32`, 737 moves, 657 boulders). Every switch is DEFAULT OFF. Heights: Rim v4 57fd7601 (stand-in for the map's 5e9edd82, as in every cloud run).
 
-## Gauge table
-| gauge | ringshape draft 3 alone | all layers (d3 + F2 v3 + F4 v2) | source |
-|---|---|---|---|
-| Godot RS piece gauge (looks, floating, collision = drawn) + 2 reds | PASS, reds FAIL | same pieces | RINGSHAPE/draft3/logs |
-| Y1 RINGGATES (lanes at least 28 m, foot, survival infantry, Titan Beetles 12/12, REDW/REDG, DELTA) | ALL PASS | pending (R1V3/y1) | RINGSHAPE/draft3/logs/y1_run.out |
-| AA1 foot / light / tank / Locust reach | 16/16 each, max 1.42x | 16/16 each, max 1.42x | logs/aa1_*.out |
-| AA1 survival infantry | 16/16 | 16/16 | |
-| AA1 survival straight Beetle lines crossing rock | 17 (= today) | **10** (F2 clears 3 lines that today's rocks block) | |
-| **Beetle row**: at least 5/16 from 3 sides, 0 stuck, north open | PASS 12/16, 4 sides | PASS 11/16, 4 sides, north open on 4 | logs/beetle_row_all_layers.txt |
-| AA1 vs today (no walker that reaches today may fail) | PASS (2 Beetle detours, D/E seam on purpose) | **FAIL: Beetle 180 deg refused**; Beetles from 202.5-270 deg detour 5.7-6.7x round the north | logs/aa1_all_layers.out |
-| C and D closed to Beetle-size movers | yes (no path through C or D) | yes | |
-| q1 RW (second level 0.269, 2 pockets at 0.40 or more, A 0.078) | PASS 3/3 | not re-run with F2/F4 | |
-| q1 F6 sightlines past 400 m | 0.154 FAIL (0.12) | not re-run | |
-| vehicle corridors (28 m) / foot strips (6 m) rocks | ringshape adds 0 / 8 | 16 / 26 | STEP3_R1/v3 README |
-| foot hops over 54 m | 39.0 % | **2.0 %** | STEP3_R1/v3 README |
-| near rock bodies (300 m) | 400 max (budget 400) | not re-run with F4's 768 boulders (PC frame row owed) | |
-| added triangles | ringshape: existing meshes | F4 +885,024 tris | |
-| nav rebake + stamped walk-grid folder | owed (rule 4) | pending (R1V3/nav), PC owed | |
+## Gauge table (full stack unless marked; logs in `logs/` and `RINGSHAPE/draft3_1/logs/`)
+| gauge | result |
+|---|---|
+| **Y1 RINGGATES, REACH_RINGSHAPE_V70=on and REACH_RINGTOR_V70=on**, F2 as --props, F4 as --add-props | **ALL PASS**: tanks, light and hover 22/22 routes, narrowest 34 m; foot 12/12; survival infantry 100 %; Titan Beetles 12/12 straight lanes; REDW and REDG refused, as they should be; DELTA: none broken |
+| Y1, draft 3.1 alone (switches ON) | ALL PASS (22/22, narrowest 28 m; D1-foot 16 m) |
+| **AA1 nav_check vs today** (game bake_nav + nav_walk) | **PASS: 0 new failures, 0 stuck.** Foot, light, tank and Locust 16/16 each (max 1.42x); survival infantry 16/16 |
+| **Beetle floor row** (at least 5/16 from 3 sides, 0 stuck, pocket A/north open) | **PASS 12/16 from all 4 sides**: N 0/22.5/315/337.5 (2.5x/2.0x/1.37x/1.19x), Kilo line 45/67.5 (1.08x/1.07x), Hamlet line 247.5/270 (1.02x/1.20x), 292.5 1.94x, 180-225 round through E. Red: AA1 RED_wall gives 0/16 = FAIL |
+| C and D closed to Beetle-size movers | yes: no walker path through C or D |
+| survival straight Beetle lines crossing rock | 10 (today 17: F2 clears 3) |
+| heavy gates as built | Kilo 80.7 m, Hamlet 79.9 m; no other piece within 40 m of either Beetle line |
+| pinches as built (ringshape, square to the lane) | B/C/D/E 50-60 m; pocket A 78-94 m; B1 Kilo Neck = tors T1/T3 |
+| foot hops over 54 m | about 2 % with F4 (STEP3_R1 README) |
+| q1 RW (draft 3.1) | PASS 3/3: second level 0.279, C/D pockets at 0.40 or more, A 0.088 |
+| q1 F6 rays past 400 m (draft 3.1) | FAIL 0.15 (target 0.12); median 150 m and open share 0.66 PASS |
+| near rock bodies within 300 m (draft 3.1) | 398 (budget 400); F4 adds 657 boulders, PC frame row owed |
+| nav rebake + stamped walk-grid folder (rule 4) | owed on the PC before any ON |
 
-## What all layers together change, and who it's for
-1. **F4 v2 cover sits on Beetle-size routes.** The new AA1 failure (180 deg refused) and the west detours come from F4 clumps. Three clumps on D1-foot at (-22, 2,030) are 38 m from the 180 deg ring-edge entry. **17 F4 boulders are within 90 m of the 16 ring-edge entries**, against rule 20:29Z. Clumps on the E3/E4 foot cuts at (-1,040, -20), (-620, 92), (-1,828, 88) and (-1,575, 656) sit on the Beetle path from the west. Fix (F4, A3 thread): keep the 90 m entry keep and keep F4 off the Beetle-size west route, or accept the west detour.
-2. **The heavy lanes are mostly not Beetle-size ground today.** On today's ground, 50 % of the B1-safer samples and 48 % of the E3-safer samples are off the scarab grid's main component (slopes over the scarab's 18 deg, plus today's rocks) (`logs/heavy_lanes_scarab_grid.txt`). The heavy gates are 79 m (Hamlet) and 87 m (Kilo), but a Beetle can't use the whole lane until terrain or F2 opens it. This is a question for the terrain owner.
-3. F2 v3 is a net gain for survival Beetles: lines crossing rock go from 17 to 10.
+## Ship rules
+1. Ringshape goes ON only together with F2 v3 (d3/v32). On the q2 cut tree, ringshape alone failed two safer lanes at today's boulders, and F2 fixes them.
+2. Before ON: a nav rebake, a stamped walk-grid folder, and a PC frame row.
+3. The F2/F4 v32 files were made against draft 3's pieces. The full stack above uses draft 3.1, and it passes.
+
+## Correction
+The first version of this sheet, and the draft 3 README, quoted a Y1 "ALL PASS" for ringshape alone that ran with both switches OFF. Every Y1 row above has ringshape and ringtor ON; `cand.log` lists both as ON.
 
 ## Files
-`R1V3_sheet.png`; `logs/` (AA1 all layers + ringshape only, Beetle row, heavy-lane scarab check); `tools/` (sheet.py, lanecheck.py, beetle_row.py). To re-make the all-layers props: apply the F2 moves to ridgefix props.json (index i), add the F4 props, then place the ringshape pieces (RINGSHAPE/draft3/gauge, place step).
+`R1V3_sheet.png`; `logs/` (Y1 full stack, AA1 full stack + walk paths, AA1 draft 3.1 alone, Beetle row + red); `tools/` (sheet.py, lanecheck.py, beetle_row.py).
