@@ -1,0 +1,295 @@
+diff --git a/tests/v70opclash/opclash_gauge.py b/tests/v70opclash/opclash_gauge.py
+new file mode 100644
+index 00000000..8baf318b
+--- /dev/null
++++ b/tests/v70opclash/opclash_gauge.py
+@@ -0,0 +1,81 @@
++#!/usr/bin/env python3
++"""CRV17C I4 gauge for tools/v70/cut/opclash.py. Copies this tree's real net scripts (fps/, sim/, client/ .gd that opclash reads) into temp
++trees and plants one clash in each:
++  good       the tree as is                                          -> PASS
++  dupwire    a new module takes wire 37 (T_SURV's) as T_UPLINK        -> FAIL DUP     (the OP_UPLINK lesson)
++  dupop      a new module takes survnet op 12 (OP_REQSPAWN's)         -> FAIL DUP
++  reuse      T_FOO is 50 in one module and 51 in another              -> FAIL REUSE
++  route      vehnet gets T_VNEW 47 but its _on_packet range guard is not widened -> FAIL ROUTE
++  literal    another module answers `t == 40` (world's T_SNAP)        -> FAIL LITERAL
++Red: REACH_OPCLASH_V70=off makes every planted tree pass -> gauge FAIL.
++Run from the game root: python3 tests/v70opclash/opclash_gauge.py   (exit 0 = PASS). Fiction: a video game.
++"""
++import os, re, shutil, subprocess, sys, tempfile
++
++ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
++TOOL = os.path.join(ROOT, "tools", "v70", "cut", "opclash.py")
++NET = re.compile(r"func _on_packet\(|session\.send\(|\.send_bytes\(|_buf\(OP_|\.put_packet\(|^signal packet\(", re.M)
++
++
++def base():
++    t = tempfile.mkdtemp(prefix="opclash_")
++    n = 0
++    for top in ("fps", "sim", "client"):
++        for d, subs, fs in os.walk(os.path.join(ROOT, top)):
++            for f in fs:
++                if f.endswith(".gd"):
++                    p = os.path.join(d, f)
++                    txt = open(p, encoding="utf-8-sig", errors="replace").read()
++                    if NET.search(txt):
++                        q = os.path.join(t, os.path.relpath(p, ROOT))
++                        os.makedirs(os.path.dirname(q), exist_ok=True)
++                        shutil.copy2(p, q)
++                        n += 1
++    return t, n
++
++
++def add(t, rel, text):
++    p = os.path.join(t, rel)
++    os.makedirs(os.path.dirname(p), exist_ok=True)
++    with open(p, "a") as f:
++        f.write(text)
++
++
++def run(t):
++    r = subprocess.run([sys.executable, TOOL, "--root", t], capture_output=True, text=True)
++    lines = [l for l in r.stdout.strip().splitlines() if not l.startswith("OPCLASH note")]
++    return r.returncode, " | ".join(lines[-2:])
++
++
++def main():
++    cases = []
++    t, n = base()
++    rc, out = run(t); cases.append(("good", rc == 0, rc, out))
++    t, _ = base()
++    add(t, "fps/v70/uplink/uplink.gd", "extends Node\nconst T_UPLINK := 37\nvar session\nfunc up(b):\n\tsession.send(1, b, 0, true)\n")
++    rc, out = run(t); cases.append(("dupwire", rc == 1 and "DUP wire 37" in out, rc, out))
++    t, _ = base()
++    add(t, "fps/v70/uplink/uplink.gd", "extends Node\nconst OP_UPLINK := 12\nfunc up(sn):\n\treturn sn._buf(OP_UPLINK)\n")
++    rc, out = run(t); cases.append(("dupop", rc == 1 and "DUP surv 12" in out, rc, out))
++    t, _ = base()
++    add(t, "fps/v70/a/a.gd", "extends Node\nconst T_FOO := 50\nvar session\nfunc s(b):\n\tsession.send(1, b, 0, true)\n")
++    add(t, "fps/v70/b/b.gd", "extends Node\nconst T_FOO := 51\nvar session\nfunc s(b):\n\tsession.send(1, b, 0, true)\n")
++    rc, out = run(t); cases.append(("reuse", rc == 1 and "REUSE wire T_FOO" in out, rc, out))
++    t, _ = base()
++    vp = os.path.join(t, "fps/v67/vehnet/vehnet.gd")
++    s = open(vp, encoding="utf-8-sig").read()
++    s = s.replace("const T_VFIRE", "const T_VNEW := 47\nconst T_VFIRE", 1)
++    open(vp, "w").write(s)
++    rc, out = run(t); cases.append(("route", rc == 1 and "ROUTE fps/v67/vehnet/vehnet.gd T_VNEW=47" in out, rc, out))
++    t, _ = base()
++    add(t, "fps/v70/snoop/snoop.gd", "extends Node\nfunc _on_packet(from: int, t: int, b) -> void:\n\tif t == 40:\n\t\tprint(from)\n")
++    rc, out = run(t); cases.append(("literal", rc == 1 and "LITERAL wire 40" in out, rc, out))
++    ok = all(c[1] for c in cases)
++    for name, good, rc, out in cases:
++        print("OPCLASH-G %-8s %s rc=%d | %s" % (name, "ok" if good else "BAD", rc, out))
++    print("OPCLASH-G %s (%d real net scripts copied)" % ("PASS" if ok else "FAIL", n))
++    return 0 if ok else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tools/v70/cut/opclash.py b/tools/v70/cut/opclash.py
+new file mode 100644
+index 00000000..a03d176e
+--- /dev/null
++++ b/tools/v70/cut/opclash.py
+@@ -0,0 +1,175 @@
++#!/usr/bin/env python3
++"""CRV17C I4 (13 Dec 2026): the network id clash gate (the OP_UPLINK lesson). Run at the cut on the WHOLE stack tree (precut.py calls it).
++
++Every LAN message starts with a wire type byte (session.packet(from, type, buf); every module's _on_packet filters on it). survnet's
++T_SURV (37) carries a second byte, the survnet op, which other modules also use (lanveh OP_REQSPAWN 12 via survnet._buf). Two patches that each
++take "the next free number" (T_RESPAWN 45 and T_VSTATE 46 were both written that way) only clash when they land together, and nothing tells.
++
++Checks, over every .gd the game ships (fps/, sim/, client/; .bak/.orig, tests/ and tools/ are skipped):
++  DUP     one number with two names in the same space (wire types; survnet ops). Same name, same number in two files is an alias (OK).
++  REUSE   one name with two numbers.
++  LITERAL a bare number in a dispatch (`t == 45`, `op == 12`) that names nobody's constant is listed; if it is ANOTHER module's constant
++          (a module answering a type it does not own) it is a FAIL.
++  ROUTE   each module's _on_packet entry guard (the first `if ...: return`) must let through every wire type the module defines; a new
++          T_ the guard drops (the vehnet `t < T_VMAP or t > T_VVIEW` range) is a FAIL. A guard it cannot read is a WARN.
++Wire space = constants named T_* in a file that has _on_packet or sends packets (mammoth_floor's T_GROUND tile kinds are not net ids).
++Switch: on by default; REACH_OPCLASH_V70=off = no check (the red control). Exit 0 = PASS, 1 = FAIL.
++Usage: python3 tools/v70/cut/opclash.py --root <game tree> [--table]   Fiction: a video game.
++"""
++import argparse, os, re, sys
++
++SCAN_DIRS = ("fps", "sim", "client")
++CONST_RE = re.compile(r"^\s*(?:static\s+)?const\s+((?:T|OP)_[A-Z0-9_]+)\s*:?=\s*(\d+)\b", re.M)
++ARR_RE = re.compile(r"^\s*(?:static\s+)?const\s+(_?[A-Z0-9_]+)\s*:?=\s*\[([^\]]*)\]", re.M)
++NETFILE_RE = re.compile(r"func _on_packet\(|session\.send\(|\.send_bytes\(|_buf\(OP_|\.put_packet\(|^signal packet\(", re.M)
++
++
++def files(root):
++    for top in SCAN_DIRS:
++        for d, subs, fs in os.walk(os.path.join(root, top)):
++            subs[:] = [s for s in subs if s not in (".godot", ".git")]
++            for f in fs:
++                if f.endswith(".gd"):
++                    yield os.path.join(d, f)
++
++
++def body_of(text, fname):
++    m = re.search(r"^func %s\(.*$" % re.escape(fname), text, re.M)
++    if not m:
++        return None
++    out = []
++    for line in text[m.end():].split("\n")[1:]:
++        if line.strip() and not line.startswith(("\t", " ")):
++            break
++        out.append(line)
++    return "\n".join(out)
++
++
++def strip_comment(line):
++    q = None
++    for i, c in enumerate(line):
++        if q:
++            if c == q:
++                q = None
++        elif c in "\"'":
++            q = c
++        elif c == "#":
++            return line[:i]
++    return line
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--root", required=True)
++    ap.add_argument("--table", action="store_true")
++    a = ap.parse_args()
++    root = os.path.abspath(a.root)
++    if os.environ.get("REACH_OPCLASH_V70", "").strip().lower() == "off":
++        print("OPCLASH off (REACH_OPCLASH_V70=off): no id check")
++        return 0
++    mods = {}
++    for p in files(root):
++        t = open(p, encoding="utf-8-sig", errors="replace").read()
++        if not NETFILE_RE.search(t):
++            continue
++        rel = os.path.relpath(p, root).replace(os.sep, "/")
++        consts = [(n, int(v)) for n, v in CONST_RE.findall(t)]
++        mods[rel] = {"text": t, "consts": consts}
++    # spaces: wire (T_*), surv ops (OP_* in survnet.gd or a file that builds survnet packets: `_buf(OP_`, or names survnet)
++    space = {"wire": {}, "surv": {}}
++    other_ops = {}
++    for rel, m in mods.items():
++        surv_file = rel.endswith("survnet/survnet.gd") or "_buf(OP_" in m["text"]
++        for n, v in m["consts"]:
++            sp = "wire" if n.startswith("T_") else ("surv" if surv_file else None)
++            if sp is None:
++                other_ops.setdefault(rel, []).append((n, v))
++                continue
++            space[sp].setdefault(v, []).append((n, rel))
++    bad, warn = [], []
++    names = {"wire": {}, "surv": {}}
++    for sp, tab in space.items():
++        for v, lst in sorted(tab.items()):
++            for n, rel in lst:
++                names[sp].setdefault(n, set()).add(v)
++            if len({n for n, _ in lst}) > 1:
++                bad.append("DUP %s %d: %s" % (sp, v, ", ".join("%s (%s)" % (n, r) for n, r in lst)))
++        for n, vs in sorted(names[sp].items()):
++            if len(vs) > 1:
++                bad.append("REUSE %s %s = %s" % (sp, n, sorted(vs)))
++    for rel, lst in other_ops.items():   # an OP_ space of a module's own (a sub-protocol): duplicates inside that file only
++        seen = {}
++        for n, v in lst:
++            if v in seen and seen[v] != n:
++                bad.append("DUP %s ops %d: %s, %s" % (rel, v, seen[v], n))
++            seen[v] = n
++    owner = {sp: {v: {r for _, r in lst} for v, lst in tab.items()} for sp, tab in space.items()}
++    # literals in dispatch code (inside _on_packet only: `op` elsewhere is a seat op, not a survnet op)
++    for rel, m in mods.items():
++        body = body_of(m["text"], "_on_packet") or ""
++        start = m["text"][: m["text"].find(body)].count("\n") + 1 if body else 0
++        for ln, line in enumerate(body.split("\n"), start):
++            code = strip_comment(line)
++            for kind, rx in (("wire", r"\bt\s*==\s*(\d+)\b"), ("surv", r"\bop\s*==\s*(\d+)\b")):
++                if kind == "surv" and not (rel.endswith("survnet/survnet.gd") or "_buf(OP_" in m["text"]):
++                    continue
++                for v in map(int, re.findall(rx, code)):
++                    own = owner[kind].get(v)
++                    if own is None:
++                        warn.append("LITERAL %s %d unnamed (%s:%d)" % (kind, v, rel, ln))
++                    elif rel not in own and kind == "wire" and not any(x for x in own if "_on_packet" not in mods[x]["text"]):
++                        bad.append("LITERAL %s %d in %s:%d is %s's" % (kind, v, rel, ln, ", ".join(sorted(own))))
++                    else:
++                        warn.append("LITERAL %s %d = %s (%s:%d)" % (kind, v, "/".join(sorted({n for n, r in space[kind][v]})), rel, ln))
++    # route guards
++    for rel, m in mods.items():
++        body = body_of(m["text"], "_on_packet")
++        if body is None:
++            continue
++        mine = [(n, v) for n, v in m["consts"] if n.startswith("T_")]
++        if not mine:
++            continue
++        lines = [l for l in body.split("\n") if l.strip()]
++        guard = None
++        for i, l in enumerate(lines[:-1]):
++            s = strip_comment(l).strip()
++            if s.startswith("if ") and s.endswith(":") and lines[i + 1].strip().startswith("return"):
++                guard = s[3:-1]
++                break
++        if guard is None:
++            continue
++        env = {n: v for n, v in m["consts"]}
++        for an, items in ARR_RE.findall(m["text"]):
++            vals = []
++            for it in [x.strip() for x in items.split(",") if x.strip()]:
++                vals.append(env.get(it, int(it) if it.isdigit() else None))
++            env[an] = vals
++        expr = re.sub(r"load\([^)]*\)(\.[a-z_]+\([^)]*\))+", "True", guard)
++        expr = expr.replace("&&", " and ").replace("||", " or ").replace("!", " not ").replace(" not =", "!=")
++        for n, v in mine:
++            try:
++                env2 = dict(env)
++                env2["t"] = v
++                drop = eval(expr, {"__builtins__": {}}, env2)
++            except Exception as e:
++                warn.append("ROUTE guard unreadable in %s (%s): %s" % (rel, e.__class__.__name__, guard))
++                break
++            if drop:
++                bad.append("ROUTE %s %s=%d is dropped by its own _on_packet guard: if %s" % (rel, n, v, guard))
++    if a.table:
++        for sp in ("wire", "surv"):
++            print("OPCLASH table %s: %s" % (sp, " ".join("%d=%s" % (v, "/".join(sorted({n for n, _ in lst}))) for v, lst in sorted(space[sp].items()))))
++    for w in warn:
++        print("OPCLASH note " + w)
++    for b in bad:
++        print("OPCLASH " + b)
++    nw, ns = len(space["wire"]), len(space["surv"])
++    if bad:
++        print("OPCLASH FAIL wire ids %d, surv ops %d, net files %d, problems %d" % (nw, ns, len(mods), len(bad)))
++        return 1
++    print("OPCLASH PASS wire ids %d, surv ops %d, net files %d" % (nw, ns, len(mods)))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tools/v70/cut/precut.py b/tools/v70/cut/precut.py
+index 399a284e..89456be9 100644
+--- a/tools/v70/cut/precut.py
++++ b/tools/v70/cut/precut.py
+@@ -8,6 +8,8 @@
+ 2. Writes res://build_sha.txt (one line: the sha) so the build can name itself (CRV17 item 14 reads it; export_presets
+    include_filter already ships *.txt).
+ 
++3. CRV17C I4: runs opclash.py (network wire type / survnet op clash gate) on the same tree; a clash is a FAIL.
++
+ Switch: on by default. REACH_CRV17B_PRECUT=off = the old cut (no check, no build_sha.txt) and is the red control.
+ Usage: python3 tools/v70/cut/precut.py --root <game tree> [--sha <main sha>]   (exit 0 = ready to export, 1 = not)
+ Fiction: a video game.
+@@ -85,6 +87,13 @@ def main():
+         why = check_one(root, s)
+         if why:
+             bad.append(why)
++    # CRV17C I4: the network id clash gate on the same tree (REACH_OPCLASH_V70=off skips it)
++    oc = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "opclash.py"), "--root", root], capture_output=True, text=True)
++    for line in oc.stdout.splitlines():
++        if not line.startswith("OPCLASH note"):
++            print("PRECUT " + line)
++    if oc.returncode != 0:
++        bad.append("OPCLASH (network id clash; see the OPCLASH lines)")
+     sha = a.sha.strip()
+     if not sha:
+         try:
