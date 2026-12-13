@@ -1,0 +1,163 @@
+diff --git a/data/v70/respawnproof.json b/data/v70/respawnproof.json
+new file mode 100644
+index 00000000..96011019
+--- /dev/null
++++ b/data/v70/respawnproof.json
+@@ -0,0 +1,3 @@
++{"_comment": "RESPAWNPROOF_V70 (CRV17C V2 b, P5 row 11 'T_RESPAWN on demand', K7 note): respawnsync_v70's host side moved a joiner's copy to the base and set its hp full on any T_RESPAWN near the base, with no death behind it: a free heal and teleport home (P5: 233 m, hp full). On: the host takes a T_RESPAWN only with a reason it saw itself in the last window_s: the joiner's copy was hurt (hp under full, or a hit), fell fast (vertical speed past fall_mps: a hard landing), or sat in a vehicle (a wreck while seated); and at most one per cooldown_s. Otherwise it is refused like a far one (the joiner is corrected back to its copy). Reader fps/v70/respawnproof/respawnproof.gd. Default ON (Claude1 16:56Z ruling); env REACH_RESPAWNPROOF_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {"respawnproof_v70": true},
++ "values": {"window_s": 12.0, "fall_mps": 12.0, "cooldown_s": 5.0, "_doc": "GUESSES. window_s: how far back a hit, fall or seat counts (the joiner's death screen + respawn takes a few s). fall_mps: downward speed the host's copy must reach for a fall to count (a 7 m drop is ~11.7 m/s). cooldown_s: one accepted respawn per joiner per this many s."}}
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 3c883d26..f609b025 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -504,6 +504,7 @@ func on_proxy_hit(nid: int, dmg: float, shooter_id: int) -> void:
+ 			continue
+ 		r.hp = maxf(0.0, float(r.get("hp", 100.0)) - dmg)
+ 		r["hits_taken"] = int(r.get("hits_taken", 0)) + 1
++		load("res://fps/v70/respawnproof/respawnproof.gd").note_hit(r)   # V70 RESPAWNPROOF (CRV17C V2 b): a later T_RESPAWN has a death the host saw (off: nothing)
+ 		if OS.get_environment("NET_CORE_LOG") == "1":
+ 			print("NETTARGET host: %s hit by %d for %.1f, hp %.0f" % [String(r.name), shooter_id, dmg, float(r.hp)])
+ 		if float(r.hp) <= 0.0:
+@@ -542,6 +543,7 @@ func _host_tick(dt: float) -> void:
+ 		var body: CharacterBody3D = r.body
+ 		if not is_instance_valid(body):
+ 			continue
++		load("res://fps/v70/respawnproof/respawnproof.gd").note_tick(r, body, int(pid), load("res://fps/v67/vehnet/vehnet.gd").node)   # V70 RESPAWNPROOF (CRV17C V2 b): fall / seat / hurt marks (off: nothing)
+ 		if log_now:   # NETFIX2: one line a second per joiner body
+ 			print("NETBODY %d pos %s on_floor %s vel %s frozen %s" % [int(r.net_id), str(body.global_position.snapped(Vector3.ONE * 0.01)), str(body.is_on_floor()), str(body.velocity.snapped(Vector3.ONE * 0.01)), str(r.get("frozen", false))])
+ 		if bool(r.get("frozen", false)):
+diff --git a/fps/v70/respawnproof/respawnproof.gd b/fps/v70/respawnproof/respawnproof.gd
+new file mode 100644
+index 00000000..de958a57
+--- /dev/null
++++ b/fps/v70/respawnproof/respawnproof.gd
+@@ -0,0 +1,86 @@
++## RESPAWNPROOF_V70 (CRV17C V2 b, 13 Dec; P5 red team row 11 "T_RESPAWN on demand", K7 review note). respawnsync_v70 lets a joiner whose OWN
++## game respawned it tell the host (T_RESPAWN); the host moved its copy to that spot and set hp full whenever the spot was near the base or the
++## start. Nothing asked whether the joiner had died: a scripted joiner sent one at full health 233 m out and got a free heal and a ride home.
++## The deaths respawnsync exists for leave marks the host sees itself: a hit (its hp record drops, or on_proxy_hit), a hard landing (the host
++## ticks the same body, so it falls fast too), or a vehicle seat (a wreck while seated). On: world.gd notes those per joiner (note_tick,
++## note_hit) and host_respawn takes a T_RESPAWN only if one of them is less than window_s old, and at most one per cooldown_s; else it is
++## refused like a far spot. Known gap: a death the host's copy shows no sign of (none known today) is refused and snaps back as before B2.
++## data/v70/respawnproof.json flags.respawnproof_v70 (default ON); env REACH_RESPAWNPROOF_V70=on|off wins (=off = the red). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/respawnproof.json"
++const NAME := "respawnproof_v70"
++static var _d = null
++static var _on := -1
++static var stats := {"ok": 0, "refused": 0, "last": ""}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if _on < 0:
++		var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			_on = 1 if bool((_data().get("flags", {}) as Dictionary).get(NAME, false)) else 0
++	return _on == 1
++
++
++static func val(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++## world.gd, host tick, once per joiner body: remember a fast fall, a seat, and a drop in the host's hp record
++static func note_tick(r: Dictionary, body: CharacterBody3D, pid: int, vn) -> void:
++	if not on():
++		return
++	var now := Time.get_ticks_msec()
++	if body.velocity.y < -float(val("fall_mps", 12.0)):
++		r["rp_fall_ms"] = now
++	if float(r.get("hp", 100.0)) < 99.9:
++		r["rp_hurt_ms"] = now
++	if vn != null and is_instance_valid(vn):
++		for i in (vn.seats as Dictionary):
++			if int(vn.seats[i].peer) == pid:
++				r["rp_seat_ms"] = now
++				break
++
++
++## world.on_proxy_hit: the host hurt this joiner's copy (also the host-caused death, whose hp is put back to full at once)
++static func note_hit(r: Dictionary) -> void:
++	if on():
++		r["rp_hurt_ms"] = Time.get_ticks_msec()
++
++
++## respawnsync.host_respawn, before it moves the copy: "" = take it, else why it is refused
++static func refuse_why(rm: Dictionary) -> String:
++	if not on():
++		return ""
++	var now := Time.get_ticks_msec()
++	var win := int(float(val("window_s", 12.0)) * 1000.0)
++	if now - int(rm.get("rp_ok_ms", -1000000)) < int(float(val("cooldown_s", 5.0)) * 1000.0):
++		stats.refused = int(stats.refused) + 1
++		stats.last = "a second respawn inside cooldown_s"
++		return stats.last
++	var why := ""
++	for k in ["rp_hurt_ms", "rp_fall_ms", "rp_seat_ms"]:
++		if rm.has(k) and now - int(rm[k]) < win:
++			why = k
++			break
++	if why == "" and float(rm.get("hp", 100.0)) < 99.9:
++		why = "hp"
++	if why == "":
++		stats.refused = int(stats.refused) + 1
++		stats.last = "no hit, hard fall or seat in the last %.0f s" % (win / 1000.0)
++		return stats.last
++	rm["rp_ok_ms"] = now
++	stats.ok = int(stats.ok) + 1
++	return ""
+diff --git a/fps/v70/respawnsync/respawnsync.gd b/fps/v70/respawnsync/respawnsync.gd
+index 56cfb0ad..3065c627 100644
+--- a/fps/v70/respawnsync/respawnsync.gd
++++ b/fps/v70/respawnsync/respawnsync.gd
+@@ -108,6 +108,12 @@ static func host_respawn(w, from: int, r) -> void:
+ 		var sp: Array = rs["demo"].position
+ 		near = minf(near, Vector3(float(sp[0]), float(sp[1]), float(sp[2])).distance_to(pos))
+ 	var body = rm.body
++	var proof: String = load("res://fps/v70/respawnproof/respawnproof.gd").refuse_why(rm) if near <= float(value("accept_m", 30.0)) else ""   # V70 RESPAWNPROOF (CRV17C V2 b): a death the host saw signs of (off: "")
++	if proof != "":
++		stats.refused = int(stats.refused) + 1
++		stats.last_refused = "no death seen: " + proof
++		print("RESPAWNSYNC host: %s's respawn at %s refused (%s)" % [String(rm.name), str(pos.snapped(Vector3.ONE * 0.1)), String(stats.last_refused)])
++		return
+ 	if near > float(value("accept_m", 30.0)) or not is_instance_valid(body):
+ 		stats.refused = int(stats.refused) + 1
+ 		stats.last_refused = "%.1f m from the base and the start" % near
+diff --git a/tests/v70respawnsync/ri_respawnsync.gd b/tests/v70respawnsync/ri_respawnsync.gd
+index b2f63b7b..118e2adf 100644
+--- a/tests/v70respawnsync/ri_respawnsync.gd
++++ b/tests/v70respawnsync/ri_respawnsync.gd
+@@ -109,6 +109,9 @@ func _host(s, w) -> void:
+ 			(r.body as Node3D).global_position = demo.player.global_position + Vector3(0, 0, 5)
+ 			(r.body as CharacterBody3D).velocity = Vector3.ZERO
+ 			s.send_chat("#home")
++		elif l == "#fell":
++			r["rp_fall_ms"] = Time.get_ticks_msec()   # what RespawnProof.note_tick writes when the copy falls faster than fall_mps
++			s.send_chat("#fell")
+ 		elif l == "#hurt":
+ 			w.on_proxy_hit(int(r.net_id), 60.0, -1)    # first a wound the joiner sees (a kill from full hp inside one snapshot is not seen: README)
+ 			s.send_chat("#hurt")
+@@ -140,6 +143,10 @@ func _row(nm: String, s, w, kill_local: bool) -> void:
+ 	var died_at: Vector3 = demo.player.global_position
+ 	var d0 := int(demo.vitals.deaths)
+ 	if kill_local:
++		# V70 RESPAWNPROOF (CRV17C V2 b): a real hard landing is a fall the host's copy makes too (same inputs, same ground); this flat hangar has
++		# no drop, so the host stamps the fall mark it would have seen. Without it the host refuses the respawn (no death seen), by design.
++		s.send_chat("#fell")
++		await _wait_line("#fell", 20.0)
+ 		demo.vitals.damage(5000.0, "Hard landing")
+ 	else:
+ 		s.send_chat("#hurt")

@@ -1,0 +1,98 @@
+diff --git a/data/v70/inputbudget.json b/data/v70/inputbudget.json
+new file mode 100644
+index 00000000..4a8d02a7
+--- /dev/null
++++ b/data/v70/inputbudget.json
+@@ -0,0 +1,3 @@
++{"_comment": "INPUTBUDGET_V70 (CRV17C V2 a, P5 row 10 'on-foot speed hack'): the host ran up to 4 of a joiner's queued inputs every tick with no wall-time limit, so a joiner that sends 4 inputs a tick runs 4x (38.4 m/s vs 9.9 legit, P5). On: each joiner earns one input credit per host tick, banked up to bank_ticks; a tick runs at most min(4, credit) inputs. A late packet still catches up from the bank (bank_ticks ticks of backlog); a steady 4-a-tick sender gets 1 a tick. Reader fps/v70/inputbudget/inputbudget.gd. Default ON (Claude1 16:56Z ruling); env REACH_INPUTBUDGET_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {"inputbudget_v70": true},
++ "values": {"bank_ticks": 6, "_doc": "bank_ticks (GUESS, 100 ms at 60 Hz): ticks of credit a joiner can bank for a catch-up burst after a late packet. The queue's own 12-input cut (~200 ms) is unchanged."}}
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 3c883d26..b484a6af 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -23,6 +23,7 @@ const Soldier := preload("res://fps/merge02/soldier.gd")
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")   # rebuild Step 5.1: every receive path reads through the size-checked reader
+ const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP (CRV17 item 3): dead soldiers' ids leave `ids`
+ const FrozenFixV70 := preload("res://fps/v70/frozenfix/frozenfix.gd")   # V70 FROZENFIX (CRV17C A4)
++const InputBudgetV70 := preload("res://fps/v70/inputbudget/inputbudget.gd")   # V70 INPUTBUDGET (CRV17C V2 a, P5 row 10)
+ 
+ const T_SNAP := 40
+ const T_INPUT := 41
+@@ -571,7 +572,8 @@ func _host_tick(dt: float) -> void:
+ 			if OS.get_environment("NET_PRED_DUMP") == "1":
+ 				print("HDROP seq %d b %d" % [int(dropped.seq), int(dropped.b)])
+ 		var ran := 0
+-		while not q.is_empty() and ran < 4:
++		var run_cap: int = InputBudgetV70.allow(r, 4)   # V70 INPUTBUDGET (CRV17C V2 a): at most 1 input per tick on average, a small bank for catch-up (off: 4)
++		while not q.is_empty() and ran < run_cap:
+ 			var inp: Dictionary = q.pop_front()
+ 			r.last_seq = int(inp.seq)
+ 			body.rotation.y = float(inp.yaw)
+@@ -580,6 +582,7 @@ func _host_tick(dt: float) -> void:
+ 			ran += 1
+ 			if OS.get_environment("NET_PRED_DUMP") == "1" and (int(inp.b) != 0 or not body.is_on_floor()):
+ 				print("HSEQ %d b %d y %.3f floor %s" % [int(inp.seq), int(inp.b), body.global_position.y, str(body.is_on_floor())])
++		InputBudgetV70.spent(r, ran)
+ 		r["starved"] = int(r.get("starved", 0)) + (1 if ran == 0 else 0)
+ 		r["caught_up"] = int(r.get("caught_up", 0)) + (1 if ran > 1 else 0)
+ 		var px = proxy_dir.by_id.get(int(r.net_id))
+diff --git a/fps/v70/inputbudget/inputbudget.gd b/fps/v70/inputbudget/inputbudget.gd
+new file mode 100644
+index 00000000..9fabedd9
+--- /dev/null
++++ b/fps/v70/inputbudget/inputbudget.gd
+@@ -0,0 +1,53 @@
++## INPUTBUDGET_V70 (CRV17C V2 a, 13 Dec; P5 red team row 10 "on-foot speed hack"). world.gd runs a joiner's queued inputs on the host, each one
++## ONE tick of its body, at most 4 a tick so a late packet catches up. Nothing tied that to wall time: a joiner that sends 4 inputs every tick
++## (seq numbers in order, each a full-speed sprint) had its body ticked 4 times a tick and ran 38.4 m/s against 9.9 legit (P5, x3.9).
++## On: every joiner earns 1 input credit per host tick, banked up to bank_ticks; a tick runs at most min(4, floor(credit)) inputs and spends
++## what it ran. A legit joiner sends 1 a tick, so a late packet (up to bank_ticks ticks) still catches up at once; a steady 4-a-tick sender
++## is held to 1 a tick and its extra inputs pile into the queue, whose existing 12-input cut drops the oldest. OFF = exactly the old code.
++## data/v70/inputbudget.json flags.inputbudget_v70 (default ON); env REACH_INPUTBUDGET_V70=on|off wins (=off = the red). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/inputbudget.json"
++const NAME := "inputbudget_v70"
++const KEY := "ib_credit"
++static var _d = null
++static var _on := -1
++static var held := 0     ## gauges: ticks where the budget, not the queue, stopped the catch-up
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if _on < 0:
++		var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			_on = 1 if bool((_data().get("flags", {}) as Dictionary).get(NAME, false)) else 0
++	return _on == 1
++
++
++## world.gd, before a joiner's catch-up loop: how many inputs this tick may run (old cap 4 when off)
++static func allow(r: Dictionary, old_cap: int) -> int:
++	if not on():
++		return old_cap
++	var bank := float((_data().get("values", {}) as Dictionary).get("bank_ticks", 6))
++	var c := minf(bank, float(r.get(KEY, bank)) + 1.0)
++	r[KEY] = c
++	var n := mini(old_cap, int(floor(c)))
++	if n < old_cap and (r.q as Array).size() > n:
++		held += 1
++	return n
++
++
++## world.gd, after the loop: spend what ran
++static func spent(r: Dictionary, ran: int) -> void:
++	if on():
++		r[KEY] = maxf(0.0, float(r.get(KEY, 0.0)) - float(ran))
