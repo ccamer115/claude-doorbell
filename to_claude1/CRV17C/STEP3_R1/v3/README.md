@@ -40,3 +40,16 @@ python3 -I f4v2.py --tree <tree> --height height_2m.r16 --routes routes.json --m
 python3 mkpkl.py moves.json x.pkl; python3 r1check.py   # needs the P2 today pickle; gaps.py <f4v2.json> <moves.json> lists hops over 54 m
 ```
 lanes_r1v3.json = routes.json polylines as ringstrip lanes (vehicle/foot). Files: tools, moves_r1v3*.json (F2), f4v2_on_*.json (F4 props_add), r1check_v3.json.
+
+## RERUN on R1 v3.1 (routes sha eec50f69, 13 Dec ~21:10Z) -> v31/. Same tools and commands. **Use these, not the v3 files above.**
+| measure (on R1 v3.1 routes) | today | F2 v3 | **F2 v3 no-spokes** | + F4 v2 (on no-spokes) |
+|---|---|---|---|---|
+| rocks in 28 m vehicle corridors | 72 | 17 | **15** | 15 (F4 adds 0) |
+| rocks on 6 m foot strips | 112 | 18 | 14 | 14 |
+| foot hops over 54 m | 38.8 % | 55.2 % | 51.9 % | **1.7 %** (F4's own measure 1.4 %), p90 24 m |
+| moved / clumps | - | 1,167 / 312 | 757 / 211 | F4: 270 clumps, 826 boulders, **+951,552 tris** |
+| F2 or F4 placements within 24 m of a survival Beetle line | - | 0 (closest 29.1 m) | 0 (31.3 m) | 0 (F4 closest 24.2 m) |
+- Step 3 PASS (15-17 corridor rocks vs the 206 bar). Heavy gates: 2 seen, 0 rocks inside.
+- Hops still over 54 m (F4 on no-spokes): E3 118 m, B1 104, B2 64, C1 60 all sit at r 323-390 m ON a survival Beetle line (24 m keep wins); A2 58 m at r 1,045 m is where the foot cut runs 4 m from a vehicle lane (lane strip wins).
+- F4 v2 on F2 v3 with spokes: 274 clumps / 843 boulders / +972,216 tris, hops over 54 m 1.95 %.
+- Still owed: rerun on ringshape draft 3 when it lands; PC frame row + nav bake.
