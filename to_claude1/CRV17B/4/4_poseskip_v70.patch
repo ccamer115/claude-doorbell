@@ -1,0 +1,249 @@
+diff --git a/data/v70/poseskip.json b/data/v70/poseskip.json
+new file mode 100644
+index 00000000..dd66411a
+--- /dev/null
++++ b/data/v70/poseskip.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 POSESKIP (CRV17B item 4): HitRigV63.pose() skips its joint writes when the soldier's sim state is exactly the last posed one (exact, no LOD). Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_POSESKIP_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "poseskip_v70": true
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v63/determ/hitrig.gd b/fps/v63/determ/hitrig.gd
+index c31169e3..14b38fc2 100644
+--- a/fps/v63/determ/hitrig.gd
++++ b/fps/v63/determ/hitrig.gd
+@@ -15,6 +15,7 @@ const KitV572 := preload("res://fps/merge02/kit_v572/loader.gd")
+ const V58 := preload("res://fps/v58/loader.gd")
+ const Look2 := preload("res://fps/v61/look2/loader.gd")
+ const DetV63 := preload("res://fps/v63/determ/loader.gd")
++const PoseSkipV70 := preload("res://fps/v70/poseskip/poseskip.gd")   # V70 POSESKIP (CRV17B item 4)
+ 
+ const POSED := ["Hips", "Torso", "Head", "ArmL", "ArmR", "ForearmL", "ForearmR", "LegL", "LegR", "ShinL", "ShinR"]
+ 
+@@ -38,6 +39,8 @@ static var control_rest := OS.get_environment("REACH_DETERM_CONTROL_REST").to_lo
+ static var _hc_v66: Dictionary = {}   ## HITCACHE (hitcache_v66): the data numbers pose() uses, read once (empty = not read / switch off)
+ static var _hc_on_v66 := -1
+ var _copied := false           ## copy_drawn() moved the rig's top: pose() puts it back
++var _key_v70: Array = []       ## V70 POSESKIP: the sim state of the last full pose
++static var skipped_v70 := 0    ## V70 POSESKIP gauge: poses skipped (joints already there)
+ 
+ 
+ func setup(soldier: Node3D) -> bool:
+@@ -115,6 +118,16 @@ func pose() -> void:
+ 	poses += 1
+ 	if control_rest:
+ 		return
++	if PoseSkipV70.on():   # V70 POSESKIP (CRV17B item 4): the same sim state as the last full pose = the joints already hold it
++		if _copied or not Motion.override.is_empty():
++			_key_v70 = []
++		else:
++			var key := [s.crouch, s.aim_dir, Vector3.ZERO if PoseSkipV70.control_drop_look else s.look_dir, s.rotation.y, s.velocity, s.speed_now,
++				s.motion.acc if s.motion != null else Vector2.ZERO, s.raise, (s.model as Node3D).scale]
++			if key == _key_v70:
++				skipped_v70 += 1
++				return
++			_key_v70 = key
+ 	if _copied:
+ 		_copied = false
+ 		root.transform = Transform3D(Basis(Vector3.UP, PI) * Basis.from_scale((s.model as Node3D).scale), Vector3.ZERO)
+diff --git a/fps/v70/poseskip/poseskip.gd b/fps/v70/poseskip/poseskip.gd
+new file mode 100644
+index 00000000..69001a3f
+--- /dev/null
++++ b/fps/v70/poseskip/poseskip.gd
+@@ -0,0 +1,34 @@
++## V70 POSESKIP switch (CRV17B item 4; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
++## Env REACH_POSESKIP_V70=on|off wins; otherwise data/v70/poseskip.json flags.poseskip_v70 (true). Read once. Fiction: a video game.
++## HitRigV63.pose() sets ~11 hit-box joints of every soldier within hitlod_near_m (250 m) every physics tick: ~2,000 transform writes a tick
++## at 200 soldiers, each one pushing its hit boxes' transforms to the physics server. pose() is a pure function of the soldier's sim state
++## (crouch, aim, look, yaw, velocity, speed, motion.acc, raise, model scale) and data read once. On: when that state is exactly the same as at
++## the rig's last pose (a soldier standing, crouched in cover, waiting), the joints already hold that pose and the writes are skipped. Exact:
++## the boxes are bit-for-bit where the full pose would put them (gauge EXACT). Off with a bench override (Motion.override) or after copy_drawn.
++extends RefCounted
++
++const PATH := "res://data/v70/poseskip.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var control_drop_look := false   ## gauge red only: the key forgets look_dir (EXACT must catch it)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_POSESKIP_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("poseskip_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
+diff --git a/tests/v70poseskip/poseskip.gd b/tests/v70poseskip/poseskip.gd
+new file mode 100644
+index 00000000..fb285aff
+--- /dev/null
++++ b/tests/v70poseskip/poseskip.gd
+@@ -0,0 +1,152 @@
++## V70 POSESKIP gauge (CRV17B item 4). Headless: godot --headless --path . --script res://tests/v70poseskip/poseskip.gd [-- --control=off | --control=dropkey]
++## Two identical stand-in soldiers (11 jointed parts, a hit box on each, a knee kit and kit arms) get the same 600-tick sim-state sequence
++## (seeded: standing, crouching, turning, walking, with long still spells). Soldier A's rig poses with the switch as set; soldier B's rig always
++## does the full pose (the reference).
++##   EXACT  after every tick every hit box of A has exactly B's global transform (bit for bit).
++##   SKIP   A skipped at least 40% of its poses (the still spells), i.e. those ticks wrote no joints.
++## --control=off: env REACH_POSESKIP_V70=off: SKIP 0% -> FAIL. --control=dropkey: the key forgets look_dir: EXACT -> FAIL. Fiction: a video game.
++extends SceneTree
++
++const PS := preload("res://fps/v70/poseskip/poseskip.gd")
++const Rig := preload("res://fps/v63/determ/hitrig.gd")
++
++
++func _stub(src: String) -> Object:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++var sol: Object
++var mot: Object
++
++
++func _soldier() -> Node3D:
++	var s := Node3D.new()
++	s.set_script(sol)
++	root.add_child(s)
++	var model := Node3D.new()
++	model.name = "Model"
++	s.add_child(model)
++	s.model = model
++	var parent_of := {"Hips": "", "Torso": "Hips", "Head": "Torso", "ArmL": "Torso", "ArmR": "Torso", "ForearmL": "ArmL", "ForearmR": "ArmR",
++		"LegL": "Hips", "LegR": "Hips", "ShinL": "LegL", "ShinR": "LegR"}
++	var y := {"Hips": 0.9, "Torso": 0.2, "Head": 0.5, "ArmL": 0.4, "ArmR": 0.4, "ForearmL": -0.3, "ForearmR": -0.3, "LegL": -0.05, "LegR": -0.05, "ShinL": -0.45, "ShinR": -0.45}
++	var xs := {"ArmL": 0.2, "ArmR": -0.2, "LegL": 0.1, "LegR": -0.1}
++	for pn in ["Hips", "Torso", "Head", "ArmL", "ArmR", "ForearmL", "ForearmR", "LegL", "LegR", "ShinL", "ShinR"]:
++		var n := Node3D.new()
++		n.name = pn
++		var par: Node3D = model if parent_of[pn] == "" else s.parts[parent_of[pn]]
++		par.add_child(n)
++		n.position = Vector3(float(xs.get(pn, 0.0)), float(y[pn]), 0.0)
++		s.parts[pn] = n
++		var hb := Area3D.new()
++		hb.name = "Hit" + pn
++		var cs := CollisionShape3D.new()
++		cs.shape = BoxShape3D.new()
++		hb.add_child(cs)
++		n.add_child(hb)
++		hb.position = Vector3(0, -0.1, 0)
++		s.hitboxes.append(hb)
++	var m = mot.new()
++	m.leg_home = [Vector3(0.1, -0.05, 0), Vector3(-0.1, -0.05, 0)]
++	m.kit = [{"a": 0.45, "b": 0.45, "fh": 0.08}, {"a": 0.45, "b": 0.45, "fh": 0.08}]
++	s.motion = m
++	return s
++
++
++func _apply_state(s: Node3D, st: Dictionary) -> void:
++	for k in st:
++		if k == "acc":
++			s.motion.acc = st[k]
++		elif k == "yaw":
++			s.rotation.y = st[k]
++		else:
++			s.set(k, st[k])
++
++
++func _run() -> void:
++	var a: Array = OS.get_cmdline_user_args()
++	var off := "--control=off" in a
++	var dropkey := "--control=dropkey" in a
++	if off:
++		OS.set_environment("REACH_POSESKIP_V70", "off")
++	else:
++		OS.unset_environment("REACH_POSESKIP_V70")
++	PS.reset()
++	PS.control_drop_look = dropkey
++	print("POSESKIP gauge, %s: switch reads %s" % ["env REACH_POSESKIP_V70=off (red control)" if off else ("env unset, data default; red control dropkey (look_dir not in the key)" if dropkey else "env unset, data default"), "ON" if PS.on() else "OFF"])
++	sol = _stub("extends Node3D\nvar model: Node3D\nvar motion\nvar hitboxes: Array = []\nvar parts: Dictionary = {}\nvar team := \"unsc\"\nvar crouch := 0.0\nvar aim_dir := Vector3(0, 0, -1)\nvar look_dir := Vector3(0, 0, -1)\nvar velocity := Vector3.ZERO\nvar speed_now := 0.0\nvar raise := 0.0\n")
++	mot = _stub("extends RefCounted\nvar hips_home := 0.9\nvar leg_home: Array = []\nvar kit_arms := true\nvar kit: Array = [null, null]\nvar acc := Vector2.ZERO\n")
++	var A := _soldier()
++	var B := _soldier()
++	var ra = Rig.new()
++	var rb = Rig.new()
++	# setup() runs one pose; B's rig is the reference: the switch off around every B call
++	ra.setup(A)
++	var keep_ov: int = PS.override
++	PS.override = 0
++	rb.setup(B)
++	PS.override = keep_ov
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 7013
++	var st := {"crouch": 0.0, "aim_dir": Vector3(0, 0, -1), "look_dir": Vector3(0, 0, -1), "velocity": Vector3.ZERO, "speed_now": 0.0, "raise": 0.0, "acc": Vector2.ZERO, "yaw": 0.0}
++	var still := 0
++	var poses_a0: int = Rig.skipped_v70
++	var bad := 0
++	var worst := 0.0
++	for t in 600:
++		if still > 0:
++			still -= 1
++		else:
++			var r := rng.randi_range(0, 5)
++			match r:
++				0: st.crouch = 1.0 if st.crouch < 0.5 else 0.0
++				1: st.aim_dir = Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.4, 0.4), -1).normalized()
++				2: st.look_dir = Vector3(rng.randf_range(-1, 1), 0.0, -1).normalized()
++				3:
++					st.velocity = Vector3(rng.randf_range(-4, 4), 0, rng.randf_range(-4, 4))
++					st.speed_now = Vector2(st.velocity.x, st.velocity.z).length()
++					st.acc = Vector2(rng.randf_range(-3, 3), rng.randf_range(-3, 3))
++				4: st.raise = rng.randf()
++				5: st.yaw = rng.randf_range(-PI, PI)
++			if rng.randf() < 0.5:
++				still = rng.randi_range(3, 20)   # a still spell: the same state for a while
++		_apply_state(A, st)
++		_apply_state(B, st)
++		ra.pose()
++		PS.override = 0
++		rb.pose()
++		PS.override = keep_ov
++		for i in A.hitboxes.size():
++			var ga: Transform3D = (A.hitboxes[i] as Node3D).global_transform
++			var gb: Transform3D = (B.hitboxes[i] as Node3D).global_transform
++			if ga != gb:
++				bad += 1
++				worst = maxf(worst, ga.origin.distance_to(gb.origin))
++	var skipped: int = Rig.skipped_v70 - poses_a0
++	var exact_ok: bool = bad == 0
++	var skip_ok: bool = skipped >= 240
++	print("POSESKIP EXACT: hit box transforms differing from the full pose: %d of %d (worst %.4f m) -> %s" % [bad, 600 * A.hitboxes.size(), worst, "PASS" if exact_ok else "FAIL"])
++	print("POSESKIP SKIP: %d of 600 poses skipped (%.0f%%, want >= 40%%) = %d joint writes saved -> %s" % [skipped, 100.0 * skipped / 600.0, skipped * 11, "PASS" if skip_ok else "FAIL"])
++	# BENCH (information, not a gate): 2,000 poses with the state changing every tick (worst case: nothing to skip) and 2,000 still, usec per pose
++	var bench := {}
++	for mode in ["moving", "still"]:
++		for sw in [0, 1]:
++			PS.override = sw
++			var t0 := Time.get_ticks_usec()
++			for t in 2000:
++				if mode == "moving":
++					A.aim_dir = Vector3(sin(t * 0.01), 0.0, -1.0).normalized()
++				ra.pose()
++			bench["%s_%s" % [mode, "on" if sw == 1 else "off"]] = float(Time.get_ticks_usec() - t0) / 2000.0
++	PS.override = keep_ov
++	print("POSESKIP BENCH usec/pose (one soldier, stand-in rig, cloud CPU): moving off %.2f on %.2f; still off %.2f on %.2f" % [bench.moving_off, bench.moving_on, bench.still_off, bench.still_on])
++	var ok: bool = exact_ok and skip_ok
++	print("POSESKIP RESULT %s" % ("PASS" if ok else "FAIL" + ("" if exact_ok else " EXACT") + ("" if skip_ok else " SKIP")))
++	quit(0 if ok else 1)
