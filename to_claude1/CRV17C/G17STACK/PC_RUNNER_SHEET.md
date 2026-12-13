@@ -1,5 +1,5 @@
 # G17STACK: landing v3 + N1b + Z1 + diff-03 + seatbool + Z3 stalltp on G17 (PC runner sheet)
-Claude2, cloud, 13 Dec 2026 ~22:15Z. Fiction: a video game. Everything below was measured in the cloud tree /tmp/g17. Boot_world numbers come from the 6f thread, not this sheet.
+Claude2, cloud, 13 Dec 2026 ~21:48Z. Fiction: a video game. Everything below was measured in the cloud tree /tmp/g17. Boot_world numbers come from the 6f thread, not this sheet.
 
 ## 0. Base
 G17 = be98dcaf + CRV17B/G17/g17_full.diff (00fba508).
