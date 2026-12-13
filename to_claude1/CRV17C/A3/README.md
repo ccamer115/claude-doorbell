@@ -8,7 +8,7 @@ Patch `A3_heldtoken_v70_on_8d973774.diff` applies clean on 8d973774 AND on 8d973
 - Result (Astra's case, reproduced by the red below): Alex (machine A) drops at 12 hp, a different machine joins as "Alex" inside 30 s and gets A's body, net id 7 and 12 hp; the real Alex then comes back as "Alex 2" with a fresh body.
 
 ## Fix (switch heldtoken_v70, default ON in data/v70/heldtoken.json; env REACH_HELDTOKEN_V70=off wins; reader fps/v70/heldtoken/heldtoken.gd)
-- Joiner appends a machine token (16 hex, random once, kept in user://net_token_v70.txt so an early re-join or a game restart keeps it; env REACH_NET_TOKEN overrides for gauges) after the name in HELLO.
+- Joiner appends a machine token (16 hex, random once, kept in user://net_token_v70.txt so an early re-join or a game restart keeps it; no extra REACH_ env name) after the name in HELLO.
 - Host reads it only if bytes remain (a HELLO without it = token "", old name rule), keeps it in roster[pid].token. The ROSTER packet still sends names only, so other players never see a token.
 - Held body stores the token; `_held_for(pid, name)` (new, the exact predicate `_add_remote` uses) needs name AND token to match.
 - `_unique_name` treats a name held for ANOTHER machine as taken, so the impostor becomes "Alex 2" and the real Alex gets "Alex" and his body back.

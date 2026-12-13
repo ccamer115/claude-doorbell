@@ -1,0 +1,54 @@
+diff --git a/reach_build.py b/reach_build.py
+index 8bcb5eb..b8899d0 100644
+--- a/reach_build.py
++++ b/reach_build.py
+@@ -324,14 +324,18 @@ class Build:
+         r = self.load_result()
+         st = r["stages"]
+         lines = ["%s (%s)" % (self.m["name"], os.path.basename(self.out)), "Base: %s" % os.path.basename(self.base), ""]
+-        for k in ("cut", "firewall", "smoke", "perf"):
++        for k in ("cut", "firewall", "rules", "smoke", "perf"):
+             if k in st:
+                 lines.append("%-9s %s  %s" % (k, st[k]["verdict"], st[k].get("why", "")))
+         if "cut" in st:
+             lines += ["", "Bat changes:"] + ["  %s: %s" % (b, "; ".join(c) or "none") for b, c in st["cut"]["bat_changes"].items()]
+         lines += ["", self.m.get("notes", "")]
+         open(os.path.join(self.out, "README_%s.txt" % self.m["name"]), "w", encoding="utf-8").write("\n".join(lines))
+-        need = [k for k in ("cut", "smoke", "perf") if k in self.m or k == "cut"]
++        # A5 (CRV-02 F5, 13 Dec): the rules stage (rule_checks.py, written into BUILD_RESULT.json) counts too. G16 shipped with cut + smoke
++        # GREEN while rules said RED (watchdog, boot) because only cut/smoke/perf were read here. Now: rules is needed when the manifest asks
++        # for it ("rules" key, as smoke/perf) or a rules stage was recorded, and ANY recorded stage that says RED blocks the play line.
++        need = [k for k in ("cut", "rules", "smoke", "perf") if k in self.m or k == "cut" or (k == "rules" and k in st)]
++        need += [k for k in st if k not in need and st[k].get("verdict") == "RED"]
+         green = all(st.get(k, {}).get("verdict") == "GREEN" for k in need)
+         r["play_line"] = ("Costa, play THIS one: %s" % os.path.join(self.out, self.m.get("play_bat", "PLAY.bat"))) if green else \
+             "NOT ready to play: " + ", ".join("%s %s" % (k, st.get(k, {}).get("verdict", "not run")) for k in need)
+@@ -461,6 +465,28 @@ def selftest():
+     b.save_stage("smoke", {"verdict": "GREEN"})
+     b.report()
+     assert json.load(open(b.result_path))["play_line"].startswith("Costa, play THIS one")
++    # A5 (CRV-02 F5): G16 shipped with cut + smoke GREEN and rules RED (watchdog, boot). A RED rules stage must block the play line.
++    b.save_stage("rules", {"verdict": "RED", "why": "watchdog, boot"})
++    b.report()
++    pl = json.load(open(b.result_path))["play_line"]
++    if not pl.startswith("NOT ready") or "rules RED" not in pl:
++        raise SystemExit("SELFTEST FAIL: rules RED with cut+smoke GREEN still says: " + pl)
++    print("red as meant: rules RED blocks the play line |", pl)
++    b.save_stage("rules", {"verdict": "GREEN"})
++    b.report()
++    assert json.load(open(b.result_path))["play_line"].startswith("Costa, play THIS one")
++    b.m["rules"] = {}
++    st = b.load_result()
++    st["stages"].pop("rules")
++    json.dump(st, open(b.result_path, "w"), indent=1)
++    b.report()
++    assert json.load(open(b.result_path))["play_line"].startswith("NOT ready"), "manifest asks for rules, none recorded"
++    print("red as meant: manifest needs rules, none run")
++    b.save_stage("oddstage", {"verdict": "RED"})
++    b.save_stage("rules", {"verdict": "GREEN"})
++    b.report()
++    assert "oddstage RED" in json.load(open(b.result_path))["play_line"]
++    print("red as meant: any other recorded RED stage blocks")
+     shutil.rmtree(t, ignore_errors=True)
+     print("SELFTEST GREEN")
+ 
