@@ -1,0 +1,338 @@
+diff --git a/client/diagnostics/recorder.gd b/client/diagnostics/recorder.gd
+index 1fab19cc..f109b1cd 100644
+--- a/client/diagnostics/recorder.gd
++++ b/client/diagnostics/recorder.gd
+@@ -62,6 +62,9 @@ const STALL_SECONDS := 2.0
+ ## file: `client/sim_host` is on the other side of the seam and must be able
+ ## to write "STALL main" without owning a node reference or a scene tree.
+ static var _live: FlightRecorder = null
++## FPS3DREC_V70 (CRV17 item 14): the 3D FPS / Survival game's reader (fps/v70/fps3drec/fps3drec.gd), set by that node while it lives; null = none
++## (the switch off, the 2D app, a gauge): every line and dump below is then exactly as before.
++static var fps_src = null
+ 
+ var armed: bool = false
+ var path: String = HEARTBEAT
+@@ -245,7 +248,14 @@ func heartbeat_line() -> String:
+ 		seed_v, watched if watched != "" else "-", 1 if paused else 0,
+ 		ships, proj, ev, wrecks, samples,
+ 		float(OS.get_static_memory_usage()) / 1048576.0,
+-		Engine.get_frames_per_second(), worker, wbeat, wlag]
++		Engine.get_frames_per_second(), worker, wbeat, wlag] + _fps3d_field()
++
++
++## FPS3DREC_V70: " fps3d[tick=.. build=.. seed=.. ...]" while the 3D game's reader lives, else "" (the line as before)
++static func _fps3d_field() -> String:
++	if fps_src == null or not is_instance_valid(fps_src) or not fps_src.has_method("line"):
++		return ""
++	return " " + String(fps_src.line())
+ 
+ 
+ ## Append and FLUSH. The flush is the entire reason this file is worth having:
+@@ -380,6 +390,8 @@ func crash_dump(why: String) -> String:
+ 			"worker_beat": int(host.worker_beat), "owed": int(host.owed()),
+ 			"worker_lag": host.worker_lag(),
+ 		}
++	if fps_src != null and is_instance_valid(fps_src) and fps_src.has_method("snapshot"):   # FPS3DREC_V70: the 3D game's tick, build, seed, wave, last event
++		snap["fps3d"] = fps_src.snapshot()
+ 	var f := FileAccess.open(p, FileAccess.WRITE)
+ 	if f != null:
+ 		f.store_string(JSON.stringify(snap, "  "))
+diff --git a/data/v70/fps3drec.json b/data/v70/fps3drec.json
+new file mode 100644
+index 00000000..1798e79d
+--- /dev/null
++++ b/data/v70/fps3drec.json
+@@ -0,0 +1 @@
++{"_comment": "FPS3DREC_V70 (CRV17 item 14): the flight recorder (client/diagnostics/recorder.gd) reads the 3D FPS / Survival game: tick, build, seed, wave, clock, net role and a breadcrumb per event. Env REACH_FPS3DREC_V70=on|off wins (off = the red control and the off switch). REACH_SEED=<int> replays a recorded seed. REACH_BUILD_SHA=<sha> (set by the cut's bats) names the build. Fiction: a video game.", "flags": {"fps3drec_v70": true}}
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index 3a2fc2ae..6e71a177 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -28,6 +28,7 @@ var gash_fog_y: Array = []
+ 
+ func setup(g: Node) -> void:
+ 	game = g
++	load("res://fps/v70/fps3drec/fps3drec.gd").attach(self, g)   # FPS3DREC_V70 (fps3drec_v70, CRV17 item 14): the flight recorder reads this game (tick, build, seed, wave, events); off: returns null
+ 	if load("res://fps/v67/crashobj/crashobj.gd").on():   # V67 CRASHOBJ v2: the J-32 furrow moves with the crash site, before the ground is drawn or collided
+ 		load("res://fps/v67/crashobj/crashobj.gd").prepare()
+ 	var setting := OS.get_environment("REACH_DESERT_SOLDIERS").to_lower()
+diff --git a/fps/v70/fps3drec/fps3drec.gd b/fps/v70/fps3drec/fps3drec.gd
+new file mode 100644
+index 00000000..f9907372
+--- /dev/null
++++ b/fps/v70/fps3drec/fps3drec.gd
+@@ -0,0 +1,186 @@
++## FPS3DREC_V70 (CRV17 item 14, Claude2 13 Dec 2026; switch fps3drec_v70 in data/v70/fps3drec.json, data default ON per Claude1 16:56Z;
++## env REACH_FPS3DREC_V70=off is the off switch and the red control). Fiction: a video game.
++## CRV-02 (Gemini #10, Astra 14): FlightRecorder (client/diagnostics/recorder.gd) writes a 1 Hz heartbeat and a crash JSON, but only reads the
++## 2D strategy sim: in the 3D FPS / Survival game every line said tick=0 seed=0 and the crash JSON had no build, seed or game state.
++## On: one node under the desert game (one hook line in fps/v66/desert/desert_game_node.gd setup(), so every peer: host, joiner, solo) registers
++## itself as FlightRecorder.fps_src. The recorder then adds to every heartbeat line " fps3d[...]" (tick, play s, build, seed, mode, net role,
++## survival clock + wave, alive Amalgam, players) and to the crash JSON a "fps3d" block (the same + the pck fingerprint + the last event).
++## Events go into the recorder's breadcrumb ring (the crash JSON's "trail"): start, each new wave, the run lost, the hand-over of the drop-in.
++## Seed: Godot picks the global RNG seed at boot and has no getter, so on, this node picks one (REACH_SEED if set, else randi()) and calls
++## seed() with it once at setup, before the desert's first tick: randf()/randi() replay with REACH_SEED=<the logged seed>. RandomNumberGenerator
++## objects keep their own seeds (not covered). Build: REACH_BUILD_SHA (the cut's bats), else res://build_sha.txt (if the cut writes it), else
++## "nosha"; always with the version id (client/merge02/net/version_v58.gd) and the .pck's size + mtime. Off: nothing is built, the recorder
++## lines are as before, the global seed is left alone. Under --script (every gauge and golden) the data default does nothing: only an explicit
++## REACH_FPS3DREC_V70=on builds it there, so boot_world / soldier_trace / hit_table / probes that call seed() themselves stay as they were.
++extends Node
++
++const FLAGS := "res://data/v70/fps3drec.json"
++const NAME := "Fps3dRecV70"
++
++var game: Node = null
++var host: Node = null
++var tick0 := 0
++var us0 := 0
++var seed_v := 0
++var seed_src := ""
++var build := ""
++var pck := ""
++var last_event := ""
++var _wave := -1
++var _lost := false
++var _dropin := ""
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_FPS3DREC_V70").strip_edges().to_lower()
++	if env == "on":
++		return true
++	if env == "off":
++		return false
++	var d = JSON.parse_string(FileAccess.get_file_as_string(FLAGS)) if FileAccess.file_exists(FLAGS) else null
++	return d is Dictionary and d.get("flags") is Dictionary and bool(d["flags"].get("fps3drec_v70", false))
++
++
++## the hook (desert_game_node.gd setup): off = null, nothing changes
++static func attach(h: Node, g: Node) -> Node:
++	if not on() or h == null or g == null:
++		return null
++	if FlightRecorder._is_script_run() and OS.get_environment("REACH_FPS3DREC_V70").strip_edges().to_lower() != "on":
++		return null   # a --script gauge / golden: the recorder is inert there (its header), so nothing is built and the global RNG is left alone (goldens unchanged); a gauge sets REACH_FPS3DREC_V70=on
++	var n = load("res://fps/v70/fps3drec/fps3drec.gd").new()
++	n.name = NAME
++	n.game = g
++	n.host = h
++	h.add_child(n)
++	n._start()
++	return n
++
++
++func _start() -> void:
++	process_mode = Node.PROCESS_MODE_ALWAYS
++	tick0 = Engine.get_physics_frames()
++	us0 = Time.get_ticks_usec()
++	var es := OS.get_environment("REACH_SEED").strip_edges()
++	if es.is_valid_int():
++		seed_v = int(es)
++		seed_src = "env"
++	else:
++		seed_v = randi()
++		seed_src = "picked"
++	seed(seed_v)
++	build = _build_id()
++	pck = _pck_print()
++	FlightRecorder.fps_src = self
++	event("start mode=%s net=%s seed=%d build=%s" % [_mode(), _net(), seed_v, build])
++	print("FPS3DREC_V70 on: seed %d (%s), build %s, pck %s" % [seed_v, seed_src, build, pck])
++
++
++func _exit_tree() -> void:
++	if FlightRecorder.fps_src == self:
++		FlightRecorder.fps_src = null
++
++
++func _physics_process(_dt: float) -> void:   # events only: a read of the survival node, nothing assigned
++	var s = _surv()
++	if s != null:
++		var w := _cur_wave(s)
++		if w != _wave:
++			_wave = w
++			event("wave %d at clock %.1f" % [w, float(s.clock)])
++		if bool(s.lost) and not _lost:
++			_lost = true
++			event("run lost (%s) at clock %.1f" % [String(s.lost_reason), float(s.clock)])
++	if game != null and game.has_meta("dropin_v67_state"):
++		var st := String(game.get_meta("dropin_v67_state"))
++		if st != _dropin:
++			_dropin = st
++			event("dropin %s" % st)
++
++
++## one breadcrumb in the recorder's ring (it lands in the crash JSON's trail) and the last event kept here
++func event(s: String) -> void:
++	last_event = "tick %d: %s" % [tick(), s]
++	FlightRecorder.note("FPS3D " + last_event)
++
++
++func tick() -> int:
++	return Engine.get_physics_frames() - tick0
++
++
++## the numbers every record carries (read only)
++func snapshot() -> Dictionary:
++	var s = _surv()
++	return {
++		"tick": tick(), "play_s": snappedf(float(Time.get_ticks_usec() - us0) / 1e6, 0.1), "build": build, "pck": pck,
++		"seed": seed_v, "seed_src": seed_src, "mode": _mode(), "net": _net(),
++		"surv_clock": snappedf(float(s.clock), 0.1) if s != null else -1.0, "wave": _cur_wave(s) if s != null else -1,
++		"lost": bool(s.lost) if s != null else false, "alive_cov": int(s.alive_cov) if s != null else -1,
++		"players": _players(), "paused": bool(game.get("paused")) if game != null and is_instance_valid(game) else false,
++		"last_event": last_event,
++	}
++
++
++## one compact heartbeat field
++func line() -> String:
++	var d := snapshot()
++	return "fps3d[tick=%d play=%.1f build=%s seed=%d mode=%s net=%s clock=%.1f wave=%d alive=%d players=%d paused=%d]" % [
++		d.tick, d.play_s, d.build, d.seed, d.mode, d.net, d.surv_clock, d.wave, d.alive_cov, d.players, 1 if d.paused else 0]
++
++
++func _surv():
++	if game == null or not is_instance_valid(game) or not game.has_meta("survival_v67"):
++		return null
++	var s = game.get_meta("survival_v67")
++	return s if s != null and is_instance_valid(s) else null
++
++
++func _cur_wave(s) -> int:
++	if s == null:
++		return -1
++	var i := int(s.plan_i) - 1
++	if i >= 0 and i < (s.plan as Array).size():
++		return int((s.plan[i] as Dictionary).get("wave", -1))
++	return 0
++
++
++func _mode() -> String:
++	return "survival" if _surv() != null or bool(load("res://fps/v67/survival/surv.gd").on()) else "fps"
++
++
++func _net() -> String:
++	var NL = load("res://fps/v67/net/loader.gd")
++	if NL.is_client():
++		return "joiner"
++	if NL.is_host():
++		return "host"
++	return "solo"
++
++
++var _netw: Node = null
++
++func _players() -> int:   # 1 + the net world's remotes (host: every joiner; joiner: its view of the others); solo 1
++	if (_netw == null or not is_instance_valid(_netw)) and is_inside_tree():
++		_netw = get_tree().root.find_child("NetWorldV67", true, false)
++	var w = _netw
++	if w != null and is_instance_valid(w) and w.get("remotes") is Dictionary:
++		return 1 + (w.remotes as Dictionary).size()
++	return 1
++
++
++static func _build_id() -> String:
++	var sha := OS.get_environment("REACH_BUILD_SHA").strip_edges()
++	if sha == "" and FileAccess.file_exists("res://build_sha.txt"):
++		sha = FileAccess.get_file_as_string("res://build_sha.txt").strip_edges()
++	var ver := String(load("res://client/merge02/net/version_v58.gd").local_id())
++	return "%s/%s" % [sha.left(12) if sha != "" else "nosha", ver]
++
++
++## the main pack's size and mtime (a cheap fingerprint of the exact build; a sha of a GB pack at boot would cost seconds)
++static func _pck_print() -> String:
++	var exe := OS.get_executable_path()
++	var p := exe.get_basename() + ".pck"
++	if not FileAccess.file_exists(p):
++		return "nopck"
++	var f := FileAccess.open(p, FileAccess.READ)
++	var n := f.get_length() if f != null else 0
++	return "%s:%d:%d" % [p.get_file(), n, FileAccess.get_modified_time(p)]
+diff --git a/tests/v70fps3drec/ri_fps3drec.gd b/tests/v70fps3drec/ri_fps3drec.gd
+new file mode 100644
+index 00000000..06eaad37
+--- /dev/null
++++ b/tests/v70fps3drec/ri_fps3drec.gd
+@@ -0,0 +1,82 @@
++extends SceneTree
++## FPS3DREC gauge (CRV17 item 14, Claude2 13 Dec 2026). Fiction: a video game. Test code only, headless.
++## Boots the real desert game (main.tscn, the run's env = PLAY.bat: survival), unpauses it, plays ~6 s, with a FlightRecorder made by hand
++## (the autoload is inert under --script, as its header says) writing to user://logs/fps3drec_gauge.log. Then:
++##   HB      the heartbeat line carries fps3d[...] with tick > 0, seed = REACH_SEED, a build id, mode=survival
++##   HBTICK  a 2nd heartbeat ~1 s later has a larger tick
++##   DUMP    crash_dump() JSON has an "fps3d" block: tick > 0, the seed, a build, a last event
++##   TRAIL   the dump's breadcrumb trail has the FPS3D start line and at least one other FPS3D event (drop-in / wave)
++## Row env: REACH_FPS3DREC_V70=on (needed under --script), REACH_SEED=424242. RED: REACH_FPS3DREC_V70=off -> HB, DUMP, TRAIL fail.
++## Line: FPS3DREC: PASS|FAIL (<n failed>) ...
++const UNPAUSE := "res://tests/v66common/unpause_v66.gd"
++var game
++var rec
++var fails := 0
++
++
++func _initialize() -> void:
++	root.size = Vector2i(1280, 720)
++	rec = FlightRecorder.new()
++	root.add_child(rec)
++	rec.open("user://logs/fps3drec_gauge.log")
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(600.0).timeout.connect(func(): print("FPS3DREC: FAIL watchdog"); quit(3))
++	_run.call_deferred()
++
++
++func _f(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _check(id: String, ok: bool, why: String) -> void:
++	if not ok:
++		fails += 1
++	print("FPS3DREC %s %s %s" % [id, "ok" if ok else "BAD", why])
++
++
++func _field(line: String, key: String) -> String:
++	var i := line.find(key + "=", line.find("fps3d["))
++	if line.find("fps3d[") < 0 or i < 0:
++		return ""
++	var j := i + key.length() + 1
++	var e := j
++	while e < line.length() and line[e] != " " and line[e] != "]":
++		e += 1
++	return line.substr(j, e - j)
++
++
++func _run() -> void:
++	await _f(60)
++	var w := 0
++	while w < 3600 and bool(game.get("paused")):
++		load(UNPAUSE).unpause(game)
++		await physics_frame
++		w += 1
++	await _f(300)
++	var want_seed := OS.get_environment("REACH_SEED")
++	rec.beat()
++	var l1: String = rec.last_line
++	await _f(60)
++	rec.beat()
++	var l2: String = rec.last_line
++	print("FPS3DREC line: " + l2)
++	var t1 := int(_field(l1, "tick")) if _field(l1, "tick") != "" else -1
++	var t2 := int(_field(l2, "tick")) if _field(l2, "tick") != "" else -1
++	_check("HB", t2 > 0 and _field(l2, "seed") == want_seed and _field(l2, "build") != "" and _field(l2, "mode") == "survival",
++		"tick %d seed %s (want %s) build %s mode %s" % [t2, _field(l2, "seed"), want_seed, _field(l2, "build"), _field(l2, "mode")])
++	_check("HBTICK", t1 >= 0 and t2 > t1, "tick %d -> %d" % [t1, t2])
++	var p: String = rec.crash_dump("FPS3DREC_GAUGE")
++	var d = JSON.parse_string(FileAccess.get_file_as_string(p))
++	var fx: Dictionary = d.get("fps3d", {}) if d is Dictionary else {}
++	_check("DUMP", int(fx.get("tick", 0)) > 0 and str(int(fx.get("seed", -1))) == want_seed and String(fx.get("build", "")) != "" and String(fx.get("last_event", "")) != "",
++		"fps3d %s" % JSON.stringify(fx))
++	var tr: Array = d.get("trail", []) if d is Dictionary else []
++	var ev := tr.filter(func(x): return String(x).contains("FPS3D"))
++	var has_start := ev.any(func(x): return String(x).contains("start"))
++	_check("TRAIL", has_start and ev.size() >= 2, "%d FPS3D crumbs: %s" % [ev.size(), str(ev.slice(0, 6))])
++	DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
++	rec.close_clean()
++	print("FPS3DREC: %s (%d) switch %s" % ["PASS" if fails == 0 else "FAIL", fails, OS.get_environment("REACH_FPS3DREC_V70")])
++	quit(0 if fails == 0 else 1)
