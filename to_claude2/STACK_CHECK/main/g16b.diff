@@ -1,0 +1,158 @@
+diff --git a/fps/v67/crashobj/crashobj.gd b/fps/v67/crashobj/crashobj.gd
+index 3dd9f3e6..961d58b6 100644
+--- a/fps/v67/crashobj/crashobj.gd
++++ b/fps/v67/crashobj/crashobj.gd
+@@ -344,7 +344,7 @@ func _physics_process(dt: float) -> void:
+ 		return
+ 	if bool(game.get("paused")):
+ 		return
+-	if ResourceLoader.exists("res://fps/v67/dropin/dropin.gd") and load("res://fps/v67/dropin/dropin.gd").holding(game):
++	if ResourceLoader.exists("res://fps/v67/dropin/dropin.gd") and load("res://fps/v67/dropin/dropin.gd").holding_clock(game):
+ 		return   # the run clock starts when the player has control (S2)
+ 	clock += dt
+ 	if stage == "wait":
+diff --git a/fps/v67/dropin/dropin.gd b/fps/v67/dropin/dropin.gd
+index b2f035ec..1d65e9cd 100644
+--- a/fps/v67/dropin/dropin.gd
++++ b/fps/v67/dropin/dropin.gd
+@@ -87,6 +87,27 @@ static func holding(g: Node) -> bool:
+ 	return g != null and g.has_meta("dropin_v67_state") and String(g.get_meta("dropin_v67_state")) != "done"
+ 
+ 
++## n08 (Costa 13 Dec): under flyin_v69 the pilot has full control at spawn ("play"), so the survival clock starts immediately without waiting for E-out
++static func holding_clock(g: Node) -> bool:
++	if g != null and bool(g.get_meta("flyin_v69", false)) and g.has_meta("dropin_v67_state"):
++		return String(g.get_meta("dropin_v67_state")) == "wait"
++	return holding(g)
++
++
++## LAN joiner floor guard (net/world.gd:507): true only while BaseDrop is about to lift or still dropping the base buildings; unfreezes joiners once the base lands
++static func holding_floor(g: Node) -> bool:
++	if not holding(g):
++		return false
++	if g != null and bool(g.get_meta("flyin_v69", false)) and String(g.get_meta("dropin_v67_state")) == "play":
++		var dn := g.get_tree().root.get_node_or_null("DropInV67") if g.is_inside_tree() else null
++		if dn != null:
++			if bool(dn.get("drop_on")) and int(dn.get("arm_us")) < 0:
++				return true
++			var dr = dn.get("drop")
++			return dr != null and not bool(dr.finished)
++	return true
++
++
+ func _ready() -> void:
+ 	process_physics_priority = -100   # before the host's own tick, so the held Drawbridge is never ticked by its controller in between
+ 	rng.seed = 2611
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 98a9335a..c3b6043b 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -504,7 +504,7 @@ func _host_tick(dt: float) -> void:
+ 			# world (J-125 run 3: km-scale error). Held still, inputs dropped, until the drop-in is done and a ray finds a floor under the body.
+ 			body.velocity = Vector3.ZERO
+ 			(r.q as Array).clear()
+-			if not load("res://fps/v67/dropin/dropin.gd").holding(game):
++			if not load("res://fps/v67/dropin/dropin.gd").holding_floor(game):
+ 				var fq := PhysicsRayQueryParameters3D.create(body.global_position + Vector3.UP * 3.0, body.global_position - Vector3.UP * 20.0, body.collision_mask)
+ 				var fh := body.get_world_3d().direct_space_state.intersect_ray(fq)
+ 				if not fh.is_empty():
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index 5d77c0cd..ebda8ab8 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -361,7 +361,7 @@ func _physics_process(dt: float) -> void:
+ 		return
+ 	if load("res://fps/v68/survnet/survnet.gd").mirror_tick(self, dt):   # V68 SURVNET: a joiner's mirror runs no director (the host's clock, bombs and state come over the network)
+ 		return
+-	if load("res://fps/v67/dropin/dropin.gd").holding(game): return   # V67 DROPIN: the run clock starts when the player has control (S2)
++	if load("res://fps/v67/dropin/dropin.gd").holding_clock(game): return   # V67 DROPIN / n08: the run clock starts at spawn when the player has control
+ 	if not clock_held and not lost:
+ 		clock += dt
+ 		started = true
+diff --git a/tests/golden/README.md b/tests/golden/README.md
+index 6de06444..e0ec1358 100644
+--- a/tests/golden/README.md
++++ b/tests/golden/README.md
+@@ -127,6 +127,7 @@ All 21 file paths it names exist in V69. The problems are in how it uses them:
+ | RR-5 | 12 Dec 2026 | soldier_trace | soldier timing/state only (spawn spots unchanged; before/after stats in fps_15 RESULT) | fps lane (fps_15): `soldier_trace` now runs the threaded brains (on in brains.json since land-fps-1) in lockstep, `REACH_BRAINLOCKSTEP_V66=on` set per test in run_golden.py, so every run acts on this tick's answers and a loaded PC no longer changes the trace (6 of 6 loaded checks failed before). The record differs from RR-4/RR-6a: lockstep acts on this tick's answers, not the previous tick's. Costa OK: "Sounds good!" 12 Dec 2026 15:53Z, cmsg_014AYyRX2dNk7eYRoc3cWrFF3LtiVkht4gtBaNtWwoNCpq. | `record --tests soldier_trace` (two identical runs). Loaded check after: see fps_15 RESULT. |
+ | RR-SW1 | 12 Dec 2026 (sw_07, landed land-sw-2 ccdf6f2b) | all 6 (row added late by RV-1) | flight_tape: the 25-sample tape -> `seated: false`, `samples: []`, `craft: ""`, start 6,873 m up (the orbital drop-in Drawbridge). Other five: see sw_07 RESULT | switch lane 9fc00ac0: data defaults = PLAY.bat values (170 switches), which turned survival, drop-in, base drop and fly-in ON with no env. flight_tape then booted into the drop-in, the seat entry was refused, and the whole tape was skipped. **The recorded flight golden was EMPTY: it proved nothing from ccdf6f2b to RV-1** (outside reviews, Gemini + Astra 6.3, 12 Dec). The same emptiness already held for old tree + PLAY.bat env, so the sw_04 "SAME" proof did not catch it. | Costa OK (card 18:16Z). Recorded by `record` (two identical, empty, runs). |
+ | RR-FT-FIX | 12 Dec 2026 (rv_01) | flight_tape | empty (seated false, 0 samples) -> 25 samples, seated true; vs the RR-F1 tape (ccdf6f2b~1): 147 diffs (first: samples[0].pos_mm[1] 45646 != 45745), because 165 data defaults moved in RR-SW1 | RV-1: g_flight_tape.gd switches survival/survclear/drop-in/base drop/fly-in/s4gstart OFF (the parked-Drawbridge sandbox), counts an existing seat, and FAILS when not seated or not 25 samples; run_golden.py has the same sanity rule for flight_tape. | Costa's typed OK: 'OK' 20:36:55Z (cmsg_014AYyRX2dNk7eYRoc3cWrFFRDnixWSrJeXDXnvYPCK19Q) and 'go rv_01b, rv_02, rv_04, rv_05 — OK RR-FT-FIX' 21:32:06Z (cmsg_014AYyRX2dNk7eYRoc3cWrFFWVdngAPP6GGH7x8kV9PfcL). Proof: self-test SEEN RED (tape_long) after the record; tape compared with the RR-F1 tape. |
++| RR-G16 | 13 Dec 2026 | boot_world | `.classes.CharacterBody3D` 66 -> 63; `.classes.CollisionShape3D` / `.collision_shapes` 19476 -> 19473; `.classes.MeshInstance3D` 6506 -> 6422; `.classes.Node3D` 3685 -> 3586; `.meshes` 5559 -> 5475; `.surfaces` 7915 -> 7773; `.nodes_total` 32407 -> 32218 (nothing else moved; soldiers, vehicles, veh58, aircraft unchanged) | RB-G16 02 (n08): under flyin_v69 the survival run clock starts at spawn (dropin.holding_clock), so the run's first tick, and with it surv._troop_warm_free(), now happens during the fly-in instead of after E-out. The 3 troop warm-up ghosts (cov_grunt / cov_jackal / cov_elite, invisible, unprocessed, 400 m under the map) are already freed at the snapshot: 3 CharacterBody3D + their collision shapes and meshes. Timing only; on main they are freed the same way once the player gets out. | Costa OK 14:39:17Z ("Ok!" to "Do you want me to re-record the scene-count reference test and add the clock-at-spawn fix?", runner thread) |
+ 
+ ## RV-1 rules (12 Dec 2026, after the outside reviews)
+ 
+diff --git a/tests/golden/data/boot_world.json b/tests/golden/data/boot_world.json
+index 0a03c8e7..203449bd 100644
+--- a/tests/golden/data/boot_world.json
++++ b/tests/golden/data/boot_world.json
+@@ -213,9 +213,9 @@
+   "CPUParticles3D": 3,
+   "Camera3D": 5,
+   "CanvasLayer": 13,
+-  "CharacterBody3D": 66,
++  "CharacterBody3D": 63,
+   "CheckButton": 4,
+-  "CollisionShape3D": 19476,
++  "CollisionShape3D": 19473,
+   "ColorRect": 7,
+   "Control": 15,
+   "Decal": 2,
+@@ -228,10 +228,10 @@
+   "Label3D": 176,
+   "MarginContainer": 2,
+   "Marker3D": 63,
+-  "MeshInstance3D": 6506,
++  "MeshInstance3D": 6422,
+   "MultiMeshInstance3D": 432,
+   "Node": 97,
+-  "Node3D": 3685,
++  "Node3D": 3586,
+   "OccluderInstance3D": 115,
+   "OmniLight3D": 179,
+   "OptionButton": 4,
+@@ -252,11 +252,11 @@
+   "Window": 1,
+   "WorldEnvironment": 2
+  },
+- "collision_shapes": 19476,
++ "collision_shapes": 19473,
+  "game_script": "res://fps/systems/demo.gd",
+  "main_scene": "res://fps/scenes/main.tscn",
+- "meshes": 5559,
+- "nodes_total": 32407,
++ "meshes": 5475,
++ "nodes_total": 32218,
+  "soldiers": {
+   "alive": 12,
+   "by_type": {
+@@ -265,7 +265,7 @@
+   "n": 12
+  },
+  "static_bodies": 866,
+- "surfaces": 7915,
++ "surfaces": 7773,
+  "veh58": [
+   [
+    "mongoose",
+diff --git a/tests/v69flyin/ri_flyin.gd b/tests/v69flyin/ri_flyin.gd
+index 84b9d051..555e7430 100644
+--- a/tests/v69flyin/ri_flyin.gd
++++ b/tests/v69flyin/ri_flyin.gd
+@@ -3,7 +3,7 @@
+ ##   godot --headless --fixed-fps 60 --path . --script res://tests/v69flyin/ri_flyin.gd -- --row=<start|land|crash|cap|skip|off> [--control=<red>]
+ ## rows
+ ##   start  menu closes -> the player is in the pilot seat (possession DROPSHIP), the craft is out over the desert (>= 3 km, >= 250 m up, >= 100 m/s,
+-##          FLIGHT), not held, visible with collision and processed (not left put away by survclear_v67); holding() true; then 5 s on its own controller: it flies >= 350 m, stays in the seat, and the survival clock stays at 0.
++##          FLIGHT), not held, visible with collision and processed (not left put away by survclear_v67); holding() true; then 5 s on its own controller: it flies >= 350 m, stays in the seat, and the survival clock runs from spawn (n08).
+ ##          reds: noseat, nofly
+ ##   high   v1.2: from the top of the flight box, 30 s hands-off on the start's nose-down line: it comes down >= 1,500 m, never stopped or
+ ##          jumped by the state guard (no tick moves it > 20 m or stops it), still seated and holding, nothing past the box top.   red: nofly
+@@ -147,7 +147,7 @@ func _row_start() -> void:
+ 	var moved: float = (craft.global_position as Vector3).distance_to(p0)
+ 	if moved < 350.0: fails.append("flew %.0f m in 5 s" % moved)
+ 	if not seated(): fails.append("left the seat in flight")
+-	if clock() > c0 + 0.01: fails.append("survival clock ran %.2f -> %.2f" % [c0, clock()])
++	if surv != null and clock() < c0 + 3.0: fails.append("survival clock held at spawn %.2f -> %.2f" % [c0, clock()])
+ 	var txt := "flew %.0f m in 5 s, speed %.0f, agl %.0f, world y %.0f (box top %.0f), state %s, clock %.2f, start %.0f m / %.0f m up / %.0f m/s" % [moved, (craft.velocity as Vector3).length(), agl(), craft.global_position.y, float(fly.box_top), String(craft.flight_state), clock(), float(fly.start_dist), float(fly.start_agl), float(fly.start_speed)]
+ 	_finish("PASS" if fails.is_empty() else "FAIL", txt + ("" if fails.is_empty() else " | " + "; ".join(fails)))
+ 
