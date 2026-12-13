@@ -1,0 +1,285 @@
+diff --git a/data/v70/drivewall.json b/data/v70/drivewall.json
+new file mode 100644
+index 00000000..813d1215
+--- /dev/null
++++ b/data/v70/drivewall.json
+@@ -0,0 +1,3 @@
++{"_comment": "DRIVEWALL_V70 (CRV17C E1, CRV-02 'vehnet allows client vehicle noclip'): the host also refuses a joiner's drive state (T_VDRIVE) whose move from the last state it agreed to passes through the world (layer 1 buildings, walls, rocks; not the ground tiles) or ends more than under_m below the ground after starting above it. A refused state is handled like a too-fast one: one correction puts the joiner back where the host last agreed. Legal driving never crosses either (no invisible walls). Reader fps/v70/drivewall/drivewall.gd. Default ON (Claude1 16:56Z ruling); env REACH_DRIVEWALL_V70=on|off wins, =off is the red. Fiction: a video game.",
++ "flags": {"drivewall_v70": true},
++ "values": {"lift_m": 0.5, "under_m": 2.0, "mask": 1, "recasts": 4}}
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index d19a4b41..b5744d96 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -24,6 +24,7 @@
+ extends Node
+ 
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
++const DriveWallV70 := preload("res://fps/v70/drivewall/drivewall.gd")   ## CRV17C E1
+ 
+ const T_VMAP := 28
+ const T_VSNAP := 29
+@@ -695,7 +696,10 @@ func _host_drive(from: int, b: StreamPeerBuffer) -> void:
+ 				top = maxf(top, float(flight.get("maximum", top)))
+ 	var vmax: float = top * float(val("max_speed_x", 1.5)) + 5.0
+ 	var jump: float = (stt[0] as Vector3).distance_to(d.last_ok_pos)
+-	if (stt[2] as Vector3).length() > vmax or jump > vmax * dt_s + float(val("jump_slack_m", 2.5)):
++	var wall_why := ""   # DRIVEWALL_V70 (CRV17C E1): the move must not pass through the world or under the ground (off: the old speed/jump check only)
++	if (stt[2] as Vector3).length() <= vmax and jump <= vmax * dt_s + float(val("jump_slack_m", 2.5)) and DriveWallV70.on():
++		wall_why = DriveWallV70.check(v as Node3D, d.last_ok_pos, stt[0])
++	if (stt[2] as Vector3).length() > vmax or jump > vmax * dt_s + float(val("jump_slack_m", 2.5)) or wall_why != "":
+ 		# refused. Consume the seq (an older in-flight state must not be judged again) and re-anchor on where the host's copy really is, which is
+ 		# where the correction will put the joiner: no extrapolation away from it, and the next state is judged from there, not from a stale pose.
+ 		d.seq = seq
+@@ -710,7 +714,7 @@ func _host_drive(from: int, b: StreamPeerBuffer) -> void:
+ 			drive_refused += 1
+ 			corr_due["%d|%d" % [from, i]] = true      # ONE correction; the next snapshot puts the joiner's vehicle back where the host last agreed
+ 			d.corr_until_ms = now + _corr_window_ms(from)
+-			print("VEHNET host: refused a drive state on %s (speed %.1f, jump %.1f m in %.2f s)" % [_rid(v), (stt[2] as Vector3).length(), jump, dt_s])
++			print("VEHNET host: refused a drive state on %s (speed %.1f, jump %.1f m in %.2f s%s)" % [_rid(v), (stt[2] as Vector3).length(), jump, dt_s, ", " + wall_why if wall_why != "" else ""])
+ 		return   # else: a pre-correction state still in flight, absorbed (no second correction queued)
+ 	d.seq = seq
+ 	d.pos = stt[0]
+diff --git a/fps/v70/drivewall/drivewall.gd b/fps/v70/drivewall/drivewall.gd
+new file mode 100644
+index 00000000..8b6feb16
+--- /dev/null
++++ b/fps/v70/drivewall/drivewall.gd
+@@ -0,0 +1,89 @@
++## DRIVEWALL_V70 (CRV17C E1, 13 Dec): host-side world check on a joiner's vehicle drive state (fps/v67/vehnet/vehnet.gd _host_drive).
++## Before: the host checked only speed and jump length, so a joiner's client could drive its vehicle through a wall or under the ground at a legal speed
++## and the host took the state as its own vehicle's position. Now (switch on) the move from the last agreed state to the new one must not:
++##   WALL  cross the world on `mask` (layer 1: buildings, walls, rocks, bridges; parked hulls are layer 4 and the ground tiles are skipped: the ground has its own test),
++##         ray from last + lift_m up to new + lift_m up, the vehicle's own bodies excluded;
++##   UNDER end more than under_m below the ground sampler (sim/v66/desert/terrain.gd height_at) after starting above that line (crossing only; the sampler
++##         covers the whole 12 km even where the host has no ground tiles built).
++## A legal drive keeps its origin inside its own hull, so the segment between two of its states never meets either: no invisible walls.
++## data/v70/drivewall.json flags.drivewall_v70 (default true); env REACH_DRIVEWALL_V70=on|off wins (=off = the old check, the red). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/drivewall.json"
++const NAME := "drivewall_v70"
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++static var _d = null
++static var checks := 0      ## gauges: states checked / refused by this test
++static var refused := 0
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env == "on":
++		return true
++	if env == "off":
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++## "" = the move is fine; else why it is refused ("through the world (<collider>)" / "under the ground (<m> m)").
++static func check(v: Node3D, from: Vector3, to: Vector3) -> String:
++	checks += 1
++	var why := _under(from, to)
++	if why == "":
++		why = _wall(v, from, to)
++	if why != "":
++		refused += 1
++	return why
++
++
++static func _under(from: Vector3, to: Vector3) -> String:
++	if not Terrain.loaded or Terrain.n <= 0 or not Terrain.inside(to.x, to.z):   # only where the desert ground is loaded (never loads it here)
++		return ""
++	var um := float(val("under_m", 2.0))
++	var g_to := Terrain.height_at(to.x, to.z)
++	if to.y >= g_to - um:
++		return ""
++	if Terrain.inside(from.x, from.z) and from.y < Terrain.height_at(from.x, from.z) - um:
++		return ""   # already below that line before this move (a hangar, a cave): not a crossing
++	return "under the ground (%.1f m)" % (g_to - to.y)
++
++
++static func _wall(v: Node3D, from: Vector3, to: Vector3) -> String:
++	if v == null or not v.is_inside_tree() or from.is_equal_approx(to):
++		return ""
++	var lift := Vector3.UP * float(val("lift_m", 0.5))
++	var q := PhysicsRayQueryParameters3D.create(from + lift, to + lift, int(val("mask", 1)))
++	var ex: Array[RID] = []
++	_own(v, ex)
++	q.exclude = ex
++	var space := v.get_world_3d().direct_space_state
++	for k in int(val("recasts", 4)) + 1:
++		var hit := space.intersect_ray(q)
++		if hit.is_empty():
++			return ""
++		var c = hit.get("collider")
++		if c is Node and String((c as Node).name).begins_with("DesTile_"):   # the ground tiles: the UNDER test owns the ground (a crest between two far states is no wall)
++			ex.append(hit.get("rid"))
++			q.exclude = ex
++			continue
++		return "through the world (%s)" % (String((c as Node).name) if c is Node else "?")
++	return ""
++
++
++static func _own(n: Node, out: Array[RID]) -> void:
++	if n is CollisionObject3D:
++		out.append((n as CollisionObject3D).get_rid())
++	for ch in n.get_children():
++		_own(ch, out)
+diff --git a/tests/v70drivewall/drivewall.gd b/tests/v70drivewall/drivewall.gd
+new file mode 100644
+index 00000000..c3f7fe01
+--- /dev/null
++++ b/tests/v70drivewall/drivewall.gd
+@@ -0,0 +1,142 @@
++## DRIVEWALL gauge (CRV17C E1, 13 Dec): the host's check of a joiner's vehicle drive states (T_VDRIVE) against the world.
++## Real fps/v67/vehnet/vehnet.gd _host_drive fed real packets (the joiner's encoding); stand-in vehicle (layer 4 box), stand-in wall (layer 1),
++## stand-in ground tile (layer 1, named DesTile_*), the ground sampler set flat at y 0. Fiction: a video game. Test code only.
++##   DRIVE   20 legal 2 m steps over open ground: none refused, the host's copy follows                         (must hold ON and OFF)
++##   SIDE    20 legal steps 0.3 m beside the wall, parallel: none refused (no invisible wall)                     (ON and OFF)
++##   CREST   a step over a ground-tile hump: not refused (the ground has its own test)                            (ON and OFF)
++##   HANGAR  steps while already 20 m below the ground: not refused (crossing only)                               (ON and OFF)
++##   WALL    one legal-speed 2 m step through a 0.4 m wall: refused, the host keeps its side                      red: accepted
++##   UNDER   one legal-speed step from 1 m above to 5 m below the ground: refused                                 red: accepted
++## Green: env unset (data default ON). Red: REACH_DRIVEWALL_V70=off. Run: godot --headless --path <tree> -s res://tests/v70drivewall/drivewall.gd
++extends SceneTree
++
++const VN_PATH := "res://fps/v67/vehnet/vehnet.gd"
++const T := preload("res://sim/v66/desert/terrain.gd")
++const DW := preload("res://fps/v70/drivewall/drivewall.gd")
++var vn: Node
++var veh: CharacterBody3D
++var seq := 0
++var fails: Array = []
++var rows := 0
++
++
++func _row(name: String, ok: bool, detail: String) -> void:
++	rows += 1
++	print("DRIVEWALL ROW %s %s %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		fails.append(name)
++
++
++func _box(parent: Node, cls, layer: int, pos: Vector3, size: Vector3, nm: String) -> CollisionObject3D:
++	var b: CollisionObject3D = cls.new()
++	b.name = nm
++	b.collision_layer = layer
++	b.collision_mask = 0
++	var cs := CollisionShape3D.new()
++	var sh := BoxShape3D.new()
++	sh.size = size
++	cs.shape = sh
++	b.add_child(cs)
++	parent.add_child(b)
++	b.global_position = pos
++	return b
++
++
++## the joiner's T_VDRIVE as vehnet sends it; returns true if the host took it
++func _send(p: Vector3) -> bool:
++	var d: Dictionary = vn.drive[0]
++	d.last_ok_ms = vn.now_ms() - 100   # 0.1 s since the last agreed state (60 Hz drive with loss): jump allowance 50 * 0.1 + 2.5 = 7.5 m
++	seq += 1
++	var b := StreamPeerBuffer.new()
++	b.put_u8(32)
++	b.put_u16(0)
++	b.put_u32(seq)
++	vn._put_state(b, p, Quaternion.IDENTITY, Vector3(0, 0, 5))
++	for c in 3:
++		b.put_16(0)
++	b.seek(1)
++	var before: int = vn.drive_refused
++	var anchor = d.last_ok_pos
++	vn._host_drive(2, b)
++	var took: bool = (d.last_ok_pos as Vector3).is_equal_approx(p)
++	if not took:
++		veh.global_position = anchor   # the host's copy stays where it last agreed (the correction puts the joiner there)
++	else:
++		veh.global_position = p        # the host applies the agreed state
++	return took and vn.drive_refused == before
++
++
++func _place(p: Vector3) -> void:
++	veh.global_position = p
++	var d: Dictionary = vn.drive[0]
++	d.last_ok_pos = p
++	d.pos = p
++	d.corr_until_ms = 0
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	# the ground sampler, flat at 0 (no desert bake in the cloud): 4 x 4 nodes over the 12 km
++	T.loaded = true
++	T.n = 4
++	T.step = 4000.0
++	T.half = 6000.0
++	T.offset_m = 0.0
++	T.code_m = 1.0
++	T.codes = PackedByteArray()
++	T.codes.resize(32)
++	var w := Node3D.new()
++	root.add_child(w)
++	veh = _box(w, CharacterBody3D, 4, Vector3(0, 1, 0), Vector3(2.5, 1.6, 4.5), "Bull") as CharacterBody3D
++	_box(w, StaticBody3D, 1, Vector3(10.0, 2.0, 0.0), Vector3(0.4, 4.0, 20.0), "Wall")                  # x 9.8 .. 10.2
++	_box(w, StaticBody3D, 1, Vector3(-30.0, 1.0, 0.0), Vector3(2.0, 2.0, 2.0), "DesTile_3_3")             # a ground hump at x -31..-29, top y 2
++	vn = load(VN_PATH).new()
++	vn.name = "VehNetV67"
++	w.add_child(vn)
++	vn.set_process(false)
++	vn.set_physics_process(false)
++	vn.list = [veh]
++	vn.drive[0] = {"peer": 2, "seq": 0, "pos": veh.global_position, "rot": Quaternion.IDENTITY, "vel": Vector3.ZERO, "spin": Vector3.ZERO, "rx_ms": 0,
++		"last_ok_pos": veh.global_position, "last_ok_ms": 0, "corr_until_ms": 0}
++	await physics_frame
++	await physics_frame
++	print("DRIVEWALL switch on=%s" % DW.on())
++	# DRIVE: open ground, away from everything (z 40)
++	_place(Vector3(0, 1, 40))
++	var bad := 0
++	for k in 20:
++		if not _send(Vector3(-2.0 * (k + 1), 1, 40)):
++			bad += 1
++	_row("DRIVE", bad == 0, "refused %d of 20" % bad)
++	# SIDE: x 9.5 (wall face at 9.8), along z
++	_place(Vector3(9.5, 1, -8))
++	bad = 0
++	for k in 8:
++		if not _send(Vector3(9.5, 1, -8 + 2.0 * (k + 1))):
++			bad += 1
++	_row("SIDE", bad == 0, "refused %d of 8, 0.3 m from the wall" % bad)
++	# CREST: from x -27 to -33 at y 1.5 (the line passes through the hump, a ground tile)
++	_place(Vector3(-27, 1.5, 0))
++	var ok := _send(Vector3(-33, 1.5, 0))
++	_row("CREST", ok, "taken=%s (line through a ground tile hump)" % ok)
++	# HANGAR: 20 m under the ground, moving
++	_place(Vector3(0, -20, 60))
++	bad = 0
++	for k in 5:
++		if not _send(Vector3(2.0 * (k + 1), -20, 60)):
++			bad += 1
++	_row("HANGAR", bad == 0, "refused %d of 5 (already below)" % bad)
++	# WALL: 9.0 -> 11.0 through the 0.4 m wall at legal speed
++	_place(Vector3(9.0, 1, 0))
++	ok = _send(Vector3(11.0, 1, 0))
++	_row("WALL", not ok and veh.global_position.x < 9.8, "taken=%s host_x=%.2f" % [ok, veh.global_position.x])
++	# UNDER: from 1 m above to 5 m below the ground, 2 m forward
++	_place(Vector3(0, 1, 80))
++	ok = _send(Vector3(2, -5, 80))
++	_row("UNDER", not ok and veh.global_position.y > 0.0, "taken=%s host_y=%.2f" % [ok, veh.global_position.y])
++	print("DRIVEWALL checks=%d refused_by_check=%d host_refused=%d" % [DW.checks, DW.refused, vn.drive_refused])
++	print("DRIVEWALL RESULT %s rows=%d%s" % ["PASS" if fails.is_empty() else "FAIL", rows, "" if fails.is_empty() else " " + " ".join(fails)])
++	quit(0 if fails.is_empty() else 1)
