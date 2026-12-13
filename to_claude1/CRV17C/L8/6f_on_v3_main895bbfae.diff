@@ -1,0 +1,2293 @@
+diff --git a/fps/actors/dropship/controller.gd b/fps/actors/dropship/controller.gd
+index 23a2fb94..d37698b0 100644
+--- a/fps/actors/dropship/controller.gd
++++ b/fps/actors/dropship/controller.gd
+@@ -356,19 +356,24 @@ func v58_crash_tick(dt: float, closing: float, touching: int, wanted: float) ->
+ 		var soft := float(V58.value("craft","soft_share",0.0))*clampf((closing-soft_from)/maxf(below-soft_from,0.001),0.0,1.0) if soft_from<below else 0.0
+ 		if soft>0.0 and AirDmgV66.on():
+ 			AirDmgV66.damage(get_parent(), self, float(AirDmgV66.st(self).max)*soft, "collision", {"label": "Collision"})
++			var s_st6f: Dictionary = AirDmgV66.st(self)   # Step 6f-4 (RG5-8) on GROUNDHIT's soft hit: hull_hp mirrors the one AirDmg pool
++			hull_hp = hp_max * clampf(float(s_st6f.hp) / maxf(1.0, float(s_st6f.max)), 0.0, 1.0)
+ 			if not AirDmgV66.state(self) in ["ok"]:
+ 				return
+ 		elif soft>0.0:
+ 			hull_hp -= hp_max*soft
+ 		if closing>=below:
+-			hull_hp -= hp_max*(closing-below)/maxf(above-below,0.001)
+ 			if AirDmgV66.on():   # V66 CRASH (airdmg_v66): the same share of the one hull pool (a hard hit can disable the craft)
+ 				AirDmgV66.damage(get_parent(), self, float(AirDmgV66.st(self).max)*(closing-below)/maxf(above-below,0.001), "collision", {"label": "Collision"})
++				var a_st6f: Dictionary = AirDmgV66.st(self)   # Step 6f-4 (RG5-8): AirDmg is the ONE hull pool; hull_hp only mirrors it for the HUD (no second blow-up)
++				hull_hp = hp_max * clampf(float(a_st6f.hp) / maxf(1.0, float(a_st6f.max)), 0.0, 1.0)
+ 				if not AirDmgV66.state(self) in ["ok"]:
+ 					return
+-			if hull_hp<=0.0:
+-				blow_up(closing)
+-				return
++			else:
++				hull_hp -= hp_max*(closing-below)/maxf(above-below,0.001)
++				if hull_hp<=0.0:
++					blow_up(closing)
++					return
+ 		if float(V58.value("craft","crawl_on_hit",1.0))<0.5:   # GROUNDHIT (13 Dec 2026, Costa: "this automatic backing up feature that I really don't like ... we got to get rid of that"): a hit is a hit, the craft keeps flying on what speed the contact left it; no CRAWL, no push-out, no free throttle
+ 			flight_message = "HIT at %.0f m/s · hull %.0f%%"%[closing,float(AirDmgV66.st(self).hp)/maxf(1.0,float(AirDmgV66.st(self).max))*100.0 if AirDmgV66.on() else hull_hp/hp_max*100.0]
+ 			return
+diff --git a/fps/combat/damage.gd b/fps/combat/damage.gd
+new file mode 100644
+index 00000000..60816f11
+--- /dev/null
++++ b/fps/combat/damage.gd
+@@ -0,0 +1,236 @@
++## Step 6f (rebuild S4): THE DAMAGE CALL. Every hit point, shield point or hull point the 3D game takes goes through here.
++## Fiction: a video game ("damage" is hit points in a simulation). Plan: RB-G5_REPORT.md section 5 (8 commits, 6f-1 .. 6f-8).
++##
++##   Damage.apply(game, target, raw, kind, src, opts) -> float     one target (a soldier today; players, vehicles, craft, turrets, buildings: 6f-2 .. 6f-5)
++##   Damage.splash(...)                                             one burst (6f-6)
++##
++##   kind: "bullet" | "plasma" | "heavy" | "blast" | "missile" | "beam" | "ram" | "collision" | "crush" | "fall" | "burn"
++##   src:  {"team": String, "id": int (shooter id: soldier id, -1000 this machine's player, -2000 - net id a LAN joiner), "weapon": String,
++##          "label": String, "origin": Vector3 (where the hit came from), "shot_id": int}
++##   opts: {"zone": String (soldier part: head/torso/arm/leg; craft zone), "at_world": Vector3, "from_host_net": bool, ...}
++##
++## Solo and LAN host: applied here, by the target's own adapter, with the inner arithmetic unchanged statement for statement (the goldens
++## hit_table, damage_table and soldier_trace must not move by one milli-hp). LAN joiner: no local hit point changes (the host decides).
++##
++## Adapters this file owns (only they may write hp / shield): Soldier._apply_damage_6f (fps/merge02/soldier.gd); the player's Vitals.damage
++## (on foot, fps/systems/vitals.gd) and FoeFire.hurt_seated / _player_down (seated, fps/v58/foefire_v58.gd); VehDmg._apply_vehicle_6f (land vehicles,
++## + GearV67 wheel zones and CrewV58 wear inside it); AirDmg._damage (craft, + Engines); FortTurret.damage_body / take (fortress turrets); StrikeNode._apply_uplink_6f (the Orbital Uplink).
++## Rule (6f-8, tools/rules/one_damage.py): no `.take_damage(` / `.hp -=` / `.shield -=` outside this file and its adapters.
++class_name Damage
++extends RefCounted
++
++const NetL := preload("res://fps/v67/net/loader.gd")
++
++
++## One target. Returns what the target took (hit points + shield) on solo / host; 0.0 when nothing was applied here.
++static func apply(game, target, raw: float, kind: String, src: Dictionary, opts: Dictionary = {}) -> float:
++	if String(opts.get("pool", "")) == "craft":   # 6f-4: AirDmg.damage's door: the craft adapter (AirDmg._damage: the SurvNet claim first, then the hull)
++		return float(load("res://fps/v66/crash/airdmg.gd")._damage(game, target, raw, kind, src, String(opts.get("zone", "")), opts.get("at_local", Vector3.INF)))
++	if String(opts.get("pool", "")) == "uplink":   # 6f-5: StrikeNode.uplink_damage's door; a LAN joiner's copy takes nothing (the host's word: SURV UPLINK)
++		if joiner():
++			return 0.0
++		var u0 := float(target.uplink_hp)
++		target._apply_uplink_6f(raw, String(src.get("label", "")))
++		return u0 - float(target.uplink_hp)
++	if String(opts.get("pool", "")) == "vehicle":   # 6f-3: VehDmg.damage's door (a fortress turret, a craft or a land vehicle; never a soldier or the player)
++		return _vehicle(game, target, raw, kind, src, opts)
++	if target == null or not is_instance_valid(target):
++		return 0.0
++	if target.has_method("_apply_damage_6f"):     # an NPC soldier (fps/merge02/soldier.gd), or a LAN proxy of one
++		return _soldier(game, target, raw, kind, src, opts)
++	if game != null and target == game.get("vitals"):   # this machine's player (6f-2): the target is game.vitals
++		return _player(game, target, raw, kind, src, opts)
++	return _vehicle(game, target, raw, kind, src, opts)
++
++
++## The soldier adapter. The order and the arguments are those of the old Soldier.take_damage call, so the inner float math is unchanged.
++static func _soldier(_game, s, raw: float, kind: String, src: Dictionary, opts: Dictionary) -> float:
++	var part := String(opts.get("zone", "torso"))
++	var from_pos: Vector3 = src.get("origin", (s as Node3D).global_position)
++	if bool(s.get("net_proxy")) and joiner():   # 6f-7: a LAN joiner's hit on a proxy: the claim (client_world.emit) carries this hit's own origin, gun and kind
++		door = {"origin": from_pos, "gun": String(src.get("weapon", "")), "kind": kind, "raw": raw}
++		var got := float(s._apply_damage_6f(raw, part, from_pos, int(src.get("id", -1)), String(src.get("weapon", "")), int(src.get("shot_id", -1))))
++		door = {}
++		return got
++	return float(s._apply_damage_6f(raw, part, from_pos, int(src.get("id", -1)), String(src.get("weapon", "")), int(src.get("shot_id", -1))))
++
++
++## 6f-7: the hit being applied to a LAN joiner's proxy right now ({} otherwise): read by client_world.emit for the claim.
++static var door := {}
++
++
++## A soldier who fell off the world (FloorWalk.fall_kill): dead at once, no hit (no multiplier, no hit event), killer -1 (the world).
++static func fall_kill(s) -> void:
++	s.hp = 0.0
++	s.die(-1)
++
++
++## Old callers' door: Soldier.take_damage(amount, part, from_pos, shooter_id, gun, shot_id) as one Damage.apply.
++static func soldier_hit(s, amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = "", shot_id: int = -1, kind := "bullet") -> float:
++	var game = null
++	var d = s.get("director")
++	if d != null and is_instance_valid(d):
++		game = d.get("game")
++	return apply(game, s, amount, kind, {"id": shooter_id, "weapon": gun, "origin": from_pos, "shot_id": shot_id}, {"zone": part})
++
++
++## Is this machine a LAN joiner (its proxies' hit points change only from the host)?
++static func joiner() -> bool:
++	return NetL.is_client()
++
++
++## ---- the player (6f-2) ----------------------------------------------------------------------------------------------------------------------
++## Damage.apply(game, game.vitals, amount, kind, {"label": reason}, {"player": mode}). The player's shield is NOT taken here: the callers that
++## had one keep their own (FeelBus via director / BlastWall.player / BeetleFix.shield), so each path's numbers stay as they were.
++##   mode "foot"   (default) Vitals.damage: refused while seated, paused or dead (the old vitals.damage call)
++##   mode "seated" FoeFire.hurt_seated: the open-seat rule (armour, then health; works while seated)
++##   mode "any"    foot when on foot, else seated (6f-2 RG5-7: the host's word on a LAN joiner's hit points lands whether he walks or sits)
++##   mode "kill"   health 0 and FoeFire._player_down(label) (a wrecked seat, a crushed craft): the old two statements
++## Returns the health the player lost here; player_ok tells whether the hit was taken (Vitals.damage's old bool answer).
++static var player_ok := false
++
++
++static func _player(game, vt, raw: float, _kind: String, src: Dictionary, opts: Dictionary) -> float:
++	var label := String(src.get("label", "Hit"))
++	var mode := String(opts.get("player", "foot"))
++	if mode == "any":
++		var pm = game.get("possession")
++		mode = "foot" if pm == null or String(pm.mode) == "ON_FOOT" else "seated"
++	var h0 := float(vt.health)
++	match mode:
++		"seated":
++			load("res://fps/v58/foefire_v58.gd").hurt_seated(game, raw, label)
++			player_ok = float(vt.health) < h0
++		"kill":
++			vt.health = 0.0
++			load("res://fps/v58/foefire_v58.gd")._player_down(game, label)
++			player_ok = true
++		_:
++			player_ok = bool(vt.damage(raw, label))
++	return h0 - float(vt.health)
++
++
++## The player door with the old bool answer (Vitals.damage's): true when the hit was taken.
++static func player_hit(game, amount: float, label: String, mode := "foot", kind := "bullet") -> bool:
++	if game == null or game.get("vitals") == null:
++		player_ok = false
++		return false
++	apply(game, game.vitals, amount, kind, {"label": label}, {"player": mode})
++	return player_ok
++
++
++## ---- vehicles (6f-3) ------------------------------------------------------------------------------------------------------------------------
++## A fortress turret, a craft (AirDmg) or a land vehicle, in the order VehDmg.damage always tested them. The land vehicle's own arithmetic is
++## VehDmg._apply_vehicle_6f (unchanged). A LAN joiner never wears a listed vehicle's hull itself (VehNet.drop_damage), as before.
++static func _vehicle(game, v, raw: float, cls: String, src: Dictionary, _opts: Dictionary) -> float:
++	if v != null and v is Object and is_instance_valid(v) and (v as Object).has_meta("fortturret_v68"):
++		return load("res://fps/v68/fortturret/fortturret.gd").damage_body(game, v, raw, cls, src)   # Step 4.2b: a fortress turret's hit points
++	var Air = load("res://fps/v66/crash/airdmg.gd")
++	if Air.on() and Air.is_craft(v):   # V66 CRASH (airdmg_v66)
++		return Air.damage(game, v, raw, cls, src)
++	if load("res://fps/v67/vehnet/vehnet.gd").drop_damage(v):   # V67 VEHNET
++		return 0.0
++	return load("res://fps/v58/vehdmg_v58.gd")._apply_vehicle_6f(game, v, raw, cls, src)
++
++
++## ---- LAN ids ---------------------------------------------------------------------------------------------------------------------------------
++## The shooter id of a LAN joiner's claim on the host: -2000 - his net id (director.target_by_id resolves it to his body's proxy). 0 peer = unknown: -2000.
++static func joiner_id(peer: int) -> int:
++	var w = load("res://fps/v67/net/boot.gd").world
++	var r = w.remotes.get(peer) if w != null and is_instance_valid(w) else null
++	return -2000 - (int(r.net_id) if r != null else 0)
++
++
++## ---- bursts (6f-6) --------------------------------------------------------------------------------------------------------------------------
++## The LAN joiners' half of a burst. Each burst site keeps its own soldier loop and its own player branch (their numbers are the goldens'); on a
++## LAN host this one call then hurts every joiner whose BODY is inside R: the host's proxy of it (NetProxiesV67), through world.on_proxy_hit
++## (the joiner's hit points, sent in his player record: the same path an NPC round on him takes). A seated or riding joiner is skipped, as the
++## host's own player is (his vehicle takes the burst through VehDmg.splash). Before 6f-6 no burst reached a joiner at all (RG5-6).
++##   fall: Callable(dist_m, chest) -> raw damage there (the site's own player formula; chest = his proxy's chest point)
++##   skip_team: "" (friendly fire on) or a team whose joiners the burst spares (Strike "noff")
++##   wall: true = BlastWall.frac between the burst and his chest, as the site's player branch does
++## Returns how many joiners were hurt. Solo, joiner, no world: 0 (nothing to do).
++static var splash_joiner_hits := 0
++
++
++static func splash(game, at: Vector3, R: float, fall: Callable, shooter_id: int, skip_team := "", wall := true, chest_up := 1.0) -> int:
++	if not NetL.is_host():
++		return 0
++	var w = load("res://fps/v67/net/boot.gd").world
++	if w == null or not is_instance_valid(w) or w.get("proxy_dir") == null or not is_instance_valid(w.proxy_dir):
++		return 0
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++	var n := 0
++	for pid in w.remotes.keys():
++		var r: Dictionary = w.remotes[pid]
++		if float(r.get("hp", 100.0)) <= 0.0:
++			continue
++		if is_instance_valid(vn) and _peer_seated(vn, int(pid)):
++			continue
++		var px = w.proxy_dir.by_id.get(int(r.net_id))
++		if px == null or not is_instance_valid(px) or not (px as Node3D).is_inside_tree():
++			continue
++		if skip_team != "" and String(px.get("team")) == skip_team:
++			continue
++		var chest: Vector3 = (px as Node3D).global_position + Vector3(0.0, chest_up, 0.0)
++		var dd := chest.distance_to(at)
++		if dd > R:
++			continue
++		var f := 1.0
++		if wall:
++			f = float(preload("res://fps/v68/blastwall/blastwall.gd").frac(game, at, chest))
++		var dmg := float(fall.call(dd, chest)) * f
++		if dmg <= 0.0:
++			continue
++		w.on_proxy_hit(int(r.net_id), dmg, shooter_id)
++		n += 1
++		splash_joiner_hits += 1
++	return n
++
++
++static func _peer_seated(vn, pid: int) -> bool:
++	for i in vn.seats.keys():
++		if int(vn.seats[i].peer) == pid:
++			return true
++	for k in vn.riders.keys():
++		if int(vn.riders[k].peer) == pid:
++			return true
++	return false
++
++
++## ---- the LAN joiner's claim (6f-7) -------------------------------------------------------------------------------------------------------------
++## What the host accepts from a joiner's HIT claim (net/world._hit_check), by the claim's gun. Before 6f-7 every claim was checked as a rifle round
++## fired from the joiner's body (150 dmg, 400 m), so a grenade (burst point away from the body, frag 140 + stuck bonus), a ram (100000: a kill)
++## and any hit after the rifle's last shot (stale origin) were refused.
++##   kind "round": from the body; dmg <= hit_dmg_max; range <= hit_range_m (the old check)
++##   kind "burst": from a burst point within reach_m of the body and radius_m + 1 of the target; dmg <= the grenade's damage + stuck bonus
++##   kind "ram":   the joiner drives a listed vehicle whose host copy is within ram_m of the target and moving at >= RamKill hit_mps
++static func claim_row(gun: String) -> Dictionary:
++	if gun.begins_with("grenade_"):
++		var g: Dictionary = (load("res://fps/v58/loader.gd").value("arms", "grenades", {}) as Dictionary).get(gun.trim_prefix("grenade_"), {})
++		return {"kind": "burst", "dmg_max": float(g.get("damage", 140.0)) + float(g.get("stuck_bonus", 0.0)), "radius_m": float(g.get("radius_m", 7.0)), "reach_m": 60.0}
++	if gun == "ram":
++		return {"kind": "ram", "dmg_max": 100000.0, "ram_m": 8.0, "min_mps": float(load("res://fps/v66/c1/ramkill.gd").cfg().get("hit_mps", 2.0))}
++	return {"kind": "round", "dmg_max": float(NetL.value("hit_dmg_max", 150.0)), "range_m": float(NetL.value("hit_range_m", 400.0))}
++
++
++## Step 6f-7b (RG5-9): the host's caps on a joiner's vehicle-gun claims, from the gun of the vehicle he sits in. A seat whose vehicle has a lockdown gun
++## (CobraLock: the SP42 Cobra's siege railgun, 450 hit points, 1,500 m) lifts the reach to that gun's range + 150 m and the raw cap to its damage; any
++## other seat (or none) keeps the old caps (reach_d, raw_d). Before 6f-7b a joiner's railgun round was clipped to 200 on a craft and refused past 600 m.
++static func seat_caps(peer: int, reach_d: float, raw_d: float) -> Dictionary:
++	var out := {"reach_m": reach_d, "raw_max": raw_d}
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++	if not is_instance_valid(vn):
++		return out
++	var CL = load("res://fps/v66/cobralock/loader.gd")
++	for i in vn.seats.keys():
++		if int(vn.seats[i].peer) != peer or int(i) >= vn.list.size() or not is_instance_valid(vn.list[i]):
++			continue
++		var aid = vn.list[i].get("actor_id")
++		if aid == null or not CL.on():
++			continue
++		var lock: Dictionary = (CL.vehicle(String(aid)) as Dictionary).get("lock", {})
++		if not lock.is_empty():
++			out.reach_m = maxf(reach_d, float(lock.get("range", 0.0)) + 150.0)
++			out.raw_max = maxf(raw_d, float(lock.get("damage", 0.0)))
++	return out
+diff --git a/fps/combat/damage.gd.uid b/fps/combat/damage.gd.uid
+new file mode 100644
+index 00000000..a6934d09
+--- /dev/null
++++ b/fps/combat/damage.gd.uid
+@@ -0,0 +1 @@
++uid://c0hgro6e3qv8w
+diff --git a/fps/merge02/director.gd b/fps/merge02/director.gd
+index fa93d3a1..d656feeb 100644
+--- a/fps/merge02/director.gd
++++ b/fps/merge02/director.gd
+@@ -148,6 +148,7 @@ var close_pairs_pre := 0
+ var log_on := false
+ var _net_class: Script = null
+ const SOLDIER_NET_BASE := 100000    ## MERGE-02 INT: soldiers register with MergeNet as SOLDIER_NET_BASE + their id (the dummy and other FPS entities keep the low ids)
++const DamageF6 := preload("res://fps/combat/damage.gd")   # Step 6f: the one damage call
+ ## Gauge control only (tests/merge02/test_int_soldier_net.gd): the pre-INT string id, which MergeNet.register cannot take.
+ static var control_string_id := false
+ ## MERGE-02_1 N2 (soldiers_net_m021): the host hangar (fps/merge021/host_hangar.gd) sets this; a soldier then registers with MergeNet through it (-> the packed record). Invalid = MERGE-02's registration.
+@@ -615,7 +616,7 @@ func _resolve_hit(shooter: Node, hit: Dictionary, damage: float, gun: String, pl
+ 	if col == game.player:
+ 		if shooter.team == "cov":
+ 			damage = FeelBusF1.player_hit(self, shooter, damage, plasma)   # V64 FEEL1: the player's shield (feelshield_v64) takes it first; the damage indicator
+-		if shooter.team == "cov" and game.vitals.damage(damage, "Plasma" if plasma else "Rifle fire"):
++		if shooter.team == "cov" and DamageF6.player_hit(game, damage, "Plasma" if plasma else "Rifle fire", "foot", "plasma" if plasma else "bullet"):   # Step 6f-2
+ 			stats.player_hits_taken += 1
+ 		return
+ 	if col != null and VehDmg.soldier_round(self, col, damage, shooter, plasma, int(hit.get("shape", -1)), hit.get("position", Vector3.INF)):   # V67 GEARDMG: + the hit point   # V66 CRASH: + the hit piece (craft zones)   # V58 VEHDMG (vehdmg_v58): a round on any land vehicle wears its hit points (the spark below still draws); replaces the two pools below while on
+diff --git a/fps/merge02/soldier.gd b/fps/merge02/soldier.gd
+index df27eb0f..7f66b7f5 100644
+--- a/fps/merge02/soldier.gd
++++ b/fps/merge02/soldier.gd
+@@ -39,6 +39,7 @@ const LAYER_HIT := 32
+ const HitBox := preload("res://fps/soldier_draw/hit_box.gd")   # rebuild 6a
+ const SoldierHits := preload("res://fps/soldier_draw/soldier_hits.gd")   # rebuild 6a
+ const WORLD_MASK := 1 | 4
++const DamageF6 := preload("res://fps/combat/damage.gd")   # Step 6f: the one damage call
+ 
+ var id := 0
+ var team := "unsc"
+@@ -308,7 +309,13 @@ func _sim_muzzle_v58() -> Vector3:
+ 
+ ## ---- damage ------------------------------------------------------------------------------------------------------
+ 
++## Step 6f: every hit on a soldier goes through the one damage call (fps/combat/damage.gd); this is the old callers' door into it.
+ func take_damage(amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = "", shot_id: int = -1) -> float:
++	return DamageF6.soldier_hit(self, amount, part, from_pos, shooter_id, gun, shot_id)
++
++
++## Step 6f: the soldier adapter of Damage.apply (only fps/combat/damage.gd calls it). The arithmetic is the old take_damage's, unchanged.
++func _apply_damage_6f(amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = "", shot_id: int = -1) -> float:
+ 	if not alive or amount <= 0.0:
+ 		return 0.0
+ 	var _f1_sh0 := shield   # V64 FEEL1: the shield before this hit (ShotResult tells a shield pop)
+@@ -324,7 +331,8 @@ func take_damage(amount: float, part: String, from_pos: Vector3, shooter_id: int
+ 	var pool_v64: float = shield + hp   # V64 FEEL2S
+ 	if shield > 0.0:
+ 		var absorbed := minf(shield, dmg)
+-		shield -= absorbed
++		if not net_proxy:   # Step 6f-1 (RB-G5 RG5-5): a LAN proxy's shield, like its hit points, changes only from the host's snapshots
++			shield -= absorbed
+ 		dmg -= absorbed
+ 	if not invulnerable:
+ 		hp -= dmg
+diff --git a/fps/systems/demo.gd b/fps/systems/demo.gd
+index 60830456..13ef6317 100644
+--- a/fps/systems/demo.gd
++++ b/fps/systems/demo.gd
+@@ -640,7 +640,7 @@ func _physics_process(dt: float) -> void:
+ 		"ON_FOOT" when not dying_c1 and not load("res://fps/v67/net/boot.gd").holds_own_body(self):   # NETFIX (net_v67 joiner only): no tick before the host placed the body
+ 			player.tick(dt,cmd)
+ 			if player.landing_speed>11:
+-				vitals.damage((player.landing_speed-11)*5,"Hard landing")
++				preload("res://fps/combat/damage.gd").player_hit(self, (player.landing_speed-11)*5, "Hard landing", "foot", "fall")   # Step 6f-2
+ 		"DEV": dev.tick(dt,cmd)
+ 	for v in vehicles:
+ 		if v != null:
+diff --git a/fps/systems/ship_systems.gd b/fps/systems/ship_systems.gd
+index 4714ebc1..1ad3a757 100644
+--- a/fps/systems/ship_systems.gd
++++ b/fps/systems/ship_systems.gd
+@@ -93,5 +93,5 @@ func refresh() -> void:
+ func tick(dt: float) -> void:
+ 	hazard_clock = maxf(0,hazard_clock-dt)
+ 	if not power_isolated and game.possession.mode=="ON_FOOT" and game.player.position.distance_to(fault_pos)<2.5 and hazard_clock==0:
+-		game.vitals.damage(15,"Electrical discharge")
++		preload("res://fps/combat/damage.gd").player_hit(game, 15, "Electrical discharge", "foot", "burn")   # Step 6f-2
+ 		hazard_clock = 1
+diff --git a/fps/v58/crew_v58.gd b/fps/v58/crew_v58.gd
+index 9931ebf7..680070d9 100644
+--- a/fps/v58/crew_v58.gd
++++ b/fps/v58/crew_v58.gd
+@@ -1000,6 +1000,8 @@ func _splash(c: Dictionary, shooter: Node, gdef: Dictionary, at: Vector3, plasma
+ 		var pd: float = (g.player.global_position + Vector3.UP).distance_to(at)
+ 		if pd < r:
+ 			preload("res://fps/v68/blastwall/blastwall.gd").player(g, dmg * (1.0 - pd / r) * preload("res://fps/v68/blastwall/blastwall.gd").frac(g, at, g.player.global_position + Vector3.UP), "Plasma mortar" if plasma else "Shell", at, plasma)   # V68 BLASTWALL (blastwall_v68): wall check + shield first
++	if c.team == "cov" and g != null:
++		preload("res://fps/combat/damage.gd").splash(g, at, r, func(dj: float, _c: Vector3) -> float: return dmg * (1.0 - dj / r), int(shooter.id))   # Step 6f-6 (RG5-6): LAN joiners' bodies too
+ 	VehDmg.splash(_game(), at, r, dmg, "heavy", {"team": String(c.team), "id": int(shooter.id), "label": String(gdef.get("gun", "Shell")), "shell": true})   # V70 SHELLAIR (shellair_v70): an AI tank shell (craft x in VehDmg.splash)
+ 	return
+ 
+diff --git a/fps/v58/foefire_v58.gd b/fps/v58/foefire_v58.gd
+index abece115..78816e5b 100644
+--- a/fps/v58/foefire_v58.gd
++++ b/fps/v58/foefire_v58.gd
+@@ -156,7 +156,7 @@ static func vehicle_hit(game, col: Object, damage: float, grenade: bool, reason:
+ 	v.set_meta("foefire_taken", float(v.get_meta("foefire_taken", 0.0)) + take)
+ 	var bleed: float = damage * float(row.get("bleed", 0.0))
+ 	if bleed > 0.0:
+-		hurt_seated(game, bleed, reason)
++		preload("res://fps/combat/damage.gd").player_hit(game, bleed, reason, "seated", "bullet")   # Step 6f-2
+ 	if left <= 0.0 and seated_target(game) == v:
+ 		knock_out(game, v)
+ 	elif game.possession.mode == "ROVER" and game.possession.seat == v:
+@@ -215,8 +215,7 @@ static func knock_out(game, v: PhysicsBody3D) -> void:
+ 			arms._boom_sound(String(fd["sound"]), at)
+ 	if game.fx != null:
+ 		game.fx.impact(at, Vector3.UP, false, true)
+-	game.vitals.health = 0.0
+-	_player_down(game, "Vehicle destroyed · medical recovery · returned to hangar")
++	preload("res://fps/combat/damage.gd").player_hit(game, 0.0, "Vehicle destroyed · medical recovery · returned to hangar", "kill", "blast")   # Step 6f-2: health 0 + _player_down
+ 	v.set_meta("foefire_hull", hull_max(v))
+ 	if game.has_method("reset_vehicle"):
+ 		game.reset_vehicle(v)      # the wreck is recovered to its pad (a husk is the next wave's art)
+@@ -437,6 +436,7 @@ static func _explode(d: Node, g: Dictionary) -> void:
+ 			var dp: float = pf.distance_to(pos)
+ 			if dp <= radius:
+ 				preload("res://fps/v68/blastwall/blastwall.gd").player(game, base * lerpf(1.0, edge, dp / radius) * preload("res://fps/v68/blastwall/blastwall.gd").frac(d, pos, pf), "Plasma grenade", pos, true)   # V68 BLASTWALL (blastwall_v68): wall check + shield first
++		preload("res://fps/combat/damage.gd").splash(game, pos, radius, func(dj: float, cj: Vector3) -> float: return base * lerpf(1.0, edge, dj / radius) * float(preload("res://fps/v68/blastwall/blastwall.gd").frac(d, pos, cj)), int(g["thrower"]), "", false, 0.9)   # Step 6f-6 (RG5-6): LAN joiners' bodies too
+ 	st.blasts.append({"pos": pos, "t": d.clock, "thrower": g["thrower"], "stuck_vehicle": stuck_v, "vehicle_dmg": vdmg})
+ 	d.emit(int(g["thrower"]), "grenade_blast", {"pos": pos, "stuck_vehicle": stuck_v, "vehicle_dmg": vdmg})
+ 	var arms: Node = _arms(game)
+diff --git a/fps/v58/vehdmg_v58.gd b/fps/v58/vehdmg_v58.gd
+index 618cb0b0..095b203f 100644
+--- a/fps/v58/vehdmg_v58.gd
++++ b/fps/v58/vehdmg_v58.gd
+@@ -138,12 +138,14 @@ static func _half(v) -> float:
+ 
+ ## One hit. raw = the weapon's damage; cls = "small" | "heavy" | "blast" (the vehicle's row says how much of it the hull takes). src = {team, id, label}.
+ ## Returns the hit points taken. A vehicle that holds the shooter's own team takes nothing.
++## Step 6f-3: the old callers' door; the hit goes through the one damage call (fps/combat/damage.gd), which routes a fortress turret, a craft or a
++## land vehicle (below, _apply_vehicle_6f) exactly as this function's first lines did.
+ static func damage(game, v, raw: float, cls: String, src: Dictionary) -> float:
+-	if v != null and v is Object and is_instance_valid(v) and (v as Object).has_meta("fortturret_v68"): return load("res://fps/v68/fortturret/fortturret.gd").damage_body(game, v, raw, cls, src)   # Step 4.2b: a hit on a fortress turret wears its hit points
+-	if AirDmgV66.on() and AirDmgV66.is_craft(v):   # V66 CRASH (airdmg_v66)
+-		return AirDmgV66.damage(game, v, raw, cls, src)
+-	if VehNetV67.drop_damage(v):   # V67 VEHNET: a joiner never wears a listed vehicle's hull itself
+-		return 0.0
++	return preload("res://fps/combat/damage.gd").apply(game, v, raw, cls, src, {"pool": "vehicle"})
++
++
++## Step 6f-3: the land-vehicle adapter of Damage.apply (only fps/combat/damage.gd calls it). The old damage() body after its routing lines, unchanged.
++static func _apply_vehicle_6f(game, v, raw: float, cls: String, src: Dictionary) -> float:
+ 	if not is_vehicle(v) or raw <= 0.0:
+ 		return 0.0
+ 	var s: Dictionary = st(v)
+@@ -167,7 +169,7 @@ static func damage(game, v, raw: float, cls: String, src: Dictionary) -> float:
+ 		var FoeFire = load("res://fps/v58/foefire_v58.gd")
+ 		var bleed: float = raw * float(r.get("bleed", 0.0))
+ 		if bleed > 0.0 and FoeFire.on():
+-			FoeFire.hurt_seated(game, bleed, String(src.get("label", "Hit")))
++			preload("res://fps/combat/damage.gd").player_hit(game, bleed, String(src.get("label", "Hit")), "seated", cls)   # Step 6f-2
+ 	if float(s.hp) <= 0.0:
+ 		explode(game, v, src)
+ 	elif seated and game.possession.mode == "ROVER":
+@@ -235,16 +237,16 @@ static func crewed_target_vehicle(b, tgt):
+ 
+ 
+ ## The hooks' one-liners.
+-static func player_round(game, col: Object, raw: float, label: String, shape_v66: int = -1, at_v67 := Vector3.INF) -> bool:   # V67 GEARDMG: + the hit point (wheel/tread zones)
++static func player_round(game, col: Object, raw: float, label: String, shape_v66: int = -1, at_v67 := Vector3.INF, src_id := -1000) -> bool:   # Step 6f-3: + src_id (a LAN joiner's claim: -2000 - net id; else this machine's player)   # V67 GEARDMG: + the hit point (wheel/tread zones)
+ 	col = load("res://fps/v66/elephantaa/seat.gd").host_of(col)   # J-90 r4 ELEPHANTAA: a round on the AA seat counts on its Elephant (damage zone ROOF)
+ 	if AirDmgV66.on() and AirDmgV66.is_craft(col):   # V66 CRASH (airdmg_v66): the player's round on a craft (shape_v66: the hit piece, for its zone)
+-		AirDmgV66.damage(game, col as Node, raw, "small", {"team": "unsc", "id": -1000, "label": label}, AirDmgV66.zone_of(col, shape_v66), AirDmgV66.piece_local(col, shape_v66))
++		AirDmgV66.damage(game, col as Node, raw, "small", {"team": "unsc", "id": src_id, "label": label}, AirDmgV66.zone_of(col, shape_v66), AirDmgV66.piece_local(col, shape_v66))
+ 		return true
+ 	if not is_vehicle(col):
+ 		return false
+ 	if VehNetV67.claim_round(game, col, raw, label, at_v67):   # V67 VEHNET: the joiner's round goes to the host (VHIT)
+ 		return true
+-	if damage(game, col as Node, raw, "small", {"team": "unsc", "id": -1000, "label": label}) > 0.0:
++	if damage(game, col as Node, raw, "small", {"team": "unsc", "id": src_id, "label": label}) > 0.0:
+ 		GearV67.hit(game, col, at_v67, raw, "small")   # V67 GEARDMG
+ 	return true
+ 
+@@ -446,9 +448,7 @@ static func explode(game, v, src: Dictionary) -> void:
+ 			cm.stats.wrecked = int(cm.stats.wrecked) + 1   # V59 SEATDOOR
+ 			cm.d.emit(-1, "control", {"event": "crew_wreck", "vehicle": c_v59.vid})   # V59 SEATDOOR
+ 		if player_in_v59:   # V59 SEATDOOR: the player who sat in it dies like on foot (medical recovery), as before
+-			var FoeFire_v59 = load("res://fps/v58/foefire_v58.gd")   # V59 SEATDOOR
+-			game.vitals.health = 0.0   # V59 SEATDOOR
+-			FoeFire_v59._player_down(game, "Vehicle destroyed · medical recovery · returned to hangar")   # V59 SEATDOOR
++			preload("res://fps/combat/damage.gd").player_hit(game, 0.0, "Vehicle destroyed · medical recovery · returned to hangar", "kill", "blast")   # V59 SEATDOOR; Step 6f-2: health 0 + _player_down
+ 			player_gone = true   # V59 SEATDOOR
+ 	elif cm != null and not control_no_crew_death:   # V59 SEATDOOR: was `if`
+ 		var c = cm._crew_of(v)
+@@ -469,9 +469,7 @@ static func explode(game, v, src: Dictionary) -> void:
+ 			cm.d.emit(-1, "control", {"event": "crew_wreck", "vehicle": c.vid})
+ 	# 2. the player in the seat dies like on foot (medical recovery)
+ 	if not door_v59 and game.get("possession") != null and game.possession.seat == v and game.possession.mode == "ROVER":   # V59 SEATDOOR: + not door_v59 (player_gone is declared above)
+-		var FoeFire = load("res://fps/v58/foefire_v58.gd")
+-		game.vitals.health = 0.0
+-		FoeFire._player_down(game, "Vehicle destroyed · medical recovery · returned to hangar")
++		preload("res://fps/combat/damage.gd").player_hit(game, 0.0, "Vehicle destroyed · medical recovery · returned to hangar", "kill", "blast")   # Step 6f-2: health 0 + _player_down
+ 		player_gone = true
+ 	v.occupied = false
+ 	# 3. the blast: bodies inside the radius are hurt and thrown, other vehicles take it too
+@@ -559,6 +557,8 @@ static func _blast(game, m, v, at: Vector3, R: float, D: float, src: Dictionary,
+ 				tossed += 1
+ 			preload("res://fps/v68/blastwall/blastwall.gd").player(game, D * fallp, "Vehicle explosion", at)   # V68 BLASTWALL (blastwall_v68): shield first
+ 			hurt += 1
++	if not skip_player:
++		hurt += preload("res://fps/combat/damage.gd").splash(game, at, R, func(dj: float, cj: Vector3) -> float: return D * (1.0 - dj / R) * float(preload("res://fps/v68/blastwall/blastwall.gd").frac(game, at, cj, [v])), shooter_id, "", false)   # Step 6f-6 (RG5-6): LAN joiners' bodies too (no throw: his own game moves him)
+ 	# the other vehicles in the radius take the blast (a chain); a player sitting in one of them is hurt through its hull
+ 	var tq_splash := Time.get_ticks_usec()
+ 	splash(game, at, R, D, "blast", {"team": "", "id": shooter_id, "label": "Vehicle explosion"}, null, 0.0, v)
+diff --git a/fps/v66/crash/airdmg.gd b/fps/v66/crash/airdmg.gd
+index 7a10da7d..9bb696d1 100644
+--- a/fps/v66/crash/airdmg.gd
++++ b/fps/v66/crash/airdmg.gd
+@@ -128,7 +128,7 @@ static var prof_n := 0
+ 
+ static func damage(game, c, raw: float, cls: String, src: Dictionary, zone := "", at_local := Vector3.INF) -> float:
+ 	var t0 := Time.get_ticks_usec()
+-	var r := _damage(game, c, raw, cls, src, zone, at_local)
++	var r := float(preload("res://fps/combat/damage.gd").apply(game, c, raw, cls, src, {"pool": "craft", "zone": zone, "at_local": at_local}))   # Step 6f-4: the one damage call (its craft adapter is _damage below)
+ 	prof_us += Time.get_ticks_usec() - t0
+ 	prof_n += 1
+ 	return r
+@@ -164,7 +164,7 @@ static func _damage(game, c, raw: float, cls: String, src: Dictionary, zone := "
+ 	var seated := _seated_player(game, c)
+ 	if zone == "cockpit" and seated and steam != "unsc":
+ 		var FoeFire = load("res://fps/v58/foefire_v58.gd")
+-		FoeFire.hurt_seated(game, take * float(L.sub("zones", "cockpit_bleed", 0.25)), String(src.get("label", "Hit")) + " · cockpit")
++		preload("res://fps/combat/damage.gd").player_hit(game, take * float(L.sub("zones", "cockpit_bleed", 0.25)), String(src.get("label", "Hit")) + " · cockpit", "seated", cls)   # Step 6f-2
+ 	if zone == "tail":
+ 		s.tail_hit = true
+ 	if (zone.begins_with("engine") or zone.begins_with("fan")) and String(s.state) == "disabled":
+diff --git a/fps/v66/crash/mgr.gd b/fps/v66/crash/mgr.gd
+index 64fa7a68..85d607a0 100644
+--- a/fps/v66/crash/mgr.gd
++++ b/fps/v66/crash/mgr.gd
+@@ -143,7 +143,7 @@ func on_touchdown(c, j: Dictionary, hit_obj) -> void:
+ 			b.take_damage(mh * hurt * x, "torso", c.global_position, -1, "crash")
+ 	if _player_in(c) and game.get("vitals") != null:
+ 		var FoeFire = load("res://fps/v58/foefire_v58.gd")
+-		FoeFire.hurt_seated(game, float(game.vitals.get("max_health") if game.vitals.get("max_health") != null else 100.0) * hurt, "Crash landing" if o == "hard" else "Belly landing")
++		preload("res://fps/combat/damage.gd").player_hit(game, float(game.vitals.get("max_health") if game.vitals.get("max_health") != null else 100.0) * hurt, "Crash landing" if o == "hard" else "Belly landing", "seated", "collision")   # Step 6f-2
+ 	c.set("flight_message", ("BELLY-IN · everyone walks away" if o == "belly" else "HARD CRASH · climb out") + " · sliding to a stop")
+ 	var gt := ground_type((c as Node3D).global_position)
+ 	var fwd: Vector3 = -(c as Node3D).global_basis.z
+@@ -205,7 +205,7 @@ func _crush(c) -> void:
+ 	if pp != null and load("res://fps/v68/e2hold/e2hold.gd").aboard(c, _player()): pp = null   # E2HOLD_V68 (aboardcrush_v68): the player walking inside this craft is not crushed by it (off: false)
+ 	if pp != null and load("res://fps/v68/crushcover/crushcover.gd").spared(game, c, box, _player()): pp = null   # CRUSHCOVER_V68 (crushcover_v68): no crush through an intact hull (off: false, as before)
+ 	if pp != null and box.has_point(inv * (pp as Vector3)) and game.get("vitals") != null:
+-		game.vitals.damage(10000.0, "Crushed by a falling craft")
++		preload("res://fps/combat/damage.gd").player_hit(game, 10000.0, "Crushed by a falling craft", "foot", "crush")   # Step 6f-2
+ 		crushed += 1
+ 	var light: Array = _cfg("wreck", "light_vehicles", [])
+ 	for v in VehDmg.all_vehicles(game):
+@@ -307,9 +307,7 @@ func on_destroyed(c, why: String, src: Dictionary) -> void:
+ 		b.take_damage(10000.0, "torso", at, int(src.get("id", -1)), "craft_destroyed")
+ 	if OS.get_environment("REACH_CRASHPROF") == "on": print("CRASHPROF destroyed step eject %.1f ms" % ((Time.get_ticks_usec() - tp_eject) / 1000.0))
+ 	if player_was_in and game.get("vitals") != null and game.get("possession") != null:
+-		var FoeFire = load("res://fps/v58/foefire_v58.gd")
+-		game.vitals.health = 0.0
+-		FoeFire._player_down(game, "Craft destroyed · medical recovery · returned to hangar")
++		preload("res://fps/combat/damage.gd").player_hit(game, 0.0, "Craft destroyed · medical recovery · returned to hangar", "kill", "crush")   # Step 6f-2: health 0 + _player_down
+ 	if game.get("fx") != null:
+ 		var tp_visual := Time.get_ticks_usec()
+ 		VehDmg._visual(game, c, at, R)
+diff --git a/fps/v66/enginedmg/engines.gd b/fps/v66/enginedmg/engines.gd
+index 520f75cc..44e32495 100644
+--- a/fps/v66/enginedmg/engines.gd
++++ b/fps/v66/enginedmg/engines.gd
+@@ -203,7 +203,7 @@ static func on_hit(game, c, take: float, zone: String, at_local: Vector3, src: D
+ 		if through > 0.0 and AirDmg._seated_player(game, c) and String(src.get("team", "")) != "unsc":
+ 			var hurt := through * float(ck.get("pilot_x", 0.5))
+ 			s.pilot_taken = float(s.pilot_taken) + hurt
+-			load("res://fps/v58/foefire_v58.gd").hurt_seated(game, hurt, String(src.get("label", "Hit")) + " · cockpit")
++			preload("res://fps/combat/damage.gd").player_hit(game, hurt, String(src.get("label", "Hit")) + " · cockpit", "seated", "heavy")   # Step 6f-2
+ 		elif soak > 0.0:
+ 			_say(game, c, "%s · cockpit armour %d%%" % [String(src.get("label", "Hit")), ceili(100.0 * float(s.armour) / maxf(1.0, float(s.armour_max)))])
+ 		return take * float(ck.get("hull_x", 0.5))
+diff --git a/fps/v66/floorwalk/floorwalk.gd b/fps/v66/floorwalk/floorwalk.gd
+index ac031efa..9e7e3e97 100644
+--- a/fps/v66/floorwalk/floorwalk.gd
++++ b/fps/v66/floorwalk/floorwalk.gd
+@@ -841,8 +841,7 @@ static func fall_kill(s) -> void:
+ 	if not s.alive:
+ 		return
+ 	stats.fell_dead += 1
+-	s.hp = 0.0
+-	s.die(-1)
++	preload("res://fps/combat/damage.gd").fall_kill(s)   # Step 6f: hp 0 + die(-1), through the one damage call
+ 	if s.director != null:
+ 		s.director.stats["fell_dead_v66"] = int(s.director.stats.get("fell_dead_v66", 0)) + 1
+ 	# clean up: the body is reaped after fall_despawn_s instead of 14 s (the director reaps at death_t > 14)
+diff --git a/fps/v66/vehsweep/missiles.gd b/fps/v66/vehsweep/missiles.gd
+index 57f7449d..5f055321 100644
+--- a/fps/v66/vehsweep/missiles.gd
++++ b/fps/v66/vehsweep/missiles.gd
+@@ -169,11 +169,11 @@ func _physics_process(dt: float) -> void:
+ 			_burst(m, true)
+ 			var A = load("res://fps/v66/crash/airdmg.gd")
+ 			if c == game.get("player"):
+-				game.vitals.damage(1000.0, "Super MAC missile")   # a man on foot does not survive a hit
++				preload("res://fps/combat/damage.gd").player_hit(game, 1000.0, "Super MAC missile", "foot", "missile")   # Step 6f-2   # a man on foot does not survive a hit
+ 			elif not A.is_craft(c): # CLAUDE1 #47: a ground vehicle past the line: it and whoever drives it
+ 				load("res://fps/v58/vehdmg_v58.gd").damage(game, c, 100000.0, "heavy", {"team": "reach", "id": -2001, "label": "Super MAC missile"})
+ 				if game.possession.seat == c:
+-					load("res://fps/v58/foefire_v58.gd").hurt_seated(game, 1000.0, "Super MAC missile")
++					preload("res://fps/combat/damage.gd").player_hit(game, 1000.0, "Super MAC missile", "seated", "missile")   # Step 6f-2
+ 			elif A.on():
+ 				A.damage(game, c, float(A.st(c).max) * _v("hit_frac", 0.6), "missile", {"team": "reach", "id": -2001, "label": "Super MAC missile"})
+ 			load("res://fps/v66/vehsweep/edge.gd").stats["hits"] = int(load("res://fps/v66/vehsweep/edge.gd").stats["hits"]) + 1
+diff --git a/fps/v67/beetleguns/beetleguns.gd b/fps/v67/beetleguns/beetleguns.gd
+index 365b00b7..fd2b04d5 100644
+--- a/fps/v67/beetleguns/beetleguns.gd
++++ b/fps/v67/beetleguns/beetleguns.gd
+@@ -329,7 +329,7 @@ static func _impact(v, at: Vector3, col, d_veh: float, cls: String, d_sol: float
+ 			col.hit()
+ 			dealt += 1.0
+ 		elif col == g.get("player") and team != "unsc" and _on_foot(g):
+-			g.vitals.damage(Fix.shield(g, v, d_pl), "Titan Beetle")   # V68 BEETLEFIX: the shield takes it first
++			preload("res://fps/combat/damage.gd").player_hit(g, Fix.shield(g, v, d_pl), "Titan Beetle", "foot", "beam")   # Step 6f-2   # V68 BEETLEFIX: the shield takes it first
+ 			dealt += d_pl
+ 	if R > 0.0:
+ 		var d = g.get("soldiers")
+@@ -346,8 +346,10 @@ static func _impact(v, at: Vector3, col, d_veh: float, cls: String, d_sol: float
+ 		if pl != null and col != pl and team != "unsc" and _on_foot(g):
+ 			var dp: float = ((pl as Node3D).global_position + Vector3(0, 1, 0)).distance_to(at)
+ 			if dp <= R and Fix.clear(v, at, (pl as Node3D).global_position + Vector3(0, 1, 0)):   # V68 BEETLEFIX: no splash through a wall
+-				g.vitals.damage(Fix.shield(g, v, d_pl * (1.0 - dp / R)), "Titan Beetle")   # V68 BEETLEFIX: the shield takes it first
++				preload("res://fps/combat/damage.gd").player_hit(g, Fix.shield(g, v, d_pl * (1.0 - dp / R)), "Titan Beetle", "foot", "blast")   # Step 6f-2   # V68 BEETLEFIX: the shield takes it first
+ 				dealt += d_pl * (1.0 - dp / R)
++		if team != "unsc":
++			preload("res://fps/combat/damage.gd").splash(g, at, R, func(dj: float, cj: Vector3) -> float: return d_pl * (1.0 - dj / R) if Fix.clear(v, at, cj) else 0.0, -3200, "", false)   # Step 6f-6 (RG5-6): LAN joiners' bodies too (no Beetle shield: that is the host player's)
+ 		var sp: Dictionary = VehDmg.splash(g, at, R, d_veh * 0.5, cls, src, null, 0.0, direct_veh if direct_veh != null else v)   # the struck vehicle took its direct share already; the Beetle itself is its own team (refused)
+ 		for k in sp:
+ 			if k != direct_veh:
+diff --git a/fps/v67/gear/gearnet.gd b/fps/v67/gear/gearnet.gd
+index 1ee11db6..4ce79e45 100644
+--- a/fps/v67/gear/gearnet.gd
++++ b/fps/v67/gear/gearnet.gd
+@@ -188,7 +188,7 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			print("GEARNET refused a claim from %d: %s" % [from, why])
+ 			return
+ 		claims_ok += 1
+-		load("res://fps/v58/vehdmg_v58.gd").player_round(game, v, minf(raw, float(Gear.val("net", {}).get("claim_raw_max", 200.0))), "Rifle" if cls == "small" else "Hit", -1, at)
++		load("res://fps/v58/vehdmg_v58.gd").player_round(game, v, minf(raw, float(Gear.val("net", {}).get("claim_raw_max", 200.0))), "Rifle" if cls == "small" else "Hit", -1, at, preload("res://fps/combat/damage.gd").joiner_id(from))   # Step 6f-3 (RG5-10): the joiner's id
+ 		if OS.get_environment("GEARNET_DEBUG") == "1":
+ 			print("GEARNET claim %s#%d at local %s zone '%s' mask %d" % [rid, ord, str((v as Node3D).to_local(at)), Gear.zone_at(v, at), Gear.mask(v)])
+ 
+diff --git a/fps/v67/net/client_world.gd b/fps/v67/net/client_world.gd
+index 1613dc29..e658883d 100644
+--- a/fps/v67/net/client_world.gd
++++ b/fps/v67/net/client_world.gd
+@@ -13,6 +13,7 @@ extends Node3D
+ 
+ const Soldier := preload("res://fps/merge02/soldier.gd")
+ const Cfg := preload("res://fps/merge02/cfg.gd")
++const DamageF6 := preload("res://fps/combat/damage.gd")
+ const MAKE_PER_FRAME := 3
+ ## What game code asks a director (audit of 4a44dd4, fps/ and sim/, outside fps/merge02 and fps/v67/net). The gauge checks the list against this
+ ## script; J-125's stand-in (the stubdir red) misses most of it.
+@@ -102,7 +103,16 @@ func emit(id: int, type: String, extra: Dictionary = {}) -> void:
+ 		# multiplies by the part again on the host).
+ 		var part := String(extra.get("part", "torso"))
+ 		var mult: float = float((Cfg.doc().hit_multipliers as Dictionary).get(part, 1.0))
+-		w.send_hit(vid, part, float(extra.get("dmg", 0.0)) / maxf(mult, 0.01), String(extra.get("gun", "")), _shot)
++		var gun := String(extra.get("gun", ""))
++		var victim: Node3D = by_id[vid]
++		var chest: Vector3 = victim.chest_pos() if victim.has_method("chest_pos") else victim.global_position + Vector3.UP * 1.1
++		var dr: Dictionary = DamageF6.door
++		var shot: Dictionary
++		if not dr.is_empty() and String(DamageF6.claim_row(gun).kind) != "round":
++			shot = {"origin": dr.origin, "end": chest}   # Step 6f-7 (RG5-1/RG5-3): a burst or a ram: from where it happened (the grenade, the hull), not the rifle's last round
++		else:
++			shot = _fresh_shot(chest)   # Step 6f-7 (RG5-2): the rifle's last round only if it is this hit's
++		w.send_hit(vid, part, float(extra.get("dmg", 0.0)) / maxf(mult, 0.01), gun, shot)
+ 
+ 
+ func on_death(_victim: Node, _killer_id: int) -> void:
+@@ -117,11 +127,20 @@ func player_hit(collider: Object, at: Vector3) -> void:
+ 		return
+ 	var w = _world()
+ 	if w != null and not host_side:
+-		var shot := _shot if not _shot.is_empty() else {"origin": game.player.global_position + Vector3.UP * 1.6, "end": at}
++		var shot := _fresh_shot(at)   # Step 6f-7 (RG5-2): a vehicle gun's hit: never the rifle's stale last round
+ 		w.send_hit(int(victim.get("id")), String(collider.get_meta("part", "torso")), float(Cfg.doc().player_rifle_vs_soldier.damage), "player_rifle", shot)
+ 	stats.hits += 1
+ 
+ 
++## Step 6f-7 (RG5-2): the claim's origin and end. The rifle's last round (player_shot) only when it is this hit's (fired in the last 250 ms and
++## ending within 3 m of it); else (a vehicle gun, a shell: they never call player_shot) from the player's body (the host checks the origin against
++## it; a seated joiner's body rides in his seat) to the hit.
++func _fresh_shot(at: Vector3) -> Dictionary:
++	if not _shot.is_empty() and Time.get_ticks_msec() - int(_shot.get("t", -100000)) <= 250 and (_shot.end as Vector3).distance_to(at) <= 3.0:
++		return _shot
++	return {"origin": game.player.global_position + Vector3.UP * 1.6, "end": at}
++
++
+ ## rifle.gd: every round the player fires (before its hit): kept so the claim carries where it came from and where it went
+ func player_shot(origin: Vector3, end: Vector3, _hit: Dictionary, _with_event: bool = true) -> void:
+ 	_shot = {"origin": origin, "end": end, "t": Time.get_ticks_msec()}
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 3c883d26..6d0a508c 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -798,6 +798,7 @@ const _WORLD_TYPES := [T_SPAWN, T_DESPAWN, T_ORDER, T_ORDER_ACK, T_VIEW, T_HELLO
+ const INPUT_REC_BYTES := 11           ## seq u32, mx i8, my i8, buttons u8, yaw u16, pitch i16
+ const VIEW_REC_BYTES := 21            ## nid u16, cat u8, host ms u32, delay u16, drawn 3 x i32 cm
+ const NET_STR_MAX := 256              ## names, squads, order kinds, reasons, hit parts: far longer than any the game makes
++const DamageF6 := preload("res://fps/combat/damage.gd")   # Step 6f: the one damage call
+ 
+ 
+ ## Step 5.1: every packet is read through SafeBuf (size-checked); a short or malformed one is dropped whole before it changes anything.
+@@ -1389,7 +1390,7 @@ func _host_hit(from: int, sb) -> void:
+ 	var victim = _soldier_by_nid(int(c.nid))
+ 	if why == "" and victim != null:
+ 		var part := String(c.part) if String(c.part) in ["head", "torso", "arm", "leg"] else "torso"
+-		victim.take_damage(minf(float(c.dmg), float(L.value("hit_dmg_max", 150.0))), part, (r.body as Node3D).global_position, -1000, "net_" + String(c.gun))
++		victim.take_damage(minf(float(c.dmg), float(DamageF6.claim_row(String(c.gun)).dmg_max)), part, (r.body as Node3D).global_position, -2000 - int(r.net_id), "net_" + String(c.gun))   # Step 6f-3 (RG5-10): credit and aggro to the joiner who fired (-2000 - net id), not the host player (-1000)
+ 		var d = game.get("soldiers")
+ 		if d != null and d.get("stats") != null:
+ 			d.stats.hits = int(d.stats.get("hits", 0)) + 1
+@@ -1433,11 +1434,14 @@ func _hit_check(r: Dictionary, c: Dictionary) -> String:
+ 	if ht.size() >= int(L.value("hit_rate_max", 24)):
+ 		return "rate"
+ 	ht.append(now)
+-	if float(c.dmg) > float(L.value("hit_dmg_max", 150.0)):
++	var row: Dictionary = DamageF6.claim_row(String(c.gun))   # Step 6f-7: the claim's gun picks its checks (a rifle round, a grenade's burst, a ram)
++	if float(c.dmg) > float(row.dmg_max):
+ 		return "damage"
+ 	var o: Vector3 = c.o
+ 	var e: Vector3 = c.e
+-	if o.distance_to(e) > float(L.value("hit_range_m", 400.0)):
++	if row.kind == "round" and o.distance_to(e) > float(row.range_m):
++		return "range"
++	if row.kind == "burst" and o.distance_to(e) > float(row.radius_m) + 1.0 + 1.2:   # + the chest's height over the burst
+ 		return "range"
+ 	# where the shooter and the target were at the host time the joiner saw (the host's own snapshot record; a little older than that window: too old)
+ 	var t := float(c.ms)
+@@ -1449,7 +1453,16 @@ func _hit_check(r: Dictionary, c: Dictionary) -> String:
+ 		if absf(float(now_ms()) - t) > 1500.0:
+ 			return "too old"
+ 	var tol := float(L.value("hit_tol_m", 1.0))
+-	if Vector2(o.x - me.x, o.z - me.z).length() > tol + 1.0 or o.y < me.y - 0.5 or o.y > me.y + 2.6:
++	if row.kind == "burst":
++		if o.distance_to(me) > float(row.reach_m):
++			return "not from the body"   # Step 6f-7 (RG5-1): a grenade lands within a throw of him
++		o += Vector3.UP * 0.3   # the burst's line of sight starts just above the ground it lies on (as the solo burst's los)
++	elif row.kind == "ram":
++		var why_ram := _ram_check(int(c.peer), tg, float(row.ram_m), float(row.min_mps))
++		if why_ram != "":
++			return why_ram
++		return ""   # Step 6f-7 (RG5-3): the host's own copy of his vehicle was there and moving: the joiner's RamGate's kill stands
++	elif Vector2(o.x - me.x, o.z - me.z).length() > tol + 1.0 or o.y < me.y - 0.5 or o.y > me.y + 2.6:
+ 		return "not from the body"
+ 	if Vector2(e.x - tg.x, e.z - tg.z).length() > tol or e.y < tg.y - 0.4 or e.y > tg.y + 2.4:
+ 		return "target not there"
+@@ -1461,6 +1474,27 @@ func _hit_check(r: Dictionary, c: Dictionary) -> String:
+ 	return ""
+ 
+ 
++## Step 6f-7 (RG5-3): a ram claim: the joiner drives a listed vehicle (VehNet seat, driver) whose host copy is within ram_m of the target and moving.
++func _ram_check(pid: int, tg: Vector3, ram_m: float, min_mps: float) -> String:
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++	if not is_instance_valid(vn):
++		return "no vehicle"
++	for i in vn.seats.keys():
++		if int(vn.seats[i].peer) != pid or String(vn.seats[i].get("role", "driver")) != "driver" or int(i) >= vn.list.size():
++			continue
++		var v = vn.list[i]
++		if not is_instance_valid(v):
++			continue
++		var p: Vector3 = (v as Node3D).global_position
++		if Vector2(p.x - tg.x, p.z - tg.z).length() > ram_m:
++			return "ram: vehicle not there"
++		var vel: Vector3 = (vn.drive[i].vel as Vector3) if vn.drive.has(i) else ((v as RigidBody3D).linear_velocity if v is RigidBody3D else Vector3.ZERO)
++		if Vector2(vel.x, vel.z).length() < min_mps:
++			return "ram: not moving"
++		return ""
++	return "ram: not driving"
++
++
+ ## joiner: the host's word on my hit points: a drop is damage to the game's own vitals (its own death and return to the start, as for any hit)
+ func _own_hp(hp: float) -> void:
+ 	if load("res://fps/v70/respawnsync/respawnsync.gd").hold_hp(self, hp):   # V70 RESPAWNSYNC: after my own respawn, no hp drop until the host's record is full again
+@@ -1468,12 +1502,12 @@ func _own_hp(hp: float) -> void:
+ 	if my_hp >= 0.0 and hp < my_hp - 0.01 and game.get("vitals") != null:
+ 		var d := my_hp - hp
+ 		dmg_taken += d
+-		game.vitals.damage(d, "Enemy fire")
++		DamageF6.apply(game, game.vitals, d, "bullet", {"label": "Enemy fire"}, {"player": "any", "from_host_net": true})   # Step 6f-2 (RG5-7): seated too
+ 	elif my_hp >= 0.0 and my_hp < 99.9 and hp >= 99.9 and game.get("vitals") != null:
+ 		# the host's copy of my body died (its hp is back to full, the body at the start): my own game dies the same death, so both stand at the start
+ 		dmg_taken += my_hp
+ 		deaths_seen += 1
+-		game.vitals.damage(my_hp + 1000.0, "Enemy fire")
++		DamageF6.apply(game, game.vitals, my_hp + 1000.0, "bullet", {"label": "Enemy fire"}, {"player": "any", "from_host_net": true})   # Step 6f-2 (RG5-7): seated too
+ 	my_hp = hp
+ 
+ 
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index 63fdac36..de84ff7b 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -831,6 +831,9 @@ func _burst(at: Vector3, R: float, D: float, src: Dictionary, full_fx: bool) ->
+ 		var dp: float = ((pl as Node3D).global_position + Vector3(0, 1, 0)).distance_to(at)
+ 		if dp <= R:
+ 			preload("res://fps/v68/blastwall/blastwall.gd").player(game, D * (1.0 - dp / R) * preload("res://fps/v68/blastwall/blastwall.gd").frac(game, at, (pl as Node3D).global_position + Vector3(0, 1, 0)), "Dragonfly bomb", at)   # V68 BLASTWALL (blastwall_v68): wall check + shield first (off: vitals.damage as before)
++	var SNb = load("res://fps/v68/survnet/survnet.gd")
++	if not (SNb.live() and SNb.on() and SNb.ctl("localbomb")):   # Step 6f-6/6f-7c (RG5-6): the host's burst reaches LAN joiners' bodies: one pool (the host's word); red localbomb = the old joiner-side hurt
++		preload("res://fps/combat/damage.gd").splash(game, at, R, func(dj: float, _c: Vector3) -> float: return D * (1.0 - dj / R), int(src.get("id", -3100)))
+ 	VehDmg.splash(game, at, R, D, "blast", src, null, 0.0)
+ 	blast.emit(at, R, D, "Dragonfly bomb")
+ 
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index b0789341..cb5f93ad 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -1462,7 +1462,7 @@ func _claim_ok(from: int, kind: String, at: Vector3, rate: int) -> String:
+ 	var r = w.remotes.get(from) if w != null else null
+ 	if r == null or not is_instance_valid(r.get("body")):
+ 		return "no body for that joiner"
+-	if (r.body as Node3D).global_position.distance_to(at) > float(val("claim_reach_m", 600.0)):
++	if (r.body as Node3D).global_position.distance_to(at) > float(preload("res://fps/combat/damage.gd").seat_caps(from, float(val("claim_reach_m", 600.0)), 0.0).reach_m):   # Step 6f-7b (RG5-9): a Cobra seat reaches its railgun's range
+ 		return "too far"
+ 	return ""
+ 
+@@ -1499,7 +1499,7 @@ func _host_hit(from: int, b: StreamPeerBuffer) -> void:
+ 		print("VEHNET host: refused a round claim from %d: %s" % [from, why])
+ 		return
+ 	hits_ok += 1
+-	load("res://fps/v58/vehdmg_v58.gd").player_round(game, v, minf(raw, float(val("claim_raw_max", 200.0))), label, -1, at)
++	load("res://fps/v58/vehdmg_v58.gd").player_round(game, v, minf(raw, float(val("claim_raw_max", 200.0))), label, -1, at, int(_src_of(from, label).id))   # Step 6f-3 (RG5-10): the joiner's id, not the host player's -1000
+ 
+ 
+ func _host_boom(from: int, b: StreamPeerBuffer) -> void:
+@@ -1635,7 +1635,7 @@ func _join_wreck(v) -> void:
+ 		# so both stand at the start. Done here, not through my hit points: a death from full health never shows in them (the host's hp is back to full)
+ 		var w = _world()
+ 		if game.get("vitals") != null and float(game.vitals.health) > 0.0:
+-			game.vitals.damage(float(val("wreck_seated_dmg", 10000.0)), "Vehicle destroyed")
++			preload("res://fps/combat/damage.gd").player_hit(game, float(val("wreck_seated_dmg", 10000.0)), "Vehicle destroyed", "foot", "blast")   # Step 6f-2
+ 			if w != null:
+ 				w.deaths_seen += 1
+ 	var s: Dictionary = VD.st(v)
+diff --git a/fps/v68/blastwall/blastwall.gd b/fps/v68/blastwall/blastwall.gd
+index 21f796f4..16b04305 100644
+--- a/fps/v68/blastwall/blastwall.gd
++++ b/fps/v68/blastwall/blastwall.gd
+@@ -139,4 +139,4 @@ static func player(game, amount: float, reason: String, at: Vector3, plasma: boo
+ 		br[reason] = int(br.get(reason, 0)) + 1
+ 	if left <= 0.0:
+ 		return true
+-	return bool(game.vitals.damage(left, reason))
++	return preload("res://fps/combat/damage.gd").player_hit(game, left, reason, "foot", "blast")   # Step 6f-2
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 6a366df1..3df11a9d 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -15,6 +15,7 @@
+ ##            (the host's burst hurts only the host's player: Rule 21). WARN: the run's on-screen warnings.
+ ## One message type: 37 SURV, first byte a sub-op (below). Gauge controls (REACH_SURVNET_CONTROL, never set in play):
+ ##   nomirror (the joiner's director runs) | nokeys (the table goes out positional) | nohidden | noseatcheck | nostate | noclaim | nobombs | noairhit
++##   | localbomb (Step 6f-7c red: the old two pools: the joiner's own game takes a bomb, the host's copy of him does not)
+ ##   | nomine (a GUNS packet may turn the joiner's own chair off between sitting and the seat tick: the 5 Dec AA-chair bug)
+ ##   | noturrets (the host sends no AUTOGUNS / AUTOSHOT: the joiner's automatic turrets stand still and draw nothing; tests/v69lan/turret_sync.gd must FAIL)
+ ## TURRETS (rebuild Step 5.8, 12 Dec): Firebase Command's own guns (S4gAutoTurrets: roof battery, East / West AA pods) and the CTR-01 wall-corner turrets
+@@ -35,6 +36,8 @@ const OP_CLAIM := 8     ## c->h reliable: a joiner's base-gun round ended: slot,
+ const OP_AIRHIT := 9    ## c->h reliable: a joiner's round on a craft: index, raw, class, zone, piece point
+ const OP_AUTOGUNS := 10 ## h->c unreliable gun_hz: host tick u32; n_auto u8 x (yaw i16, pitch i16); n_fort u8 x (yaw i16, pitch i16, hp u16, state u8 0 intact / 1 wreck); angles rad * 10000
+ const FortWeap := preload("res://fps/v69/fortweap/fortweap.gd")   # V69 FORTWEAP: the fortress guns' weapon on the wire (flags bits 2-3)
++const OP_STRIKE := 14   ## c->h reliable: a joiner's strike call: kind utf8, where 3 f32 (Step 6f-7b, RG5-4); the host runs it
++const OP_UPLINK := 13   ## h->c reliable on change (and every uplink_resend_s): up u8 (0 none, 1 standing or wrecked), hp f32, where 3 f32 (Step 6f-5, RG5-10b; 12 is LANVEH OP_REQSPAWN)
+ const OP_AUTOSHOT := 11 ## h->c reliable, one per physics frame with shots: n u8 x (src u8 0 auto / 1 fort, slot u8, flags u8 1 aa / 2 fort air cfg, origin 3 f32, velocity 3 f32): drawn only
+ const TUR_Q := 10000.0  ## AUTOGUNS angle steps per radian (i16: +-3.2767 rad covers a wrapped angle; 0.006 deg a step)
+ const TUR_MAX := 32     ## turrets per list on the wire (the game has 3 + 2)
+@@ -576,6 +579,17 @@ func _claim(what: int, craft, at: Vector3, zone: String, at_local: Vector3, kind
+ 
+ 
+ ## AirDmg.damage (first line): a joiner's round on a listed craft goes to the host (true = dropped here). Not the craft this joiner drives.
++## Step 6f-7b (RG5-4): StrikeNode.request on a joiner (one line): the call goes to the host, which runs the strike (its damage, his credit).
++static func strike_req(k: String, at: Vector3) -> void:
++	if not live() or not on() or not L.is_client():
++		return
++	var b: StreamPeerBuffer = node._buf(OP_STRIKE)
++	b.put_utf8_string(k.left(24))
++	_put_v3(b, at)
++	node._send(1, b, true)
++	node.stats.strike_tx = int(node.stats.get("strike_tx", 0)) + 1
++
++
+ static func claim_air(game, c, raw: float, cls: String, src: Dictionary, zone: String, at_local: Vector3) -> bool:
+ 	if not live() or not on() or not L.is_client():
+ 		return false
+@@ -583,7 +597,10 @@ static func claim_air(game, c, raw: float, cls: String, src: Dictionary, zone: S
+ 	if vn == null or vn.applying:
+ 		return false
+ 	var i: int = vn.index_of(c)
+-	if i < 0 or i == int(vn.own):
++	if i < 0:
++		return false
++	var mine: bool = i == int(vn.own)   # Step 6f-4 (RG5-8): the craft this joiner flies: its own collisions are worn here (the pilot's craft) AND told to the host
++	if mine and cls != "collision":
+ 		return false
+ 	if ctl("noairhit"):
+ 		return true
+@@ -597,7 +614,7 @@ static func claim_air(game, c, raw: float, cls: String, src: Dictionary, zone: S
+ 	b.put_utf8_string(String(src.get("label", "Hit")).left(24))
+ 	node._send(1, b, true)
+ 	node.stats.airhit_tx = int(node.stats.airhit_tx) + 1
+-	return true
++	return not mine
+ 
+ 
+ ## surv.drop_bomb (one line): the host's bomb, sent once
+@@ -649,8 +666,8 @@ func _bomb_tick(sv, dt: float) -> void:
+ 	mm.visible_instance_count = n
+ 
+ 
+-## the burst on the joiner: drawn; its own player on foot takes it (the host's burst hurts only the host's own player). Soldiers, vehicles and craft are
+-## the host's (its own burst).
++## the burst on the joiner: drawn only. Step 6f-7c: the joiner's player takes it from the host (Damage.splash on the host's copy of his body -> his hp
++## record -> _own_hp), one pool; before, his own game took it here and the host's copy never knew (two pools). Red localbomb: the old way.
+ func _burst(at: Vector3, R: float, D: float, full_fx: bool) -> void:
+ 	if game.get("fx") != null and game.fx != null:
+ 		if full_fx:
+@@ -658,7 +675,7 @@ func _burst(at: Vector3, R: float, D: float, full_fx: bool) -> void:
+ 		else:
+ 			game.fx.impact(at, Vector3.UP, false, false)
+ 	var pl = game.get("player")
+-	if pl != null and game.get("possession") != null and String(game.possession.mode) == "ON_FOOT" and game.get("vitals") != null and float(game.vitals.health) > 0.0:
++	if ctl("localbomb") and pl != null and game.get("possession") != null and String(game.possession.mode) == "ON_FOOT" and game.get("vitals") != null and float(game.vitals.health) > 0.0:
+ 		var dp: float = ((pl as Node3D).global_position + Vector3(0, 1, 0)).distance_to(at)
+ 		if dp <= R:
+ 			var d := D * (1.0 - dp / R) * preload("res://fps/v68/blastwall/blastwall.gd").frac(game, at, (pl as Node3D).global_position + Vector3(0, 1, 0))   # V68 BLASTWALL (blastwall_v68): no splash through a wall (off: x1.0)
+@@ -826,6 +843,7 @@ func _host_tick(dt: float) -> void:
+ 	var w = _world()
+ 	if w == null or w.remotes.is_empty():
+ 		return
++	_host_uplink(dt)   # Step 6f-5 (RG5-10b)
+ 	for slot in gun_seat.keys():   # a joiner who left frees its chair
+ 		if not w.remotes.has(int(gun_seat[slot])):
+ 			var st = _station(int(slot))
+@@ -934,6 +952,8 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				_host_claim(from, b)
+ 			OP_AIRHIT:
+ 				_host_airhit(from, b)
++			OP_STRIKE:
++				_host_strike(from, b)
+ 		return
+ 	if op == 12:   # LANVEH (Step 5.3) OP_REQSPAWN h->c reliable: a pad vehicle the host made (name, item, transform, buyer): the joiner makes its copy
+ 		load("res://fps/v69/lanveh/lanveh.gd").join_spawn(self, r)
+@@ -963,6 +983,8 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			_join_shot(b)
+ 		OP_AUTOGUNS:
+ 			_join_autoguns(b)
++		OP_UPLINK:
++			_join_uplink(r)
+ 		OP_AUTOSHOT:
+ 			_join_autoshot(b)
+ 
+@@ -1213,6 +1235,22 @@ func _host_claim(from: int, b: StreamPeerBuffer) -> void:
+ 		game.fx.impact(at, Vector3.UP, false, kind == "aa", 0.8 if what == 1 else float(c.get("fx_scale", 1.6)))
+ 
+ 
++## host: a joiner's strike call (OP_STRIKE): the host's StrikeV69 node runs it, credited to him (-2000 - net id)
++func _host_strike(from: int, b: StreamPeerBuffer) -> void:
++	var r0 = SafeBuf.new(b)
++	var k: String = r0.utf8(64)
++	var at := _get_v3(r0)
++	if not r0.ok:
++		return
++	var sn = load("res://fps/v69/strike/strike.gd").node_of(game)
++	var why: String = "no strike node" if sn == null else sn.net_strike(from, k, at, preload("res://fps/combat/damage.gd").joiner_id(from))
++	if why == "":
++		stats.strike_ok = int(stats.get("strike_ok", 0)) + 1
++	else:
++		stats.strike_refused = int(stats.get("strike_refused", 0)) + 1
++	print("SURVNET host: strike %s from %d at %s: %s" % [k, from, str(at.round()), "in the air" if why == "" else "refused: " + why])
++
++
+ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 	var r0 = SafeBuf.new(b)
+ 	var i: int = r0.u16()
+@@ -1234,11 +1272,13 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 		why = "no such craft"
+ 	elif not is_finite(raw) or raw <= 0.0 or not lp.is_finite():
+ 		why = "bad numbers"
+-	elif not cls in ["small", "medium", "heavy", "blast", "missile", "plasma"]:
++	elif not cls in ["small", "medium", "heavy", "blast", "missile", "plasma", "collision"]:
+ 		why = "unknown class"
++	elif cls == "collision" and int((vn.drive.get(i, {}) as Dictionary).get("peer", -1)) != from:   # Step 6f-4 (RG5-8): only the craft's own pilot reports its collisions
++		why = "not his craft"
+ 	elif r == null or not is_instance_valid(r.get("body")):
+ 		why = "no body for that joiner"
+-	elif (r.body as Node3D).global_position.distance_to((craft as Node3D).global_position) > float(val("airhit_reach_m", 600.0)) + _speed(craft) * 0.5:
++	elif (r.body as Node3D).global_position.distance_to((craft as Node3D).global_position) > float(preload("res://fps/combat/damage.gd").seat_caps(from, float(val("airhit_reach_m", 600.0)), 0.0).reach_m) + _speed(craft) * 0.5:   # Step 6f-7b (RG5-9)
+ 		why = "too far"
+ 	elif not _rate(from, "airhit", float(val("airhit_rate", 30))):
+ 		why = "too many claims"
+@@ -1255,7 +1295,11 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 	if raw > cap:
+ 		stats["airhit_capped"] = int(stats.get("airhit_capped", 0)) + 1
+ 	var nid: int = int(r.net_id)
+-	AirDmg.damage(game, craft, minf(raw, cap), cls, {"team": "unsc", "id": -2000 - nid, "label": label}, zone, lp if has_l else Vector3.INF)
++	if cls == "collision":   # Step 6f-4 (RG5-8): the joiner pilot's own crash, as the host's own pilot's (no team: a collision has no shooter), not clipped
++		AirDmg.damage(game, craft, raw, cls, {"label": label}, zone, lp if has_l else Vector3.INF)
++		return
++	AirDmg.damage(game, craft, minf(raw, float(preload("res://fps/combat/damage.gd").seat_caps(from, 0.0, cap).raw_max)), cls,   # Step 6f-7b (RG5-9): a Cobra seat's railgun keeps its 450; L8: the default is CRV17C E2's class cap
++ {"team": "unsc", "id": -2000 - nid, "label": label}, zone, lp if has_l else Vector3.INF)
+ 
+ 
+ ## CRV17C E2 (crv17c_e2_airhit): the most a joiner's claimed hit of class `cls` can be, from what a player can legally fire (data values win).
+@@ -1699,3 +1743,43 @@ func _join_autoshot(b: StreamPeerBuffer) -> void:
+ 			if pn is Node3D and is_instance_valid(pn) and game.fx.has_method("recoil_turret"):
+ 				game.fx.recoil_turret(pn)
+ 		tur_drawn += 1
++
++
++## ---- Step 6f-5 (RG5-10b): the Orbital Uplink over LAN ------------------------------------------------------------------------------------------
++## Host: the dish's state (none / standing hp / wrecked) goes to every joiner on change and every uplink_resend_s (late joiners). Joiner: the
++## strike node's net_uplink builds / updates / wrecks its copy. Before 6f-5 the Uplink had no net hooks at all.
++var _uplink_key := ""
++var _uplink_t := 0.0
++
++
++func _host_uplink(dt: float) -> void:
++	var sn = load("res://fps/v69/strike/strike.gd").node_of(game)
++	if sn == null:
++		return
++	var up: bool = sn.uplink != null and is_instance_valid(sn.uplink)
++	var hp: float = float(sn.uplink_hp) if up else 0.0
++	var at: Vector3 = (sn.uplink as Node3D).global_position if up else Vector3.ZERO
++	var key := "%d|%d|%d|%d" % [1 if up else 0, int(ceil(hp)), int(at.x * 10.0), int(at.z * 10.0)]
++	_uplink_t += dt
++	if key == _uplink_key and _uplink_t < float(val("uplink_resend_s", 5.0)):
++		return
++	_uplink_key = key
++	_uplink_t = 0.0
++	var b := _buf(OP_UPLINK)
++	b.put_u8(1 if up else 0)
++	b.put_float(hp)
++	_put_v3(b, at)
++	_to_all(b, true)
++	stats["uplink_tx"] = int(stats.get("uplink_tx", 0)) + 1
++
++
++func _join_uplink(r) -> void:
++	var up: bool = r.u8() == 1
++	var hp: float = r.f32()
++	var at := _get_v3(r)
++	if not r.ok or not is_finite(hp) or not at.is_finite():
++		return
++	stats["uplink_rx"] = int(stats.get("uplink_rx", 0)) + 1
++	var sn = load("res://fps/v69/strike/strike.gd").node_of(game)
++	if sn != null:
++		sn.net_uplink(up, hp, at)
+diff --git a/fps/v69/strike/node.gd b/fps/v69/strike/node.gd
+index 02dba1a6..76889594 100644
+--- a/fps/v69/strike/node.gd
++++ b/fps/v69/strike/node.gd
+@@ -314,6 +314,15 @@ func request(seat: String, k: String, at: Vector3) -> Dictionary:
+ 	if not Strike.ctl("nocool"):
+ 		cool_until[k] = clock + Strike.tnum(k, "cooldown_s", 60.0)
+ 	var g := Vector3(at.x, ground(at), at.z)
++	if preload("res://fps/combat/damage.gd").joiner():   # Step 6f-7b (RG5-4): a LAN joiner's strike: the host runs it (SURV STRIKE); this copy draws it only
++		load("res://fps/v68/survnet/survnet.gd").strike_req(k, g)
++	var id := _schedule(seat, k, g, cost, -1000)
++	say("%s inbound, impact in %d s. DANGER CLOSE inside the ring." % [String(r.get("label", k)), int(Strike.tnum(k, "delay_s", 5.0))])
++	return {"ok": true, "reason": "", "id": id}
++
++
++## Step 6f-7b: a strike in the air (rings, salvo, impacts at their times). by = who it hurts for: -1000 this machine's player, -2000 - net id a joiner.
++func _schedule(seat: String, k: String, g: Vector3, cost: int, by: int) -> int:
+ 	var id := _next_id
+ 	_next_id += 1
+ 	var pts: Array = []
+@@ -321,13 +330,32 @@ func request(seat: String, k: String, at: Vector3) -> Dictionary:
+ 		var q: Vector3 = p
+ 		pts.append(Vector3(q.x, ground(q), q.z))
+ 	var s := {"id": id, "kind": k, "at": g, "seat": seat, "t_lock": clock, "t_land": clock + Strike.tnum(k, "delay_s", 5.0), "pts": pts,
+-		"launched": [], "done": 0, "streak": null, "ring": _ring(g, Strike.ring_radius(k)), "cost": cost}
++		"launched": [], "done": 0, "streak": null, "ring": _ring(g, Strike.ring_radius(k)), "cost": cost, "by": by}
+ 	pending.append(s)
+ 	stats.fired = int(stats.fired) + 1
+ 	events.append([clock, "fired", "%s %d" % [k, id]])
+-	say("%s inbound, impact in %d s. DANGER CLOSE inside the ring." % [String(r.get("label", k)), int(Strike.tnum(k, "delay_s", 5.0))])
+ 	_flee(s)
+-	return {"ok": true, "reason": "", "id": id}
++	return id
++
++
++## Step 6f-7b (RG5-4): the host runs a LAN joiner's strike (SURV STRIKE): his credits and cooldown were his own game's; the host checks the kind,
++## its Uplink, and one strike of a kind per joiner per that kind's cooldown. "" = in the air; else why not.
++var _net_cool: Dictionary = {}   ## "peer|kind" -> clock when that joiner may call that kind again
++func net_strike(peer: int, k: String, at: Vector3, by: int) -> String:
++	if Strike.type_row(k).is_empty() or Strike.is_uplink(Strike.type_row(k)):
++		return "unknown strike"
++	if not at.is_finite():
++		return "bad numbers"
++	if bool(Strike.type_row(k).get("needs_uplink", false)) and not uplink_up():
++		return "no Uplink"
++	var key := "%d|%s" % [peer, k]
++	if clock < float(_net_cool.get(key, -INF)) - 0.5:
++		return "cooldown"
++	_net_cool[key] = clock + Strike.tnum(k, "cooldown_s", 60.0)
++	_schedule("net%d" % peer, k, Vector3(at.x, ground(at), at.z), 0, by)
++	stats.net_strikes = int(stats.get("net_strikes", 0)) + 1
++	say("%s inbound (a teammate's call)." % String(Strike.type_row(k).get("label", k)))
++	return ""
+ 
+ 
+ func cancel(s: Dictionary) -> void:
+@@ -519,7 +547,7 @@ func _impact(k: String, at: Vector3, s: Dictionary) -> void:
+ 	stats.impacts = int(stats.impacts) + 1
+ 	events.append([clock, "impact", "%s %s" % [k, str(at)]])
+ 	_visual(k, at, int(s.get("id", 1)) * 31 + int(stats.impacts))
+-	var src := {"team": "unsc", "id": -1000, "label": String(Strike.type_row(k).get("label", k)), "seat": String(s.get("seat", ""))}
++	var src := {"team": "unsc", "id": int(s.get("by", -1000)), "label": String(Strike.type_row(k).get("label", k)), "seat": String(s.get("seat", ""))}   # Step 6f-7b: a joiner's strike is credited to him
+ 	_hurt(k, at, src)
+ 	_noise(k, at)
+ 
+@@ -542,6 +570,8 @@ func _visual(k: String, at: Vector3, seed_i: int) -> void:
+ 
+ ## Everything inside the burst takes it: soldiers of both sides, the player on foot, vehicles and craft, the Uplink. Friendly fire ON (rule 21).
+ func _hurt(k: String, at: Vector3, src: Dictionary) -> void:
++	if preload("res://fps/combat/damage.gd").joiner():
++		return   # Step 6f-7b (RG5-4): on a LAN joiner a strike only draws: the host's own run of it hurts (his body too, Damage.splash)
+ 	var R := Strike.tnum(k, "radius_m", 12.0)
+ 	var spare_unsc := Strike.ctl("noff")
+ 	var m = VehDmg.mgr(game)
+@@ -581,8 +611,9 @@ func _hurt(k: String, at: Vector3, src: Dictionary) -> void:
+ 				var fp := Vector3(pc.x - at.x, 0.0, pc.z - at.z)
+ 				fp = fp.normalized() if fp.length() > 0.05 else Vector3.BACK
+ 				m._throw(pl as Node3D, fp * (thr * fallp + 1.0) + Vector3.UP * (thu * fallp + 1.0), true)
+-			game.vitals.damage(Strike.damage_at(k, dp), "Own %s" % String(src.label).to_lower())
++			preload("res://fps/combat/damage.gd").player_hit(game, Strike.damage_at(k, dp), "Own %s" % String(src.label).to_lower(), "foot", "blast")   # Step 6f-2
+ 			stats.ff_player = int(stats.ff_player) + 1
++	preload("res://fps/combat/damage.gd").splash(game, at, R, func(dj: float, _c: Vector3) -> float: return Strike.damage_at(k, dj), int(src.id), "unsc" if spare_unsc else "", false)   # Step 6f-6 (RG5-6): LAN joiners' bodies too
+ 	if not Strike.ctl("immune"):
+ 		_hurt_vehicles(k, at, src)
+ 	if uplink_up():
+@@ -665,13 +696,15 @@ func buy_uplink(req: Node, seat: String, row: Dictionary) -> Dictionary:
+ 	return {"ok": true, "reason": "", "vehicle": null, "pad": "uplink"}
+ 
+ 
+-func make_uplink() -> void:
++func make_uplink(at := Vector3.INF) -> void:   # Step 6f-5: + at (a LAN joiner builds the host's dish where the host says)
+ 	if uplink != null and is_instance_valid(uplink):
+ 		uplink.queue_free()
+ 	var u := Strike.uplink_row()
+ 	var xz: Array = u.get("xz", [-38.0, 34.0]) as Array
+ 	var p := Vector3(float(xz[0]), 0.0, float(xz[1]))
+ 	p.y = ground(p)
++	if at.is_finite():
++		p = at
+ 	uplink = load("res://fps/v69/strike/uplink_factory.gd").build_dish()
+ 	uplink.name = "StrikeUplinkV69"
+ 	(game as Node).add_child(uplink)
+@@ -681,7 +714,13 @@ func make_uplink() -> void:
+ 	events.append([clock, "uplink", str(p)])
+ 
+ 
++## Step 6f-5: the old callers' door: the hit goes through the one damage call (a LAN joiner's copy takes none: the host's word comes on SURV UPLINK).
+ func uplink_damage(dmg: float, why: String) -> void:
++	preload("res://fps/combat/damage.gd").apply(game, self, dmg, "blast", {"label": why}, {"pool": "uplink"})
++
++
++## Step 6f-5: the Uplink adapter of Damage.apply (only fps/combat/damage.gd calls it). The old uplink_damage body, unchanged.
++func _apply_uplink_6f(dmg: float, why: String) -> void:
+ 	if not uplink_up() or dmg <= 0.0:
+ 		return
+ 	uplink_hp -= dmg
+@@ -695,6 +734,25 @@ func uplink_damage(dmg: float, why: String) -> void:
+ 		load("res://fps/v69/strike/uplink_factory.gd").wreck(uplink)   # the wreck stays
+ 
+ 
++## Step 6f-5 (RG5-10b): a LAN joiner's copy of the host's Uplink (SURV UPLINK): built where the host's stands, its hit points the host's, wrecked
++## when the host's is (no damage of its own: Damage.apply drops the joiner's).
++func net_uplink(up: bool, hp: float, at: Vector3) -> void:
++	if not up:
++		if uplink != null and is_instance_valid(uplink):
++			uplink.queue_free()
++		uplink = null
++		uplink_hp = 0.0
++		return
++	if uplink == null or not is_instance_valid(uplink) or uplink.global_position.distance_to(at) > 0.5:
++		make_uplink(at)
++	var was := uplink_hp
++	uplink_hp = maxf(0.0, hp)
++	if was > 0.0 and uplink_hp <= 0.0:
++		stats.uplink_lost = int(stats.uplink_lost) + 1
++		say("Orbital Uplink destroyed: the lance is offline")
++		load("res://fps/v69/strike/uplink_factory.gd").wreck(uplink)
++
++
+ ## Amalgam bombs (survival) hurt the Uplink too.
+ func _hook_surv() -> void:
+ 	_surv_hooked = true
+diff --git a/tests/v68_survnet/surv_pair.gd b/tests/v68_survnet/surv_pair.gd
+index 2307822c..56ba491a 100644
+--- a/tests/v68_survnet/surv_pair.gd
++++ b/tests/v68_survnet/surv_pair.gd
+@@ -11,7 +11,8 @@ extends SceneTree
+ ##   NET-SURV-TRACER   the host's base-gun shots are drawn on the joiner and the joiner's on the host                        red: (a check)
+ ##   NET-SURV-AIRHIT   a joiner's round on a craft (AirDmg) lands on the host's hull, never on the copy's                       red: noairhit
+ ##   NET-SURV-STATE    Firebase Command's health on the joiner follows the host's (<= 1 hp after 2 s)                       red: nostate
+-##   NET-SURV-BOMB     a host bomb over the joiner's body hurts the joiner's player                                         red: nobombs
++##   NET-SURV-BOMB     a host bomb over the joiner's body hurts the joiner's player, ONE pool: my health falls by what the    red: nobombs,
++##                     host's word on my hit points (world.my_hp) falls by (Step 6f-7c)                                         localbomb
+ ##   NET-SURV-END      the host's loss puts the host's end screen (same lines) on the joiner                                red: nostate
+ ##   NET-SURV-OFF      SURVNET_MODE=off: no node, proto 3, no type 37 on the wire                                           (both machines)
+ ## Aim in GUNFIRE is set by the probe (a lead on the drawn craft); the seat (E) and the trigger (LMB) are real input (Rule 12). Fiction: a video game. Test code only.
+@@ -642,15 +643,18 @@ func _join(s) -> void:
+ 	var d0 := int(demo.vitals.deaths)
+ 	var rx0 := int(SN.node.stats.bombs_rx)
+ 	var hb0 := float(SN.node.stats.bomb_hurt)   # bomb_hurt counts the whole run: the gate takes this bomb's share only (04:26Z read an earlier bomb's 67.9)
++	var mh0 := float(B.world.my_hp)   # Step 6f-7c: the host's word on my hit points before the bomb
+ 	var tb := Time.get_ticks_msec()
+-	while Time.get_ticks_msec() - tb < 12000 and float(SN.node.stats.bomb_hurt) - hb0 <= 0.0:
++	while Time.get_ticks_msec() - tb < 12000 and float(demo.vitals.health) >= h0 and int(demo.vitals.deaths) == d0:   # Step 6f-7c: my health falls (from the host's word, or the old local hurt)
+ 		await K.frames(self, 5)
+-	await K.frames(self, 3)
++	await K.frames(self, 30)   # the host's next snapshot (my_hp) after a local hurt (red localbomb): half a second
+ 	var h1 := float(demo.vitals.health)
++	var mh1 := float(B.world.my_hp)
+ 	var hb := float(SN.node.stats.bomb_hurt) - hb0
+ 	print("SURVPAIR join bomb diag: waited %d ms, bombs rx +%d, me %s mode %s, terrain here %.1f" % [Time.get_ticks_msec() - tb, int(SN.node.stats.bombs_rx) - rx0, str(demo.player.global_position.snapped(Vector3.ONE * 0.1)), demo.possession.mode, preload("res://sim/v66/desert/terrain.gd").height_at(demo.player.global_position.x, demo.player.global_position.z)])
+ 	var died := int(demo.vitals.deaths) > d0
+-	_pr("NET-SURV-BOMB", hb > 0.0 and h0 > 0.0 and (h1 < h0 or died), "my health %.1f -> %.1f (died %s), this bomb hurt %.1f (run total %.1f), bombs drawn %d" % [h0, h1, str(died), hb, float(SN.node.stats.bomb_hurt), int(SN.node.stats.bombs_rx)])
++	var one_pool: bool = died or absf((h0 - h1) - (mh0 - mh1)) <= 0.5   # Step 6f-7c: my fall == the host's word's fall (a death resets both)
++	_pr("NET-SURV-BOMB", int(SN.node.stats.bombs_rx) > rx0 and h0 > 0.0 and (h1 < h0 or died) and one_pool, "my health %.1f -> %.1f (died %s), the host's word on me %.1f -> %.1f (one pool %s), joiner-side hurt %.1f (red localbomb only), bombs drawn %d" % [h0, h1, str(died), mh0, mh1, str(one_pool), hb, int(SN.node.stats.bombs_rx)])
+ 	s.send_chat("#bombdone")
+ 	# END
+ 	var le := await _wait_line("#endlines", 60.0)
+diff --git a/tests/v69dmg/rg5_0123_joiner_claims.gd b/tests/v69dmg/rg5_0123_joiner_claims.gd
+new file mode 100644
+index 00000000..b3cc3234
+--- /dev/null
++++ b/tests/v69dmg/rg5_0123_joiner_claims.gd
+@@ -0,0 +1,123 @@
++## RG5-1 / RG5-2 / RG5-3 (Step 6f-7): a LAN joiner's HIT claims for a grenade, a vehicle gun after a rifle shot, and a ram must reach the host
++## with this hit's own origin and pass the host's check. Before 6f-7 every claim was checked as a rifle round from the joiner's body (150 dmg)
++## and carried the rifle's LAST round as its origin, so: a frag's burst was refused "not from the body", a Warthog gun's hit after a rifle shot
++## the other way was refused the same, and a ram (100000) was refused "damage".
++## One process, hangar demo, no network. Joiner half (REACH_NET_V67=join): a director soldier made a proxy whose director is a NetClientSoldiersV67
++## (as on a joiner); the claims it sends are caught by a stand-in world. Host half (REACH_NET_V67=host): each caught claim through NetWorldV67._hit_check
++## against the same soldier (live positions; no snapshot history).
++##   1 frag at the target's feet, thrower 12 m away           -> host ""        (control: the same burst, thrower 92 m away -> refused)
++##   2 rifle shot north first, then a vehicle-gun hit south   -> host ""
++##   3 ram (joiner drives VehNet seat 0, host copy 3 m off, 10 m/s) -> host ""  (control: the hull standing still -> refused)
++## Red: main before 6f-7. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_0123_joiner_claims.gd
++extends SceneTree
++
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++var caught: Array = []
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_NET_V67", "off")
++	create_timer(180.0).timeout.connect(func(): print("RG5-123 FAIL: watchdog"); quit(2))
++	var Dir = load("res://fps/merge02/director.gd")
++	Dir.autospawn = false
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _stub(src: String, base: Object) -> Object:
++	var sc := GDScript.new()
++	sc.source_code = src
++	sc.reload()
++	base.set_script(sc)
++	return base
++
++
++func _claim(nid: int, part: String, dmg: float, gun: String, shot: Dictionary) -> void:
++	caught.append({"nid": nid, "part": part, "dmg": dmg, "gun": gun, "o": shot.get("origin"), "e": shot.get("end")})
++
++
++func _run() -> void:
++	for i in 30:
++		await physics_frame
++	var spot := Vector3(140.0, 0.05, 60.0)   # open sand (the golden's spot)
++	var d = demo.soldiers
++	var s = d.spawn("cov_elite", "plasma_rifle", spot, 0.0, "", false)
++	await physics_frame
++	var P: Vector3 = (s as Node3D).global_position + Vector3(0, 0, 12)   # the joiner stands 12 m south of him
++	demo.player.global_position = P
++	var real_dir = s.director
++	# ---- joiner half ----
++	OS.set_environment("REACH_NET_V67", "join")
++	var cw = load("res://fps/v67/net/client_world.gd").new()
++	demo.add_child(cw)
++	cw.setup(demo)
++	cw.name = "RG5ClientWorld"
++	cw.by_id[55] = s
++	s.id = 55
++	s.net_proxy = true
++	s.invulnerable = true
++	var catcher: Node = _stub("extends Node\nvar sink: Callable\nfunc send_hit(a, b, c, dd, e):\n\tsink.call(a, b, c, dd, e)\n", Node.new())
++	catcher.sink = _claim
++	demo.add_child(catcher)
++	B.world = catcher
++	s.director = cw
++	var chest: Vector3 = s.chest_pos()
++	var feet: Vector3 = (s as Node3D).global_position + Vector3(0.6, 0.1, 0)
++	s.take_damage(140.0, "torso", feet, -1000, "grenade_frag")   # 1 frag
++	cw.player_shot(P + Vector3(0, 1.6, 0), P + Vector3(0, 1.6, 50), {})   # 2 the rifle north ...
++	var col := Node3D.new()
++	col.set_meta("m02_soldier", s)
++	col.set_meta("part", "torso")
++	cw.player_hit(col, chest)                                    # ... then a vehicle gun's hit on him (south)
++	var hull := (s as Node3D).global_position + Vector3(3, 0.8, 0)
++	s.take_damage(100000.0, "torso", hull, -1000, "ram")        # 3 ram
++	s.director = real_dir
++	s.net_proxy = false
++	s.invulnerable = false
++	B.world = null
++	# ---- host half ----
++	OS.set_environment("REACH_NET_V67", "host")
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "host"
++	var body := Node3D.new()
++	demo.add_child(body)
++	body.global_position = P
++	w.remotes[7] = {"name": "J", "net_id": 3, "body": body, "hp": 100.0, "hit_t": []}
++	w.spawned[3] = {"team": "unsc"}
++	w.ids[s.get_instance_id()] = 55
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var vn = VN.new()
++	var rover := Node3D.new()
++	demo.add_child(rover)
++	rover.global_position = hull
++	vn.list = [rover]
++	vn.seats[0] = {"peer": 7, "role": "driver", "rq": 0}
++	vn.drive[0] = {"peer": 7, "vel": Vector3(10, 0, 0)}
++	VN.node = vn
++	var verdict: Array = []
++	for c in caught:
++		var cc := {"seq": 1, "ms": float(w.now_ms()), "nid": 55, "part": c.part, "o": c.o if c.o != null else Vector3.INF, "e": c.e if c.e != null else Vector3.INF, "dmg": minf(float(c.dmg), 6553.5), "gun": c.gun, "peer": 7}
++		verdict.append([String(c.gun), w._hit_check(w.remotes[7], cc), c.o])
++		w.remotes[7].hit_t = []
++	# controls
++	body.global_position = P + Vector3(0, 0, 80)   # the same frag, its thrower 92 m away
++	var far := {"seq": 2, "ms": float(w.now_ms()), "nid": 55, "part": "torso", "o": caught[0].o, "e": caught[0].e, "dmg": 140.0, "gun": "grenade_frag", "peer": 7}
++	var v_far: String = w._hit_check(w.remotes[7], far)
++	body.global_position = P
++	w.remotes[7].hit_t = []
++	vn.drive[0].vel = Vector3.ZERO
++	var still := {"seq": 3, "ms": float(w.now_ms()), "nid": 55, "part": "torso", "o": hull, "e": chest, "dmg": 6553.5, "gun": "ram", "peer": 7}
++	var v_still: String = w._hit_check(w.remotes[7], still)
++	VN.node = null
++	var ok := verdict.size() == 3
++	for v in verdict:
++		ok = ok and String(v[1]) == ""
++	ok = ok and v_far != "" and v_still != ""
++	print("RG5-123 %s: claims %s; controls: frag thrower 92 m away -> '%s', ram standing still -> '%s' (want 3 claims all '' = accepted, controls refused)" % ["PASS" if ok else "FAIL", str(verdict), v_far, v_still])
++	quit(0 if ok else 1)
+diff --git a/tests/v69dmg/rg5_0409_strike_cobra.gd b/tests/v69dmg/rg5_0409_strike_cobra.gd
+new file mode 100644
+index 00000000..5d852025
+--- /dev/null
++++ b/tests/v69dmg/rg5_0409_strike_cobra.gd
+@@ -0,0 +1,146 @@
++## RG5-4 / RG5-9 (Step 6f-7b). RG5-4: a LAN joiner's orbital strike must hurt on the host. Before 6f-7b the joiner's own game ran the strike: its
++## soldiers are proxies (no hit points of their own; the claims are refused as rifle rounds) and its vehicles drop damage (VehNet), so the strike
++## did nothing. After: the joiner's StrikeNode.request sends SURV STRIKE; the host's StrikeV69 runs the same strike, credited to him (-2003).
++## RG5-9: a joiner in the SP42 Cobra's seat fires its siege railgun (450, 1,500 m): the host must accept its claims past 600 m and keep its 450 on a craft.
++## One process, hangar demo. Joiner half: a stand-in game with the real StrikeV69 node and SurvNet (session stand-in keeps what is sent).
++## Host half: the demo's StrikeV69 node and a SurvNet reading the caught packets through its real _on_packet; a Grunt and a stand-in rover at the spot.
++##   A  host grunt hurt by the joiner's missile strike, credited -2003; rover hull worn, credited -2003
++##   B  Damage.seat_caps(peer in a Cobra seat) = reach 1650 m, raw 450; VehNet claim at 900 m accepted;  control: no seat -> "too far"
++## Red: main before 6f-7b. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_0409_strike_cobra.gd
++extends SceneTree
++
++const Strike := preload("res://fps/v69/strike/strike.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++var sent: Array = []
++var demo: Node3D
++
++
++class SessStub:
++	extends Node
++	var log: Array
++	func send(_to: int, data: PackedByteArray, _ch: int, _rel: bool) -> void:
++		log.append(data)
++
++
++func _initialize() -> void:
++	for kv in [["REACH_STRIKE_V69", "on"], ["REACH_SURVNET_V68", "on"], ["REACH_VEHNET_V67", "on"], ["REACH_NET_V67", "off"]]:
++		OS.set_environment(kv[0], kv[1])
++	create_timer(240.0).timeout.connect(func(): print("RG5-49 FAIL: watchdog"); quit(2))
++	load("res://fps/merge02/director.gd").autospawn = false
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _stub(src: String, base: Object) -> Object:
++	var sc := GDScript.new()
++	sc.source_code = src
++	sc.reload()
++	base.set_script(sc)
++	return base
++
++
++func _run() -> void:
++	for i in 30:
++		await physics_frame
++	var SN = load("res://fps/v68/survnet/survnet.gd")
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var VD = load("res://fps/v58/vehdmg_v58.gd")
++	var hs = Strike.attach(demo)
++	var fl := StaticBody3D.new()   # the cloud has no hangar art (no floor): a flat floor, as the net_core hangar row
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(3000, 1, 3000)
++	cs.shape = bx
++	fl.add_child(cs)
++	fl.position = Vector3(0, -0.5, 0)
++	root.add_child(fl)
++	var g = demo.soldiers.spawn("cov_grunt", "plasma_pistol", Vector3(140, 0.05, 60), 0.0, "", false)
++	await physics_frame
++	var at: Vector3 = (g as Node3D).global_position
++	var rover := VehicleBody3D.new()
++	_stub("extends VehicleBody3D\nvar kind := \"ROVER\"\nvar actor_id := \"warthog\"\n", rover)
++	demo.add_child(rover)
++	rover.global_position = at + Vector3(5, 0.5, 0)
++	rover.freeze = true
++	demo.vehicles.append(rover)   # in the game's vehicle list (VehDmg.all_vehicles)
++	demo._ground_dirty = true
++	var hp0: float = float(g.hp) + float(g.shield)
++	# ---- joiner half ----
++	var jg := Node3D.new()
++	jg.name = "JoinGame"
++	root.add_child(jg)
++	var js = Strike.attach(jg)
++	await physics_frame
++	var sj = SN.new()
++	sj.game = jg
++	var ss := SessStub.new()
++	ss.log = sent
++	sj.session = ss
++	SN.node = sj
++	OS.set_environment("REACH_NET_V67", "join")
++	load("res://fps/points/points.gd").ledger.award("gauge", "test", 5000)
++	var rq: Dictionary = js.request("gauge", "missile", at)
++	OS.set_environment("REACH_NET_V67", "off")
++	jg.queue_free()
++	# ---- host half ----
++	OS.set_environment("REACH_NET_V67", "host")
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "host"
++	var body := Node3D.new()
++	demo.add_child(body)
++	body.global_position = at + Vector3(0, 0, 60)
++	w.remotes[7] = {"name": "J", "net_id": 3, "body": body, "hp": 100.0, "hit_t": []}
++	B.world = w
++	var sh = SN.new()
++	sh.game = demo
++	SN.node = sh
++	for d in sent:
++		var b := StreamPeerBuffer.new()
++		b.data_array = d
++		sh._on_packet(7, 37, b)
++	var t0 := Time.get_ticks_msec()
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)   # the hangar demo opens paused (Esc menu)
++	var nf := 0
++	while nf < 1500 and (int(hs.stats.impacts) < 1 or hs.pending.size() > 0 or hs.missiles.size() > 0):
++		await physics_frame
++		nf += 1
++		if bool(demo.get("paused")):
++			demo.set_paused(false)   # headless: the demo pauses itself again (focus); the strike's clock stops while paused
++	for i in 30:
++		await physics_frame
++	var hp1: float = float(g.hp) + float(g.shield) if is_instance_valid(g) else -1.0
++	var g_by: int = int(g.last_attacker) if is_instance_valid(g) else -999
++	var v_by: int = int((VD.st(rover).get("last_src", {}) as Dictionary).get("id", -999))
++	var a_ok: bool = hp1 < hp0 and g_by == -2003 and v_by == -2003
++	# ---- B: Cobra seat caps ----
++	var b_ok := false
++	var b_line := "no Damage.seat_caps"
++	var DF = load("res://fps/combat/damage.gd")
++	var vn = VN.new()
++	vn.game = demo
++	var cobra := Node3D.new()
++	_stub("extends Node3D\nvar actor_id := \"cobra\"\n", cobra)
++	demo.add_child(cobra)
++	vn.list = [cobra]
++	VN.node = vn
++	var far := body.global_position + Vector3(900, 0, 0)
++	var no_seat: String = vn._claim_ok(7, "boom", far, 8)
++	vn.claim_q.clear()
++	vn.seats[0] = {"peer": 7, "role": "driver", "rq": 0}
++	var seat: String = vn._claim_ok(7, "boom", far, 8)
++	if "seat_caps" in str(DF.get_script_method_list()):
++		var caps: Dictionary = DF.seat_caps(7, 600.0, 200.0)
++		b_ok = is_equal_approx(float(caps.reach_m), 1650.0) and is_equal_approx(float(caps.raw_max), 450.0) and seat == "" and no_seat == "too far"
++		b_line = "caps %s" % str(caps)
++	b_line += ", claim at 900 m seated '%s', unseated '%s'" % [seat, no_seat]
++	VN.node = null
++	SN.node = null
++	B.world = null
++	var ok := a_ok and b_ok
++	print("RG5-49 %s: A request %s, packets %d, host strikes %d impacts %d; grunt %.0f -> %.0f by %d, rover hit by %d (want -2003); B %s" % ["PASS" if ok else "FAIL", str(rq), sent.size(), int(hs.stats.get("net_strikes", 0)), int(hs.stats.impacts), hp0, hp1, g_by, v_by, b_line])
++	quit(0 if ok else 1)
+diff --git a/tests/v69dmg/rg5_05_proxy_shield.gd b/tests/v69dmg/rg5_05_proxy_shield.gd
+new file mode 100644
+index 00000000..d4e9013f
+--- /dev/null
++++ b/tests/v69dmg/rg5_05_proxy_shield.gd
+@@ -0,0 +1,45 @@
++## RG5-5 (Step 6f-1, RB-G5): a LAN proxy soldier's shield must not drop locally when it is hit (only the host's snapshot changes it).
++## Before 6f-1 soldier.gd took `shield -= absorbed` BEFORE the `invulnerable` guard, so a joiner popped the host's soldiers' shields locally.
++## One process, no network: a director's soldier made a proxy (net_proxy + invulnerable, as client_world._make does), hit for 50 on the torso.
++##   PASS: shield and hp unchanged on the proxy, AND a control soldier (not a proxy) still loses shield (the hit really landed).
++## Red: run on main before 6f-1 (the proxy's shield drops). Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_05_proxy_shield.gd
++extends SceneTree
++
++const Host := preload("res://fps/v66/desert/desert_host.gd")
++const Dir := preload("res://fps/merge02/director.gd")
++
++
++func _initialize() -> void:
++	Dir.autospawn = false
++	create_timer(120.0).timeout.connect(func(): print("RG5-5 FAIL: watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var host: Node3D = Host.new()
++	root.add_child(host)
++	var d = Dir.new()
++	host.add_child(d)
++	d.setup(host)
++	for i in 3:
++		await physics_frame
++	d.enabled = false
++	var spot := Vector3(140.0, 0.05, 60.0)
++	var px = d.spawn("cov_elite", "plasma_rifle", spot, 0.0, "", false)
++	var ctl = d.spawn("cov_elite", "plasma_rifle", spot + Vector3(4, 0, 0), 0.0, "", false)
++	if px == null or ctl == null:
++		print("RG5-5 FAIL: no soldier (spawn refused)")
++		quit(1)
++		return
++	px.net_proxy = true
++	px.invulnerable = true
++	var sh0 := float(px.shield)
++	var hp0 := float(px.hp)
++	var csh0 := float(ctl.shield)
++	px.take_damage(50.0, "torso", spot + Vector3(0, 1.5, 10.0), -1000, "test", -1)
++	ctl.take_damage(50.0, "torso", spot + Vector3(0, 1.5, 10.0), -1000, "test", -1)
++	var ok_px: bool = is_equal_approx(float(px.shield), sh0) and is_equal_approx(float(px.hp), hp0)
++	var ok_ctl: bool = sh0 > 0.0 and float(ctl.shield) < csh0
++	print("RG5-5 %s: proxy shield %.1f -> %.1f, hp %.1f -> %.1f; control shield %.1f -> %.1f" % ["PASS" if ok_px and ok_ctl else "FAIL", sh0, float(px.shield), hp0, float(px.hp), csh0, float(ctl.shield)])
++	quit(0 if ok_px and ok_ctl else 1)
+diff --git a/tests/v69dmg/rg5_05_proxy_shield.gd.uid b/tests/v69dmg/rg5_05_proxy_shield.gd.uid
+new file mode 100644
+index 00000000..f20456b2
+--- /dev/null
++++ b/tests/v69dmg/rg5_05_proxy_shield.gd.uid
+@@ -0,0 +1 @@
++uid://b51a71qgxu1kr
+diff --git a/tests/v69dmg/rg5_06_joiner_blast.gd b/tests/v69dmg/rg5_06_joiner_blast.gd
+new file mode 100644
+index 00000000..38d3211f
+--- /dev/null
++++ b/tests/v69dmg/rg5_06_joiner_blast.gd
+@@ -0,0 +1,87 @@
++## RG5-6 (Step 6f-6): a LAN host's bursts must reach the joiners' bodies. Before 6f-6 every burst site hurt NPC soldiers and the host's own
++## player only: a joiner standing in a Dragonfly bomb (no SURV BOMBS mirror) or a vehicle's blast lost nothing (remotes[pid].hp stayed 100).
++## After: Damage.splash puts the site's own player formula on the host's proxy of each joiner's body (world.on_proxy_hit -> his hp record ->
++## the joiner's own game through _own_hp, RG5-7's path).
++## One process, hangar demo, no network: a host NetWorldV67 with one joiner (peer 7, net id 3) whose proxy stands 1 m from each burst.
++##   A  Surv._burst (Dragonfly bomb, 12 m, 60: not a kill, so hp shows the drop)                 -> joiner hp drops
++##   B  VehDmg._blast (a stand-in rover's death blast)           -> joiner hp drops
++##   C  control: the same bomb 25 m away                         -> no drop
++##   D  control: the joiner sits in a VehNet seat (his vehicle takes the burst) -> no drop
++## Red: main before 6f-6 gives no drop in A and B. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_06_joiner_blast.gd
++extends SceneTree
++
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_NET_V67", "host")
++	OS.set_environment("REACH_SURVNET_V68", "off")
++	create_timer(180.0).timeout.connect(func(): print("RG5-6 FAIL: watchdog"); quit(2))
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _stub(src: String, base: Object) -> Object:
++	var sc := GDScript.new()
++	sc.source_code = src
++	sc.reload()
++	base.set_script(sc)
++	return base
++
++
++func _run() -> void:
++	for i in 30:
++		await physics_frame
++	var P: Vector3 = demo.player.global_position
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "host"
++	var pd: Node = _stub("extends Node3D\nvar by_id := {}\n", Node3D.new())
++	demo.add_child(pd)
++	w.proxy_dir = pd
++	var px: Node3D = _stub("extends Node3D\nvar team := \"unsc\"\nvar alive := true\nvar id := -2003\n", Node3D.new())
++	pd.add_child(px)
++	pd.by_id[3] = px
++	px.global_position = P + Vector3(0, 0, 4)
++	w.remotes[7] = {"name": "J", "net_id": 3, "body": px, "hp": 100.0, "hit_t": []}
++	B.world = w
++	var chest: Vector3 = px.global_position + Vector3(0, 1, 0)
++	# A Dragonfly bomb
++	var sv = load("res://fps/v67/survival/surv.gd").new()
++	sv.game = demo
++	sv._burst(chest + Vector3(1, 0, 0), 12.0, 60.0, {"id": -3100}, false)
++	var hA := float(w.remotes[7].hp)
++	w.remotes[7].hp = 100.0
++	# B a vehicle's death blast
++	var v := VehicleBody3D.new()
++	_stub("extends VehicleBody3D\nvar kind := \"ROVER\"\nvar actor_id := \"warthog\"\n", v)
++	demo.add_child(v)
++	v.global_position = P + Vector3(0, 0, 14)
++	v.freeze = true
++	load("res://fps/v58/vehdmg_v58.gd")._blast(demo, null, v, chest + Vector3(1, 0, 0), 9.0, 60.0, {"id": -1}, true)
++	var hB0 := float(w.remotes[7].hp)
++	w.remotes[7].hp = 100.0
++	load("res://fps/v58/vehdmg_v58.gd")._blast(demo, null, v, chest + Vector3(1, 0, 0), 9.0, 60.0, {"id": -1}, false)
++	var hB := float(w.remotes[7].hp)
++	w.remotes[7].hp = 100.0
++	# C far
++	sv._burst(chest + Vector3(25, 0, 0), 12.0, 60.0, {"id": -3100}, false)
++	var hC := float(w.remotes[7].hp)
++	w.remotes[7].hp = 100.0
++	# D seated
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var vn = VN.new()
++	vn.seats[0] = {"peer": 7, "role": "driver", "rq": 0}
++	VN.node = vn
++	sv._burst(chest + Vector3(1, 0, 0), 12.0, 60.0, {"id": -3100}, false)
++	var hD := float(w.remotes[7].hp)
++	VN.node = null
++	var ok := hA < 100.0 and hB < 100.0 and is_equal_approx(hB0, 100.0) and is_equal_approx(hC, 100.0) and is_equal_approx(hD, 100.0)
++	print("RG5-6 %s: joiner hp after A bomb 1 m %.1f, B vehicle blast 1 m %.1f (skip_player arm %.1f), C bomb 25 m %.1f (control), D seated %.1f (control); want A,B < 100, rest 100" % ["PASS" if ok else "FAIL", hA, hB, hB0, hC, hD])
++	B.world = null
++	quit(0 if ok else 1)
+diff --git a/tests/v69dmg/rg5_06c_bomb_one_pool.gd b/tests/v69dmg/rg5_06c_bomb_one_pool.gd
+new file mode 100644
+index 00000000..92ea58f2
+--- /dev/null
++++ b/tests/v69dmg/rg5_06c_bomb_one_pool.gd
+@@ -0,0 +1,78 @@
++## Step 6f-7c (Claude1 15:32Z ruling): a Dragonfly bomb on a LAN joiner is ONE health pool, the host's. With SURV BOMBS on, before 6f-7c the joiner's
++## own game took the bomb (survnet._burst -> his vitals) and the host's copy of him (remotes[pid].hp) never knew: two pools that drift apart.
++## After: the host's burst (Surv._burst -> Damage.splash) lowers his hp record (sent to him: _own_hp); his own copy of the burst only draws.
++## One process, hangar demo. Host: a NetWorldV67 with one joiner proxy 1 m from the bomb, a live SurvNet node (SURV BOMBS on).
++## Joiner: SurvNet._burst on the same spot over the demo's own player (REACH_NET_V67=join).
++##   want: host hp record drops, joiner's local health unchanged        red: REACH_SURVNET_CONTROL=localbomb (the old way) -> the reverse
++## The pair gate NET-SURV-BOMB (tests/v68_survnet/surv_pair.gd) checks the same on two machines (my health fall == the host's word's fall).
++## Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_06c_bomb_one_pool.gd
++extends SceneTree
++
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++
++
++func _initialize() -> void:
++	for kv in [["REACH_NET_V67", "off"], ["REACH_SURVNET_V68", "on"], ["REACH_VEHNET_V67", "on"]]:
++		OS.set_environment(kv[0], kv[1])
++	create_timer(180.0).timeout.connect(func(): print("RG5-6c FAIL: watchdog"); quit(2))
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _stub(src: String, base: Object) -> Object:
++	var sc := GDScript.new()
++	sc.source_code = src
++	sc.reload()
++	base.set_script(sc)
++	return base
++
++
++func _run() -> void:
++	for i in 30:
++		await physics_frame
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	var SN = load("res://fps/v68/survnet/survnet.gd")
++	var P: Vector3 = demo.player.global_position
++	var at: Vector3 = P + Vector3(1, 1, 0)
++	# ---- host ----
++	OS.set_environment("REACH_NET_V67", "host")
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "host"
++	var pd: Node = _stub("extends Node3D\nvar by_id := {}\n", Node3D.new())
++	demo.add_child(pd)
++	w.proxy_dir = pd
++	var px: Node3D = _stub("extends Node3D\nvar team := \"unsc\"\nvar alive := true\nvar id := -2003\n", Node3D.new())
++	pd.add_child(px)
++	pd.by_id[3] = px
++	px.global_position = P
++	w.remotes[7] = {"name": "J", "net_id": 3, "body": px, "hp": 100.0, "hit_t": []}
++	B.world = w
++	var sh = SN.new()
++	sh.game = demo
++	SN.node = sh
++	var sv = load("res://fps/v67/survival/surv.gd").new()
++	sv.game = demo
++	sv._burst(at, 12.0, 60.0, {"id": -3100}, false)
++	var host_hp := float(w.remotes[7].hp)
++	B.world = null
++	# ---- joiner ----
++	OS.set_environment("REACH_NET_V67", "join")
++	var sj = SN.new()
++	sj.game = demo
++	SN.node = sj
++	if demo.get("paused") == true:
++		demo.set_paused(false)
++	var h0 := float(demo.vitals.health)
++	sj._burst(at, 12.0, 60.0, false)
++	var h1 := float(demo.vitals.health)
++	OS.set_environment("REACH_NET_V67", "off")
++	SN.node = null
++	var ok: bool = host_hp < 100.0 and is_equal_approx(h0, h1)
++	print("RG5-6c %s: control '%s': host's hp record of the joiner 100 -> %.1f; joiner's own health %.1f -> %.1f (want: host falls, joiner's own copy takes nothing: one pool)" % ["PASS" if ok else "FAIL", OS.get_environment("REACH_SURVNET_CONTROL"), host_hp, h0, h1])
++	quit(0 if ok else 1)
+diff --git a/tests/v69dmg/rg5_07_seated_ownhp.gd b/tests/v69dmg/rg5_07_seated_ownhp.gd
+new file mode 100644
+index 00000000..f2a47deb
+--- /dev/null
++++ b/tests/v69dmg/rg5_07_seated_ownhp.gd
+@@ -0,0 +1,43 @@
++## RG5-7 (Step 6f-2, RB-G5): a LAN joiner who is SEATED when the host's word on his hit points arrives must still lose them.
++## Before 6f-2 world._own_hp called vitals.damage, which refuses while possession.mode != "ON_FOOT": the drop was lost for good (my_hp moved on).
++## One process (the hangar demo as tests/v67net_core's hangar row, no network): the joiner's NetWorldV67 script, fed the host's numbers by hand.
++##   arm A seated: mode ROVER, host hp 100 -> 60  => health 100 -> 60      arm B on foot (control): 100 -> 70 => health -> 70 (unchanged rule)
++## Red: on main before 6f-2 arm A stays at 100. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_07_seated_ownhp.gd
++extends SceneTree
++
++var demo: Node3D
++
++
++func _initialize() -> void:
++	create_timer(180.0).timeout.connect(func(): print("RG5-7 FAIL: watchdog"); quit(2))
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _arm(seated: bool, host_hp: float) -> float:
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "join"
++	w.my_hp = 100.0
++	demo.vitals.heal()
++	demo.paused = false
++	demo.possession.mode = "ROVER" if seated else "ON_FOOT"
++	w._own_hp(host_hp)
++	var h := float(demo.vitals.health)
++	demo.possession.mode = "ON_FOOT"
++	w.free()
++	return h
++
++
++func _run() -> void:
++	for i in 30:
++		await physics_frame
++	var a := _arm(true, 60.0)
++	var b := _arm(false, 70.0)
++	var ok: bool = is_equal_approx(a, 60.0) and is_equal_approx(b, 70.0)
++	print("RG5-7 %s: seated joiner, host hp 100 -> 60: health %.1f (want 60); on-foot control 100 -> 70: health %.1f (want 70)" % ["PASS" if ok else "FAIL", a, b])
++	quit(0 if ok else 1)
+diff --git a/tests/v69dmg/rg5_07_seated_ownhp.gd.uid b/tests/v69dmg/rg5_07_seated_ownhp.gd.uid
+new file mode 100644
+index 00000000..57b7a17d
+--- /dev/null
++++ b/tests/v69dmg/rg5_07_seated_ownhp.gd.uid
+@@ -0,0 +1 @@
++uid://cu8a7fpm2ksgf
+diff --git a/tests/v69dmg/rg5_08_pilot_crash.gd b/tests/v69dmg/rg5_08_pilot_crash.gd
+new file mode 100644
+index 00000000..40f18ab2
+--- /dev/null
++++ b/tests/v69dmg/rg5_08_pilot_crash.gd
+@@ -0,0 +1,125 @@
++## RG5-8 (Step 6f-4, RB-G5): a joiner-flown craft's crash must reach the host, and a craft has ONE hull pool.
++##   arm A (joiner): REACH_NET_V67=join, the craft is the joiner's own (vehnet.own): a collision on it is worn here AND sent to the host
++##          (an OP_AIRHIT packet). Before 6f-4 SurvNet.claim_air skipped the own craft: no packet, the host's copy stayed whole.
++##   arm B (host): the same packet from the craft's pilot (vehnet.drive[i].peer) is applied to the host's copy (before: "unknown class").
++##   arm C (one pool): repeated 45 m/s scrapes with the collision share cut (AIRBAL-style, AirDmg takes 1/4): the old controller blew the craft
++##          up from its own hull_hp (100) while AirDmg's hull was still mostly whole; now hull_hp only mirrors AirDmg and no blow-up comes first.
++## One process, stand-ins for the session (records packets), the vehicle table and the world. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_08_pilot_crash.gd
++extends SceneTree
++
++const Air := preload("res://fps/v66/crash/airdmg.gd")
++var sent: Array = []
++
++
++class SessStub:
++	extends Node
++	var log: Array
++	func send(_to: int, data: PackedByteArray, _ch: int, _rel: bool) -> void:
++		log.append(data)
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_VEHNET_V67", "on")    # the LAN bats' values (tools/buildloop/bats_lan/SURVIVAL_JOIN.bat)
++	OS.set_environment("REACH_SURVNET_V68", "on")
++	create_timer(120.0).timeout.connect(func(): print("RG5-8 FAIL: watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _craft(parent: Node) -> CharacterBody3D:
++	var c: CharacterBody3D = load("res://fps/actors/dropship/controller.gd").new()
++	c.name = "RG5Craft"
++	parent.add_child(c)
++	return c
++
++
++func _game(nm: String) -> Node3D:
++	var sc := GDScript.new()
++	sc.source_code = "extends Node3D\nvar vehicles: Array = []\nvar aircraft: Array = []\n"
++	sc.reload()
++	var g := Node3D.new()
++	g.set_script(sc)
++	g.name = nm
++	root.add_child(g)
++	return g
++
++
++func _run() -> void:
++	var game := _game("RG5Game")
++	await physics_frame
++	var SN = load("res://fps/v68/survnet/survnet.gd")
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	if not Air.on():
++		print("RG5-8 FAIL: airdmg_v66 is off in data (the arms need it)")
++		quit(1)
++		return
++	# ---- arm A: joiner, own craft
++	OS.set_environment("REACH_NET_V67", "join")
++	var c: CharacterBody3D = _craft(game)
++	game.vehicles = [c]
++	var vn = VN.new()
++	vn.game = game
++	vn.list = [c]
++	vn.own = 0
++	VN.node = vn
++	var sn = SN.new()
++	sn.game = game
++	var ss := SessStub.new()
++	ss.log = sent
++	sn.session = ss
++	sn.keys = ["RG5Craft"]   # stand-in: the host's table already arrived (one row), so the joiner keeps the list as set
++	sn._last_n = 1
++	SN.node = sn
++	var hp0 := float(Air.st(c).hp)
++	Air.damage(game, c, 100.0, "collision", {"label": "Collision"})
++	var hp_a := float(Air.st(c).hp)
++	var ok_a: bool = sent.size() == 1 and hp_a < hp0
++	var on_a: bool = SN.on()
++	# ---- arm B: host applies the pilot's packet to its own copy
++	OS.set_environment("REACH_NET_V67", "host")
++	var game2 := _game("RG5Host")
++	var c2: CharacterBody3D = _craft(game2)
++	game2.vehicles = [c2]
++	sn.game = game2
++	var vn2 = VN.new()
++	vn2.game = game2
++	vn2.list = [c2]
++	vn2.drive = {0: {"peer": 7}}
++	VN.node = vn2
++	var body := Node3D.new()
++	game2.add_child(body)
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.remotes[7] = {"name": "J", "net_id": 3, "body": body, "hp": 100.0, "hit_t": []}
++	load("res://fps/v67/net/boot.gd").world = w
++	var ok_b := false
++	var hp_b0 := float(Air.st(c2).hp)
++	if sent.size() >= 1:
++		var b := StreamPeerBuffer.new()
++		b.data_array = sent[0]
++		b.seek(2)   # T_SURV, OP_AIRHIT
++		sn._host_airhit(7, b)
++		ok_b = float(Air.st(c2).hp) < hp_b0
++	var hp_b := float(Air.st(c2).hp)
++	# ---- arm C: one pool (solo)
++	OS.set_environment("REACH_NET_V67", "off")
++	VN.node = null
++	SN.node = null
++	load("res://fps/v67/net/boot.gd").world = null
++	var c3: CharacterBody3D = _craft(game)
++	var max3 := float(Air.st(c3).max)
++	var blew := -1
++	for i in 40:
++		c3.crash_cd = 0.0
++		var hp_before := float(Air.st(c3).hp)
++		c3.v58_crash_tick(0.016, 45.0, 1, 0.0)
++		Air.st(c3).hp = hp_before - (hp_before - float(Air.st(c3).hp)) * 0.25 if Air.state(c3) == "ok" else Air.st(c3).hp   # AirDmg takes 1/4 of its share (a collision bump < 1)
++		if int(c3.blowups) > 0:
++			blew = i
++			break
++		if Air.state(c3) != "ok":
++			break
++	var frac3 := float(Air.st(c3).hp) / maxf(1.0, max3)
++	var ok_c: bool = blew < 0 or frac3 <= 0.2
++	var ok: bool = ok_a and ok_b and ok_c
++	print("RG5-8 %s: A joiner own-craft collision: packets %d, local hull %.0f -> %.0f (survnet on %s); B host applies the pilot's claim: %.0f -> %.0f; C one pool: blow-up at scrape %d with AirDmg hull at %.0f %%" % ["PASS" if ok else "FAIL", sent.size(), hp0, hp_a, str(on_a), hp_b0, hp_b, blew, frac3 * 100.0])
++	quit(0 if ok else 1)
+diff --git a/tests/v69dmg/rg5_10a_joiner_credit.gd b/tests/v69dmg/rg5_10a_joiner_credit.gd
+new file mode 100644
+index 00000000..e6d9c684
+--- /dev/null
++++ b/tests/v69dmg/rg5_10a_joiner_credit.gd
+@@ -0,0 +1,79 @@
++## RG5-10a (Step 6f-3, RB-G5 RG5-10 first half): a LAN joiner's accepted claims must be credited to that joiner (-2000 - net id), not to the
++## host's own player (-1000). Before 6f-3 world._host_hit (soldier round) and VehNet._host_hit (vehicle round) both passed -1000, so the kill
++## credit, the AI's aggro and the host's hit marker went to the host player.
++## One process, hangar demo, no network: the host's NetWorldV67 and VehNetV67 scripts fed one claim each by hand from peer 7 (net id 3).
++##   soldier: REACH_NET_CONTROL=trusthit (the gauge control that skips the geometry checks) -> victim.last_attacker == -2003
++##   vehicle: a stand-in ROVER body in VehNet's table -> VehDmg.st(v).last_src.id == -2003
++## Red: main before 6f-3 gives -1000 for both. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_10a_joiner_credit.gd
++extends SceneTree
++
++const B := preload("res://fps/v67/net/boot.gd")
++const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
++var demo: Node3D
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_NET_CONTROL", "trusthit")
++	create_timer(180.0).timeout.connect(func(): print("RG5-10a FAIL: watchdog"); quit(2))
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _rover() -> VehicleBody3D:
++	var sc := GDScript.new()
++	sc.source_code = "extends VehicleBody3D\nvar kind := \"ROVER\"\nvar actor_id := \"warthog\"\n"
++	sc.reload()
++	var v := VehicleBody3D.new()
++	v.set_script(sc)
++	v.name = "RG5StandIn"
++	demo.add_child(v)
++	v.global_position = demo.player.global_position + Vector3(6, 0, 0)
++	v.freeze = true
++	return v
++
++
++func _run() -> void:
++	for i in 30:
++		await physics_frame
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "host"
++	var body := Node3D.new()
++	demo.add_child(body)
++	body.global_position = demo.player.global_position + Vector3(2, 0, 0)
++	w.remotes[7] = {"name": "J", "net_id": 3, "body": body, "hp": 100.0, "hit_t": []}
++	B.world = w
++	# soldier round
++	var s_id := -999
++	var d = demo.get("soldiers")
++	var s = d.spawn("cov_grunt", "plasma_pistol", demo.player.global_position + Vector3(0, 0, -8), 0.0, "", false) if d != null else null
++	if s != null:
++		w.ids[s.get_instance_id()] = 55
++		var b := StreamPeerBuffer.new()
++		b.put_u32(1); b.put_u32(0); b.put_u16(55); b.put_utf8_string("torso")
++		for c in [0, 0, 0, 0, 0, 0]:
++			b.put_32(c)
++		b.put_u16(100); b.put_utf8_string("assault_rifle")
++		b.seek(0)
++		w._host_hit(7, SafeBuf.new(b))
++		s_id = int(s.last_attacker)
++	# vehicle round
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").new()
++	vn.game = demo
++	var v := _rover()
++	vn.list = [v]
++	var vb := StreamPeerBuffer.new()
++	vb.put_u16(0); vb.put_float(30.0); vb.put_utf8_string("Rifle"); vb.put_u8(0)
++	vb.put_float(0.0); vb.put_float(0.0); vb.put_float(0.0)
++	vb.seek(0)
++	vn._host_hit(7, vb)
++	var VD = load("res://fps/v58/vehdmg_v58.gd")
++	var v_id := int((VD.st(v).get("last_src", {}) as Dictionary).get("id", -999))
++	var ok: bool = s_id == -2003 and v_id == -2003
++	print("RG5-10a %s: soldier claim credited to %d, vehicle claim credited to %d (want -2003 = -2000 - net id 3; -1000 is the host player)" % ["PASS" if ok else "FAIL", s_id, v_id])
++	B.world = null
++	quit(0 if ok else 1)
+diff --git a/tests/v69dmg/rg5_10b_uplink_sync.gd b/tests/v69dmg/rg5_10b_uplink_sync.gd
+new file mode 100644
+index 00000000..219d03be
+--- /dev/null
++++ b/tests/v69dmg/rg5_10b_uplink_sync.gd
+@@ -0,0 +1,91 @@
++## RG5-10b (Step 6f-5, RB-G5 RG5-10 second half): the Orbital Uplink (StrikeUplinkV69, 1,500 hp) must reach LAN joiners: built where the
++## host's stands, its hit points the host's, wrecked when the host's is; a joiner's own copy never takes damage of its own.
++## Before 6f-5 the Uplink had no net hooks: the joiner never saw it hurt or wrecked.
++## One process: a host game and a joiner game (stand-in nodes) each with the real StrikeV69 node; the host's SurvNet script makes the packets,
++## the joiner's reads them (no socket: a session stand-in keeps what was sent). Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_10b_uplink_sync.gd
++extends SceneTree
++
++const Strike := preload("res://fps/v69/strike/strike.gd")
++const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
++var sent: Array = []
++
++
++class SessStub:
++	extends Node
++	var log: Array
++	func send(_to: int, data: PackedByteArray, _ch: int, _rel: bool) -> void:
++		log.append(data)
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_STRIKE_V69", "on")
++	OS.set_environment("REACH_SURVNET_V68", "on")
++	OS.set_environment("REACH_VEHNET_V67", "on")
++	OS.set_environment("REACH_SURVIVAL_V67", "on")
++	create_timer(120.0).timeout.connect(func(): print("RG5-10b FAIL: watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _game(nm: String) -> Node3D:
++	var g := Node3D.new()
++	g.name = nm
++	root.add_child(g)
++	Strike.attach(g)
++	return g
++
++
++## through the joiner's real packet door (_on_packet as a joiner with SURV mirror on), so an op number that another op already uses shows here
++func _deliver(sj) -> void:
++	OS.set_environment("REACH_NET_V67", "join")
++	for d in sent:
++		var b := StreamPeerBuffer.new()
++		b.data_array = d
++		sj._on_packet(1, 37, b)
++	sent.clear()
++	OS.set_environment("REACH_NET_V67", "off")
++
++
++func _run() -> void:
++	var hg := _game("HostGame")
++	var jg := _game("JoinGame")
++	await physics_frame
++	var hs = Strike.node_of(hg)
++	var js = Strike.node_of(jg)
++	var SN = load("res://fps/v68/survnet/survnet.gd")
++	var sh = SN.new()
++	sh.game = hg
++	var ss := SessStub.new()
++	ss.log = sent
++	sh.session = ss
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.remotes[7] = {"name": "J", "net_id": 3}
++	load("res://fps/v67/net/boot.gd").world = w   # the host's one joiner (peer 7)
++	var sj = SN.new()
++	sj.game = jg
++	if hs == null or js == null:
++		print("RG5-10b FAIL: no StrikeV69 node (strike_v69 off?)")
++		quit(1)
++		return
++	if not sh.has_method("_host_uplink"):
++		print("RG5-10b FAIL: the host has no Uplink sync (no SURV UPLINK op): joiner uplink stays %s" % ("absent" if js.uplink == null else "%.0f" % js.uplink_hp))
++		quit(1)
++		return
++	hs.make_uplink()
++	hs.uplink_damage(400.0, "test")
++	sh._host_uplink(0.016)
++	_deliver(sj)
++	var a_hp: float = js.uplink_hp
++	var a_pos_ok: bool = js.uplink != null and (js.uplink as Node3D).global_position.distance_to((hs.uplink as Node3D).global_position) < 0.01
++	# the joiner's own copy takes nothing of its own
++	OS.set_environment("REACH_NET_V67", "join")
++	js.uplink_damage(300.0, "joiner local")
++	var b_hp: float = js.uplink_hp
++	OS.set_environment("REACH_NET_V67", "off")
++	hs.uplink_damage(5000.0, "test kill")
++	sh._host_uplink(0.016)
++	_deliver(sj)
++	var c_hp: float = js.uplink_hp
++	var ok: bool = is_equal_approx(a_hp, 1100.0) and a_pos_ok and is_equal_approx(b_hp, 1100.0) and c_hp <= 0.0 and int(js.stats.uplink_lost) == 1
++	print("RG5-10b %s: host hurt 1500 -> 1100: joiner copy %.0f at the host's spot %s; joiner's own hit ignored: %.0f; host wrecked: joiner %.0f, lost %d" % ["PASS" if ok else "FAIL", a_hp, str(a_pos_ok), b_hp, c_hp, int(js.stats.uplink_lost)])
++	quit(0 if ok else 1)
+diff --git a/tools/rules/one_damage.py b/tools/rules/one_damage.py
+new file mode 100644
+index 00000000..49f55c29
+--- /dev/null
++++ b/tools/rules/one_damage.py
+@@ -0,0 +1,118 @@
++"""R_ONE_DAMAGE (Step 6f-8, rebuild S4; RB-G5 section 5 item 8). One damage call: hit points and shields change only through
++fps/combat/damage.gd (Damage.apply / Damage.splash) and the target adapters it names. This check fails when a NEW damage write appears
++anywhere else in fps/ (tests are exempt).
++
++Patterns (code only; a '#' comment tail is ignored):
++  TAKE    `.take_damage(`           a soldier hit outside the door (the old callers' door Soldier.take_damage -> Damage.soldier_hit)
++  VITALS  `vitals.damage(`          the player's hit points outside Damage.player_hit / Damage.apply
++  HPW     `hp -=`, `shield -=`, `health -=`, `uplink_hp -=`, `hull_hp -=`   a pool written directly
++The calls that existed when 6f-8 landed are the BASELINE (tools/rules/one_damage_baseline.json: per file, per pattern, the count). They all reach
++the one call (take_damage is the door) or are listed adapters; a file may only go DOWN. Adapter files (ADAPTERS) may write their own pool.
++
++  python tools/rules/one_damage.py               check (exit 0 PASS / 1 FAIL, one line per new write)
++  python tools/rules/one_damage.py --baseline    rewrite the baseline from the tree (only when a migration lowered counts; say so in the commit)
++  python tools/rules/one_damage.py --selftest    red control: a planted `x.hp -= 1` in a scratch copy must FAIL, the unchanged copy PASS
++Fiction: a video game. Python 3 standard library only.
++"""
++import json
++import os
++import re
++import shutil
++import sys
++import tempfile
++
++ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
++BASE = os.path.join("tools", "rules", "one_damage_baseline.json")
++PATTERNS = {
++    "TAKE": re.compile(r"\.take_damage\("),
++    "VITALS": re.compile(r"\bvitals\.damage\("),
++    "HPW": re.compile(r"\b(hp|shield|health|uplink_hp|hull_hp)\s*-="),
++}
++# the target adapters fps/combat/damage.gd names (they own their pool's arithmetic)
++ADAPTERS = {
++    "fps/combat/damage.gd": ("TAKE", "VITALS", "HPW"),
++    "fps/merge02/soldier.gd": ("HPW",),               # Soldier._apply_damage_6f
++    "fps/systems/vitals.gd": ("HPW",),                # Vitals.damage
++    "fps/v58/foefire_v58.gd": ("HPW",),               # FoeFire.hurt_seated / _player_down
++    "fps/v69/strike/node.gd": ("HPW",),               # StrikeNode._apply_uplink_6f
++    "fps/v67/survival/survend.gd": ("HPW",),          # SurvEnd.hurt (Firebase Command)
++    "fps/v64/feel/feel_director.gd": ("HPW",),        # the player's FeelBus shield (kept per path, 6f-2 design call)
++}
++SKIP_DIRS = ("fps/tests/",)
++
++
++def _code(line):
++    i = line.find("#")
++    return line if i < 0 else line[:i]
++
++
++def scan(root):
++    out = {}
++    for d, _dirs, files in os.walk(os.path.join(root, "fps")):
++        for f in files:
++            if not f.endswith(".gd"):
++                continue
++            p = os.path.join(d, f)
++            rel = os.path.relpath(p, root).replace(os.sep, "/")
++            if rel.startswith(SKIP_DIRS):
++                continue
++            with open(p, encoding="utf-8", errors="replace") as fh:
++                for n, line in enumerate(fh, 1):
++                    c = _code(line)
++                    for k, rx in PATTERNS.items():
++                        if rx.search(c) and k not in ADAPTERS.get(rel, ()):
++                            out.setdefault(rel, {}).setdefault(k, []).append(n)
++    return out
++
++
++def check(root):
++    with open(os.path.join(root, BASE), encoding="utf-8") as fh:
++        base = json.load(fh)["counts"]
++    now = scan(root)
++    bad = []
++    for rel, kinds in sorted(now.items()):
++        for k, lines in sorted(kinds.items()):
++            allowed = int(base.get(rel, {}).get(k, 0))
++            if len(lines) > allowed:
++                bad.append("R_ONE_DAMAGE FAIL %s %s: %d (baseline %d), lines %s: go through Damage.apply / Damage.splash (fps/combat/damage.gd)" % (rel, k, len(lines), allowed, lines))
++    for b in bad:
++        print(b)
++    total = sum(len(v) for kinds in now.values() for v in kinds.values())
++    print("R_ONE_DAMAGE %s: %d writes outside the adapters, %d new" % ("PASS" if not bad else "FAIL", total, len(bad)))
++    return 0 if not bad else 1
++
++
++def write_baseline(root):
++    now = scan(root)
++    doc = {"_doc": "R_ONE_DAMAGE baseline (tools/rules/one_damage.py): per file, per pattern, the count of damage writes that existed when Step 6f-8 landed. Counts may only go down.",
++           "counts": {rel: {k: len(v) for k, v in kinds.items()} for rel, kinds in sorted(now.items())}}
++    with open(os.path.join(root, BASE), "w", encoding="utf-8", newline="\n") as fh:
++        json.dump(doc, fh, indent=1, sort_keys=True)
++        fh.write("\n")
++    print("R_ONE_DAMAGE baseline written: %d files" % len(doc["counts"]))
++    return 0
++
++
++def selftest(root):
++    tmp = tempfile.mkdtemp(prefix="one_damage_")
++    try:
++        for part in ("fps", os.path.join("tools", "rules")):
++            shutil.copytree(os.path.join(root, part), os.path.join(tmp, part), ignore=shutil.ignore_patterns("*.import", "*.uid", "*.glb", "*.png"))
++        clean = check(tmp)
++        with open(os.path.join(tmp, "fps", "v58", "arms_v58.gd"), "a", encoding="utf-8") as fh:
++            fh.write("\nfunc _r_one_damage_red(x) -> void:\n\tx.hp -= 1.0\n")
++        planted = check(tmp)
++    finally:
++        shutil.rmtree(tmp, ignore_errors=True)
++    ok = clean == 0 and planted == 1
++    print("R_ONE_DAMAGE SELFTEST %s: unchanged copy %s, planted `x.hp -= 1.0` %s" % ("PASS" if ok else "FAIL", "PASS" if clean == 0 else "FAIL", "FAIL (as it must)" if planted == 1 else "PASS (wrong)"))
++    return 0 if ok else 1
++
++
++if __name__ == "__main__":
++    a = sys.argv[1:]
++    if "--baseline" in a:
++        sys.exit(write_baseline(ROOT))
++    if "--selftest" in a:
++        sys.exit(selftest(ROOT))
++    sys.exit(check(ROOT))
+diff --git a/tools/rules/one_damage_baseline.json b/tools/rules/one_damage_baseline.json
+new file mode 100644
+index 00000000..c9d0e435
+--- /dev/null
++++ b/tools/rules/one_damage_baseline.json
+@@ -0,0 +1,63 @@
++{
++ "_doc": "R_ONE_DAMAGE baseline (tools/rules/one_damage.py): per file, per pattern, the count of damage writes that existed when Step 6f-8 landed. Counts may only go down.",
++ "counts": {
++  "fps/actors/dropship/controller.gd": {
++   "HPW": 2
++  },
++  "fps/merge02/director.gd": {
++   "TAKE": 2
++  },
++  "fps/merge021/host_shots.gd": {
++   "TAKE": 1
++  },
++  "fps/v58/arms_v58.gd": {
++   "TAKE": 1
++  },
++  "fps/v58/crew_v58.gd": {
++   "TAKE": 1
++  },
++  "fps/v58/foefire_v58.gd": {
++   "TAKE": 1
++  },
++  "fps/v58/split_rig.gd": {
++   "HPW": 1
++  },
++  "fps/v58/vehdmg_v58.gd": {
++   "TAKE": 2
++  },
++  "fps/v66/c1/ramkill.gd": {
++   "TAKE": 2
++  },
++  "fps/v66/crash/mgr.gd": {
++   "TAKE": 3
++  },
++  "fps/v66/deathclips/deathclips.gd": {
++   "TAKE": 2
++  },
++  "fps/v66/l2feel/loader.gd": {
++   "TAKE": 1
++  },
++  "fps/v67/beetleguns/beetleguns.gd": {
++   "TAKE": 2
++  },
++  "fps/v67/net/world.gd": {
++   "TAKE": 1
++  },
++  "fps/v67/survival/baseguns.gd": {
++   "TAKE": 1
++  },
++  "fps/v67/survival/surv.gd": {
++   "TAKE": 1
++  },
++  "fps/v68/fortturret/fortturret.gd": {
++   "TAKE": 1
++  },
++  "fps/v69/strike/node.gd": {
++   "TAKE": 1
++  },
++  "fps/weapons/rifle.gd": {
++   "TAKE": 1
++  }
++ },
++ "_doc_l8": "L8 (13 Dec): controller.gd HPW 1 -> 2 = main 895bbfae GROUNDHIT's soft-hit write on the AirDmg-off path (legacy pool, same kind as the counted one); with AirDmg on, hull_hp only mirrors AirDmg."
++}

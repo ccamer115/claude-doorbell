@@ -1,0 +1,181 @@
+From 581df3a282c6a5dd8a1405fb002b61d063a238dd Mon Sep 17 00:00:00 2001
+From: Claude2 <c2@local>
+Date: Sun, 13 Dec 2026 14:17:19 +0000
+Subject: [PATCH 01/11] 6f-1 damage.gd + soldier adapter + fall_kill; RG5-5
+ proxy shield
+
+---
+ fps/combat/damage.gd                | 56 +++++++++++++++++++++++++++++
+ fps/merge02/soldier.gd              | 10 +++++-
+ fps/v66/floorwalk/floorwalk.gd      |  3 +-
+ tests/v69dmg/rg5_05_proxy_shield.gd | 45 +++++++++++++++++++++++
+ 4 files changed, 111 insertions(+), 3 deletions(-)
+ create mode 100644 fps/combat/damage.gd
+ create mode 100644 tests/v69dmg/rg5_05_proxy_shield.gd
+
+diff --git a/fps/combat/damage.gd b/fps/combat/damage.gd
+new file mode 100644
+index 00000000..16d75396
+--- /dev/null
++++ b/fps/combat/damage.gd
+@@ -0,0 +1,56 @@
++## Step 6f (rebuild S4): THE DAMAGE CALL. Every hit point, shield point or hull point the 3D game takes goes through here.
++## Fiction: a video game ("damage" is hit points in a simulation). Plan: RB-G5_REPORT.md section 5 (8 commits, 6f-1 .. 6f-8).
++##
++##   Damage.apply(game, target, raw, kind, src, opts) -> float     one target (a soldier today; players, vehicles, craft, turrets, buildings: 6f-2 .. 6f-5)
++##   Damage.splash(...)                                             one burst (6f-6)
++##
++##   kind: "bullet" | "plasma" | "heavy" | "blast" | "missile" | "beam" | "ram" | "collision" | "crush" | "fall" | "burn"
++##   src:  {"team": String, "id": int (shooter id: soldier id, -1000 this machine's player, -2000 - net id a LAN joiner), "weapon": String,
++##          "label": String, "origin": Vector3 (where the hit came from), "shot_id": int}
++##   opts: {"zone": String (soldier part: head/torso/arm/leg; craft zone), "at_world": Vector3, "from_host_net": bool, ...}
++##
++## Solo and LAN host: applied here, by the target's own adapter, with the inner arithmetic unchanged statement for statement (the goldens
++## hit_table, damage_table and soldier_trace must not move by one milli-hp). LAN joiner: no local hit point changes (the host decides).
++##
++## Adapters this file owns (only they may write hp / shield): Soldier._apply_damage_6f (fps/merge02/soldier.gd).
++## Rule (6f-8, tools/rules/one_damage.py): no `.take_damage(` / `.hp -=` / `.shield -=` outside this file and its adapters.
++class_name Damage
++extends RefCounted
++
++const NetL := preload("res://fps/v67/net/loader.gd")
++
++
++## One target. Returns what the target took (hit points + shield) on solo / host; 0.0 when nothing was applied here.
++static func apply(game, target, raw: float, kind: String, src: Dictionary, opts: Dictionary = {}) -> float:
++	if target == null or not is_instance_valid(target):
++		return 0.0
++	if target.has_method("_apply_damage_6f"):     # an NPC soldier (fps/merge02/soldier.gd), or a LAN proxy of one
++		return _soldier(game, target, raw, kind, src, opts)
++	return 0.0
++
++
++## The soldier adapter. The order and the arguments are those of the old Soldier.take_damage call, so the inner float math is unchanged.
++static func _soldier(_game, s, raw: float, _kind: String, src: Dictionary, opts: Dictionary) -> float:
++	var part := String(opts.get("zone", "torso"))
++	var from_pos: Vector3 = src.get("origin", (s as Node3D).global_position)
++	return float(s._apply_damage_6f(raw, part, from_pos, int(src.get("id", -1)), String(src.get("weapon", "")), int(src.get("shot_id", -1))))
++
++
++## A soldier who fell off the world (FloorWalk.fall_kill): dead at once, no hit (no multiplier, no hit event), killer -1 (the world).
++static func fall_kill(s) -> void:
++	s.hp = 0.0
++	s.die(-1)
++
++
++## Old callers' door: Soldier.take_damage(amount, part, from_pos, shooter_id, gun, shot_id) as one Damage.apply.
++static func soldier_hit(s, amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = "", shot_id: int = -1, kind := "bullet") -> float:
++	var game = null
++	var d = s.get("director")
++	if d != null and is_instance_valid(d):
++		game = d.get("game")
++	return apply(game, s, amount, kind, {"id": shooter_id, "weapon": gun, "origin": from_pos, "shot_id": shot_id}, {"zone": part})
++
++
++## Is this machine a LAN joiner (its proxies' hit points change only from the host)?
++static func joiner() -> bool:
++	return NetL.is_client()
+diff --git a/fps/merge02/soldier.gd b/fps/merge02/soldier.gd
+index df27eb0f..7f66b7f5 100644
+--- a/fps/merge02/soldier.gd
++++ b/fps/merge02/soldier.gd
+@@ -39,6 +39,7 @@ const LAYER_HIT := 32
+ const HitBox := preload("res://fps/soldier_draw/hit_box.gd")   # rebuild 6a
+ const SoldierHits := preload("res://fps/soldier_draw/soldier_hits.gd")   # rebuild 6a
+ const WORLD_MASK := 1 | 4
++const DamageF6 := preload("res://fps/combat/damage.gd")   # Step 6f: the one damage call
+ 
+ var id := 0
+ var team := "unsc"
+@@ -308,7 +309,13 @@ func _sim_muzzle_v58() -> Vector3:
+ 
+ ## ---- damage ------------------------------------------------------------------------------------------------------
+ 
++## Step 6f: every hit on a soldier goes through the one damage call (fps/combat/damage.gd); this is the old callers' door into it.
+ func take_damage(amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = "", shot_id: int = -1) -> float:
++	return DamageF6.soldier_hit(self, amount, part, from_pos, shooter_id, gun, shot_id)
++
++
++## Step 6f: the soldier adapter of Damage.apply (only fps/combat/damage.gd calls it). The arithmetic is the old take_damage's, unchanged.
++func _apply_damage_6f(amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = "", shot_id: int = -1) -> float:
+ 	if not alive or amount <= 0.0:
+ 		return 0.0
+ 	var _f1_sh0 := shield   # V64 FEEL1: the shield before this hit (ShotResult tells a shield pop)
+@@ -324,7 +331,8 @@ func take_damage(amount: float, part: String, from_pos: Vector3, shooter_id: int
+ 	var pool_v64: float = shield + hp   # V64 FEEL2S
+ 	if shield > 0.0:
+ 		var absorbed := minf(shield, dmg)
+-		shield -= absorbed
++		if not net_proxy:   # Step 6f-1 (RB-G5 RG5-5): a LAN proxy's shield, like its hit points, changes only from the host's snapshots
++			shield -= absorbed
+ 		dmg -= absorbed
+ 	if not invulnerable:
+ 		hp -= dmg
+diff --git a/fps/v66/floorwalk/floorwalk.gd b/fps/v66/floorwalk/floorwalk.gd
+index ac031efa..9e7e3e97 100644
+--- a/fps/v66/floorwalk/floorwalk.gd
++++ b/fps/v66/floorwalk/floorwalk.gd
+@@ -841,8 +841,7 @@ static func fall_kill(s) -> void:
+ 	if not s.alive:
+ 		return
+ 	stats.fell_dead += 1
+-	s.hp = 0.0
+-	s.die(-1)
++	preload("res://fps/combat/damage.gd").fall_kill(s)   # Step 6f: hp 0 + die(-1), through the one damage call
+ 	if s.director != null:
+ 		s.director.stats["fell_dead_v66"] = int(s.director.stats.get("fell_dead_v66", 0)) + 1
+ 	# clean up: the body is reaped after fall_despawn_s instead of 14 s (the director reaps at death_t > 14)
+diff --git a/tests/v69dmg/rg5_05_proxy_shield.gd b/tests/v69dmg/rg5_05_proxy_shield.gd
+new file mode 100644
+index 00000000..d4e9013f
+--- /dev/null
++++ b/tests/v69dmg/rg5_05_proxy_shield.gd
+@@ -0,0 +1,45 @@
++## RG5-5 (Step 6f-1, RB-G5): a LAN proxy soldier's shield must not drop locally when it is hit (only the host's snapshot changes it).
++## Before 6f-1 soldier.gd took `shield -= absorbed` BEFORE the `invulnerable` guard, so a joiner popped the host's soldiers' shields locally.
++## One process, no network: a director's soldier made a proxy (net_proxy + invulnerable, as client_world._make does), hit for 50 on the torso.
++##   PASS: shield and hp unchanged on the proxy, AND a control soldier (not a proxy) still loses shield (the hit really landed).
++## Red: run on main before 6f-1 (the proxy's shield drops). Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_05_proxy_shield.gd
++extends SceneTree
++
++const Host := preload("res://fps/v66/desert/desert_host.gd")
++const Dir := preload("res://fps/merge02/director.gd")
++
++
++func _initialize() -> void:
++	Dir.autospawn = false
++	create_timer(120.0).timeout.connect(func(): print("RG5-5 FAIL: watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var host: Node3D = Host.new()
++	root.add_child(host)
++	var d = Dir.new()
++	host.add_child(d)
++	d.setup(host)
++	for i in 3:
++		await physics_frame
++	d.enabled = false
++	var spot := Vector3(140.0, 0.05, 60.0)
++	var px = d.spawn("cov_elite", "plasma_rifle", spot, 0.0, "", false)
++	var ctl = d.spawn("cov_elite", "plasma_rifle", spot + Vector3(4, 0, 0), 0.0, "", false)
++	if px == null or ctl == null:
++		print("RG5-5 FAIL: no soldier (spawn refused)")
++		quit(1)
++		return
++	px.net_proxy = true
++	px.invulnerable = true
++	var sh0 := float(px.shield)
++	var hp0 := float(px.hp)
++	var csh0 := float(ctl.shield)
++	px.take_damage(50.0, "torso", spot + Vector3(0, 1.5, 10.0), -1000, "test", -1)
++	ctl.take_damage(50.0, "torso", spot + Vector3(0, 1.5, 10.0), -1000, "test", -1)
++	var ok_px: bool = is_equal_approx(float(px.shield), sh0) and is_equal_approx(float(px.hp), hp0)
++	var ok_ctl: bool = sh0 > 0.0 and float(ctl.shield) < csh0
++	print("RG5-5 %s: proxy shield %.1f -> %.1f, hp %.1f -> %.1f; control shield %.1f -> %.1f" % ["PASS" if ok_px and ok_ctl else "FAIL", sh0, float(px.shield), hp0, float(px.hp), csh0, float(ctl.shield)])
++	quit(0 if ok_px and ok_ctl else 1)
+-- 
+2.43.0
+

@@ -1,0 +1,322 @@
+From e0e3728c3ede6021fed2ae1179efd5da610d5452 Mon Sep 17 00:00:00 2001
+From: Claude2 <c2@local>
+Date: Sun, 13 Dec 2026 15:41:21 +0000
+Subject: [PATCH 07/11] 6f-7a joiner claim pipe: claim carries this hit's own
+ origin (grenade burst, ram hull, fresh rifle round or body; never the stale
+ last round); host weapon table Damage.claim_row (round/burst/ram); RG5-1/2/3
+
+---
+ fps/combat/damage.gd                   |  27 +++++-
+ fps/v67/net/client_world.gd            |  23 ++++-
+ fps/v67/net/world.gd                   |  41 ++++++++-
+ tests/v69dmg/rg5_0123_joiner_claims.gd | 123 +++++++++++++++++++++++++
+ 4 files changed, 207 insertions(+), 7 deletions(-)
+ create mode 100644 tests/v69dmg/rg5_0123_joiner_claims.gd
+
+diff --git a/fps/combat/damage.gd b/fps/combat/damage.gd
+index 43811cf6..8a276c4f 100644
+--- a/fps/combat/damage.gd
++++ b/fps/combat/damage.gd
+@@ -44,12 +44,21 @@ static func apply(game, target, raw: float, kind: String, src: Dictionary, opts:
+ 
+ 
+ ## The soldier adapter. The order and the arguments are those of the old Soldier.take_damage call, so the inner float math is unchanged.
+-static func _soldier(_game, s, raw: float, _kind: String, src: Dictionary, opts: Dictionary) -> float:
++static func _soldier(_game, s, raw: float, kind: String, src: Dictionary, opts: Dictionary) -> float:
+ 	var part := String(opts.get("zone", "torso"))
+ 	var from_pos: Vector3 = src.get("origin", (s as Node3D).global_position)
++	if bool(s.get("net_proxy")) and joiner():   # 6f-7: a LAN joiner's hit on a proxy: the claim (client_world.emit) carries this hit's own origin, gun and kind
++		door = {"origin": from_pos, "gun": String(src.get("weapon", "")), "kind": kind, "raw": raw}
++		var got := float(s._apply_damage_6f(raw, part, from_pos, int(src.get("id", -1)), String(src.get("weapon", "")), int(src.get("shot_id", -1))))
++		door = {}
++		return got
+ 	return float(s._apply_damage_6f(raw, part, from_pos, int(src.get("id", -1)), String(src.get("weapon", "")), int(src.get("shot_id", -1))))
+ 
+ 
++## 6f-7: the hit being applied to a LAN joiner's proxy right now ({} otherwise): read by client_world.emit for the claim.
++static var door := {}
++
++
+ ## A soldier who fell off the world (FloorWalk.fall_kill): dead at once, no hit (no multiplier, no hit event), killer -1 (the world).
+ static func fall_kill(s) -> void:
+ 	s.hp = 0.0
+@@ -187,3 +196,19 @@ static func _peer_seated(vn, pid: int) -> bool:
+ 		if int(vn.riders[k].peer) == pid:
+ 			return true
+ 	return false
++
++
++## ---- the LAN joiner's claim (6f-7) -------------------------------------------------------------------------------------------------------------
++## What the host accepts from a joiner's HIT claim (net/world._hit_check), by the claim's gun. Before 6f-7 every claim was checked as a rifle round
++## fired from the joiner's body (150 dmg, 400 m), so a grenade (burst point away from the body, frag 140 + stuck bonus), a ram (100000: a kill)
++## and any hit after the rifle's last shot (stale origin) were refused.
++##   kind "round": from the body; dmg <= hit_dmg_max; range <= hit_range_m (the old check)
++##   kind "burst": from a burst point within reach_m of the body and radius_m + 1 of the target; dmg <= the grenade's damage + stuck bonus
++##   kind "ram":   the joiner drives a listed vehicle whose host copy is within ram_m of the target and moving at >= RamKill hit_mps
++static func claim_row(gun: String) -> Dictionary:
++	if gun.begins_with("grenade_"):
++		var g: Dictionary = (load("res://fps/v58/loader.gd").value("arms", "grenades", {}) as Dictionary).get(gun.trim_prefix("grenade_"), {})
++		return {"kind": "burst", "dmg_max": float(g.get("damage", 140.0)) + float(g.get("stuck_bonus", 0.0)), "radius_m": float(g.get("radius_m", 7.0)), "reach_m": 60.0}
++	if gun == "ram":
++		return {"kind": "ram", "dmg_max": 100000.0, "ram_m": 8.0, "min_mps": float(load("res://fps/v66/c1/ramkill.gd").cfg().get("hit_mps", 2.0))}
++	return {"kind": "round", "dmg_max": float(NetL.value("hit_dmg_max", 150.0)), "range_m": float(NetL.value("hit_range_m", 400.0))}
+diff --git a/fps/v67/net/client_world.gd b/fps/v67/net/client_world.gd
+index 1613dc29..e658883d 100644
+--- a/fps/v67/net/client_world.gd
++++ b/fps/v67/net/client_world.gd
+@@ -13,6 +13,7 @@ extends Node3D
+ 
+ const Soldier := preload("res://fps/merge02/soldier.gd")
+ const Cfg := preload("res://fps/merge02/cfg.gd")
++const DamageF6 := preload("res://fps/combat/damage.gd")
+ const MAKE_PER_FRAME := 3
+ ## What game code asks a director (audit of 4a44dd4, fps/ and sim/, outside fps/merge02 and fps/v67/net). The gauge checks the list against this
+ ## script; J-125's stand-in (the stubdir red) misses most of it.
+@@ -102,7 +103,16 @@ func emit(id: int, type: String, extra: Dictionary = {}) -> void:
+ 		# multiplies by the part again on the host).
+ 		var part := String(extra.get("part", "torso"))
+ 		var mult: float = float((Cfg.doc().hit_multipliers as Dictionary).get(part, 1.0))
+-		w.send_hit(vid, part, float(extra.get("dmg", 0.0)) / maxf(mult, 0.01), String(extra.get("gun", "")), _shot)
++		var gun := String(extra.get("gun", ""))
++		var victim: Node3D = by_id[vid]
++		var chest: Vector3 = victim.chest_pos() if victim.has_method("chest_pos") else victim.global_position + Vector3.UP * 1.1
++		var dr: Dictionary = DamageF6.door
++		var shot: Dictionary
++		if not dr.is_empty() and String(DamageF6.claim_row(gun).kind) != "round":
++			shot = {"origin": dr.origin, "end": chest}   # Step 6f-7 (RG5-1/RG5-3): a burst or a ram: from where it happened (the grenade, the hull), not the rifle's last round
++		else:
++			shot = _fresh_shot(chest)   # Step 6f-7 (RG5-2): the rifle's last round only if it is this hit's
++		w.send_hit(vid, part, float(extra.get("dmg", 0.0)) / maxf(mult, 0.01), gun, shot)
+ 
+ 
+ func on_death(_victim: Node, _killer_id: int) -> void:
+@@ -117,11 +127,20 @@ func player_hit(collider: Object, at: Vector3) -> void:
+ 		return
+ 	var w = _world()
+ 	if w != null and not host_side:
+-		var shot := _shot if not _shot.is_empty() else {"origin": game.player.global_position + Vector3.UP * 1.6, "end": at}
++		var shot := _fresh_shot(at)   # Step 6f-7 (RG5-2): a vehicle gun's hit: never the rifle's stale last round
+ 		w.send_hit(int(victim.get("id")), String(collider.get_meta("part", "torso")), float(Cfg.doc().player_rifle_vs_soldier.damage), "player_rifle", shot)
+ 	stats.hits += 1
+ 
+ 
++## Step 6f-7 (RG5-2): the claim's origin and end. The rifle's last round (player_shot) only when it is this hit's (fired in the last 250 ms and
++## ending within 3 m of it); else (a vehicle gun, a shell: they never call player_shot) from the player's body (the host checks the origin against
++## it; a seated joiner's body rides in his seat) to the hit.
++func _fresh_shot(at: Vector3) -> Dictionary:
++	if not _shot.is_empty() and Time.get_ticks_msec() - int(_shot.get("t", -100000)) <= 250 and (_shot.end as Vector3).distance_to(at) <= 3.0:
++		return _shot
++	return {"origin": game.player.global_position + Vector3.UP * 1.6, "end": at}
++
++
+ ## rifle.gd: every round the player fires (before its hit): kept so the claim carries where it came from and where it went
+ func player_shot(origin: Vector3, end: Vector3, _hit: Dictionary, _with_event: bool = true) -> void:
+ 	_shot = {"origin": origin, "end": end, "t": Time.get_ticks_msec()}
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 427fc207..6d0a508c 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -1390,7 +1390,7 @@ func _host_hit(from: int, sb) -> void:
+ 	var victim = _soldier_by_nid(int(c.nid))
+ 	if why == "" and victim != null:
+ 		var part := String(c.part) if String(c.part) in ["head", "torso", "arm", "leg"] else "torso"
+-		victim.take_damage(minf(float(c.dmg), float(L.value("hit_dmg_max", 150.0))), part, (r.body as Node3D).global_position, -2000 - int(r.net_id), "net_" + String(c.gun))   # Step 6f-3 (RG5-10): credit and aggro to the joiner who fired (-2000 - net id), not the host player (-1000)
++		victim.take_damage(minf(float(c.dmg), float(DamageF6.claim_row(String(c.gun)).dmg_max)), part, (r.body as Node3D).global_position, -2000 - int(r.net_id), "net_" + String(c.gun))   # Step 6f-3 (RG5-10): credit and aggro to the joiner who fired (-2000 - net id), not the host player (-1000)
+ 		var d = game.get("soldiers")
+ 		if d != null and d.get("stats") != null:
+ 			d.stats.hits = int(d.stats.get("hits", 0)) + 1
+@@ -1434,11 +1434,14 @@ func _hit_check(r: Dictionary, c: Dictionary) -> String:
+ 	if ht.size() >= int(L.value("hit_rate_max", 24)):
+ 		return "rate"
+ 	ht.append(now)
+-	if float(c.dmg) > float(L.value("hit_dmg_max", 150.0)):
++	var row: Dictionary = DamageF6.claim_row(String(c.gun))   # Step 6f-7: the claim's gun picks its checks (a rifle round, a grenade's burst, a ram)
++	if float(c.dmg) > float(row.dmg_max):
+ 		return "damage"
+ 	var o: Vector3 = c.o
+ 	var e: Vector3 = c.e
+-	if o.distance_to(e) > float(L.value("hit_range_m", 400.0)):
++	if row.kind == "round" and o.distance_to(e) > float(row.range_m):
++		return "range"
++	if row.kind == "burst" and o.distance_to(e) > float(row.radius_m) + 1.0 + 1.2:   # + the chest's height over the burst
+ 		return "range"
+ 	# where the shooter and the target were at the host time the joiner saw (the host's own snapshot record; a little older than that window: too old)
+ 	var t := float(c.ms)
+@@ -1450,7 +1453,16 @@ func _hit_check(r: Dictionary, c: Dictionary) -> String:
+ 		if absf(float(now_ms()) - t) > 1500.0:
+ 			return "too old"
+ 	var tol := float(L.value("hit_tol_m", 1.0))
+-	if Vector2(o.x - me.x, o.z - me.z).length() > tol + 1.0 or o.y < me.y - 0.5 or o.y > me.y + 2.6:
++	if row.kind == "burst":
++		if o.distance_to(me) > float(row.reach_m):
++			return "not from the body"   # Step 6f-7 (RG5-1): a grenade lands within a throw of him
++		o += Vector3.UP * 0.3   # the burst's line of sight starts just above the ground it lies on (as the solo burst's los)
++	elif row.kind == "ram":
++		var why_ram := _ram_check(int(c.peer), tg, float(row.ram_m), float(row.min_mps))
++		if why_ram != "":
++			return why_ram
++		return ""   # Step 6f-7 (RG5-3): the host's own copy of his vehicle was there and moving: the joiner's RamGate's kill stands
++	elif Vector2(o.x - me.x, o.z - me.z).length() > tol + 1.0 or o.y < me.y - 0.5 or o.y > me.y + 2.6:
+ 		return "not from the body"
+ 	if Vector2(e.x - tg.x, e.z - tg.z).length() > tol or e.y < tg.y - 0.4 or e.y > tg.y + 2.4:
+ 		return "target not there"
+@@ -1462,6 +1474,27 @@ func _hit_check(r: Dictionary, c: Dictionary) -> String:
+ 	return ""
+ 
+ 
++## Step 6f-7 (RG5-3): a ram claim: the joiner drives a listed vehicle (VehNet seat, driver) whose host copy is within ram_m of the target and moving.
++func _ram_check(pid: int, tg: Vector3, ram_m: float, min_mps: float) -> String:
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++	if not is_instance_valid(vn):
++		return "no vehicle"
++	for i in vn.seats.keys():
++		if int(vn.seats[i].peer) != pid or String(vn.seats[i].get("role", "driver")) != "driver" or int(i) >= vn.list.size():
++			continue
++		var v = vn.list[i]
++		if not is_instance_valid(v):
++			continue
++		var p: Vector3 = (v as Node3D).global_position
++		if Vector2(p.x - tg.x, p.z - tg.z).length() > ram_m:
++			return "ram: vehicle not there"
++		var vel: Vector3 = (vn.drive[i].vel as Vector3) if vn.drive.has(i) else ((v as RigidBody3D).linear_velocity if v is RigidBody3D else Vector3.ZERO)
++		if Vector2(vel.x, vel.z).length() < min_mps:
++			return "ram: not moving"
++		return ""
++	return "ram: not driving"
++
++
+ ## joiner: the host's word on my hit points: a drop is damage to the game's own vitals (its own death and return to the start, as for any hit)
+ func _own_hp(hp: float) -> void:
+ 	if load("res://fps/v70/respawnsync/respawnsync.gd").hold_hp(self, hp):   # V70 RESPAWNSYNC: after my own respawn, no hp drop until the host's record is full again
+diff --git a/tests/v69dmg/rg5_0123_joiner_claims.gd b/tests/v69dmg/rg5_0123_joiner_claims.gd
+new file mode 100644
+index 00000000..b3cc3234
+--- /dev/null
++++ b/tests/v69dmg/rg5_0123_joiner_claims.gd
+@@ -0,0 +1,123 @@
++## RG5-1 / RG5-2 / RG5-3 (Step 6f-7): a LAN joiner's HIT claims for a grenade, a vehicle gun after a rifle shot, and a ram must reach the host
++## with this hit's own origin and pass the host's check. Before 6f-7 every claim was checked as a rifle round from the joiner's body (150 dmg)
++## and carried the rifle's LAST round as its origin, so: a frag's burst was refused "not from the body", a Warthog gun's hit after a rifle shot
++## the other way was refused the same, and a ram (100000) was refused "damage".
++## One process, hangar demo, no network. Joiner half (REACH_NET_V67=join): a director soldier made a proxy whose director is a NetClientSoldiersV67
++## (as on a joiner); the claims it sends are caught by a stand-in world. Host half (REACH_NET_V67=host): each caught claim through NetWorldV67._hit_check
++## against the same soldier (live positions; no snapshot history).
++##   1 frag at the target's feet, thrower 12 m away           -> host ""        (control: the same burst, thrower 92 m away -> refused)
++##   2 rifle shot north first, then a vehicle-gun hit south   -> host ""
++##   3 ram (joiner drives VehNet seat 0, host copy 3 m off, 10 m/s) -> host ""  (control: the hull standing still -> refused)
++## Red: main before 6f-7. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_0123_joiner_claims.gd
++extends SceneTree
++
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++var caught: Array = []
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_NET_V67", "off")
++	create_timer(180.0).timeout.connect(func(): print("RG5-123 FAIL: watchdog"); quit(2))
++	var Dir = load("res://fps/merge02/director.gd")
++	Dir.autospawn = false
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _stub(src: String, base: Object) -> Object:
++	var sc := GDScript.new()
++	sc.source_code = src
++	sc.reload()
++	base.set_script(sc)
++	return base
++
++
++func _claim(nid: int, part: String, dmg: float, gun: String, shot: Dictionary) -> void:
++	caught.append({"nid": nid, "part": part, "dmg": dmg, "gun": gun, "o": shot.get("origin"), "e": shot.get("end")})
++
++
++func _run() -> void:
++	for i in 30:
++		await physics_frame
++	var spot := Vector3(140.0, 0.05, 60.0)   # open sand (the golden's spot)
++	var d = demo.soldiers
++	var s = d.spawn("cov_elite", "plasma_rifle", spot, 0.0, "", false)
++	await physics_frame
++	var P: Vector3 = (s as Node3D).global_position + Vector3(0, 0, 12)   # the joiner stands 12 m south of him
++	demo.player.global_position = P
++	var real_dir = s.director
++	# ---- joiner half ----
++	OS.set_environment("REACH_NET_V67", "join")
++	var cw = load("res://fps/v67/net/client_world.gd").new()
++	demo.add_child(cw)
++	cw.setup(demo)
++	cw.name = "RG5ClientWorld"
++	cw.by_id[55] = s
++	s.id = 55
++	s.net_proxy = true
++	s.invulnerable = true
++	var catcher: Node = _stub("extends Node\nvar sink: Callable\nfunc send_hit(a, b, c, dd, e):\n\tsink.call(a, b, c, dd, e)\n", Node.new())
++	catcher.sink = _claim
++	demo.add_child(catcher)
++	B.world = catcher
++	s.director = cw
++	var chest: Vector3 = s.chest_pos()
++	var feet: Vector3 = (s as Node3D).global_position + Vector3(0.6, 0.1, 0)
++	s.take_damage(140.0, "torso", feet, -1000, "grenade_frag")   # 1 frag
++	cw.player_shot(P + Vector3(0, 1.6, 0), P + Vector3(0, 1.6, 50), {})   # 2 the rifle north ...
++	var col := Node3D.new()
++	col.set_meta("m02_soldier", s)
++	col.set_meta("part", "torso")
++	cw.player_hit(col, chest)                                    # ... then a vehicle gun's hit on him (south)
++	var hull := (s as Node3D).global_position + Vector3(3, 0.8, 0)
++	s.take_damage(100000.0, "torso", hull, -1000, "ram")        # 3 ram
++	s.director = real_dir
++	s.net_proxy = false
++	s.invulnerable = false
++	B.world = null
++	# ---- host half ----
++	OS.set_environment("REACH_NET_V67", "host")
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "host"
++	var body := Node3D.new()
++	demo.add_child(body)
++	body.global_position = P
++	w.remotes[7] = {"name": "J", "net_id": 3, "body": body, "hp": 100.0, "hit_t": []}
++	w.spawned[3] = {"team": "unsc"}
++	w.ids[s.get_instance_id()] = 55
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var vn = VN.new()
++	var rover := Node3D.new()
++	demo.add_child(rover)
++	rover.global_position = hull
++	vn.list = [rover]
++	vn.seats[0] = {"peer": 7, "role": "driver", "rq": 0}
++	vn.drive[0] = {"peer": 7, "vel": Vector3(10, 0, 0)}
++	VN.node = vn
++	var verdict: Array = []
++	for c in caught:
++		var cc := {"seq": 1, "ms": float(w.now_ms()), "nid": 55, "part": c.part, "o": c.o if c.o != null else Vector3.INF, "e": c.e if c.e != null else Vector3.INF, "dmg": minf(float(c.dmg), 6553.5), "gun": c.gun, "peer": 7}
++		verdict.append([String(c.gun), w._hit_check(w.remotes[7], cc), c.o])
++		w.remotes[7].hit_t = []
++	# controls
++	body.global_position = P + Vector3(0, 0, 80)   # the same frag, its thrower 92 m away
++	var far := {"seq": 2, "ms": float(w.now_ms()), "nid": 55, "part": "torso", "o": caught[0].o, "e": caught[0].e, "dmg": 140.0, "gun": "grenade_frag", "peer": 7}
++	var v_far: String = w._hit_check(w.remotes[7], far)
++	body.global_position = P
++	w.remotes[7].hit_t = []
++	vn.drive[0].vel = Vector3.ZERO
++	var still := {"seq": 3, "ms": float(w.now_ms()), "nid": 55, "part": "torso", "o": hull, "e": chest, "dmg": 6553.5, "gun": "ram", "peer": 7}
++	var v_still: String = w._hit_check(w.remotes[7], still)
++	VN.node = null
++	var ok := verdict.size() == 3
++	for v in verdict:
++		ok = ok and String(v[1]) == ""
++	ok = ok and v_far != "" and v_still != ""
++	print("RG5-123 %s: claims %s; controls: frag thrower 92 m away -> '%s', ram standing still -> '%s' (want 3 claims all '' = accepted, controls refused)" % ["PASS" if ok else "FAIL", str(verdict), v_far, v_still])
++	quit(0 if ok else 1)
+-- 
+2.43.0
+

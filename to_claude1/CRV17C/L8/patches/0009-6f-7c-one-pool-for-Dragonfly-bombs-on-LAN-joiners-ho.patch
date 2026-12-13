@@ -1,0 +1,184 @@
+From 4fe5116020e4feb1444c4c2fd0f91258cd0cf3ee Mon Sep 17 00:00:00 2001
+From: Claude2 <c2@local>
+Date: Sun, 13 Dec 2026 15:59:36 +0000
+Subject: [PATCH 09/11] 6f-7c one pool for Dragonfly bombs on LAN joiners: host
+ Damage.splash always, joiner's SURV burst draws only (red control localbomb =
+ old two pools); NET-SURV-BOMB gate checks my health fall == host's word's
+ fall
+
+---
+ fps/v67/survival/surv.gd              |  2 +-
+ fps/v68/survnet/survnet.gd            |  7 +--
+ tests/v68_survnet/surv_pair.gd        | 12 +++--
+ tests/v69dmg/rg5_06c_bomb_one_pool.gd | 78 +++++++++++++++++++++++++++
+ 4 files changed, 91 insertions(+), 8 deletions(-)
+ create mode 100644 tests/v69dmg/rg5_06c_bomb_one_pool.gd
+
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index 6db877c4..de84ff7b 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -832,7 +832,7 @@ func _burst(at: Vector3, R: float, D: float, src: Dictionary, full_fx: bool) ->
+ 		if dp <= R:
+ 			preload("res://fps/v68/blastwall/blastwall.gd").player(game, D * (1.0 - dp / R) * preload("res://fps/v68/blastwall/blastwall.gd").frac(game, at, (pl as Node3D).global_position + Vector3(0, 1, 0)), "Dragonfly bomb", at)   # V68 BLASTWALL (blastwall_v68): wall check + shield first (off: vitals.damage as before)
+ 	var SNb = load("res://fps/v68/survnet/survnet.gd")
+-	if not (SNb.live() and SNb.on() and not SNb.ctl("nobombs")):   # Step 6f-6 (RG5-6): no SURV BOMBS mirror: the host's burst reaches LAN joiners' bodies (with it, each joiner's own game takes its bomb)
++	if not (SNb.live() and SNb.on() and SNb.ctl("localbomb")):   # Step 6f-6/6f-7c (RG5-6): the host's burst reaches LAN joiners' bodies: one pool (the host's word); red localbomb = the old joiner-side hurt
+ 		preload("res://fps/combat/damage.gd").splash(game, at, R, func(dj: float, _c: Vector3) -> float: return D * (1.0 - dj / R), int(src.get("id", -3100)))
+ 	VehDmg.splash(game, at, R, D, "blast", src, null, 0.0)
+ 	blast.emit(at, R, D, "Dragonfly bomb")
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 2a1d27b8..3df11a9d 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -15,6 +15,7 @@
+ ##            (the host's burst hurts only the host's player: Rule 21). WARN: the run's on-screen warnings.
+ ## One message type: 37 SURV, first byte a sub-op (below). Gauge controls (REACH_SURVNET_CONTROL, never set in play):
+ ##   nomirror (the joiner's director runs) | nokeys (the table goes out positional) | nohidden | noseatcheck | nostate | noclaim | nobombs | noairhit
++##   | localbomb (Step 6f-7c red: the old two pools: the joiner's own game takes a bomb, the host's copy of him does not)
+ ##   | nomine (a GUNS packet may turn the joiner's own chair off between sitting and the seat tick: the 5 Dec AA-chair bug)
+ ##   | noturrets (the host sends no AUTOGUNS / AUTOSHOT: the joiner's automatic turrets stand still and draw nothing; tests/v69lan/turret_sync.gd must FAIL)
+ ## TURRETS (rebuild Step 5.8, 12 Dec): Firebase Command's own guns (S4gAutoTurrets: roof battery, East / West AA pods) and the CTR-01 wall-corner turrets
+@@ -665,8 +666,8 @@ func _bomb_tick(sv, dt: float) -> void:
+ 	mm.visible_instance_count = n
+ 
+ 
+-## the burst on the joiner: drawn; its own player on foot takes it (the host's burst hurts only the host's own player). Soldiers, vehicles and craft are
+-## the host's (its own burst).
++## the burst on the joiner: drawn only. Step 6f-7c: the joiner's player takes it from the host (Damage.splash on the host's copy of his body -> his hp
++## record -> _own_hp), one pool; before, his own game took it here and the host's copy never knew (two pools). Red localbomb: the old way.
+ func _burst(at: Vector3, R: float, D: float, full_fx: bool) -> void:
+ 	if game.get("fx") != null and game.fx != null:
+ 		if full_fx:
+@@ -674,7 +675,7 @@ func _burst(at: Vector3, R: float, D: float, full_fx: bool) -> void:
+ 		else:
+ 			game.fx.impact(at, Vector3.UP, false, false)
+ 	var pl = game.get("player")
+-	if pl != null and game.get("possession") != null and String(game.possession.mode) == "ON_FOOT" and game.get("vitals") != null and float(game.vitals.health) > 0.0:
++	if ctl("localbomb") and pl != null and game.get("possession") != null and String(game.possession.mode) == "ON_FOOT" and game.get("vitals") != null and float(game.vitals.health) > 0.0:
+ 		var dp: float = ((pl as Node3D).global_position + Vector3(0, 1, 0)).distance_to(at)
+ 		if dp <= R:
+ 			var d := D * (1.0 - dp / R) * preload("res://fps/v68/blastwall/blastwall.gd").frac(game, at, (pl as Node3D).global_position + Vector3(0, 1, 0))   # V68 BLASTWALL (blastwall_v68): no splash through a wall (off: x1.0)
+diff --git a/tests/v68_survnet/surv_pair.gd b/tests/v68_survnet/surv_pair.gd
+index 2307822c..56ba491a 100644
+--- a/tests/v68_survnet/surv_pair.gd
++++ b/tests/v68_survnet/surv_pair.gd
+@@ -11,7 +11,8 @@ extends SceneTree
+ ##   NET-SURV-TRACER   the host's base-gun shots are drawn on the joiner and the joiner's on the host                        red: (a check)
+ ##   NET-SURV-AIRHIT   a joiner's round on a craft (AirDmg) lands on the host's hull, never on the copy's                       red: noairhit
+ ##   NET-SURV-STATE    Firebase Command's health on the joiner follows the host's (<= 1 hp after 2 s)                       red: nostate
+-##   NET-SURV-BOMB     a host bomb over the joiner's body hurts the joiner's player                                         red: nobombs
++##   NET-SURV-BOMB     a host bomb over the joiner's body hurts the joiner's player, ONE pool: my health falls by what the    red: nobombs,
++##                     host's word on my hit points (world.my_hp) falls by (Step 6f-7c)                                         localbomb
+ ##   NET-SURV-END      the host's loss puts the host's end screen (same lines) on the joiner                                red: nostate
+ ##   NET-SURV-OFF      SURVNET_MODE=off: no node, proto 3, no type 37 on the wire                                           (both machines)
+ ## Aim in GUNFIRE is set by the probe (a lead on the drawn craft); the seat (E) and the trigger (LMB) are real input (Rule 12). Fiction: a video game. Test code only.
+@@ -642,15 +643,18 @@ func _join(s) -> void:
+ 	var d0 := int(demo.vitals.deaths)
+ 	var rx0 := int(SN.node.stats.bombs_rx)
+ 	var hb0 := float(SN.node.stats.bomb_hurt)   # bomb_hurt counts the whole run: the gate takes this bomb's share only (04:26Z read an earlier bomb's 67.9)
++	var mh0 := float(B.world.my_hp)   # Step 6f-7c: the host's word on my hit points before the bomb
+ 	var tb := Time.get_ticks_msec()
+-	while Time.get_ticks_msec() - tb < 12000 and float(SN.node.stats.bomb_hurt) - hb0 <= 0.0:
++	while Time.get_ticks_msec() - tb < 12000 and float(demo.vitals.health) >= h0 and int(demo.vitals.deaths) == d0:   # Step 6f-7c: my health falls (from the host's word, or the old local hurt)
+ 		await K.frames(self, 5)
+-	await K.frames(self, 3)
++	await K.frames(self, 30)   # the host's next snapshot (my_hp) after a local hurt (red localbomb): half a second
+ 	var h1 := float(demo.vitals.health)
++	var mh1 := float(B.world.my_hp)
+ 	var hb := float(SN.node.stats.bomb_hurt) - hb0
+ 	print("SURVPAIR join bomb diag: waited %d ms, bombs rx +%d, me %s mode %s, terrain here %.1f" % [Time.get_ticks_msec() - tb, int(SN.node.stats.bombs_rx) - rx0, str(demo.player.global_position.snapped(Vector3.ONE * 0.1)), demo.possession.mode, preload("res://sim/v66/desert/terrain.gd").height_at(demo.player.global_position.x, demo.player.global_position.z)])
+ 	var died := int(demo.vitals.deaths) > d0
+-	_pr("NET-SURV-BOMB", hb > 0.0 and h0 > 0.0 and (h1 < h0 or died), "my health %.1f -> %.1f (died %s), this bomb hurt %.1f (run total %.1f), bombs drawn %d" % [h0, h1, str(died), hb, float(SN.node.stats.bomb_hurt), int(SN.node.stats.bombs_rx)])
++	var one_pool: bool = died or absf((h0 - h1) - (mh0 - mh1)) <= 0.5   # Step 6f-7c: my fall == the host's word's fall (a death resets both)
++	_pr("NET-SURV-BOMB", int(SN.node.stats.bombs_rx) > rx0 and h0 > 0.0 and (h1 < h0 or died) and one_pool, "my health %.1f -> %.1f (died %s), the host's word on me %.1f -> %.1f (one pool %s), joiner-side hurt %.1f (red localbomb only), bombs drawn %d" % [h0, h1, str(died), mh0, mh1, str(one_pool), hb, int(SN.node.stats.bombs_rx)])
+ 	s.send_chat("#bombdone")
+ 	# END
+ 	var le := await _wait_line("#endlines", 60.0)
+diff --git a/tests/v69dmg/rg5_06c_bomb_one_pool.gd b/tests/v69dmg/rg5_06c_bomb_one_pool.gd
+new file mode 100644
+index 00000000..92ea58f2
+--- /dev/null
++++ b/tests/v69dmg/rg5_06c_bomb_one_pool.gd
+@@ -0,0 +1,78 @@
++## Step 6f-7c (Claude1 15:32Z ruling): a Dragonfly bomb on a LAN joiner is ONE health pool, the host's. With SURV BOMBS on, before 6f-7c the joiner's
++## own game took the bomb (survnet._burst -> his vitals) and the host's copy of him (remotes[pid].hp) never knew: two pools that drift apart.
++## After: the host's burst (Surv._burst -> Damage.splash) lowers his hp record (sent to him: _own_hp); his own copy of the burst only draws.
++## One process, hangar demo. Host: a NetWorldV67 with one joiner proxy 1 m from the bomb, a live SurvNet node (SURV BOMBS on).
++## Joiner: SurvNet._burst on the same spot over the demo's own player (REACH_NET_V67=join).
++##   want: host hp record drops, joiner's local health unchanged        red: REACH_SURVNET_CONTROL=localbomb (the old way) -> the reverse
++## The pair gate NET-SURV-BOMB (tests/v68_survnet/surv_pair.gd) checks the same on two machines (my health fall == the host's word's fall).
++## Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_06c_bomb_one_pool.gd
++extends SceneTree
++
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++
++
++func _initialize() -> void:
++	for kv in [["REACH_NET_V67", "off"], ["REACH_SURVNET_V68", "on"], ["REACH_VEHNET_V67", "on"]]:
++		OS.set_environment(kv[0], kv[1])
++	create_timer(180.0).timeout.connect(func(): print("RG5-6c FAIL: watchdog"); quit(2))
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _stub(src: String, base: Object) -> Object:
++	var sc := GDScript.new()
++	sc.source_code = src
++	sc.reload()
++	base.set_script(sc)
++	return base
++
++
++func _run() -> void:
++	for i in 30:
++		await physics_frame
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	var SN = load("res://fps/v68/survnet/survnet.gd")
++	var P: Vector3 = demo.player.global_position
++	var at: Vector3 = P + Vector3(1, 1, 0)
++	# ---- host ----
++	OS.set_environment("REACH_NET_V67", "host")
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "host"
++	var pd: Node = _stub("extends Node3D\nvar by_id := {}\n", Node3D.new())
++	demo.add_child(pd)
++	w.proxy_dir = pd
++	var px: Node3D = _stub("extends Node3D\nvar team := \"unsc\"\nvar alive := true\nvar id := -2003\n", Node3D.new())
++	pd.add_child(px)
++	pd.by_id[3] = px
++	px.global_position = P
++	w.remotes[7] = {"name": "J", "net_id": 3, "body": px, "hp": 100.0, "hit_t": []}
++	B.world = w
++	var sh = SN.new()
++	sh.game = demo
++	SN.node = sh
++	var sv = load("res://fps/v67/survival/surv.gd").new()
++	sv.game = demo
++	sv._burst(at, 12.0, 60.0, {"id": -3100}, false)
++	var host_hp := float(w.remotes[7].hp)
++	B.world = null
++	# ---- joiner ----
++	OS.set_environment("REACH_NET_V67", "join")
++	var sj = SN.new()
++	sj.game = demo
++	SN.node = sj
++	if demo.get("paused") == true:
++		demo.set_paused(false)
++	var h0 := float(demo.vitals.health)
++	sj._burst(at, 12.0, 60.0, false)
++	var h1 := float(demo.vitals.health)
++	OS.set_environment("REACH_NET_V67", "off")
++	SN.node = null
++	var ok: bool = host_hp < 100.0 and is_equal_approx(h0, h1)
++	print("RG5-6c %s: control '%s': host's hp record of the joiner 100 -> %.1f; joiner's own health %.1f -> %.1f (want: host falls, joiner's own copy takes nothing: one pool)" % ["PASS" if ok else "FAIL", OS.get_environment("REACH_SURVNET_CONTROL"), host_hp, h0, h1])
++	quit(0 if ok else 1)
+-- 
+2.43.0
+

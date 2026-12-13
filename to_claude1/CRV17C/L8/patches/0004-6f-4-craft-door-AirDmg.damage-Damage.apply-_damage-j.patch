@@ -1,0 +1,266 @@
+From 0e17b944eefd52be5da83f8a7f197133c1c57c5f Mon Sep 17 00:00:00 2001
+From: Claude2 <c2@local>
+Date: Sun, 13 Dec 2026 15:22:11 +0000
+Subject: [PATCH 04/11] 6f-4 craft door (AirDmg.damage -> Damage.apply ->
+ _damage); joiner pilot's own crash claimed to host; dropship hull_hp mirrors
+ AirDmg (one pool); RG5-8
+
+---
+ fps/actors/dropship/controller.gd  |  13 ++-
+ fps/combat/damage.gd               |   5 +-
+ fps/v66/crash/airdmg.gd            |   2 +-
+ fps/v68/survnet/survnet.gd         |  14 +++-
+ tests/v69dmg/rg5_08_pilot_crash.gd | 125 +++++++++++++++++++++++++++++
+ 5 files changed, 150 insertions(+), 9 deletions(-)
+ create mode 100644 tests/v69dmg/rg5_08_pilot_crash.gd
+
+diff --git a/fps/actors/dropship/controller.gd b/fps/actors/dropship/controller.gd
+index 23a2fb94..d37698b0 100644
+--- a/fps/actors/dropship/controller.gd
++++ b/fps/actors/dropship/controller.gd
+@@ -356,19 +356,24 @@ func v58_crash_tick(dt: float, closing: float, touching: int, wanted: float) ->
+ 		var soft := float(V58.value("craft","soft_share",0.0))*clampf((closing-soft_from)/maxf(below-soft_from,0.001),0.0,1.0) if soft_from<below else 0.0
+ 		if soft>0.0 and AirDmgV66.on():
+ 			AirDmgV66.damage(get_parent(), self, float(AirDmgV66.st(self).max)*soft, "collision", {"label": "Collision"})
++			var s_st6f: Dictionary = AirDmgV66.st(self)   # Step 6f-4 (RG5-8) on GROUNDHIT's soft hit: hull_hp mirrors the one AirDmg pool
++			hull_hp = hp_max * clampf(float(s_st6f.hp) / maxf(1.0, float(s_st6f.max)), 0.0, 1.0)
+ 			if not AirDmgV66.state(self) in ["ok"]:
+ 				return
+ 		elif soft>0.0:
+ 			hull_hp -= hp_max*soft
+ 		if closing>=below:
+-			hull_hp -= hp_max*(closing-below)/maxf(above-below,0.001)
+ 			if AirDmgV66.on():   # V66 CRASH (airdmg_v66): the same share of the one hull pool (a hard hit can disable the craft)
+ 				AirDmgV66.damage(get_parent(), self, float(AirDmgV66.st(self).max)*(closing-below)/maxf(above-below,0.001), "collision", {"label": "Collision"})
++				var a_st6f: Dictionary = AirDmgV66.st(self)   # Step 6f-4 (RG5-8): AirDmg is the ONE hull pool; hull_hp only mirrors it for the HUD (no second blow-up)
++				hull_hp = hp_max * clampf(float(a_st6f.hp) / maxf(1.0, float(a_st6f.max)), 0.0, 1.0)
+ 				if not AirDmgV66.state(self) in ["ok"]:
+ 					return
+-			if hull_hp<=0.0:
+-				blow_up(closing)
+-				return
++			else:
++				hull_hp -= hp_max*(closing-below)/maxf(above-below,0.001)
++				if hull_hp<=0.0:
++					blow_up(closing)
++					return
+ 		if float(V58.value("craft","crawl_on_hit",1.0))<0.5:   # GROUNDHIT (13 Dec 2026, Costa: "this automatic backing up feature that I really don't like ... we got to get rid of that"): a hit is a hit, the craft keeps flying on what speed the contact left it; no CRAWL, no push-out, no free throttle
+ 			flight_message = "HIT at %.0f m/s · hull %.0f%%"%[closing,float(AirDmgV66.st(self).hp)/maxf(1.0,float(AirDmgV66.st(self).max))*100.0 if AirDmgV66.on() else hull_hp/hp_max*100.0]
+ 			return
+diff --git a/fps/combat/damage.gd b/fps/combat/damage.gd
+index dec8a6eb..6cf1edc9 100644
+--- a/fps/combat/damage.gd
++++ b/fps/combat/damage.gd
+@@ -13,7 +13,8 @@
+ ## hit_table, damage_table and soldier_trace must not move by one milli-hp). LAN joiner: no local hit point changes (the host decides).
+ ##
+ ## Adapters this file owns (only they may write hp / shield): Soldier._apply_damage_6f (fps/merge02/soldier.gd); the player's Vitals.damage
+-## (on foot, fps/systems/vitals.gd) and FoeFire.hurt_seated / _player_down (seated, fps/v58/foefire_v58.gd).
++## (on foot, fps/systems/vitals.gd) and FoeFire.hurt_seated / _player_down (seated, fps/v58/foefire_v58.gd); VehDmg._apply_vehicle_6f (land vehicles,
++## + GearV67 wheel zones and CrewV58 wear inside it); AirDmg._damage (craft, + Engines); FortTurret.damage_body / take (fortress turrets).
+ ## Rule (6f-8, tools/rules/one_damage.py): no `.take_damage(` / `.hp -=` / `.shield -=` outside this file and its adapters.
+ class_name Damage
+ extends RefCounted
+@@ -23,6 +24,8 @@ const NetL := preload("res://fps/v67/net/loader.gd")
+ 
+ ## One target. Returns what the target took (hit points + shield) on solo / host; 0.0 when nothing was applied here.
+ static func apply(game, target, raw: float, kind: String, src: Dictionary, opts: Dictionary = {}) -> float:
++	if String(opts.get("pool", "")) == "craft":   # 6f-4: AirDmg.damage's door: the craft adapter (AirDmg._damage: the SurvNet claim first, then the hull)
++		return float(load("res://fps/v66/crash/airdmg.gd")._damage(game, target, raw, kind, src, String(opts.get("zone", "")), opts.get("at_local", Vector3.INF)))
+ 	if String(opts.get("pool", "")) == "vehicle":   # 6f-3: VehDmg.damage's door (a fortress turret, a craft or a land vehicle; never a soldier or the player)
+ 		return _vehicle(game, target, raw, kind, src, opts)
+ 	if target == null or not is_instance_valid(target):
+diff --git a/fps/v66/crash/airdmg.gd b/fps/v66/crash/airdmg.gd
+index 2b57f168..9bb696d1 100644
+--- a/fps/v66/crash/airdmg.gd
++++ b/fps/v66/crash/airdmg.gd
+@@ -128,7 +128,7 @@ static var prof_n := 0
+ 
+ static func damage(game, c, raw: float, cls: String, src: Dictionary, zone := "", at_local := Vector3.INF) -> float:
+ 	var t0 := Time.get_ticks_usec()
+-	var r := _damage(game, c, raw, cls, src, zone, at_local)
++	var r := float(preload("res://fps/combat/damage.gd").apply(game, c, raw, cls, src, {"pool": "craft", "zone": zone, "at_local": at_local}))   # Step 6f-4: the one damage call (its craft adapter is _damage below)
+ 	prof_us += Time.get_ticks_usec() - t0
+ 	prof_n += 1
+ 	return r
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 6a366df1..019841fd 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -583,7 +583,10 @@ static func claim_air(game, c, raw: float, cls: String, src: Dictionary, zone: S
+ 	if vn == null or vn.applying:
+ 		return false
+ 	var i: int = vn.index_of(c)
+-	if i < 0 or i == int(vn.own):
++	if i < 0:
++		return false
++	var mine: bool = i == int(vn.own)   # Step 6f-4 (RG5-8): the craft this joiner flies: its own collisions are worn here (the pilot's craft) AND told to the host
++	if mine and cls != "collision":
+ 		return false
+ 	if ctl("noairhit"):
+ 		return true
+@@ -597,7 +600,7 @@ static func claim_air(game, c, raw: float, cls: String, src: Dictionary, zone: S
+ 	b.put_utf8_string(String(src.get("label", "Hit")).left(24))
+ 	node._send(1, b, true)
+ 	node.stats.airhit_tx = int(node.stats.airhit_tx) + 1
+-	return true
++	return not mine
+ 
+ 
+ ## surv.drop_bomb (one line): the host's bomb, sent once
+@@ -1234,8 +1237,10 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 		why = "no such craft"
+ 	elif not is_finite(raw) or raw <= 0.0 or not lp.is_finite():
+ 		why = "bad numbers"
+-	elif not cls in ["small", "medium", "heavy", "blast", "missile", "plasma"]:
++	elif not cls in ["small", "medium", "heavy", "blast", "missile", "plasma", "collision"]:
+ 		why = "unknown class"
++	elif cls == "collision" and int((vn.drive.get(i, {}) as Dictionary).get("peer", -1)) != from:   # Step 6f-4 (RG5-8): only the craft's own pilot reports its collisions
++		why = "not his craft"
+ 	elif r == null or not is_instance_valid(r.get("body")):
+ 		why = "no body for that joiner"
+ 	elif (r.body as Node3D).global_position.distance_to((craft as Node3D).global_position) > float(val("airhit_reach_m", 600.0)) + _speed(craft) * 0.5:
+@@ -1255,6 +1260,9 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 	if raw > cap:
+ 		stats["airhit_capped"] = int(stats.get("airhit_capped", 0)) + 1
+ 	var nid: int = int(r.net_id)
++	if cls == "collision":   # Step 6f-4 (RG5-8): the joiner pilot's own crash, as the host's own pilot's (no team: a collision has no shooter), not clipped
++		AirDmg.damage(game, craft, raw, cls, {"label": label}, zone, lp if has_l else Vector3.INF)
++		return
+ 	AirDmg.damage(game, craft, minf(raw, cap), cls, {"team": "unsc", "id": -2000 - nid, "label": label}, zone, lp if has_l else Vector3.INF)
+ 
+ 
+diff --git a/tests/v69dmg/rg5_08_pilot_crash.gd b/tests/v69dmg/rg5_08_pilot_crash.gd
+new file mode 100644
+index 00000000..40f18ab2
+--- /dev/null
++++ b/tests/v69dmg/rg5_08_pilot_crash.gd
+@@ -0,0 +1,125 @@
++## RG5-8 (Step 6f-4, RB-G5): a joiner-flown craft's crash must reach the host, and a craft has ONE hull pool.
++##   arm A (joiner): REACH_NET_V67=join, the craft is the joiner's own (vehnet.own): a collision on it is worn here AND sent to the host
++##          (an OP_AIRHIT packet). Before 6f-4 SurvNet.claim_air skipped the own craft: no packet, the host's copy stayed whole.
++##   arm B (host): the same packet from the craft's pilot (vehnet.drive[i].peer) is applied to the host's copy (before: "unknown class").
++##   arm C (one pool): repeated 45 m/s scrapes with the collision share cut (AIRBAL-style, AirDmg takes 1/4): the old controller blew the craft
++##          up from its own hull_hp (100) while AirDmg's hull was still mostly whole; now hull_hp only mirrors AirDmg and no blow-up comes first.
++## One process, stand-ins for the session (records packets), the vehicle table and the world. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_08_pilot_crash.gd
++extends SceneTree
++
++const Air := preload("res://fps/v66/crash/airdmg.gd")
++var sent: Array = []
++
++
++class SessStub:
++	extends Node
++	var log: Array
++	func send(_to: int, data: PackedByteArray, _ch: int, _rel: bool) -> void:
++		log.append(data)
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_VEHNET_V67", "on")    # the LAN bats' values (tools/buildloop/bats_lan/SURVIVAL_JOIN.bat)
++	OS.set_environment("REACH_SURVNET_V68", "on")
++	create_timer(120.0).timeout.connect(func(): print("RG5-8 FAIL: watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _craft(parent: Node) -> CharacterBody3D:
++	var c: CharacterBody3D = load("res://fps/actors/dropship/controller.gd").new()
++	c.name = "RG5Craft"
++	parent.add_child(c)
++	return c
++
++
++func _game(nm: String) -> Node3D:
++	var sc := GDScript.new()
++	sc.source_code = "extends Node3D\nvar vehicles: Array = []\nvar aircraft: Array = []\n"
++	sc.reload()
++	var g := Node3D.new()
++	g.set_script(sc)
++	g.name = nm
++	root.add_child(g)
++	return g
++
++
++func _run() -> void:
++	var game := _game("RG5Game")
++	await physics_frame
++	var SN = load("res://fps/v68/survnet/survnet.gd")
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	if not Air.on():
++		print("RG5-8 FAIL: airdmg_v66 is off in data (the arms need it)")
++		quit(1)
++		return
++	# ---- arm A: joiner, own craft
++	OS.set_environment("REACH_NET_V67", "join")
++	var c: CharacterBody3D = _craft(game)
++	game.vehicles = [c]
++	var vn = VN.new()
++	vn.game = game
++	vn.list = [c]
++	vn.own = 0
++	VN.node = vn
++	var sn = SN.new()
++	sn.game = game
++	var ss := SessStub.new()
++	ss.log = sent
++	sn.session = ss
++	sn.keys = ["RG5Craft"]   # stand-in: the host's table already arrived (one row), so the joiner keeps the list as set
++	sn._last_n = 1
++	SN.node = sn
++	var hp0 := float(Air.st(c).hp)
++	Air.damage(game, c, 100.0, "collision", {"label": "Collision"})
++	var hp_a := float(Air.st(c).hp)
++	var ok_a: bool = sent.size() == 1 and hp_a < hp0
++	var on_a: bool = SN.on()
++	# ---- arm B: host applies the pilot's packet to its own copy
++	OS.set_environment("REACH_NET_V67", "host")
++	var game2 := _game("RG5Host")
++	var c2: CharacterBody3D = _craft(game2)
++	game2.vehicles = [c2]
++	sn.game = game2
++	var vn2 = VN.new()
++	vn2.game = game2
++	vn2.list = [c2]
++	vn2.drive = {0: {"peer": 7}}
++	VN.node = vn2
++	var body := Node3D.new()
++	game2.add_child(body)
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.remotes[7] = {"name": "J", "net_id": 3, "body": body, "hp": 100.0, "hit_t": []}
++	load("res://fps/v67/net/boot.gd").world = w
++	var ok_b := false
++	var hp_b0 := float(Air.st(c2).hp)
++	if sent.size() >= 1:
++		var b := StreamPeerBuffer.new()
++		b.data_array = sent[0]
++		b.seek(2)   # T_SURV, OP_AIRHIT
++		sn._host_airhit(7, b)
++		ok_b = float(Air.st(c2).hp) < hp_b0
++	var hp_b := float(Air.st(c2).hp)
++	# ---- arm C: one pool (solo)
++	OS.set_environment("REACH_NET_V67", "off")
++	VN.node = null
++	SN.node = null
++	load("res://fps/v67/net/boot.gd").world = null
++	var c3: CharacterBody3D = _craft(game)
++	var max3 := float(Air.st(c3).max)
++	var blew := -1
++	for i in 40:
++		c3.crash_cd = 0.0
++		var hp_before := float(Air.st(c3).hp)
++		c3.v58_crash_tick(0.016, 45.0, 1, 0.0)
++		Air.st(c3).hp = hp_before - (hp_before - float(Air.st(c3).hp)) * 0.25 if Air.state(c3) == "ok" else Air.st(c3).hp   # AirDmg takes 1/4 of its share (a collision bump < 1)
++		if int(c3.blowups) > 0:
++			blew = i
++			break
++		if Air.state(c3) != "ok":
++			break
++	var frac3 := float(Air.st(c3).hp) / maxf(1.0, max3)
++	var ok_c: bool = blew < 0 or frac3 <= 0.2
++	var ok: bool = ok_a and ok_b and ok_c
++	print("RG5-8 %s: A joiner own-craft collision: packets %d, local hull %.0f -> %.0f (survnet on %s); B host applies the pilot's claim: %.0f -> %.0f; C one pool: blow-up at scrape %d with AirDmg hull at %.0f %%" % ["PASS" if ok else "FAIL", sent.size(), hp0, hp_a, str(on_a), hp_b0, hp_b, blew, frac3 * 100.0])
++	quit(0 if ok else 1)
+-- 
+2.43.0
+
