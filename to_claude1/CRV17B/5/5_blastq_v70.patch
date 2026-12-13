@@ -1,0 +1,189 @@
+diff --git a/data/v70/blastq.json b/data/v70/blastq.json
+new file mode 100644
+index 00000000..8d52808e
+--- /dev/null
++++ b/data/v70/blastq.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 BLASTQ (CRV17B item 5): surv.gd _burst tests the radius (squared) before anything else per soldier. Exact: same soldiers, order and damage. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_BLASTQ_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "blastq_v70": true
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index 9ba5b8b5..27e2f325 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -20,6 +20,7 @@ const ShipPilot := preload("res://fps/v67/survival/ship_pilot.gd")
+ const BomberPilot := preload("res://fps/v67/survival/bomber_pilot.gd")
+ const BeetleDrive := preload("res://fps/v67/survival/beetle_drive.gd")
+ const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP (CRV17 item 3)
++const BlastQV70 := preload("res://fps/v70/blastq/blastq.gd")   # V70 BLASTQ (CRV17B item 5)
+ const PATH := "res://data/v67/survival_waves.json"
+ const NODE_NAME := "SurvivalV67"
+ 
+@@ -765,8 +766,12 @@ func _burst(at: Vector3, R: float, D: float, src: Dictionary, full_fx: bool) ->
+ 		else:
+ 			game.fx.impact(at, Vector3.UP, false, false)
+ 	var d = game.get("soldiers")
++	var bq := BlastQV70.on()   # V70 BLASTQ (CRV17B item 5): the radius first (squared), the rest only for soldiers inside it
++	var r2 := R * R   # x1.0001 below: a slack, so the old distance_to test stays the one that decides at the edge
+ 	if d != null:
+ 		for s in d.soldiers:
++			if bq and (not is_instance_valid(s) or (s as Node3D).global_position.distance_squared_to(at) > r2 * 1.0001):
++				continue
+ 			if not is_instance_valid(s) or not s.alive or String(s.team) == "cov":
+ 				continue
+ 			var dd: float = (s as Node3D).global_position.distance_to(at)
+diff --git a/fps/v70/blastq/blastq.gd b/fps/v70/blastq/blastq.gd
+new file mode 100644
+index 00000000..ae2274f1
+--- /dev/null
++++ b/fps/v70/blastq/blastq.gd
+@@ -0,0 +1,31 @@
++## V70 BLASTQ switch (CRV17B item 5; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
++## Env REACH_BLASTQ_V70=on|off wins; otherwise data/v70/blastq.json flags.blastq_v70 (true). Read once. Fiction: a video game.
++## surv.gd _burst (every Dragonfly bomb): the soldier pass did is_instance_valid, alive, String(team) and a distance for all ~200 soldiers before
++## the radius test. Rays (blastwall frac) were already only for soldiers inside the radius. On: squared distance first, the rest only inside the
++## radius; same soldiers, same order, same damage numbers (distance_to is still what the damage uses).
++extends RefCounted
++
++const PATH := "res://data/v70/blastq.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_BLASTQ_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("blastq_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
+diff --git a/tests/v70blastq/blastq.gd b/tests/v70blastq/blastq.gd
+new file mode 100644
+index 00000000..556360cc
+--- /dev/null
++++ b/tests/v70blastq/blastq.gd
+@@ -0,0 +1,108 @@
++## V70 BLASTQ gauge (CRV17B item 5). Headless: godot --headless --path . --script res://tests/v70blastq/blastq.gd [-- --control=off]
++## The real surv.gd _burst (Dragonfly bomb) on 200 stand-in soldiers spread over 600 x 600 m (half Amalgam), 300 bursts of radius 12 m at seeded points
++## (some right on soldiers), run once with the switch as set and once with it off on a fresh copy of the same field.
++##   EXACT  the same soldiers take the same damage numbers in the same order as the switch-off run.
++##   WORK   per burst, the team / alive checks ran only for soldiers inside the radius (reads of `team` <= soldiers within R, summed over bursts).
++## BENCH (info): usec per burst both ways. --control=off: env REACH_BLASTQ_V70=off: WORK 200 reads a burst -> FAIL. Fiction: a video game.
++extends SceneTree
++
++const BQ := preload("res://fps/v70/blastq/blastq.gd")
++
++
++func _stub(src: String) -> Object:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++var sol: Object
++var log_hits: Array = []
++
++
++func _field(seed_: int) -> Node3D:
++	var game := Node3D.new()
++	game.set_script(_stub("extends Node3D\nvar soldiers\nvar vehicles: Array = []\nvar aircraft: Array = []\nvar player = null\nfunc ground_vehicles(): return []\n"))
++	root.add_child(game)
++	var dir := Node.new()
++	dir.set_script(_stub("extends Node\nvar soldiers: Array = []\n"))
++	game.add_child(dir)
++	game.soldiers = dir
++	var rng := RandomNumberGenerator.new()
++	rng.seed = seed_
++	for i in 200:
++		var s := Node3D.new()
++		s.set_script(sol)
++		s.idx = i
++		s.gauge = self
++		game.add_child(s)
++		s.global_position = Vector3(rng.randf_range(-300, 300), 0, rng.randf_range(-300, 300))
++		if i % 2 == 0:
++			s._team = "cov"
++		dir.soldiers.append(s)
++	return game
++
++
++func hit(i: int, amt: float) -> void:
++	log_hits.append([i, amt])
++
++
++func _pass(sw: int) -> Dictionary:
++	BQ.override = sw
++	var game := _field(11)
++	var sv = load("res://fps/v67/survival/surv.gd").new()
++	sv.game = game
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 99
++	log_hits = []
++	var reads0 := 0
++	for s in game.soldiers.soldiers:
++		reads0 += int(s.reads)
++	var inside := 0
++	var t0 := Time.get_ticks_usec()
++	for i in 300:
++		var at := Vector3(rng.randf_range(-300, 300), 0.5, rng.randf_range(-300, 300))
++		if i % 3 == 0:
++			at = (game.soldiers.soldiers[rng.randi_range(0, 199)] as Node3D).global_position + Vector3(rng.randf_range(-6, 6), 0.5, rng.randf_range(-6, 6))
++		sv._burst(at, 12.0, 100.0, {}, false)
++	var us := float(Time.get_ticks_usec() - t0) / 300.0
++	var rng2 := RandomNumberGenerator.new()
++	rng2.seed = 99
++	for i in 300:   # count the soldiers inside each burst again (same points)
++		var at := Vector3(rng2.randf_range(-300, 300), 0.5, rng2.randf_range(-300, 300))
++		if i % 3 == 0:
++			at = (game.soldiers.soldiers[rng2.randi_range(0, 199)] as Node3D).global_position + Vector3(rng2.randf_range(-6, 6), 0.5, rng2.randf_range(-6, 6))
++		for s in game.soldiers.soldiers:
++			if (s as Node3D).global_position.distance_to(at) <= 12.0 * 1.01:
++				inside += 1
++	var reads := 0
++	for s in game.soldiers.soldiers:
++		reads += int(s.reads)
++	game.queue_free()
++	return {"hits": log_hits.duplicate(), "reads": reads - reads0, "inside": inside, "us": us}
++
++
++func _run() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	if off:
++		OS.set_environment("REACH_BLASTQ_V70", "off")
++	else:
++		OS.unset_environment("REACH_BLASTQ_V70")
++	BQ.reset()
++	var sw := 1 if BQ.on() else 0
++	print("BLASTQ gauge, %s: switch reads %s" % ["env REACH_BLASTQ_V70=off (red control)" if off else "env unset, data default", "ON" if sw == 1 else "OFF"])
++	sol = _stub("extends Node3D\nvar idx := 0\nvar gauge\nvar alive := true\nvar reads := 0\nvar _team := \"unsc\"\nvar team: String:\n\tget:\n\t\treads += 1\n\t\treturn _team\nfunc chest_pos() -> Vector3:\n\treturn global_position + Vector3(0, 1.2, 0)\nfunc take_damage(a, _b, _c, _d, _e):\n\tgauge.hit(idx, a)\n")
++	var ref := _pass(0)
++	var got := _pass(sw)
++	var exact_ok: bool = ref.hits == got.hits and got.hits.size() > 0
++	var work_ok: bool = int(got.reads) <= int(got.inside)
++	print("BLASTQ EXACT: %d damage events vs %d with the switch off, identical (soldier, amount, order) %s -> %s" % [got.hits.size(), ref.hits.size(), str(ref.hits == got.hits), "PASS" if exact_ok else "FAIL"])
++	print("BLASTQ WORK: team/alive checks %d over 300 bursts (soldiers within the radius: %d; switch-off run: %d) -> %s" % [int(got.reads), int(got.inside), int(ref.reads), "PASS" if work_ok else "FAIL"])
++	print("BLASTQ BENCH usec per burst (200 stand-ins, cloud CPU): switch off %.1f, this run %.1f" % [float(ref.us), float(got.us)])
++	var ok: bool = exact_ok and work_ok
++	print("BLASTQ RESULT %s" % ("PASS" if ok else "FAIL" + ("" if exact_ok else " EXACT") + ("" if work_ok else " WORK")))
++	quit(0 if ok else 1)
