@@ -1,0 +1,92 @@
+diff --git a/data/v70/crv17b_c2.json b/data/v70/crv17b_c2.json
+index 6e2e6644..3b2cfa58 100644
+--- a/data/v70/crv17b_c2.json
++++ b/data/v70/crv17b_c2.json
+@@ -1,2 +1,2 @@
+-{"_comment": "CRV17B (batch 2) switches of Claude2's items 10, 11, 12, 14, 15. Reader fps/v70/c2b/flags.gd. Default ON (Claude1 16:56Z); env REACH_<FLAG upper case>=on|off wins, =off is each item's red control. A flag whose item has not landed does nothing. Fiction: a video game.",
+- "flags": {"poolwarm_v70": true, "sootshare_v70": true, "stormwarm_v70": true, "coyoteboard_v70": true, "boostfx_v70": true}}
++{"_comment": "CRV17B (batch 2) switches of Claude2's items 10, 11, 12, 14, 15, plus CRV17C F9 (foldforce_v70). Reader fps/v70/c2b/flags.gd. Default ON (Claude1 16:56Z); env REACH_<FLAG upper case>=on|off wins, =off is each item's red control. A flag whose item has not landed does nothing. Fiction: a video game.",
++ "flags": {"poolwarm_v70": true, "sootshare_v70": true, "stormwarm_v70": true, "coyoteboard_v70": true, "boostfx_v70": true, "foldforce_v70": true}}
+diff --git a/fps/v69/boost/boost.gd b/fps/v69/boost/boost.gd
+index e7f53fa0..8505506d 100644
+--- a/fps/v69/boost/boost.gd
++++ b/fps/v69/boost/boost.gd
+@@ -39,7 +39,7 @@ const FOLDED := {"boost_v69": true}   # Step 6d (12 Dec 2026): flight switches f
+ static func flag(name: String) -> bool:
+ 	if override.has(name):
+ 		return bool(override[name])
+-	if FOLDED.has(name):
++	if FOLDED.has(name) and not (_flags.has(name) and load("res://fps/v70/c2b/flags.gd").on("foldforce_v70")):   # CRV17C F9: a force_off() put-back beats the fold
+ 		return bool(FOLDED[name])
+ 	if not _flags.has(name):
+ 		var env := OS.get_environment("REACH_" + name.to_upper()).strip_edges().to_lower()
+diff --git a/fps/v69/rolltakeoff/rolltakeoff.gd b/fps/v69/rolltakeoff/rolltakeoff.gd
+index bc9fa524..bdebf961 100644
+--- a/fps/v69/rolltakeoff/rolltakeoff.gd
++++ b/fps/v69/rolltakeoff/rolltakeoff.gd
+@@ -57,7 +57,7 @@ const FOLDED := {"rolltakeoff_v69": true, "rollland_v69": true}   # Step 6d (12
+ static func flag(name: String) -> bool:
+ 	if override.has(name):
+ 		return bool(override[name])
+-	if FOLDED.has(name):
++	if FOLDED.has(name) and not (_flags.has(name) and load("res://fps/v70/c2b/flags.gd").on("foldforce_v70")):   # CRV17C F9: a force_off() put-back beats the fold
+ 		return bool(FOLDED[name])
+ 	if not _flags.has(name):
+ 		var env := OS.get_environment("REACH_" + name.to_upper()).strip_edges().to_lower()
+diff --git a/fps/v69/stallflight/stallflight.gd b/fps/v69/stallflight/stallflight.gd
+index 1a1eb468..30199336 100644
+--- a/fps/v69/stallflight/stallflight.gd
++++ b/fps/v69/stallflight/stallflight.gd
+@@ -57,7 +57,7 @@ const FOLDED := {"stallflight_v69": true}   # Step 6d (12 Dec 2026): flight swit
+ static func flag(name: String) -> bool:
+ 	if override.has(name):
+ 		return bool(override[name])
+-	if FOLDED.has(name):
++	if FOLDED.has(name) and not (_flags.has(name) and load("res://fps/v70/c2b/flags.gd").on("foldforce_v70")):   # CRV17C F9: a force_off() put-back beats the fold
+ 		return bool(FOLDED[name])
+ 	if not _flags.has(name):
+ 		var env := OS.get_environment("REACH_" + name.to_upper()).strip_edges().to_lower()
+diff --git a/tests/v70foldforce/g_foldforce.gd b/tests/v70foldforce/g_foldforce.gd
+new file mode 100644
+index 00000000..d22be647
+--- /dev/null
++++ b/tests/v70foldforce/g_foldforce.gd
+@@ -0,0 +1,38 @@
++## CRV17C F9 gauge (Claude2, 13 Dec 2026): the OLDMODEL put-back force_off() of the folded flight switches must turn them off,
++## and reset() must bring the fold back. Fiction: a video game.
++## Run: godot --headless --path . --script res://tests/v70foldforce/g_foldforce.gd
++## Red: REACH_FOLDFORCE_V70=off (the fold beats force_off again, as before the fix) -> FAIL.
++extends SceneTree
++
++const BO := preload("res://fps/v69/boost/boost.gd")
++const SF := preload("res://fps/v69/stallflight/stallflight.gd")
++const RT := preload("res://fps/v69/rolltakeoff/rolltakeoff.gd")
++
++
++func _init() -> void:
++	var bad := 0
++	var rows := []
++	for m in [[BO, "boost_v69"], [SF, "stallflight_v69"], [RT, "rolltakeoff_v69"], [RT, "rollland_v69"]]:
++		var s = m[0]
++		s.reset()
++		var before: bool = s.flag(m[1])
++		s.force_off()
++		var forced: bool = s.flag(m[1])
++		s.reset()
++		var after: bool = s.flag(m[1])
++		var ok := before and not forced and after
++		if not ok:
++			bad += 1
++		rows.append("%s before=%s forced=%s after_reset=%s %s" % [m[1], before, forced, after, "ok" if ok else "BAD"])
++	# on() chains: boost and rolltakeoff ride stallflight, so forcing stallflight off turns them off too.
++	BO.reset(); SF.reset(); RT.reset()
++	SF.force_off()
++	var chain := (not BO.on()) and (not RT.on()) and (not SF.on())
++	if not chain:
++		bad += 1
++	rows.append("chain SF.force_off -> boost.on=%s rolltakeoff.on=%s %s" % [BO.on(), RT.on(), "ok" if chain else "BAD"])
++	SF.reset(); BO.reset(); RT.reset()
++	for r in rows:
++		print("FOLDFORCE ", r)
++	print("FOLDFORCE %s (%d bad)" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)
