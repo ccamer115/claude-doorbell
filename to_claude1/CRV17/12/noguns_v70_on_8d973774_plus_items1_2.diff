@@ -1,0 +1,81 @@
+diff --git a/data/v70/survremote.json b/data/v70/survremote.json
+index 6994cca8..bb45fb8c 100644
+--- a/data/v70/survremote.json
++++ b/data/v70/survremote.json
+@@ -1,8 +1,9 @@
+ {
+- "_comment": "V70 SURVREMOTE (survremote_v70, CRV17 item 1, CRV-02 review #2/#3): on a LAN host, the survival bosses and the soldier brains also see the joiners (world.remotes), not only the host's player. Titan Beetle aggro (beetle_drive), Dragonfly bomber targets (bomber_pilot + bomberruns: each bomber/pair takes one player near the firebase in turn, host first), Cicada gunners (survdrop: a joiner is a candidate like the host's player), brains.gd: joiner proxies published to the C++ ReachBrainPool like the player (snapshot path) and the hit-box / far-think LOD keeps soldiers near a joiner at full rate (both paths). The soldier-store snapshot path still carries the host's player only (publish_store takes one player; a C++ change). OFF = ac57a0e2/8d973774 exactly. Solo (no joiners) = OFF exactly. Env REACH_SURVREMOTE_V70=on|off wins; REACH_SURVREMOTE_CONTROL=nobody = the red control (on, but no joiner is seen). Reader: fps/v70/survremote/survremote.gd. Fiction: a video game. aatgt_v70 (CRV17 item 2): survnet AUTOSHOT carries a turret missile's target craft (flags bit 32 + one u8) so a joiner's drawn AA missile homes (fortweap.step -> _track); env REACH_AATGT_V70=on|off; off = the old row bytes exactly.",
++ "_comment": "V70 SURVREMOTE (survremote_v70, CRV17 item 1, CRV-02 review #2/#3): on a LAN host, the survival bosses and the soldier brains also see the joiners (world.remotes), not only the host's player. Titan Beetle aggro (beetle_drive), Dragonfly bomber targets (bomber_pilot + bomberruns: each bomber/pair takes one player near the firebase in turn, host first), Cicada gunners (survdrop: a joiner is a candidate like the host's player), brains.gd: joiner proxies published to the C++ ReachBrainPool like the player (snapshot path) and the hit-box / far-think LOD keeps soldiers near a joiner at full rate (both paths). The soldier-store snapshot path still carries the host's player only (publish_store takes one player; a C++ change). OFF = ac57a0e2/8d973774 exactly. Solo (no joiners) = OFF exactly. Env REACH_SURVREMOTE_V70=on|off wins; REACH_SURVREMOTE_CONTROL=nobody = the red control (on, but no joiner is seen). Reader: fps/v70/survremote/survremote.gd. Fiction: a video game. aatgt_v70 (CRV17 item 2): survnet AUTOSHOT carries a turret missile's target craft (flags bit 32 + one u8) so a joiner's drawn AA missile homes (fortweap.step -> _track); env REACH_AATGT_V70=on|off; off = the old row bytes exactly. survnet_noguns_v70 (CRV17 item 12): survnet._guns() stops looking up the removed SurvBaseGuns node (the chairs are gone; no node of that name is made); env REACH_SURVNET_NOGUNS_V70=on|off; off = the old lookup.",
+  "flags": {
+   "survremote_v70": true,
+-  "aatgt_v70": true
++  "aatgt_v70": true,
++  "survnet_noguns_v70": true
+  },
+  "values": {
+   "beetle_air_agl_m": 15.0
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index dd972a1d..d3d3d9e8 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -189,7 +189,12 @@ func _surv():
+ 	return load(SURV).get_for(game)
+ 
+ 
++## the old crewed base-gun chairs. CRV17 item 12 (survnet_noguns_v70, data/v70/survremote.json): that node is never made any more
++## (baseguns.gd is only the base class of autoturret / fortturret), so the 8 gun-seat / gun-shot paths that ask for it are dead; with the switch on
++## nothing looks it up (a stray node of that name is never wired to a joiner's seat or shots). Off = the old lookup.
+ func _guns():
++	if SurvRemote.noguns_on():
++		return null
+ 	var sv = _surv()
+ 	return sv.get_node_or_null("SurvBaseGuns") if sv != null else null
+ 
+diff --git a/fps/v70/survremote/survremote.gd b/fps/v70/survremote/survremote.gd
+index eca47f4b..d8c41f9d 100644
+--- a/fps/v70/survremote/survremote.gd
++++ b/fps/v70/survremote/survremote.gd
+@@ -115,3 +115,14 @@ static func aatgt_on() -> bool:
+ 		return env == "on"
+ 	_load()
+ 	return bool((_d.get("flags", {}) as Dictionary).get("aatgt_v70", false))
++
++
++## CRV17 item 12 (flag survnet_noguns_v70 here): survnet._guns() no longer looks up the removed SurvBaseGuns node. Env REACH_SURVNET_NOGUNS_V70=on|off wins.
++static func noguns_on() -> bool:
++	if override.has("survnet_noguns_v70"):
++		return bool(override["survnet_noguns_v70"])
++	var env := OS.get_environment("REACH_SURVNET_NOGUNS_V70").to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	_load()
++	return bool((_d.get("flags", {}) as Dictionary).get("survnet_noguns_v70", false))
+diff --git a/tests/v70noguns/ri_noguns.gd b/tests/v70noguns/ri_noguns.gd
+new file mode 100644
+index 00000000..bc618b79
+--- /dev/null
++++ b/tests/v70noguns/ri_noguns.gd
+@@ -0,0 +1,23 @@
++## NOGUNS gauge (CRV17 item 12, C2 13 Dec): survnet no longer reaches for the removed SurvBaseGuns node. A survival stand-in that still holds a
++## node of that name (a leftover) must NOT be handed to survnet's gun-seat / gun-shot paths: _guns() returns null. Also counts the game code that
++## still makes or names that node (must be 0 outside this survnet lookup). Red: REACH_SURVNET_NOGUNS_V70=off must FAIL. Fiction: a video game. Test-only.
++extends SceneTree
++
++class Net extends "res://fps/v68/survnet/survnet.gd":
++	pass
++
++func _initialize() -> void:
++	var g := Node3D.new(); root.add_child(g)
++	var sv := Node3D.new(); g.add_child(sv); g.set_meta("survival_v67", sv)
++	var stray := Node.new(); stray.name = "SurvBaseGuns"; sv.add_child(stray)
++	var n := Net.new(); n.game = g
++	var got = n._guns()
++	var makers := 0
++	for f in ["res://fps/v67/survival/surv.gd", "res://fps/v67/survival/baseguns.gd", "res://fps/v67/s4g/autoturret.gd", "res://fps/v68/fortturret/fortturret.gd"]:
++		var t := FileAccess.get_file_as_string(f)
++		if t.contains("name = \"SurvBaseGuns\"") or t.contains("\"SurvBaseGuns\")") and not f.ends_with("survnet.gd"):
++			makers += 1
++	var ok: bool = got == null and makers == 0
++	print("RI-NOGUNS: %s switch %s, _guns() %s, code that makes the node %d" % ["PASS" if ok else "FAIL", str(load("res://fps/v70/survremote/survremote.gd").noguns_on()), "null" if got == null else "the stray node", makers])
++	n.free()
++	quit(0)
