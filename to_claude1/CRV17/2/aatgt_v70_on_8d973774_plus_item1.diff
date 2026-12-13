@@ -1,0 +1,236 @@
+diff --git a/data/v70/survremote.json b/data/v70/survremote.json
+index e34f91cd..6994cca8 100644
+--- a/data/v70/survremote.json
++++ b/data/v70/survremote.json
+@@ -1,9 +1,10 @@
+ {
+- "_comment": "V70 SURVREMOTE (survremote_v70, CRV17 item 1, CRV-02 review #2/#3): on a LAN host, the survival bosses and the soldier brains also see the joiners (world.remotes), not only the host's player. Titan Beetle aggro (beetle_drive), Dragonfly bomber targets (bomber_pilot + bomberruns: each bomber/pair takes one player near the firebase in turn, host first), Cicada gunners (survdrop: a joiner is a candidate like the host's player), brains.gd: joiner proxies published to the C++ ReachBrainPool like the player (snapshot path) and the hit-box / far-think LOD keeps soldiers near a joiner at full rate (both paths). The soldier-store snapshot path still carries the host's player only (publish_store takes one player; a C++ change). OFF = ac57a0e2/8d973774 exactly. Solo (no joiners) = OFF exactly. Env REACH_SURVREMOTE_V70=on|off wins; REACH_SURVREMOTE_CONTROL=nobody = the red control (on, but no joiner is seen). Reader: fps/v70/survremote/survremote.gd. Fiction: a video game.",
++ "_comment": "V70 SURVREMOTE (survremote_v70, CRV17 item 1, CRV-02 review #2/#3): on a LAN host, the survival bosses and the soldier brains also see the joiners (world.remotes), not only the host's player. Titan Beetle aggro (beetle_drive), Dragonfly bomber targets (bomber_pilot + bomberruns: each bomber/pair takes one player near the firebase in turn, host first), Cicada gunners (survdrop: a joiner is a candidate like the host's player), brains.gd: joiner proxies published to the C++ ReachBrainPool like the player (snapshot path) and the hit-box / far-think LOD keeps soldiers near a joiner at full rate (both paths). The soldier-store snapshot path still carries the host's player only (publish_store takes one player; a C++ change). OFF = ac57a0e2/8d973774 exactly. Solo (no joiners) = OFF exactly. Env REACH_SURVREMOTE_V70=on|off wins; REACH_SURVREMOTE_CONTROL=nobody = the red control (on, but no joiner is seen). Reader: fps/v70/survremote/survremote.gd. Fiction: a video game. aatgt_v70 (CRV17 item 2): survnet AUTOSHOT carries a turret missile's target craft (flags bit 32 + one u8) so a joiner's drawn AA missile homes (fortweap.step -> _track); env REACH_AATGT_V70=on|off; off = the old row bytes exactly.",
+  "flags": {
+-  "survremote_v70": true
++  "survremote_v70": true,
++  "aatgt_v70": true
+  },
+  "values": {
+   "beetle_air_agl_m": 15.0
+  }
+-}
++}
+\ No newline at end of file
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 03c58f29..dd972a1d 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -42,6 +42,8 @@ const AUTO_NODE := "S4gAutoTurrets"
+ const FORT_NODE := "FortTurretsV68"
+ const FT_PATH := "res://fps/v68/fortturret/loader.gd"
+ const F_HIDDEN := 16
++const AS_TGT := 32       ## V70 AATGT (CRV17 item 2): AUTOSHOT flags bit: one more u8 after the velocity = the round's target craft (1+i ship i, 101+i bomber i; 0 none)
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 AATGT switch (aatgt_v70) lives in data/v70/survremote.json
+ const DATA := "res://data/v68/survnet.json"
+ const L := preload("res://fps/v67/net/loader.gd")
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
+@@ -83,6 +85,7 @@ var _t0_ms := 0
+ var tur_fired := 0                  ## host: every turret shot seen (the turrets' own shots counters)
+ var tur_shots_tx := 0               ## host: shots sent in AUTOSHOT
+ var tur_drawn := 0                  ## joiner: AUTOSHOT shots drawn
++var tur_tgt_rx := 0                 ## joiner: V70 AATGT drawn missiles given the host's target
+ var tur_kind := {}                  ## joiner: drawn rounds by FORTWEAP weapon (TUR-WEAPONS)
+ var tur_tx := {"tick": -1, "yaw": []}   ## host: the last AUTOGUNS sent (host tick, yaw deg per turret, unquantized)
+ var tur_rx_tick := -1               ## joiner: the newest AUTOGUNS host tick applied
+@@ -1391,6 +1394,11 @@ func _tur_host(dt: float) -> void:
+ 			if not e.is_empty():
+ 				e["src"] = 1 if fort else 0
+ 				e["slot"] = k - al.size() if fort else k
++				if SurvRemote.aatgt_on():   # V70 AATGT: the missile's target goes with it so the joiner's drawn missile homes too
++					var tc := _craft_code(t.get("target"))
++					if tc > 0:
++						e.flags = int(e.flags) | AS_TGT
++						e["tc"] = tc
+ 				shots.append(e)
+ 	if send and not shots.is_empty():
+ 		var n := mini(shots.size(), 64)
+@@ -1403,6 +1411,8 @@ func _tur_host(dt: float) -> void:
+ 			sb.put_u8(int(e.flags))
+ 			_put_v3(sb, e.o)
+ 			_put_v3(sb, e.v)
++			if int(e.flags) & AS_TGT != 0:
++				sb.put_u8(int(e.tc))
+ 		_to_all(sb, true)   # reliable, as the base guns' drawn shots (OP_SHOT h->c): the shot count must match
+ 		tur_shots_tx += n
+ 	_tur_t += dt
+@@ -1470,6 +1480,33 @@ func _tur_shot_fort(t: Dictionary, FT) -> Dictionary:
+ 
+ # ---- joiner ------------------------------------------------------------------------------------------------------------------------------------------
+ 
++## V70 AATGT: a craft as a byte both ends agree on (the survival pools are built in the same order on host and joiner): 1+i ship i, 101+i bomber i, 0 none
++func _craft_code(n) -> int:
++	if n == null or not is_instance_valid(n):
++		return 0
++	var sv = _surv()
++	if sv == null:
++		return 0
++	for i in mini((sv.ships as Array).size(), 100):
++		if sv.ships[i].c == n:
++			return 1 + i
++	for i in mini((sv.bombers as Array).size(), 100):
++		if sv.bombers[i].c == n:
++			return 101 + i
++	return 0
++
++
++func _craft_of(code: int):
++	var sv = _surv()
++	if sv == null or code <= 0:
++		return null
++	var i := code - 1 if code <= 100 else code - 101
++	var lst: Array = sv.ships if code <= 100 else sv.bombers
++	if i < 0 or i >= lst.size() or lst[i].c == null or not is_instance_valid(lst[i].c):
++		return null
++	return lst[i].c
++
++
+ ## the drawn rounds fly on my copies (their own _physics_process returns on a mirror, so their rounds and tracers are ticked here)
+ func _tur_join(dt: float) -> void:
+ 	if not mirror():
+@@ -1560,6 +1597,8 @@ func _join_autoshot(b: StreamPeerBuffer) -> void:
+ 	var rows: Array = []
+ 	for i in n:
+ 		rows.append([r.u8(), r.u8(), r.u8(), _get_v3(r), _get_v3(r)])
++		if int(rows[i][2]) & AS_TGT != 0:   # V70 AATGT: the target byte (only sent with the bit)
++			rows[i].append(r.u8())
+ 	if not r.ok:
+ 		return
+ 	var na = _tur_node(AUTO_NODE)
+@@ -1596,6 +1635,11 @@ func _join_autoshot(b: StreamPeerBuffer) -> void:
+ 			rd.cfg = FortWeap.weapon_cfg(c, fwk)
+ 			if fwk == "shell" or fwk == "missile":   # drawn shells fly until they land, missiles until their fuel is out (as on the host)
+ 				rd.left = float(rd.cfg.get("life_s" if fwk == "shell" else "fuel_s", rd.left))
++			if fwk == "missile" and (e as Array).size() > 5:   # V70 AATGT: home on the same craft as the host's missile (fortweap.step -> _track)
++				var tn = _craft_of(int(e[5]))
++				if tn != null:
++					rd["tgt"] = tn
++					tur_tgt_rx += 1
+ 		if fort:
+ 			rd["ft"] = slot
+ 			rd["o"] = o
+diff --git a/fps/v70/survremote/survremote.gd b/fps/v70/survremote/survremote.gd
+index 2afaeeff..eca47f4b 100644
+--- a/fps/v70/survremote/survremote.gd
++++ b/fps/v70/survremote/survremote.gd
+@@ -103,3 +103,15 @@ static func bomber_pick(tp: Vector3, F: Vector3, host_in: bool, turn: int) -> Ve
+ 	if pick != tp or not host_in:
+ 		stats.bomber_on_remote += 1
+ 	return pick
++
++
++## V70 AATGT (CRV17 item 2, flag aatgt_v70 here): survnet sends a fortress / auto turret missile's target craft with its AUTOSHOT row so the joiner's
++## drawn missile homes like the host's. Env REACH_AATGT_V70=on|off wins. Both machines must agree (the row grows by a byte with the bit).
++static func aatgt_on() -> bool:
++	if override.has("aatgt_v70"):
++		return bool(override["aatgt_v70"])
++	var env := OS.get_environment("REACH_AATGT_V70").to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	_load()
++	return bool((_d.get("flags", {}) as Dictionary).get("aatgt_v70", false))
+diff --git a/tests/v70aatgt/ri_aatgt.gd b/tests/v70aatgt/ri_aatgt.gd
+new file mode 100644
+index 00000000..85149359
+--- /dev/null
++++ b/tests/v70aatgt/ri_aatgt.gd
+@@ -0,0 +1,94 @@
++## AATGT gauge (CRV17 item 2, C2 13 Dec): a turret missile the host fires at a craft reaches the joiner with its target, so the drawn missile homes.
++## In one process: the REAL survnet host path (_tur_host -> _tur_shot_auto -> the AUTOSHOT row) with the buffer caught at _to_all, fed into the
++## REAL joiner path (_join_autoshot) on a second survnet with its own survival stand-in (the same pools, other nodes). PASS = the drawn missile's
++## tgt is the joiner's copy of the same craft (bomber 2 here) AND it turns toward it on fortweap.step. Red: REACH_AATGT_V70=off must FAIL
++## (row without the target byte: tgt null, flies straight). Fiction: a video game. Test-only.
++extends SceneTree
++
++const SN := preload("res://fps/v68/survnet/survnet.gd")
++const FW := preload("res://fps/v69/fortweap/fortweap.gd")
++
++class Pilot extends RefCounted:
++	var c: Node3D
++
++class FakeSurv extends Node3D:
++	var ships: Array = []
++	var bombers: Array = []
++
++class FakeAuto extends Node3D:
++	var rounds: Array = []
++	var tur: Array = []
++	var _air: Array = []
++	var game = null
++	func _look(d: Vector3) -> Basis:
++		return Basis.looking_at(d)
++	func _track(r: Dictionary) -> Vector3:   # autoturret._track: the target's place (air list match skipped)
++		var e = r.get("tgt")
++		return (e as Node3D).global_position if e != null and is_instance_valid(e) else Vector3.INF
++
++class Net extends "res://fps/v68/survnet/survnet.gd":
++	var caught: Array = []
++	var fake_world = null
++	func _world():
++		return fake_world
++	func _to_all(b: StreamPeerBuffer, _reliable: bool, _skip := -1) -> void:
++		caught.append(b)
++
++class FakeWorld extends Node:
++	var remotes := {2: {}}
++
++func _side(nm: String) -> Array:
++	var g := Node3D.new(); g.name = nm; root.add_child(g)
++	var sv := FakeSurv.new(); sv.name = "Surv"; g.add_child(sv)
++	g.set_meta("survival_v67", sv)
++	for i in 4:
++		var p := Pilot.new(); p.c = Node3D.new(); sv.add_child(p.c); p.c.global_position = Vector3(400.0 + i * 50.0, 300.0, 600.0); sv.ships.append(p)
++		var q := Pilot.new(); q.c = Node3D.new(); sv.add_child(q.c); q.c.global_position = Vector3(-500.0 + i * 40.0, 250.0, 800.0); sv.bombers.append(q)
++	var au := FakeAuto.new(); au.name = SN.AUTO_NODE; sv.add_child(au)
++	return [g, sv, au]
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _run() -> void:
++	var H := _side("HostGame"); var J := _side("JoinGame")
++	var hau: FakeAuto = H[2]
++	var pn := Node3D.new(); hau.add_child(pn)
++	var mz := Node3D.new(); pn.add_child(mz); mz.position = Vector3(0, 2, 0)
++	var target: Node3D = H[1].bombers[2].c
++	hau.tur = [{"cfg": {"round": "missile", "speed_mps": 70.0, "range_m": 900.0}, "pitch": pn, "muzzles": [mz], "muz_idx": 1, "fwd_sign": 1.0, "shots": 1, "target": target}]
++	var jau: FakeAuto = J[2]
++	jau.tur = [{"cfg": {"round": "missile", "speed_mps": 70.0, "range_m": 900.0}}]
++	var host := Net.new(); host.game = H[0]; host.fake_world = FakeWorld.new(); root.add_child(host.fake_world); root.add_child(host)
++	host._tur_host(0.0)
++	var fails: Array = []
++	if host.caught.is_empty():
++		fails.append("host sent no AUTOSHOT")
++	var joiner := Net.new(); joiner.game = J[0]; root.add_child(joiner)
++	var tgt_ok := false
++	var turned := 0.0
++	if not host.caught.is_empty():
++		var b: StreamPeerBuffer = host.caught[0]
++		b.seek(2)   # T_SURV, OP_AUTOSHOT
++		joiner._join_autoshot(b)
++		if jau.rounds.is_empty():
++			fails.append("joiner drew nothing")
++		else:
++			var r: Dictionary = jau.rounds.back()
++			var want: Node3D = J[1].bombers[2].c
++			tgt_ok = r.get("tgt") == want
++			if not tgt_ok:
++				fails.append("drawn %s missile tgt %s (want the joiner's bomber 2)" % [String(r.get("fw", "?")), str(r.get("tgt"))])
++			else:
++				var a: Vector3 = r.p
++				var d0: Vector3 = (r.v as Vector3).normalized()
++				r["age"] = 1.0
++				jau.game = J[0]
++				for k in 10:
++					FW.step(jau, r, a, 1.0 / 60.0)
++				turned = rad_to_deg(d0.angle_to((r.v as Vector3).normalized()))
++				if turned < 1.0:
++					fails.append("missile did not turn (%.2f deg)" % turned)
++	print("RI-AATGT: %s switch %s, rows %d, tgt on joiner %s, turned %.1f deg in 10 ticks%s" % ["PASS" if fails.is_empty() else "FAIL", str(load("res://fps/v70/survremote/survremote.gd").aatgt_on()),
++		host.caught.size(), str(tgt_ok), turned, "" if fails.is_empty() else " | " + "; ".join(fails)])
++	quit(0)
