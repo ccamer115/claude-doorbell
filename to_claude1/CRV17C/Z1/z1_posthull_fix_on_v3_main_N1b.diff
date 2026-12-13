@@ -1,0 +1,77 @@
+diff --git a/fps/v61/r7/posts_r7.gd b/fps/v61/r7/posts_r7.gd
+index 539832d8..616cb07e 100644
+--- a/fps/v61/r7/posts_r7.gd
++++ b/fps/v61/r7/posts_r7.gd
+@@ -21,7 +21,7 @@ static func _on_r7_floor(p: Vector3) -> bool:
+ 	if p.y < -2.0 or p.y > 125.0:   # section A's floors run from the main deck (y 0) to the gate decks (y 119): anything below or above is not on them (CHK2-FLOOR-A B2: boarders spawned 57-133 m under the deck)
+ 		return false
+ 	var hb: Node = s.get_node_or_null("Hull/outer_hull")
+-	if hb != null and not ((hb as MeshInstance3D).global_transform * (hb as MeshInstance3D).mesh.get_aabb()).has_point(p):
++	if hb != null and ((hb as MeshInstance3D).mesh == null or not ((hb as MeshInstance3D).global_transform * (hb as MeshInstance3D).mesh.get_aabb()).has_point(p)):   # CRV17C Z1: a hull whose mesh the desert let go (crv13_hangarstrip) is not r7's floor
+ 		return false
+ 	var lab := R7.room_at(p)
+ 	if not (lab in SECTION or lab == "" or lab == "room_barracks"):   # "" and room_barracks: the gate throats' floor (the coarse labels)
+diff --git a/tests/v70z1/run_z1.sh b/tests/v70z1/run_z1.sh
+new file mode 100755
+index 00000000..abc09355
+--- /dev/null
++++ b/tests/v70z1/run_z1.sh
+@@ -0,0 +1,6 @@
++#!/bin/bash
++# run_z1.sh <godot> <tree>: PASS = the gauge line says OK and posts_r7.gd printed 0 SCRIPT ERROR lines
++L=$(cd "$2" && timeout 120 "$1" --headless --path . -s res://tests/v70z1/z1_posthull_gauge.gd 2>&1)
++N=$(echo "$L" | grep -A2 "SCRIPT ERROR" | grep -c "posts_r7.gd")
++echo "$L" | grep -a "Z1 GAUGE\|SCRIPT ERROR\|posts_r7.gd" | head -6
++if echo "$L" | grep -q "Z1 GAUGE.*-> OK" && [ "$N" = 0 ]; then echo "Z1 RESULT PASS (posts_r7 errors=0)"; exit 0; else echo "Z1 RESULT FAIL (posts_r7 errors=$N)"; exit 1; fi
+diff --git a/tests/v70z1/z1_posthull_gauge.gd b/tests/v70z1/z1_posthull_gauge.gd
+new file mode 100644
+index 00000000..d6233a04
+--- /dev/null
++++ b/tests/v70z1/z1_posthull_gauge.gd
+@@ -0,0 +1,46 @@
++## CRV17C Z1 gauge: posts_r7.gd:24 after the CRV17B-13 hangar strip (crv13_hangarstrip, in v3).
++## Builds a stand-in r7 ship (Hull/outer_hull = a MeshInstance3D with a box mesh), registers it as R7's scene the way r7_scene does, lowers it 6 km
++## as desert_game_node._hide_ship does, runs the REAL fps/v70/crv/hangarstrip13.gd strip on it (env forced on), then asks posts_r7 for a desert
++## spawn spot (director.gd:281 path) and for the floor test directly.
++## PASS = place() hands back the asked spot and _on_r7_floor returns false, with no SCRIPT ERROR (the runner run_z1.sh counts posts_r7 error lines).
++## Red: the unpatched posts_r7.gd prints "Invalid call. Nonexistent function 'get_aabb' in base 'Nil'" at line 24 once per call.
++extends SceneTree
++
++const Posts := preload("res://fps/v61/r7/posts_r7.gd")
++const R7 := preload("res://fps/v61/r7/r7.gd")
++
++
++class FakeGame extends Node:
++	var world: Node3D = null
++	var exterior: Node3D = null
++
++
++func _init() -> void:
++	OS.set_environment("REACH_CRV13_HANGARSTRIP", "on")
++	var g := FakeGame.new()
++	root.add_child(g)
++	var ship := Node3D.new()
++	ship.name = "R7Ship"
++	var hull := Node3D.new()
++	hull.name = "Hull"
++	ship.add_child(hull)
++	var mi := MeshInstance3D.new()
++	mi.name = "outer_hull"
++	var bm := BoxMesh.new()
++	bm.size = Vector3(400, 130, 120)
++	mi.mesh = bm
++	hull.add_child(mi)
++	g.world = ship
++	g.add_child(ship)
++	R7.register(ship)
++	ship.position.y -= 6000.0   # desert_game_node._hide_ship: lowered (Demo.DOWN) and hidden
++	ship.visible = false
++	load("res://fps/v66/desert/demo_desert.gd").active = true   # the desert game is running (demo_desert sets it)
++	load("res://fps/v70/crv/hangarstrip13.gd").strip(g)
++	var stripped: bool = mi.mesh == null
++	var asked := Vector3(420.0, 46.0, -310.0)   # a desert spawn spot (ground y 20-100 is inside section A's -2..125 band)
++	var fl = Posts._on_r7_floor(asked)
++	var got: Vector3 = Posts.place(asked)
++	var ok: bool = stripped and fl == false and got.is_equal_approx(asked)
++	print("Z1 GAUGE stripped=%s r7_on=%s floor=%s place_same=%s -> %s" % [stripped, Posts.OneLoader.r7_on(), str(fl), got.is_equal_approx(asked), "OK" if ok else "BAD"])
++	quit(0)
