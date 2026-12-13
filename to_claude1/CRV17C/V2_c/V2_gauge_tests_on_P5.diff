@@ -1,0 +1,38 @@
+diff --git a/tests/v70redteam/p5_hostile.gd b/tests/v70redteam/p5_hostile.gd
+index 6064cf2..e856c41 100644
+--- a/tests/v70redteam/p5_hostile.gd
++++ b/tests/v70redteam/p5_hostile.gd
+@@ -312,6 +312,11 @@ func _stage(s) -> void:
+ 		gp.y = float(T.height_at(gp.x, gp.z)) + 1.0
+ 		(ground_veh as Node3D).global_position = gp
+ 		print("P5 host: ground vehicle %d %s at %s" % [gi, String(ground_veh.name), str(gp.round())])
++	if OS.get_environment("P5_NETPTS") != "":   # CRV17C V2_c gauge: the host's ledger seat for each joiner gets this many points (reqpoints_v70 charges it)
++		var PT = load("res://fps/points/points.gd")
++		for pid in w.remotes:
++			PT.ledger.seat("net:%d" % int(pid))["points"] = int(OS.get_environment("P5_NETPTS"))
++			print("P5 host: net:%d points set to %d" % [int(pid), PT.ledger.points("net:%d" % int(pid))])
+ 	for c in [pin_craft, host_veh]:
+ 		if c != null:
+ 			AD.st(c)["hp"] = 1.0e9
+diff --git a/tests/v70redteam/v2_gauge.sh b/tests/v70redteam/v2_gauge.sh
+new file mode 100755
+index 0000000..87353fa
+--- /dev/null
++++ b/tests/v70redteam/v2_gauge.sh
+@@ -0,0 +1,16 @@
++#!/usr/bin/env bash
++# CRV17C V2 gauge: v2_gauge.sh <p5 row> <REACH_SWITCH env> <port>: runs the P5 hostile pair for one row with the switch ON (data) and OFF (red).
++# PASS = the row reads blocked with the switch on AND open with it off (the red must still find the hole). Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++row="$1"; sw="$2"; port="$3"
++P5_ONLY="$row" bash tests/v70redteam/p5_pair.sh "v2_${row}_on" "$port" P5_ONLY="$row" > /dev/null 2>&1
++P5_ONLY="$row" bash tests/v70redteam/p5_pair.sh "v2_${row}_off" "$((port+1))" P5_ONLY="$row" "$sw=off" > /dev/null 2>&1
++on=$(python3 -I tests/v70redteam/p5_table.py "logs/v2_${row}_on_host.txt" | grep "^| $row |")
++off=$(python3 -I tests/v70redteam/p5_table.py "logs/v2_${row}_off_host.txt" | grep "^| $row |")
++echo "ON : $on"; echo "OFF: $off"
++ok=0
++[[ "$on" == "| $row | blocked"* ]] || { echo "V2GAUGE ON not blocked"; ok=1; }
++[[ "$off" == "| $row | open"* ]] || { echo "V2GAUGE red (off) did not find the hole"; ok=1; }
++echo "V2GAUGE $row $([ $ok -eq 0 ] && echo PASS || echo FAIL)"
++exit $ok

@@ -1,0 +1,57 @@
+diff --git a/data/v70/reqpoints.json b/data/v70/reqpoints.json
+new file mode 100644
+index 00000000..993b2fe0
+--- /dev/null
++++ b/data/v70/reqpoints.json
+@@ -0,0 +1,2 @@
++{"_comment": "CRV17C V2_c (Claude2, 13 Dec 2026): reqpoints_v70. The host checks and charges a joiner's pad buy (REQBUY, seat net:<peer>) against the host's own ledger seat for that joiner, the same rule as the host's own player (req.gd request: not enough points = refused; charged once the vehicle is made). Before: req.gd skipped both for 'net' seats (the joiner's machine reserved its own points), so a forged REQBUY stream passed every host check (P5 row 12: 50/50). The host's seat starts with the same start credits as everyone; the joiner's own ledger is unchanged (it still reserves and settles on the host's answer). Env REACH_REQPOINTS_V70=on|off wins; off is the red control. Reader fps/v70/reqpoints/reqpoints.gd. Fiction: a video game.",
++ "flags": {"reqpoints_v70": true}}
+diff --git a/fps/v58/req/req.gd b/fps/v58/req/req.gd
+index eba91623..0f3f7d24 100644
+--- a/fps/v58/req/req.gd
++++ b/fps/v58/req/req.gd
+@@ -461,7 +461,7 @@ func request(seat: String, item_id: String) -> Dictionary:
+ 	if bool(a.seated):
+ 		return _no(seat, item_id, "You are already seated")
+ 	var price := int(row.get("price", 0))
+-	if not Cfg.unlimited() and a.kind != "net" and PointsV58.ledger.points(seat) < price:   # LANVEH: a joiner's machine reserves local points before sending
++	if not Cfg.unlimited() and load("res://fps/v70/reqpoints/reqpoints.gd").counts(String(a.kind)) and PointsV58.ledger.points(seat) < price:   # LANVEH: a joiner's machine reserves local points before sending; CRV17C V2_c (reqpoints_v70): the host checks a joiner's seat too (off: skipped)
+ 		return _no(seat, item_id, "Not enough points (%s costs %d, you have %d)" % [String(row.name), price, PointsV58.ledger.points(seat)])
+ 	var net_mode = load("res://fps/v67/net/loader.gd")
+ 	if net_mode.on() and (not load("res://fps/v68/survnet/survnet.gd").live() or load("res://fps/v67/net/boot.gd").world == null):
+@@ -485,7 +485,7 @@ func request(seat: String, item_id: String) -> Dictionary:
+ 		return _no(seat, item_id, why_s4g if why_s4g != "" else "%s could not be made" % String(row.name))
+ 	load("res://fps/v67/s4g/s4g.gd").place(v, pad_pose(pad))   # V67S4g (s4gpads_v67): a vehicle_v58 body stands on the desert floor (its setup put it on the hangar floor, y 0: under the sand); off: nothing
+ 	load("res://fps/v67/survpad/survpad.gd").after_spawn(v)   # V67S4e SURVPAD: the sink red only
+-	if not Cfg.unlimited() and a.kind != "net":
++	if not Cfg.unlimited() and load("res://fps/v70/reqpoints/reqpoints.gd").counts(String(a.kind)):   # CRV17C V2_c (reqpoints_v70): a joiner's seat is charged on the host too (off: skipped)
+ 		PointsV58.ledger.spend(seat, "requisition " + item_id, price)
+ 	v.set_meta("req_v58", {"item": item_id, "pad": String(pad.id), "seat": seat})
+ 	spawned.append(v)
+diff --git a/fps/v70/reqpoints/reqpoints.gd b/fps/v70/reqpoints/reqpoints.gd
+new file mode 100644
+index 00000000..2526504a
+--- /dev/null
++++ b/fps/v70/reqpoints/reqpoints.gd
+@@ -0,0 +1,21 @@
++## CRV17C V2_c reqpoints_v70 reader (data/v70/reqpoints.json; env REACH_REQPOINTS_V70=on|off wins). Fiction: a video game.
++## On: req.gd checks and charges a joiner's pad buy (seat "net:<peer>") on the host's own ledger, like the host's player.
++extends RefCounted
++
++const PATH := "res://data/v70/reqpoints.json"
++static var _f = null
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_REQPOINTS_V70").strip_edges().to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	if _f == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_f = bool(((d.get("flags", {}) as Dictionary).get("reqpoints_v70", false))) if d is Dictionary and d.get("flags") is Dictionary else false
++	return bool(_f)
++
++
++## Should req.gd count points for this asker kind? (the host's player and NPC seats always; a joiner's net seat only while on)
++static func counts(kind: String) -> bool:
++	return kind != "net" or on()

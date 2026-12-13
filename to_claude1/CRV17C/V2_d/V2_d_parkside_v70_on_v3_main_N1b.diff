@@ -1,0 +1,117 @@
+diff --git a/data/v70/parkside.json b/data/v70/parkside.json
+new file mode 100644
+index 00000000..a6b1d4ff
+--- /dev/null
++++ b/data/v70/parkside.json
+@@ -0,0 +1,3 @@
++{"_comment": "CRV17C V2_d (Claude2, 13 Dec 2026): parkside_v70. survnet _host_airhit refuses a joiner's craft-hit claim on a UNSC craft nobody crews. Before: AirDmg's team check needs a crew (team_of is \"\" for an empty craft), so a joiner's forged claims wrecked our own parked craft (P5 row 4: 37,440 raw in 6 s on the cut). UNSC = a pad-bought craft (req_v58 meta) or a craft whose actor id is in unsc_ids; anything else (survival pools, Amalgam ids, unknown ids) is still hittable, so the rule fails open. A crewed craft keeps AirDmg's own team rule. Env REACH_PARKSIDE_V70=on|off wins; off is the red control. Reader fps/v70/parkside/parkside.gd. Fiction: a video game.",
++ "flags": {"parkside_v70": true},
++ "values": {"unsc_ids": ["pelican", "longsword", "vulture", "sabre", "falcon", "hawk", "trebuchet", "drawbridge", "bombard", "crossbow", "ballista", "lance"]}}
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 6a366df1..091a2a71 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -1240,6 +1240,8 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 		why = "no body for that joiner"
+ 	elif (r.body as Node3D).global_position.distance_to((craft as Node3D).global_position) > float(val("airhit_reach_m", 600.0)) + _speed(craft) * 0.5:
+ 		why = "too far"
++	elif load("res://fps/v70/parkside/parkside.gd").why(game, craft) != "":   # CRV17C V2_d (parkside_v70): our own empty craft are not a joiner's to wreck
++		why = load("res://fps/v70/parkside/parkside.gd").why(game, craft)
+ 	elif not _rate(from, "airhit", float(val("airhit_rate", 30))):
+ 		why = "too many claims"
+ 	var cap := float(val("airhit_raw_max", 200.0))
+diff --git a/fps/v70/parkside/parkside.gd b/fps/v70/parkside/parkside.gd
+new file mode 100644
+index 00000000..d66b25b9
+--- /dev/null
++++ b/fps/v70/parkside/parkside.gd
+@@ -0,0 +1,46 @@
++## CRV17C V2_d parkside_v70 (data/v70/parkside.json; env REACH_PARKSIDE_V70=on|off wins). Fiction: a video game.
++## A joiner may not claim hits on a UNSC craft that nobody crews (survnet _host_airhit). See the json for the rule.
++extends RefCounted
++
++const PATH := "res://data/v70/parkside.json"
++const AD := "res://fps/v66/crash/airdmg.gd"
++static var _d = null
++
++
++static func _read() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_PARKSIDE_V70").strip_edges().to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	var f = _read().get("flags")
++	return bool((f as Dictionary).get("parkside_v70", false)) if f is Dictionary else false
++
++
++## Is this craft ours (UNSC)? A pad-bought one, or an actor id on the list (the id's first word, so "falcon_v2" counts as falcon).
++static func unsc_owned(c) -> bool:
++	if c == null or not is_instance_valid(c):
++		return false
++	if (c as Object).has_meta("req_v58"):
++		return true
++	var v = _read().get("values")
++	var ids: Array = (v as Dictionary).get("unsc_ids", []) if v is Dictionary else []
++	var aid := String(load(AD).aid(c)).to_lower()
++	for k in ids:
++		if aid == String(k) or aid.begins_with(String(k) + "_"):
++			return true
++	return false
++
++
++## "" = no objection; else the refusal reason. Only an empty craft: a crewed one keeps AirDmg's own team rule.
++static func why(game, c) -> String:
++	if not on():
++		return ""
++	if String(load(AD).team_of(game, c)) != "":
++		return ""
++	return "a parked UNSC craft (nobody crews it)" if unsc_owned(c) else ""
+diff --git a/tests/v70parkside/fakecraft.gd b/tests/v70parkside/fakecraft.gd
+new file mode 100644
+index 00000000..20b740da
+--- /dev/null
++++ b/tests/v70parkside/fakecraft.gd
+@@ -0,0 +1,5 @@
++## CRV17C V2_d gauge helper: a stand-in craft (AirDmg.is_craft: a CharacterBody3D whose kind is DROPSHIP). Fiction: a video game.
++extends CharacterBody3D
++
++var kind := "DROPSHIP"
++var actor_id := "pelican"
+diff --git a/tests/v70parkside/g_parkside.gd b/tests/v70parkside/g_parkside.gd
+new file mode 100644
+index 00000000..48e51b2b
+--- /dev/null
++++ b/tests/v70parkside/g_parkside.gd
+@@ -0,0 +1,26 @@
++## CRV17C V2_d parkside_v70 unit gauge (headless): which empty craft a joiner may claim hits on. Fiction: a video game.
++## Run: godot --headless --path . -s res://tests/v70parkside/g_parkside.gd   (red: REACH_PARKSIDE_V70=off must FAIL)
++## The real-pair gauge is tests/v70redteam/v2_gauge.sh air_friendly REACH_PARKSIDE_V70 <port>; this one checks the enemy side stays hittable.
++extends SceneTree
++
++
++func _init() -> void:
++	var P = load("res://fps/v70/parkside/parkside.gd")
++	var bad := 0
++	var cases := [["longsword", false, true], ["falcon", false, true], ["pelican", false, true], ["hawk_r2", false, true], ["vulture", false, true],
++		["phantom", false, false], ["spirit", false, false], ["seraph", false, false], ["banshee_amalgam", false, false], ["lich", false, false], ["gigas", false, false],
++		["cicada", false, false], ["phantom", true, true]]   # [actor id, pad-bought (req_v58 meta), refused?]
++	for c in cases:
++		var k = load("res://tests/v70parkside/fakecraft.gd").new()
++		k.actor_id = String(c[0])
++		if bool(c[1]):
++			k.set_meta("req_v58", {"item": "x"})
++		var why: String = P.why(null, k)
++		var refused := why != ""
++		var ok: bool = refused == bool(c[2])
++		if not ok:
++			bad += 1
++		print("PARKSIDE %-16s pad %-5s refused %-5s want %-5s %s" % [c[0], str(c[1]), str(refused), str(c[2]), "ok" if ok else "BAD"])
++		k.free()
++	print("PARKSIDE switch on=%s -> %s %d bad" % [P.on(), "PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)
