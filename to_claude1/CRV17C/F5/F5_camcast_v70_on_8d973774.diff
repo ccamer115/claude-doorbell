@@ -1,0 +1,256 @@
+diff --git a/data/v70/camcast.json b/data/v70/camcast.json
+new file mode 100644
+index 00000000..429e39d7
+--- /dev/null
++++ b/data/v70/camcast.json
+@@ -0,0 +1,11 @@
++{
++ "_comment": "V70 CAMCAST (CRV17C F5; CRV-02 review: camera_director.gd:108-136 runs up to 5 cast_motion a frame). The vehicle chase camera's side-view search (4 sphere casts) runs again only retry_s after a search that found no better side; the ease-back check (1 cast) refreshes every easeback_s and the easing itself still runs every frame. Reader fps/v70/camcast/camcast.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_CAMCAST_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "camcast_v70": true
++ },
++ "values": {
++  "retry_s": 0.25,
++  "easeback_s": 0.1,
++  "_doc": "GUESSES: a quarter second before the camera looks for an open side again when none was better (the first search when the arm goes short is still at once); a tenth of a second between ease-back room checks."
++ }
++}
+diff --git a/fps/systems/camera_director.gd b/fps/systems/camera_director.gd
+index 34e1ce93..2650e120 100644
+--- a/fps/systems/camera_director.gd
++++ b/fps/systems/camera_director.gd
+@@ -61,6 +61,10 @@ const BFFlightV66 := preload("res://fps/v66/bfflight/flight.gd")
+ const V58X := preload("res://fps/v58/loader.gd")
+ var bf66_rel := Vector3.ZERO   # V66 BFFLIGHT (bfcamlag_v66): the camera's offset from the craft, eased
+ var bf66_on := false
++const CamCastV70 := preload("res://fps/v70/camcast/camcast.gd")   # V70 CAMCAST (camcast_v70, CRV17C F5)
++var camcast_wait_v70 := 0.0     # V70 CAMCAST: time left before the side search may run again after a fruitless one
++var camcast_ease_wait_v70 := 0.0   # V70 CAMCAST: time left before the ease-back room is checked again
++var camcast_room_v70 := false   # V70 CAMCAST: the last ease-back answer (room straight behind)
+ 
+ ## V66 BFFLIGHT (bfcamlag_v66, #4): the old follow eased the camera's WORLD position toward the craft with 1-exp(-14 dt). Its steady trail at speed v is
+ ## v dt e^(-14dt) / (1 - e^(-14dt)), which shifts by about v x (frame-time change) / 2 from frame to frame: at 325 m/s a 17-30 ms frame swing moves the
+@@ -94,6 +98,8 @@ func tick(dt: float) -> void:
+ 	if aim_v58 != null and aim_v58.drive(self,dt):   # V58 AIM: the cockpit view owns the camera
+ 		return
+ 	avoidance_cooldown = maxf(0,avoidance_cooldown-dt)
++	camcast_wait_v70 = maxf(0.0,camcast_wait_v70-dt)   # V70 CAMCAST
++	camcast_ease_wait_v70 = maxf(0.0,camcast_ease_wait_v70-dt)   # V70 CAMCAST
+ 	var plane: bool = target.kind=="DROPSHIP" and target.plane_mode()
+ 	var offset_up := follow_transform.basis.y if plane else Vector3.UP
+ 	if plane and BFFlightV66Cam.flag("bfcamlag_v66"):   # V66 BFFLIGHT (bfcamlag_v66, #4 Sabre jitter, J-104 queue): the trail is carried in the craft's frame
+@@ -116,7 +122,7 @@ func tick(dt: float) -> void:
+ 	var crashed_v58: bool = (target.get("crash_state")=="crawl" or float(target.get("crash_cd") if target.get("crash_cd")!=null else 0.0)>0.0) # V58 CRAFT (R-P572-3): after a crash the wall sits inside the arm; do not hop to a side view and stay there, ease back behind the craft
+ 	if crashed_v58:
+ 		orbit = lerpf(orbit,0.0,1-exp(-5*dt))
+-	if arm.get_hit_length()<minimum and avoidance_cooldown<=0 and not crashed_v58:
++	if arm.get_hit_length()<minimum and avoidance_cooldown<=0 and not crashed_v58 and (camcast_wait_v70<=0.0 or not CamCastV70.on()):   # V70 CAMCAST: + the fruitless-search wait (off: never waits)
+ 		var best_length := arm.get_hit_length()
+ 		var best_orbit := orbit
+ 		for offset in [0.0,PI/2,-PI/2,PI]:
+@@ -133,6 +139,7 @@ func tick(dt: float) -> void:
+ 			q.collision_mask = 1|4
+ 			q.exclude = [target.get_rid()]
+ 			var cast := get_world_3d().direct_space_state.cast_motion(q)
++			CamCastV70.casts += 1   # V70 CAMCAST: counted (both modes)
+ 			var available: float = cast[0]*arm.spring_length
+ 			if available>best_length+1:
+ 				best_length = available
+@@ -140,6 +147,8 @@ func tick(dt: float) -> void:
+ 		if best_orbit!=orbit:
+ 			orbit = best_orbit
+ 			avoidance_cooldown = 0.8
++		elif CamCastV70.on():
++			camcast_wait_v70 = float(CamCastV70.value("retry_s",0.25))   # V70 CAMCAST: nothing better: look again in a moment, not every frame
+ 	if plane and orbit!=0.0 and avoidance_cooldown<=0.0 and not crashed_v58:
+ 		# V58 CRAFT (R-P572-3, reproduced by tests/v58/test_nostuck.gd --ceiling): nothing ever turned the side view back, so a craft that hit the ceiling kept the camera on its right side for good.
+ 		# Once the straight-behind view has room again, ease back to it.
+@@ -152,7 +161,13 @@ func tick(dt: float) -> void:
+ 		qb.motion = (follow_transform.basis*Basis(Vector3.RIGHT,pitch)).z*arm.spring_length
+ 		qb.collision_mask = 1|4
+ 		qb.exclude = [target.get_rid()]
+-		if get_world_3d().direct_space_state.cast_motion(qb)[0]*arm.spring_length>=minimum:
++		var room_v70: bool = camcast_room_v70
++		if not CamCastV70.on() or camcast_ease_wait_v70<=0.0:   # V70 CAMCAST: the room check every easeback_s (off: every frame, as before)
++			room_v70 = get_world_3d().direct_space_state.cast_motion(qb)[0]*arm.spring_length>=minimum
++			CamCastV70.casts += 1
++			camcast_room_v70 = room_v70
++			camcast_ease_wait_v70 = float(CamCastV70.value("easeback_s",0.1))
++		if room_v70:
+ 			orbit = lerpf(orbit,0.0,1-exp(-3*dt))
+ 			if absf(orbit)<0.02:
+ 				orbit = 0.0
+diff --git a/fps/v70/camcast/camcast.gd b/fps/v70/camcast/camcast.gd
+new file mode 100644
+index 00000000..ebb981ff
+--- /dev/null
++++ b/fps/v70/camcast/camcast.gd
+@@ -0,0 +1,44 @@
++## V70 CAMCAST (camcast_v70, CRV17C backlog F5; CRV-02 review "camera_director.gd:108-136: _process queries direct_space_state and runs 5
++## cast_motion per frame"). Measured cause: the side-view search (4 sphere casts) only sets its cooldown when it CHANGES side. When the arm is
++## short (a wall behind a parked vehicle) and no side is better, it runs all 4 casts every frame for as long as that lasts; a flown craft with a
++## side orbit adds the ease-back cast every frame. On: a search that found nothing better waits retry_s before the next one (the first search when
++## the arm goes short is still immediate); the ease-back room check refreshes every easeback_s and the easing itself still runs every frame from
++## the last answer. OFF = the old code (the director's only extra is the cast counter below). Default ON in data/v70/camcast.json (Claude1 ruling
++## 13 Dec 16:56Z); env REACH_CAMCAST_V70=off (PLAY_SAFE.bat) wins. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/camcast.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++static var casts := 0       ## every cast_motion the chase camera ran (both modes; a gauge reads it)
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func value(key: String, dflt):
++	return (_data().get("values", {}) as Dictionary).get(key, dflt)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_CAMCAST_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("camcast_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
+diff --git a/tests/v70camcast/ri_camcast.gd b/tests/v70camcast/ri_camcast.gd
+new file mode 100644
+index 00000000..f972d609
+--- /dev/null
++++ b/tests/v70camcast/ri_camcast.gd
+@@ -0,0 +1,118 @@
++extends SceneTree
++## V70 CAMCAST gauge (CRV17C F5; CRV-02 "camera_director.gd:108-136 runs 5 cast_motion a frame"). One process, the real camera director
++## (fps/systems/camera_director.gd) on a stand-in vehicle among real static walls, 120 ticks at 60 Hz each row:
++##   BOXED  a ground vehicle with walls 2 m round it on every side (the arm is short, no side is better)  casts: old 4 a tick; want <= 40 in 120
++##   OPEN   a wall right behind, sides open: the camera must still hop to a side at once (keep row)      hop by tick 3, both modes
++##   PLANE  a flown craft left on a side orbit in open air: it must still ease back behind (keep row)    orbit 0 within 240 ticks; casts <= 45
++## PASS = all three. Red control: REACH_CAMCAST_V70=off -> BOXED fails (480 casts) and PLANE fails its cast count (one a tick until it is back).
++##   godot --headless --path . -s res://tests/v70camcast/ri_camcast.gd   (red: REACH_CAMCAST_V70=off). Exit 0 = PASS. Fiction: a video game.
++
++const STUB := """extends CharacterBody3D
++var kind := "VEHICLE"
++var plane := false
++var tuning := {"cameraHeight": 2.5, "cameraLength": 10.0, "cameraMinimum": 19.0}
++var look_yaw := 0.0
++var look_pitch := 0.0
++func plane_mode() -> bool:
++	return plane
++"""
++
++var CC
++var fails: Array = []
++
++
++func _initialize() -> void:
++	CC = load("res://fps/v70/camcast/camcast.gd")
++	_run.call_deferred()
++
++
++func _wall(parent: Node, at: Vector3, size: Vector3) -> void:
++	var b := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = size
++	cs.shape = bx
++	b.add_child(cs)
++	b.position = at
++	b.collision_layer = 1
++	parent.add_child(b)
++
++
++func _scene(nm: String, kind: String, plane: bool, walls: Array) -> Array:
++	var holder := Node3D.new()
++	holder.name = nm
++	root.add_child(holder)
++	for w in walls:
++		_wall(holder, w[0], w[1])
++	var gs := GDScript.new()
++	gs.source_code = STUB
++	gs.reload()
++	var v: CharacterBody3D = gs.new()
++	v.kind = kind
++	v.plane = plane
++	if plane:
++		v.tuning = {"cameraHeight": 3.0, "cameraLength": 25.0, "cameraMinimum": 19.0}
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(2, 1.5, 4)
++	cs.shape = bx
++	v.add_child(cs)
++	holder.add_child(v)
++	v.global_position = Vector3(0, 1, 0)
++	var d: Node3D = load("res://fps/systems/camera_director.gd").new()
++	holder.add_child(d)
++	await physics_frame
++	d.select_vehicle(v)
++	d.avoidance_cooldown = 0.0
++	return [holder, v, d]
++
++
++func _ticks(d, n: int, watch: Callable) -> int:
++	var first := -1
++	for i in n:
++		await physics_frame
++		d.tick(1.0 / 60.0)
++		if first < 0 and watch.call():
++			first = i + 1
++	return first
++
++
++func _run() -> void:
++	print("CAMCAST switch %s" % ("on" if CC.on() else "off"))
++	# BOXED
++	var sc: Array = await _scene("BOXED", "VEHICLE", false, [[Vector3(0, 2, 3), Vector3(10, 6, 0.4)], [Vector3(0, 2, -3), Vector3(10, 6, 0.4)], [Vector3(3, 2, 0), Vector3(0.4, 6, 10)], [Vector3(-3, 2, 0), Vector3(0.4, 6, 10)], [Vector3(0, 5.5, 0), Vector3(10, 0.4, 10)]])
++	var d = sc[2]
++	await _ticks(d, 5, func(): return false)    # the arm settles
++	var c0: int = CC.casts
++	await _ticks(d, 120, func(): return false)
++	var boxed: int = CC.casts - c0
++	var ok_b: bool = boxed <= 40 and float(d.arm.get_hit_length()) < 4.0
++	print("CAMCAST BOXED %s: %d casts in 120 ticks (arm %.2f m, orbit %.2f)" % ["OK" if ok_b else "FAIL", boxed, float(d.arm.get_hit_length()), float(d.orbit)])
++	if not ok_b:
++		fails.append("BOXED (%d casts)" % boxed)
++	sc[0].queue_free()
++	await physics_frame
++	# OPEN: wall right behind the vehicle (its +z, where the arm points), sides open
++	sc = await _scene("OPEN", "VEHICLE", false, [[Vector3(0, 2, 2.6), Vector3(3, 6, 0.4)]])
++	d = sc[2]
++	var hop: int = await _ticks(d, 30, func(): return absf(float(d.orbit)) > 0.1)
++	var ok_o: bool = hop > 0 and hop <= 3
++	print("CAMCAST OPEN %s: hopped to orbit %.2f at tick %d" % ["OK" if ok_o else "FAIL", float(d.orbit), hop])
++	if not ok_o:
++		fails.append("OPEN (hop %d)" % hop)
++	sc[0].queue_free()
++	await physics_frame
++	# PLANE: open air, left on a side orbit
++	sc = await _scene("PLANE", "DROPSHIP", true, [])
++	d = sc[2]
++	d.orbit = PI / 2
++	d.avoidance_cooldown = 0.0
++	c0 = CC.casts
++	var back: int = await _ticks(d, 240, func(): return float(d.orbit) == 0.0)
++	var pc: int = CC.casts - c0
++	var ok_p: bool = back > 0 and pc <= 45
++	print("CAMCAST PLANE %s: orbit back to 0 at tick %d, %d casts" % ["OK" if ok_p else "FAIL", back, pc])
++	if not ok_p:
++		fails.append("PLANE (back %d, %d casts)" % [back, pc])
++	print("CAMCAST RESULT %s" % ("PASS" if fails.is_empty() else "FAIL " + ", ".join(fails)))
++	quit(0 if fails.is_empty() else 1)
