@@ -1,0 +1,170 @@
+diff --git a/data/v70/farhitnow.json b/data/v70/farhitnow.json
+new file mode 100644
+index 0000000..ddef173
+--- /dev/null
++++ b/data/v70/farhitnow.json
+@@ -0,0 +1,6 @@
++{
++  "_comment": "FARHITNOW (CRV17C F4, 13 Dec 2026). Read only by fps/v70/farhitnow/farhitnow.gd. Env REACH_FARHITNOW_V70=on|off wins. farhitnow_v70: a far soldier (desfar_v66 step over more than 2 ticks, past far_soldier_m = 300 m, drawn as the flat card past soldier_full_m = 300 m) gets his hit boxes at his CURRENT sim pose on his step tick. Off: FloorWalkV66.place_hits puts them at fraction 0 = his PREVIOUS pose, and (desfarhit_v66) does not move them again until his next step, so the boxes trail the card (which stands on the current pose) by a whole far step (6 ticks, 100 ms of motion) the whole time. Near soldiers (2-tick steps) are unchanged. Fiction: a video game.",
++  "flags": {
++    "farhitnow_v70": true
++  }
++}
+diff --git a/fps/v66/floorwalk/floorwalk.gd b/fps/v66/floorwalk/floorwalk.gd
+index 174759b..ac031ef 100644
+--- a/fps/v66/floorwalk/floorwalk.gd
++++ b/fps/v66/floorwalk/floorwalk.gd
+@@ -13,6 +13,7 @@ extends RefCounted
+ 
+ const FW := preload("res://fps/v66/floorwalk/loader.gd")
+ const DesWalk := preload("res://fps/v66/desert/deswalk.gd")   # DESERTMAP (deswalk_v66): the same floor walk on the desert height map
++const FarHitNow := preload("res://fps/v70/farhitnow/farhitnow.gd")   # CRV17C F4 (farhitnow_v70): a far step's hit boxes at the current pose (the card's)
+ 
+ const MAP := 0
+ const CAPSULE := 1
+@@ -953,6 +954,8 @@ static func place_hits(s, t: int) -> void:
+ 	if st.div_v66 > 0:
+ 		div = st.div_v66   # DESERTMAP (desfar_v66): a far soldier's step covered more ticks
+ 	var fr := clampf(float(t - st.step_tick) / float(div), 0.0, 1.0)
++	if st.div_v66 > 2 and FarHitNow.on():
++		fr = 1.0   # CRV17C F4: a far soldier is drawn as a card on his current pose and his boxes only move on his steps: put them there, not one step back
+ 	var at: Vector3 = st.prev_pos.lerp(st.cur_pos, fr)
+ 	var yaw := lerp_angle(st.prev_yaw, st.cur_yaw, fr)
+ 	var inv: Basis = (s.global_transform.basis as Basis).inverse()
+diff --git a/fps/v70/farhitnow/farhitnow.gd b/fps/v70/farhitnow/farhitnow.gd
+new file mode 100644
+index 0000000..44d5803
+--- /dev/null
++++ b/fps/v70/farhitnow/farhitnow.gd
+@@ -0,0 +1,22 @@
++## FARHITNOW (farhitnow_v70, CRV17C F4, 13 Dec 2026). Fiction: a video game. The one reader of res://data/v70/farhitnow.json.
++## on(): env REACH_FARHITNOW_V70=on|off wins, else the data flag (default true). Read once.
++extends RefCounted
++
++const PATH := "res://data/v70/farhitnow.json"
++
++static var _on := -1
++
++
++static func on() -> bool:
++	if _on < 0:
++		var env := OS.get_environment("REACH_FARHITNOW_V70").to_lower()
++		if env == "on" or env == "off":
++			_on = 1 if env == "on" else 0
++		else:
++			_on = 0
++			var f := FileAccess.open(PATH, FileAccess.READ)
++			if f != null:
++				var dd = JSON.parse_string(f.get_as_text())
++				if dd is Dictionary and bool((dd.get("flags", {}) as Dictionary).get("farhitnow_v70", false)):
++					_on = 1
++	return _on == 1
+diff --git a/tests/v70farhitnow/farhitnow_gauge.gd b/tests/v70farhitnow/farhitnow_gauge.gd
+new file mode 100644
+index 0000000..f5466e5
+--- /dev/null
++++ b/tests/v70farhitnow/farhitnow_gauge.gd
+@@ -0,0 +1,103 @@
++extends SceneTree
++## CRV17C F4 FARHITNOW gauge (farhitnow_v70, 13 Dec 2026). Fiction: a video game.
++##   godot --headless --path . --script res://tests/v70farhitnow/farhitnow_gauge.gd
++## Runs the REAL FloorWalkV66.note_step + place_hits on a stand-in soldier the way director.gd:950-962 does on the desert
++## (desfar_v66 + desfarhit_v66: a far soldier steps every far_div = 6 ticks with 6 ticks' time; his boxes move on his step ticks only).
++## The soldier runs at 5 m/s along +x and turns 90 deg/s. Every director tick (all 6 phases of a far step) it measures the hit-box rig against
++## the soldier node, where the far card is drawn (drawbudget.gd: the card is a child of the soldier node).
++## Rows, then FARHITNOW-GAUGE PASS|FAIL:
++##   FARPOS   far soldier: worst box-to-card gap over 4 far steps x 6 phases < 0.02 m   (old: one full step, 5 m/s x 0.1 s = 0.5 m)
++##   FARYAW   far soldier: worst rig-to-body yaw gap < 0.5 deg                        (old: one step of turn, 9 deg)
++##   NEAR     near soldier (2-tick steps): boxes exactly as before (step tick at the previous pose, halfway one tick later): unchanged by the switch
++## Red: REACH_FARHITNOW_V70=off -> FARPOS and FARYAW FAIL.
++
++const FWV := preload("res://fps/v66/floorwalk/floorwalk.gd")
++const FHN := preload("res://fps/v70/farhitnow/farhitnow.gd")
++
++const SPEED := 5.0
++const TURN := deg_to_rad(90.0)
++const DT := 1.0 / 60.0
++
++
++class Rig extends RefCounted:
++	var root: Node3D = null
++
++
++class FakeSoldier extends Node3D:
++	var id := 7
++	var alive := true
++	var fw_v66 = null
++	var hitrig_v63 = null
++	var model: Node3D = null
++
++
++var _rows: Array = []
++
++
++func _row(name: String, ok: bool, note: String) -> void:
++	_rows.append(ok)
++	print("FARHITNOW-%s %s (%s)" % [name, "PASS" if ok else "FAIL", note])
++
++
++func _soldier() -> FakeSoldier:
++	var s := FakeSoldier.new()
++	root.add_child(s)
++	s.model = Node3D.new()
++	s.add_child(s.model)
++	var rig := Rig.new()
++	rig.root = Node3D.new()
++	rig.root.name = "HitRig"
++	s.add_child(rig.root)
++	s.hitrig_v63 = rig
++	return s
++
++
++## one run: k = ticks a step covers (6 far, 2 near); returns [worst pos gap, worst yaw gap deg, box x per tick]
++func _run(k: int) -> Array:
++	var s := _soldier()
++	s.global_position = Vector3(0, 0, 0)
++	var worst := 0.0
++	var worst_yaw := 0.0
++	var xs: Array = []
++	for t in range(0, k * 5):
++		if t % k == 0:   # his step tick (director: k_v66 > 0)
++			s.global_position += Vector3(SPEED * DT * k, 0, 0)
++			s.rotation.y += TURN * DT * k
++			FWV.note_step(s, t)
++			s.fw_v66.div_v66 = k if k != 2 else 0
++			FWV.place_hits(s, t)
++		elif k == 2:   # near: boxes every tick (not far)
++			FWV.place_hits(s, t)
++		if t >= k:   # from the second step on (the first has no previous pose)
++			var bx: Vector3 = (s.hitrig_v63.root as Node3D).global_position
++			worst = maxf(worst, Vector2(bx.x - s.global_position.x, bx.z - s.global_position.z).length())
++			var ry: float = (s.hitrig_v63.root as Node3D).global_rotation.y
++			# the rig's rest turns it 180 deg (Basis(UP, PI)): compare against the body yaw + PI
++			worst_yaw = maxf(worst_yaw, absf(rad_to_deg(wrapf(ry - (s.rotation.y + PI), -PI, PI))))
++			xs.append(snappedf(bx.x, 0.0001))
++	s.queue_free()
++	return [worst, worst_yaw, xs]
++
++
++func _initialize() -> void:
++	pass
++
++
++var _done := false
++
++
++func _process(_d: float) -> bool:
++	if _done:
++		return false
++	_done = true
++	var far := _run(6)
++	_row("FARPOS", far[0] < 0.02, "far step 6 ticks: worst box-to-card gap %.3f m (one step of motion = %.3f m)" % [far[0], SPEED * DT * 6])
++	_row("FARYAW", far[1] < 0.5, "far: worst rig yaw gap %.2f deg (one step of turn = %.1f deg)" % [far[1], rad_to_deg(TURN * DT * 6)])
++	# NEAR: the same 2-tick schedule must give the old Q6 = B boxes (step tick at prev, half a step behind one tick later)
++	var near := _run(2)
++	var expect_gap := SPEED * DT * 2
++	_row("NEAR", absf(float(near[0]) - expect_gap) < 0.001, "near step 2 ticks: worst gap %.4f m = one step %.4f m at the step tick, as designed (Q6 = B)" % [near[0], expect_gap])
++	var ok := not _rows.has(false)
++	print("FARHITNOW-GAUGE %s (%d/%d rows) switch %s" % ["PASS" if ok else "FAIL", _rows.count(true), _rows.size(), "on" if FHN.on() else "off"])
++	quit(0 if ok else 1)
++	return false
