@@ -1,0 +1,228 @@
+diff --git a/data/v70/driveseq.json b/data/v70/driveseq.json
+new file mode 100644
+index 00000000..bd74c73b
+--- /dev/null
++++ b/data/v70/driveseq.json
+@@ -0,0 +1,12 @@
++{
++ "_comment": "CRV17C FF1 follow-up (Claude2 cloud, 13 Dec 2026): driveseq_v70. vehnet's per-state jump check allowed top x 1.5 + 5 m/s times the HOST RECEIVE gap since the last accepted state (clamped to 1 s). Under latency jitter a late state and the next on-time one arrive a few ms apart while they were sent 0.1-0.17 s apart (the states between are older by seq and dropped), so a fair driver at top speed is refused (one correction snap each: 4 in 60 s at 100-250 ms jitter, 33 at 40-400 ms); after a network stall over ~1.05 s the 1 s clamp refuses the first state too. On: the gap is the larger of the receive gap and the SEND gap the drive seq numbers give (the joiner sends one state per physics tick), trusted only while the joiner's seq clock does not run ahead of the host's receive clock by more than lead_slack_s (a forged seq skip cannot buy distance), and the clamp is stall_max_s when the seq gap agrees. Reader fps/v70/driveseq/driveseq.gd. Default ON; env REACH_DRIVESEQ_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {
++  "driveseq_v70": true
++ },
++ "values": {
++  "lead_slack_s": 0.5,
++  "forgive_per_s": 0.02,
++  "stall_max_s": 3.0,
++  "_doc": "lead_slack 0.5 s > the widest jitter spread modelled (40-400 ms); forgive 0.02 s/s lets the floor follow a latency that falls for good (a cheater can gain at most 2 % of time this way); stall_max 3 s = the longest stall a joiner rides out without a timeout row. GUESSES."
++ }
++}
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index 38571d5b..70efde73 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -483,6 +483,7 @@ func _send_snap(pid: int) -> void:
+ 			drive[i].rx_ms = now_ms()
+ 			drive[i].last_ok_pos = pos
+ 			drive[i].last_ok_ms = now_ms()
++			drive[i].erase("last_ok_seq")   # CRV17C FF1 follow-up (driveseq_v70): a host re-anchor: the next gap is the receive gap
+ 			drive[i].corr_until_ms = now_ms() + _corr_window_ms(pid)
+ 		var flags := (F_OCC if v.get("occupied") == true and (seats.has(i) or not _local_rider(v)) else 0) | (F_REMOTE if seats.has(i) else 0) | (F_WRECK if v.get("vd_wreck") == true else 0) | (F_CORR if corr else 0) | hb
+ 		rows.append([i, flags, pos, q, load("res://fps/v68/survnet/survnet.gd").vel_of(self, i, v)])   # V68 SURVNET: a posed craft's velocity from its track (off: linear_velocity or zero, as before)
+@@ -915,7 +916,7 @@ func _host_drive(from: int, b: StreamPeerBuffer) -> void:
+ 	var d: Dictionary = drive[i]
+ 	var v = list[i]
+ 	var now := now_ms()
+-	var dt_s: float = clampf(float(now - int(d.last_ok_ms)) / 1000.0, 0.001, 1.0)
++	var dt_s: float = load("res://fps/v70/driveseq/driveseq.gd").dt(d, now, seq, float(Engine.physics_ticks_per_second))   # CRV17C FF1 follow-up (driveseq_v70): the send gap from the seq numbers too (off: the receive gap, clamped to 1 s)
+ 	var top: float = 30.0
+ 	var tu = v.get("tuning")
+ 	if tu is Dictionary and (tu as Dictionary).has("maximum"):
+@@ -947,6 +948,7 @@ func _host_drive(from: int, b: StreamPeerBuffer) -> void:
+ 		d.rx_ms = now
+ 		d.last_ok_pos = auth
+ 		d.last_ok_ms = now
++		load("res://fps/v70/driveseq/driveseq.gd").anchor(d, seq)
+ 		if now >= int(d.get("corr_until_ms", 0)):
+ 			drive_refused += 1
+ 			corr_due["%d|%d" % [from, i]] = true      # ONE correction; the next snapshot puts the joiner's vehicle back where the host last agreed
+@@ -961,6 +963,7 @@ func _host_drive(from: int, b: StreamPeerBuffer) -> void:
+ 	d.rx_ms = now
+ 	d.last_ok_pos = stt[0]
+ 	d.last_ok_ms = now
++	load("res://fps/v70/driveseq/driveseq.gd").anchor(d, seq)   # CRV17C FF1 follow-up (driveseq_v70)
+ 	d.corr_until_ms = 0
+ 
+ 
+diff --git a/fps/v70/driveseq/driveseq.gd b/fps/v70/driveseq/driveseq.gd
+new file mode 100644
+index 00000000..a7749a60
+--- /dev/null
++++ b/fps/v70/driveseq/driveseq.gd
+@@ -0,0 +1,57 @@
++## CRV17C FF1 follow-up (driveseq_v70, Claude2 cloud, 13 Dec 2026): the drive jump check's time gap from the drive seq numbers too
++## (see data/v70/driveseq.json). Off: vehnet's old receive gap, clamped to 1 s, to the bit. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/driveseq.json"
++const NAME := "driveseq_v70"
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++## vehnet._host_drive: the gap (s) the jump check allows for. d = the drive row, now = host ms, seq = this state's drive seq, hz = joiner ticks/s.
++static func dt(d: Dictionary, now: int, seq: int, hz: float) -> float:
++	var rx_dt := float(now - int(d.last_ok_ms)) / 1000.0
++	if not on():
++		return clampf(rx_dt, 0.001, 1.0)
++	# c = seq clock minus host clock; a fair joiner's c only wobbles by the latency jitter. Its floor follows slowly (a latency that falls for good).
++	var c := float(seq) / maxf(hz, 1.0) - float(now) / 1000.0
++	var floor_c := float(d.get("seq_floor", c))
++	var floor_ms := int(d.get("seq_floor_ms", now))
++	floor_c = minf(c, floor_c + val("forgive_per_s", 0.02) * float(now - floor_ms) / 1000.0)
++	d["seq_floor"] = floor_c
++	d["seq_floor_ms"] = now
++	var last_seq := int(d.get("last_ok_seq", -1))
++	if last_seq < 0 or seq <= last_seq or c - floor_c > val("lead_slack_s", 0.5):
++		if last_seq >= 0 and seq > last_seq:
++			stats["untrusted"] = int(stats.get("untrusted", 0)) + 1
++		return clampf(rx_dt, 0.001, 1.0)
++	var seq_dt := float(seq - last_seq) / maxf(hz, 1.0)
++	var out := maxf(rx_dt, seq_dt)
++	if seq_dt > rx_dt:
++		stats["seq_used"] = int(stats.get("seq_used", 0)) + 1
++	return clampf(out, 0.001, maxf(1.0, minf(val("stall_max_s", 3.0), seq_dt)))
++
++
++## Where vehnet sets last_ok_ms (an accepted state, or a refusal's re-anchor): remember its seq.
++static func anchor(d: Dictionary, seq: int) -> void:
++	d["last_ok_seq"] = seq
+diff --git a/tests/v70driveseq/g_driveseq.gd b/tests/v70driveseq/g_driveseq.gd
+new file mode 100644
+index 00000000..88730707
+--- /dev/null
++++ b/tests/v70driveseq/g_driveseq.gd
+@@ -0,0 +1,104 @@
++## CRV17C FF1 follow-up gauge (driveseq_v70): vehnet's per-state drive check (speed <= top x 1.5 + 5, jump <= vmax x gap + 2.5) with the gap
++## from the REAL driveseq reader, on legit drives with emulated wire timing, and on seq-forging attacks.
++## Run: godot --headless --path . -s res://tests/v70driveseq/g_driveseq.gd [-- red]   (red = REACH_DRIVESEQ_V70=off: the legit rows must FAIL)
++## Verdict: "DRIVESEQ PASS|FAIL legit_refused=<n> attacks_through=<n>". Fiction: a video game.
++extends SceneTree
++
++var rng := RandomNumberGenerator.new()
++var legit_bad := 0
++var atk_bad := 0
++const TOP := 28.0
++const HZ := 60.0
++
++
++## sends: [rx_s, seq, pos_x] -> [accepted, refused] through the old check with the reader's gap (refusal re-anchors to the state, as the FF1 gauge)
++func host(sends: Array, reanchor := true) -> Array:
++	var DS = load("res://fps/v70/driveseq/driveseq.gd")
++	sends.sort_custom(func(a, b): return float(a[0]) < float(b[0]) or (float(a[0]) == float(b[0]) and int(a[1]) < int(b[1])))
++	var d := {"seq": 0, "last_ok_ms": int(float(sends[0][0]) * 1000.0), "last_ok_pos": float(sends[0][2])}
++	var vmax := TOP * 1.5 + 5.0
++	var ok := 0
++	var bad := 0
++	var dist_ok := 0.0
++	for s in sends:
++		var seq := int(s[1])
++		if seq <= int(d.seq):
++			continue
++		var now := int(float(s[0]) * 1000.0)
++		var gap: float = DS.dt(d, now, seq, HZ)
++		var jump := absf(float(s[2]) - float(d.last_ok_pos))
++		d.seq = seq
++		if jump <= vmax * gap + 2.5:
++			ok += 1
++			dist_ok += jump
++			d.last_ok_pos = float(s[2])
++		else:
++			bad += 1
++			if reanchor:   # legit rows: after the correction the joiner carries on from the place it is sent to (as the FF1 gauge), so a refusal never cascades
++				d.last_ok_pos = float(s[2])
++		d.last_ok_ms = now
++		DS.anchor(d, seq)
++	return [ok, bad, dist_ok]
++
++
++func legit(name: String, lo: float, hi: float, loss: float, stalls: Array, secs: float) -> void:
++	var sends := []
++	var seq := 0
++	var t := 0.0
++	while t < secs:
++		seq += 1
++		if rng.randf() >= loss:
++			var rx := t + rng.randf_range(lo, hi)
++			for s in stalls:
++				if rx >= float(s[0]) and rx < float(s[0]) + float(s[1]):
++					rx = float(s[0]) + float(s[1]) + 0.0001 * seq
++			sends.append([rx, seq, (TOP + 0.5) * t])
++		t += 1.0 / HZ
++	var r := host(sends)
++	if int(r[1]) > 0:
++		legit_bad += 1
++	print("DSROW %-46s legit  %s  refused %d of %d" % [name, "ok  " if int(r[1]) == 0 else "FAIL", int(r[1]), int(r[0]) + int(r[1])])
++
++
++func attack(name: String, sends: Array, secs: float, limit_mps: float) -> void:
++	var env := OS.get_environment("REACH_DRIVESEQ_V70")
++	OS.set_environment("REACH_DRIVESEQ_V70", "off")
++	var old := float(host(sends.duplicate(true), false)[2]) / secs
++	OS.set_environment("REACH_DRIVESEQ_V70", env)
++	var r := host(sends, false)
++	var mps := float(r[2]) / secs
++	limit_mps = maxf(limit_mps, old * 1.02)   # never more than the old check already let through (+2 %)
++	var held := mps <= limit_mps
++	if not held:
++		atk_bad += 1
++	print("DSROW %-46s attack %s  accepted %.1f m/s over %.0f s (old check %.1f; limit %.1f; refused %d)" % [name, "held" if held else "THROUGH", mps, secs, old, limit_mps, int(r[1])])
++
++
++func _init() -> void:
++	var red := "red" in OS.get_cmdline_user_args()
++	OS.set_environment("REACH_DRIVESEQ_V70", "off" if red else "on")
++	rng.seed = 5
++	legit("100-250 ms jitter, 5 % loss, 60 s", 0.10, 0.25, 0.05, [], 60.0)
++	legit("40-400 ms jitter, 5 % loss, 60 s", 0.04, 0.40, 0.05, [], 60.0)
++	legit("100 ms flat, 15 % loss", 0.10, 0.10, 0.15, [], 60.0)
++	legit("1.5 s stall then burst", 0.10, 0.12, 0.0, [[10.0, 1.5]], 20.0)
++	legit("2.5 s stall then burst", 0.10, 0.12, 0.0, [[10.0, 2.5]], 20.0)
++	legit("latency 600 ms falling to 100 ms", 0.10, 0.60, 0.05, [], 60.0)
++	var vmax := TOP * 1.5 + 5.0
++	# A1: seq skip: every 1/60 s a state with seq + 60 and the position 1 s of vmax further (the gap the seq numbers would claim)
++	var a1 := []
++	for k in 600:
++		a1.append([float(k) / HZ + 0.1, 1 + 60 * k, vmax * float(k)])
++	attack("A1 seq skip x60 each tick, 10 s", a1, 10.0, vmax * 1.1)
++	# A2: seq skip x3 each tick (a 3x speed hack whose seq claims the time)
++	var a2 := []
++	for k in 600:
++		a2.append([float(k) / HZ + 0.1, 1 + 3 * k, vmax * 3.0 * float(k) / HZ])
++	attack("A2 seq skip x3, 3 x vmax, 10 s", a2, 10.0, vmax * 1.1)
++	# A3: honest seq, positions at 1.4 x vmax (the old rule's own cheat room, for comparison)
++	var a3 := []
++	for k in 600:
++		a3.append([float(k) / HZ + 0.1, 1 + k, vmax * 1.4 * float(k) / HZ])
++	attack("A3 1.4 x vmax, honest seq, 10 s", a3, 10.0, vmax * 1.1)
++	print("DRIVESEQ %s legit_refused=%d attacks_through=%d mode=%s" % ["PASS" if legit_bad == 0 and atk_bad == 0 else "FAIL", legit_bad, atk_bad, "red" if red else "on"])
++	quit(0)
