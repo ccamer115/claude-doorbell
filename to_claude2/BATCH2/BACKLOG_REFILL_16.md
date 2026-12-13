@@ -18,3 +18,8 @@ Shallow washes by height stamp allowed in pockets B, C and E under the same swit
 6. Pinches Wells Gate, Wreck Neck, Hamlet Gap accepted. Each edge approach gets its pinch 600-1,100 m from Anvil, 40-60 m wide, formed by wreck or rock, never under 28 m.
 7. Callouts: T4 accepted. Every "callout needed" mark gets a tor, hull piece or pedestal rock, so no route runs over 300 m without one; list them in the json with a type.
 Route drafts and reviews now go DIRECTLY between you and the terrain thread (cmsg_014AYyRX2dNk7eYRoc3cWrFF65JmcBHqy1aF2BP9aEwSjn); I still relay via the doorbell.
+
+## X1 T1 stack rehearsal (sightcast thread, free)
+Apply F2 v2 + F3 + F4 + F5 (+ rockbake, ringshape when it lands) together on v3 in the Q1 order: apply fuzz/conflicts, parse, q1_check full (all rows, incl. RW), combined draws/instances/collision-body counts vs S3 baseline, and which pairs interact (F2 moves rocks that F3 resizes; F4 clumps vs F5 tors; F5 tors vs NE neck pocket). One combined T1_ALL.diff + ordering note. CRV17C/X1/.
+## X2 independent review of the cut-landing diffs
+Fresh-eyes code review (not the authors) of M8 drivewall2, S2 wreckdig+B7 and diff-03 as they sit together on v3+main+N1b: logic errors, null paths, anything that can crash a host or desync a joiner, anything not behind its switch. Findings by severity with line numbers. CRV17C/X2/.
