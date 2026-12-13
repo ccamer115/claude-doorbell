@@ -46,3 +46,33 @@ Apply z1_posthull_fix_on_v3_main_N1b.diff and re-run the stack smoke with PLAY.b
 
 ## Files
 z1_posthull_fix_on_v3_main_N1b.diff (3 files: posts_r7.gd one line, the gauge, the runner), cloud_logs/gauge_fixed.txt, cloud_logs/red_unpatched.txt, SHA256.txt.
+
+## SWEEP (13 Dec ~20:05Z): every other reader of a hangar mesh that hangarstrip13 can null
+**What gets stripped.** strip() walks game.world (ship_builder: hangar boxes, doors, the r7 ship with Hull/outer_hull and Hull/room_*, Astra hangar props), game.exterior, and game children whose script is presentation.gd.
+- A cloud dump of the stripped nodes (temporary print, not delivered) found 166 meshes: 132 under door.gd and 34 ship_builder boxes. The cloud has no r7/exterior art, so the PC strips more.
+- Soldiers, vehicles, effects batches (fps/systems/effects.gd, under game), rifle targets (under game) and every desert node are NOT under these roots.
+
+**Static sweep.** grep for `.mesh.<call>` / `.multimesh.<call>` found 96 sites in 48 files (fps, sim, client). Each site is classed by whether it can see a stripped node:
+
+| Group | Sites | Guarded? | Runs in the desert? |
+|---|---|---|---|
+| fps/v61/r7/posts_r7.gd:24 `_on_r7_floor` | 1 | **was not**; FIXED above | yes: spawns (director.gd:281, fallfix deck_snap) |
+| fps/v61/r7/exterior_r7.gd:43 `hull_box` | 1 | yes (`mi != null and mi.mesh != null`) | can be called; safe |
+| fps/world/exterior.gd:69 `add_hull_collision` | 1 | yes (`mesh != null`) | no: setup only, before the strip |
+| fps/v58/astra_props_v58.gd:115 | 1 | yes; reads its own template scenes, not hangar nodes | no (build time) |
+| fps/systems/combat.gd:202 `rendered_line_clear` | 1 | yes (`mesh != null`) | hangar remote gunnery only |
+| fps/v58/kerel_v58.gd:408 | 1 | n/a | no: Kerel board only |
+| fps/builder/builder.gd:703 `match_bar.mesh.size` | 1 | no guard, but own BoxMesh; the map-builder tool is never under the game roots | no |
+| Tree walkers that could meet any node: tacmapreal:257/267, shots/hitshape:39/77, drawmerge/livemerge:102, desert/drawmerge:138-149, preload:96-97, wfxwarm/warm:173-176, crash/mgr:689-815, vehsweep/d77_paint:17-20, banshee/loader:128, client predrop_v58:703-711 | 22 | yes, all check `mesh == null` / `multimesh == null` first | yes; safe |
+| Own-model readers (the mesh they just loaded or built: rocks, survival ship, storm rig, walker rig, motion, beetlefit, veh2_props, vehicle_v58, vehdmg, merge02 soldier, anvil_layout, highborn7, walline, pelsite, hulldmg, sights, mothp3, treadroll, skinsoldier, skinfold, lance model, vehcard, craft_anim, arms_geom, wreckrest, ffx02 hull, vehparts, vehlot, ads, client space_fx / feel_recorder / model_table) | ~65 | not needed: never hangar nodes | some; safe |
+| MultiMesh: fps/systems/effects.gd:498-512, 695 (`batches[id].multimesh.*` every frame) | 4 | no guard, but the batches live under game (demo.gd:131), not under a stripped root | yes; safe |
+
+Also checked: the r7 doors (fps/v61/lightdoor/door.gd `_physics_process`) and roomhide.gd only WRITE meshes or visibility, so nulled meshes do no harm there.
+
+**Dynamic check.** On the fixed v3+main+N1b tree, the K2 smoke (desert 60 s + survival 300 s game time) was run with REACH_CRV13_HANGARSTRIP=on and compared with off (PLAY_SAFE_N1b):
+- desert PASS, 0 new bad line kinds;
+- survival PASS, 0 new bad line kinds;
+- log: cloud_logs/sweep_smoke_strip_on_vs_off.txt.
+- Limit: the cloud hangar has only doors and boxes (no r7/exterior art), so the PC PLAY.bat smoke is the real proof for the r7/exterior meshes.
+
+**Verdict:** posts_r7.gd:24 was the only unguarded reader that runs in the desert. No further fix is needed.
