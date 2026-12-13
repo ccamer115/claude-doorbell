@@ -17,6 +17,10 @@ ap.add_argument('--corridor', type=float, default=20.0)   # "covered" = cover wi
 ap.add_argument('--lane_strip', type=float, default=15.0) # half of the narrowest lane (28.8 m) rounded up
 ap.add_argument('--foot_strip', type=float, default=3.0)
 ap.add_argument('--extra_props', default=None)   # ringshape pieces.json: bodies + cover F4 must not overlap (and that already cover a hop)
+ap.add_argument('--entries', default=None)          # json {entries: [[x, z], ...]}: no F4 rock within --entry_keep of a ring-edge entry (AA1's 25)
+ap.add_argument('--entry_keep', type=float, default=150.0)
+ap.add_argument('--beetle_paths', default=None)     # json {paths: [{pts}]}: AA1's Beetle-size walker paths; no F4 rock within --path_keep of one
+ap.add_argument('--path_keep', type=float, default=30.0)   # scarab half-width 24 m + 6 m
 ap.add_argument('--beetle_keep', type=float, default=24.0)
 ap.add_argument('--gate_r', type=float, default=45.0)     # heavy gate keep-out radius if a gate has no width (75-80 m gate -> ~40 m half + margin)
 a = ap.parse_args()
@@ -63,7 +67,14 @@ def beetle_d(x, z):
     for ux, uz in BEETLE:
         t = max(160.0, min(475.0, x * ux + z * uz)); best = min(best, math.hypot(x - t * ux, z - t * uz))
     return best
+ENT = json.load(open(a.entries))['entries'] if a.entries else []
+BP = [np.array(p['pts'], float) for p in json.load(open(a.beetle_paths))['paths']] if a.beetle_paths else []
+BPT = cKDTree(np.vstack([np.c_[np.interp(np.arange(0, np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))][-1] + 1e-6, 2.0), np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))], P[:, 0]),
+                               np.interp(np.arange(0, np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))][-1] + 1e-6, 2.0), np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))], P[:, 1])] for P in BP if len(P) > 1])) if BP else None
 def why_not(x, z, r):
+    for ex_, ez_ in ENT:
+        if math.hypot(x - ex_, z - ez_) < a.entry_keep + r: return 'entry'
+    if BPT is not None and BPT.query((x, z))[0] < a.path_keep + r: return 'beetle_path'
     if beetle_d(x, z) < a.beetle_keep + r: return 'beetle'
     d, _ = VT.query((x, z))
     if d < a.lane_strip + r: return 'lane'
@@ -144,7 +155,7 @@ stats = {'clumps': len(clumps), 'rocks': len(add), 'by_mesh': dict(bym), 'tris_a
          'clump_size_min': min(c['n'] for c in clumps) if clumps else 0, 'clump_size_max': max(c['n'] for c in clumps) if clumps else 0,
          'hops_n': len(g), 'hop_share_over_54m': round(float((g > 54).mean()), 4), 'hop_share_over_40m': round(float((g > 40).mean()), 4),
          'hop_p90_m': round(float(np.percentile(g, 90)), 1), 'hop_max_m': round(float(g.max()), 1), 'worst_per_route': sorted(per.items(), key=lambda kv: -kv[1])[:6],
-         'refused_rock_spots': refused, 'heavy_gates_seen': len(gates), 'beetle_line_min_m': round(min([beetle_d(q['x'], q['z']) - max(q['dim'][0], q['dim'][2]) / 2 for c in clumps for q in c['rocks']] or [1e9]), 1)}
+         'refused_rock_spots': refused, 'heavy_gates_seen': len(gates), 'entry_min_m': round(min([min(math.hypot(q['x'] - e[0], q['z'] - e[1]) for e in ENT) - max(q['dim'][0], q['dim'][2]) / 2 for c in clumps for q in c['rocks']] or [1e9]) if ENT else -1, 1), 'beetle_path_min_m': round(min([BPT.query((q['x'], q['z']))[0] - max(q['dim'][0], q['dim'][2]) / 2 for c in clumps for q in c['rocks']] or [1e9]) if BPT is not None else -1, 1), 'beetle_line_min_m': round(min([beetle_d(q['x'], q['z']) - max(q['dim'][0], q['dim'][2]) / 2 for c in clumps for q in c['rocks']] or [1e9]), 1)}
 out = {'_comment': 'V70 RINGCOVER v2 props_add (f4v2.py): cover clumps on the R1 foot cuts. Same format as F4 v1; served only through the guarded ringcover_v70 loader after a PC bake.',
        'seed': SEED, 'routes_sha256': hashlib.sha256(open(a.routes, 'rb').read()).hexdigest(), 'base_props_sha256': hashlib.sha256(props_raw).hexdigest(),
        'moves_sha256': hashlib.sha256(open(a.moves, 'rb').read()).hexdigest() if a.moves else None, 'stats': stats, 'clumps': clumps, 'props': add}

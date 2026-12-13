@@ -15,6 +15,10 @@ ap.add_argument('--tree', default='.')
 ap.add_argument('--height', required=True)
 ap.add_argument('--out', default='data/v70/ringstrip/moves.json')
 ap.add_argument('--lanes', default=None)
+ap.add_argument('--entries', default=None)   # json {entries}: no F2 clump within --entry_keep of AA1's 25 ring-edge entries
+ap.add_argument('--entry_keep', type=float, default=150.0)
+ap.add_argument('--beetle_paths', default=None)   # json {paths}: AA1 Beetle-size walker paths; no F2 clump within --path_keep (+ clump radius + rock half) of one
+ap.add_argument('--path_keep', type=float, default=30.0)
 ap.add_argument('--extra_props', default=None)   # ringshape pieces.json: no F2 clump lands on or next to a ringshape piece
 ap.add_argument('--no_spokes', action='store_true')   # variant: do not clear the old straight cover_plan spokes (R1 lanes replace them)
 ap.add_argument('--gates', default=None)   # R1 routes.json: its heavy_gates (no F2 rock lands inside one)
@@ -108,6 +112,24 @@ def near_piece(x, z, pad):
             for px, pz, pr in XP.get((int(x // 50) + i, int(z // 50) + j), ()):
                 if math.hypot(x - px, z - pz) < pr + pad: return True
     return False
+ENT = json.load(open(a.entries))['entries'] if a.entries else []
+BPB = {}
+if a.beetle_paths:
+    for pth in json.load(open(a.beetle_paths))['paths']:
+        P = pth['pts']
+        for (x0, z0), (x1, z1) in zip(P, P[1:]):
+            n = max(2, int(math.hypot(x1 - x0, z1 - z0) / 2))
+            for k in range(n + 1):
+                px, pz = x0 + (x1 - x0) * k / n, z0 + (z1 - z0) * k / n
+                BPB.setdefault((int(px // 50), int(pz // 50)), []).append((px, pz))
+def near_path(x, z, d):
+    for i in (-1, 0, 1):
+        for j in (-1, 0, 1):
+            for px, pz in BPB.get((int(x // 50) + i, int(z // 50) + j), ()):
+                if math.hypot(x - px, z - pz) < d: return True
+    return False
+def near_entry(x, z, d):
+    return any(math.hypot(x - ex_, z - ez_) < d for ex_, ez_ in ENT)
 def on_pad(x, z):
     return any(math.hypot(x - p['x'], z - p['z']) < max(float(p['pad_m']), 60.0) + 40.0 for p in pois.values())
 def u01(*k):
@@ -130,7 +152,7 @@ rr, cc = np.nonzero(foot_ok)
 for r, c in zip(rr, cc):
     x, z = -B + c * S4, -B + r * S4; d = math.hypot(x, z)
     if d <= R0 + 20 or d > R1 - 20: continue
-    if spoke_d(x, z) < V('spoke_keep_m') or lane_d(x, z) < V('lane_keep_m') or (flanes and lane_d(x, z, foot_grid) < cfg.get('foot_keep_m', 12.0)) or on_pad(x, z) or (XP and near_piece(x, z, V('clump_r_m') + V('max_size_m') / 2 + 2.0)) or in_gate(x, z) or beetle_d(x, z) < a.beetle_keep + V('clump_r_m') + V('max_size_m') / 2: continue
+    if spoke_d(x, z) < V('spoke_keep_m') or lane_d(x, z) < V('lane_keep_m') or (flanes and lane_d(x, z, foot_grid) < cfg.get('foot_keep_m', 12.0)) or on_pad(x, z) or (ENT and near_entry(x, z, a.entry_keep + V('clump_r_m') + V('max_size_m') / 2)) or (BPB and near_path(x, z, a.path_keep + V('clump_r_m') + V('max_size_m') / 2)) or (XP and near_piece(x, z, V('clump_r_m') + V('max_size_m') / 2 + 2.0)) or in_gate(x, z) or beetle_d(x, z) < a.beetle_keep + V('clump_r_m') + V('max_size_m') / 2: continue
     sites.setdefault((int(x // 50), int(z // 50)), []).append((x, z))
 nsites = sum(len(v) for v in sites.values())
 

@@ -67,3 +67,18 @@ Both tools now take `--extra_props <ringshape pieces.json>`: F2 puts no clump wi
 - Leftover hops over 54 m: E3 118, B1 104, B2 64, E4 64, C1 60 (all at r 323-390 on Beetle lines, the 24 m keep wins) and A2 58 (foot cut 4 m from a lane).
 - Ringshape's foot slots B1/E1 ("TO BUILD", 5 m gap between two cover pieces) are not built as slots by F4 v2; F4 clumps cover those cuts by the 20 m measure.
 - Defaults OFF. Scale: none set (20:29Z rule holds); M7 rv clamp still owed. PC: frame row (FF2 table) + nav bake.
+
+## FIX 21:45Z (R1V3 sheet: F4 broke Beetle paths): entry keep + Beetle-path keep -> v31/*d3* REPLACED (same names)
+- New in BOTH tools (`--entries v31/entries_aa1.json --beetle_paths v31/beetle_paths_d3.json`):
+  - entry keep: no rock within 150 m of AA1's 25 ring-edge entries (F2: +clump radius and rock half);
+  - Beetle-path keep: no rock within 30 m (scarab half-width 24 m + 6) of any of the 12 Beetle-size walker paths that reach Anvil on ringshape draft 3 alone (RINGSHAPE/draft3/logs/aa1_walk_paths.json).
+  - F2 got the same keeps. The old F2 had 48 moved rocks within 150 m of an entry and 20 within 30 m of those paths.
+- F4 v2 on F2 no-spokes: **222 clumps, 689 boulders** (434 cleats), **+794,520 tris**.
+  - Entry min 150.5 m. Beetle path min 30.1 m. Beetle line min 24.7 m.
+  - 0 F4 rocks within 90 m of an entry (was 17).
+- Corridor rocks 17 (PASS). Foot strips 26.
+- **Foot hops over 54 m: 5.7 %** (was 2.0 %), p90 30 m. The trade:
+  - the first ~150 m of each foot cut at the ring edge is bare (C2 178 m, E4 172, D1 156, D2 138, B1 136, A2 136, C1 130, B2 118 at r 1,900-2,035);
+  - D1 156 m (r 1,004) and B2 112 m (r 1,457) sit on Beetle paths;
+  - E3 118 m and B1 140 m are on survival Beetle lines near Anvil.
+- Option, if the bare entries matter: shrink entry_keep to 90 m (the 20:29Z number). Not done: the ask was 150 m.
