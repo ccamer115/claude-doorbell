@@ -16,6 +16,7 @@ ap.add_argument('--hop', type=float, default=30.0)        # target spacing of co
 ap.add_argument('--corridor', type=float, default=20.0)   # "covered" = cover within this of the line (P2's own measure)
 ap.add_argument('--lane_strip', type=float, default=15.0) # half of the narrowest lane (28.8 m) rounded up
 ap.add_argument('--foot_strip', type=float, default=3.0)
+ap.add_argument('--extra_props', default=None)   # ringshape pieces.json: bodies + cover F4 must not overlap (and that already cover a hop)
 ap.add_argument('--beetle_keep', type=float, default=24.0)
 ap.add_argument('--gate_r', type=float, default=45.0)     # heavy gate keep-out radius if a gate has no width (75-80 m gate -> ~40 m half + margin)
 a = ap.parse_args()
@@ -53,6 +54,8 @@ for r in routes:
     if isinstance(g, dict) and 'x' in g: gates.append((float(g['x']), float(g['z']), float(g.get('width_m', 2 * a.gate_r - 10)) / 2 + 10))
 # existing cover and bodies (props of any kind with a body 1 m or taller; same idea as cover_plan's cover objects)
 ex = [(float(p['x']), float(p['z']), max(p['dim'][0], p['dim'][2]) / 2) for p in props if p.get('nav') and p['dim'][1] >= 1.0 and abs(p['x']) < 2300 and abs(p['z']) < 2300]
+if a.extra_props:
+    ex += [(float(q['x']), float(q['z']), max(q['dim'][0], q['dim'][2]) / 2) for q in json.load(open(a.extra_props))['pieces'] if q['dim'][1] >= 1.0]
 EX = np.array(ex); EXT = cKDTree(EX[:, :2])
 BEETLE = [(math.sin(math.radians(22.5 * k)), -math.cos(math.radians(22.5 * k))) for k in range(16)]
 def beetle_d(x, z):

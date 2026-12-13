@@ -53,3 +53,17 @@ lanes_r1v3.json = routes.json polylines as ringstrip lanes (vehicle/foot). Files
 - Hops still over 54 m (F4 on no-spokes): E3 118 m, B1 104, B2 64, C1 60 all sit at r 323-390 m ON a survival Beetle line (24 m keep wins); A2 58 m at r 1,045 m is where the foot cut runs 4 m from a vehicle lane (lane strip wins).
 - F4 v2 on F2 v3 with spokes: 274 clumps / 843 boulders / +972,216 tris, hops over 54 m 1.95 %.
 - Still owed: rerun on ringshape draft 3 when it lands; PC frame row + nav bake.
+
+## FINAL: R1 v3.1 + ringshape draft 3 (pieces.json sha f11b8206, 13 Dec ~21:25Z) -> v31/*d3*. **These supersede the v3.1-only files.**
+Both tools now take `--extra_props <ringshape pieces.json>`: F2 puts no clump within a piece's half-size + 7 m clump radius + 4 m + 2 m; F4 treats every piece as an existing body (no overlap) and as cover (a piece already covers a hop).
+| measure | today | today + d3 | F2 v3 + d3 | **F2 v3 no-spokes + d3** | + F4 v2 (no-spokes) |
+|---|---|---|---|---|---|
+| rocks in 28 m vehicle corridors | 72 | 72 (d3 adds 0) | 17 | **16** | 16 (F4 adds 0) |
+| rocks on 6 m foot strips | 112 | 120 (d3 +8) | 29 | 26 (8 are d3's) | 26 |
+| foot hops over 54 m | 38.8 % | 39.0 % | 51.0 % | 50.7 % | **2.0 %** (F4's own 1.7 %), p90 24 m |
+| moved / clumps | - | - | 1,149 / 310 | 740 / 206 | F4: 252 clumps, **768 boulders** (cleat 480), **+885,024 tris** |
+| within 24 m of a survival Beetle line (F2/F4 placements) | - | - | 0 (28.7 m) | 0 (28.8 m) | 0 (24.2 m) |
+- Step 3 PASS: 16 corridor rocks (bar 206). 0 F2/F4 rocks in the heavy gates (F4 refused 580 gate spots) or on a ringshape piece.
+- Leftover hops over 54 m: E3 118, B1 104, B2 64, E4 64, C1 60 (all at r 323-390 on Beetle lines, the 24 m keep wins) and A2 58 (foot cut 4 m from a lane).
+- Ringshape's foot slots B1/E1 ("TO BUILD", 5 m gap between two cover pieces) are not built as slots by F4 v2; F4 clumps cover those cuts by the 20 m measure.
+- Defaults OFF. Scale: none set (20:29Z rule holds); M7 rv clamp still owed. PC: frame row (FF2 table) + nav bake.

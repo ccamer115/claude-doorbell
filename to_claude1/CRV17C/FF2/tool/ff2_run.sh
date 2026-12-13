@@ -12,7 +12,7 @@ for arm in $ALL; do
     today) ;; F2) v2=on;; F3) v3=on;; F4) f4="$F4";; F5) v5=on;; RS) vs=on;; T1) v2=on; v3=on; v5=on;;
     ALL) v2=on; v3=on; v5=on; vs=on; f4="$F4";;
   esac
-  ( cd "$T" && env REACH_RINGSTRIP_V70=$v2 REACH_RINGVAR_V70=$v3 REACH_RINGTOR_V70=$v5 REACH_RINGSHAPE_V70=$vs REACH_RINGCOVER_V70=off \
+  ( cd "$T" && env REACH_RINGSTRIP_V70=$v2 REACH_RINGVAR_V70=$v3 REACH_RINGTOR_V70=$v5 REACH_RINGSHAPE_V70=$vs REACH_RINGCOVER_V70=off REACH_ROCKFADE_V70="${ROCKFADE:-off}" REACH_ROCKCELL_V70="${ROCKCELL:-off}" \
       CITYM_ROCKCELL="$cellenv" FF2_F4_ADD="$f4" FF2_ARM="$arm" FF2_CAMS="$D/cams.json" FF2_OUT="$O/$arm.json" VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json \
       timeout 900 xvfb-run -a "$G" --path . --rendering-driver vulkan --resolution 640x360 -s "$D/ff2_count.gd" ) > "$O/$arm.log" 2>&1
   grep -a "^FF2" "$O/$arm.log"

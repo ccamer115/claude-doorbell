@@ -1,5 +1,5 @@
 # FF2: cloud draw-call and triangle counts of the ring switches (Claude2 cloud, 13 Dec ~21:20Z). Fiction: a video game.
-**Current table: `FF2_TABLE_r1v31_rs2c.md`** (F2 v3 no-spokes + F4 v2 on R1 v3.1, ringshape draft 2c). First draft on R1 v3: `FF2_TABLE_r1v3_rs2c.md`. Rerun owed on ringshape draft 3 (~2 min).
+**Current table: `FF2_TABLE_r1v31_d3.md` (F2 v3 no-spokes + F4 v2 + ringshape DRAFT 3, all on R1 v3.1; see the draft 3 section at the end).** Earlier: `FF2_TABLE_r1v31_rs2c.md` (F2 v3 no-spokes + F4 v2 on R1 v3.1, ringshape draft 2c). First draft on R1 v3: `FF2_TABLE_r1v3_rs2c.md`. Rerun owed on ringshape draft 3 (~2 min).
 Counts are exact; no frame times (llvmpipe). Rock layer only: the switches only change props, so every delta below is the switch's own cost.
 
 ## How it counts
@@ -38,3 +38,14 @@ Counts are exact; no frame times (llvmpipe). Rock layer only: the switches only 
 ## Files
 FF2_TABLE_*.md (arm x camera: draws, tris, shadow, unique meshes, deltas), out_*/ (json + FF2 rows per arm), tool/ (ff2_count.gd, ff2_run.sh `<tree> <out> <f4 props_add> [arms]`, ff2_table.py, cams.json, stand-in maker, count-only hook).
 Arms: today F2 F3 F4 F5 RS T1 ALL, and `<arm>_c512` / `_c256` (cell size).
+
+## Draft 3 rerun (13 Dec ~21:35Z): ringshape draft 3 pieces (f11b8206), F2/F4 from STEP3_R1/v3/v31/*d3* (no-spokes) -> FF2_TABLE_r1v31_d3.md, out_r1v31_d3/
+| switch alone | worst camera (vis + shadow) | 5-camera sum | LOD0 tris, whole map |
+|---|---|---|---|
+| **RS ringshape draft 3** | **+6.89 M tris, +40 draws** (ring 1 km E) | +16.84 M, +80 draws | +4.33 M (2,044 pieces) |
+| F3 ringvar | +3.85 M, +45 draws | +5.69 M, +65 | +1.98 M |
+| F4 v2 (768 boulders) | +1.21 M, **0 draws** | +1.21 M, 0 | **+885,024, 0 new MultiMesh nodes** |
+| F5 ringtor | +0.23 M, +20 draws | +0.38 M, +33 | +0.09 M |
+| F2 v3 | 0 | -0.17 M, 0 | 0 |
+| ALL ON | +9.64 M, +65 draws | +14.39 M, +93 (275 -> 368 draws over 5 views) | 34.05 -> 41.73 M |
+Order of PC frame rows is unchanged: ringshape, then F3, then F4, then F5. Draft 3 costs more in view than 2c (+6.9 M vs +5.5 M worst camera): its masses sit in the 1 km ring and the SE pocket, where the 1 km E and Anvil SE views look.

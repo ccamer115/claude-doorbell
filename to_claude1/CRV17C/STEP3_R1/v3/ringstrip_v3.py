@@ -15,6 +15,7 @@ ap.add_argument('--tree', default='.')
 ap.add_argument('--height', required=True)
 ap.add_argument('--out', default='data/v70/ringstrip/moves.json')
 ap.add_argument('--lanes', default=None)
+ap.add_argument('--extra_props', default=None)   # ringshape pieces.json: no F2 clump lands on or next to a ringshape piece
 ap.add_argument('--no_spokes', action='store_true')   # variant: do not clear the old straight cover_plan spokes (R1 lanes replace them)
 ap.add_argument('--gates', default=None)   # R1 routes.json: its heavy_gates (no F2 rock lands inside one)
 ap.add_argument('--beetle_keep', type=float, default=24.0)   # AA1 ENTRY KEEP v2 / coordinator 20:40Z: F2 placements stay >= this from each survival Titan Beetle line (r 475 spawn -> r 160 standoff, 16 bearings, beetle_drive.gd steers straight)
@@ -97,6 +98,16 @@ def beetle_d(x, z):
 GATES = [(float(g['x']), float(g['z']), max(g.get('design_width_m') or [80]) / 2 + 10) for g in (json.load(open(a.gates)).get('heavy_gates') or [])] if a.gates else []
 def in_gate(x, z):
     return any(math.hypot(x - gx, z - gz) < gr for gx, gz, gr in GATES)
+XP = {}
+if a.extra_props:
+    for q in json.load(open(a.extra_props))['pieces']:
+        XP.setdefault((int(q['x'] // 50), int(q['z'] // 50)), []).append((float(q['x']), float(q['z']), max(q['dim'][0], q['dim'][2]) / 2))
+def near_piece(x, z, pad):
+    for i in (-1, 0, 1):
+        for j in (-1, 0, 1):
+            for px, pz, pr in XP.get((int(x // 50) + i, int(z // 50) + j), ()):
+                if math.hypot(x - px, z - pz) < pr + pad: return True
+    return False
 def on_pad(x, z):
     return any(math.hypot(x - p['x'], z - p['z']) < max(float(p['pad_m']), 60.0) + 40.0 for p in pois.values())
 def u01(*k):
@@ -119,7 +130,7 @@ rr, cc = np.nonzero(foot_ok)
 for r, c in zip(rr, cc):
     x, z = -B + c * S4, -B + r * S4; d = math.hypot(x, z)
     if d <= R0 + 20 or d > R1 - 20: continue
-    if spoke_d(x, z) < V('spoke_keep_m') or lane_d(x, z) < V('lane_keep_m') or (flanes and lane_d(x, z, foot_grid) < cfg.get('foot_keep_m', 12.0)) or on_pad(x, z) or in_gate(x, z) or beetle_d(x, z) < a.beetle_keep + V('clump_r_m') + V('max_size_m') / 2: continue
+    if spoke_d(x, z) < V('spoke_keep_m') or lane_d(x, z) < V('lane_keep_m') or (flanes and lane_d(x, z, foot_grid) < cfg.get('foot_keep_m', 12.0)) or on_pad(x, z) or (XP and near_piece(x, z, V('clump_r_m') + V('max_size_m') / 2 + 2.0)) or in_gate(x, z) or beetle_d(x, z) < a.beetle_keep + V('clump_r_m') + V('max_size_m') / 2: continue
     sites.setdefault((int(x // 50), int(z // 50)), []).append((x, z))
 nsites = sum(len(v) for v in sites.values())
 
