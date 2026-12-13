@@ -48,7 +48,7 @@ T1_ALL.diff is regenerated (same 33 files; only data/v70/ringtor/tors.json chang
   - Cost: +4 instances, +4 nav bodies, about +0.01 M triangles.
   - The tor gauge's count must change to 9 tors / +36 props if it is taken.
   - Alternative: accept F5 at 1/2 until the pocket B route lands, since its layered rock and the T1/T3 gate posts are landmarks in exactly that sector.
-  - **This is the terrain-plan owner's call.**
+  - **DECIDED (19:46Z, via the coordinator): accept F5 at 1/2 until pocket B's rocks land, then re-measure. No 9th tor now.** T9 stays an unused option file (followup_T5/tors_OPTION_T9.json).
 
 ### Point 5: F3's write-up corrected
 - CRV17C/T1/F3/README.md now opens with a CORRECTION box: +1.98 M ring triangles (6.01 -> 7.99 M, +33 %, from data).
