@@ -1,0 +1,132 @@
+diff --git a/data/v69/flyin.json b/data/v69/flyin.json
+index 8e0e495d..fc0ced90 100644
+--- a/data/v69/flyin.json
++++ b/data/v69/flyin.json
+@@ -4,6 +4,7 @@
+   "flyin_v69": true
+  },
+  "values": {
++  "start_option": "C",
+   "craft_actor": "pelican",
+   "home_pad": "A-1",
+   "start_mode": "air",
+@@ -32,5 +33,10 @@
+   "fade_in_s": 0.6,
+   "hint_text": "Fly down to Firebase Anvil  ·  Shift boost  ·  Z hover  ·  Space/Ctrl lift  ·  E to get out",
+   "riders": "joiners_wait_at_base"
++ },
++ "_doc_start_options": "V70 FLYINSTART (CRV17C S1, Costa's Check B pick; cloud measured, flat ground, aimed dive W+boost): A = the v1.2 start above (8.15 km, 7,000 m, nose -20; base in 38.5 s). C = 3.5 km out, 7,000 m, nose -45 (base in ~27.5 s, pad out of the fog at ~16 s). D = 4 km out, 2,500 m over the ground, nose -30 (base in ~17.6 s, ground visible from the start). values.start_option picks one; env REACH_FLYIN_START=A|C|D wins. Reader: fps/v69/flyin/loader.gd value().",
++ "start_options": {
++  "C": {"start_dist_m": 3500.0, "start_alt_mode": "top", "start_pitch_deg": -45.0},
++  "D": {"start_dist_m": 4000.0, "start_alt_mode": "agl", "start_agl_m": 2500.0, "start_pitch_deg": -30.0}
+  }
+-}
+\ No newline at end of file
++}
+diff --git a/fps/v69/flyin/loader.gd b/fps/v69/flyin/loader.gd
+index cc1c3c3c..c81d0093 100644
+--- a/fps/v69/flyin/loader.gd
++++ b/fps/v69/flyin/loader.gd
+@@ -36,9 +36,22 @@ static func value(key: String, fallback = null):
+ 	if override.has(key):
+ 		return override[key]
+ 	_load()
++	var so = (_d.get("start_options", {}) as Dictionary).get(start_option())   # V70 FLYINSTART (CRV17C S1): the picked start's values win; A = v1.2 as before
++	if so is Dictionary and (so as Dictionary).has(key):
++		return so[key]
+ 	return (_d.get("values", {}) as Dictionary).get(key, fallback)
+ 
+ 
++## V70 FLYINSTART (CRV17C S1, Costa's Check B pick): which fly-in start. A = v1.2 (8.15 km out, 7,000 m, nose -20), C = 3.5 km out, 7,000 m, nose -45,
++## D = 4 km out, 2,500 m over the ground, nose -30. Data values.start_option; env REACH_FLYIN_START=A|C|D wins (A = the red / the old start).
++static func start_option() -> String:
++	var env := OS.get_environment("REACH_FLYIN_START").strip_edges().to_upper()
++	if env in ["A", "C", "D"]:
++		return env
++	_load()
++	return String((_d.get("values", {}) as Dictionary).get("start_option", "A")).to_upper()
++
++
+ static func vec3(key: String, fallback: Vector3) -> Vector3:
+ 	var a = value(key, null)
+ 	if a is Array and (a as Array).size() >= 3:
+diff --git a/tests/v70flyinstart/flyinstart.gd b/tests/v70flyinstart/flyinstart.gd
+new file mode 100644
+index 00000000..19f21b53
+--- /dev/null
++++ b/tests/v70flyinstart/flyinstart.gd
+@@ -0,0 +1,74 @@
++## V70 FLYINSTART gauge (CRV17C S1): the picked fly-in start is the one in use, and an aimed dive from it still reaches the base. Fiction: a video game.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v70flyinstart/flyinstart.gd -- --row=start [--want=A|C|D]
++##   --want defaults to the data's values.start_option. Run with the play bat's env (REACH_FLYIN_V69=on).
++##   PASS: start distance / height match the option, and the aimed pilot (W + boost, nose on the line to the pad, at most -60 deg, level out under
++##         600 m over the ground; the game's own command) is within 400 m of the pad and under 500 m over the ground inside the option's time.
++##   red: REACH_FLYIN_START=A with --want=C (or D): the old 8 km start is used -> start check FAIL.
++## Final line: FLYINSTART-<want>: PASS|FAIL <numbers>.
++extends "res://tests/v69flyin/ri_flyin.gd"
++
++const WANT := {
++	"A": {"dist": 8150.0, "dist_tol": 200.0, "alt": "top", "max_s": 45.0},
++	"C": {"dist": 3500.0, "dist_tol": 60.0, "alt": "top", "max_s": 32.0},
++	"D": {"dist": 4000.0, "dist_tol": 60.0, "alt": "agl", "agl": 2500.0, "max_s": 22.0},
++}
++var want := ""
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("--want="):
++			want = String(a).substr(7).to_upper()
++	if want == "":
++		want = FL.start_option()
++	super._initialize()
++
++
++func _row_start() -> void:
++	var w: Dictionary = WANT.get(want, {})
++	var fails: PackedStringArray = []
++	if w.is_empty():
++		_finish("FAIL", "unknown option '%s'" % want)
++		return
++	var home: Vector3 = fly.home.origin
++	var sd := float(fly.start_dist)
++	var y0: float = craft.global_position.y
++	var a0 := agl()
++	var used := FL.start_option()
++	if absf(sd - float(w.dist)) > float(w.dist_tol):
++		fails.append("start %.0f m from the pad (want %.0f)" % [sd, float(w.dist)])
++	if String(w.alt) == "top" and y0 < float(fly.box_top) - 400.0:
++		fails.append("start %.0f m world, want the box top (%.0f) - 200" % [y0, float(fly.box_top)])
++	if String(w.alt) == "agl" and absf(a0 - float(w.agl)) > 80.0:
++		fails.append("start %.0f m over the ground (want %.0f)" % [a0, float(w.agl)])
++	if not seated():
++		fails.append("not seated")
++	var reached := -1.0
++	var tick := 0
++	var limit := int(float(w.max_s) * 60.0) + 600
++	while tick < limit:
++		var p: Vector3 = craft.global_position
++		var d := Vector2(p.x - home.x, p.z - home.z).length()
++		var a := agl()
++		var tgt := -minf(60.0, rad_to_deg(atan2(maxf(a - 300.0, 0.0), maxf(d, 1.0))))
++		if a < 600.0:
++			tgt = 0.0
++		game.test_command = {"move": Vector2(0, -1), "boost": a > 600.0}
++		var pd := rad_to_deg(craft.rotation.x)
++		if pd > tgt + 2.0: craft.request_pitch(-0.04)
++		elif pd < tgt - 2.0: craft.request_pitch(0.04)
++		if d < 400.0 and a < 500.0:
++			reached = tick / 60.0
++			break
++		if String(fly.phase) != "fly" or not seated():
++			fails.append("left the flight at %.1f s (phase %s, seated %s)" % [tick / 60.0, String(fly.phase), str(seated())])
++			break
++		await physics_frame
++		tick += 1
++	if reached < 0.0:
++		fails.append("did not reach the base in %.0f s" % (limit / 60.0))
++	elif reached > float(w.max_s):
++		fails.append("reached the base at %.1f s (want <= %.0f s)" % [reached, float(w.max_s)])
++	var txt := "option in use %s (env '%s'), start %.0f m out, %.0f m world, %.0f m over the ground, aimed dive at the base %.1f s" % [used, OS.get_environment("REACH_FLYIN_START"), sd, y0, a0, reached]
++	print("FLYINSTART-%s: %s %s%s" % [want, "PASS" if fails.is_empty() else "FAIL", txt, "" if fails.is_empty() else " | " + "; ".join(fails)])
++	_finish("PASS" if fails.is_empty() else "FAIL", txt)
