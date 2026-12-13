@@ -1,0 +1,42 @@
+# Refill 17 steps 3-4 on R1 v3: F2 v3 + F4 v2 (Claude2 cloud, 13 Dec ~21:00Z). Fiction: a video game.
+Input: R1 v3 `CRV17C/R1/routes.json` (sha a5b016f2..., 20:39Z), ridgefix props, Rim v4 heights 57fd7601.
+**Rerun owed on R1 v3.1 and on ringshape draft 3** (each tool runs in under a minute; same commands below).
+Both stay DEFAULT OFF (terrain switches). No scale is set by either tool: F2 only moves rocks, F4 places unscaled boulders,
+so the 20:29Z rule (scale <= 1.0 near entries, within 40 m of R1 lanes, in heavy gates) holds for both.
+**Flag:** M7 rockvary_v70 still gives every rock its own rv size; when M7 is ON, moved F2 rocks in those zones get scaled by rv. M7 needs the same <=1.0 clamp there (not done here).
+
+## Step 3: F2 v3 (ringstrip_v3.py, rocks off the R1 v3 lanes and foot strips)
+| measure (on R1 v3 routes) | today | F2 v2 delivered | **F2 v3** | F2 v3 no-spokes |
+|---|---|---|---|---|
+| rocks in 28 m vehicle corridors | 72 | 177 | **26** | 22 |
+| rocks on 6 m foot strips | 112 | 111 | **18** | 14 |
+| foot hops over 54 m | 37.9 % | 49.6 % | 46.7 % | 45.9 % |
+| rocks moved / clumps | - | - | 1,136 / 303 (2-6) | 708 / 201 |
+| survival Beetle lines crossed (r+0.5 m) | 0,135x3,157.5,180x2,315 | **67.5**,180x2,315 | 157.5,180x2,315 | 135x2,157.5,180x2,315 |
+- PASS: 26 corridor rocks, under the 206 bar (the bar was on R1 v2; on v3 routes today's ground has 72, and F2 v3 is still well under that).
+  The 26 left are rocks F2 never moves (landform pieces 8 m+, or outside 300-2,000 m).
+- **Beetle keep (AA1 ENTRY KEEP v2, coordinator 20:40Z):** no F2 site within 24 m + clump radius + rock half-size of any of the 16 survival Titan Beetle lines (r 475 spawn -> r 160, straight, as AA1 nav_walk.gd). Closest placed rock edge: 29.8 m. The 67.5 deg block from F2 v2 is gone.
+  The lines still crossed are rocks already there today (F2 v3 moves some of them off). **Red:** `--beetle_keep -100` puts 9 placements within 24 m (closest 1.3 m) = FAIL as it should.
+- Heavy gates: F2 v3 also places nothing inside Kilo / Hamlet Heavy Gate (`--gates routes.json`, design width / 2 + 10 m).
+- Option: `--no_spokes` stops clearing the old straight cover_plan spokes (R1 lanes replace them). It moves 708 rocks instead of 1,136, keeps more cover, and gets 22 corridor rocks. **My pick for the PC run: no-spokes**, unless the old spokes are still wanted clear.
+
+## Step 4: F4 v2 (f4v2.py, cover clumps on the R1 v3 foot cuts)
+| | on F2 v3 | on F2 v3 no-spokes |
+|---|---|---|
+| clumps / boulders | 281 / 884 (cleat 542, sail 211, table 131) | 275 / 853 (cleat 535) |
+| triangles added (full detail) | +1,022,832 | +984,600 |
+| foot hops over 54 m (F4's own measure) | 1.1 % | 0.5 % |
+| hop p90 / max | 22 m / 94 m | 22 m / 94 m |
+| in lane strips / foot strips / heavy gates | 0 / 0 / 0 | 0 / 0 / 0 |
+| closest rock to a Beetle line | 24.0 m | 24.5 m |
+- Crouch rock (cleat, 1.4 m) is the one nearest the path; the other 1-4 go on the side away from the nearest lane.
+- **Hops still over 54 m are all within r 330-460 m, where the foot cut runs ON a survival Beetle line** (E3 94 m, B2 66, E4 64, A3 58): the 24 m Beetle keep wins there. One more: D1 154 m in r1check's measure is at r 2,088 m, outside the ring (route start).
+- Draw calls: ~0 new (rocks are 1 MultiMesh per kind per 2,048 m cell). Cost is triangles + bodies. **PC frame row owed** (F4 ON vs OFF, perf_game walk), and a nav re-bake (bake_nav.py with DESERT_PROPS_IN) before ringcover_v70 can serve it.
+
+## Commands (tree = any tree with data/v68/ridgefix + data/v70/ringstrip.json)
+```
+python3 -I ringstrip_v3.py --tree <tree> --height height_2m.r16 --lanes lanes_r1v3.json --gates routes.json [--no_spokes] --out moves.json
+python3 -I f4v2.py --tree <tree> --height height_2m.r16 --routes routes.json --moves moves.json --out f4v2.json
+python3 mkpkl.py moves.json x.pkl; python3 r1check.py   # needs the P2 today pickle; gaps.py <f4v2.json> <moves.json> lists hops over 54 m
+```
+lanes_r1v3.json = routes.json polylines as ringstrip lanes (vehicle/foot). Files: tools, moves_r1v3*.json (F2), f4v2_on_*.json (F4 props_add), r1check_v3.json.
