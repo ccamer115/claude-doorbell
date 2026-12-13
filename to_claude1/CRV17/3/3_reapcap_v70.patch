@@ -1,0 +1,266 @@
+diff --git a/fps/v66/crash/mgr.gd b/fps/v66/crash/mgr.gd
+index 7dc1aae4..0d6ad08d 100644
+--- a/fps/v66/crash/mgr.gd
++++ b/fps/v66/crash/mgr.gd
+@@ -14,6 +14,7 @@ const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
+ const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")
+ const SeatDoor := preload("res://fps/v59/seatdoor/door.gd")
+ const HullDmg := preload("res://fps/v66/crash/hulldmg.gd")
++const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP (CRV17 item 3)
+ 
+ ## gauge controls only; never set in the game
+ static var control_no_timer := false     ## wrecks never sink (the WRECKLIFE red control)
+@@ -331,6 +332,8 @@ static var prof_us := 0   ## probe only: time in the manager's tick
+ static var prof_n := 0
+ 
+ func _physics_process(dt: float) -> void:
++	if ReapCapV70.on():   # V70 REAPCAP (CRV17 item 3): the crash lane's log keeps its newest rows only
++		ReapCapV70.trim(log_rows)
+ 	if game == null or not is_instance_valid(game) or game.get("paused") == true:
+ 		return
+ 	var t0 := Time.get_ticks_usec()
+diff --git a/fps/v66/crowd/crowd.gd b/fps/v66/crowd/crowd.gd
+index 0507f608..dac6a2c5 100644
+--- a/fps/v66/crowd/crowd.gd
++++ b/fps/v66/crowd/crowd.gd
+@@ -10,6 +10,7 @@ extends Node
+ const Brains := preload("res://fps/v66/brains/brains.gd")
+ const Cpp := preload("res://fps/v66/cpp/cpp.gd")
+ const CrewV58 := preload("res://fps/v58/crew_v58.gd")   # S3 FPS (lane/fps): was a load() per soldier per frame in _riding
++const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP (CRV17 item 3)
+ 
+ static var stats := {"far_drawn": 0, "types": 0, "meshes": 0, "frames": 0, "surfaces": 0, "merged_parts": 0, "walk_poses": 0, "walk_drawn": 0}
+ 
+@@ -303,6 +304,8 @@ func _process(_dt: float) -> void:
+ 	if _fill_k == 2:
+ 		k = null
+ 	stats.frames += 1
++	if ReapCapV70.on() and int(stats.frames) % ReapCapV70.PRUNE_FRAMES == 0:   # V70 REAPCAP (CRV17 item 3): soldiers freed while hidden leave hidden/gait/home
++		ReapCapV70.prune_crowd(self)
+ 	for tid in types:
+ 		for lst in types[tid].lists:
+ 			if lst == null:
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index c3b6043b..b4ad40e2 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -20,6 +20,7 @@ const S := preload("res://fps/v67/net/session.gd")
+ const Infantry := preload("res://fps/actors/infantry/controller.gd")
+ const Soldier := preload("res://fps/merge02/soldier.gd")
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")   # rebuild Step 5.1: every receive path reads through the size-checked reader
++const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP (CRV17 item 3): dead soldiers' ids leave `ids`
+ 
+ const T_SNAP := 40
+ const T_INPUT := 41
+@@ -69,6 +70,7 @@ var phys_hz := 60
+ var next_id := 100                    ## soldiers' and vehicles' net ids (players 1..99), never reused in a session
+ var next_player_id := 2
+ var ids: Dictionary = {}              ## instance id -> net id
++var _iid_of: Dictionary = {}          ## V70 REAPCAP (reapcap_v70): soldier net id -> instance id (only filled with the switch on)
+ var spawned: Dictionary = {}          ## net id -> spawn info (sent reliably to every joiner)
+ var remotes: Dictionary = {}          ## peer id -> {name, net_id, body, proxy, q: [], last_seq, cmd, yaw, pitch, acked, ready, views: []}
+ var snap_seq := 0
+@@ -625,6 +627,8 @@ func _capture() -> Dictionary:
+ 				nid = next_id
+ 				next_id += 1
+ 				ids[iid] = nid
++				if ReapCapV70.on():   # V70 REAPCAP: remember whose net id this is, so the entry can go when he is reaped
++					_iid_of[nid] = iid
+ 				spawned[nid] = {"kind": KIND_SOLDIER, "ty": String(s.get("type_id")), "gun": _gun_of(s),
+ 					"team": String(s.get("team")), "squad": String(s.get("squad")) if s.get("squad") != null else "", "name": ""}
+ 				_send_spawn(0, nid)
+@@ -645,6 +649,9 @@ func _capture() -> Dictionary:
+ 	for nid in spawned.keys():
+ 		if int(spawned[nid].kind) == KIND_SOLDIER and not w.has(nid):
+ 			spawned.erase(nid)
++			if ReapCapV70.on() and _iid_of.has(nid):   # V70 REAPCAP: his instance id -> net id entry goes with him (it only grew)
++				ids.erase(_iid_of[nid])
++				_iid_of.erase(nid)
+ 			var b := S.buf(T_DESPAWN)
+ 			b.put_u16(int(nid))
+ 			session.send(0, b.data_array, S.CH_CTRL, true)
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index ebda8ab8..9ba5b8b5 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -19,6 +19,7 @@ const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")
+ const ShipPilot := preload("res://fps/v67/survival/ship_pilot.gd")
+ const BomberPilot := preload("res://fps/v67/survival/bomber_pilot.gd")
+ const BeetleDrive := preload("res://fps/v67/survival/beetle_drive.gd")
++const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP (CRV17 item 3)
+ const PATH := "res://data/v67/survival_waves.json"
+ const NODE_NAME := "SurvivalV67"
+ 
+@@ -237,6 +238,8 @@ func setup(h: Node, g: Node) -> void:
+ 
+ func say(line: String) -> void:
+ 	log_rows.append(line)
++	if ReapCapV70.on():   # V70 REAPCAP (CRV17 item 3): the run's log keeps its newest rows only
++		ReapCapV70.trim(log_rows)
+ 	print(line)
+ 
+ 
+diff --git a/fps/v70/reapcap/reapcap.gd b/fps/v70/reapcap/reapcap.gd
+new file mode 100644
+index 00000000..fa6d1b2a
+--- /dev/null
++++ b/fps/v70/reapcap/reapcap.gd
+@@ -0,0 +1,43 @@
++## V70 REAPCAP (reapcap_v70, CRV17 item 3; CRV-02 review: Memory 3/10). Long-night memory: three things only grew.
++##   - fps/v67/net/world.gd `ids` (soldier instance id -> net id): one entry per soldier ever seen, never erased. On: a reaped soldier's entry goes
++##     when his reliable DESPAWN goes out (the net id itself is still never reused).
++##   - `log_rows` of the survival run (surv.gd) and the crash lane (crash/mgr.gd): one row per event, never trimmed. On: past cap_rows the oldest
++##     trim_rows go in one slice (gauges that read a short run never get near the cap).
++##   - CrowdV66.hidden / gait / home: a soldier freed while the crowd drew him kept his entries. On: every prune_frames frames the freed ones go.
++## OFF = exactly the old code (every hook is `if ReapCap.on():`). Env REACH_REAPCAP_V70=on|off; no data file, default OFF. Fiction: a video game.
++extends RefCounted
++
++const CAP_ROWS := 4000
++const TRIM_ROWS := 1000
++const PRUNE_FRAMES := 300
++
++static var override := -1   ## gauges: 1 on, 0 off, -1 = the env
++static var _env := "?"
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _env == "?":
++		_env = OS.get_environment("REACH_REAPCAP_V70").to_lower()
++	return _env == "on" or _env == "1" or _env == "true"
++
++
++## trims the oldest rows of a log once it passes CAP_ROWS, down to its newest CAP_ROWS - TRIM_ROWS (one slice, not one pop per row)
++static func trim(rows: Array) -> void:
++	if rows.size() > CAP_ROWS:
++		var keep := rows.slice(rows.size() - (CAP_ROWS - TRIM_ROWS))
++		rows.clear()
++		rows.append_array(keep)
++
++
++## drops crowd entries whose soldier was freed while hidden
++static func prune_crowd(c) -> int:
++	var gone := 0
++	for k in c.hidden.keys():
++		if not is_instance_valid(c.hidden[k]):
++			c.hidden.erase(k)
++			c.gait.erase(k)
++			c.home.erase(k)
++			gone += 1
++	return gone
+diff --git a/tests/v70reapcap/reapcap.gd b/tests/v70reapcap/reapcap.gd
+new file mode 100644
+index 00000000..045263d2
+--- /dev/null
++++ b/tests/v70reapcap/reapcap.gd
+@@ -0,0 +1,109 @@
++## V70 REAPCAP gauge (CRV17 item 3). Headless: godot --headless --path . --script res://tests/v70reapcap/reapcap.gd [-- --control=off]
++## Three checks, logic only (no art, no network):
++##   IDS   net world.gd host _capture(): 20 waves of 50 soldiers spawned then freed; `ids` must end at the live count (0), not 1000.
++##   LOGS  survival say() 6000 lines and the crash lane's tick with 6000 rows: log_rows must stay <= cap.
++##   CROWD CrowdV66 with 200 freed soldiers left in hidden/gait/home: after PRUNE_FRAMES frames they must be gone.
++## --control=off runs the same checks with the switch off: the red control (must FAIL all three). Fiction: a video game.
++extends SceneTree
++
++const ReapCap := preload("res://fps/v70/reapcap/reapcap.gd")
++
++var fails: Array = []
++
++
++func _stub(src: String) -> Object:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	ReapCap.override = 0 if off else 1
++	print("REAPCAP gauge, switch %s" % ("OFF (red control)" if off else "ON"))
++	_run.call_deferred()
++
++
++func _run() -> void:
++	# ---- IDS
++	var game: Node3D = Node3D.new()
++	game.set_script(_stub("extends Node3D\nvar player\nvar vitals = null\nvar soldiers\nvar vehicles = []\n"))
++	root.add_child(game)
++	var pl := CharacterBody3D.new()
++	pl.set_script(_stub("extends CharacterBody3D\nvar crouched := false\nvar eye = null\n"))
++	game.add_child(pl)
++	game.player = pl
++	var dir := Node.new()
++	dir.set_script(_stub("extends Node\nvar soldiers: Array = []\n"))
++	game.add_child(dir)
++	game.soldiers = dir
++	var ses := Node.new()
++	ses.set_script(_stub("extends Node\nvar sent := 0\nvar roster := {}\nvar my_name := \"host\"\nvar role := \"host\"\nfunc send(_a, _b, _c, _d): sent += 1\n"))
++	root.add_child(ses)
++	var w: Node = load("res://fps/v67/net/world.gd").new()
++	w.game = game
++	w.session = ses
++	w.role = "host"
++	root.add_child(w)
++	var sol: Object = _stub("extends Node3D\nvar alive := true\nvar type_id := \"marine\"\nvar team := \"unsc\"\nvar squad := \"\"\nvar hp := 100.0\nvar shield := 0.0\nvar crouch := 0.0\nvar trigger := false\nvar velocity := Vector3.ZERO\n")
++	for wave in 20:
++		for i in 50:
++			var s := Node3D.new()
++			s.set_script(sol)
++			game.add_child(s)
++			dir.soldiers.append(s)
++		w._capture()
++		for s in dir.soldiers:
++			s.free()
++		dir.soldiers.clear()
++		w._capture()
++	var n_ids: int = w.ids.size()
++	var n_sp := 0
++	for k in w.spawned:
++		n_sp += 1
++	print("REAPCAP IDS: 1000 soldiers seen, all reaped: ids %d, spawned %d, despawns+spawns sent %d (want ids 0)" % [n_ids, n_sp, int(ses.sent)])
++	if n_ids != 0:
++		fails.append("IDS (%d left)" % n_ids)
++	w.queue_free()
++	# ---- LOGS
++	var sv: Node = load("res://fps/v67/survival/surv.gd").new()
++	for i in 6000:
++		sv.log_rows.append("row %d" % i)
++		if ReapCap.on():
++			ReapCap.trim(sv.log_rows)   # the same two lines say() runs after its append (say() also prints: 6000 lines kept out of the log)
++	var say_src := FileAccess.get_file_as_string("res://fps/v67/survival/surv.gd")
++	var hooked := say_src.find("log_rows.append(line)\n\tif ReapCapV70.on():") >= 0
++	sv.say("REAPCAP last say() row")
++	print("REAPCAP LOGS survival: %d rows after 6001 (cap %d), say() hook present %s, newest kept %s" % [sv.log_rows.size(), ReapCap.CAP_ROWS, str(hooked), str(sv.log_rows[-1] == "REAPCAP last say() row")])
++	if sv.log_rows.size() > ReapCap.CAP_ROWS + 1 or not hooked:
++		fails.append("LOGS survival (%d rows)" % sv.log_rows.size())
++	sv.free()
++	var mg: Node = load("res://fps/v66/crash/mgr.gd").new()
++	for i in 6000:
++		mg.log_rows.append({"ev": "skid", "n": i})
++	mg._physics_process(1.0 / 60.0)
++	print("REAPCAP LOGS crash: %d rows after 6000 + one tick (cap %d), first kept n=%d" % [mg.log_rows.size(), ReapCap.CAP_ROWS, int(mg.log_rows[0].n)])
++	if mg.log_rows.size() > ReapCap.CAP_ROWS:
++		fails.append("LOGS crash (%d rows)" % mg.log_rows.size())
++	mg.free()
++	# ---- CROWD
++	var c: Node = load("res://fps/v66/crowd/crowd.gd").new()
++	root.add_child(c)
++	var live := Node3D.new()
++	root.add_child(live)
++	c.hidden[live.get_instance_id()] = live
++	for i in 200:
++		var s := Node3D.new()
++		var k := s.get_instance_id()
++		c.hidden[k] = s
++		c.gait[k] = [Vector3.ZERO, 0.0]
++		c.home[k] = Transform3D.IDENTITY
++		s.free()
++	for f in ReapCap.PRUNE_FRAMES + 2:
++		await process_frame
++	print("REAPCAP CROWD: hidden %d, gait %d, home %d after %d frames (want 1 live, 0, 0)" % [c.hidden.size(), c.gait.size(), c.home.size(), ReapCap.PRUNE_FRAMES + 2])
++	if c.hidden.size() != 1 or c.gait.size() != 0 or c.home.size() != 0 or not c.hidden.has(live.get_instance_id()):
++		fails.append("CROWD (%d hidden)" % c.hidden.size())
++	print("REAPCAP RESULT %s %s" % ["PASS" if fails.is_empty() else "FAIL", ", ".join(fails)])
++	quit(0 if fails.is_empty() else 1)
