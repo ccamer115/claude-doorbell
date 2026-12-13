@@ -7,9 +7,11 @@ Method in one line: every number below comes from the map's own heightmap (`.smf
 
 Units are elmos (e). **Ring-fit metres** squeeze the whole 8,192 e map to 4 km, so it lies over the 2 km ring round Firebase Anvil: 1 e = 0.488 m. This map is smaller than the other two, so the same elmo is worth 1.5x more metres here. Slopes and grades do not change with the scale. Tags: **M** = MEASURED by the script, **E** = ESTIMATED (with a confidence). Raw output: `ms3_boulder_beach_v1.json`.
 
+**Confirmed by Costa (13 Dec 19:21Z, from his own play; tagged CONFIRMED below):** units cross **through the centre, where the water is shallow**, with **deep water on the left and right** of that crossing. The measured shares (11.5 % fordable, 30.3 % deep) stand; Costa's answer says where the fordable part is: a centre crossing between deep sides.
+
 ## 1. What the map is
 
-A mirror map, west against east. Each side is a raised coastal shelf. Between them runs a wide, shallow channel with deep pools and round islets (MAPSTUDY-2). On each shelf stand **four cliff-sided headland blocks**, built as a stepped stack:
+A mirror map, west against east. Each side is a raised coastal shelf. Between them runs a channel with round islets (MAPSTUDY-2): shallow down the very centre, where units cross, with deep water on both sides of that crossing (CONFIRMED by Costa 19:21Z). On each shelf stand **four cliff-sided headland blocks**, built as a stepped stack:
 - a terrace edge at 183 e;
 - small upper shelves at 253 e and 333 e;
 - on two of the blocks per side, a long knife ridge reaching 437-459 e.
@@ -53,7 +55,7 @@ Method as on the Crimson Bay sheet (contour levels with the steepest edges: 183 
 ## 3. Go under and go through
 
 A BAR heightmap holds one height per point, so **there are no tunnels, caves, arches or bridges** (M). What you can go through:
-- **The shallow channel:** ~11.5% of the map is water 0-20 e deep that every land unit wades (M). It is the widest open "through" ground on the map, with deep pools (30% of the map) to go round.
+- **The shallow centre crossing:** ~11.5% of the map is water 0-20 e deep that every land unit wades (M). It runs down the centre (CONFIRMED by Costa 19:21Z), with deep water (30% of the map) on the left and right, so the crossing is a wide open strip fenced by water nobody can enter.
 - **The islets** in the channel (MAPSTUDY-2) are stepping stones between fords (E, medium: lanes through them were not separately traced).
 - **The gaps between headland blocks** on each shelf. The two lanes squeeze between them at 226-233 e (~110-115 m) (MAPSTUDY-2, M).
 
@@ -114,7 +116,7 @@ Metres are our real metres. Our rules apply: no invisible walls; nothing immune 
 2. **A wide, gentle front door on the biggest block.** Boulder's corner headlands have a 10-12° ramp twice the median width. Give our largest outcrop a broad, easy ramp facing the fight, so tanks commit to it in plain view.
 3. **A knife ridge nobody stands on.** Boulder's tallest crests (rise ~400 e, 58-62% open sightlines) have no ground access at all. They are landmarks and sight-breakers. One narrow rock spine (8-12 m tall, 60-120 m long) between two lanes gives a ridge that blocks sight and that only air reaches. It must be real rock with real collision, damageable as a prop.
 4. **Infantry side doors.** 19-37% of the ridge-block edges are 27-54° skirts that bots climb. Add one or two scree slopes (stepped collision, 0.5-1 m steps) to each raised spot, away from the vehicle door. Foot squads then get a second way up that tanks don't.
-5. **A low, wet middle.** Boulder's fight floor is a wide fordable channel with deep pools to steer round. If the ring has a basin, a shallow-water or soft-sand patch between two outcrops is the same idea: open, slow and exposed (no runtime physics; just a speed zone).
+5. **A low middle crossing with no-go ground on both sides.** Boulder's centre is shallow and every unit crosses there; the water to the left and right is deep (CONFIRMED by Costa 19:21Z). Our version in a basin: one open crossing strip 40-80 m wide (firm, normal speed, exposed) with ground on both sides that vehicles cannot use, such as a salt-crust bog or boulder-choked flats (foot-passable, slow). That funnels vehicles into one visible crossing without a wall (no runtime physics; just nav and speed zones).
 6. **Mirror break on purpose.** Boulder's one asymmetry (0 vs 1 tank ramp on the second ridge pair) creates a strong side and a weak side. One outcrop with no vehicle door at all, next to one with a narrow door (~28-30 m at 12°), makes a lopsided fight worth having.
 7. **About one fight block in six with two levels.** Aim for 15-20% of the ring's fight area to have a second level within 80 m (Boulder: 17%).
 

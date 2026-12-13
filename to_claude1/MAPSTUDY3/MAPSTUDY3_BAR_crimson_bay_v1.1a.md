@@ -7,10 +7,12 @@ Method in one line: every number below comes from the map's own heightmap (`Crim
 
 Units are elmos (e). **Ring-fit metres** squeeze the whole 12,288 e map to 4 km, so it lies over the 2 km ring round Firebase Anvil: 1 e = 0.326 m. Slopes and grades do not change with the scale. Tags: **M** = MEASURED by the script, **E** = ESTIMATED (with a confidence). Raw output: `ms3_crimson_bay_v1.1a.json`.
 
+**Confirmed by Costa (13 Dec 19:21Z, from his own play; tagged CONFIRMED below):** the south-west corner **is a fort**, and there is **something like a dockyard in the middle** of the map. Both are built set pieces, not natural ground. The heightmap numbers here were measured, so they do not change.
+
 ## 1. What the map is
 
 A C-shaped mainland wraps a deep bay, with a long island on each side. The mainland is cut by two rugged highlands: a **central massif** in the north half and a bigger **southern highland** in the south-east. Each is a stack of terraces. A sloping skirt that only bots can climb leads up to tank-drivable shelves at about 290-360 e. Small summit caps sit on top at the map's 652 e ceiling. A smaller massif stands in the north-west, and a cliff-ringed hill tops each island.
-- **Built shapes:** a walled, fort-like outline is carved into the heightmap in the south-west corner (E, high confidence, from the sketch), and three pairs of piers stick out into the bay.
+- **Built shapes:** a walled fort in the south-west corner (CONFIRMED by Costa 19:21Z; outline from the heightmap, M), and a dockyard-like set piece in the middle (CONFIRMED by Costa; we read it as the three pairs of piers that stick out into the bay, E high).
 - **How the fight moves:** at ground level, round the massifs and along the bay shore. The high ground is a separate layer, reached by a handful of narrow tank ramps and many bot-only scrambles.
 
 ![own sketch](sketch3_crimson_bay_v1.1a.png)
@@ -46,7 +48,7 @@ How the plateaus were found:
 | West island hill (1,640, 6,650) | 298 e (~97 m) M | 0.7% M | **No tank way**; 13 bot scrambles M | The west bay and island | A bot-only fortress; tanks must shell it from below |
 | South-east corner highland (11,670, 11,200) | 376 e (~122 m) M | 2.0% M | **No tank way** at 293 e (the one 57 e ramp at 363 e only links two of its own shelves); 21 bot scrambles M | The east sea | Bot / air only |
 | Summit caps at 583 e (three, around (7,480, 9,920), (7,630, 11,170), (11,890, 11,570)) | 160-238 e (~52-77 m) above their shelf M | 0.5-0.7% each M | 0-2 tank ramps, 58-79 e, 22-23°; 7-18 bot scrambles M | Their own highland; flat tops hide the lowland from their centre (median sight 160-420 e M) | You have to walk to the rim to see down, and the rim is exposed |
-| Fort-like walled compound, south-west (≈3,230, 12,190) | 105-198 e ridges M (height), shape E (high) | small | Bot only (ridge sides ≥27°) M | The south-west shore | E: built as a set piece, not natural |
+| Walled fort, south-west (≈3,230, 12,190) | 105-198 e ridges M (height); a fort, CONFIRMED by Costa 19:21Z | small | Bot only (ridge sides ≥27°) M | The south-west shore | A built set piece, not natural (CONFIRMED) |
 
 - **No hill top is tank-reachable at its highest point (M: all 10 tops test "bot only").** Tanks reach the shelves; the last 100-250 e to a summit is bot or air ground.
 - **Top heights:** summits reach 652 e; the highest rises over the local floor are 422-524 e (~137-170 m ring-fit) (M).
@@ -56,7 +58,7 @@ How the plateaus were found:
 A BAR map is one height value per point, so **there are no tunnels, caves, arches or bridges** (M: the format cannot hold an overhang). The only "go through" features are:
 - **Notches through the massifs:** the pass over the central massif has a 115 e (~38 m) narrowest point (MAPSTUDY-2 lane R2, M). Every vehicle fits.
 - **The shallow ford bands along the shore** (water 0-20 e deep, M): every land unit wades through.
-- **The pier pairs in the bay** (E, high): raised strips that run out into deep water. Tanks can drive out onto them, but they lead nowhere.
+- **The pier pairs in the bay**, the mid-map dockyard (CONFIRMED as "almost like a dockyard" by Costa 19:21Z; the pier reading is E, high): raised strips that run out into deep water. Tanks can drive out onto them, but they lead nowhere.
 
 ## 4. Barriers you cannot cross
 
@@ -117,6 +119,7 @@ Metres are our real metres. Our rules apply: no invisible walls; nothing immune 
 5. **A long, unbroken cliff line as a sight wall.** Crimson's longest cliff is ~1.8 km (ring-fit) with no gap. A 300-500 m rock wall in the ring (real rock, damageable cover, no invisible edge) splits the lowland and forces the long way round.
 6. **Fast strips.** Crimson's concrete roads move units 1.25x faster. Our compacted tracks between landmarks can be the quick, exposed way, against the slow rough ground under cover.
 7. **Two layers on about a quarter of the fight ground.** Aim for 20-25% of the ring's fight area to have a second level within 80 m (Crimson: 25%).
+8. **Built set pieces as named places** (CONFIRMED on Crimson by Costa: the SW fort and the mid-map dockyard are what he remembers). Give the ring one walled outpost in a corner of one pocket (a defensible compound with 2-3 gaps, walls 3-5 m, shootable and climbable where it looks climbable) and one industrial yard in the middle ground: raised work platforms or loading strips 2-4 m up that vehicles can drive onto but that lead nowhere. Both are callout names and both are props and wrecks on today's ground (no height change).
 
 ## 9. Sources
 
@@ -129,6 +132,6 @@ Metres are our real metres. Our rules apply: no invisible walls; nothing immune 
 **Confidence notes:**
 - Every table value is M from the data.
 - The way-up count depends on two thresholds: a way must be at least 48 e wide (a 3-square tank) and below 27° just under the edge. Narrower or steeper ways are counted as bot scrambles. A ±10% change in the thresholds moves counts by about one ramp per plateau (E, medium).
-- "Fort" and "pier" are shape readings from the sketch (E, high).
+- "Fort" is CONFIRMED by Costa (13 Dec 19:21Z). "Pier" is a shape reading from the sketch (E, high); Costa calls the middle structure "almost like a dockyard".
 - Sight ignores trees.
 - Metres depend on the ring-fit scale.

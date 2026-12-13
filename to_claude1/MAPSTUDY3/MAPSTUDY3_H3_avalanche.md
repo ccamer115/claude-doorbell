@@ -1,6 +1,12 @@
 # MAPSTUDY-3: Halo 3 "Avalanche", vertical play and natural barriers
 Reference only. We take principles and sizes and copy no layout. Claude2 cloud, 13 Dec 2026.
 
+**Confirmed by Costa (13 Dec 19:21Z, from his own play; these override the estimates below, tagged CONFIRMED):**
+- The path over the middle is **briefly roofed**, and there is **an interior down the centre spine**.
+- The upper tunnel is **long** (the 80-150 m estimate holds).
+- The base upper levels sit **6-10 m up, in 2 storeys, maybe 3**.
+- The side-shelf question (can you jump up without the bridge?) was unclear to him, so it stays ESTIMATED.
+
 **How to read the numbers.** Halopedia's layout text is the only published description we could reach ([H3:Avalanche](https://www.halopedia.org/H3:Avalanche), [Avalanche](https://www.halopedia.org/Avalanche)). Halo Fandom refused the fetch. It gives no heights, distances or callouts beyond "U-Bend".
 - **MEASURED** means a published fact (mostly layout facts in words) with its link.
 - **ESTIMATED** values carry a confidence: H ±15 %, M ±30 %, L ±50 % or a judgement.
@@ -28,7 +34,7 @@ Avalanche is a U-shaped snowy valley with a base at each end of the U. A central
 ## 2. Raised positions
 | Position | Height above floor | How you get up | Overlooks, how far | Exposure | Counter-route |
 |---|---|---|---|---|---|
-| Base upper level / roof (each base) | 6-10 m (ESTIMATED, L; no source describes the bases' levels) | inside ramps (ESTIMATED, L) | its own arm of the U, 150-200 m (ESTIMATED, M) | medium-high | base man cannons throw attackers forward; the mountain path reaches the base's flank |
+| Base upper levels / roof (each base) | 6-10 m in 2 storeys, maybe 3 (CONFIRMED by Costa 19:21Z) | inside ramps (ESTIMATED, L) | its own arm of the U, 150-200 m (ESTIMATED, M) | medium-high | base man cannons throw attackers forward; the mountain path reaches the base's flank |
 | Mountain path (the T) | 10-20 m above the U floor (ESTIMATED, M) | walks in from the floor near each base (ESTIMATED, M) | both arms of the U, 100-150 m (ESTIMATED, M) | medium: rock on both sides of the path | enemies on the same path; the upper tunnel above |
 | Upper tunnel and cavern | 20-35 m (ESTIMATED, L) | climbs from the path (ESTIMATED, L) | inside only; the cavern mouth looks over the U-Bend (ESTIMATED, L) | low inside the rock, high at the mouth | the tunnel has two ends, one per side (MEASURED) |
 | Cannon exit at the crest (U-Bend) | 3-8 m above the bend floor (ESTIMATED, L) | the cavern man cannon (MEASURED) | the U-Bend and both arms' ends, 80-120 m (ESTIMATED, M) | high: open snow | vehicles on the U pass right by; teleporters in the Heavy variant (MEASURED) |
@@ -41,8 +47,8 @@ About **7 kinds of raised position** (13 spots counting both halves) for ~450 m 
 ## 3. Go under and go through
 | Feature | Clearance | Length | Who fits |
 |---|---|---|---|
-| Path through the mountain (T stem) | open-topped or partly roofed; 5-10 m wide (ESTIMATED, M) | 60-100 m from the floor to the junction (ESTIMATED, M) | foot; light vehicles possibly, a tank no (ESTIMATED, L) |
-| Upper tunnel joining the sides | 3-5 m high, 5-10 m wide (ESTIMATED, M) | 80-150 m (ESTIMATED, L) | foot only (ESTIMATED, M; the designers kept vehicles on the U, MEASURED) |
+| Path through the mountain (T stem) | briefly roofed, with an interior down the centre spine (CONFIRMED by Costa 19:21Z); 5-10 m wide (ESTIMATED, M) | 60-100 m from the floor to the junction (ESTIMATED, M) | foot; light vehicles possibly, a tank no (ESTIMATED, L) |
+| Upper tunnel joining the sides | 3-5 m high, 5-10 m wide (ESTIMATED, M) | long, 80-150 m (CONFIRMED long by Costa 19:21Z; length ESTIMATED, M) | foot only (ESTIMATED, M; the designers kept vehicles on the U, MEASURED) |
 | Cavern past the tunnel | room-sized, 15-25 m across (ESTIMATED, L) | - | foot; holds the man cannon (MEASURED) |
 | Lower level under the cannon to the crest | 3-5 m (ESTIMATED, L) | 20-40 m (ESTIMATED, L) | foot |
 | Small bridge to the side-A shelf | the bridge deck is the route; it can be gone under along the floor, 3-6 m (ESTIMATED, L) | 8-15 m (ESTIMATED, L) | foot over; vehicles under (ESTIMATED, L) |
@@ -62,8 +68,8 @@ The mountain alone carves the map: it turns a 200 m straight line into a 450 m d
 ## 5. How the barriers carve routes
 Route graph (widths ESTIMATED, M):
 - **The U (vehicle):** base A → arm A (30-50 m wide) → U-Bend → arm B (30-50 m) → base B, ~450 m. It is the **only vehicle route** (MEASURED as text: vehicles remain the main transport; the U channels them).
-- **The T path (foot):** from each arm into the mountain, 5-10 m wide, ~150-200 m base to base.
-- **The upper tunnel (foot):** side to side over the T, 5-10 m wide.
+- **The T path (foot):** from each arm into the mountain, 5-10 m wide, ~150-200 m base to base. It is briefly roofed, with an interior down the spine (CONFIRMED).
+- **The upper tunnel (foot):** side to side over the T, 5-10 m wide, and long (CONFIRMED).
 - **The cannon drop:** cavern → crest of the U. One-way and fast.
 - **The base cannons:** "halfway across" (MEASURED as words), forward along each arm.
 
@@ -74,9 +80,9 @@ Route graph (widths ESTIMATED, M):
 
 ## 6. Layers
 Fight zones: the two base fronts, the U-Bend, and the mountain path junction.
-- **Base fronts:** floor, base upper level, and a shelf on the canyon wall nearby (3 levels).
+- **Base fronts:** floor, 2-3 base storeys (CONFIRMED), and a shelf on the canyon wall nearby (4-5 levels).
 - **U-Bend:** floor plus the cannon exit, and the cavern mouth above (2-3 levels).
-- **Mountain junction:** the path plus the tunnel above (2 levels, enclosed).
+- **Mountain junction:** the path, the spine interior and the tunnel above (2-3 levels, partly enclosed, CONFIRMED).
 - **The two arms of the U:** mostly one level of open snow with rock groups.
 
 Share of fight ground with 2+ levels within 30 m: **~40-50 %** (ESTIMATED, L). That is lower than Valhalla because the long arms are flat by design.
@@ -98,6 +104,7 @@ Share of fight ground with 2+ levels within 30 m: **~40-50 %** (ESTIMATED, L). T
    - A cut or arch 60-100 m long and 6-10 m wide, open-topped where possible, so it stays readable and is never a slow pipe.
    - Avalanche's own history: the long tunnel was cut.
    - If roofed, keep the roofed part under 40 m.
+   - Costa's memory of Avalanche (CONFIRMED 19:21Z): the middle path is briefly roofed with an interior down the spine, and the upper tunnel is long. So one longer upper tunnel per mass is fine **if** it is the second, higher route and the main cut stays short and mostly open. Give the mass a short interior (a 20-40 m roofed stretch with side openings), not a dark pipe.
 3. **A drop-down exit from the high ground straight into the busiest open space.**
    - On Avalanche that is the cannon to the U-Bend.
    - For us it is a ramp or slope from a ridge shelf down into a crash-site field: a fast, one-way infantry entry that vehicles can see coming.
@@ -107,6 +114,7 @@ Share of fight ground with 2+ levels within 30 m: **~40-50 %** (ESTIMATED, L). T
    - The bridge must take damage and can be shot out, without being immune.
 6. **Give each half of a sector its own ground identity:** rock shapes and vegetation on one side, bare icy-looking or wind-scoured rock on the other. On Avalanche, the rock placement and the trees are what tell the halves apart.
 7. **Keep the long arms flat (one level) and stack the layers at the ends and the bend:** about 40-50 % of fight ground layered, for a vehicle-led sector.
+8. **Outposts in the ring get 2 storeys, with a 3rd as a roof or lookout, at 6-10 m** (CONFIRMED for Avalanche's bases by Costa). That is the height band to use for raised posts near Anvil's approaches.
 
 ## 9. Sources
 - [Halopedia: H3:Avalanche](https://www.halopedia.org/H3:Avalanche) and [Halopedia: Avalanche](https://www.halopedia.org/Avalanche): the U valley; the central mountain and its T path; the upper tunnel, cavern and man cannon to the crest of the U; "halfway across" man cannons; the light and dark halves; rocks; the bridge and the shelves; the power station on a glacial shelf; vehicles; Avalanche Heavy (teleporters in the U-Bend, Scorpions, Spartan Laser); the Sidewinder tunnel removed to speed play. All MEASURED as text.

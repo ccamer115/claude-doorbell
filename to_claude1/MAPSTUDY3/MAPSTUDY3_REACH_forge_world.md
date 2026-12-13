@@ -1,6 +1,12 @@
 # MAPSTUDY-3: Halo: Reach "Forge World", vertical play and natural barriers by area
 Reference only. We take principles and sizes and copy no layout. Claude2 cloud, 13 Dec 2026.
 
+**Confirmed by Costa (13 Dec 19:21Z, from his own play; these override the estimates below, tagged CONFIRMED):**
+- The Island's central rock is **on the taller side** of the 20-35 m estimate.
+- The long cave that connects the two areas is **pretty wide**: a vehicle link, not a 10-20 m slot. Costa answered "if [Alaska gully] is that long cave that connects the 2 areas", so this sheet now treats the connecting link as that wide cave. Halopedia's "small gully" from Alaska into the Canyon may be a separate, smaller feature.
+- Canyon edge walkways and caves: "I think so" (likely, not certain).
+- **His favourite flow: through the whole valley, through the tunnel, and onto the island. "That just feels so clean."**
+
 **How to read the numbers.**
 - Halopedia describes each area in words ([Forge World](https://www.halopedia.org/Forge_World), [Reach:Forge World](https://www.halopedia.org/Reach:Forge_World)), plus the built-in map variants placed in the areas. No page gives heights or sizes.
 - Bungie's own Q&A says only that the build height is "pretty dang high" and that there is one big interior space plus a couple of small tunnels on the Island ([Ferrex answers, 22 Jul 2010](https://halo.bungie.org/misc/ferrex_forgeworld_answers_20100722.html)).
@@ -30,11 +36,11 @@ The study value for us: Forge World shows how **one 1 km canvas splits into pock
 ## 2. Raised positions
 | Area / position | Height above its floor | How you get up | Overlooks, how far | Exposure | Counter-route |
 |---|---|---|---|---|---|
-| Canyon edge walkways | 8-20 m (ESTIMATED, M) | ramps and slopes at the canyon ends, cave exits (ESTIMATED, L) | the canyon floor, 150-450 m along it (ESTIMATED, M) | medium: rock behind, open in front | caves along the edges (MEASURED) reach the walkways from below |
+| Canyon edge walkways | 8-20 m (ESTIMATED, M; Costa: "I think so") | ramps and slopes at the canyon ends, cave exits (ESTIMATED, L) | the canyon floor, 150-450 m along it (ESTIMATED, M) | medium: rock behind, open in front | caves along the edges (MEASURED) reach the walkways from below |
 | Canyon bases (Hemorrhage) | 6-10 m roofs (ESTIMATED, L; Blood Gulch-style bases, MEASURED) | inside ramps; Red Base by a ridge (MEASURED) | the floor and the far base, ~400 m (ESTIMATED, M) | high on the roof | the edge walkways look down on the roofs |
 | Montana ledges and spiral structure | 10-40 m (ESTIMATED, L) | rocky ledges, climbed step by step (MEASURED as "narrow with rocky ledges") | the canyon on one side and the lake on the other, 200-400 m (ESTIMATED, M) | medium: many immovable rocks to hide behind (MEASURED) | the canyon floor below; Banshees |
 | Alaska hill tops | 8-20 m (ESTIMATED, M) | walk up rolling slopes; there are no cliff edges inside Alaska (MEASURED) | 60-120 m (the hills break the lines, ESTIMATED M) | low-medium: trees (fixed, MEASURED) | the next hill; the gully into the Canyon |
-| Island central rock | 20-35 m (ESTIMATED, L) | climb its slopes; there is a mountain near one base that snipers use (MEASURED, Paradiso) | the whole horseshoe, 150-250 m (ESTIMATED, M) | high: Halopedia says flying low round the edge is safer than over the mountain (MEASURED) | the tunnel through the rock (MEASURED) and the catwalks on the cliff face (Paradiso, MEASURED) |
+| Island central rock | 28-35 m, the taller side of 20-35 m (CONFIRMED taller by Costa 19:21Z; number ESTIMATED, L) | climb its slopes; there is a mountain near one base that snipers use (MEASURED, Paradiso) | the whole horseshoe, 150-250 m (ESTIMATED, M) | high: Halopedia says flying low round the edge is safer than over the mountain (MEASURED) | the tunnel through the rock (MEASURED) and the catwalks on the cliff face (Paradiso, MEASURED) |
 | Island catwalks on the cliff face | 4-10 m (ESTIMATED, L) | built ramps (Paradiso, MEASURED as "raised catwalks") | the low part of the horseshoe | medium | the open bay floor below |
 | The Pillar | 60-120 m (ESTIMATED, L; the MAPSTUDY-2 figure was "60+ m") | the spiral itself (MEASURED as "spiralling"); on Pinnacle, ramps up to towers and a landing pad (MEASURED) | the lake, Quarry and Coliseum cliff, 200-500 m (ESTIMATED, M) | extreme from the air; built towers give cover on Pinnacle | aircraft; falling is death into the lake (ESTIMATED, M) |
 | Quarry rim / overlook | 40-80 m above the lake (ESTIMATED, L) | from the Quarry floor (the fourth, open side) | "the whole map" (MEASURED as text) | high at the edge | the Coliseum entrance under it; the cliffs on three sides |
@@ -49,7 +55,7 @@ The study value for us: Forge World shows how **one 1 km canvas splits into pock
 | Coastline big cave | 10-25 m (ESTIMATED, L) | 40-100 m (ESTIMATED, L) | foot and vehicles (ESTIMATED, L) |
 | Coliseum | an enclosed hall, Forerunner alloy, Crypt-like (MEASURED); 10-15 m ceiling (ESTIMATED, L) | 60-100 m (ESTIMATED, L) | foot; its entrance is under the Quarry on the north cliff and can be blocked or left open to the lake (MEASURED) |
 | Lagoon half-dome cave | 20-40 m (ESTIMATED, L) | - | foot only on built floors (there is no solid land, MEASURED) |
-| Alaska gully into the Canyon | open-topped, 10-20 m wide (ESTIMATED, L) | 50-100 m (ESTIMATED, L) | foot and vehicles |
+| Connecting cave between the Canyon side and the Alaska side (the "Alaska gully" of v1) | a long cave, **pretty wide** (CONFIRMED by Costa 19:21Z); 28-40 m wide (ESTIMATED, L; vehicles pass) | long, 80-150 m (ESTIMATED, L) | foot and vehicles |
 | Under the Cage's Center Stage (Below Deck) | 3-4 m (ESTIMATED, L) | 15-25 m (ESTIMATED, L) | foot |
 
 ## 4. Barriers you cannot cross
@@ -65,8 +71,9 @@ The study value for us: Forge World shows how **one 1 km canvas splits into pock
 ## 5. How the barriers carve routes
 Route graph for the whole canvas (widths ESTIMATED, M):
 - **Vehicle spine:**
-  - Canyon floor (60-100 m wide) → Alaska gully (10-20 m) → Alaska hills → Coastline beach (30-50 m) → shallow inlet → Island horseshoe (20-30 m ring).
-  - This is one long chain with a single narrow link (the gully), and **the gully is narrower than our 28 m rule**.
+  - Canyon floor (60-100 m wide) → connecting cave (wide, CONFIRMED; 28-40 m ESTIMATED) → Alaska hills → Coastline beach (30-50 m) → shallow inlet → Island horseshoe (20-30 m ring).
+  - This is one long chain. Its links are wide enough for vehicles (CONFIRMED: the connecting cave is "pretty wide"); v1's claim that the link fails our 28 m rule is withdrawn.
+  - **Costa's favourite flow is this chain: valley → tunnel → island, "so clean" (CONFIRMED 19:21Z).** What makes it clean: an open run, then one enclosed wide link that hides the next area, then a reveal onto a raised, distinct landform.
 - **Foot shortcuts:** the canyon caves to the walkways; Montana's ledges over the wall; the Island tunnel through the rock.
 - **Air only:** the Pillar, Quarry and Coliseum are cut off by water and cliff. Bungie: Banshees and Falcons "take a while" to cross the map (MAPSTUDY-2, MEASURED).
 
@@ -95,10 +102,11 @@ Loops: the Canyon has a loop of its own (floor + two walkway rails), and so does
 1. **Split the ring into 4-6 pockets, each with one vertical character.** A gulch with edge walkways; rolling hills; a rough rocky plateau; a horseshoe round a central rock; a cliff-top pocket with an overlook. Pockets of 300-500 m (Forge World's areas are 150-500 m, ESTIMATED M). Keep pass 1's landmarks and height map; add the character with props and small cuts.
 2. **Make one pocket "infantry by texture":** a rough plateau 150-250 m across, with 2-6 m rocks every 10-30 m. Vehicles can enter but crawl, so foot players own it with no wall and no invisible barrier. That is Montana.
 3. **Gulch edge walkways, 8-20 m up,** joined to the floor by caves or cuts every 80-150 m. The floor stays 60-100 m wide for vehicles; the rails are foot routes looking down on it.
-4. **Links between pockets at least 28 m wide** where vehicles must pass (our rule). Forge World's Alaska gully (10-20 m, ESTIMATED) would fail it; widen any such link or keep it foot-only, and say so with a visible change in ground.
-5. **A horseshoe round one central rock 20-35 m tall,** with a 40-80 m foot tunnel through it and catwalk-like ledges on the inner cliff, 4-10 m up. The rock is the sniper's spot. The tunnel and ledges are its counter.
+4. **Links between pockets at least 28 m wide** where vehicles must pass (our rule). Forge World's connecting cave is wide (CONFIRMED by Costa), so it passes; make our links the same: a wide, long cave or cut (28-40 m, 80-150 m long) that vehicles drive through, or keep a link foot-only and say so with a visible change in ground.
+5. **A horseshoe round one central rock 28-35 m tall (Costa: the taller side),** with a 40-80 m foot tunnel through it and catwalk-like ledges on the inner cliff, 4-10 m up. The rock is the sniper's spot. The tunnel and ledges are its counter.
 6. **One tall landmark column, 60-120 m, reachable only by a spiral path or the air.** Visible from every pocket, as the Pillar is. It must be damageable and fully climbable where it looks climbable.
-7. **Learn from Asylum's rock wall:** if players can sprint-jump onto a ledge, it is part of the map. **Never close it with a kill zone or an invisible wall (our rule).** Either make it a fair position with a counter-route, or shape the rock so it plainly cannot be climbed.
+7. **Build Costa's favourite flow once in the ring: valley → tunnel → island** (CONFIRMED favourite, 19:21Z). One approach to Anvil runs as an open valley floor (60-100 m wide) into a wide enclosed link (a rock cave or roofed cut, 28-40 m wide, 80-150 m long, vehicles fit) that comes out onto a raised, distinct landform (a rock island or mesa with a horseshoe round it). The cave hides the landform until the exit, so the reveal does the work. Keep the chain readable: one link, no branches inside it, light at the far end.
+8. **Learn from Asylum's rock wall:** if players can sprint-jump onto a ledge, it is part of the map. **Never close it with a kill zone or an invisible wall (our rule).** Either make it a fair position with a counter-route, or shape the rock so it plainly cannot be climbed.
 
 ## 9. Sources
 - [Halopedia: Forge World](https://www.halopedia.org/Forge_World) and [Reach:Forge World](https://www.halopedia.org/Reach:Forge_World): the nine areas and their descriptions (Canyon remake of Blood Gulch for ground vehicles; Montana's rocks, ledges and spiral structure; Alaska's gully, fixed trees and no cliff edges; the Coastline cave and shallow inlet; the Island horseshoe, rock and tunnel; the Pillar "The Rock", modelled on Ascension; the Quarry above the Coliseum, Sanctuary-sized; the Lagoon's three waterfalls and no solid land). MEASURED as text.

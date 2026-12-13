@@ -1,6 +1,12 @@
 # MAPSTUDY-3: Halo 3 "Valhalla", vertical play and natural barriers
 Reference only. Nothing here copies the layout; we take principles and sizes. Claude2 cloud, 13 Dec 2026.
 
+**Confirmed by Costa (13 Dec 19:21Z, from his own play; these override the estimates below, tagged CONFIRMED):**
+- You can get on top of the crashed Pelican. It is about 4-6 m up (he said "46 meters", read as 4 to 6 m).
+- You crouch to get into some areas under its wing.
+- A Mongoose fits through the hill caves.
+- Hill heights 12-18 m and 6-10 m: "I think they do" (likely, not certain).
+
 **How to read the numbers.** No source we could reach publishes a scaled overhead plan, heights or distances for this map. Halopedia's layout page gives only words ("a third of the way", "clear across").
 - **MEASURED** means a published fact (usually a layout fact in words, or a player metric), with its link.
 - **ESTIMATED** numbers come from the scale anchor (below) and Spartan metrics. Each carries a confidence: H = within ±15 %, M = ±30 %, L = ±50 % or a judgement.
@@ -36,9 +42,9 @@ Valhalla is a snowy canyon valley with grass on the floor, built for two teams o
 ## 2. Raised positions
 | Position | Height above floor | How you get up | Overlooks, how far | Exposure | Counter-route |
 |---|---|---|---|---|---|
-| High hill top (laser spawn) | 12-18 m (ESTIMATED, M) | walk up the grass slopes from 3 sides; a Mongoose drives up | the whole centre; both bases at ~130 m and both vehicle loops (ESTIMATED, M) | very high: Halopedia notes the central hill top is exposed to snipers (MEASURED as text) | the cave through its shoulder lets attackers reach the far slope unseen; vehicles circle its foot |
-| Low hill top (turret) | 6-10 m (ESTIMATED, M) | walk up; a Warthog can climb it | the river, the lake-side loop, the Pelican, ~100 m (ESTIMATED, M) | high; the turret faces one way | the river bank below gives 2-3 m of dead ground; approach from behind the turret |
-| Crashed Pelican top | 4-6 m (ESTIMATED, M) | jump from the rocks or debris at the tail; crouch-jump onto the wing (ESTIMATED, L) | sniper spot covering both bases (MEASURED as text) at ~130 m each (ESTIMATED, M) | medium: the hull blocks one side | the space under the wing (a regenerator sits there, MEASURED) and the two cave mouths close by |
+| High hill top (laser spawn) | 12-18 m (ESTIMATED, M; Costa: "I think they do") | walk up the grass slopes from 3 sides; a Mongoose drives up | the whole centre; both bases at ~130 m and both vehicle loops (ESTIMATED, M) | very high: Halopedia notes the central hill top is exposed to snipers (MEASURED as text) | the cave through its shoulder lets attackers reach the far slope unseen; vehicles circle its foot |
+| Low hill top (turret) | 6-10 m (ESTIMATED, M; Costa: "I think they do") | walk up; a Warthog can climb it | the river, the lake-side loop, the Pelican, ~100 m (ESTIMATED, M) | high; the turret faces one way | the river bank below gives 2-3 m of dead ground; approach from behind the turret |
+| Crashed Pelican top | 4-6 m (CONFIRMED by Costa 19:21Z: standable top) | jump from the rocks or debris at the tail; crouch-jump onto the wing (ESTIMATED, L) | sniper spot covering both bases (MEASURED as text) at ~130 m each (ESTIMATED, M) | medium: the hull blocks one side | the space under the wing (a regenerator sits there, MEASURED) and the two cave mouths close by |
 | Base lower deck | 3-4 m (ESTIMATED, M) | side and rear entrances, ramps inside | its own front field, ~60-80 m (ESTIMATED, M) | low: walls, glass floor | rear entrance dips into the base (MEASURED); 3 entrances |
 | Base roof | 8-10 m (ESTIMATED, M) | inside ramps/lift; vehicle set and missile pod on top (MEASURED) | half the valley, to the hills (~130 m) | high: open roof, but it has the vehicles | front man cannon throws attackers past it; side cannons land on the walls above it |
 | Slippery roof platform | 12-14 m (ESTIMATED, L) | jump from a Wraith (MEASURED as text) | the whole valley | very high | a trick spot, not a designed route |
@@ -52,9 +58,9 @@ The map has about **10 raised positions** for ~260 m of play length (ESTIMATED, 
 ## 3. Go under and go through
 | Feature | Clearance | Length | Who fits |
 |---|---|---|---|
-| Cave through the hill, Pelican to waterfall base | 3-5 m high, 4-8 m wide (ESTIMATED, M) | 30-50 m (ESTIMATED, M) | foot only (MEASURED as text: an infantry route; a Mongoose may squeeze, ESTIMATED L) |
-| Cave through the hill, Pelican to lake base | same class | 30-50 m | foot only |
-| Under the Pelican's wing | 1.5-2.5 m (ESTIMATED, M) | 8-12 m (the wing span) | foot, crouching at the low edge; holds the regenerator (MEASURED) |
+| Cave through the hill, Pelican to waterfall base | 3-5 m high, 4-8 m wide (ESTIMATED, M) | 30-50 m (ESTIMATED, M) | foot and Mongoose (CONFIRMED by Costa 19:21Z: a Mongoose fits); bigger vehicles go round (ESTIMATED, M) |
+| Cave through the hill, Pelican to lake base | same class | 30-50 m | foot and Mongoose (CONFIRMED) |
+| Under the Pelican's wing | 1.5-2.5 m (ESTIMATED, M) | 8-12 m (the wing span) | foot; some areas only crouching (CONFIRMED by Costa 19:21Z); holds the regenerator (MEASURED) |
 | Under the river outcrop (the river passes under it, MEASURED) | 2-4 m over the water (ESTIMATED, L) | 10-15 m | foot along the bank; vehicles cross the shallow river elsewhere |
 | Under each base | 2.5-3.5 m (ESTIMATED, M) | the base footprint, 20-30 m | foot; battle rifles are placed under the base by each entrance (MEASURED) |
 
@@ -76,11 +82,11 @@ The valley has only **two hard barriers inside the play space**: the hills, whic
 Route graph (widths ESTIMATED, M):
 - **North vehicle loop:** base to base along the wall side past the high hill. 30-45 m of floor, 280-320 m long.
 - **South vehicle loop:** the same past the low hill and the lake edge, 25-40 m wide.
-- **Centre foot route:** base → cave → Pelican → cave → base. 4-8 m wide in the caves, ~260 m.
+- **Centre foot route:** base → cave → Pelican → cave → base. 4-8 m wide in the caves, ~260 m. It doubles as a light-vehicle shortcut: a Mongoose fits through the caves (CONFIRMED by Costa 19:21Z).
 - **River line:** foot and light vehicles. It splits the floor diagonally but can be crossed anywhere.
 - **Air lanes:** the front man cannon (one third of the way, MEASURED), the side cannons onto the walls, and Banshees.
 
-That makes **2 vehicle loops + 1 foot spine + air**, with **2 chokes**: the cave mouths, each 4-8 m (ESTIMATED, M). The loops are wider than any choke by 5x or more, so vehicles never bottleneck in a cave.
+That makes **2 vehicle loops + 1 foot spine (also a Mongoose shortcut, CONFIRMED) + air**, with **2 chokes**: the cave mouths, each 4-8 m (ESTIMATED, M). The loops are wider than any choke by 5x or more, so heavy vehicles never bottleneck in a cave. A Mongoose can take the spine and arrive among infantry, which is the cave's risk-for-speed trade.
 
 ## 6. Layers
 The main fight zones are the base fronts, the Pelican and the hills. Each has 2-3 height levels in reach:
@@ -102,9 +108,9 @@ Share of fight ground with 2+ levels within 30 m: **~55-65 %** (ESTIMATED, M). T
   - The boulders are cover only. They sit at loop edges and cave mouths, so they never block a vehicle lane.
 
 ## 8. What to take for the 2 km ring round Firebase Anvil
-1. **One big crash-site wreck per quadrant, used three ways:** a top you can stand on 4-6 m up (reached by a debris ramp at the tail, no jump needed), a wing or hull-shade space 1.2-2.0 m high that is crouch-enterable (our rule ~1.0 m crouch), and the hull itself as the splitter of two approaches. Hull 25-30 m long. Keep it damageable: hull plates can be shot loose, and none is immune.
-2. **Two soft hills, not walls, as the high ground between Anvil and each outer approach:** 10-15 m tall, 80-120 m long, walkable on 3 sides. Give each a short foot cut (cave or gully) of 30-50 m, 4-8 m wide, through its shoulder. A vehicle drives round; it never enters.
-3. **Vehicle loops at least 30 m wide** past every hill. Our rule says narrows of 28 m or more; Valhalla's loops are 25-45 m (ESTIMATED, M), so 30 m is a safe floor. The chokes (cave mouths, 4-8 m) stay foot-only.
+1. **One big crash-site wreck per quadrant, used three ways:** a top you can stand on 4-6 m up (CONFIRMED on Valhalla by Costa) (reached by a debris ramp at the tail, no jump needed), a wing or hull-shade space 1.2-2.0 m high with some parts crouch-only (CONFIRMED on Valhalla; our rule ~1.0 m crouch), and the hull itself as the splitter of two approaches. Hull 25-30 m long. Keep it damageable: hull plates can be shot loose, and none is immune.
+2. **Two soft hills, not walls, as the high ground between Anvil and each outer approach:** 10-15 m tall, 80-120 m long, walkable on 3 sides. Give each a short cut (cave or gully) of 30-50 m through its shoulder, **at least 4 m wide and 3 m high so a Mongoose-class light vehicle fits** (CONFIRMED on Valhalla by Costa 19:21Z); keep it under 8 m wide so tanks and Warthogs drive round.
+3. **Vehicle loops at least 30 m wide** past every hill. Our rule says narrows of 28 m or more; Valhalla's loops are 25-45 m (ESTIMATED, M), so 30 m is a safe floor. The chokes (cave mouths, 4-8 m) stay closed to heavy vehicles but open to the light class (Mongoose, CONFIRMED on Valhalla).
 4. **One-way "up" routes onto the ring's edge cliffs:** ramps or rock steps that let infantry reach a 10-20 m ledge above an approach, with a fast drop back down. This is what Valhalla's side cannons do. A ledge must be fully reachable on foot (no invisible walls); if it looks climbable, it is.
 5. **A soft river or dry wash across one quadrant:** 6-12 m wide and under 1 m deep. It slows and gives dead ground but blocks nothing. It is a route-reader: players follow it.
 6. **Raised posts spread so every one is 25-40 s on foot from its owner's spawn,** with the counter-route always shorter for the attacker who goes under or round. On Valhalla, the caves sit under the hills they counter.
