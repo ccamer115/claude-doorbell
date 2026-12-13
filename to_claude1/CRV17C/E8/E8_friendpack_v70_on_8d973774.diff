@@ -1,0 +1,221 @@
+diff --git a/data/v70/friendpack.json b/data/v70/friendpack.json
+new file mode 100644
+index 00000000..22f20fb5
+--- /dev/null
++++ b/data/v70/friendpack.json
+@@ -0,0 +1,9 @@
++{
++ "_comment": "V70 FRIENDPACK (backlog E8, CRV-02): raw_bundle.pck is mounted WITHOUT replacing files the game already has, and (verify_sha) only if it matches the raw_bundle.pck.sha256 that tools/friend/pack_raw.gd writes beside it. Reader fps/v70/friendpack/friendpack.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_FRIENDPACK_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "friendpack_v70": true
++ },
++ "values": {
++  "verify_sha": true
++ }
++}
+diff --git a/fps/v58/friend_pack.gd b/fps/v58/friend_pack.gd
+index b5be40be..35cde8bd 100644
+--- a/fps/v58/friend_pack.gd
++++ b/fps/v58/friend_pack.gd
+@@ -47,6 +47,17 @@ static func mount() -> bool:
+ 	if not FileAccess.file_exists(p):
+ 		push_warning("FriendPackV58: no raw_bundle.pck at %s; raw-read art (Interior Library, soldier models, FX-11 deaths) will be missing" % p)
+ 		return false
++	var FP = load("res://fps/v70/friendpack/friendpack.gd")   # V70 FRIENDPACK (E8): no replacing, identity by the packer's sha256
++	if FP.on():
++		var ok: bool = FP.identity_ok(p)
++		print("FRIENDPACK: %s: %s" % [p.get_file(), FP.last_why])
++		if not ok:
++			push_warning("FriendPackV58: " + FP.last_why)
++			return false
++		if ProjectSettings.load_resource_pack(p, false):
++			mounted = true
++			mounted_from = p
++		return mounted
+ 	if ProjectSettings.load_resource_pack(p, true):
+ 		mounted = true
+ 		mounted_from = p
+diff --git a/fps/v70/friendpack/friendpack.gd b/fps/v70/friendpack/friendpack.gd
+new file mode 100644
+index 00000000..24aa379b
+--- /dev/null
++++ b/fps/v70/friendpack/friendpack.gd
+@@ -0,0 +1,71 @@
++## V70 FRIENDPACK (friendpack_v70, backlog E8; CRV-02 "friend_pack.gd:50 replace-capable resource pack mounted without an identity check").
++## Before: fps/v58/friend_pack.gd mounted raw_bundle.pck with load_resource_pack(p, true): ANY file in it replaced the game's own copy at that res://
++## path (scripts, scenes, data), and any file of that name beside the exe was taken. On:
++##   - mounted with replace_files = false: the bundle can only ADD the raw-read files the export left out (its whole purpose); a path the game
++##     already has keeps the game's copy;
++##   - identity: tools/friend/pack_raw.gd writes raw_bundle.pck.sha256 beside the bundle; with values.verify_sha the bundle is mounted only when its
++##     sha256 matches that line (a truncated / stale / swapped bundle is refused with a warning: raw-read art missing, the game still runs). No
++##     sidecar = mounted (no-replace still holds) with a warning, so an older friend folder keeps working.
++## OFF = exactly the old mount. Default ON in data/v70/friendpack.json; env REACH_FRIENDPACK_V70=off wins. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/friendpack.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++static var last_ms := 0.0
++static var last_why := ""
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_FRIENDPACK_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool(_data().get("flags", {}).get("friendpack_v70", false)) else 0
++	return _v == 1
++
++
++static func sha_file(p: String) -> String:
++	var f := FileAccess.open(p, FileAccess.READ)
++	if f == null:
++		return ""
++	var hc := HashingContext.new()
++	hc.start(HashingContext.HASH_SHA256)
++	while f.get_position() < f.get_length():
++		hc.update(f.get_buffer(1 << 20))
++	return hc.finish().hex_encode()
++
++
++## true = mount it. Sets last_why / last_ms.
++static func identity_ok(p: String) -> bool:
++	last_why = ""
++	last_ms = 0.0
++	if not bool(_data().get("values", {}).get("verify_sha", true)):
++		last_why = "sha check off in data"
++		return true
++	var side := p + ".sha256"
++	if not FileAccess.file_exists(side):
++		last_why = "no %s: mounted without an identity check (re-pack with tools/friend/pack_raw.gd to get one)" % side.get_file()
++		return true
++	var want := FileAccess.get_file_as_string(side).strip_edges().split(" ")[0].to_lower()
++	var t0 := Time.get_ticks_usec()
++	var got := sha_file(p)
++	last_ms = (Time.get_ticks_usec() - t0) / 1000.0
++	if got != want:
++		last_why = "sha256 %s does not match %s (%s): NOT mounted" % [got.substr(0, 12), side.get_file(), want.substr(0, 12)]
++		return false
++	last_why = "sha256 %s matches (%.0f ms)" % [got.substr(0, 12), last_ms]
++	return true
+diff --git a/tests/v70friendpack/ri_friendpack.gd b/tests/v70friendpack/ri_friendpack.gd
+new file mode 100644
+index 00000000..8030d59a
+--- /dev/null
++++ b/tests/v70friendpack/ri_friendpack.gd
+@@ -0,0 +1,66 @@
++extends SceneTree
++## V70 FRIENDPACK gauge (backlog E8). Fiction: a video game. Test code only. One row per process (a pack can't be unmounted): FP_ROW=noreplace|badsha|nosidecar.
++## Stand-in for an exported game: a "main" pck holding res://tests/v70friendpack/_t/target.txt = GOOD is mounted first (as ProjectReach.pck is in
++## an export), then the REAL FriendPackV58.mount() mounts a raw bundle holding target.txt = EVIL plus a raw-only file new.txt.
++##   noreplace  bundle + matching .sha256: target stays GOOD, new.txt readable            red REACH_FRIENDPACK_V70=off: target = EVIL (FAIL)
++##   badsha     bundle + a .sha256 of other bytes: not mounted (new.txt absent)            red off: mounted anyway (FAIL)
++##   nosidecar  bundle, no .sha256: mounted (old friend folders keep working), target GOOD  red off: target EVIL (FAIL)
++## Run: FP_ROW=<row> godot --headless --path . -s tests/v70friendpack/ri_friendpack.gd
++const FPK := preload("res://fps/v58/friend_pack.gd")
++const FP := preload("res://fps/v70/friendpack/friendpack.gd")
++const T := "res://tests/v70friendpack/_t/target.txt"
++const N := "res://tests/v70friendpack/_t/new.txt"
++
++
++func _txt(dir: String, name: String, body: String) -> String:
++	var p := dir.path_join(name)
++	var f := FileAccess.open(p, FileAccess.WRITE)
++	f.store_string(body)
++	f.close()
++	return p
++
++
++func _pck(out: String, files: Dictionary) -> void:
++	var pk := PCKPacker.new()
++	pk.pck_start(out)
++	for res in files:
++		pk.add_file(res, files[res])
++	pk.flush(false)
++
++
++func _read(p: String) -> String:
++	return FileAccess.get_file_as_string(p) if FileAccess.file_exists(p) else "<absent>"
++
++
++func _initialize() -> void:
++	var row := OS.get_environment("FP_ROW").strip_edges()
++	var dir := OS.get_user_data_dir().path_join("fpgauge_" + row)
++	DirAccess.make_dir_recursive_absolute(dir)
++	var good := _txt(dir, "good.txt", "GOOD")
++	var evil := _txt(dir, "evil.txt", "EVIL")
++	var raw := _txt(dir, "raw.txt", "RAW")
++	var main := dir.path_join("main.pck")
++	_pck(main, {T: good})
++	var bundle := dir.path_join("raw_bundle.pck")
++	_pck(bundle, {T: evil, N: raw})
++	var side := bundle + ".sha256"
++	if FileAccess.file_exists(side):
++		DirAccess.remove_absolute(side)
++	if row == "noreplace":
++		_txt(dir, "raw_bundle.pck.sha256", FP.sha_file(bundle) + "  raw_bundle.pck\n")
++	elif row == "badsha":
++		_txt(dir, "raw_bundle.pck.sha256", FP.sha_file(main) + "  raw_bundle.pck\n")
++	ProjectSettings.load_resource_pack(main, true)     # the export's own pck
++	OS.set_environment("REACH_EXPORTED_V58", "on")
++	OS.set_environment("REACH_RAW_BUNDLE_PCK", bundle)
++	var m := FPK.mount()
++	var t := _read(T)
++	var n := _read(N)
++	var ok := false
++	match row:
++		"noreplace", "nosidecar":
++			ok = m and t == "GOOD" and n == "RAW"
++		"badsha":
++			ok = not m and t == "GOOD" and n == "<absent>"
++	print("FRIENDPACK %s %s: switch %s, mounted %s, target '%s', new '%s'%s" % [row.to_upper(), "PASS" if ok else "FAIL", "ON" if FP.on() else "OFF", str(m), t, n, (" (" + FP.last_why + ")") if FP.on() else ""])
++	quit(0 if ok else 1)
+diff --git a/tools/friend/make_friend_build.py b/tools/friend/make_friend_build.py
+index cf2b5901..625bfea7 100644
+--- a/tools/friend/make_friend_build.py
++++ b/tools/friend/make_friend_build.py
+@@ -68,7 +68,7 @@ def main():
+         return 1
+     with open(os.path.join(out, "START HERE.txt"), "w", encoding="utf-8", newline="\r\n") as f:
+         f.write("Project Reach test build %s+%s (R&D only: please do not share or post it).\n" % (version, stamp))
+-        f.write("Run ProjectReach.exe. Keep ProjectReach.pck and raw_bundle.pck in the same folder.\n")
++        f.write("Run ProjectReach.exe. Keep ProjectReach.pck, raw_bundle.pck and raw_bundle.pck.sha256 in the same folder.\n")
+         f.write("Everyone in a game must have the same build: the host refuses a different one and tells you which build it runs.\n")
+         f.write("Your saves, maps and settings are kept under %APPDATA%/Godot/app_userdata/Project Reach.\n")
+     say(6, "done: %s" % out)
+diff --git a/tools/friend/pack_raw.gd b/tools/friend/pack_raw.gd
+index 6591a5ec..655c6ffe 100644
+--- a/tools/friend/pack_raw.gd
++++ b/tools/friend/pack_raw.gd
+@@ -44,7 +44,16 @@ func _initialize() -> void:
+ 		print("PACKRAW: FAILED flush")
+ 		quit(1)
+ 		return
+-	print("PACKRAW: %d files, %.1f MB -> %s" % [files.size(), total / 1048576.0, out])
++	# V70 FRIENDPACK (E8): the bundle's identity beside it; friend_pack.gd mounts it only if they match (friendpack_v70)
++	var sha: String = load("res://fps/v70/friendpack/friendpack.gd").sha_file(out)
++	var sf := FileAccess.open(out + ".sha256", FileAccess.WRITE)
++	if sha == "" or sf == null:
++		print("PACKRAW: FAILED writing %s.sha256" % out)
++		quit(1)
++		return
++	sf.store_string("%s  %s\n" % [sha, out.get_file()])
++	sf.close()
++	print("PACKRAW: %d files, %.1f MB -> %s (sha256 %s)" % [files.size(), total / 1048576.0, out, sha.substr(0, 12)])
+ 	quit(0)
+ 
+ 
