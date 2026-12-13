@@ -1,0 +1,276 @@
+diff --git a/data/v70/rockfade.json b/data/v70/rockfade.json
+new file mode 100644
+index 00000000..4ec0763a
+--- /dev/null
++++ b/data/v70/rockfade.json
+@@ -0,0 +1,11 @@
++{
++ "_comment": "V70 ROCKFADE (CRV17C N2, L4 option a, MONDAY): boulders in 256 m cells, draw range end = 900 m + half the cell diagonal (no boulder within 900 m of the camera is culled), the far edge fades (fade mode SELF) over fade_margin_m. Big rocks unchanged. Reader fps/v70/rockfade/rockfade.gd. Default ON; PLAY_SAFE.bat sets REACH_ROCKFADE_V70=off (= the old 2,048 m cells, byte-identical). Env wins. Values GUESS, unratified (Costa's eye on the PC). Fiction: a video game.",
++ "flags": {
++  "rockfade_v70": true
++ },
++ "values": {
++  "cell_m": 256.0,
++  "base_end_m": 900.0,
++  "fade_margin_m": 100.0
++ }
++}
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index 0b8602b6..1098fff7 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -10,6 +10,7 @@ const Demo := preload("res://fps/v66/desert/demo_desert.gd")
+ const Loader := preload("res://sim/v66/desert/loader.gd")
+ const SpawnHitchV66 := preload("res://fps/v66/spawnhitch/spawnhitch.gd")   # SPAWNHITCH (spawnstagger_v66, unpausecap_v66): waves made one soldier at a time; the unpause catch-up capped
+ const DrawBudget := preload("res://fps/v66/desert/drawbudget.gd")
++const RockFadeV70 := preload("res://fps/v70/rockfade/rockfade.gd")   # V70 ROCKFADE (N2, MONDAY)
+ const LiveMerge := preload("res://fps/v66/drawmerge/livemerge.gd")   # J-95 livemerge_v66: a flown, driven or moving vehicle drawn as merged rigid groups
+ const DrawMerge := preload("res://fps/v66/desert/drawmerge.gd")   # desmerge_v66: rigid groups drawn as one mesh per material   # desdraw_v66: draw distances, shadow range, soldier cards
+ const DgTickV66 := preload("res://fps/v66/desert/dgtick.gd")   # DGTICK_V66 (J-127): far parked craft looked at every 6th tick
+@@ -539,6 +540,9 @@ func _rock_cells(src: MeshInstance3D, rows: Array) -> void:
+ 		cell = float(OS.get_environment("CITYM_ROCKCELL"))
+ 	var ab := src.mesh.get_aabb()
+ 	var small := maxf(ab.size.x, maxf(ab.size.y, ab.size.z)) < float(Loader.value("rock_small_m", 8.0))
++	var fade70: bool = small and RockFadeV70.on()   # V70 ROCKFADE (N2, MONDAY): boulders in small cells, the range from the rock's side, a faded edge
++	if fade70:
++		cell = RockFadeV70.cell_m()
+ 	var cells := {}
+ 	for r in rows:
+ 		var k := Vector2i(floori(float(r["x"]) / cell), floori(float(r["z"]) / cell))
+@@ -557,12 +561,23 @@ func _rock_cells(src: MeshInstance3D, rows: Array) -> void:
+ 		for i in list.size():
+ 			var r: Dictionary = list[i]
+ 			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"])) - org) * src.transform)
++		var box70 := AABB()   # V70 ROCKFADE: the batch's box (cell-local) from the rocks' spots, each grown by the mesh's full diagonal (covers any yaw, tilt or
++		if fade70:            # per-rock size another switch gives it); worked out here, the same on every renderer
++			var rad := ab.size.length()
++			for j in list.size():
++				var o := Vector3(float(list[j]["x"]), float(list[j]["y"]), float(list[j]["z"])) - org
++				var ib := AABB(o - Vector3(rad, rad, rad), Vector3(rad, rad, rad) * 2.0)
++				box70 = ib if j == 0 else box70.merge(ib)
+ 		var mmi := MultiMeshInstance3D.new()
+ 		mmi.name = "RockCell_%s_%d_%d" % [String(src.mesh.resource_name).left(12), k.x, k.y]
+ 		mmi.multimesh = mm
+ 		mmi.material_override = src.get_active_material(0)
+ 		mmi.position = org
+-		if small:
++		if fade70:   # V70 ROCKFADE: end = base_end_m + half this batch's box diagonal + the margin; fade SELF over the margin
++			mmi.visibility_range_end = RockFadeV70.end_for(box70)
++			mmi.visibility_range_end_margin = RockFadeV70.margin_m()
++			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
++		elif small:
+ 			mmi.visibility_range_end = float(Loader.value("rock_small_end_m", 900.0))
+ 			mmi.visibility_range_end_margin = 50.0
+ 		add_child(mmi)
+diff --git a/fps/v70/rockfade/rockfade.gd b/fps/v70/rockfade/rockfade.gd
+new file mode 100644
+index 00000000..53268d39
+--- /dev/null
++++ b/fps/v70/rockfade/rockfade.gd
+@@ -0,0 +1,62 @@
++## V70 ROCKFADE (rockfade_v70, CRV17C N2 = L4 option a). MONDAY item, not for the 13 Dec cut.
++## Before (rockcell_v66): the small rocks (boulders under rock_small_m) are drawn in 2,048 m map cells, one MultiMesh per kind per cell, with a hard
++## 900 m draw range. Godot 4.7.2 measures a draw range from the centre of the node's box, so a whole cell (median 224 boulders) switches on in one frame,
++## its nearest boulder as close as 3 m, and about a third of the boulders within 50 m of the player are not drawn at all (L4). Mesh LOD is picked per
++## MultiMesh from the distance to its whole box, so inside your own cell every boulder out to ~2.9 km draws at full detail.
++## On: boulder kinds get their own small cells (cell_m, 256 m); the range end is base_end_m (900) + half the cell diagonal, so no boulder within
++## base_end_m of the camera is ever culled; the far edge fades out over fade_margin_m (fade mode SELF) instead of switching. Big outcrops and
++## cliffs keep the old cells and no range. Rock count, placement and the collision bodies (_rock_bodies, built from props.json) are unchanged.
++## OFF = exactly the old cells (byte-identical scene). Default ON in data/v70/rockfade.json; env REACH_ROCKFADE_V70=off wins.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/rockfade.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_ROCKFADE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("rockfade_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++static func value(key: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(key, d))
++
++
++## the boulder cell size (m)
++static func cell_m() -> float:
++	return value("cell_m", 256.0)
++
++
++## the range end for a boulder batch whose box is `box`: Godot 4.7.2 measures from the box centre, and no boulder is farther from it than half the
++## box diagonal, so base_end_m + half the diagonal + the fade margin keeps every boulder within base_end_m of the camera fully drawn (fade starts past it)
++static func end_for(box: AABB) -> float:
++	return value("base_end_m", 900.0) + box.size.length() * 0.5 + margin_m()
++
++
++static func margin_m() -> float:
++	return value("fade_margin_m", 100.0)
+diff --git a/tests/v70rockfade/ri_rockfade.gd b/tests/v70rockfade/ri_rockfade.gd
+new file mode 100644
+index 00000000..556e81fd
+--- /dev/null
++++ b/tests/v70rockfade/ri_rockfade.gd
+@@ -0,0 +1,138 @@
++extends SceneTree
++## CRV17C N2 gauge: rockfade_v70 (L4 option a). Builds the desert's rock batches with the game's own _rock_cells (fps/v66/desert/desert_game_node.gd) from
++## the shipped placement (data/v66/desert/props.json), each rock kind's mesh a box of its manifest size (the cloud has no rock art; only the boxes
++## matter here). Then, at 300 player spots on the rock field (seeded), it applies Godot 4.7.2's draw-range rule (renderer_scene_cull.cpp: the camera's
++## distance to the CENTRE of each batch's box; FADE_DISABLED: the batch is shown inside end - margin; FADE_SELF: fully drawn inside end - margin,
++## fading out to end + margin) and reports:
++##   ROCKS     instances in all batches = rocks placed (no rock lost or doubled)
++##   NEAREST   the nearest boulder that is NOT fully drawn, over all spots (want >= 900 m)
++##   MISS50    boulders within 50 m of the player not fully drawn (want 0)
++##   LOD0      mesh LOD is picked per batch from the distance to its whole box: the farthest boulder in a batch whose box holds the camera (= drawn at
++##             full detail), mean over spots (want <= 400 m)
++##   DRAWS     batches in range (drawn or fading) per spot, mean, by ring of the batch centre's distance; the frustum is not modelled (all directions)
++## PASS = ROCKS equal, NEAREST >= 900, MISS50 = 0, LOD0 <= 400, DRAWS mean <= 250. Red: REACH_ROCKFADE_V70=off (the 2,048 m cells: FAIL NEAREST/MISS50/LOD0).
++## godot --headless --path . -s res://tests/v70rockfade/ri_rockfade.gd. Fiction: a video game.
++
++const DIMS := {"dfb_rock_boulder_cleat_R1": Vector3(2.5, 1.4, 2.0), "dfb_rock_boulder_sail_R1": Vector3(4.0, 3.0, 2.5), "dfb_rock_boulder_table_R1": Vector3(5.5, 2.3, 4.0),
++	"dfb_rock_outcrop_keel_R1": Vector3(10, 3.8, 5), "dfb_rock_outcrop_saddle_R1": Vector3(15, 5.5, 8), "dfb_rock_outcrop_stair_R1": Vector3(20, 7, 9),
++	"dfb_rock_cliff_brow_R1": Vector3(25, 11.9, 13.3), "dfb_rock_cliff_flute_R1": Vector3(30, 11.5, 14.2), "dfb_rock_cliff_ramp_R1": Vector3(35, 11.8, 14.0)}
++
++
++func _initialize() -> void:
++	var on: bool = load("res://fps/v70/rockfade/rockfade.gd").on()
++	var host: Node3D = load("res://fps/v66/desert/desert_game_node.gd").new()
++	var pj = JSON.parse_string(FileAccess.get_file_as_string("res://data/v66/desert/props.json"))
++	var by_mesh := {}
++	var placed := 0
++	var boulders: Array = []
++	for p in pj["props"]:
++		if p["nav"] and String(p["mesh"]) != "" and DIMS.has(String(p["mesh"])):
++			placed += 1
++			if not by_mesh.has(p["mesh"]):
++				by_mesh[p["mesh"]] = []
++			by_mesh[p["mesh"]].append(p)
++			if (DIMS[p["mesh"]] as Vector3)[(DIMS[p["mesh"]] as Vector3).max_axis_index()] < 8.0:
++				boulders.append(Vector3(float(p["x"]), float(p["y"]), float(p["z"])))
++	# the batches: built one rock kind at a time with the game's own _rock_cells; each batch's rocks are found again from its position (its cell's centre) and the
++	# cell size that kind was built with (the headless renderer keeps no MultiMesh instance transforms, so they are not read back)
++	var RF = load("res://fps/v70/rockfade/rockfade.gd")
++	var batches: Array = []
++	var inst := 0
++	for m in by_mesh:
++		var src := MeshInstance3D.new()
++		var bm := BoxMesh.new()
++		bm.size = DIMS[m]
++		src.mesh = bm
++		src.transform = Transform3D(Basis.IDENTITY, Vector3(0, (DIMS[m] as Vector3).y * 0.5, 0))
++		var before := host.get_child_count()
++		host._rock_cells(src, by_mesh[m])
++		var dm: Vector3 = DIMS[m]
++		var small: bool = dm[dm.max_axis_index()] < 8.0
++		var cell: float = RF.cell_m() if (small and RF.on()) else float(load("res://sim/v66/desert/loader.gd").value("rockcell_m", 512.0))
++		var rows_by := {}
++		for r in by_mesh[m]:
++			var k := Vector2i(floori(float(r["x"]) / cell), floori(float(r["z"]) / cell))
++			if not rows_by.has(k):
++				rows_by[k] = []
++			rows_by[k].append(r)
++		for ci in range(before, host.get_child_count()):
++			var mmi := host.get_child(ci) as MultiMeshInstance3D
++			if mmi == null:
++				continue
++			inst += mmi.multimesh.instance_count
++			var k := Vector2i(floori(mmi.position.x / cell), floori(mmi.position.z / cell))   # the batch sits at its cell's centre
++			var box := AABB()
++			var pts: Array = []
++			var i := 0
++			for r in rows_by.get(k, []):
++				var o := Vector3(float(r["x"]), float(r["y"]), float(r["z"]))
++				var ib := AABB(o - Vector3(dm.x * 0.5, 0, dm.z * 0.5), dm)
++				box = ib if i == 0 else box.merge(ib)
++				pts.append(o)
++				i += 1
++			if pts.size() != mmi.multimesh.instance_count:
++				print("ROCKFADE batch %s: %d rocks found again, %d in the batch" % [mmi.name, pts.size(), mmi.multimesh.instance_count])
++			batches.append({"c": box.get_center(), "box": box, "end": mmi.visibility_range_end, "mg": mmi.visibility_range_end_margin,
++				"fade": mmi.visibility_range_fade_mode != GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED, "pts": pts})
++		src.free()
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 7
++	var nearest := INF
++	var miss50 := 0
++	var near50 := 0
++	var lod0 := 0.0
++	var rings := {500: 0.0, 1000: 0.0, 1500: 0.0, 3000: 0.0, 99999: 0.0}
++	var draws := 0.0
++	var S := 300
++	for s in S:
++		var b: Vector3 = boulders[rng.randi() % boulders.size()]
++		var a := rng.randf() * TAU
++		var cam := b + Vector3(30.0 * cos(a), 1.7, 30.0 * sin(a))
++		var lod_far := 0.0
++		for bt in batches:
++			var d: float = cam.distance_to(bt.c)
++			var end: float = bt.end
++			var full: bool = end <= 0.0 or d < end - float(bt.mg)
++			var shown: bool = full or (bool(bt.fade) and d < end + float(bt.mg))
++			if shown and end > 0.0:
++				draws += 1.0
++				for r in rings:
++					if d < float(r):
++						rings[r] += 1.0
++						break
++			if end > 0.0 and not full:
++				for p in bt.pts:
++					var dp: float = Vector2(p.x - cam.x, p.z - cam.z).length()
++					nearest = minf(nearest, dp)
++					if dp < 50.0:
++						miss50 += 1
++			if end > 0.0:
++				for p in bt.pts:
++					if Vector2(p.x - cam.x, p.z - cam.z).length() < 50.0:
++						near50 += 1
++			if end > 0.0 and (bt.box as AABB).grow(0.01).has_point(Vector3(cam.x, (bt.box as AABB).get_center().y, cam.z)):
++				for p in bt.pts:
++					lod_far = maxf(lod_far, Vector2(p.x - cam.x, p.z - cam.z).length())
++		lod0 += lod_far
++	lod0 /= float(S)
++	var dmean := draws / float(S)
++	var ring_txt := ""
++	var lo := 0
++	for r in rings:
++		ring_txt += "%d-%d m %.1f, " % [lo, r, float(rings[r]) / float(S)]
++		lo = r
++	var ok_n := inst == placed
++	var ok_near := nearest >= 900.0
++	var ok_m := miss50 == 0
++	var ok_l := lod0 <= 400.0
++	var ok_d := dmean <= 250.0
++	print("ROCKFADE switch %s: %d boulder/rock batches" % ["on" if on else "off", batches.size()])
++	print("ROCKFADE ROCKS   %s: %d instances, %d placed" % ["OK" if ok_n else "FAIL", inst, placed])
++	print("ROCKFADE NEAREST %s: nearest boulder not fully drawn %.0f m (want >= 900)" % ["OK" if ok_near else "FAIL", nearest])
++	print("ROCKFADE MISS50  %s: %d of %d boulders within 50 m not fully drawn (want 0)" % ["OK" if ok_m else "FAIL", miss50, near50])
++	print("ROCKFADE LOD0    %s: farthest boulder drawn at full detail (in the batch holding the camera) %.0f m mean (want <= 400)" % ["OK" if ok_l else "FAIL", lod0])
++	print("ROCKFADE DRAWS   %s: %.1f ranged batches in range per spot (want <= 250); by batch-centre ring: %s" % ["OK" if ok_d else "FAIL", dmean, ring_txt.trim_suffix(", ")])
++	var ok := ok_n and ok_near and ok_m and ok_l and ok_d
++	print("ROCKFADE RESULT %s" % ("PASS" if ok else "FAIL"))
++	host.free()
++	quit(0 if ok else 1)
