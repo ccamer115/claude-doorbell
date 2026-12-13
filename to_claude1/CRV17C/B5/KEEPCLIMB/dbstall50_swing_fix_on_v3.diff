@@ -1,0 +1,51 @@
+diff --git a/data/v70/dbstall50.json b/data/v70/dbstall50.json
+index 89c37f16..4ec1bd61 100644
+--- a/data/v70/dbstall50.json
++++ b/data/v70/dbstall50.json
+@@ -1,3 +1,4 @@
+ {"_comment": "CRV17C B5 STALL50 (dbstall50_v70; Costa 13 Dec 2026 17:34Z via Claude1: \"Yeah, let's make it 50 meters per second stall.\"): the Drawbridge (actor id pelican) stalls at values.stall_mps (50 m/s) instead of its derived 63.6 m/s (0.4 x 225 / sqrt(lift_g 2)). STALLFLIGHT lays the reference speed there and scales the plain drag so level drag at top speed is unchanged (the same OWN STALL SPEED rule as the Crossbow and Ballista rows). Env REACH_DBSTALL50_V70=on|off wins; off = 63.6 m/s (the red control). Reader fps/v70/dbstall50/dbstall50.gd. Fiction: a video game.",
+- "flags": {"dbstall50_v70": true},
+- "values": {"stall_mps": 50.0, "craft_ids": ["pelican"]}}
++ "_swing_doc": "CRV17C B5 KEEPCLIMB (dbstall50_swing_v70, only while dbstall50_v70 is on): values.stall_swing_until 0.25 for the craft_ids (stallflight.json default 0.35): past a stall the nose keeps swinging onto the fall to a smaller angle of attack, because with the 50 m/s stall the wing flies again sooner. Keeps the G16 keep_climb fall-through (nose below -10 deg, about 555 m lost; 0.35 left it at -8.6 deg in a held shallow dive). Env REACH_DBSTALL50_SWING_V70=on|off wins; off = 0.35 (red).",
++ "flags": {"dbstall50_v70": true, "dbstall50_swing_v70": true},
++ "values": {"stall_mps": 50.0, "stall_swing_until": 0.25, "craft_ids": ["pelican"]}}
+diff --git a/fps/v69/stallflight/stallflight.gd b/fps/v69/stallflight/stallflight.gd
+index eea6d606..caafe0c7 100644
+--- a/fps/v69/stallflight/stallflight.gd
++++ b/fps/v69/stallflight/stallflight.gd
+@@ -297,7 +297,7 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
+ 	var slip := atan2(vh.dot(b.x), vh.dot(-b.z))
+ 	if absf(aoa) > stall:
+ 		s.swing = true
+-	elif absf(aoa) < stall * val("stall_swing_until", 0.35):
++	elif absf(aoa) < stall * (val("stall_swing_until", 0.35) if (db50 <= 0.0 or override.has("stall_swing_until")) else load("res://fps/v70/dbstall50/dbstall50.gd").swing_until(_cid, val("stall_swing_until", 0.35))):   # CRV17C B5 KEEPCLIMB (dbstall50_swing_v70): with the 50 m/s stall the wing flies again sooner, so the swing onto the fall ends earlier; the Drawbridge keeps swinging to its own (lower) angle
+ 		s.swing = false
+ 	var wv := FF.val("weathervane", 1.0) * clampf((spd / vr) * (spd / vr), 0.0, 2.0)
+ 	var pull := 0.0 if ctl("noswing") else aoa_pull(aoa, stall, bool(s.swing), val("weathervane_past_stall_only", 1.0) > 0.5, val("stall_swing", 1.0) > 0.5)
+diff --git a/fps/v70/dbstall50/dbstall50.gd b/fps/v70/dbstall50/dbstall50.gd
+index aed61a48..082f096e 100644
+--- a/fps/v70/dbstall50/dbstall50.gd
++++ b/fps/v70/dbstall50/dbstall50.gd
+@@ -33,3 +33,22 @@ static func mps(id: String) -> float:
+ 	if not (v.get("craft_ids", []) as Array).has(id):
+ 		return 0.0
+ 	return float(v.get("stall_mps", 0.0))
++
++
++## CRV17C B5 KEEPCLIMB (dbstall50_swing_v70, under dbstall50_v70): after a stall the air swings the nose onto the fall until the angle of attack is back
++## under stall_swing_until x the stall angle (stallflight.json 0.35). With the 50 m/s stall the wing flies again at a lower speed, so with 0.35 the swing
++## stopped with the nose at -8.6 deg (the old 63.6 m/s stall: -10.3) and the craft held a shallow dive. values.stall_swing_until (0.25) lets the nose fall
++## through as before. Env REACH_DBSTALL50_SWING_V70=on|off wins; off = 0.35 (the red control). d = the craft's normal value.
++static func swing_on() -> bool:
++	var env := OS.get_environment("REACH_DBSTALL50_SWING_V70").strip_edges().to_lower()
++	if env == "on":
++		return true
++	if env == "off":
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get("dbstall50_swing_v70", false))
++
++
++static func swing_until(id: String, d: float) -> float:
++	if mps(id) <= 0.0 or not swing_on():
++		return d
++	return float((_data().get("values", {}) as Dictionary).get("stall_swing_until", d))
