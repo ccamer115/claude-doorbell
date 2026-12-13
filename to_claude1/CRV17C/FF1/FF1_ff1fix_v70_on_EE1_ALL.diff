@@ -1,0 +1,660 @@
+diff --git a/data/v70/ff1fix.json b/data/v70/ff1fix.json
+new file mode 100644
+index 00000000..5c5bbe0f
+--- /dev/null
++++ b/data/v70/ff1fix.json
+@@ -0,0 +1,15 @@
++{
++ "_comment": "CRV17C FF1 (Claude2 cloud, 13 Dec 2026): ff1fix_v70. Independent red-team of EE1 against LEGIT play found four places where EE1 refuses or cuts legit damage: (1) seatgun: a Rocket Warthog gunner who is a joiner reaches the host as role \"driver\" (the rover has no role property; vehnet.gd sends v.get(\"role\") or \"driver\"), so seatgun's gunner-only rocket rule pays his rockets on a craft as small; (2) smallbudget's 200 raw/s (bank 300) is under two legal craft guns (Longsword 10 x 24 = 240, Lance 30 x 7 = 210 raw/s); (3) blastbudget's blast bank 2,400 is one strike salvo on 2 craft, a salvo on 3 close craft is 3,600; (4) hitbudget's bank 450 is 3 claims at the 150 cap (a frag or shell in a squad of 4-6 is 4-6 claims) and its 300/s is under the Longsword's 350 dmg/s on soldiers. Reader fps/v70/ff1fix/ff1fix.gd. Default ON; env REACH_FF1FIX_V70=on|off wins, =off is the red (EE1 as delivered). Fiction: a video game.",
++ "flags": {
++  "ff1fix_v70": true
++ },
++ "values": {
++  "rocket_driver_ok": 1.0,
++  "small_rate_raw_s": 312.0,
++  "small_bank_raw": 480.0,
++  "blast_bank_raw": 3600.0,
++  "hit_rate_dmg_s": 360.0,
++  "hit_bank_dmg": 900.0,
++  "_doc": "small 312 = 1.3 x the Longsword gun 240 raw/s (EE1's own 1.3 x best-gun rule), bank 480 = 1.5 s of it bunched by a lag spike (EE1's own 1.5 s rule); blast bank 3,600 = 6 strike missiles x 3 craft x the 200 claim cap; hit rate 360 = ~1.03 x Longsword 350 dmg/s on soldiers, bank 900 = 6 claims at the 150 cap (one frag or shell in a squad of 6). rocket_driver_ok 1 = a rover that sends no seat role (role \"driver\" on the wire) may claim its rocket row. GUESSES from data tables, not played."
++ }
++}
+diff --git a/fps/v70/airclaim/airclaim.gd b/fps/v70/airclaim/airclaim.gd
+index 43b32e31..737517d3 100644
+--- a/fps/v70/airclaim/airclaim.gd
++++ b/fps/v70/airclaim/airclaim.gd
+@@ -110,7 +110,7 @@ static func heavy_gun(v, role: String) -> Dictionary:
+ 	var hog = v.get("hog")   # rover_v58: a variant's turret weapon row (rocket burst damage)
+ 	# CC1/M1 fix: only the ROCKET row is a heavy gun; the Gauss round reaches a craft as player_round "small" (hog_v58.gd:462), never "heavy",
+ 	# and its row has no damage (the old default 120 let a Gauss Warthog forge heavy 120 x SHELLAIR)
+-	if hog != null and is_instance_valid(hog) and hog.get("weapon") is Dictionary and String((hog.get("weapon") as Dictionary).get("kind", "gauss")) == "rocket" and SG.fires(role, "rocket"):
++	if hog != null and is_instance_valid(hog) and hog.get("weapon") is Dictionary and String((hog.get("weapon") as Dictionary).get("kind", "gauss")) == "rocket" and (SG.fires(role, "rocket") or load("res://fps/v70/ff1fix/ff1fix.gd").rocket_driver(v, role)):   # CRV17C FF1 (ff1fix_v70): a rover sends "driver" for its gunner (off: EE1 gunner-only)
+ 		var w: Dictionary = hog.get("weapon")
+ 		raw = maxf(raw, float(w.get("damage", 120.0)))
+ 		rate = maxf(rate, float(w.get("rate", 0.0)))
+diff --git a/fps/v70/blastbudget/blastbudget.gd b/fps/v70/blastbudget/blastbudget.gd
+index 72230109..1c50c619 100644
+--- a/fps/v70/blastbudget/blastbudget.gd
++++ b/fps/v70/blastbudget/blastbudget.gd
+@@ -50,7 +50,7 @@ static func pay(from: int, cls: String, amount: float, now_ms: int) -> float:
+ 	if not on() or not (cls in ["blast", "missile", "plasma"]):
+ 		return amount
+ 	var k := "blast" if cls == "blast" else "missile"
+-	var got := take(_b, "%d|%s" % [from, k], val(k + "_rate_raw_s", 120.0), val(k + "_bank_raw", 1000.0 if k == "missile" else 2400.0), amount, now_ms)
++	var got := take(_b, "%d|%s" % [from, k], val(k + "_rate_raw_s", 120.0), load("res://fps/v70/ff1fix/ff1fix.gd").blast_bank(k, val(k + "_bank_raw", 1000.0 if k == "missile" else 2400.0)), amount, now_ms)
+ 	if got < amount:
+ 		count("over_raw", int(round(amount - got)))
+ 		count("clamped")
+diff --git a/fps/v70/ff1fix/ff1fix.gd b/fps/v70/ff1fix/ff1fix.gd
+new file mode 100644
+index 00000000..1d78b1b4
+--- /dev/null
++++ b/fps/v70/ff1fix/ff1fix.gd
+@@ -0,0 +1,62 @@
++## CRV17C FF1 (ff1fix_v70, Claude2 cloud, 13 Dec 2026): four legit-play corrections on top of EE1 (see data/v70/ff1fix.json _comment).
++## Each EE1 reader asks this file for its number; off = EE1's own number, to the bit. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/ff1fix.json"
++const NAME := "ff1fix_v70"
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++## smallbudget's refill rate (raw/s). old = EE1's value.
++static func small_rate(old: float) -> float:
++	return maxf(old, val("small_rate_raw_s", old)) if on() else old
++
++
++## smallbudget's bank (raw). old = EE1's value.
++static func small_bank(old: float) -> float:
++	return maxf(old, val("small_bank_raw", old)) if on() else old
++
++
++## blastbudget's bank for bucket kind k ("blast" | "missile"). Only the blast bank changes.
++static func blast_bank(k: String, old: float) -> float:
++	return maxf(old, val("blast_bank_raw", old)) if on() and k == "blast" else old
++
++
++static func hit_rate(old: float) -> float:
++	return maxf(old, val("hit_rate_dmg_s", old)) if on() else old
++
++
++static func hit_bank(old: float) -> float:
++	return maxf(old, val("hit_bank_dmg", old)) if on() else old
++
++
++## seatgun's rocket rule, widened: a vehicle that carries no seat role of its own (a rover: the joiner's vehnet seat call sends "driver" for
++## every Warthog seat, gunner included) may claim its rocket row from the "driver" record. Vehicles that DO carry a role keep EE1's rule.
++static func rocket_driver(v, role: String) -> bool:
++	if not on() or val("rocket_driver_ok", 1.0) < 0.5 or role != "driver" or v == null or not is_instance_valid(v):
++		return false
++	var ok: bool = v.get("role") == null
++	if ok:
++		stats["rocket_driver"] = int(stats.get("rocket_driver", 0)) + 1
++	return ok
+diff --git a/fps/v70/hitbudget/hitbudget.gd b/fps/v70/hitbudget/hitbudget.gd
+index 37777ffc..5af5e5bb 100644
+--- a/fps/v70/hitbudget/hitbudget.gd
++++ b/fps/v70/hitbudget/hitbudget.gd
+@@ -49,7 +49,7 @@ static var _b := {}
+ static func pay(from: int, dmg: float, now_ms: int) -> float:
+ 	if not on():
+ 		return dmg
+-	var got := take(_b, str(from), val("rate_dmg_s", 300.0), val("bank_dmg", 450.0), dmg, now_ms)
++	var got := take(_b, str(from), load("res://fps/v70/ff1fix/ff1fix.gd").hit_rate(val("rate_dmg_s", 300.0)), load("res://fps/v70/ff1fix/ff1fix.gd").hit_bank(val("bank_dmg", 450.0)), dmg, now_ms)
+ 	if got < dmg:
+ 		count("over_dmg", int(round(dmg - got)))
+ 		count("clamped")
+diff --git a/fps/v70/smallbudget/smallbudget.gd b/fps/v70/smallbudget/smallbudget.gd
+index 946bbca4..0574ea0b 100644
+--- a/fps/v70/smallbudget/smallbudget.gd
++++ b/fps/v70/smallbudget/smallbudget.gd
+@@ -49,7 +49,7 @@ static var _b := {}
+ static func pay(from: int, cls: String, amount: float, now_ms: int) -> float:
+ 	if not on() or not (cls in ["small", "medium"]):
+ 		return amount
+-	var got := take(_b, str(from), val("rate_raw_s", 200.0), val("bank_raw", 300.0), amount, now_ms)
++	var got := take(_b, str(from), load("res://fps/v70/ff1fix/ff1fix.gd").small_rate(val("rate_raw_s", 200.0)), load("res://fps/v70/ff1fix/ff1fix.gd").small_bank(val("bank_raw", 300.0)), amount, now_ms)
+ 	if got < amount:
+ 		count("over_raw", int(round(amount - got)))
+ 		count("clamped")
+diff --git a/tests/v70ee1/ee1_gauge.gd b/tests/v70ee1/ee1_gauge.gd
+index 5e8eee90..7662abae 100644
+--- a/tests/v70ee1/ee1_gauge.gd
++++ b/tests/v70ee1/ee1_gauge.gd
+@@ -91,7 +91,7 @@ func small() -> void:
+ 	legit("small L5 drop-in AR 8.7/s 10 s", run_claims(f, p, ts, 12.0), 12.0 * ts.size())
+ 	# attack: 90 a claim, 30 claims/s (the old general limit), 10 s
+ 	p += 1; ts = every(30.0, 10.0, base)
+-	attack("small A1 forged 90 x 30/s 10 s", run_claims(f, p, ts, 90.0), 200.0 * 10.0 + 300.0, 90.0 * ts.size())
++	attack("small A1 forged 90 x 30/s 10 s", run_claims(f, p, ts, 90.0), load("res://fps/v70/ff1fix/ff1fix.gd").small_rate(200.0) * 10.0 + load("res://fps/v70/ff1fix/ff1fix.gd").small_bank(300.0), 90.0 * ts.size())   # CRV17C FF1: the limits follow ff1fix_v70
+ 
+ 
+ # ---------------------------------------------------------------------------------------------------------------------- blastbudget
+@@ -125,11 +125,11 @@ func blast() -> void:
+ 	legit("blast L5 rejoin then strike", run_claims(fb, p + 100, st.map(func(x): return int(x) + 6000), 200.0), 2400.0)
+ 	# attacks: 60 claims/s at the 200 cap, 5 s each (P5's rows 3); the limit is bank + rate x 5 s
+ 	p += 1; var ts := every(60.0, 5.0, base)
+-	attack("blast A1 forged blast 200 x 60/s 5 s", run_claims(fb, p, ts, 200.0), 2400.0 + 120.0 * 5.0, 200.0 * ts.size())
++	attack("blast A1 forged blast 200 x 60/s 5 s", run_claims(fb, p, ts, 200.0), load("res://fps/v70/ff1fix/ff1fix.gd").blast_bank("blast", 2400.0) + 120.0 * 5.0, 200.0 * ts.size())
+ 	p += 1
+ 	attack("blast A2 forged missile 200 x 60/s 5 s", run_claims(fm, p, ts, 200.0), 1000.0 + 120.0 * 5.0, 200.0 * ts.size())
+ 	p += 1; ts = every(60.0, 60.0, base)
+-	attack("blast A3 forged blast 60 s (sustained)", run_claims(fb, p, ts, 200.0), 2400.0 + 120.0 * 60.0, 200.0 * ts.size())
++	attack("blast A3 forged blast 60 s (sustained)", run_claims(fb, p, ts, 200.0), load("res://fps/v70/ff1fix/ff1fix.gd").blast_bank("blast", 2400.0) + 120.0 * 60.0, 200.0 * ts.size())
+ 
+ 
+ # ---------------------------------------------------------------------------------------------------------------------- hitbudget
+@@ -155,7 +155,7 @@ func hits() -> void:
+ 	ts = every(8.7, 5.0, base + 3000)
+ 	legit("hit L5 rejoin (fresh budget)", run_claims(f, p + 100, ts, 12.0), 12.0 * ts.size())
+ 	p += 1; ts = every(24.0, 10.0, base)
+-	attack("hit A1 forged 150 x 24/s 10 s", run_claims(f, p, ts, 150.0), 450.0 + 300.0 * 10.0, 150.0 * ts.size())
++	attack("hit A1 forged 150 x 24/s 10 s", run_claims(f, p, ts, 150.0), load("res://fps/v70/ff1fix/ff1fix.gd").hit_bank(450.0) + load("res://fps/v70/ff1fix/ff1fix.gd").hit_rate(300.0) * 10.0, 150.0 * ts.size())
+ 
+ 
+ # ---------------------------------------------------------------------------------------------------------------------- chatrate
+diff --git a/tests/v70ff1/ff1_gauge.gd b/tests/v70ff1/ff1_gauge.gd
+new file mode 100644
+index 00000000..39060231
+--- /dev/null
++++ b/tests/v70ff1/ff1_gauge.gd
+@@ -0,0 +1,477 @@
++## CRV17C FF1 gauge: an independent red-team of EE1 (8ad42dc7) against LEGIT play. Every row is something a fair player does; it drives the
++## REAL EE1 readers (and airclaim) on a fake clock with emulated wire timing (latency jitter, loss, stalls, host hitches).
++## Gun numbers come from the game's own data tables (read at run time where the table is in the tree).
++## Run: godot --headless --path . -s res://tests/v70ff1/ff1_gauge.gd -- <arm>
++##   arm on  = EE1 on, ff1fix off (EE1 as delivered)     arm fix = EE1 on + ff1fix on     arm off = every EE1 switch off (the old game)
++## Verdict: "FF1GAUGE <arm> legit_cut=<n> rows=<n>" (legit_cut = rows where a legit player lost more than 0.5 % of what the old game paid,
++## or a drive state / input / chat line the old game took). Attack rows: "FF1ATK" (must stay held in arm fix). Fiction: a video game.
++extends SceneTree
++
++const EE1 := ["smallbudget_v70", "blastbudget_v70", "drivepace_v70", "chatrate_v70", "inputflood_v70", "renamelock_v70", "hitbudget_v70", "seatgun_v70", "salvobank_v70"]
++var arm := "on"
++var cut := 0
++var rows := 0
++var rng := RandomNumberGenerator.new()
++
++
++func R(n: String):
++	return load("res://fps/v70/%s/%s.gd" % [n, n])
++
++
++func row(name: String, got: float, want: float, unit := "", note := "") -> void:
++	rows += 1
++	var bad := got < want * 0.995 - 0.01
++	if name.contains("ATTACK"):
++		print("FF1ATK %-48s %.1f of %.1f %s taken by the old game %s" % [name, got, want, unit, note])
++		return
++	if bad:
++		cut += 1
++	print("FF1ROW %-48s %s  %.1f of %.1f %s (%.1f %%) %s" % [name, "CUT" if bad else "ok ", got, want, unit, 100.0 * got / maxf(want, 0.001), note])
++
++
++func atk(name: String, got: float, off_value: float, note := "") -> void:
++	print("FF1ATK %-48s %.1f (switches off: %.1f) %s" % [name, got, off_value, note])
++
++
++func reset_buckets() -> void:
++	for n in ["smallbudget", "blastbudget", "hitbudget", "chatrate", "inputflood", "salvobank"]:
++		var M = R(n)
++		var b = M.get("_b")
++		if b is Dictionary:
++			(b as Dictionary).clear()
++		if M.get("_note") is Dictionary:
++			(M.get("_note") as Dictionary).clear()
++
++
++func _init() -> void:
++	var a := OS.get_cmdline_user_args()
++	arm = String(a[0]) if a.size() > 0 else "on"
++	rng.seed = 1713
++	for n in EE1:
++		OS.set_environment("REACH_" + n.to_upper(), "off" if arm == "off" else "on")
++	OS.set_environment("REACH_FF1FIX_V70", "on" if arm == "fix" else "off")
++	OS.set_environment("REACH_SALVOCLAIM_V70", "on")
++	OS.set_environment("REACH_AIRCLAIM_V70", "on")
++	print("FF1 arm %s" % arm)
++	seatgun_rows()
++	small_rows()
++	blast_rows()
++	hit_rows()
++	pace_rows()
++	flood_rows()
++	chat_rows()
++	print("FF1GAUGE %s legit_cut=%d rows=%d" % [arm, cut, rows])
++	quit(0)
++
++
++# ------------------------------------------------------------------------------------------------------------------------------ helpers
++## claims (t_ms, amount) through f(peer, amount, t) -> total paid
++func pay_all(f: Callable, peer: int, claims: Array) -> float:
++	var s := 0.0
++	for c in claims:
++		s += float(f.call(peer, float(c[1]), int(c[0])))
++	return s
++
++
++func stream(rate: float, secs: float, amount: float, t0 := 0.0) -> Array:
++	var out := []
++	for k in int(floor(rate * secs)):
++		out.append([int(t0 + 1000.0 * float(k) / rate), amount])
++	return out
++
++
++func total(claims: Array) -> float:
++	var s := 0.0
++	for c in claims:
++		s += float(c[1])
++	return s
++
++
++func jdata(path: String) -> Dictionary:
++	var d = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
++	return d if d is Dictionary else {}
++
++
++# ------------------------------------------------------------------------------------------------------------------------------ seatgun (real wire role)
++func seatgun_rows() -> void:
++	# What a joiner's vehnet seat call puts on the wire (vehnet.gd: my_role = String(v.get("role")) if v.get("role") != null else "driver").
++	var rover = load("res://fps/actors/rover/controller.gd").new()
++	var wire_rover: String = String(rover.get("role")) if rover.get("role") != null else "driver"
++	print("FF1INFO rover controller has a 'role' property: %s -> a joiner in ANY Warthog seat is sent as '%s'" % [str(rover.get("role") != null), wire_rover])
++	rover.free()
++	var hog_src := GDScript.new()
++	hog_src.source_code = "extends Node\nvar weapon := {}\nvar role := \"gunner\"\n"
++	hog_src.reload()
++	var veh_src := GDScript.new()
++	veh_src.source_code = "extends Node3D\nvar hog\nvar rounds_cfg := {}\nvar actor_id := \"warthog_rocket\"\n"
++	veh_src.reload()
++	var hog = hog_src.new()
++	var rq: Dictionary = jdata("res://data/v58/reqvar.json")
++	var w: Dictionary = {"kind": "rocket", "rate": 1.4, "damage": 120.0}
++	var vars = (rq.get("values", rq) as Dictionary).get("variants", {})
++	if vars is Dictionary and (vars as Dictionary).has("warthog_rocket"):
++		w = (vars.warthog_rocket as Dictionary).get("weapon", w)
++	hog.weapon = w
++	var v = veh_src.new()
++	v.hog = hog
++	get_root().add_child(v)
++	v.add_child(hog)
++	var AC = load("res://fps/v70/airclaim/airclaim.gd")
++	var g_gunner: Dictionary = AC.heavy_gun(v, wire_rover)
++	row("seatgun: Rocket Warthog GUNNER (joiner) rocket raw", float(g_gunner.raw), float(w.get("damage", 120.0)), "raw", "wire role '%s'; 0 = the rocket on a craft is paid as small (cap 90)" % wire_rover)
++	# the attack EE1 closed: a lone Warthog DRIVER claims the pod (same wire role, so the host cannot tell them apart)
++	atk("seatgun A1 Rocket Warthog driver claims the pod (raw)", float(AC.heavy_gun(v, "driver").raw), float(w.get("damage", 120.0)), "(the host sees the same 'driver' for driver and gunner)")
++	atk("seatgun A2 passenger claims the pod (raw)", float(AC.heavy_gun(v, "passenger").raw), float(w.get("damage", 120.0)))
++	# a vehicle that DOES carry a role (vehicle_v58: Scorpion / Cobra) keeps EE1's rule: passenger claims nothing
++	var tank_src := GDScript.new()
++	tank_src.source_code = "extends Node3D\nvar role := \"driver\"\nvar rounds_cfg := {\"vd_damage\": 150.0}\nvar actor_id := \"scorpion\"\nvar guns := {\"rate\": 0.4}\n"
++	tank_src.reload()
++	var t = tank_src.new()
++	get_root().add_child(t)
++	row("seatgun: Scorpion driver shell raw", float(AC.heavy_gun(t, "driver").raw), float(AC.heavy_gun(t, "driver").raw) if arm == "off" else 150.0, "raw")
++	row("seatgun: Cobra/Scorpion gunner shell raw", float(AC.heavy_gun(t, "gunner").raw), 150.0, "raw")
++	atk("seatgun A3 Scorpion passenger claims the shell (raw)", float(AC.heavy_gun(t, "passenger").raw), 150.0)
++	v.queue_free()
++	t.queue_free()
++
++
++# ------------------------------------------------------------------------------------------------------------------------------ smallbudget
++func small_rows() -> void:
++	var M = R("smallbudget")
++	var f := func(p, amt, tm): return M.pay(p, "small", amt, tm)
++	var l2: Dictionary = jdata("res://data/v66/l2feel.json")
++	var cg: Dictionary = (l2.get("craftguns", {}) as Dictionary)
++	var guns := []
++	for id in ["longsword", "hawk", "falcon", "pelican"]:
++		var r = cg.get(id, {})
++		if r is Dictionary and not r.is_empty():
++			guns.append([id + " nose gun", float(r.get("rate", 0.0)), float(r.get("vehicle_damage", 0.0))])
++	var ln: Dictionary = jdata("res://data/v66/lance.json").get("guns", {})
++	guns.append(["lance cannons (2 guns)", 2.0 * float(ln.get("rps_per_gun", 15.0)), float(ln.get("vehicle_damage", 7.0))])
++	guns.append(["warthog LRV chaingun", 11.0, 14.0])
++	guns.append(["vulture chin cannon", 7.0, 22.0])
++	guns.append(["gauss warthog (capped 90)", 1.1, 90.0])
++	guns.append(["door gun", 10.0, 12.0])
++	for g in guns:
++		for secs in [5.0, 20.0, 60.0]:
++			reset_buckets()
++			var c := stream(float(g[1]), secs, minf(float(g[2]), 90.0))
++			row("small: %s %.0f/s on a craft, %.0f s" % [g[0], float(g[1]) * minf(float(g[2]), 90.0), secs], pay_all(f, 7, c), total(c), "raw")
++	# seat swap while firing: chaingun 3 s then Gauss at once (the seat swap takes ~0.5 s)
++	reset_buckets()
++	var sw := stream(11.0, 3.0, 14.0) + stream(1.1, 5.0, 90.0, 3500.0)
++	row("small: seat swap chaingun 3 s -> Gauss 5 s", pay_all(f, 7, sw), total(sw), "raw")
++	# 1.5 s lag spike: a Longsword's rounds bunch and land at once
++	reset_buckets()
++	var lag := []
++	for c in stream(10.0, 10.0, 24.0):
++		lag.append([4000 + 1500 if int(c[0]) >= 4000 and int(c[0]) < 5500 else int(c[0]), c[1]])
++	row("small: longsword 10 s with a 1.5 s lag spike", pay_all(f, 7, lag), total(lag), "raw")
++	reset_buckets()
++	var forged := stream(60.0, 10.0, 90.0)
++	atk("small A forged 60/s x 90 raw, 10 s (raw paid)", pay_all(f, 9, forged), total(forged))
++
++
++# ------------------------------------------------------------------------------------------------------------------------------ blastbudget
++func blast_rows() -> void:
++	var M = R("blastbudget")
++	var fb := func(p, amt, tm): return M.pay(p, "blast", amt, tm)
++	var fm := func(p, amt, tm): return M.pay(p, "missile", amt, tm)
++	var st: Dictionary = jdata("res://data/v69/strike.json")
++	var ms: Dictionary = ((st.get("values", {}) as Dictionary).get("types", {}) as Dictionary).get("missile", {"count": 6, "stagger_s": 0.35, "damage": 260.0})
++	var lz: Dictionary = ((st.get("values", {}) as Dictionary).get("types", {}) as Dictionary).get("lance", {"damage": 400.0})
++	for ncraft in [1, 2, 3]:
++		reset_buckets()
++		var c := []
++		for k in int(ms.get("count", 6)):
++			for j in ncraft:
++				c.append([int(1000.0 * float(k) * float(ms.get("stagger_s", 0.35))), minf(float(ms.get("damage", 260.0)), 200.0)])
++		row("blast: strike missile salvo on %d close craft" % ncraft, pay_all(fb, 7, c), total(c), "raw")
++	# salvo on 2 craft, then the orbital lance 20 s later on 3 craft, with a frag on a landed craft in between
++	reset_buckets()
++	var c2 := []
++	for k in 6:
++		for j in 2:
++			c2.append([int(350.0 * k), 200.0])
++	c2.append([8000, 140.0])
++	for j in 3:
++		c2.append([20000, minf(float(lz.get("damage", 400.0)), 200.0)])
++	row("blast: salvo x2 craft + frag + lance x3 craft", pay_all(fb, 7, c2), total(c2), "raw")
++	# Elephant AA pod: 4 x 180, 8 s reload, 60 s; and with a 2 s lag spike bunching two bursts
++	var aa: Dictionary = jdata("res://data/v66/elephantaa.json")
++	var per := float(aa.get("damage", 180.0))
++	reset_buckets()
++	var a1 := []
++	for burst in 7:
++		for k in 4:
++			a1.append([burst * 9000 + k * 250, minf(per, 200.0)])
++	row("missile: Elephant AA pod 7 bursts, 60 s", pay_all(fm, 7, a1), total(a1), "raw")
++	reset_buckets()
++	var forged := stream(60.0, 10.0, 200.0)
++	atk("blast A forged 60/s x 200, 10 s (raw paid)", pay_all(fb, 9, forged), total(forged))
++
++
++# ------------------------------------------------------------------------------------------------------------------------------ hitbudget
++func hit_rows() -> void:
++	var M = R("hitbudget")
++	var f := func(p, amt, tm): return M.pay(p, amt, tm)
++	var arms: Dictionary = ((jdata("res://data/v58/arms.json").get("values", {}) as Dictionary))
++	var wp: Dictionary = arms.get("weapons", {})
++	for id in ["assault_rifle", "battle_rifle", "shotgun", "needle", "plasma_rifle", "carbine", "sidearm"]:
++		var r: Dictionary = wp.get(id, {})
++		if r.is_empty():
++			continue
++		reset_buckets()
++		var c := []
++		var cd := float(r.get("cooldown_s", 0.2))
++		for k in int(10.0 / cd):
++			for p in int(r.get("pellets", 1)):
++				c.append([int(1000.0 * cd * k), float(r.get("damage", 10.0))])
++		row("hit: %s 10 s all on target" % id, pay_all(f, 7, c), total(c), "dmg")
++	reset_buckets()
++	var gz := []
++	for k in 11:
++		for j in 10:
++			gz.append([int(1000.0 * k / 1.1), 12.0])
++	row("hit: gauss warthog 10 claims a shot, 10 s", pay_all(f, 7, gz), total(gz), "dmg")
++	var l2: Dictionary = jdata("res://data/v66/l2feel.json")
++	var ls: Dictionary = (l2.get("craftguns", {}) as Dictionary).get("longsword", {"rate": 10.0, "soldier_damage": 35.0})
++	reset_buckets()
++	var lc := stream(float(ls.get("rate", 10.0)), 6.0, float(ls.get("soldier_damage", 35.0)))
++	row("hit: longsword strafing pass on soldiers, 6 s", pay_all(f, 7, lc), total(lc), "dmg", "(LATENT: today _hit_check refuses craft-gun claims upstream)")
++	# a frag into a squad, then the AR on the survivors (frag 140 at the centre, 0.25 at 7 m; soldiers 1-3 m out)
++	var fr: Dictionary = (arms.get("grenades", {}) as Dictionary).get("frag", {"damage": 140.0, "radius_m": 7.0, "edge_frac": 0.25})
++	for n in [3, 4, 6]:
++		reset_buckets()
++		var c3 := []
++		for j in n:
++			var d := 1.0 + 2.0 * float(j) / maxf(1.0, float(n - 1))
++			c3.append([0, minf(150.0, float(fr.damage) * lerpf(1.0, float(fr.edge_frac), d / float(fr.radius_m)))])
++		for k in 26:
++			c3.append([500 + 115 * k, 12.0])
++		row("hit: frag into %d soldiers then AR 3 s" % n, pay_all(f, 7, c3), total(c3), "dmg", "(LATENT: a grenade claim carries the last rifle round's end)")
++	reset_buckets()
++	var forged := stream(24.0, 10.0, 150.0)
++	atk("hit A forged 24/s x 150, 10 s (dmg paid)", pay_all(f, 9, forged), total(forged))
++
++
++# ------------------------------------------------------------------------------------------------------------------------------ drivepace
++## A legit drive (pos at joiner send time ts) reaches the host at ts + latency (jitter), some packets lost, stalls released at once,
++## a host hitch processes everything at its end. Host order: by receive time; an older seq after a newer one is dropped (vehnet seq rule).
++## The per-state checks before drivepace (speed <= top x 1.5 + 5, jump <= vmax x dt + 2.5) are kept as vehnet runs them.
++func drive(name: String, top: float, track: Callable, secs: float, lat_lo: float, lat_hi: float, loss: float, stalls: Array, hitches: Array) -> void:
++	var P = R("drivepace")
++	var sends := []
++	var seq := 0
++	var t := 0.0
++	while t < secs:
++		seq += 1
++		var pv: Array = track.call(t)
++		if rng.randf() >= loss:
++			var rx := t + rng.randf_range(lat_lo, lat_hi)
++			for s in stalls:   # network stall [from, len]: everything due inside arrives at its end
++				if rx >= float(s[0]) and rx < float(s[0]) + float(s[1]):
++					rx = float(s[0]) + float(s[1]) + 0.001 * float(seq % 7)
++			for h in hitches:   # host frame stall: processed at its end
++				if rx >= float(h[0]) and rx < float(h[0]) + float(h[1]):
++					rx = float(h[0]) + float(h[1])
++			sends.append([rx, seq, pv[0], pv[1]])
++		t += 1.0 / 60.0
++	sends.sort_custom(func(a, b): return float(a[0]) < float(b[0]) or (float(a[0]) == float(b[0]) and int(a[1]) < int(b[1])))
++	var env := OS.get_environment("REACH_DRIVEPACE_V70")
++	OS.set_environment("REACH_DRIVEPACE_V70", "off")
++	var base: Array = _drive_host(sends, top)
++	OS.set_environment("REACH_DRIVEPACE_V70", env)
++	var got: Array = _drive_host(sends, top)
++	row("pace: " + name, float(got[0]), float(base[0]), "states", "(old check refused %d; pace refused %d %s)" % [int(got[1]), int(got[2]), String(got[3])])
++
++
++## vehnet._host_drive on the received list: [taken, refused by the old speed/jump check, refused by drivepace, first drivepace why].
++## A refused state re-anchors (vehnet: last_ok_pos = the host copy; here the state's own pos, so a refusal never cascades in either arm).
++func _drive_host(sends: Array, top: float) -> Array:
++	var P = R("drivepace")
++	var d := {"seq": 0, "last_ok_pos": (sends[0][2] as Vector3), "last_ok_ms": int(float(sends[0][0]) * 1000.0)}
++	var vmax := top * 1.5 + 5.0
++	var taken := 0
++	var old_ref := 0
++	var pace_ref := 0
++	var first_ref := ""
++	for s in sends:
++		if int(s[1]) <= int(d.seq):
++			continue
++		var now := int(float(s[0]) * 1000.0)
++		var pos: Vector3 = s[2]
++		var vel: Vector3 = s[3]
++		var dt_s: float = clampf(float(now - int(d.last_ok_ms)) / 1000.0, 0.001, 1.0)
++		var jump := pos.distance_to(d.last_ok_pos)
++		var why := ""
++		d.seq = int(s[1])
++		if vel.length() <= vmax and jump <= vmax * dt_s + 2.5:
++			why = P.why(d, pos, top, now, false)
++			if why != "":
++				pace_ref += 1
++				if first_ref == "":
++					first_ref = why
++		else:
++			old_ref += 1
++			why = "old"
++		d.last_ok_pos = pos
++		d.last_ok_ms = now
++		if why == "":
++			taken += 1
++	return [taken, old_ref, pace_ref, first_ref]
++
++
++func pace_rows() -> void:
++	var top := 28.0   # warthog_rocket / lrv / gauss tuning.maximum (data/v65/vehicles)
++	var flat := func(t: float) -> Array: return [Vector3((top + 0.5) * t, 0.0, 0.0), Vector3(top + 0.5, 0.0, 0.0)]
++	drive("warthog flat top speed 30 s, 100-250 ms jitter, 5 % loss", top, flat, 30.0, 0.10, 0.25, 0.05, [], [])
++	drive("warthog flat, 3 joiners worst: 40-400 ms jitter, 5 % loss", top, flat, 30.0, 0.04, 0.40, 0.05, [], [])
++	drive("warthog flat, 1.5 s network stall then burst", top, flat, 20.0, 0.10, 0.25, 0.05, [[8.0, 1.5]], [])
++	drive("warthog flat, 2 s network stall + 2nd 1 s stall", top, flat, 20.0, 0.10, 0.25, 0.05, [[6.0, 2.0], [12.0, 1.0]], [])
++	drive("warthog flat, 1.5 s host hitch", top, flat, 20.0, 0.10, 0.25, 0.0, [], [[9.0, 1.5]])
++	# latency falls from 600 ms (a buffer drains) to 100 ms over 1 s: the window's receive times squeeze
++	var sends_squeeze := func(t: float) -> Array: return [Vector3((top + 0.5) * t, 0.0, 0.0), Vector3(top + 0.5, 0.0, 0.0)]
++	drive("warthog flat, latency 600 ms then 100 ms", top, sends_squeeze, 20.0, 0.10, 0.60, 0.05, [], [])
++	# rover rules (controller.gd 203/236): engine off above maximum; above maximum + 0.5 a 6 m/s^2 drag. Downhill 45 deg for 4 s then flat.
++	var hill := func(t: float) -> Array:
++		var v := top + 0.5
++		var x := 0.0
++		var y := 0.0
++		var dt := 1.0 / 120.0
++		var tt := 0.0
++		while tt < t:
++			var a := (9.8 * sin(deg_to_rad(45.0)) - 6.0) if (tt > 5.0 and tt < 9.0) else (-6.0 if v > top + 0.5 else 0.0)
++			v = maxf(top + 0.5, v + a * dt) if tt < 5.0 or tt >= 9.0 else v + a * dt
++			var ang := deg_to_rad(45.0) if (tt > 5.0 and tt < 9.0) else 0.0
++			x += v * cos(ang) * dt
++			y -= v * sin(ang) * dt
++			tt += dt
++		return [Vector3(x, y, 0.0), Vector3(v, 0.0, 0.0)]
++	drive("warthog 45 deg downhill 4 s then flat", top, hill, 16.0, 0.10, 0.25, 0.05, [], [])
++	# a ram / blast kick: +12 m/s sideways at top speed, the 6 m/s^2 drag takes it off
++	var kick := func(t: float) -> Array:
++		var side := 0.0
++		var vs := 0.0
++		if t > 6.0:
++			var u := t - 6.0
++			var stop := 12.0 / 6.0
++			side = 12.0 * minf(u, stop) - 3.0 * minf(u, stop) * minf(u, stop)
++			vs = maxf(0.0, 12.0 - 6.0 * u)
++		return [Vector3((top + 0.5) * t, 0.0, side), Vector3(top + 0.5, 0.0, vs)]
++	drive("warthog at top speed knocked +12 m/s sideways", top, kick, 14.0, 0.10, 0.25, 0.05, [], [])
++	var e := func(t: float) -> Array: return [Vector3(7.5 * t, 0.0, 0.0), Vector3(7.5, 0.0, 0.0)]
++	drive("elephant 7 m/s flat 30 s, jitter + loss", 7.0, e, 30.0, 0.10, 0.25, 0.05, [], [])
++	var cheat := func(t: float) -> Array: return [Vector3(41.0 * t, 0.0, 0.0), Vector3(30.0, 0.0, 0.0)]
++	var P = R("drivepace")
++	P.stats.clear()
++	print("FF1ATK (pace) speed hack 41 m/s on a 28 m/s Warthog: see the 'refused' count on the next line")
++	drive("ATTACK speed hack 41 m/s (states taken)", top, cheat, 10.0, 0.10, 0.25, 0.0, [], [])
++
++
++# ------------------------------------------------------------------------------------------------------------------------------ inputflood
++## The joiner sends one T_INPUT per physics tick (60 Hz; world.gd note_cmd), each carrying every unacked input (redundancy, at most 32).
++## Host: inputflood.drop per packet, then the records with seq > the queue's last go in; the host tick (60 Hz) trims to 12 and runs up to 4.
++## Measured: inputs the host RAN, ON vs the old game, same wire.
++func flood_once(lat_lo: float, lat_hi: float, loss: float, stalls: Array, secs: float, peer: int) -> Array:
++	var F = R("inputflood")
++	var pk := []
++	var seq := 0
++	var t := 0.0
++	while t < secs:
++		seq += 1
++		if rng.randf() >= loss:
++			var rx := t + rng.randf_range(lat_lo, lat_hi)
++			for s in stalls:
++				if rx >= float(s[0]) and rx < float(s[0]) + float(s[1]):
++					rx = float(s[0]) + float(s[1])
++			pk.append([rx, seq])
++		t += 1.0 / 60.0
++	pk.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
++	var q := []
++	var last_q := 0
++	var ran := 0
++	var dropped := 0
++	var acked := 0
++	var tick_t := 0.0
++	var i := 0
++	while tick_t < secs + 3.0:
++		while i < pk.size() and float(pk[i][0]) <= tick_t:
++			var now := int(float(pk[i][0]) * 1000.0)
++			if F.drop(peer, now):
++				dropped += 1
++			else:
++				var hi := int(pk[i][1])
++				var lo := maxi(1, maxi(hi - 31, acked + 1 - 6))
++				for s in range(lo, hi + 1):
++					if s > last_q:
++						q.append(s)
++						last_q = s
++				F.trim(q)
++			i += 1
++		while q.size() > 12:
++			q.pop_front()
++		var n := 0
++		while not q.is_empty() and n < 4:
++			acked = int(q.pop_front())
++			ran += 1
++			n += 1
++		tick_t += 1.0 / 60.0
++	return [ran, dropped, seq]
++
++
++func flood_rows() -> void:
++	for sc in [["60 Hz, 100-250 ms jitter, 5 % loss, 60 s", 0.10, 0.25, 0.05, []], ["60 Hz, 1.5 s stall then burst", 0.10, 0.25, 0.05, [[10.0, 1.5]]],
++			["60 Hz, 2 s stall then burst", 0.10, 0.25, 0.05, [[10.0, 2.0]]], ["60 Hz, 40-400 ms jitter, 5 % loss", 0.04, 0.40, 0.05, []]]:
++		var ran_by := []
++		for k in 3:   # three joiners, each its own bucket
++			reset_buckets()
++			rng.seed = 900 + k
++			var r := flood_once(float(sc[1]), float(sc[2]), float(sc[3]), sc[4], 60.0 if sc[4].is_empty() else 20.0, 3 + k)
++			ran_by.append(r)
++		# the old game's numbers for the same wire: inputflood off
++		var on_env := OS.get_environment("REACH_INPUTFLOOD_V70")
++		OS.set_environment("REACH_INPUTFLOOD_V70", "off")
++		var base := []
++		for k in 3:
++			reset_buckets()
++			rng.seed = 900 + k
++			base.append(flood_once(float(sc[1]), float(sc[2]), float(sc[3]), sc[4], 60.0 if sc[4].is_empty() else 20.0, 3 + k))
++		OS.set_environment("REACH_INPUTFLOOD_V70", on_env)
++		var got := 0.0
++		var want := 0.0
++		var drops := 0
++		for k in 3:
++			got += float(ran_by[k][0])
++			want += float(base[k][0])
++			drops += int(ran_by[k][1])
++		row("input: 3 joiners " + String(sc[0]), got, want, "inputs run", "(packets dropped %d)" % drops)
++
++
++# ------------------------------------------------------------------------------------------------------------------------------ chatrate
++func chat_rows() -> void:
++	var C = R("chatrate")
++	reset_buckets()
++	var sent := 0
++	var took := 0
++	# four players (three joiners on the host's buckets): a line every 2-6 s for 5 min, plus each a burst of 8 quick lines in 3 s
++	for p in [3, 4, 5]:
++		var t := 0.0
++		while t < 300.0:
++			sent += 1
++			if C.why(p, int(t * 1000.0)) == "":
++				took += 1
++			t += rng.randf_range(2.0, 6.0)
++		for k in 8:
++			sent += 1
++			if C.why(p, int((310.0 + 3.0 * k / 8.0) * 1000.0)) == "":
++				took += 1
++	row("chat: 4 players 5 min + a burst of 8 lines in 3 s each", float(took), float(sent), "lines")
++	reset_buckets()
++	var s2 := 0
++	var t2 := 0
++	for k in 12:   # a player who sends a line every 0.9 s for 11 s (fast, short lines: "go" "left" "LEFT")
++		s2 += 1
++		if C.why(3, 900 * k) == "":
++			t2 += 1
++	row("chat: one line every 0.9 s for 11 s", float(t2), float(s2), "lines")
