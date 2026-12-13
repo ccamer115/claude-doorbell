@@ -46,3 +46,13 @@ On the PC the ri_flyin "crash" row FAILS on main 50040a12 (= be98dcaf + flyhitch
 
 ## AA1 (HEAVY, sightcast/X1 thread) Cloud nav rebake + stamp + walk check for moved props
 Every ring switch (F2 moved rocks, F4 clumps, F5 tors, ringshape 1,650 pieces) owes the PC a nav rebake and stamp of the AI walk grids before ON, plus a "snag" walk row. Reproduce that bake in the cloud: take the real bake tool/path (find it in the tree: nav_index, AI walk grid stamp), run it on v3 + T1_ALL (+ ringshape draft) props, then run headless walkers (foot, tank, light vehicle, each wave type) from the ring edge to Anvil's pad edge on the rebaked grid and report: unreachable spawns, stuck count, path length vs straight, grid diff vs base. Make it one command (nav_check.sh) so each ring draft gets it in minutes, and hand the PC a rebake checklist with exact expected numbers. Do not build a second pathfinder if the real one runs headless. CRV17C/AA1/.
+
+## RINGSHAPE draft 1 REVIEW (terrain-feel plan owner, 19:47Z): NOT APPROVED. Pockets, not rings. Draft 2 brief
+Seen: two concentric perfect circles at 1 and 1.4 km with ruler-straight radial spurs = the uniform belt plan ruled out, breaks "no perfect circles", reads from the air as a target; tank paths are still near-straight spokes into Anvil.
+1. Delete both rings. No piece follows a constant radius for more than ~150 m; no wall line runs straight more than ~80 m.
+2. Five different pockets, each a mass placed from the R1 route pairs: the mass sits BETWEEN the short and long route so they split round it, pinch at 600-1,100 m. A = Salt Pan stays open, only a low broken shelf with gaps, no wall. B = neck between T1 and T3 as gate posts, bending lane. C = extend the real SE canyon mouth outward with 2-3 converging ridges, not two parallel lines. D = grow the existing south butte outward with irregular fins and foot cuts; drop the four parallel purple lines. E = wreck field and raised posts, loosest of the five.
+3. Between pockets leave real open ground, 200-400 m, so the five read as places. Open ground ~70%.
+4. Follow the ground: masses on existing rises and the wind grain (dune lines NW-SE), lanes take the low ground.
+5. Shapes from the Geonosis pictures: undercut rock maze you go around, natural ravines 3-4 m, bending pass (see study4/MAPSTUDY4_geonosis.md; copy on sync to_claude2/MAPSTUDY4/ when I push it).
+6. The black NW sight wall is one straight 600 m line: break into 3-4 staggered fins.
+7. Show the tank paths again on draft 2; pass = every path bends at least once round a mass and no two adjacent paths reach Anvil within 300 m of each other. Same gates, switch OFF.
