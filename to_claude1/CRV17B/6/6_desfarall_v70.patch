@@ -1,0 +1,235 @@
+diff --git a/data/v70/desfarall.json b/data/v70/desfarall.json
+new file mode 100644
+index 00000000..025c04e3
+--- /dev/null
++++ b/data/v70/desfarall.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 DESFARALL (CRV17B item 6): on a LAN host, desfar_v66's far-soldier rule (1 step in 6, hit boxes on those steps, no weapon drop) counts distance to EVERY player, not just the host's. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_DESFARALL_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "desfarall_v70": true
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v66/desert/desfar.gd b/fps/v66/desert/desfar.gd
+index 2e62fd3f..6a409a2f 100644
+--- a/fps/v66/desert/desfar.gd
++++ b/fps/v66/desert/desfar.gd
+@@ -6,6 +6,7 @@ extends RefCounted
+ 
+ const Loader := preload("res://sim/v66/desert/loader.gd")
+ const FloorWalkV66 := preload("res://fps/v66/floorwalk/floorwalk.gd")
++const DesFarAllV70 := preload("res://fps/v70/desfarall/desfarall.gd")   # V70 DESFARALL (CRV17B item 6): on a LAN host, far = far from every player
+ 
+ 
+ ## how many ticks' worth of time soldier `s` steps by on director tick `t`; 0 = he does not step this tick
+@@ -15,6 +16,7 @@ static var _fc_mode := 0      ## 0 = not the desert rule (steps_on), 1 = desert,
+ static var _fc_pp := Vector3.ZERO
+ static var _fc_far2 := 0.0
+ static var _fc_div := 6
++static var _fc_oth: Array = []   ## V70 DESFARALL: this tick's other players (joiners, held bodies) on a LAN host; [] otherwise
+ static var _fc_on := -1
+ static var control_fc := OS.get_environment("REACH_DESFARCACHE_CONTROL").to_lower()   ## gauge control only: 'skew' = the cached far distance a quarter of the real one
+ 
+@@ -43,10 +45,11 @@ static func steps_cached(d: Node, s: Node, t: int) -> int:
+ 				_fc_far2 = far_m * far_m
+ 				_fc_pp = g.player.global_position
+ 				_fc_div = int(Loader.value("far_soldier_div", 6))
++				_fc_oth = DesFarAllV70.others()   # V70 DESFARALL ([] off / not a LAN host)
+ 	if _fc_mode == 0:
+ 		return 2 if FloorWalkV66.steps_on(s, t) else 0
+ 	var div := 2
+-	if _fc_mode == 2 and _fc_pp.distance_squared_to((s as Node3D).global_position) > _fc_far2:
++	if _fc_mode == 2 and _fc_pp.distance_squared_to((s as Node3D).global_position) > _fc_far2 and (_fc_oth.is_empty() or DesFarAllV70.far_from_all(_fc_pp, _fc_oth, (s as Node3D).global_position, _fc_far2)):   # V70 DESFARALL: and far from every joiner
+ 		div = _fc_div
+ 	if ((int(s.id) + t) % div) != 0:
+ 		return 0
+@@ -62,7 +65,9 @@ static func steps_live(d: Node, s: Node, t: int) -> int:
+ 	if g != null and g.get("player") != null:
+ 		var far_m := float(Loader.value("far_soldier_m", 300.0))
+ 		if (g.player.global_position as Vector3).distance_squared_to((s as Node3D).global_position) > far_m * far_m:
+-			div = int(Loader.value("far_soldier_div", 6))
++			var oth_v70 := DesFarAllV70.others()   # V70 DESFARALL: and far from every joiner ([] off / not a LAN host)
++			if oth_v70.is_empty() or DesFarAllV70.far_from_all(g.player.global_position, oth_v70, (s as Node3D).global_position, far_m * far_m):
++				div = int(Loader.value("far_soldier_div", 6))
+ 	if ((int(s.id) + t) % div) != 0:
+ 		return 0
+ 	return div
+@@ -73,6 +78,9 @@ static func drop_skipped(game: Node, s: Node) -> bool:
+ 	if not Loader.flag("desfar_v66") or not load("res://fps/v66/desert/demo_desert.gd").active or game.get("player") == null:
+ 		return false
+ 	var near_m := float(Loader.value("far_drop_m", 80.0))
++	var oth_v70 := DesFarAllV70.others()   # V70 DESFARALL: a soldier dying beside a joiner drops his weapon too ([] off / not a LAN host)
++	if not oth_v70.is_empty():
++		return DesFarAllV70.far_from_all(game.player.global_position, oth_v70, (s as Node3D).global_position, near_m * near_m)
+ 	return (game.player.global_position as Vector3).distance_squared_to((s as Node3D).global_position) > near_m * near_m
+ 
+ 
+diff --git a/fps/v70/desfarall/desfarall.gd b/fps/v70/desfarall/desfarall.gd
+new file mode 100644
+index 00000000..daa0ce8f
+--- /dev/null
++++ b/fps/v70/desfarall/desfarall.gd
+@@ -0,0 +1,63 @@
++## V70 DESFARALL switch (CRV17B item 6; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
++## Env REACH_DESFARALL_V70=on|off wins; otherwise data/v70/desfarall.json flags.desfarall_v70 (true). Read once. Fiction: a video game.
++## Item 6 asked to re-enable V61's half-rate legs on hosts. Read in code: those legs are already halved for every soldier on every machine by the
++## FLOORWALK 30 Hz clock (soldierclock30_v66, on in the PLAY bats; soldier.gd:426 never stacks the V61 modes on it). The live reduced-rate rule
++## that is NOT safe on a LAN host is desfar_v66 (on in the PLAY bats): a soldier farther than far_soldier_m (300 m) from THE HOST'S player steps
++## once every far_soldier_div (6) ticks, his hit boxes move only on those steps (desfarhit_v66), and dying there he drops no weapon (far_drop_m 80 m),
++## even when a joiner stands next to him. On: on a LAN host, "far" means far from every player in the game (the host's player, every joiner's body,
++## every held body). Single player, joiners and the switch off: exactly as before.
++extends RefCounted
++
++const PATH := "res://data/v70/desfarall.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_DESFARALL_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("desfarall_v70", false)) else 0
++	return _v == 1
++
++
++## on a LAN host with the switch on: every player position in the game but the host's own (the joiners' bodies and held bodies); [] otherwise
++static func others() -> Array:
++	var out: Array = []
++	if not on():
++		return out
++	var w = load("res://fps/v67/net/boot.gd").world
++	if w == null or not is_instance_valid(w) or String(w.get("role")) != "host":
++		return out
++	for pid in w.remotes:
++		var b = (w.remotes[pid] as Dictionary).get("body")
++		if b != null and is_instance_valid(b) and b is Node3D:
++			out.append((b as Node3D).global_position)
++	for nm in w.held:
++		var hb = (w.held[nm] as Dictionary).get("body")
++		if hb != null and is_instance_valid(hb) and hb is Node3D:
++			out.append((hb as Node3D).global_position)
++	return out
++
++
++## is p farther than sqrt(far2) from the host's player AND from every other player
++static func far_from_all(pp: Vector3, oth: Array, p: Vector3, far2: float) -> bool:
++	if pp.distance_squared_to(p) <= far2:
++		return false
++	for q in oth:
++		if (q as Vector3).distance_squared_to(p) <= far2:
++			return false
++	return true
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
+diff --git a/tests/v70desfarall/desfarall.gd b/tests/v70desfarall/desfarall.gd
+new file mode 100644
+index 00000000..558c0ddc
+--- /dev/null
++++ b/tests/v70desfarall/desfarall.gd
+@@ -0,0 +1,93 @@
++## V70 DESFARALL gauge (CRV17B item 6). Headless: godot --headless --path . --script res://tests/v70desfarall/desfarall.gd [-- --control=off]
++## desfar_v66 on (as the PLAY bats). A LAN host (boot.world stand-in, role host) with its player at the origin and one joiner 1,000 m east.
++## Soldier J stands 10 m from the joiner (1,010 m from the host's player); soldier F stands 1,000 m north (far from both).
++## 60 director ticks through DesFar.steps(), with desfarcache_v66 on (cached path) and off (live path):
++##   NEARJOIN  J steps at the near rate (30 of 60 ticks, div 2) on both paths, and drop_skipped(J) is false (he drops his gun by the joiner)
++##   FAR       F still steps at the far rate (10 of 60, div 6) on both paths, and drop_skipped(F) is true (the cut still works)
++##   SOLO      with no joiner in the game, J (now far from the only player) steps 10 of 60 (single player unchanged)
++## --control=off: env REACH_DESFARALL_V70=off (old rule): NEARJOIN 10 of 60 and his gun skipped -> FAIL. Fiction: a video game.
++extends SceneTree
++
++const DF := preload("res://fps/v66/desert/desfar.gd")
++const DA := preload("res://fps/v70/desfarall/desfarall.gd")
++
++
++func _stub(src: String) -> Object:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _count(d: Node, s: Node, cached: int) -> int:
++	DF._fc_on = cached
++	DF._fc_key = ""
++	var n := 0
++	for t in 60:
++		if DF.steps(d, s, 1000 + t) > 0:
++			n += 1
++	return n
++
++
++func _run() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	OS.set_environment("REACH_DESFAR_V66", "on")
++	if off:
++		OS.set_environment("REACH_DESFARALL_V70", "off")
++	else:
++		OS.unset_environment("REACH_DESFARALL_V70")
++	DA.reset()
++	print("DESFARALL gauge, %s: switch reads %s" % ["env REACH_DESFARALL_V70=off (red control)" if off else "env unset, data default", "ON" if DA.on() else "OFF"])
++	load("res://fps/v66/desert/demo_desert.gd").active = true
++	var game := Node3D.new()
++	game.set_script(_stub("extends Node3D\nvar player\n"))
++	root.add_child(game)
++	var pl := Node3D.new()
++	game.add_child(pl)
++	game.player = pl
++	var d := Node.new()
++	d.set_script(_stub("extends Node\nvar game\nvar nav = {\"desert_v66\": true}\n"))
++	d.game = game
++	root.add_child(d)
++	var jb := Node3D.new()
++	root.add_child(jb)
++	jb.global_position = Vector3(1000, 0, 0)
++	var w := Node.new()
++	w.set_script(_stub("extends Node\nvar role := \"host\"\nvar remotes := {}\nvar held := {}\n"))
++	root.add_child(w)
++	w.remotes[2] = {"body": jb}
++	load("res://fps/v67/net/boot.gd").world = w
++	var sol: Object = _stub("extends Node3D\nvar id := 0\n")
++	var J := Node3D.new()
++	J.set_script(sol)
++	J.id = 7
++	root.add_child(J)
++	J.global_position = Vector3(1010, 0, 0)
++	var F := Node3D.new()
++	F.set_script(sol)
++	F.id = 8
++	root.add_child(F)
++	F.global_position = Vector3(0, 0, 1000)
++	var jc := _count(d, J, 1)
++	var jl := _count(d, J, 0)
++	var fc := _count(d, F, 1)
++	var fl := _count(d, F, 0)
++	var jdrop: bool = DF.drop_skipped(game, J)
++	var fdrop: bool = DF.drop_skipped(game, F)
++	var nj_ok: bool = jc == 30 and jl == 30 and not jdrop
++	var far_ok: bool = fc == 10 and fl == 10 and fdrop
++	print("DESFARALL NEARJOIN: soldier 10 m from the joiner steps %d (cached) / %d (live) of 60 (want 30 / 30), gun drop skipped %s (want false) -> %s" % [jc, jl, str(jdrop), "PASS" if nj_ok else "FAIL"])
++	print("DESFARALL FAR: soldier far from both steps %d / %d of 60 (want 10 / 10), gun drop skipped %s (want true) -> %s" % [fc, fl, str(fdrop), "PASS" if far_ok else "FAIL"])
++	w.remotes.clear()
++	var sc := _count(d, J, 1)
++	var sl := _count(d, J, 0)
++	var solo_ok: bool = sc == 10 and sl == 10
++	print("DESFARALL SOLO: no joiner, the same soldier steps %d / %d of 60 (want 10 / 10, single player unchanged) -> %s" % [sc, sl, "PASS" if solo_ok else "FAIL"])
++	var ok: bool = nj_ok and far_ok and solo_ok
++	print("DESFARALL RESULT %s" % ("PASS" if ok else "FAIL" + ("" if nj_ok else " NEARJOIN") + ("" if far_ok else " FAR") + ("" if solo_ok else " SOLO")))
++	load("res://fps/v67/net/boot.gd").world = null
++	quit(0 if ok else 1)
