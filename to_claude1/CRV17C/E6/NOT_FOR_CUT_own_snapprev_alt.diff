@@ -1,0 +1,179 @@
+diff --git a/data/v70/snapprev.json b/data/v70/snapprev.json
+new file mode 100644
+index 0000000..c2e43fa
+--- /dev/null
++++ b/data/v70/snapprev.json
+@@ -0,0 +1,6 @@
++{
++  "_comment": "SNAPPREV (CRV17C E6, 13 Dec 2026). Read only by fps/v70/snapprev/snapprev.gd. Env REACH_SNAPPREV_V70=on|off wins. snapprev_v70: the joiner hands a remote thing to its proxy (client_world.note_state) when it differs from the state the joiner last APPLIED (its newest snapshot), not from the snapshot the host delta'd against (the acked baseline, often 1-3 snapshots older). Off = the old test (world.gd _client_snap: base[nid] != rec), which leaves a proxy on a stale pose/flags when a thing goes A -> B -> A inside one round trip. Joiner-side only: the wire is unchanged. Fiction: a video game.",
++  "flags": {
++    "snapprev_v70": true
++  }
++}
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index c3b6043..f7cf8e1 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -20,6 +20,7 @@ const S := preload("res://fps/v67/net/session.gd")
+ const Infantry := preload("res://fps/actors/infantry/controller.gd")
+ const Soldier := preload("res://fps/merge02/soldier.gd")
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")   # rebuild Step 5.1: every receive path reads through the size-checked reader
++const SnapPrev := preload("res://fps/v70/snapprev/snapprev.gd")   # CRV17C E6 SNAPPREV (snapprev_v70): proxies follow the last APPLIED state, not the acked baseline
+ 
+ const T_SNAP := 40
+ const T_INPUT := 41
+@@ -904,6 +905,9 @@ func _client_snap(r) -> void:
+ 	if w.has("__broken"):
+ 		snaps_dropped += 1
+ 		return
++	# CRV17C E6 SNAPPREV: what this joiner last applied (its newest snapshot). The acked baseline can be 1-3 snapshots older, so a thing that went
++	# A -> B -> A inside one round trip equals the baseline (A) while the proxy still shows B: with the old test it was never handed over.
++	var applied: Dictionary = c_hist.get(c_latest, {}) if SnapPrev.on() else base
+ 	c_hist[seq] = w
+ 	c_latest = seq
+ 	c_acked = seq
+@@ -928,7 +932,7 @@ func _client_snap(r) -> void:
+ 			_reconcile(rec, ack_in)
+ 			_own_hp(float(rec[C.R_HP]))
+ 			continue
+-		if cw != null and cw.has_method("note_state") and (base.get(nid, PackedInt32Array()) != rec or not cw.by_id.has(nid)):
++		if cw != null and cw.has_method("note_state") and (applied.get(nid, PackedInt32Array()) != rec or not cw.by_id.has(nid)):   # E6: was base.get(nid)
+ 			var v := C.vel(rec)
+ 			var yaw := C.dq_yaw(rec[C.R_YAW])
+ 			cw.note_state(int(nid), {"p": C.pos(rec), "y": yaw, "v": [v.x, v.z], "hp": float(rec[C.R_HP]), "sh": float(rec[C.R_SH]),
+diff --git a/fps/v70/snapprev/snapprev.gd b/fps/v70/snapprev/snapprev.gd
+new file mode 100644
+index 0000000..4a442f7
+--- /dev/null
++++ b/fps/v70/snapprev/snapprev.gd
+@@ -0,0 +1,22 @@
++## SNAPPREV (snapprev_v70, CRV17C E6, 13 Dec 2026). Fiction: a video game. The one reader of res://data/v70/snapprev.json.
++## on(): env REACH_SNAPPREV_V70=on|off wins, else the data flag (default true). Read once.
++extends RefCounted
++
++const PATH := "res://data/v70/snapprev.json"
++
++static var _on := -1
++
++
++static func on() -> bool:
++	if _on < 0:
++		var env := OS.get_environment("REACH_SNAPPREV_V70").to_lower()
++		if env == "on" or env == "off":
++			_on = 1 if env == "on" else 0
++		else:
++			_on = 0
++			var f := FileAccess.open(PATH, FileAccess.READ)
++			if f != null:
++				var dd = JSON.parse_string(f.get_as_text())
++				if dd is Dictionary and bool((dd.get("flags", {}) as Dictionary).get("snapprev_v70", false)):
++					_on = 1
++	return _on == 1
+diff --git a/tests/v70snapprev/snapprev_gauge.gd b/tests/v70snapprev/snapprev_gauge.gd
+new file mode 100644
+index 0000000..2dc4217
+--- /dev/null
++++ b/tests/v70snapprev/snapprev_gauge.gd
+@@ -0,0 +1,102 @@
++extends SceneTree
++## CRV17C E6 SNAPPREV gauge (snapprev_v70, 13 Dec 2026). Fiction: a video game.
++##   godot --headless --path . --script res://tests/v70snapprev/snapprev_gauge.gd
++## Feeds the REAL joiner path (fps/v67/net/world.gd _client_snap) snapshots built by the REAL codec (C.encode_world), each delta'd against the
++## baseline the host would use (the joiner's last ack reaching the host one round trip late), and records what reaches the proxies (note_state).
++## Rows (PASS/FAIL), then SNAPPREV-GAUGE PASS|FAIL:
++##   STALEPOS   thing 200 goes A -> B -> A inside one round trip, then the ack jumps to the A snapshot: its proxy must end at A (old: stuck at B)
++##   STALEFLAG  thing 201's trigger goes off -> on -> off the same way: its proxy must end with trigger off (old: keeps firing)
++##   STALEHP    thing 203 alive -> dead -> alive (hp 100 -> 0 -> 100, alive flag): its proxy must end alive with 100 hp
++##   QUIET      thing 202 never changes: handed to its proxy exactly once (no extra work from the fix)
++##   PLAIN      on-time acks (baseline = previous snapshot): every change reaches the proxy, the final state is right
++## Red: REACH_SNAPPREV_V70=off -> STALEPOS, STALEFLAG and STALEHP FAIL (the old base[nid] test).
++
++const W := preload("res://fps/v67/net/world.gd")
++const C := preload("res://fps/v67/net/codec.gd")
++const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
++const SP := preload("res://fps/v70/snapprev/snapprev.gd")
++
++
++class FakeSession extends Node:
++	func rtt_ms(_p: int = 1) -> float:
++		return 60.0
++
++
++class FakeCW extends Node:
++	var by_id: Dictionary = {}
++	var last: Dictionary = {}
++	var notes: Dictionary = {}
++	func note_state(nid: int, st: Dictionary) -> void:
++		by_id[nid] = true
++		last[nid] = st
++		notes[nid] = int(notes.get(nid, 0)) + 1
++
++
++var _rows: Array = []
++var _hist: Dictionary = {}   # host side: seq -> world
++
++
++func _row(name: String, ok: bool, note: String) -> void:
++	_rows.append(ok)
++	print("SNAPPREV-%s %s (%s)" % [name, "PASS" if ok else "FAIL", note])
++
++
++func _rec(x: float, trig: bool, hp: float = 100.0, alive: bool = true) -> PackedInt32Array:
++	var fl := (C.F_ALIVE if alive else 0) | (C.F_TRIGGER if trig else 0)
++	return C.make(Vector3(x, 0.0, 5.0), 0.3, 0.0, Vector3.ZERO, hp, 0.0, fl)
++
++
++func _send(w, seq: int, base_seq: int, cur: Dictionary) -> void:
++	_hist[seq] = cur
++	var base: Dictionary = _hist[base_seq] if base_seq != 0 else {}
++	var b := StreamPeerBuffer.new()
++	b.put_u32(seq)
++	b.put_u32(base_seq)
++	b.put_u32(seq * 3)
++	b.put_u32(1000 + seq * 50)
++	b.put_u32(0)
++	b.put_u16(1)   # own net id 1 (not in the world: no reconcile)
++	var counts := []
++	C.encode_world(base, cur, b, counts)
++	b.seek(0)
++	w._client_snap(SafeBuf.new(b))
++
++
++func _world() -> Array:
++	var w = W.new()
++	var cw := FakeCW.new()
++	w.session = FakeSession.new()
++	w.cw = cw
++	_hist.clear()
++	return [w, cw]
++
++
++func _initialize() -> void:
++	var A := 10.0
++	var B := 12.5
++	# lagged acks: the host builds s2 and s3 on s1 (the joiner's ack of s2 is still in flight), then the ack of s3 arrives first and s4 builds on s3
++	var pair := _world()
++	var w = pair[0]
++	var cw: FakeCW = pair[1]
++	_send(w, 1, 0, {200: _rec(A, false), 201: _rec(0.0, false), 202: _rec(-5.0, false), 203: _rec(3.0, false)})
++	_send(w, 2, 1, {200: _rec(B, false), 201: _rec(0.0, true), 202: _rec(-5.0, false), 203: _rec(3.0, false, 0.0, false)})
++	_send(w, 3, 1, {200: _rec(A, false), 201: _rec(0.0, false), 202: _rec(-5.0, false), 203: _rec(3.0, false)})
++	_send(w, 4, 3, {200: _rec(A, false), 201: _rec(0.0, false), 202: _rec(-5.0, false), 203: _rec(3.0, false)})
++	var p200: Vector3 = cw.last[200].p
++	_row("STALEPOS", p200.distance_to(Vector3(A, 0, 5)) < 0.02, "proxy 200 ends at x=%.2f (host x=%.2f), note_state %d times" % [p200.x, A, int(cw.notes[200])])
++	_row("STALEFLAG", int(cw.last[201].tr) == 0, "proxy 201 trigger %d (host 0)" % int(cw.last[201].tr))
++	_row("STALEHP", bool(cw.last[203].al) and float(cw.last[203].hp) == 100.0, "proxy 203 alive %s hp %.0f (host alive, 100)" % [str(cw.last[203].al), float(cw.last[203].hp)])
++	_row("QUIET", int(cw.notes[202]) == 1, "unchanged thing 202 handed over %d time(s)" % int(cw.notes[202]))
++	# on-time acks: s2 on s1, s3 on s2, s4 on s3
++	pair = _world()
++	w = pair[0]
++	cw = pair[1]
++	_send(w, 1, 0, {200: _rec(A, false)})
++	_send(w, 2, 1, {200: _rec(B, true)})
++	_send(w, 3, 2, {200: _rec(A, false)})
++	_send(w, 4, 3, {200: _rec(B, false)})
++	var q: Vector3 = cw.last[200].p
++	_row("PLAIN", int(cw.notes[200]) == 4 and q.distance_to(Vector3(B, 0, 5)) < 0.02 and int(cw.last[200].tr) == 0, "4 changes, %d handed over, ends x=%.2f" % [int(cw.notes[200]), q.x])
++	var ok := not _rows.has(false)
++	print("SNAPPREV-GAUGE %s (%d/%d rows) switch %s" % ["PASS" if ok else "FAIL", _rows.count(true), _rows.size(), "on" if SP.on() else "off"])
++	quit(0 if ok else 1)
