@@ -1,0 +1,216 @@
+diff --git a/data/v70/stormq.json b/data/v70/stormq.json
+new file mode 100644
+index 00000000..f7b1c87e
+--- /dev/null
++++ b/data/v70/stormq.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 STORMQ (stormq_v70, CRV17C M6, MONDAY): survival log/stat only. stats.storm_wait counts table ships whose launch waited for the sandstorm (stats.held still counts only cap holds); one STORM WAIT log line when a storm wait starts; at 20:00 one line with the count of table ships the endless filter stands down (stats.endless_dropped). No gameplay change. Env REACH_STORMQ_V70=on|off wins. Reader: fps/v70/stormq/stormq.gd. Fiction: a video game.",
++ "flags": {
++  "stormq_v70": true
++ }
++}
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index 63fdac36..713c8bd7 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -531,7 +531,9 @@ func _launch_queue() -> void:
+ 	if OS.get_environment("REACH_SURVIVAL_NOSHIPS") == "on":   # pkg_3j bisect gauge: no dropship launches (the pool stays parked)
+ 		return
+ 	if load("res://fps/v67/stormrun/stormrun.gd").holds(self):   # V67 C10 STORMRUN (stormrun_v67): the storm grounds aircraft: launches wait at the Spire
++		load("res://fps/v70/stormq/stormq.gd").storm_wait(self)   # V70 STORMQ (stormq_v70, MONDAY): count storm waits (stats.storm_wait), one log line per wait (off: nothing)
+ 		return
++	load("res://fps/v70/stormq/stormq.gd").storm_clear(self)   # V70 STORMQ: a storm wait is over (off: nothing)
+ 	if clock - last_launch < float(val("launch_gap_s", 6.0)):
+ 		return
+ 	var e: Dictionary = queue[0]
+@@ -570,7 +572,9 @@ func _endless() -> void:
+ 			return
+ 		endless_on = true
+ 		endless_at = clock
++		var q_before: Array = queue.duplicate()   # V70 STORMQ (stormq_v70, MONDAY): what stands down is counted and logged (off: nothing)
+ 		queue = queue.filter(func(q): return bool(q.get("endless", false)))   # the table's leftovers stand down: the heavy wave owns the sky
++		load("res://fps/v70/stormq/stormq.gd").stand_down(self, q_before, queue)   # V70 STORMQ
+ 		say("SURVIVAL %s ENDLESS starts (at %.2f s; the run ends only on a loss)" % [mmss(clock), clock])
+ 		next_cycle = clock
+ 	if clock < next_cycle:
+diff --git a/fps/v70/stormq/stormq.gd b/fps/v70/stormq/stormq.gd
+new file mode 100644
+index 00000000..f6988601
+--- /dev/null
++++ b/fps/v70/stormq/stormq.gd
+@@ -0,0 +1,66 @@
++## V70 STORMQ (stormq_v70, CRV17C M6, MONDAY): two log/stat hooks in fps/v67/survival/surv.gd. No gameplay change: the queue, the launches and the
++## 20:00 filter run exactly as before; this only counts and says what they did.
++##   storm_wait(sv): _launch_queue() returned on the storm hold. Every queued table ship gets counted once (stats.storm_wait), and one STORM WAIT line
++##                   is logged when a storm wait starts (not every tick).
++##   stand_down(sv, before, after): _endless() just filtered the queue at 20:00. stats.endless_dropped = how many table ships stood down, one line
++##                   with their wave.ship ids.
++## OFF = no new stats keys, no new lines (byte-identical logs and summary()). Data: data/v70/stormq.json; env REACH_STORMQ_V70=on|off wins.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/stormq.json"
++static var _flag := -1
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_STORMQ_V70").to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	if _flag < 0:
++		_flag = 0
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("stormq_v70", false)):
++			_flag = 1
++	return _flag == 1
++
++
++static func reset() -> void:
++	_flag = -1
++
++
++static func storm_wait(sv) -> void:
++	if not on() or sv == null:
++		return
++	var fresh := 0
++	for e in sv.queue:
++		if e is Dictionary and not bool(e.get("endless", false)) and not bool(e.get("storm_wait", false)):
++			e["storm_wait"] = true
++			fresh += 1
++	if fresh > 0:
++		sv.stats["storm_wait"] = int(sv.stats.get("storm_wait", 0)) + fresh
++	var was := bool(sv.get_meta("stormq_waiting", false))
++	sv.set_meta("stormq_waiting", true)
++	sv.set_meta("stormq_last_wait", float(sv.clock))
++	if not was:
++		sv.say("SURVIVAL %s STORM WAIT: the sandstorm grounds launches, %d ship(s) queued (storm_wait %d)" % [sv.mmss(sv.clock), (sv.queue as Array).size(), int(sv.stats.get("storm_wait", 0))])
++
++
++## _launch_queue() got past the storm check: a running storm wait is over (the next storm wait logs a new line).
++static func storm_clear(sv) -> void:
++	if not on() or sv == null or not bool(sv.get_meta("stormq_waiting", false)):
++		return
++	sv.set_meta("stormq_waiting", false)
++	sv.say("SURVIVAL %s STORM WAIT over: %d ship(s) queued" % [sv.mmss(sv.clock), (sv.queue as Array).size()])
++
++
++static func stand_down(sv, before: Array, after: Array) -> void:
++	if not on() or sv == null:
++		return
++	var ids: PackedStringArray = []
++	for e in before:
++		if e is Dictionary and not after.has(e):
++			ids.append("%d.%d" % [int(e.get("wave", 0)), int(e.get("k", 0)) + 1])
++	sv.stats["endless_dropped"] = ids.size()
++	sv.say("SURVIVAL %s ENDLESS stand-down: %d table ship(s) still queued dropped%s" % [sv.mmss(sv.clock), ids.size(), (" (" + ", ".join(ids) + ")") if ids.size() > 0 else ""])
+diff --git a/tests/v70stormq/stormq.gd b/tests/v70stormq/stormq.gd
+new file mode 100644
+index 00000000..9ab01786
+--- /dev/null
++++ b/tests/v70stormq/stormq.gd
+@@ -0,0 +1,102 @@
++## V70 STORMQ gauge (stormq_v70, CRV17C M6). Fiction: a video game.
++##   godot --headless --path . --script res://tests/v70stormq/stormq.gd          -> ON (data default): every row PASS, exit 0
++##   REACH_STORMQ_V70=off ... same command                                       -> red: WAIT, DROP, REAL FAIL, exit 1 (OFF row passes either way)
++## rows
++##   WAIT  a stand-in survival node, storm hold for 3 ticks with 2 table ships + 1 endless ship queued: storm_wait 2 and ONE wait line; a ship queued
++##         mid-storm: storm_wait 3, still one line; storm over: one "over" line; a second storm: a new line.
++##   DROP  the 20:00 filter keeps 1 endless ship of 4: endless_dropped 3 and one line naming 7.3, 8.1, 8.2.
++##   REAL  the real fps/v67/survival/surv.gd _endless() at clock 20:00.1 with 2 table ships + 1 endless ship queued: the line and stats.endless_dropped 2,
++##         and the queue after it is exactly what the plain filter leaves (no gameplay change).
++##   OFF   with the switch forced off: no new stats keys, no new lines, same queue.
++extends SceneTree
++
++const SQ := preload("res://fps/v70/stormq/stormq.gd")
++
++class Stand extends Node:
++	var queue: Array = []
++	var stats := {"held": 0}
++	var clock := 0.0
++	var rows: PackedStringArray = []
++	func say(s: String) -> void:
++		rows.append(s)
++	static func mmss(t: float) -> String:
++		var s := int(floor(t))
++		return "%d:%02d" % [s / 60, s % 60]
++
++var fails := 0
++
++
++func row(name: String, ok: bool, txt: String) -> void:
++	print("STORMQ-%s: %s %s" % [name, "PASS" if ok else "FAIL", txt])
++	if not ok:
++		fails += 1
++
++
++func _ship(w: int, k: int, endless := false) -> Dictionary:
++	return {"t": 0.0, "kind": "ship", "wave": w, "k": k, "n": 3, "endless": endless}
++
++
++func _initialize() -> void:
++	var env_off := OS.get_environment("REACH_STORMQ_V70").to_lower() == "off"
++	print("STORMQ switch on() = %s (env '%s')" % [str(SQ.on()), OS.get_environment("REACH_STORMQ_V70")])
++	# WAIT
++	var a := Stand.new()
++	a.queue = [_ship(7, 2), _ship(8, 0), _ship(1000, 0, true)]
++	a.clock = 690.0
++	for i in 3:
++		SQ.storm_wait(a)
++	var w1 := int(a.stats.get("storm_wait", -1))
++	var l1 := a.rows.size()
++	a.queue.append(_ship(8, 1))
++	SQ.storm_wait(a)
++	var w2 := int(a.stats.get("storm_wait", -1))
++	var l2 := a.rows.size()
++	a.clock = 925.0
++	SQ.storm_clear(a)
++	var l3 := a.rows.size()
++	SQ.storm_clear(a)
++	SQ.storm_wait(a)
++	var l4 := a.rows.size()
++	row("WAIT", w1 == 2 and l1 == 1 and w2 == 3 and l2 == 1 and l3 == 2 and l4 == 3 and a.stats.held == 0,
++		"storm_wait %d -> %d, lines %d/%d/%d/%d, held %d | %s" % [w1, w2, l1, l2, l3, l4, int(a.stats.held), " / ".join(a.rows)])
++	# DROP
++	var b := Stand.new()
++	b.clock = 1200.0
++	var before: Array = [_ship(7, 2), _ship(8, 0), _ship(8, 1), _ship(2001, 0, true)]
++	var after := before.filter(func(q): return bool(q.get("endless", false)))
++	SQ.stand_down(b, before, after)
++	var line := b.rows[0] if b.rows.size() > 0 else ""
++	row("DROP", int(b.stats.get("endless_dropped", -1)) == 3 and b.rows.size() == 1 and line.contains("7.3, 8.1, 8.2"), "dropped %d | %s" % [int(b.stats.get("endless_dropped", -1)), line])
++	# REAL
++	var Surv = load("res://fps/v67/survival/surv.gd")
++	var sv = Surv.new()
++	sv.clock = Surv.t_of(Surv.sec("endless").get("at", "20:00")) + 0.1
++	sv.next_cycle = INF   # set by _endless() itself on the first call; the cycle (game-side spawns) is not under test
++	var keep := _ship(2001, 0, true)
++	sv.queue = [_ship(10, 1), _ship(10, 2), keep]
++	OS.set_environment("REACH_SURVIVAL_CONTROL", "noendless")
++	var rows0: int = sv.log_rows.size()
++	sv.call("_endless")
++	var new_rows: PackedStringArray = []
++	for i in range(rows0, sv.log_rows.size()):
++		new_rows.append(String(sv.log_rows[i]))
++	var sd := ""
++	for r in new_rows:
++		if r.contains("stand-down"):
++			sd = r
++	var q_ok: bool = sv.queue.size() == 1 and sv.queue[0] == keep
++	row("REAL", sd != "" and int(sv.stats.get("endless_dropped", -1)) == 2 and q_ok, "endless_on %s, queue after %d (endless kept %s), dropped %d | %s" % [str(sv.endless_on), sv.queue.size(), str(q_ok), int(sv.stats.get("endless_dropped", -1)), " / ".join(new_rows)])
++	sv.free()
++	# OFF
++	OS.set_environment("REACH_STORMQ_V70", "off")
++	var c := Stand.new()
++	c.queue = [_ship(7, 2)]
++	SQ.storm_wait(c)
++	SQ.storm_clear(c)
++	SQ.stand_down(c, [_ship(7, 2)], [])
++	row("OFF", c.rows.is_empty() and not c.stats.has("storm_wait") and not c.stats.has("endless_dropped") and c.queue.size() == 1 and not c.queue[0].has("storm_wait"), "lines %d, keys %s" % [c.rows.size(), str(c.stats.keys())])
++	if env_off:
++		OS.set_environment("REACH_STORMQ_V70", "off")
++	a.free(); b.free(); c.free()
++	print("STORMQ: %s (%d row(s) failed)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)

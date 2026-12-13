@@ -1,0 +1,85 @@
+diff --git a/tests/crv17c/i11_wavelog.gd b/tests/crv17c/i11_wavelog.gd
+new file mode 100644
+index 00000000..fc5ea255
+--- /dev/null
++++ b/tests/crv17c/i11_wavelog.gd
+@@ -0,0 +1,79 @@
++## CRV17C I11: survival wave log with the whole stack as configured (run it ON, then with the stack's switches off to compare). Boots the real game on
++## the desert (as tests/v67surv/probe_surv.gd: load screen, unpause, drop-in skipped), survival from clock 0 (or REACH_SURVIVAL_START_S), runs to
++## --until=<s> of run clock (default 1230 = 20:30) or until the run is lost. Every 30 s of run clock: alive, aboard, queue, held, launches, cap,
++## stale (CRV17C F1). End: every wave id due, launched or not; HOLD lines; queue left; whether the run was lost.
++## Run: godot --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/crv17c/i11_wavelog.gd -- [--until=1230]. Measurement only.
++## Fiction: a video game.
++extends SceneTree
++
++const Surv := preload("res://fps/v67/survival/surv.gd")
++const DropInWait := preload("res://tests/v67surv/dropin_wait.gd")
++var game: Node
++var surv
++var until := 1230.0
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("--until="):
++			until = float(String(a).substr(8))
++	if OS.get_environment("REACH_SURVIVAL_V67") == "":
++		OS.set_environment("REACH_SURVIVAL_V67", "on")
++	if OS.get_environment("REACH_SURVIVAL_START_S") == "":
++		OS.set_environment("REACH_SURVIVAL_START_S", "0")
++	root.size = Vector2i(1600, 900)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	DropInWait.quiet(game)
++	root.add_child(game)
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var LS = load("res://client/v60/loadscreen/loadscreen.gd") if ResourceLoader.exists("res://client/v60/loadscreen/loadscreen.gd") else null
++	for i in 20:
++		await process_frame
++	var w := 0.0
++	while LS != null and LS.active() and w < 180.0:
++		await create_timer(0.5, true, false, true).timeout
++		w += 0.5
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("I11 start: ", await DropInWait.clear(self, game))
++	surv = Surv.get_for(game)
++	if surv == null:
++		print("I11 FAIL no survival node")
++		quit(1)
++		return
++	var t0 := Time.get_ticks_msec()
++	var next := 0.0
++	while surv.clock < until:
++		await physics_frame
++		if bool(game.get("paused")):
++			game.set_paused(false)
++		if surv.clock >= next:
++			next += 30.0
++			print("I11 %s alive %d aboard %d queue %d held %d launches %d cap %d stale %s peak %d lost %s wall %ds" % [Surv.mmss(surv.clock), surv.alive_cov, surv.aboard(), (surv.queue as Array).size(), int(surv.stats.held), int(surv.stats.launches), surv.inf_cap(), str(surv.stats.get("cap_stale", "-")), int(surv.stats.cap_peak), str(surv.get("lost")), (Time.get_ticks_msec() - t0) / 1000])
++		if surv.get("lost") == true or (Time.get_ticks_msec() - t0) > 3300000:
++			break
++	var due := {}
++	var launched := {}
++	var holds: Array = []
++	var rx_due := RegEx.create_from_string("wave (\\d+) ship (\\d+)/(\\d+) due")
++	var rx_l := RegEx.create_from_string("LAUNCH .*\\(wave (\\d+) ship (\\d+)/")
++	for line in surv.log_rows:
++		var s := String(line)
++		var m := rx_due.search(s)
++		if m != null:
++			due["%s.%s" % [m.get_string(1), m.get_string(2)]] = s.substr(9, 5)
++		m = rx_l.search(s)
++		if m != null:
++			launched["%s.%s" % [m.get_string(1), m.get_string(2)]] = true
++		if s.contains("HOLD"):
++			holds.append(s)
++	var never: Array = []
++	for k in due:
++		if not launched.has(k):
++			never.append("%s (due %s)" % [k, due[k]])
++	print("I11 END clock %s lost %s | ships due %d launched %d never %d %s | holds %d | queue left %d | cap_peak %d stale_peak %s" % [Surv.mmss(surv.clock), str(surv.get("lost")), due.size(), launched.size(), never.size(), str(never), holds.size(), (surv.queue as Array).size(), int(surv.stats.cap_peak), str(surv.stats.get("cap_stale_peak", "-"))])
++	for h in holds.slice(0, 12):
++		print("I11 HOLD ", h)
++	quit(0)
