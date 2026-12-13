@@ -1,0 +1,167 @@
+diff --git a/fps/actors/dropship/controller.gd b/fps/actors/dropship/controller.gd
+index f3259da6..23a2fb94 100644
+--- a/fps/actors/dropship/controller.gd
++++ b/fps/actors/dropship/controller.gd
+@@ -579,6 +579,14 @@ func rotate_local_safe(axis: Vector3, angle: float) -> bool:
+ 		return false
+ 	var unit_axis := axis.normalized()
+ 	var steps := maxi(1,ceili(absf(angle)/deg_to_rad(0.25)))
++	if steps>1 and steps<=60 and cp66_flying() and CrvF6.on("crv17c_f6_sweepfast") and cp66_clear(0.0,global_transform):   # CRV17C F6 (crv17c_f6_sweepfast): a turn of <= 15 deg in open air whose start and end are open: every 0.25 deg pose between is open too (the open-air test keeps a 4 m margin round the hull box; a 15 deg turn bows a 20 m hull at most 0.17 m off its ends), so the same poses and answer with 2 tests, not N (off: test each step)
++		var end_pose := global_transform
++		for i in range(steps):
++			end_pose.basis = (end_pose.basis*Basis(unit_axis,angle/steps)).orthonormalized()
++		if cp66_clear(0.0,end_pose):
++			sweep_fast_n += 1
++			global_transform = end_pose
++			return true
+ 	for i in range(steps):
+ 		var pose := global_transform
+ 		pose.basis = (pose.basis*Basis(unit_axis,angle/steps)).orthonormalized()
+@@ -837,6 +845,8 @@ const VG66 := preload("res://fps/v66/vulghost/loader.gd")
+ const BL2V67 := preload("res://fps/v67/bombardlag2/bombardlag2.gd")   # V67 BOMBARDLAG2 (bombardlag2_v67): loaded once, not per tick
+ const DBSlideV68 := preload("res://fps/v68/dbslide/dbslide.gd")   # V68 DBSLIDE (dbslide_v68)
+ const CraftW1 := preload("res://fps/v66/craftw1/loader.gd")
++const CrvF6 := preload("res://fps/v70/crv/crv.gd")   # CRV17C F6
++var sweep_fast_n := 0   ## CRV17C F6 gauge sensor: turns taken by the open-air shortcut
+ const BFLoaderV66 := preload("res://fps/v66/bfflight/loader.gd")
+ const BFLandV66 := preload("res://fps/v66/bfflight/land.gd")
+ const BFDoorSeatV66 := preload("res://fps/v66/bfflight/doorseat.gd")
+diff --git a/tests/crv17c/f6_sweepcost.gd b/tests/crv17c/f6_sweepcost.gd
+new file mode 100644
+index 00000000..9337db1e
+--- /dev/null
++++ b/tests/crv17c/f6_sweepcost.gd
+@@ -0,0 +1,46 @@
++## CRV17C F6 probe: what rotate_local_safe's 0.25 deg sweep (fps/actors/dropship/controller.gd) costs. The flight lab's real craft (flylab_game.gd)
++## put in open-air FLIGHT 300 m up and 30 m up (near ground), then the three per-tick turns flyfeel.gd asks for at a hard turn (yaw 60, pitch 90,
++## roll 180 deg/s at 60 Hz = 1, 1.5, 3 deg a tick: 4 + 6 + 12 = 22 pose tests a tick). Prints us per tick-set, per pose test. Measurement only.
++## Run: godot --headless --path . -s tests/crv17c/f6_sweepcost.gd [-- --craft=banshee]. Fiction: a video game.
++extends SceneTree
++
++var game: Node3D
++
++
++func _initialize() -> void:
++	var id := "banshee"
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--craft="):
++			id = a.substr(8)
++	load("res://fps/v65/dropmode/loader.gd").override["bay_flight"] = true
++	game = Node3D.new()
++	game.set_script(load("res://tests/v68moth/flylab_game.gd"))
++	game.craft_ids = [id]
++	root.add_child(game)
++	_go.call_deferred(id)
++
++
++func _go(id: String) -> void:
++	for i in 30:
++		await physics_frame
++	var c = game.craft if game.get("craft") != null else game.aircraft[0]
++	for h in [300.0, 30.0]:
++		c.global_position = Vector3(0, h, 0)
++		c.flight_state = "flight"
++		c.landed = false
++		c.velocity = -c.global_basis.z * 80.0
++		await physics_frame
++		var n := 200
++		var t0 := Time.get_ticks_usec()
++		var blocked := 0
++		for k in n:
++			var b := false
++			b = not c.rotate_local_safe(Vector3.UP, deg_to_rad(1.0)) or b
++			b = not c.rotate_local_safe(Vector3.RIGHT, deg_to_rad(1.5)) or b
++			b = not c.rotate_local_safe(Vector3.BACK, deg_to_rad(3.0)) or b
++			if b:
++				blocked += 1
++			c.global_position = Vector3(0, h, 0)
++		var us := float(Time.get_ticks_usec() - t0) / n
++		print("F6 %s at %.0f m (flying %s): %.1f us per tick of 3 turns (22 pose tests) = %.2f us per pose test; blocked ticks %d/%d" % [id, h, str(c.cp66_flying()), us, us / 22.0, blocked, n])
++	quit(0)
+diff --git a/tests/crv17c/f6_sweepfast.gd b/tests/crv17c/f6_sweepfast.gd
+new file mode 100644
+index 00000000..ebf084c5
+--- /dev/null
++++ b/tests/crv17c/f6_sweepfast.gd
+@@ -0,0 +1,81 @@
++## CRV17C F6 gauge: rotate_local_safe's open-air shortcut (controller.gd, crv17c_f6_sweepfast) gives the same answer and the same pose as the
++## 0.25 deg sweep. The flight lab's real craft (flylab_game.gd); 600 turns (yaw/pitch/roll, 0.3-12 deg) at 300 m, 30 m, 6 m over the flat ground and
++## 4 m from a wall box; each turn run first with the switch off (env, the full sweep) from a saved pose, then on from the same pose.
++## PASS = 0 different answers, poses equal within 1e-5, and the shortcut used. Also prints us per turn both ways.
++## Red: REACH_CRV17C_F6_SWEEPFAST=off for the "on" arm -> shortcut never used -> FAIL. Run: godot --headless --path . -s tests/crv17c/f6_sweepfast.gd
++## Fiction: a video game.
++extends SceneTree
++
++var game: Node3D
++
++
++func _initialize() -> void:
++	load("res://fps/v65/dropmode/loader.gd").override["bay_flight"] = true
++	game = Node3D.new()
++	game.set_script(load("res://tests/v68moth/flylab_game.gd"))
++	game.craft_ids = ["banshee"]
++	root.add_child(game)
++	_go.call_deferred()
++
++
++func _turn(c, xf: Transform3D, axis: Vector3, ang: float, mode: String) -> Array:
++	OS.set_environment("REACH_CRV17C_F6_SWEEPFAST", mode)
++	c.global_transform = xf
++	var t0 := Time.get_ticks_usec()
++	var ok: bool = c.rotate_local_safe(axis, ang)
++	return [ok, c.global_transform, Time.get_ticks_usec() - t0]
++
++
++func _go() -> void:
++	var on_mode := OS.get_environment("REACH_CRV17C_F6_SWEEPFAST")
++	if on_mode == "":
++		on_mode = "on"
++	for i in 30:
++		await physics_frame
++	var c = game.craft if game.get("craft") != null else game.aircraft[0]
++	var wall := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(2, 40, 40)
++	cs.shape = bx
++	wall.add_child(cs)
++	root.add_child(wall)
++	wall.global_position = Vector3(8, 20, 0)
++	await physics_frame
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 1213
++	var diff_ok := 0
++	var max_d := 0.0
++	var us_off := 0
++	var us_on := 0
++	var n := 0
++	var f0: int = int(c.sweep_fast_n)
++	for place in [Vector3(0, 300, 0), Vector3(0, 30, 0), Vector3(0, 6, 0), Vector3(4, 12, 0)]:
++		var pu0 := int(c.sweep_fast_n)
++		var po := us_off
++		var pn := us_on
++		for k in 150:
++			var xf := Transform3D(Basis.from_euler(Vector3(rng.randf_range(-0.6, 0.6), rng.randf_range(-PI, PI), rng.randf_range(-0.8, 0.8))), place)
++			c.flight_state = "flight"
++			c.landed = false
++			c.velocity = -xf.basis.z * rng.randf_range(20.0, 90.0)
++			var axis: Vector3 = [Vector3.UP, Vector3.RIGHT, Vector3.BACK][k % 3]
++			var ang := deg_to_rad(rng.randf_range(0.3, 12.0)) * (1.0 if rng.randf() < 0.5 else -1.0)
++			var a := _turn(c, xf, axis, ang, "off")
++			var b := _turn(c, xf, axis, ang, on_mode)
++			us_off += int(a[2])
++			us_on += int(b[2])
++			n += 1
++			var d := 0.0
++			for col in 3:
++				d = maxf(d, ((a[1] as Transform3D).basis[col] - (b[1] as Transform3D).basis[col]).length())
++			d = maxf(d, ((a[1] as Transform3D).origin - (b[1] as Transform3D).origin).length())
++			max_d = maxf(max_d, d)
++			if a[0] != b[0]:
++				diff_ok += 1
++		print("F6 place %s: shortcut used %d/150, us per turn sweep %.1f, shortcut arm %.1f" % [str(place), int(c.sweep_fast_n) - pu0, float(us_off - po) / 150.0, float(us_on - pn) / 150.0])
++	var used: int = int(c.sweep_fast_n) - f0
++	var ok := diff_ok == 0 and max_d <= 1e-5 and used > 0
++	print("F6 turns %d: different answers %d, max pose diff %.8f, shortcut used %d | us per turn: sweep %.1f, shortcut arm %.1f" % [n, diff_ok, max_d, used, float(us_off) / n, float(us_on) / n])
++	print("F6_RESULT %s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)
