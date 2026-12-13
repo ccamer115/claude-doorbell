@@ -1,0 +1,159 @@
+diff --git a/tests/v70oldsave/i9_root.gd b/tests/v70oldsave/i9_root.gd
+new file mode 100644
+index 00000000..e70a23dd
+--- /dev/null
++++ b/tests/v70oldsave/i9_root.gd
+@@ -0,0 +1,7 @@
++## CRV17C I9: the stand-in save root (script variables are what the snapshot saves). Fiction: a video game.
++extends RefCounted
++var score := 0
++var label := ""
++var pos := Vector3.ZERO
++var items: Array = []
++var child = null
+diff --git a/tests/v70oldsave/load_old.gd b/tests/v70oldsave/load_old.gd
+new file mode 100644
+index 00000000..2eaf36dc
+--- /dev/null
++++ b/tests/v70oldsave/load_old.gd
+@@ -0,0 +1,81 @@
++## CRV17C I9 gauge (OLDSAVE): saves written by older trees (b0b31650, 8d973774; write_old.gd) load on this tree with the whole CRV17/17B/17C stack ON.
++## godot --headless --path <stack tree> -s res://tests/v70oldsave/load_old.gd   (env I9_DIR, I9_TAGS="b0b31650 8d973774")
++## Per tag and file: load_root ok, the restored root's score equals what was written, the LOAD list's meta prefix reads, the on-foot section decodes
++## (hp back), the settings file reads back. Red: --control=damage changes one blob character of each save copy before loading (the gate must FAIL).
++## The build stamp: these trees share the fallback build token, so the stamp passes; between real build folders a different stamp is refused by design
++## (T02 / REPO-01 L5 "no migration, ever"; V60 compat list) and that is not changed here. Fiction: a video game.
++extends SceneTree
++
++const SF := preload("res://sim/save/save_file.gd")
++const SaveData := preload("res://sim/save/loader.gd")
++const Pay := preload("res://fps/v59/onesave/payload.gd")
++var fails: Array = []
++var rows := 0
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(name: String, ok: bool, detail: String) -> void:
++	rows += 1
++	print("OLDSAVE ROW %s %s %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		fails.append(name)
++
++
++func _run() -> void:
++	var damage := "--control=damage" in OS.get_cmdline_user_args()
++	OS.set_environment("REACH_SAVE_HISTORY_V53", "off")
++	var flags := []
++	for k in ["REACH_SAVEBLOBSHA_V70", "REACH_CRV11_SAFECFG", "REACH_CRV13_HANGARSTRIP"]:
++		flags.append("%s=%s" % [k, OS.get_environment(k) if OS.get_environment(k) != "" else "(data)"])
++	var sha = load("res://fps/v70/saveblobsha/saveblobsha.gd") if ResourceLoader.exists("res://fps/v70/saveblobsha/saveblobsha.gd") else null
++	print("OLDSAVE stack tree build %s, saveblobsha on=%s, %s%s" % [SF.build_token(), str(sha.on()) if sha != null else "absent", " ".join(flags), ", RED control: damage" if damage else ""])
++	var base := OS.get_environment("I9_DIR")
++	for tag in OS.get_environment("I9_TAGS").split(" ", false):
++		var dir := base.path_join(tag)
++		var exp = JSON.parse_string(FileAccess.get_file_as_string(dir.path_join("expected.json")))
++		if not (exp is Dictionary):
++			_row(tag + " EXPECTED", false, "no expected.json")
++			continue
++		var work := base.path_join("_load_" + tag)
++		DirAccess.make_dir_recursive_absolute(work)
++		SaveData.dir_override = work
++		for fn in ["battle.json", "galaxy.json", "onfoot.json"]:
++			var text := FileAccess.get_file_as_string(dir.path_join(fn))
++			if damage:
++				var env: Dictionary = JSON.parse_string(text)
++				var b64: String = env.blob_b64
++				var k := b64.length() / 2
++				env.blob_b64 = b64.substr(0, k) + ("B" if b64.substr(k, 1) != "B" else "C") + b64.substr(k + 1)
++				text = JSON.stringify(env, "", false)
++			var p := work.path_join(fn)
++			var f := FileAccess.open(p, FileAccess.WRITE)
++			f.store_string(text)
++			f.close()
++			var r: Dictionary = SF.load_root(p, load("res://tests/v70oldsave/i9_root.gd").new())
++			var want: Dictionary = exp.files[fn]
++			var got_score = -1
++			if r.ok and r.root != null:
++				var rr = r.root
++				var deep_ok: bool = rr.pos.is_equal_approx(Vector3(1.5, -2.0, 3.25)) and rr.items == [1, "two", 3.0] and rr.child != null and int(rr.child.score) == int(want.score) + 1 and String(rr.label) == "i9 " + tag
++				got_score = int(rr.score) if deep_ok else -2
++			var meta_ok := not SF.read_meta_prefix(p).is_empty()
++			var ok: bool = bool(r.ok) and int(got_score) == int(want.score) and meta_ok
++			var extra := ""
++			if fn == "onfoot.json" and ok:
++				var hdr: Dictionary = r.header
++				var dec: Dictionary = Pay.decode(hdr.get(SF.SECTION_KEY_V59))
++				var hp := float((dec.get("state", {}) as Dictionary).get("hp", -1.0))
++				ok = ok and bool(dec.get("ok", false)) and is_equal_approx(hp, float(want.hp))
++				extra = ", on-foot section ok %s hp %.1f" % [str(dec.get("ok", false)), hp]
++			_row("%s %s" % [tag, fn], ok, "load ok %s ('%s'), score %s (want %s), meta prefix %s%s" % [str(r.ok), String(r.error), str(got_score), str(want.score), str(meta_ok), extra])
++		var c := ConfigFile.new()
++		var e := c.load(dir.path_join("display.cfg"))
++		_row("%s display.cfg" % tag, e == OK and int(c.get_value("display", "mode", -1)) == 2, "load %s, mode %s" % [error_string(e), str(c.get_value("display", "mode", -1))])
++		for fn in DirAccess.get_files_at(work):
++			DirAccess.remove_absolute(work.path_join(fn))
++		DirAccess.remove_absolute(work)
++	print("OLDSAVE RESULT %s rows=%d%s" % ["PASS" if fails.is_empty() else "FAIL", rows, "" if fails.is_empty() else " " + " ".join(fails)])
++	quit(0 if fails.is_empty() else 1)
+diff --git a/tests/v70oldsave/write_old.gd b/tests/v70oldsave/write_old.gd
+new file mode 100644
+index 00000000..3e63a1e5
+--- /dev/null
++++ b/tests/v70oldsave/write_old.gd
+@@ -0,0 +1,53 @@
++## CRV17C I9 writer: writes the save kinds this tree can make into I9_DIR/<tag>/ with the tree's own code, plus the expected values.
++## Run on a b0b31650 tree and on an 8d973774 tree: godot --headless --path <tree> -s res://tests/v70oldsave/write_old.gd  (env I9_DIR, I9_TAG). Fiction: a video game.
++extends SceneTree
++
++const SF := preload("res://sim/save/save_file.gd")
++const SaveData := preload("res://sim/save/loader.gd")
++const Pay := preload("res://fps/v59/onesave/payload.gd")
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _root(score: int):
++	var R = load("res://tests/v70oldsave/i9_root.gd")
++	var n = R.new()
++	n.score = score
++	n.label = "i9 " + OS.get_environment("I9_TAG")
++	n.pos = Vector3(1.5, -2.0, 3.25)
++	n.items = [1, "two", 3.0]
++	n.child = R.new()
++	n.child.score = score + 1
++	return n
++
++
++func _run() -> void:
++	var dir := OS.get_environment("I9_DIR").path_join(OS.get_environment("I9_TAG"))
++	DirAccess.make_dir_recursive_absolute(dir)
++	OS.set_environment("REACH_SAVE_HISTORY_V53", "off")
++	SaveData.dir_override = dir
++	var out := {}
++	# 1 a battle save (plain blob)
++	var w1: Dictionary = SF.write(_root(1111), {"kind": "battle", "scenario": "i9", "seed": 7, "time": 12.5}, "battle.json")
++	out["battle.json"] = {"ok": w1.ok, "score": 1111}
++	# 2 a galaxy save (zstd blob, blob_z)
++	var w2: Dictionary = SF.write(_root(2222), {"kind": "galaxy", "scenario": "i9g", "seed": 8, "time": 99.0}, "galaxy.json")
++	out["galaxy.json"] = {"ok": w2.ok, "score": 2222}
++	# 3 a battle save carrying the V59 on-foot section (version 1)
++	var st := {"version": 1, "pos": [10.0, 2.0, -5.0], "hp": 77.0}
++	var sec: Dictionary = Pay.encode(st)
++	var w3: Dictionary = SF.write(_root(3333), {"kind": "battle", "scenario": "i9s", "seed": 9, "time": 3.0, SF.SECTION_KEY_V59: sec}, "onfoot.json")
++	out["onfoot.json"] = {"ok": w3.ok, "score": 3333, "hp": 77.0}
++	# 4 a settings file the way the game writes one (ConfigFile at a user path)
++	var c := ConfigFile.new()
++	c.set_value("display", "mode", 2)
++	c.set_value("audio", "master_db", -6.5)
++	var e := c.save(dir.path_join("display.cfg"))
++	out["display.cfg"] = {"ok": e == OK, "mode": 2}
++	var f := FileAccess.open(dir.path_join("expected.json"), FileAccess.WRITE)
++	f.store_string(JSON.stringify({"tag": OS.get_environment("I9_TAG"), "build": SF.build_token(), "files": out}))
++	f.close()
++	print("I9 WRITE %s build %s: %s" % [OS.get_environment("I9_TAG"), SF.build_token(), JSON.stringify(out)])
++	quit(0)
