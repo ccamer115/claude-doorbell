@@ -1,0 +1,86 @@
+diff --git a/tests/v70lanhog/lanhog.gd b/tests/v70lanhog/lanhog.gd
+new file mode 100644
+index 00000000..eeaf6e41
+--- /dev/null
++++ b/tests/v70lanhog/lanhog.gd
+@@ -0,0 +1,80 @@
++## CRV17C B3 gauge (n21: LAN joiner fps collapses near the Warthog; lan_15f's fix). Headless:
++##   godot --headless --path . --script res://tests/v70lanhog/lanhog.gd [-- --control=freeze]
++## A stand-in Warthog (VehicleBody3D, 4 VehicleWheel3D, 1,200 kg) on a flat floor, made "kinematic" on a joiner by the REAL vehnet.gd _kinematic(v, true)
++## and then drawn from snapshots (its transform set every tick, as the joiner's vehnet does) for 240 physics ticks.
++##   FINITE  every wheel's global transform and the body's stay finite the whole time (no NaN: the lan_15f cause)
++##   (No drift check: vehnet rewrites the transform AND the motion every tick, vehnet.gd ~832-853, so movement between ticks is overwritten.)
++## --control=freeze: the pre-lan_15f way (freeze_mode KINEMATIC + freeze = true on the VehicleBody3D): FINITE must FAIL (seen failing once).
++## Fiction: a video game.
++extends SceneTree
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _bad(t: Transform3D) -> bool:
++	return not (t.origin.is_finite() and t.basis.x.is_finite() and t.basis.y.is_finite() and t.basis.z.is_finite())
++
++
++func _run() -> void:
++	var red := "--control=freeze" in OS.get_cmdline_user_args()
++	print("LANHOG gauge, %s" % ("RED control: pre-lan_15f freeze on the VehicleBody3D" if red else "main as is: vehnet._kinematic(v, true)"))
++	var fl := StaticBody3D.new()
++	var fcs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(200, 1, 200)
++	fcs.shape = bx
++	fl.add_child(fcs)
++	root.add_child(fl)
++	fl.position = Vector3(0, -0.5, 0)
++	var v := VehicleBody3D.new()
++	v.mass = 1200.0
++	var cs := CollisionShape3D.new()
++	var b2 := BoxShape3D.new()
++	b2.size = Vector3(2.2, 1.0, 4.4)
++	cs.shape = b2
++	cs.position.y = 0.9
++	v.add_child(cs)
++	for i in 4:
++		var w := VehicleWheel3D.new()
++		w.position = Vector3(-1.0 if i % 2 == 0 else 1.0, 0.5, -1.5 if i < 2 else 1.5)
++		w.wheel_radius = 0.45
++		w.suspension_travel = 0.3
++		w.suspension_stiffness = 40.0
++		w.use_as_traction = i >= 2
++		w.use_as_steering = i < 2
++		var mi := MeshInstance3D.new()
++		mi.mesh = CylinderMesh.new()
++		w.add_child(mi)
++		v.add_child(w)
++	root.add_child(v)
++	v.global_position = Vector3(0, 0.6, 0)
++	for i in 30:
++		await physics_frame
++	var pose := v.global_transform
++	if red:
++		v.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
++		v.freeze = true
++	else:
++		var vn: Node = load("res://fps/v67/vehnet/vehnet.gd").new()
++		vn._kinematic(v, true)
++		vn.free()
++	var nan_ticks := 0
++	var first_nan := -1
++	for t in 240:
++		v.global_transform = pose   # a snapshot every tick
++		await physics_frame
++		var bad := _bad(v.global_transform)
++		for c in v.get_children():
++			if c is VehicleWheel3D and _bad((c as Node3D).global_transform):
++				bad = true
++		if bad:
++			nan_ticks += 1
++			if first_nan < 0:
++				first_nan = t
++	var finite_ok := nan_ticks == 0
++	print("LANHOG FINITE: ticks with a non-finite wheel/body transform %d of 240 (first at tick %d) -> %s" % [nan_ticks, first_nan, "PASS" if finite_ok else "FAIL"])
++	var ok := finite_ok
++	print("LANHOG RESULT %s" % ("PASS" if ok else "FAIL FINITE"))
++	quit(0 if ok else 1)
