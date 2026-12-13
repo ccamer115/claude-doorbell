@@ -7,7 +7,7 @@ Check B does NOT have v3, the cut add-ons, C12 or the wreck fix. Those land in t
 **CONFIRMED against the PC runner's Check B switch list** (checkB_switches_G16c.tsv, sha 895bc986, main be98dcaf, stage G16c_2026-12-13_1328, checked 18:59Z):
 - The only V70 switch that is ON in PLAY.bat is shellair (not set in PLAY.bat, so it takes its data default of ON; PLAY_SAFE sets it off).
 - The other V70 names in the list (buynew, buyold, engoff, netring) are older ones that keep their usual setting.
-- REACH_N18_V70 (the storm fix) is not set in any bat, so it stays at its default of OFF.
+- REACH_N18_V70 (the storm fix) is not set in PLAY.bat, so it stays at its data default of OFF. PLAY_SAFE.bat sets it off explicitly (Claude1's correction, 18:59Z). That line is not in checkB_switches_G16c.tsv sha 895bc986, so the tsv lags the bat.
 
 | What's on (expected) | Look for (10 s) | Wrong if |
 |---|---|---|
