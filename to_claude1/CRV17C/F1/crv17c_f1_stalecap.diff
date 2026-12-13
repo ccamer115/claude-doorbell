@@ -1,0 +1,128 @@
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index ebda8ab8..14e5142a 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -409,10 +409,58 @@ func _count_alive(dt: float) -> void:
+ 	var d = game.get("soldiers")
+ 	if d == null:
+ 		return
++	var stale_on: bool = load("res://fps/v70/crv/crv.gd").on("crv17c_f1_stalecap")   # CRV17C F1 (crv17c_f1_stalecap): a stuck far soldier stops holding the waves (off: every live one counts)
++	var eyes: Array = _player_points() if stale_on else []
++	var stale := 0
+ 	for s in d.soldiers:
+ 		if is_instance_valid(s) and s.alive and String(s.team) == "cov":
++			if stale_on and _stale(s, eyes) and stale < int(val("stale_max", 20)):   # at most stale_max uncounted: the live total stays within cap + stale_max (perf)
++				stale += 1
++				continue
+ 			alive_cov += 1
+ 	stats.cap_peak = maxi(int(stats.cap_peak), alive_cov)
++	stats["cap_stale"] = stale
++	if stale_on and stale > int(stats.get("cap_stale_peak", 0)):
++		stats["cap_stale_peak"] = stale
++		say("SURVIVAL %s %d stuck soldier(s) far from every player no longer hold the waves (CRV17C F1)" % [mmss(clock), stale])
++
++
++## CRV17C F1 (crv17c_f1_stalecap): a live Amalgam soldier is "stale" when he has moved less than stale_move_m in stale_s of run clock AND is
++## farther than stale_far_m from every player (host, joiners). He still lives and fights if anyone comes; he only stops counting against cap_alive,
++## so one wedged squad cannot hold every later ship at the Spire for the rest of the run. At most stale_max (20) go uncounted, so the live
++## total stays within cap_alive + 20 (perf). Values (data values, defaults here): stale_s 90, stale_move_m 3, stale_far_m 250, stale_max 20.
++var _stale_mark := {}   ## soldier instance id -> [last position that counted as movement, run clock then]
++
++
++func _stale(s: Node3D, eyes: Array) -> bool:
++	var id := s.get_instance_id()
++	var p := s.global_position
++	var m = _stale_mark.get(id)
++	var move_m := float(val("stale_move_m", 3.0))
++	if m == null or (m[0] as Vector3).distance_to(p) > move_m:
++		_stale_mark[id] = [p, clock]
++		return false
++	if clock - float(m[1]) < float(val("stale_s", 90.0)):
++		return false
++	var far := float(val("stale_far_m", 250.0))
++	for e in eyes:
++		if (e as Vector3).distance_to(p) < far:
++			return false
++	return true
++
++
++func _player_points() -> Array:
++	var out: Array = []
++	var pl = game.get("player")
++	if pl is Node3D and is_instance_valid(pl):
++		out.append((pl as Node3D).global_position)
++	var w = load("res://fps/v67/net/boot.gd").world
++	if w != null and is_instance_valid(w) and w.get("remotes") is Dictionary:
++		for pid in w.remotes:
++			var b = (w.remotes[pid] as Dictionary).get("body")
++			if b is Node3D and is_instance_valid(b):
++				out.append((b as Node3D).global_position)
++	return out
+ 
+ 
+ ## troops still aboard ships that have launched (they count against the cap before they land)
+diff --git a/tests/crv17c/f1_stalecap.gd b/tests/crv17c/f1_stalecap.gd
+new file mode 100644
+index 00000000..66895092
+--- /dev/null
++++ b/tests/crv17c/f1_stalecap.gd
+@@ -0,0 +1,59 @@
++## CRV17C F1 gauge: the survival cap (surv.gd _count_alive -> the hold test in _launch_queue: alive + aboard + load > cap) with a wedged squad.
++## Astra's case: 76 Amalgam alive, none aboard, a ship load of 8, cap 80 -> the ship holds. Here 40 of the 76 are wedged (no movement) 600 m from
++## the player, 30 walk about far away, 6 stand still 60 m from the player. 120 s of run clock in 0.25 s steps through the real _count_alive.
++## PASS (on): 20 of the 40 wedged far ones stop counting (stale_max 20: alive 56) -> 56 + 8 <= 80 launches; the 6 near ones and the 30 walkers still count.
++## Red: REACH_CRV17C_F1_STALECAP=off -> alive 76, the ship holds for good -> FAIL. Run: godot --headless --path . -s tests/crv17c/f1_stalecap.gd
++## Fiction: a video game.
++extends SceneTree
++
++class Sold extends Node3D:
++	var alive := true
++	var team := "cov"
++
++class Dir extends Node:
++	var soldiers: Array = []
++
++class Game extends Node:
++	var soldiers: Node
++	var player: Node3D
++
++
++func _initialize() -> void:
++	_go.call_deferred()
++
++
++func _go() -> void:
++	var g := Game.new()
++	root.add_child(g)
++	g.player = Node3D.new()
++	g.add_child(g.player)
++	g.soldiers = Dir.new()
++	g.add_child(g.soldiers)
++	var walkers: Array = []
++	for i in 76:
++		var s := Sold.new()
++		g.add_child(s)
++		if i < 40:
++			s.position = Vector3(600 + i, 0, 0)          # wedged far
++		elif i < 70:
++			s.position = Vector3(-500, 0, i * 3.0)       # walking far
++			walkers.append(s)
++		else:
++			s.position = Vector3(0, 0, 60 + i - 70)      # still, near the player
++		(g.soldiers as Dir).soldiers.append(s)
++	var sv = load("res://fps/v67/survival/surv.gd").new()
++	sv.game = g
++	root.add_child(sv)
++	var cap: int = 80
++	var steps := int(120.0 / 0.25)
++	for k in steps:
++		sv.clock += 0.25
++		for s in walkers:
++			(s as Node3D).position.x += 1.0           # 4 m/s
++		sv._count_alive(0.25)
++	var alive: int = int(sv.alive_cov)
++	var holds: bool = alive + 0 + 8 > cap
++	var ok: bool = alive == 56 and not holds
++	print("F1 after 120 s: alive counted %d (76 live: 40 wedged far, 30 walking far, 6 still near) stale %s | ship of 8 vs cap %d: %s" % [alive, str(sv.stats.get("cap_stale", "-")), cap, "HOLDS" if holds else "launches"])
++	print("F1_RESULT %s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)
