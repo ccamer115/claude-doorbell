@@ -1,0 +1,157 @@
+diff --git a/data/v70/survremote.json b/data/v70/survremote.json
+index bb45fb8c..1673d83b 100644
+--- a/data/v70/survremote.json
++++ b/data/v70/survremote.json
+@@ -1,9 +1,10 @@
+ {
+- "_comment": "V70 SURVREMOTE (survremote_v70, CRV17 item 1, CRV-02 review #2/#3): on a LAN host, the survival bosses and the soldier brains also see the joiners (world.remotes), not only the host's player. Titan Beetle aggro (beetle_drive), Dragonfly bomber targets (bomber_pilot + bomberruns: each bomber/pair takes one player near the firebase in turn, host first), Cicada gunners (survdrop: a joiner is a candidate like the host's player), brains.gd: joiner proxies published to the C++ ReachBrainPool like the player (snapshot path) and the hit-box / far-think LOD keeps soldiers near a joiner at full rate (both paths). The soldier-store snapshot path still carries the host's player only (publish_store takes one player; a C++ change). OFF = ac57a0e2/8d973774 exactly. Solo (no joiners) = OFF exactly. Env REACH_SURVREMOTE_V70=on|off wins; REACH_SURVREMOTE_CONTROL=nobody = the red control (on, but no joiner is seen). Reader: fps/v70/survremote/survremote.gd. Fiction: a video game. aatgt_v70 (CRV17 item 2): survnet AUTOSHOT carries a turret missile's target craft (flags bit 32 + one u8) so a joiner's drawn AA missile homes (fortweap.step -> _track); env REACH_AATGT_V70=on|off; off = the old row bytes exactly. survnet_noguns_v70 (CRV17 item 12): survnet._guns() stops looking up the removed SurvBaseGuns node (the chairs are gone; no node of that name is made); env REACH_SURVNET_NOGUNS_V70=on|off; off = the old lookup.",
++ "_comment": "V70 SURVREMOTE (survremote_v70, CRV17 item 1, CRV-02 review #2/#3): on a LAN host, the survival bosses and the soldier brains also see the joiners (world.remotes), not only the host's player. Titan Beetle aggro (beetle_drive), Dragonfly bomber targets (bomber_pilot + bomberruns: each bomber/pair takes one player near the firebase in turn, host first), Cicada gunners (survdrop: a joiner is a candidate like the host's player), brains.gd: joiner proxies published to the C++ ReachBrainPool like the player (snapshot path) and the hit-box / far-think LOD keeps soldiers near a joiner at full rate (both paths). The soldier-store snapshot path still carries the host's player only (publish_store takes one player; a C++ change). OFF = ac57a0e2/8d973774 exactly. Solo (no joiners) = OFF exactly. Env REACH_SURVREMOTE_V70=on|off wins; REACH_SURVREMOTE_CONTROL=nobody = the red control (on, but no joiner is seen). Reader: fps/v70/survremote/survremote.gd. Fiction: a video game. aatgt_v70 (CRV17 item 2): survnet AUTOSHOT carries a turret missile's target craft (flags bit 32 + one u8) so a joiner's drawn AA missile homes (fortweap.step -> _track); env REACH_AATGT_V70=on|off; off = the old row bytes exactly. survnet_noguns_v70 (CRV17 item 12): survnet._guns() stops looking up the removed SurvBaseGuns node (the chairs are gone; no node of that name is made); env REACH_SURVNET_NOGUNS_V70=on|off; off = the old lookup. drivetop_v70 (CRV17B item 9): vehnet._host_drive's speed cap reads the craft's fastest top over its live tuning and its dropmode HOVER/FLIGHT tables (+ boost tops) for every craft, not only Falcon/Hawk (the old branch, keyed on their _bf66 FLIGHT table); env REACH_DRIVETOP_V70=on|off.",
+  "flags": {
+   "survremote_v70": true,
+   "aatgt_v70": true,
+-  "survnet_noguns_v70": true
++  "survnet_noguns_v70": true,
++  "drivetop_v70": true
+  },
+  "values": {
+   "beetle_air_agl_m": 15.0
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index d19a4b41..2e18e758 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -655,6 +655,24 @@ func _release(i: int, at: Vector3, r) -> void:
+ 
+ 
+ ## How long a sent correction may still be in flight (the joiner's pre-snap states keep arriving): 1.5 round trips + 75 ms, 120..400 ms.
++## CRV17B item 9 (drivetop_v70): the drive packet carries no mode, and the host's copy can sit in another mode than the joiner flies (its tuning =
++## the HOVER table while the joiner is in FLIGHT, or boost not seen): the host's limit is the craft's fastest of its live tuning, its HOVER and
++## FLIGHT tables (dropmode_v65.hover_t / flight_t) and their boost tops. Still a cap (x max_speed_x + 5 m/s): a jump faster than the craft can fly is refused.
++static func _drive_top(v) -> float:
++	var top := 0.0
++	var tabs: Array = [v.get("tuning")]
++	var dm = v.get("dropmode_v65")
++	if dm != null:
++		tabs.append(dm.get("hover_t"))
++		tabs.append(dm.get("flight_t"))
++	for t in tabs:
++		if t is Dictionary:
++			for k in ["maximum", "boostMaximum", "hoverMaximum", "hoverBoostMaximum"]:
++				if (t as Dictionary).has(k):
++					top = maxf(top, float(t[k]))
++	return top
++
++
+ func _corr_window_ms(pid: int) -> int:
+ 	var rtt := 40.0
+ 	if session != null and session.has_method("rtt_ms"):
+@@ -693,6 +711,8 @@ func _host_drive(from: int, b: StreamPeerBuffer) -> void:
+ 			var flight: Dictionary = dm.get("flight_t")
+ 			if flight.get("_bf66", false):
+ 				top = maxf(top, float(flight.get("maximum", top)))
++	if load("res://fps/v70/survremote/survremote.gd").sw("drivetop_v70"):   # CRV17B item 9: the craft's own top in ANY of its modes, every craft
++		top = maxf(top, _drive_top(v))
+ 	var vmax: float = top * float(val("max_speed_x", 1.5)) + 5.0
+ 	var jump: float = (stt[0] as Vector3).distance_to(d.last_ok_pos)
+ 	if (stt[2] as Vector3).length() > vmax or jump > vmax * dt_s + float(val("jump_slack_m", 2.5)):
+diff --git a/fps/v70/survremote/survremote.gd b/fps/v70/survremote/survremote.gd
+index d8c41f9d..80cf692d 100644
+--- a/fps/v70/survremote/survremote.gd
++++ b/fps/v70/survremote/survremote.gd
+@@ -126,3 +126,14 @@ static func noguns_on() -> bool:
+ 		return env == "on"
+ 	_load()
+ 	return bool((_d.get("flags", {}) as Dictionary).get("survnet_noguns_v70", false))
++
++
++## CRV17B: a further V70 net switch in this file's flags (name = the flag; env REACH_<NAME upper>=on|off wins; override by name for tests)
++static func sw(name: String) -> bool:
++	if override.has(name):
++		return bool(override[name])
++	var env := OS.get_environment("REACH_" + name.to_upper()).to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	_load()
++	return bool((_d.get("flags", {}) as Dictionary).get(name, false))
+diff --git a/tests/v70drivetop/ri_drivetop.gd b/tests/v70drivetop/ri_drivetop.gd
+new file mode 100644
+index 00000000..805680a5
+--- /dev/null
++++ b/tests/v70drivetop/ri_drivetop.gd
+@@ -0,0 +1,77 @@
++## DRIVETOP gauge (CRV17B item 9, C2 13 Dec): vehnet._host_drive (the host's check of a joiner's drive packet) must take the craft's FLIGHT speed when
++## the host's copy sits in HOVER, for every HOVER/FLIGHT craft in the real game (not only Falcon/Hawk), and must still refuse a faster-than-the-craft jump.
++## Boots the real game (survival desert, PLAY env), takes every craft with a dropmode (Drawbridge, Trebuchet, Lich, ...), sets its copy to HOVER and
++## feeds the REAL _host_drive a drive state at 0.9 x its FLIGHT top (must pass) and a 200 m-beyond-the-cap position skip (must be refused: no wall noclip).
++## Red: REACH_DRIVETOP_V70=off must FAIL (the hover cap refuses legal flight speeds). Fiction: a video game. Test-only.
++extends SceneTree
++
++const VN := preload("res://fps/v67/vehnet/vehnet.gd")
++
++class Net extends "res://fps/v67/vehnet/vehnet.gd":
++	pass
++
++var game: Node
++
++func _initialize() -> void:
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	if game.get("force_qa") != null:
++		game.set("force_qa", true)
++	root.add_child(game)
++	_run.call_deferred()
++
++func _pkt(i: int, seq: int, pos: Vector3, vel: Vector3) -> StreamPeerBuffer:
++	var b := StreamPeerBuffer.new()
++	b.put_u16(i); b.put_u32(seq)
++	VN._put_state(b, pos, Quaternion.IDENTITY, vel)
++	b.put_16(0); b.put_16(0); b.put_16(0)
++	b.seek(0)
++	return b
++
++func _run() -> void:
++	for k in 240:
++		await process_frame
++	var fails: Array = []
++	var notes: Array = []
++	var n := Net.new()
++	root.add_child(n)
++	var crafts: Array = []
++	for c in game.get("aircraft") if game.get("aircraft") != null else []:
++		if c != null and is_instance_valid(c) and c.get("dropmode_v65") != null and c.get("dropmode_v65").get("flight_t") is Dictionary:
++			crafts.append(c)
++	if crafts.is_empty():
++		fails.append("no craft with a dropmode found")
++	var seen := {}
++	for c in crafts:
++		var id := String(c.get("actor_id"))
++		if seen.has(id):
++			continue
++		seen[id] = true
++		var dm = c.dropmode_v65
++		if dm.has_method("set_mode"):
++			dm.set_mode(c, "hover", "gauge")
++		var ft: Dictionary = dm.flight_t
++		var ftop := float(ft.get("maximum", 0.0))
++		var htop := float((c.tuning as Dictionary).get("maximum", 30.0)) if c.get("tuning") is Dictionary else 30.0
++		n.list = [c]
++		var p0: Vector3 = (c as Node3D).global_position
++		var now := n.now_ms()
++		n.drive = {0: {"peer": 5, "seq": 0, "last_ok_pos": p0, "last_ok_ms": now - 100, "pos": p0, "vel": Vector3.ZERO, "spin": Vector3.ZERO, "rx_ms": now}}
++		var r0 := n.drive_refused
++		var vgood := -(c as Node3D).global_basis.z * minf(ftop * 0.9, 320.0)
++		n._host_drive(5, _pkt(0, 1, p0 + vgood * 0.1, vgood))
++		var ok_good := n.drive_refused == r0
++		n.drive[0].corr_until_ms = 0
++		var r1 := n.drive_refused
++		var jump_m := VN._drive_top(c) * 1.5 * 0.1 + 200.0   # a wall-skip: 200 m more than the cap allows in the 0.1 s since the last state
++		var lp: Vector3 = n.drive[0].last_ok_pos
++		n.drive[0].last_ok_ms = n.now_ms() - 100
++		n._host_drive(5, _pkt(0, 2, lp - (c as Node3D).global_basis.z * jump_m, vgood))
++		var ok_bad := n.drive_refused > r1
++		notes.append("%s hover %.0f flight %.0f: legal %s, %.0f m skip %s" % [id, htop, ftop, "ok" if ok_good else "REFUSED", jump_m, "refused" if ok_bad else "LET THROUGH"])
++		if ftop > htop * 1.5 + 5.0 and not ok_good:
++			fails.append(id + " legal flight speed refused")
++		if not ok_bad:
++			fails.append(id + " a wall-skip jump let through")
++	print("RI-DRIVETOP: %s switch %s | %s%s" % ["PASS" if fails.is_empty() else "FAIL", str(load("res://fps/v70/survremote/survremote.gd").sw("drivetop_v70")), "; ".join(notes), "" if fails.is_empty() else " | " + "; ".join(fails)])
++	quit(0)
