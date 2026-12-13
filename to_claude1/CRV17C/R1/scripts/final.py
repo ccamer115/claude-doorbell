@@ -105,36 +105,40 @@ for r in routes:
     m = marks_for(r, calls2 + proposed); P = r['_P']; L = along(P)[-1]; pts = [0.0] + [t for t, _, _ in m] + [L]
     r['callouts'] = [{'at_m': round(t), 'name': c['name'], 'type': c.get('type', c['kind']), 'off_m': o, 'proposed': c['name'].startswith('C') and c['name'][1:].isdigit()} for t, c, o in m]
     r['max_gap_m'] = round(float(np.max(np.diff(pts))))
-# ---------- heavy gates (refill 17): one 75-80 m gate on the long safe lane in B and in E, where today's real ground is >= 80 m open, on a bend
-heavy = []
-for rid in ('B1-safer', 'E3-safer'):
-    r = by.get(rid)
-    if r is None: continue
-    P = r['_P']; s = along(P); w = np.array([2 * clr_v[ij(x, z)] for x, z in P]); rad = np.hypot(P[:, 0], P[:, 1])
-    Rr = np.r_[np.full(3, 1e4), radii(P), np.full(3, 1e4)]
-    win = np.flatnonzero((rad >= 600) & (rad <= 1500) & (np.abs(s - r['_pk'] * 0 - s[r['_pk']]) > 200))
+# ---------- heavy gates v3.2 (21:16Z ruling): each 75-80 m heavy gate sits on the Beetle's own least-cost line (scarab grid, beetle.py) through pockets B and E;
+# B1-safer and E3-safer stay ordinary vehicle lanes with their own pinches. A pocket with no Beetle line gets no heavy gate.
+heavy = []; BL = json.load(open(outd + '/beetle_lines.json'))['lines']
+PICK = {'B': 45.0, 'E': 247.5}
+heavy_lines = []
+for pocket, nm in (('B', 'Kilo Heavy Gate'), ('E', 'Hamlet Heavy Gate')):
+    ln = [q for q in BL if q['pocket'] == pocket and q['result'] == 'ok']
+    if not ln: continue
+    q0 = min(ln, key=lambda q: (abs(q['bearing'] - PICK[pocket]) > 0.1, q['ratio']))
+    P = resamp_m = np.array(q0['pts'], float)
+    seg = np.hypot(*np.diff(P, axis=0).T); keep = np.r_[True, seg > 1e-6]; P = P[keep]
+    s0 = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]; t = np.arange(0, s0[-1], 4.0); P = np.c_[np.interp(t, s0, P[:, 0]), np.interp(t, s0, P[:, 1])]
+    s = along(P); rad = np.hypot(P[:, 0], P[:, 1]); w = np.array([2 * clr_v[ij(x, z)] for x, z in P])
+    heavy_lines.append({'pocket': pocket, 'compass_bearing': q0['bearing'], 'len_m': q0['len_m'], 'ratio_vs_1700m': q0['ratio'], 'pts': q0['pts'], '_P': P})
+    win = np.flatnonzero((rad >= 600) & (rad <= 1100))
     cand = [k for k in win if w[k] >= 80.0]
-    k = int(min(cand, key=lambda k: (Rr[k] > 300, abs(rad[k] - 1000)))) if cand else int(win[np.argmax(w[win])])
+    k = int(min(cand, key=lambda k: abs(rad[k] - 850))) if cand else int(win[np.argmax(w[win])])
     posts = []
     for ds0, side in ((-50.0, 1), (50.0, -1)):
         best = None
         for ds in (ds0, ds0 * 1.3, ds0 * 0.7, ds0 * 1.6):
             for lat in (53.0, 60.0, 70.0, 85.0):
                 kk = min(len(P) - 1, max(0, int(np.searchsorted(s, s[k] + ds)))); c = P[kk] + side * normal(P, kk) * lat
-                own = float(np.min(np.hypot(*(P - c).T)))                       # heavy lane: >= 39 m half + 14 m post
-                oth = min([float(np.min(np.hypot(*(q['_P'] - c).T))) - (30.0 if q['mode'] == 'vehicle' else 10.0) for q in routes if q is not r] + [1e9])
-                ok = own >= 53.0 and oth >= 14.0
-                if ok: best = (c, own, oth); break
+                own = float(np.min(np.hypot(*(P - c).T)))
+                oth = min([float(np.min(np.hypot(*(qq['_P'] - c).T))) - (30.0 if qq['mode'] == 'vehicle' else 10.0) for qq in routes] + [1e9])
+                if own >= 53.0 and oth >= 14.0: best = (c, own, oth); break
                 if best is None or min(own - 53.0, oth - 14.0) > min(best[1] - 53.0, best[2] - 14.0): best = (c, own, oth)
             if best and best[1] >= 53.0 and best[2] >= 14.0: break
         c = best[0]
-        posts.append({'x': round(float(c[0]), 1), 'z': round(float(c[1]), 1), 'y_ground': round(hy(*c), 1), 'footprint_radius_m': 14, 'heavy_lane_centre_m': round(best[1], 1), 'clear_of_other_strips_m': round(best[2], 1)})
-    hg = {'route': rid, 'name': 'Kilo Heavy Gate' if rid.startswith('B') else 'Hamlet Heavy Gate', 'x': round(float(P[k, 0]), 1), 'z': round(float(P[k, 1]), 1), 'at_m': round(float(s[k])),
-          'from_anvil_m': round(float(rad[k])), 'open_width_today_m': round(float(w[k]), 1), 'design_width_m': [78, 78], 'posts': posts, 'stagger_m': 100.0, 'look': 'two heavy hull/rock buttresses, offset',
-          'note': 'for heavy vehicles; nothing else (no F4 cover, no callouts) inside it'}
-    heavy.append(hg); r['heavy_gate'] = hg
-    r['pinch'] = {'name': hg['name'], 'x': hg['x'], 'z': hg['z'], 'y': round(hy(hg['x'], hg['z']), 1), 'at_m': hg['at_m'], 'from_anvil_m': hg['from_anvil_m'], 'open_width_today_m': hg['open_width_today_m'],
-                  'design_width_m': [78, 78], 'gap_m': 78.0, 'posts': hg['posts'], 'look': hg['look'], 'formed_by': 'the heavy gate is this lane\'s only pinch (no 50 m pinch: Beetle-size movers use it)', 'status': 'TO BUILD'}
+        posts.append({'x': round(float(c[0]), 1), 'z': round(float(c[1]), 1), 'y_ground': round(hy(*c), 1), 'footprint_radius_m': 14, 'beetle_line_centre_m': round(best[1], 1), 'clear_of_lane_and_foot_strips_m': round(best[2], 1)})
+    hg = {'pocket': pocket, 'name': nm, 'on': 'Beetle line, compass %.1f deg (scarab grid least-cost, today ground + T5)' % q0['bearing'], 'x': round(float(P[k, 0]), 1), 'z': round(float(P[k, 1]), 1),
+          'at_m': round(float(s[k])), 'from_anvil_m': round(float(rad[k])), 'open_width_today_m': round(float(w[k]), 1), 'design_width_m': [78, 78], 'posts': posts, 'stagger_m': 100.0,
+          'look': 'two heavy hull/rock buttresses, offset', 'note': 'nothing else (no F4 cover, no callouts, no masses) inside the 78 m gate or on the Beetle line within 40 m'}
+    heavy.append(hg)
 # ---------- Titan Beetle keep-out (20:15Z): no ring piece inside r 525 m between game angles 355 and 95 deg (0 = east, 90 = south)
 def in_beetle(x, z):
     a = math.degrees(math.atan2(z, x)) % 360; return math.hypot(x, z) < 525.0 and (a >= 355.0 or a <= 95.0)
@@ -204,15 +208,15 @@ for r in routes:
            'pinch': r['pinch'], 'callouts': r['callouts'], 'callout_max_gap_m': r['max_gap_m'], 'up_down_m': round(up), 'checks': ck,
            'polyline_xzy': [[round(float(x), 1), round(float(z), 1), round(hy(x, z), 1)] for x, z in Ps]}
     out.append(rec)
-summary = {'version': 'v3', 'open_ground_share_ring': round(open_share, 3), 'heavy_gates': len(heavy), 'beetle_moves': nbeetle, 'routes': len(out), 'dropped_by_merge': len(dropped), 'vehicle': sum(1 for r in out if r['mode'] == 'vehicle'), 'foot': sum(1 for r in out if r['mode'] == 'foot'), 'proposed_callouts': len(proposed),
+summary = {'version': 'v3.2', 'open_ground_share_ring': round(open_share, 3), 'heavy_gates': len(heavy), 'beetle_moves': nbeetle, 'routes': len(out), 'dropped_by_merge': len(dropped), 'vehicle': sum(1 for r in out if r['mode'] == 'vehicle'), 'foot': sum(1 for r in out if r['mode'] == 'foot'), 'proposed_callouts': len(proposed),
            'proposed_by_type': {t: sum(1 for p in proposed if p['type'] == t) for t in sorted(set(p['type'] for p in proposed))}, 'split_masses': len(masses)}
-doc = {'_comment': 'R1 WHOLE 2 km RING routes v3 (after the 19:53Z review), DRAFT on today\'s ground (Rim v4 57fd7601 heights + ridgefix props). One pass for pockets A-E (Costa 19:16Z), Claude1 terrain review of pocket E (19:19Z) applied to every pocket, B gate ruling (19:38Z). Coordinates m, x east, z SOUTH (north = -z), Anvil at 0,0, y = Rim v4 ground. Nothing in the game reads this. Fiction: a video game.',
+doc = {'_comment': 'R1 WHOLE 2 km RING routes v3.2 (19:53Z review + 20:39/20:44Z fixes + 21:16Z heavy lanes on the Beetle line), DRAFT on today\'s ground (Rim v4 57fd7601 heights + ridgefix props). One pass for pockets A-E (Costa 19:16Z), Claude1 terrain review of pocket E (19:19Z) applied to every pocket, B gate ruling (19:38Z). Coordinates m, x east, z SOUTH (north = -z), Anvil at 0,0, y = Rim v4 ground. Nothing in the game reads this. Fiction: a video game.',
        'conventions': {'pad_radius': 'pad_m (as pocket E, nav bake and cover_plan keep-outs); routes end 4 m outside', 'lane_width': '2 x distance to the nearest slope >= 22 deg or rock cell, 4 m grid (+-4 m), capped 60', 'foot_strip': '2 x distance to slope >= 38 deg or rock cell, capped 6',
                        'turn_radius': 'circumradius over 12 m chords on 4 m samples', 'pockets_compass': 'A N, B NE neck (~40 deg), C SE canyon, D S butte, E W wreck field'},
        'summary': summary, 'dropped_by_merge': dropped, 'routes': out, 'callouts_proposed': proposed, 'b_gate_posts': gates, 'tor_T5_moved': {'x': t5[0], 'z': t5[1], 'compass_deg': 25, 'from_anvil_m': 1250, 'source': 'CRV17C/X1/README.md', 'treated_as': 'solid 20 m disc for every route'},
-       'split_masses': masses, 'heavy_gates': heavy, 'beetle_keepout': {'rule': 'no ring piece inside r 525 m between game angles 355 and 95 deg', 'pieces_moved_out': nbeetle}, 'open_ground_share': round(open_share, 3)}
+       'split_masses': masses, 'heavy_gates': heavy, 'heavy_lanes_beetle': [{k: v for k, v in q.items() if k != '_P'} for q in heavy_lines], 'beetle_keepout': {'rule': 'no ring piece inside r 525 m between game angles 355 and 95 deg', 'pieces_moved_out': nbeetle}, 'open_ground_share': round(open_share, 3)}
 json.dump(doc, open(outd + '/routes.json', 'w'), indent=1, default=lambda o: o.item() if hasattr(o, 'item') else str(o))
-pickle.dump({'heavy': heavy, 'routes': routes, 'proposed': proposed, 'calls2': calls2, 'masses': masses, 'gates': gates, 't5': t5}, open(outd + '/draw_ring.pkl', 'wb'))
+pickle.dump({'heavy_lines': heavy_lines, 'heavy': heavy, 'routes': routes, 'proposed': proposed, 'calls2': calls2, 'masses': masses, 'gates': gates, 't5': t5}, open(outd + '/draw_ring.pkl', 'wb'))
 for r in out:
     c = r['checks']; print('%-16s %5d m %.2fx w %5.1f R%% %.2f gap %4d %s' % (r['id'], r['length_m'], r['ratio'], (r.get('lane_width_m') or r.get('clear_strip_m'))['min'], c['turn_radius_share_ok'], r['callout_max_gap_m'],
           ' '.join('%s=%s' % (k, v) for k, v in c.items() if k not in ('turn_radius_share_ok', 'turn_radius_min_m', 'ends_at_pad_edge', 'callout_max_gap_le_300', 'width_ok', 'ratio_ge_1_15') ) + ('' if c['width_ok'] and c['ratio_ge_1_15'] else ' **FAIL**')))

@@ -1,4 +1,19 @@
-# R1 routes v3.1, WHOLE 2 km ring. Claude2 cloud, 13 Dec ~21:05Z (v3 ~20:40Z). Refill 17, step 1. Fiction: a video game.
+# R1 routes v3.2, WHOLE 2 km ring. Claude2 cloud, 13 Dec ~21:35Z. Fiction: a video game.
+v3.1 is kept in `v31/`, v2 in `v2/`. Everything in v3.1 still holds; only the heavy gates moved.
+
+## v3.2 (21:16Z ruling: heavy lanes re-routed onto the Beetle's line, no ground patch). Measured.
+- **The heavy lane is the Beetle's own least-cost line on the scarab grid** (the tree's `bake_nav.class_grid`, the grid `nav_scarab.bin` is baked from; today's props + T5 at its X1 spot). `scripts/beetle.py` -> `beetle_lines.json`.
+  - Pocket B: compass 45 deg, 1,902 m (ratio 1.12 vs 1,700 m straight; AA1's base walker reads 1.05 on the same bearing).
+  - Pocket E: compass 247.5 deg, 1,890 m (1.11; AA1 base 1.03).
+  - Both pockets have a walkable Beetle line today, so both get a gate.
+- **Kilo Heavy Gate** at (710.9, -462.4), 848 m from Anvil, 153.3 m open today. Posts (728.0, -530.1) and (683.1, -389.9).
+- **Hamlet Heavy Gate** at (-802.6, 282.6), 851 m, 192.4 m open today. Posts (-794.1, 358.9) and (-807.7, 202.8).
+- Each gate is built 78 m wide: two buttresses staggered 100 m, 58-60 m off the Beetle line, and at least 139 m clear of every lane and foot strip.
+- **B1 safer and E3 safer stay vehicle lanes,** each with its own 40-60 m pinch again (Kilo Neck safer line, Hamlet Gap safer line).
+- **Beetle floor** (`beetle_floor.txt`, scarab grid, 16 compass bearings, ring edge -> pad band, AA1 endpoints): **12/16 from 4 sides, with and without all 72 R1 posts** (heavy gate posts, pinch posts, B gate tors). This equals AA1's base (90-157.5 deg refused today). Pocket A bearings 315, 337.5, 0 and 22.5 all reach.
+- **Y1 RINGGATES ALL RESULT PASS** (`y1_v3/`): CAND 6/6, REDW and REDG fail as they should.
+- json: `heavy_gates` (with `on`, the Beetle line it sits on) and `heavy_lanes_beetle` (the two line polylines). The picture draws the Beetle lines as black dashes.
+- For ringshape and F4: nothing else (masses, cover, callouts) inside a 78 m gate, or within 40 m of a Beetle line.
 
 ## v3.1 (20:39Z + 20:44Z fixes), measured. Y1 RINGGATES ALL RESULT PASS again (CAND 6/6, REDW and REDG fail as they should)
 - **Every pair arrives at least 300 m apart** on ringshape's measure (the distance between the lanes' points nearest Anvil): A1 306, A2 380, B1 303, B2 304, C1 302, C2 303, D1 302, E4 305, E3 303. Merges now stop 550 m from Anvil, so each lane keeps its own arrival.

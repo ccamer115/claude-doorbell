@@ -40,6 +40,8 @@ for p in dr['proposed']:
 for c in dr['calls2']:
     if c['kind'].startswith('tor'): ax.plot(c['x'], c['z'], marker='*', color='m', ms=13, mec='k'); ax.text(c['x'] + 35, c['z'], c['name'].replace('Tor ', ''), fontsize=7, color='m', weight='bold')
 for g in dr['gates']: ax.add_patch(plt.Circle((g['x'], g['z']), 18, color='m', alpha=0.6))
+for hl in dr.get('heavy_lines', []):
+    Q = hl['_P']; ax.plot(Q[:, 0], Q[:, 1], color='k', lw=4, ls=(0, (6, 3)), alpha=0.75)
 for hg in dr.get('heavy', []):
     for q in hg['posts']: ax.add_patch(plt.Circle((q['x'], q['z']), 14, color='#000000', alpha=0.85))
     ax.annotate(hg['name'] + ' (75-80 m)', (hg['x'], hg['z']), xytext=(12, 12), textcoords='offset points', fontsize=8, weight='bold', color='k', bbox=dict(fc='#fdae61', alpha=0.9, ec='none', pad=1))
@@ -47,10 +49,10 @@ th = np.radians(np.linspace(-5, 95, 60)); ax.fill(np.r_[0, 525 * np.cos(th), 0],
 for m in dr['masses']: ax.plot(m['x'], m['z'], marker='h', color='#1a9641', ms=13, mec='k'); ax.text(m['x'] + 30, m['z'] + 30, 'mass ' + m['pair'], fontsize=7, color='#1a9641', weight='bold')
 h = [Line2D([], [], color=col['short_risky'], lw=2.2, label='vehicle: short risky lane (links: the one lane)'), Line2D([], [], color=col['safer'], lw=2.2, label='vehicle: safer lane (own Anvil arrival >= 300 m away)'),
      Line2D([], [], color=col['foot'], lw=1.3, ls=(0, (3, 1.5)), label='foot cut (20-60 m off the lane)'), Line2D([], [], marker='D', ls='', color='gray', mec='k', label='pinch (yellow label = name); dark dots = its 2 staggered posts'),
-     Line2D([], [], marker='*', ls='', color='m', mec='k', ms=12, label='tor (F5; T1+T3 = B gate posts, T5 moved)'), Line2D([], [], marker='h', ls='', color='#1a9641', mec='k', ms=11, label='designed mass splitting a pair'),
+     Line2D([], [], marker='*', ls='', color='m', mec='k', ms=12, label='tor (F5; T1+T3 = B gate posts, T5 moved)'), Line2D([], [], marker='h', ls='', color='#1a9641', mec='k', ms=11, label='designed mass splitting a pair'), Line2D([], [], color='k', lw=4, ls=(0, (6, 3)), label='heavy lane = Beetle line (scarab grid); black dots = 78 m heavy gate posts'),
      Line2D([], [], marker='o', ls='', color='#8c510a', mec='yellow', label='PROPOSED pedestal rock'), Line2D([], [], marker='^', ls='', color='#7b3294', mec='yellow', label='PROPOSED tor'),
      Line2D([], [], marker='s', ls='', color='#404040', mec='yellow', label='PROPOSED hull piece'), Line2D([], [], marker='v', ls='', color='#a6611a', mec='yellow', label='PROPOSED low shelf piece (pocket A)'), Line2D([], [], ls='--', color='white', label='pad edge (radius pad_m)')]
 ax.legend(handles=h, loc='lower right', fontsize=8, framealpha=0.88)
 ax.set_xlim(X0, X1); ax.set_ylim(Z1, Z0)
-ax.set_title('R1 whole 2 km ring, pockets A-E: DRAFT routes on today\'s ground (Rim v4 + ridgefix props), v3 after the 19:53Z review (merged trunks, Butte Gate, staggered pinch posts)\nnorth up (-z), Anvil at 0,0, metres. Claude2 cloud draft, nothing built. Fiction: a video game.', fontsize=11)
+ax.set_title('R1 whole 2 km ring, pockets A-E: DRAFT routes on today\'s ground (Rim v4 + ridgefix props), v3.2 (heavy gates on the Beetle line, merged trunks, Butte Gate, staggered pinch posts)\nnorth up (-z), Anvil at 0,0, metres. Claude2 cloud draft, nothing built. Fiction: a video game.', fontsize=11)
 ax.set_xlabel('x (m, east)'); ax.set_ylabel('z (m, south)'); plt.tight_layout(); plt.savefig(outp)
