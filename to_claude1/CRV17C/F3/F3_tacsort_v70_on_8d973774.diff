@@ -1,0 +1,231 @@
+diff --git a/data/v70/tacsort.json b/data/v70/tacsort.json
+new file mode 100644
+index 00000000..831bac92
+--- /dev/null
++++ b/data/v70/tacsort.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 TACSORT (backlog F3, CRV-02): the tac map's declutter clump tests only nearby kept vehicles (screen grid per side), same result as the full scan. Reader fps/v70/tacsort/tacsort.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_TACSORT_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "tacsort_v70": true
++ }
++}
+diff --git a/fps/v66/desert/tacmap3d.gd b/fps/v66/desert/tacmap3d.gd
+index ae16551b..0ef42672 100644
+--- a/fps/v66/desert/tacmap3d.gd
++++ b/fps/v66/desert/tacmap3d.gd
+@@ -9,6 +9,7 @@
+ ## one line mesh for the stalks. While it covers the screen the game world is not drawn (it still runs). Fiction: a video game.
+ extends Control
+ 
++const TacSortV70 := preload("res://fps/v70/tacsort/tacsort.gd")   # V70 TACSORT (backlog F3)
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const Loader := preload("res://sim/v66/desert/loader.gd")
+ const Contacts := preload("res://fps/v66/desert/tacmap3d_contacts.gd")
+@@ -902,6 +903,61 @@ func _warm() -> void:
+ 		sv.render_target_update_mode = SubViewport.UPDATE_DISABLED
+ 
+ 
++## DECLUTTER clump (moved out of _update_units, same rule): cands sorted biggest first; each one at its size floor that overlaps an earlier KEPT one of
++## its side on screen folds into the FIRST such kept one (+1 to its n, a [len, into len] pair). V70 TACSORT (tacsort_v70, backlog F3): the kept ones
++## sit in a screen grid per side (cell = the largest possible overlap distance), so each candidate tests only the kept ones in the 3 x 3 cells round it
++## and takes the earliest of those that overlap: the same pick as the full scan (gauge tests/v70tacsort/ri_tacsort.gd). OFF = the old full scan.
++static func clump(cands: Array, ov: float, no_dec: bool, pairs: Array) -> Array:
++	var kept: Array = []
++	if TacSortV70.on() and not no_dec:
++		var maxr := 0.0
++		for c in cands:
++			if c.sp != Vector2.INF:
++				maxr = maxf(maxr, float(c.r))
++		var cell := maxf(1.0, 2.0 * maxr * ov)
++		var grid := {}
++		for c in cands:
++			var best := -1
++			var gx := 0
++			var gy := 0
++			var side := 1 if String(c.inf.side) == "cov" else 0
++			if c.sp != Vector2.INF:
++				gx = int(floorf((c.sp as Vector2).x / cell))
++				gy = int(floorf((c.sp as Vector2).y / cell))
++				if float(c.ks) > 1.001:
++					for dx in [-1, 0, 1]:
++						for dy in [-1, 0, 1]:
++							for idx in grid.get(Vector3i(side, gx + dx, gy + dy), []):
++								var k = kept[idx]
++								if (best < 0 or idx < best) and (k.sp as Vector2).distance_to(c.sp) < (float(k.r) + float(c.r)) * ov:
++									best = idx
++			if best >= 0:
++				var into = kept[best]
++				into.n = int(into.n) + 1
++				pairs.append([float(c.len), float(into.len)])
++				continue
++			kept.append(c)
++			if c.sp != Vector2.INF:
++				var key := Vector3i(side, gx, gy)
++				if not grid.has(key):
++					grid[key] = []
++				grid[key].append(kept.size() - 1)
++		return kept
++	for c in cands:
++		var into = null
++		if not no_dec and c.sp != Vector2.INF and float(c.ks) > 1.001:
++			for k in kept:
++				if k.inf.side == c.inf.side and k.sp != Vector2.INF and (k.sp as Vector2).distance_to(c.sp) < (float(k.r) + float(c.r)) * ov:
++					into = k
++					break
++		if into != null:
++			into.n = int(into.n) + 1
++			pairs.append([float(c.len), float(into.len)])
++			continue
++		kept.append(c)
++	return kept
++
++
+ func _update_units() -> void:
+ 	var L: Dictionary = host.layers
+ 	var counts := {}
+@@ -931,21 +987,9 @@ func _update_units() -> void:
+ 		# DECLUTTER (Costa 28 Nov: "when zoomed out you should show the biggest by size vehicle if they are clumped up"): on each side, a vehicle drawn
+ 		# at its size floor that overlaps a bigger one on screen is folded into it; the biggest stands for the clump and carries a +N count
+ 		cands.sort_custom(func(a, b): return float(a.len) > float(b.len))
+-		var kept: Array = []
+ 		var no_dec := OS.get_environment("TACMAP3D_CONTROL") == "no_declutter"   # gauge control only (TACMAP3D-CLUMP must go red)
+ 		declutter.total = cands.size()
+-		for c in cands:
+-			var into = null
+-			if not no_dec and c.sp != Vector2.INF and float(c.ks) > 1.001:
+-				for k in kept:
+-					if k.inf.side == c.inf.side and k.sp != Vector2.INF and (k.sp as Vector2).distance_to(c.sp) < (float(k.r) + float(c.r)) * float(V.get("clump_overlap", 0.8)):
+-						into = k
+-						break
+-			if into != null:
+-				into.n = int(into.n) + 1
+-				declutter.pairs.append([float(c.len), float(into.len)])
+-				continue
+-			kept.append(c)
++		var kept: Array = clump(cands, float(V.get("clump_overlap", 0.8)), no_dec, declutter.pairs)
+ 		declutter.shown = kept.size()
+ 		for c in kept:
+ 			var inf: Dictionary = c.inf
+diff --git a/fps/v70/tacsort/tacsort.gd b/fps/v70/tacsort/tacsort.gd
+new file mode 100644
+index 00000000..14da101b
+--- /dev/null
++++ b/fps/v70/tacsort/tacsort.gd
+@@ -0,0 +1,24 @@
++## V70 TACSORT (tacsort_v70, backlog F3; CRV-02 "tacmap3d.gd:940 the map sorts candidates against markers on every update").
++## Measured (tests/v70tacsort/ri_tacsort.gd): the sort is cheap; the cost is the DECLUTTER clump loop, every kept vehicle against every candidate
++## (O(N x K)) every frame while the map is open: 0.8 ms at 60 vehicles, 3 ms at 120, 17 ms at 300 (cloud CPU). On: a per-side screen grid, the same
++## pick (TacMap3D.clump). OFF = exactly the old full scan. Default ON in data/v70/tacsort.json; env REACH_TACSORT_V70=off wins. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/tacsort.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_TACSORT_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("tacsort_v70", false)) else 0
++	return _v == 1
+diff --git a/tests/v70tacsort/ri_tacsort.gd b/tests/v70tacsort/ri_tacsort.gd
+new file mode 100644
+index 00000000..2cb39d2d
+--- /dev/null
++++ b/tests/v70tacsort/ri_tacsort.gd
+@@ -0,0 +1,86 @@
++extends SceneTree
++## V70 TACSORT gauge (backlog F3). Fiction: a video game. Test code only. The REAL TacMap3D.clump (fps/v66/desert/tacmap3d.gd) on synthetic candidates.
++##   SAME  300 random sets (N 1..300, both sides, some off screen, some above the size floor, radii 2..120 px): kept list, every +n and every pair
++##         equal to the old full scan (a copy of the 8d973774 loop below). Both arms must PASS.
++##   FAST  N = 120, all on screen at the size floor, 300 frames: mean ms of clump(); bar 1.0 ms (old scan: ~3 ms here). red REACH_TACSORT_V70=off: FAIL
++##   TIME  prints mean ms at N = 30 / 60 / 120 / 300 for the README.
++const TM := preload("res://fps/v66/desert/tacmap3d.gd")
++const TS := preload("res://fps/v70/tacsort/tacsort.gd")
++
++var fails: Array = []
++
++
++func _row(tag: String, ok: bool, msg: String) -> void:
++	print("TACSORT %s %s: %s" % [tag, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails.append(tag)
++
++
++func _cands(n: int, rng: RandomNumberGenerator, wild: bool) -> Array:
++	var out: Array = []
++	for i in n:
++		var sp := Vector2(rng.randf() * 1600.0, rng.randf() * 900.0)
++		if wild and rng.randf() < 0.05:
++			sp = Vector2.INF
++		var big := wild and rng.randf() < 0.15
++		out.append({"id": i, "inf": {"side": "cov" if rng.randf() < 0.5 else "unsc"}, "sp": sp, "ks": 1.0 if big else 2.0,
++			"r": (2.0 + rng.randf() * 118.0) if wild else (6.0 + rng.randf() * 20.0), "len": 4.0 + rng.randf() * 60.0, "n": 0})
++	out.sort_custom(func(a, b): return float(a.len) > float(b.len))
++	return out
++
++
++static func _old(cands: Array, ov: float, pairs: Array) -> Array:
++	var kept: Array = []
++	for c in cands:
++		var into = null
++		if c.sp != Vector2.INF and float(c.ks) > 1.001:
++			for k in kept:
++				if k.inf.side == c.inf.side and k.sp != Vector2.INF and (k.sp as Vector2).distance_to(c.sp) < (float(k.r) + float(c.r)) * ov:
++					into = k
++					break
++		if into != null:
++			into.n = int(into.n) + 1
++			pairs.append([float(c.len), float(into.len)])
++			continue
++		kept.append(c)
++	return kept
++
++
++func _sig(kept: Array, pairs: Array) -> String:
++	var a: Array = []
++	for k in kept:
++		a.append("%d:%d" % [int(k.id), int(k.n)])
++	return ",".join(a) + "|" + str(pairs)
++
++
++func _initialize() -> void:
++	print("TACSORT gauge: switch reads %s (env REACH_TACSORT_V70='%s')" % ["ON" if TS.on() else "OFF", OS.get_environment("REACH_TACSORT_V70")])
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 13
++	var bad := 0
++	var folds := 0
++	for t in 300:
++		var n := 1 + rng.randi() % 300
++		var a := _cands(n, rng, true)
++		var b: Array = a.duplicate(true)
++		var pa: Array = []
++		var pb: Array = []
++		var ka := _old(a, 0.8, pa)
++		var kb: Array = TM.clump(b, 0.8, false, pb)
++		folds += pa.size()
++		if _sig(ka, pa) != _sig(kb, pb):
++			bad += 1
++	_row("SAME", bad == 0, "300 sets, %d differ from the old full scan (%d folds checked)" % [bad, folds])
++	var times := {}
++	for n in [30, 60, 120, 300]:
++		var tot := 0
++		for f in 300:
++			var c := _cands(n, rng, false)
++			var t0 := Time.get_ticks_usec()
++			TM.clump(c, 0.8, false, [])
++			tot += Time.get_ticks_usec() - t0
++		times[n] = tot / 1000.0 / 300.0
++	print("TACSORT TIME %s: N=30 %.3f ms, N=60 %.3f ms, N=120 %.3f ms, N=300 %.3f ms a frame" % ["ON" if TS.on() else "OFF", times[30], times[60], times[120], times[300]])
++	_row("FAST", float(times[120]) < 1.0, "N=120 %.3f ms a frame (bar 1.0)" % times[120])
++	print("TACSORT RESULT %s" % ("PASS" if fails.is_empty() else "FAIL " + " ".join(fails)))
++	quit(0 if fails.is_empty() else 1)
