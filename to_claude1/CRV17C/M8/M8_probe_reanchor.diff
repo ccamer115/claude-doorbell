@@ -1,0 +1,131 @@
+diff --git a/tests/v70drivewall/m8_probe_reanchor.gd b/tests/v70drivewall/m8_probe_reanchor.gd
+new file mode 100644
+index 00000000..3603676b
+--- /dev/null
++++ b/tests/v70drivewall/m8_probe_reanchor.gd
+@@ -0,0 +1,125 @@
++## M8 PROBE (independent review of E1): a refusal re-anchors on the host copy, which vehnet extrapolates (pos + vel x age, age <= extrap_ms) with no collision.
++## Copy of the E1 gauge harness; _send takes the velocity. Expect (as built): the wall is crossed in 3 packets. Original header:
++## DRIVEWALL gauge (CRV17C E1, 13 Dec): the host's check of a joiner's vehicle drive states (T_VDRIVE) against the world.
++## Real fps/v67/vehnet/vehnet.gd _host_drive fed real packets (the joiner's encoding); stand-in vehicle (layer 4 box), stand-in wall (layer 1),
++## stand-in ground tile (layer 1, named DesTile_*), the ground sampler set flat at y 0. Fiction: a video game. Test code only.
++##   DRIVE   20 legal 2 m steps over open ground: none refused, the host's copy follows                         (must hold ON and OFF)
++##   SIDE    20 legal steps 0.3 m beside the wall, parallel: none refused (no invisible wall)                     (ON and OFF)
++##   CREST   a step over a ground-tile hump: not refused (the ground has its own test)                            (ON and OFF)
++##   HANGAR  steps while already 20 m below the ground: not refused (crossing only)                               (ON and OFF)
++##   WALL    one legal-speed 2 m step through a 0.4 m wall: refused, the host keeps its side                      red: accepted
++##   UNDER   one legal-speed step from 1 m above to 5 m below the ground: refused                                 red: accepted
++## Green: env unset (data default ON). Red: REACH_DRIVEWALL_V70=off. Run: godot --headless --path <tree> -s res://tests/v70drivewall/drivewall.gd
++extends SceneTree
++
++const VN_PATH := "res://fps/v67/vehnet/vehnet.gd"
++const T := preload("res://sim/v66/desert/terrain.gd")
++const DW := preload("res://fps/v70/drivewall/drivewall.gd")
++var vn: Node
++var veh: CharacterBody3D
++var seq := 0
++var fails: Array = []
++var rows := 0
++
++
++func _row(name: String, ok: bool, detail: String) -> void:
++	rows += 1
++	print("DRIVEWALL ROW %s %s %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		fails.append(name)
++
++
++func _box(parent: Node, cls, layer: int, pos: Vector3, size: Vector3, nm: String) -> CollisionObject3D:
++	var b: CollisionObject3D = cls.new()
++	b.name = nm
++	b.collision_layer = layer
++	b.collision_mask = 0
++	var cs := CollisionShape3D.new()
++	var sh := BoxShape3D.new()
++	sh.size = size
++	cs.shape = sh
++	b.add_child(cs)
++	parent.add_child(b)
++	b.global_position = pos
++	return b
++
++
++## the joiner's T_VDRIVE as vehnet sends it; returns true if the host took it
++func _send(p: Vector3, vel := Vector3(0, 0, 5)) -> bool:
++	var d: Dictionary = vn.drive[0]
++	d.last_ok_ms = vn.now_ms() - 100   # 0.1 s since the last agreed state (60 Hz drive with loss): jump allowance 50 * 0.1 + 2.5 = 7.5 m
++	seq += 1
++	var b := StreamPeerBuffer.new()
++	b.put_u8(32)
++	b.put_u16(0)
++	b.put_u32(seq)
++	vn._put_state(b, p, Quaternion.IDENTITY, vel)
++	for c in 3:
++		b.put_16(0)
++	b.seek(1)
++	var before: int = vn.drive_refused
++	var anchor = d.last_ok_pos
++	vn._host_drive(2, b)
++	var took: bool = (d.last_ok_pos as Vector3).is_equal_approx(p)
++	return took and vn.drive_refused == before
++
++
++func _place(p: Vector3) -> void:
++	veh.global_position = p
++	var d: Dictionary = vn.drive[0]
++	d.last_ok_pos = p
++	d.pos = p
++	d.corr_until_ms = 0
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++## vehnet host tick, the joiner-driven line (fps/v67/vehnet/vehnet.gd ~409-410): the copy is put ahead of the last state by its velocity, no sweep
++func _tick(age_s: float) -> void:
++	var d: Dictionary = vn.drive[0]
++	var age: float = clampf(age_s, 0.0, float(vn.val("extrap_ms", 200)) / 1000.0)
++	veh.global_transform = Transform3D(Basis(d.rot as Quaternion), (d.pos as Vector3) + (d.vel as Vector3) * age)
++
++
++func _run() -> void:
++	T.loaded = true
++	T.n = 4
++	T.step = 4000.0
++	T.half = 6000.0
++	T.offset_m = 0.0
++	T.code_m = 1.0
++	T.codes = PackedByteArray()
++	T.codes.resize(32)
++	var w := Node3D.new()
++	root.add_child(w)
++	veh = _box(w, CharacterBody3D, 4, Vector3(0, 1, 0), Vector3(2.5, 1.6, 4.5), "Bull") as CharacterBody3D
++	_box(w, StaticBody3D, 1, Vector3(10.0, 2.0, 0.0), Vector3(0.4, 4.0, 20.0), "Wall")   # x 9.8 .. 10.2
++	vn = load(VN_PATH).new()
++	vn.name = "VehNetV67"
++	w.add_child(vn)
++	vn.set_process(false)
++	vn.set_physics_process(false)
++	vn.list = [veh]
++	vn.drive[0] = {"peer": 2, "seq": 0, "pos": Vector3(6, 1, 0), "rot": Quaternion.IDENTITY, "vel": Vector3.ZERO, "spin": Vector3.ZERO, "rx_ms": 0,
++		"last_ok_pos": Vector3(6, 1, 0), "last_ok_ms": 0, "corr_until_ms": 0}
++	veh.global_position = Vector3(6, 1, 0)
++	await physics_frame
++	await physics_frame
++	print("M8PROBE drivewall on=%s extrap_ms=%s" % [DW.on(), str(vn.val("extrap_ms", 200))])
++	# 1. accepted: 9.0 (0.8 m before the wall face), velocity +40 m/s toward the wall (legal: vmax = 30 x 1.5 + 5 = 50)
++	var a := _send(Vector3(9.0, 1, 0), Vector3(40, 0, 0))
++	# 2. 0.2 s with no packet: the host tick puts the copy ahead by vel x age
++	_tick(0.2)
++	print("M8PROBE step1 taken=%s; copy after 0.2 s at x=%.2f (wall 9.8..10.2)" % [a, veh.global_position.x])
++	# 3. any refused state (here a step through the wall): seq consumed, last_ok_pos = the copy's place
++	var b := _send(Vector3(11.0, 1, 0), Vector3(40, 0, 0))
++	var anchor: Vector3 = vn.drive[0].last_ok_pos
++	print("M8PROBE step3 taken=%s refused=%d; re-anchored at x=%.2f (the correction sends the joiner there)" % [b, vn.drive_refused, anchor.x])
++	# 4. the next state, beyond the wall, is judged from the new anchor
++	var c := _send(anchor + Vector3(1.0, 0, 0), Vector3(5, 0, 0))
++	var crossed: bool = anchor.x > 10.2 or (vn.drive[0].last_ok_pos as Vector3).x > 10.2
++	print("M8PROBE step4 taken=%s; host's agreed x=%.2f" % [c, (vn.drive[0].last_ok_pos as Vector3).x])
++	print("M8PROBE RESULT %s" % ("CROSSED (the wall is passed through the re-anchor)" if crossed else "HELD (the host stays on the near side)"))
++	quit(0)
