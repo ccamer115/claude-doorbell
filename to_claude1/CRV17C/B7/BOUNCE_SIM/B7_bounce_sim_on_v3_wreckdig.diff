@@ -1,0 +1,197 @@
+diff --git a/data/v70/wreckdig.json b/data/v70/wreckdig.json
+index 6f5cafd..f4d2b4b 100644
+--- a/data/v70/wreckdig.json
++++ b/data/v70/wreckdig.json
+@@ -26,7 +26,11 @@
+    "dig_max_m": 0.3,
+    "skid": {
+     "slam_pitch_deg_hard": 6.0,
+-    "wob_roll_deg_hard": 8.0
++    "wob_roll_deg_hard": 8.0,
++    "skip_k": 0.12,
++    "skip_k2": 0.0,
++    "skips_max": 1,
++    "_doc_bounce_sim": "B7-BOUNCE-SIM (13 Dec, Costa 17:51Z 'I feel like 8 meters is a bit high'): the old 8.5 m skip was crash.json's scripted rule (touchdown skip_k 0.6 x small skip_x 1.35 x sink), never checked against physics. Rigid-body check (tests/v70wreckdig/bounce_phys.gd, Jolt 240 Hz, gauge skid case 15 m/s sink, 50 m/s along, +/-5 deg): hard ground (restitution 0.25) one hop of ~1.5 m on all five small craft; sand: no hop (and the crash manager already never skips on sand). Scripted hop tuned to match: skip_k 0.12 (gauge measures ~1.6 m incl. the slam pitch-up; tried 0.27 = 2.78 m, 0.18 = 1.98 m, 0.15 = 1.81 m); one hop only (skip_k2 0, skips_max 1). Assumes restitution 0.25: unmeasured, a guess for a metal hull on packed ground."
+    }
+   },
+   "medium": {
+diff --git a/tests/v70wreckdig/bounce_phys.gd b/tests/v70wreckdig/bounce_phys.gd
+new file mode 100644
+index 0000000..db0a384
+--- /dev/null
++++ b/tests/v70wreckdig/bounce_phys.gd
+@@ -0,0 +1,127 @@
++extends SceneTree
++## B7-BOUNCE-SIM (13 Dec 2026): what a rigid hull really does when a disabled small craft hits the ground in the gauge's skid case.
++## Fiction: a video game. The game's own physics engine (Godot 4.7.2 default 3D physics = Jolt), NOT the crash manager's scripted skid.
++##   godot --headless --path . --script res://tests/v70wreckdig/bounce_phys.gd
++## One rigid box per craft (size and mass below: stated assumptions, no masses exist in the game data), dropped onto a flat static slab already
++## at the gauge's skid touchdown: 50 m/s along the ground, 15 m/s down (tests/v70wreckdig skid case), nose down 5 deg, and again nose up 5 deg.
++## Ground: SAND (restitution 0.05, friction 0.7), HARD packed ground/rock (0.25, 0.5), and a deliberately bouncy ceiling (0.40, 0.5).
++## Restitution is the input that decides the rebound: a crumpling airframe on soil keeps little of its sink speed (it is a plastic impact);
++## 0.25 for hard ground is already generous, 0.40 is a ceiling (rubber-tyre territory). The game's scripted rule is 0.6 x 1.35 = 0.81.
++## Prints one BOUNCEPHYS row per craft x ground x pitch: lowest point up (the highest the hull's lowest point rose off the ground after the first
++## contact: the wreck gauge's "rebound"), centre up (centre of mass above where it rests), airborne hops (> 0.3 m),
++## distance to a stop, then the scripted rule's rebound for the same sink for comparison.
++
++const CRAFT := {
++	# id: [length m, height m, width m, mass kg]   (assumptions: sized like the game's hulls, masses from real light attack craft / fighters)
++	"banshee": [9.0, 2.2, 7.0, 4500.0],
++	"seraph": [18.0, 3.0, 14.0, 15000.0],
++	"falcon": [13.0, 3.2, 5.0, 7000.0],
++	"hawk": [14.0, 3.8, 12.0, 9000.0],
++	"sabre": [22.0, 4.0, 12.0, 20000.0],
++}
++const GROUNDS := {"sand": [0.05, 0.7], "hard": [0.25, 0.5], "ceiling": [0.40, 0.5]}
++const SINK := 15.0
++const FWD := 50.0
++const G := 9.8
++
++var _jobs: Array = []
++var _cur = null
++
++
++func _initialize() -> void:
++	Engine.physics_ticks_per_second = 240   # small steps: a 15 m/s contact is resolved over several ticks
++	var only := ""
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("--craft="):
++			only = String(a).trim_prefix("--craft=")
++	for id in CRAFT:
++		if only != "" and id != only:
++			continue
++		for gname in GROUNDS:
++			for pitch in [-5.0, 5.0]:
++				_jobs.append([id, gname, pitch])
++	print("BOUNCEPHYS engine %s, %d runs, physics %d Hz" % [ProjectSettings.get_setting("physics/3d/physics_engine"), _jobs.size(), Engine.physics_ticks_per_second])
++
++
++func _start(job: Array) -> Dictionary:
++	var id: String = job[0]
++	var gp: Array = GROUNDS[job[1]]
++	var dims: Array = CRAFT[id]
++	var world := Node3D.new()
++	root.add_child(world)
++	var gm := PhysicsMaterial.new()
++	gm.bounce = gp[0]
++	gm.friction = gp[1]
++	var ground := StaticBody3D.new()
++	ground.physics_material_override = gm
++	var gs := CollisionShape3D.new()
++	var gb := BoxShape3D.new()
++	gb.size = Vector3(4000, 2, 400)
++	gs.shape = gb
++	ground.add_child(gs)
++	world.add_child(ground)
++	ground.position = Vector3(0, -1, 0)
++	var b := RigidBody3D.new()
++	var bm := PhysicsMaterial.new()
++	bm.bounce = gp[0]
++	bm.friction = gp[1]
++	b.physics_material_override = bm
++	b.mass = dims[3]
++	b.continuous_cd = true
++	b.can_sleep = false
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(dims[2], dims[1], dims[0])   # x width, y height, z length (nose -z)
++	cs.shape = bx
++	b.add_child(cs)
++	world.add_child(b)
++	var basis := Basis(Vector3.RIGHT, deg_to_rad(float(job[2])))
++	# lowest corner just touching: half height x cos + half length x sin
++	var h0: float = float(dims[1]) * 0.5 * cos(deg_to_rad(absf(job[2]))) + float(dims[0]) * 0.5 * sin(deg_to_rad(absf(job[2]))) + 0.02
++	b.global_transform = Transform3D(basis, Vector3(-1800, h0, 0))
++	b.linear_velocity = Vector3(0, -SINK, 0) + Vector3(1, 0, 0) * FWD
++	# nose along +x for the run: turn the box so its length (z) lies along x
++	b.global_transform = Transform3D(Basis(Vector3.UP, -PI * 0.5) * basis, b.global_position)
++	return {"job": job, "world": world, "b": b, "rest_y": float(dims[1]) * 0.5, "x0": b.global_position.x, "t": 0, "max_y": -INF, "hops": 0, "air": false, "contacted": false, "still": 0}
++
++
++func _process(_d: float) -> bool:
++	return false
++
++
++func _physics_process(_d: float) -> bool:
++	if _cur == null:
++		if _jobs.is_empty():
++			print("BOUNCEPHYS-DONE")
++			quit(0)
++			return false
++		_cur = _start(_jobs.pop_front())
++		return false
++	var c: Dictionary = _cur
++	var b: RigidBody3D = c.b
++	c.t += 1
++	var y: float = b.global_position.y
++	var gap: float = y - float(c.rest_y)
++	# the hull's lowest point above the ground (what the wreck gauge calls the rebound): the box's lowest corner
++	var bx: Vector3 = ((b.get_child(0) as CollisionShape3D).shape as BoxShape3D).size * 0.5
++	var bb: Basis = b.global_basis
++	var low: float = y - (absf(bb.x.y) * bx.x + absf(bb.y.y) * bx.y + absf(bb.z.y) * bx.z)
++	if not c.contacted and b.linear_velocity.y > -SINK * 0.9:
++		c.contacted = true
++	if c.contacted:
++		c.max_y = maxf(float(c.max_y), gap)
++		c.max_low = maxf(float(c.get("max_low", 0.0)), low)
++		if not c.air and gap > 0.3 and b.linear_velocity.y > 0.0:
++			c.air = true
++			c.hops += 1
++		elif c.air and gap < 0.1:
++			c.air = false
++	c.still = int(c.still) + 1 if b.linear_velocity.length() < 0.3 else 0
++	if int(c.still) > 60 or int(c.t) > 240 * 30:
++		var job: Array = c.job
++		var scripted := pow(SINK * 0.6 * 1.35, 2) / (2.0 * G)
++		print("BOUNCEPHYS %s ground=%s pitch=%+.0f: lowest point up %.2f m, centre up %.2f m, hops %d, stopped after %.0f m in %.1f s | scripted skid rule (0.6 x 1.35 x sink) %.1f m" % [
++			job[0], job[1], float(job[2]), float(c.get("max_low", 0.0)), maxf(0.0, float(c.max_y)), int(c.hops), b.global_position.x - float(c.x0), float(c.t) / Engine.physics_ticks_per_second, scripted])
++		(c.world as Node).queue_free()
++		_cur = null
++	return false
+diff --git a/tests/v70wreckdig/test_wreckdig.gd b/tests/v70wreckdig/test_wreckdig.gd
+index 67b9b02..dfb2492 100644
+--- a/tests/v70wreckdig/test_wreckdig.gd
++++ b/tests/v70wreckdig/test_wreckdig.gd
+@@ -1,4 +1,6 @@
+ extends SceneTree
++
++const SMALL_SKID_MAX_M := 2.0   # B7-BOUNCE-SIM: physics 1.1-1.6 m (hard ground, one hop); the old scripted skid rule gave 8.5 m
+ ## V70 WRECKDIG gauge (wreckdig_v70). Fiction: a video game. Costa 13 Dec: shot-down enemy dropships bounce around after they hit the ground.
+ ## The game's own craft controller and crash manager on a flat hard slab (the rig of tests/v66/crash/test_crash.gd). Three ways a craft goes down,
+ ## for a small (sabre), medium (spirit, the enemy dropship row) and large (lich) craft, no player aboard:
+@@ -9,7 +11,8 @@ extends SceneTree
+ ## metres slid, metres dug in (how far its lowest point sits below the ground) and, for the skid, the skip count.
+ ##   godot --headless --fixed-fps 60 --script res://tests/v70wreckdig/test_wreckdig.gd -- [--want=on|off]
+ ## want=on  (REACH_WRECKDIG_V70=on or data): PASS = medium and large: 0 bounces in air + fatal, 0 skips, at rest within 9 s, dug in >= 0.1 m;
+-##          small: at most 1 bounce. Prints WRECKDIG: PASS|FAIL.
++##          small: at most 1 bounce, and (B7-BOUNCE-SIM, 13 Dec) the disabled skid's rebound at most SMALL_SKID_MAX_M (2.0 m: a rigid-body check,
++##          tests/v70wreckdig/bounce_phys.gd, gives ~1.5 m on hard ground, the old scripted rule 8.5 m). Prints WRECKDIG: PASS|FAIL.
+ ## want=off (REACH_WRECKDIG_V70=off): the red. PASS here means the old bounce is still there (some medium/large run bounces or skips),
+ ##          i.e. the gauge can see the fault. Prints WRECKDIG-RED: PASS|FAIL.
+ 
+@@ -215,6 +218,7 @@ func _run() -> void:
+ 			res.append(await _case(id, how))
+ 	var bad: Array = []
+ 	var seen_old := false
++	var seen_small_old := false
+ 	for r in res:
+ 		var heavy: bool = String(r.cls) != "small"
+ 		var tag := "%s/%s" % [r.id, r.how]
+@@ -232,11 +236,15 @@ func _run() -> void:
+ 					bad.append(tag + " dug %.2f m" % float(r.dug))
+ 			elif int(r.bounces) > 1:
+ 				bad.append(tag + " bounced %d" % int(r.bounces))
++			elif String(r.how) == "skid" and float(r.rebound) > SMALL_SKID_MAX_M:   # B7-BOUNCE-SIM: physics says ~1.5 m on hard ground
++				bad.append(tag + " rebound %.2f m > %.1f" % [float(r.rebound), SMALL_SKID_MAX_M])
++		if not heavy and String(r.how) == "skid" and float(r.rebound) > SMALL_SKID_MAX_M:
++			seen_small_old = true
+ 	if want == "on":
+ 		var ok: bool = WD.on() and bad.is_empty()
+ 		print("WRECKDIG: %s%s" % ["PASS" if ok else "FAIL ", "" if ok else ("switch off" if not WD.on() else ", ".join(bad))])
+ 		quit(0 if ok else 1)
+ 	else:
+-		var ok2: bool = not WD.on() and seen_old
+-		print("WRECKDIG-RED: %s" % ("PASS (old bounce/skip seen with the switch off)" if ok2 else "FAIL (switch on or no bounce seen)"))
++		var ok2: bool = not WD.on() and (seen_old or seen_small_old)
++		print("WRECKDIG-RED: %s" % ("PASS (old bounce/skip seen with the switch off%s)" % (", incl. the small-craft skid rebound over %.1f m" % SMALL_SKID_MAX_M if seen_small_old else "") if ok2 else "FAIL (switch on or no bounce seen)"))
+ 		quit(0 if ok2 else 1)
