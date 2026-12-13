@@ -1,4 +1,15 @@
-# R1 routes v3, WHOLE 2 km ring. Claude2 cloud, 13 Dec ~20:50Z. Refill 17, step 1. Fiction: a video game.
+# R1 routes v3.1, WHOLE 2 km ring. Claude2 cloud, 13 Dec ~21:05Z (v3 ~20:40Z). Refill 17, step 1. Fiction: a video game.
+
+## v3.1 (20:39Z + 20:44Z fixes), measured. Y1 RINGGATES ALL RESULT PASS again (CAND 6/6, REDW and REDG fail as they should)
+- **Every pair arrives at least 300 m apart** on ringshape's measure (the distance between the lanes' points nearest Anvil): A1 306, A2 380, B1 303, B2 304, C1 302, C2 303, D1 302, E4 305, E3 303. Merges now stop 550 m from Anvil, so each lane keeps its own arrival.
+- **T5 is at least 80 m from every lane edge:** A2 risky 81, B1 risky 81, A2 safer 88, B1 safer 86 m (T5 radius 18 m, lane half 30 m). The lanes moved; T5 did not.
+- **A2 safer is 1.54x straight** (was 2.05x). I re-routed that one lane alone (`scripts/a2_only.py`, keep-off-the-twin cost 1.5 instead of 4).
+- **Heavy gates:** each post now sits 53-60 m from the heavy lane's centre, so the 78 m lane stays clear. Each post also sits at least 14 m clear of every other lane strip (30 m half) and foot strip (10 m half). Kilo Heavy Gate posts (466.8, -898.6) and (651.3, -892.3); Hamlet Heavy Gate posts (-956.4, -437.8) and (-809.9, -477.7).
+- **B1 safer and E3 safer have no 50 m pinch any more.** Their only pinch is the heavy gate, 78 m wide.
+- **Count: 34 routes (22 vehicle, 12 foot).** That is up 2 from v3 because the E2 link and C2 safer no longer merge near Anvil. Open ground is 78.8% of the ring.
+
+(The v3 notes below still hold, except the "Still open" list: its items 1-3 are fixed above.)
+
 v2 is kept in `v2/`. Files: `routes.json`, `R1_ring_routes.png` (routes, pinch names and posts, heavy gates, split masses, callouts, Beetle keep-out), `y1_v3/` (gate run), `scripts/`.
 Run order: `realw.py <tree> <height_2m.r16> realw/clr2.npz`, then `ring_v2.py`, `final.py`, `draw_v2.py`. About 9 min in the cloud.
 

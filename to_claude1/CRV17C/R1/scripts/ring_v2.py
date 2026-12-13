@@ -27,6 +27,9 @@ _rw = np.load(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), 'realw
 _o = int((float(_rw['half']) - B - 2.0) / 2.0)
 def _pool(a2): a2 = a2[_o:_o + 2 * n, _o:_o + 2 * n]; return np.minimum(np.minimum(a2[0::2, 0::2], a2[1::2, 0::2]), np.minimum(a2[0::2, 1::2], a2[1::2, 1::2])).astype(np.float64)
 clr_v = _pool(_rw['wraith']); clr_f = _pool(_rw['soldier'])
+# v3.1: T5 (528, -1133) keep-out for lanes: centreline >= 128 m from its centre = 18 m tor + 80 m + 30 m lane half; clearance counts from a 114 m disc
+_ti, _tj = np.mgrid[0:n, 0:n]; _dT5 = np.hypot(-B + _tj * S - 528.0, -B + _ti * S + 1133.0)
+clr_v = np.minimum(clr_v, np.maximum(0.0, _dT5 - 114.0))
 # pads are kept as they are: no route inside a pad except its end point
 padmask = np.zeros_like(OCC)
 I, J = np.mgrid[0:n, 0:n]; X = -B + J * S; Z = -B + I * S
@@ -298,10 +301,10 @@ for aid, pocket, title, a, pname in EDGES:
             near = near_mask(rr['_P'], 150.0) & (np.hypot(X - a[0], Z - a[1]) > 250); cs[near & (cs < INF)] += 4.0
             _, Ps, _ = build(cs, a, b2, 1.22 * Lr, 'vehicle')
             L2 = plen(Ps); g = arrive_gap(rr['_P'], Ps)
-            ok = (L2 <= 2.0 * st2, g >= 300.0, L2 >= 1.2 * Lr)
-            sc = (sum(ok), -L2)
+            ok = (L2 <= 1.95 * st2, g >= 300.0, L2 >= 1.2 * Lr)
+            sc = (ok[0] and ok[1], ok[2], -L2)        # 2x cap and the 300 m arrival are hard rules
             if best is None or sc > best[0]: best = (sc, Ps, b2)
-        if best[0][0] == 3: break
+        if best[0][0] and best[0][1]: break
     best = (None, best[1], best[2])
     make(aid, pocket, title, 'safer', 'vehicle', best[1], a, best[2], pname)
     Pf = foot_build(foot_cost(rr['_P'], a, b), a, b, Lr)
@@ -315,6 +318,7 @@ def merge_mode(mode, order_key):
         P = r['_P'].copy(); s_ = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]; own = np.ones(len(P), bool); r['merged_with'] = []
         for k in kept:
             K = k['_P']; t = cKDTree(K); d, q = t.query(P); near = d < 100.0
+            if mode == 'vehicle': near &= np.hypot(P[:, 0], P[:, 1]) > 550.0     # v3.1: lanes keep their own Anvil arrivals (pairs >= 300 m apart)
             lab, nl = ndi.label(near)
             for g in range(1, nl + 1):
                 idx = np.flatnonzero(lab == g)

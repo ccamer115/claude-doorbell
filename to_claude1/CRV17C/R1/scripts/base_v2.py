@@ -27,6 +27,9 @@ _rw = np.load(os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), 'realw
 _o = int((float(_rw['half']) - B - 2.0) / 2.0)
 def _pool(a2): a2 = a2[_o:_o + 2 * n, _o:_o + 2 * n]; return np.minimum(np.minimum(a2[0::2, 0::2], a2[1::2, 0::2]), np.minimum(a2[0::2, 1::2], a2[1::2, 1::2])).astype(np.float64)
 clr_v = _pool(_rw['wraith']); clr_f = _pool(_rw['soldier'])
+# v3.1: T5 (528, -1133) keep-out for lanes: centreline >= 128 m from its centre = 18 m tor + 80 m + 30 m lane half; clearance counts from a 114 m disc
+_ti, _tj = np.mgrid[0:n, 0:n]; _dT5 = np.hypot(-B + _tj * S - 528.0, -B + _ti * S + 1133.0)
+clr_v = np.minimum(clr_v, np.maximum(0.0, _dT5 - 114.0))
 # pads are kept as they are: no route inside a pad except its end point
 padmask = np.zeros_like(OCC)
 I, J = np.mgrid[0:n, 0:n]; X = -B + J * S; Z = -B + I * S

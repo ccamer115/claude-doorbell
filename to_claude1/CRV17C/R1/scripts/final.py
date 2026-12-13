@@ -115,14 +115,26 @@ for rid in ('B1-safer', 'E3-safer'):
     win = np.flatnonzero((rad >= 600) & (rad <= 1500) & (np.abs(s - r['_pk'] * 0 - s[r['_pk']]) > 200))
     cand = [k for k in win if w[k] >= 80.0]
     k = int(min(cand, key=lambda k: (Rr[k] > 300, abs(rad[k] - 1000)))) if cand else int(win[np.argmax(w[win])])
-    nv = normal(P, k); posts = []
-    for ds, side in ((-50.0, 1), (50.0, -1)):
-        kk = min(len(P) - 1, max(0, int(np.searchsorted(s, s[k] + ds)))); nv2 = normal(P, kk); c = P[kk] + side * nv2 * (39.0 + 14.0)
-        posts.append({'x': round(float(c[0]), 1), 'z': round(float(c[1]), 1), 'y_ground': round(hy(*c), 1), 'footprint_radius_m': 14})
+    posts = []
+    for ds0, side in ((-50.0, 1), (50.0, -1)):
+        best = None
+        for ds in (ds0, ds0 * 1.3, ds0 * 0.7, ds0 * 1.6):
+            for lat in (53.0, 60.0, 70.0, 85.0):
+                kk = min(len(P) - 1, max(0, int(np.searchsorted(s, s[k] + ds)))); c = P[kk] + side * normal(P, kk) * lat
+                own = float(np.min(np.hypot(*(P - c).T)))                       # heavy lane: >= 39 m half + 14 m post
+                oth = min([float(np.min(np.hypot(*(q['_P'] - c).T))) - (30.0 if q['mode'] == 'vehicle' else 10.0) for q in routes if q is not r] + [1e9])
+                ok = own >= 53.0 and oth >= 14.0
+                if ok: best = (c, own, oth); break
+                if best is None or min(own - 53.0, oth - 14.0) > min(best[1] - 53.0, best[2] - 14.0): best = (c, own, oth)
+            if best and best[1] >= 53.0 and best[2] >= 14.0: break
+        c = best[0]
+        posts.append({'x': round(float(c[0]), 1), 'z': round(float(c[1]), 1), 'y_ground': round(hy(*c), 1), 'footprint_radius_m': 14, 'heavy_lane_centre_m': round(best[1], 1), 'clear_of_other_strips_m': round(best[2], 1)})
     hg = {'route': rid, 'name': 'Kilo Heavy Gate' if rid.startswith('B') else 'Hamlet Heavy Gate', 'x': round(float(P[k, 0]), 1), 'z': round(float(P[k, 1]), 1), 'at_m': round(float(s[k])),
-          'from_anvil_m': round(float(rad[k])), 'open_width_today_m': round(float(w[k]), 1), 'design_width_m': [75, 80], 'posts': posts, 'stagger_m': 100.0, 'look': 'two heavy hull/rock buttresses, offset',
+          'from_anvil_m': round(float(rad[k])), 'open_width_today_m': round(float(w[k]), 1), 'design_width_m': [78, 78], 'posts': posts, 'stagger_m': 100.0, 'look': 'two heavy hull/rock buttresses, offset',
           'note': 'for heavy vehicles; nothing else (no F4 cover, no callouts) inside it'}
     heavy.append(hg); r['heavy_gate'] = hg
+    r['pinch'] = {'name': hg['name'], 'x': hg['x'], 'z': hg['z'], 'y': round(hy(hg['x'], hg['z']), 1), 'at_m': hg['at_m'], 'from_anvil_m': hg['from_anvil_m'], 'open_width_today_m': hg['open_width_today_m'],
+                  'design_width_m': [78, 78], 'gap_m': 78.0, 'posts': hg['posts'], 'look': hg['look'], 'formed_by': 'the heavy gate is this lane\'s only pinch (no 50 m pinch: Beetle-size movers use it)', 'status': 'TO BUILD'}
 # ---------- Titan Beetle keep-out (20:15Z): no ring piece inside r 525 m between game angles 355 and 95 deg (0 = east, 90 = south)
 def in_beetle(x, z):
     a = math.degrees(math.atan2(z, x)) % 360; return math.hypot(x, z) < 525.0 and (a >= 355.0 or a <= 95.0)

@@ -159,10 +159,10 @@ for aid, pocket, title, a, pname in EDGES:
             near = near_mask(rr['_P'], 150.0) & (np.hypot(X - a[0], Z - a[1]) > 250); cs[near & (cs < INF)] += 4.0
             _, Ps, _ = build(cs, a, b2, 1.22 * Lr, 'vehicle')
             L2 = plen(Ps); g = arrive_gap(rr['_P'], Ps)
-            ok = (L2 <= 2.0 * st2, g >= 300.0, L2 >= 1.2 * Lr)
-            sc = (sum(ok), -L2)
+            ok = (L2 <= 1.95 * st2, g >= 300.0, L2 >= 1.2 * Lr)
+            sc = (ok[0] and ok[1], ok[2], -L2)        # 2x cap and the 300 m arrival are hard rules
             if best is None or sc > best[0]: best = (sc, Ps, b2)
-        if best[0][0] == 3: break
+        if best[0][0] and best[0][1]: break
     best = (None, best[1], best[2])
     make(aid, pocket, title, 'safer', 'vehicle', best[1], a, best[2], pname)
     Pf = foot_build(foot_cost(rr['_P'], a, b), a, b, Lr)
@@ -176,6 +176,7 @@ def merge_mode(mode, order_key):
         P = r['_P'].copy(); s_ = np.r_[0, np.cumsum(np.hypot(*np.diff(P, axis=0).T))]; own = np.ones(len(P), bool); r['merged_with'] = []
         for k in kept:
             K = k['_P']; t = cKDTree(K); d, q = t.query(P); near = d < 100.0
+            if mode == 'vehicle': near &= np.hypot(P[:, 0], P[:, 1]) > 550.0     # v3.1: lanes keep their own Anvil arrivals (pairs >= 300 m apart)
             lab, nl = ndi.label(near)
             for g in range(1, nl + 1):
                 idx = np.flatnonzero(lab == g)
