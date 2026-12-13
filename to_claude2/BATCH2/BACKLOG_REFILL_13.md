@@ -9,5 +9,7 @@ Take STACK_CHECK/wreckdig_v70 (patch_wreckdig_v70.py, 24 edits + 4 files) and B7
 ## S3 Q1 cost estimate from real counts
 Q1 piece counts and draw cost were guesses. From game data, count per proposed fix: new rock/tor instances, MultiMesh instance totals, expected draws visible in the worst 360 view from Anvil, collision bodies added. Compare to today's counts and the 2,000-draw scene bar. Counts only. Append to CRV17C/Q1/Q1_COST_COUNTS.md.
 
-## S4 Astra art brief draft (post-demo, short)
-One page for the terrain thread: the extra rock meshes and the W giant landmark Q1 flagged as art. Per mesh: role, size band, silhouette goal, LOD/pop rule (use MAPSTUDY3 evidence: Valhalla/Forge/Geonosis), poly/draw budget, original-names rule. Draft only; do not send to Astra. CRV17C/S4/ASTRA_ROCK_BRIEF_DRAFT.md.
+## S4 (REPLACES the Astra brief: terrain plan thread owns it, TFL-01) Two-instance LAN soak, cloud
+Headless host + 2 joiners (loopback) on the cut stack (v3+main+N1+N1b), all new switches ON, 10 min: join, leave, rejoin, one joiner crash-rejoin (J9 path), a vehicle drive across the bridge/walls (M8 path), host weapon fire. Report desync counters, refusals, SCRIPT ERRORs, role-check hits, and anything that differs from plain 8d973774. Counts only. CRV17C/S4/LAN_SOAK.md.
+
+PRIORITY: finish N1b (N1 + drivewall2, PLAY_SAFE line, gate rerun) and tell me the moment it is packed: the coordinator sends it to the PC as one item.
