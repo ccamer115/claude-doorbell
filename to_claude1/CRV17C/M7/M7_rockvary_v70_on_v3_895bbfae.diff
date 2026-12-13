@@ -1,0 +1,390 @@
+diff --git a/data/v70/rockvary.json b/data/v70/rockvary.json
+new file mode 100644
+index 00000000..d865e0d7
+--- /dev/null
++++ b/data/v70/rockvary.json
+@@ -0,0 +1,20 @@
++{
++ "_comment": "V70 ROCKVARY (CRV17C M7, MONDAY; terrain feel from L5 audit + MAPSTUDY-2 Boulder Beach numbers). On: each desert boulder gets its own size, height-to-width shape (normal / slab / tall), tilt and a sink, plus one 'hero' boulder in some 16 m clumps (largest allowed size, the rest of that clump smaller) = a size hierarchy. Same meshes, same MultiMesh per cell (draw calls unchanged), same x/z (nav walk grids unchanged: horizontal growth is capped at grow_cap_m per side, inside the bake's footprint pad). Collision follows the drawn rock (rockfit height field or the box scaled and tilted the same way). Outcrops and cliffs are left as they are. Reader fps/v70/rockvary/rockvary.gd. Default ON (MONDAY); env REACH_ROCKVARY_V70=off = byte-identical to base and is the red. lane_clear_m 0 = not used (see CRV17C/M7/README). Fiction: a video game.",
++ "flags": {"rockvary_v70": true},
++ "values": {
++  "scale_min": 0.72,
++  "scale_max": 1.2,
++  "grow_cap_m": 0.5,
++  "height_max": 1.3,
++  "tilt_max_deg": 8.0,
++  "share_slab": 0.25,
++  "share_tall": 0.2,
++  "slab_h": 1.12, "slab_y": 0.68,
++  "tall_h": 0.84, "tall_y": 1.25,
++  "hero_cell_m": 16.0,
++  "hero_share": 0.18,
++  "hero_mates_max": 0.92,
++  "big_m": 8.0,
++  "lane_clear_m": 0.0
++ }
++}
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index 0b8602b6..6e9a0498 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -8,6 +8,7 @@ const View := preload("res://fps/v66/desert/terrain_view.gd")
+ const Collide := preload("res://fps/v66/desert/terrain_collide.gd")
+ const Demo := preload("res://fps/v66/desert/demo_desert.gd")
+ const Loader := preload("res://sim/v66/desert/loader.gd")
++const RockVaryV70 := preload("res://fps/v70/rockvary/rockvary.gd")   # V70 ROCKVARY (rockvary_v70, CRV17C M7)
+ const SpawnHitchV66 := preload("res://fps/v66/spawnhitch/spawnhitch.gd")   # SPAWNHITCH (spawnstagger_v66, unpausecap_v66): waves made one soldier at a time; the unpause catch-up capped
+ const DrawBudget := preload("res://fps/v66/desert/drawbudget.gd")
+ const LiveMerge := preload("res://fps/v66/drawmerge/livemerge.gd")   # J-95 livemerge_v66: a flown, driven or moving vehicle drawn as merged rigid groups
+@@ -521,6 +522,9 @@ func _rocks() -> void:
+ 		mm.instance_count = rows.size()
+ 		for i in rows.size():
+ 			var r: Dictionary = rows[i]
++			if RockVaryV70.on():   # V70 ROCKVARY (rockvary_v70, CRV17C M7): per-rock size, shape, tilt and sink; off: the line below as before
++				mm.set_instance_transform(i, RockVaryV70.xform(r, Vector3.ZERO) * src.transform)
++				continue
+ 			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"]))) * src.transform)
+ 		var mmi := MultiMeshInstance3D.new()
+ 		mmi.multimesh = mm
+@@ -556,6 +560,9 @@ func _rock_cells(src: MeshInstance3D, rows: Array) -> void:
+ 		mm.instance_count = list.size()
+ 		for i in list.size():
+ 			var r: Dictionary = list[i]
++			if RockVaryV70.on():   # V70 ROCKVARY (rockvary_v70, CRV17C M7): same cell, the rock's own size, shape, tilt and sink; off: as before
++				mm.set_instance_transform(i, RockVaryV70.xform(r, org) * src.transform)
++				continue
+ 			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"])) - org) * src.transform)
+ 		var mmi := MultiMeshInstance3D.new()
+ 		mmi.name = "RockCell_%s_%d_%d" % [String(src.mesh.resource_name).left(12), k.x, k.y]
+@@ -586,8 +593,13 @@ func _rock_bodies() -> void:
+ 			add_child(b)
+ 			b.position = Vector3(float(r["x"]), float(r["y"]), float(r["z"]))
+ 			b.rotation.y = float(r["yaw"])
++			var rv70 := RockVaryV70.on()   # V70 ROCKVARY (rockvary_v70, CRV17C M7): the body takes the drawn rock's yaw + tilt + sink, the shape its size
++			if rv70:
++				b.transform = RockVaryV70.body_xform(r)
+ 			var rf68 = load("res://fps/v68/rockfit/rockfit.gd").shape_node(String(r["mesh"]))   # V68 ROCKFIT (rockfit_v68): the drawn rock's top, not one tall box (off: null)
+ 			if rf68 != null:
++				if rv70:
++					RockVaryV70.fit_shape(r, rf68)
+ 				b.add_child(rf68)
+ 				rock_bodies[i] = b
+ 				continue
+@@ -597,6 +609,8 @@ func _rock_bodies() -> void:
+ 			bx.size = Vector3(float(dm[0]) * 0.85, float(dm[1]), float(dm[2]) * 0.85)
+ 			cs.shape = bx
+ 			cs.position = Vector3(0, float(dm[1]) * 0.5, 0)
++			if rv70:
++				RockVaryV70.fit_shape(r, cs)
+ 			b.add_child(cs)
+ 			rock_bodies[i] = b
+ 	for i in rock_bodies.keys():
+diff --git a/fps/v70/rockvary/rockvary.gd b/fps/v70/rockvary/rockvary.gd
+new file mode 100644
+index 00000000..0e6f3820
+--- /dev/null
++++ b/fps/v70/rockvary/rockvary.gd
+@@ -0,0 +1,154 @@
++## V70 ROCKVARY (switch rockvary_v70, CRV17C M7, MONDAY). Costa 13 Dec: the desert rocks "are identical and repeat in patterns".
++## L5 audit (CRV17C/L5): 97.6 % of the 27,527 Rim rocks are 3 boulder meshes, always scale 1.0 and upright (yaw only); 40 % have a same-mesh
++## twin within 10 m; no tiling. MAPSTUDY-2 (Boulder Beach, measured): 19 rock models in 2 sizes, unique yaw each, clumps of ~3 around a bigger one.
++## On: every boulder (longest side < big_m) gets a per-rock size, a shape family (normal / slab = wider+lower / tall = narrower+higher), a tilt
++## up to tilt_max_deg about a random level axis, and a sink so the lifted edge stays in the sand. In hero_share of the 16 m clumps one boulder is
++## the hero (largest allowed size) and its mates are kept smaller (size hierarchy). All values are a hash of the rock's x/z: same on every machine
++## and every boot, nothing stored. Never moves x/z and never grows a rock by more than grow_cap_m per side, so the baked walk grids (footprint
++## + half-cell pad, bake_nav.py) still hold; the MultiMesh cells and draw calls are unchanged (same meshes, same cell keys).
++## Collision follows the drawn rock: the body gets the same yaw+tilt, the rockfit height field is scaled the same (one shape per mesh and
++## height/width ratio), the old box is scaled the same. Outcrops and cliffs: untouched. Off = the base code path, byte for byte.
++## Env REACH_ROCKVARY_V70=on|off wins over data/v70/rockvary.json. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/rockvary.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _vals: Dictionary = {}
++static var _hf: Dictionary = {}   ## rockfit shapes per mesh + height ratio
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_ROCKVARY_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = _data()
++			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("rockvary_v70", false)) else 0
++	return _v == 1
++
++
++static func _data():
++	return JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++
++
++static func val(k: String, dflt: float) -> float:
++	if _vals.is_empty():
++		var d = _data()
++		_vals = d.get("values", {}) if d is Dictionary else {}
++		if _vals.is_empty():
++			_vals = {"_none": true}
++	return float(_vals.get(k, dflt))
++
++
++## 0..1 from the rock's x/z and a salt (integer mix; no engine hash, so the same on every build)
++static func _u(x: float, z: float, salt: int) -> float:
++	var h: int = (int(round(x * 8.0)) * 73856093) ^ (int(round(z * 8.0)) * 19349663) ^ (salt * 83492791)
++	h = (h ^ (h >> 13)) * 1274126177
++	h = h ^ (h >> 16)
++	return float(h & 0xFFFFFF) / 16777216.0
++
++
++## The look of one rock: {"h": horizontal scale, "y": height scale, "axis": tilt axis (level), "tilt": rad, "sink": m}. {} = leave it as base.
++static func pick(r: Dictionary) -> Dictionary:
++	var dm: Array = r.get("dim", [1.0, 1.0, 1.0])
++	var w := minf(float(dm[0]), float(dm[2]))
++	if maxf(float(dm[0]), maxf(float(dm[1]), float(dm[2]))) >= val("big_m", 8.0):
++		return {}
++	var x := float(r["x"])
++	var z := float(r["z"])
++	var lo := val("scale_min", 0.72)
++	var cap := minf(val("scale_max", 1.2), 1.0 + 2.0 * val("grow_cap_m", 0.5) / maxf(float(dm[0]), float(dm[2])))
++	var s := lo + (cap - lo) * _u(x, z, 1)
++	# hero clumps: one boulder per chosen 16 m cell is the biggest, its mates smaller
++	var cm := val("hero_cell_m", 16.0)
++	var cx := floori(x / cm)
++	var cz := floori(z / cm)
++	if _u(float(cx) * 7.0, float(cz) * 7.0, 9) < val("hero_share", 0.18):
++		var hero_pick := _u(float(cx) * 7.0, float(cz) * 7.0, 11)
++		var me := _u(x, z, 12)
++		if absf(me - hero_pick) < 0.12:
++			s = cap
++		else:
++			s = minf(s, val("hero_mates_max", 0.92))
++	var sh := s
++	var sy := s
++	var f := _u(x, z, 2)
++	if f < val("share_slab", 0.25):
++		sh = minf(s * val("slab_h", 1.12), cap)
++		sy = s * val("slab_y", 0.68)
++	elif f < val("share_slab", 0.25) + val("share_tall", 0.2):
++		sh = s * val("tall_h", 0.84)
++		sy = minf(s * val("tall_y", 1.25), val("height_max", 1.3))
++	# tilt leans the top sideways (height x sin): keep growth + lean inside grow_cap_m per side, so the walk grids still hold
++	var half := 0.5 * maxf(float(dm[0]), float(dm[2]))
++	var room := val("grow_cap_m", 0.5) - maxf(0.0, sh - 1.0) * half
++	var tmax := deg_to_rad(val("tilt_max_deg", 8.0))
++	if room <= 0.0:
++		tmax = 0.0
++	else:
++		tmax = minf(tmax, asin(clampf(room / maxf(0.01, sy * float(dm[1])), 0.0, 1.0)))
++	var tilt := tmax * _u(x, z, 3)
++	var ang := TAU * _u(x, z, 4)
++	var axis := Vector3(cos(ang), 0.0, sin(ang))
++	var sink := 0.5 * w * sh * sin(tilt)
++	return {"h": sh, "y": sy, "axis": axis, "tilt": tilt, "sink": sink}
++
++
++## The rock's own transform (before the mesh's src transform), at world position minus org. Off / big rocks: the base expression.
++static func xform(r: Dictionary, org: Vector3) -> Transform3D:
++	var pos := Vector3(float(r["x"]), float(r["y"]), float(r["z"])) - org
++	var base := Basis(Vector3.UP, float(r["yaw"]))
++	if not on():
++		return Transform3D(base, pos)
++	var k := pick(r)
++	if k.is_empty():
++		return Transform3D(base, pos)
++	var b := Basis(k.axis, k.tilt) * base * Basis.from_scale(Vector3(k.h, k.y, k.h))
++	return Transform3D(b, pos - Vector3(0.0, k.sink, 0.0))
++
++
++## The collision body's transform (no scale on a body: yaw + tilt + sink); the shape gets the scale (shape_scale).
++static func body_xform(r: Dictionary) -> Transform3D:
++	var pos := Vector3(float(r["x"]), float(r["y"]), float(r["z"]))
++	var base := Basis(Vector3.UP, float(r["yaw"]))
++	var k := pick(r) if on() else {}
++	if k.is_empty():
++		return Transform3D(base, pos)
++	return Transform3D(Basis(k.axis, k.tilt) * base, pos - Vector3(0.0, k.sink, 0.0))
++
++
++## Scale one rock body's collision shape node like the drawn rock. rockfit height field: uniform node scale x h, heights x (y / h) in a
++## shared shape per (mesh, ratio); box: size and lift scaled. Returns the node (same object).
++static func fit_shape(r: Dictionary, cs: CollisionShape3D) -> CollisionShape3D:
++	var k := pick(r) if on() else {}
++	if k.is_empty() or cs == null:
++		return cs
++	var sh := float(k.h)
++	var ratio := snappedf(float(k.y) / sh, 0.02)
++	if cs.shape is HeightMapShape3D:
++		var key := "%s|%.2f" % [String(r["mesh"]), ratio]
++		if not _hf.has(key):
++			var src := cs.shape as HeightMapShape3D
++			var hm := HeightMapShape3D.new()
++			hm.map_width = src.map_width
++			hm.map_depth = src.map_depth
++			var d := src.map_data.duplicate()
++			for i in d.size():
++				d[i] = d[i] * ratio
++			hm.map_data = d
++			_hf[key] = hm
++		cs.shape = _hf[key]
++		cs.scale = cs.scale * sh
++		cs.position = Vector3(cs.position.x * sh, cs.position.y * sh * ratio, cs.position.z * sh)
++	elif cs.shape is BoxShape3D:
++		var bx := (cs.shape as BoxShape3D).duplicate() as BoxShape3D
++		bx.size = Vector3(bx.size.x * sh, bx.size.y * float(k.y), bx.size.z * sh)
++		cs.shape = bx
++		cs.position = Vector3(cs.position.x * sh, cs.position.y * float(k.y), cs.position.z * sh)
++	return cs
+diff --git a/tests/v70rockvary/rockvary_gauge.gd b/tests/v70rockvary/rockvary_gauge.gd
+new file mode 100644
+index 00000000..cd74078e
+--- /dev/null
++++ b/tests/v70rockvary/rockvary_gauge.gd
+@@ -0,0 +1,143 @@
++## V70 ROCKVARY gauge (CRV17C M7). Run: godot --headless --path . -s tests/v70rockvary/rockvary_gauge.gd
++## Reads the props the game draws (Rim data/v67/desertrim and old data/v66/desert), builds every rock's transform with the SAME functions
++## desert_game_node.gd calls, and checks:
++##  RV-1 variety: distinct (mesh, size, height, tilt) buckets >= 200 (base = one per mesh = 9); same-mesh-same-look twins within 10 m drop
++##  RV-2 draws: x/z of every rock unchanged -> the same rockcell keys per mesh -> the same MultiMesh count (draw calls) as off
++##  RV-3 walk grids: no rock grows (size + tilt lean) by more than grow_cap_m per side; no x/z move
++##  RV-4 collision = drawn: box and rockfit height field scaled like the drawn rock (size and height within 2 %), body tilt = drawn tilt
++##  RV-5 off identity: override off gives exactly the base expression for every rock
++## Uses the env/data switch for RV-1..4 (so REACH_ROCKVARY_V70=off is the red: RV-1 fails). Fiction: a video game.
++extends SceneTree
++
++const RV := preload("res://fps/v70/rockvary/rockvary.gd")
++const RF := preload("res://fps/v68/rockfit/rockfit.gd")
++
++var fails := 0
++
++
++func _check(id: String, ok: bool, msg: String) -> void:
++	print("%s %s  %s" % [id, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++func _rocks(dir: String) -> Array:
++	var pj = JSON.parse_string(FileAccess.get_file_as_string(dir + "props.json"))
++	var out := []
++	for p in pj["props"]:
++		if p["nav"] and String(p["mesh"]) != "":
++			out.append(p)
++	return out
++
++
++func _init() -> void:
++	print("ROCKVARY switch on() = %s (env REACH_ROCKVARY_V70='%s')" % [RV.on(), OS.get_environment("REACH_ROCKVARY_V70")])
++	for dir in ["res://data/v67/desertrim/", "res://data/v66/desert/"]:
++		_one(dir)
++	print("ROCKVARY GAUGE %s (%d fails)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
++
++
++func _one(dir: String) -> void:
++	var rocks := _rocks(dir)
++	print("== %s  rocks %d" % [dir, rocks.size()])
++	var buckets := {}
++	var cells_on := {}
++	var cells_off := {}
++	var moved := 0
++	var worst_grow := 0.0
++	var cap := RV.val("grow_cap_m", 0.5)
++	var cell := 2048.0
++	var looks := []   # [x, z, key]
++	var tilted := 0
++	var varied := 0
++	for r in rocks:
++		var t: Transform3D = RV.xform(r, Vector3.ZERO)
++		var b := t.basis
++		var sx := b.x.length()
++		var sy := b.y.length()
++		var tilt := rad_to_deg(acos(clampf(b.y.normalized().dot(Vector3.UP), -1.0, 1.0)))
++		var key := "%s|%.2f|%.2f|%d" % [r["mesh"], snappedf(sx, 0.05), snappedf(sy, 0.05), int(round(tilt / 2.0))]
++		buckets[key] = true
++		looks.append([float(r["x"]), float(r["z"]), key])
++		if tilt > 0.5:
++			tilted += 1
++		if absf(sx - 1.0) > 0.01 or absf(sy - 1.0) > 0.01:
++			varied += 1
++		var e0 := Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"])))   # base origin (float32 like the game)
++		if t.origin.x != e0.origin.x or t.origin.z != e0.origin.z:
++			moved += 1
++		var dm: Array = r["dim"]
++		var half := 0.5 * maxf(float(dm[0]), float(dm[2]))
++		var grow := (sx - 1.0) * half + sy * float(dm[1]) * sin(deg_to_rad(tilt))
++		worst_grow = maxf(worst_grow, grow)
++		var kk := "%s|%d|%d" % [r["mesh"], floori(float(r["x"]) / cell), floori(float(r["z"]) / cell)]
++		cells_on[kk] = true
++		cells_off[kk] = true
++	# same-look twins within 10 m (grid hash)
++	var grid := {}
++	for i in looks.size():
++		var g := Vector2i(floori(looks[i][0] / 10.0), floori(looks[i][1] / 10.0))
++		if not grid.has(g):
++			grid[g] = []
++		grid[g].append(i)
++	var twins := 0
++	for i in looks.size():
++		var g := Vector2i(floori(looks[i][0] / 10.0), floori(looks[i][1] / 10.0))
++		var found := false
++		for dx in [-1, 0, 1]:
++			for dz in [-1, 0, 1]:
++				for j in grid.get(g + Vector2i(dx, dz), []):
++					if j != i and looks[j][2] == looks[i][2] and Vector2(looks[j][0] - looks[i][0], looks[j][1] - looks[i][1]).length() < 10.0:
++						found = true
++		if found:
++			twins += 1
++	_check("RV-1", buckets.size() >= 200, "distinct mesh/size/height/tilt buckets %d (base 9); varied %d, tilted %d of %d; same-look twin within 10 m %.1f %% (L5 base: 40 %% same mesh)" % [buckets.size(), varied, tilted, rocks.size(), 100.0 * twins / maxf(1, rocks.size())])
++	_check("RV-2", moved == 0 and cells_on.size() == cells_off.size(), "rocks moved in x/z %d; MultiMesh cells (rockcell 2048 m) on %d = off %d" % [moved, cells_on.size(), cells_off.size()])
++	_check("RV-3", worst_grow <= cap + 0.005, "worst growth per side (size + tilt lean) %.3f m <= cap %.2f m" % [worst_grow, cap])
++	# RV-4 collision follows the drawn rock (sample every 97th rock)
++	var bad := 0
++	var n := 0
++	for i in range(0, rocks.size(), 97):
++		var r: Dictionary = rocks[i]
++		var t: Transform3D = RV.xform(r, Vector3.ZERO)
++		var bt: Transform3D = RV.body_xform(r)
++		var dm: Array = r["dim"]
++		var cs := CollisionShape3D.new()
++		var bx := BoxShape3D.new()
++		bx.size = Vector3(float(dm[0]) * 0.85, float(dm[1]), float(dm[2]) * 0.85)
++		cs.shape = bx
++		cs.position = Vector3(0, float(dm[1]) * 0.5, 0)
++		RV.fit_shape(r, cs)
++		var sx := t.basis.x.length()
++		var sy := t.basis.y.length()
++		var got: Vector3 = (cs.shape as BoxShape3D).size
++		if absf(got.x / (float(dm[0]) * 0.85) - sx) > 0.02 * sx or absf(got.y / float(dm[1]) - sy) > 0.02 * sy:
++			bad += 1
++		if (bt.basis.y.normalized() - t.basis.y.normalized()).length() > 1e-3 or (bt.origin - t.origin).length() > 1e-4:
++			bad += 1
++		var hf: CollisionShape3D = RF.shape_node(String(r["mesh"]))
++		if hf != null:
++			var s0 := hf.scale.x
++			var h0: float = (hf.shape as HeightMapShape3D).map_data[(hf.shape as HeightMapShape3D).map_data.size() / 2]
++			RV.fit_shape(r, hf)
++			var h1: float = (hf.shape as HeightMapShape3D).map_data[(hf.shape as HeightMapShape3D).map_data.size() / 2]
++			if absf(hf.scale.x / s0 - sx) > 0.02 * sx or (absf(h0) > 1e-4 and absf((h1 * hf.scale.x) / (h0 * s0) - sy) > 0.02 * sy + 0.02):
++				bad += 1
++		cs.free()
++		if hf != null:
++			hf.free()
++		n += 1
++	_check("RV-4", bad == 0, "collision vs drawn mismatches %d of %d sampled rocks (box + rockfit height field, body tilt)" % [bad, n])
++	# RV-5 off identity
++	var keep := RV.override
++	RV.override = 0
++	var diff := 0
++	for r in rocks:
++		var org := Vector3(1024.0, 0.0, -1024.0)
++		var a: Transform3D = RV.xform(r, org)
++		var e := Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"])) - org)
++		if a != e or RV.body_xform(r) != Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"]))):
++			diff += 1
++	RV.override = keep
++	_check("RV-5", diff == 0, "off path differs from the base expression on %d rocks" % diff)
