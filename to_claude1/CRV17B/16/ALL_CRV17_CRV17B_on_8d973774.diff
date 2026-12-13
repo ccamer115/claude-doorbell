@@ -1,0 +1,1401 @@
+diff --git a/data/v70/survremote.json b/data/v70/survremote.json
+new file mode 100644
+index 00000000..2c0c05ea
+--- /dev/null
++++ b/data/v70/survremote.json
+@@ -0,0 +1,14 @@
++{
++ "_comment": "V70 SURVREMOTE (survremote_v70, CRV17 item 1, CRV-02 review #2/#3): on a LAN host, the survival bosses and the soldier brains also see the joiners (world.remotes), not only the host's player. Titan Beetle aggro (beetle_drive), Dragonfly bomber targets (bomber_pilot + bomberruns: each bomber/pair takes one player near the firebase in turn, host first), Cicada gunners (survdrop: a joiner is a candidate like the host's player), brains.gd: joiner proxies published to the C++ ReachBrainPool like the player (snapshot path) and the hit-box / far-think LOD keeps soldiers near a joiner at full rate (both paths). The soldier-store snapshot path still carries the host's player only (publish_store takes one player; a C++ change). OFF = ac57a0e2/8d973774 exactly. Solo (no joiners) = OFF exactly. Env REACH_SURVREMOTE_V70=on|off wins; REACH_SURVREMOTE_CONTROL=nobody = the red control (on, but no joiner is seen). Reader: fps/v70/survremote/survremote.gd. Fiction: a video game. aatgt_v70 (CRV17 item 2): survnet AUTOSHOT carries a turret missile's target craft (flags bit 32 + one u8) so a joiner's drawn AA missile homes (fortweap.step -> _track); env REACH_AATGT_V70=on|off; off = the old row bytes exactly. survnet_noguns_v70 (CRV17 item 12): survnet._guns() stops looking up the removed SurvBaseGuns node (the chairs are gone; no node of that name is made); env REACH_SURVNET_NOGUNS_V70=on|off; off = the old lookup. drivetop_v70 (CRV17B item 9): vehnet._host_drive's speed cap reads the craft's fastest top over its live tuning and its dropmode HOVER/FLIGHT tables (+ boost tops) for every craft, not only Falcon/Hawk (the old branch, keyed on their _bf66 FLIGHT table); env REACH_DRIVETOP_V70=on|off. vstate_v70 (CRV17B item 7): vehnet sends every Elephant's deploy state (T_VSTATE 46, reliable, on change + every 2 s) so the joiners' copies deploy/stow with the host (roof AA seat + feet follow via seat.sync/arms.sync); a joiner driver's mode key goes to the host; a joiner's copy never spawns; env REACH_VSTATE_V70=on|off. vsync8_v70 (CRV17B item 8, needs vstate_v70's T_VSTATE path): the host also sends each Cobra/Badger's CobraLock state (kind 2) and each craft's EngV66 engine hp/out (kind 3) on change + every 2 s; the joiner's copy takes them; a joiner driver's lock key goes to the host; env REACH_VSYNC8_V70=on|off. WalkerV65 not covered.",
++ "flags": {
++  "survremote_v70": true,
++  "aatgt_v70": true,
++  "survnet_noguns_v70": true,
++  "drivetop_v70": true,
++  "vstate_v70": true,
++  "vsync8_v70": true
++ },
++ "values": {
++  "beetle_air_agl_m": 15.0
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v66/brains/brains.gd b/fps/v66/brains/brains.gd
+index 9f2c1e49..7fde43f6 100644
+--- a/fps/v66/brains/brains.gd
++++ b/fps/v66/brains/brains.gd
+@@ -5,6 +5,7 @@
+ ## Data: data/v66/brains.json (the one reader is this file). Env REACH_BRAINTHREADS_V66 / REACH_BRAINLOCKSTEP_V66 = on|off.
+ ## Fiction: a video game.
+ extends RefCounted
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 SURVREMOTE
+ 
+ const PATH := "res://data/v66/brains.json"
+ const CLASS_NAME := "ReachBrainPool"
+@@ -144,6 +145,19 @@ static func on_tick(d: Node, tick: int) -> void:
+ 		ex.append_array(PackedFloat32Array([pc.x, pc.y, pc.z, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.0]))
+ 		seen.append_array(PackedInt32Array([0, -1, -1, -1, -1, -1, -1, -1, -1]))
+ 		nodes[int(pp.id)] = pp
++	if d.include_player and pp != null:   # V70 SURVREMOTE: the joiners' proxies go in like the player (LOD, squad contacts, friend in line)
++		for rp in SurvRemote.proxies(""):
++			if rp == null or not is_instance_valid(rp) or not bool(rp.alive) or nodes.has(int(rp.id)) and nodes[int(rp.id)] != rp:
++				continue
++			var rtm := String(rp.team)
++			if not tcode.has(rtm):
++				tcode[rtm] = tcode.size()
++			ids.append(int(rp.id)); teams.append(int(tcode[rtm])); sq.append(-1); al.append(1); pos.append((rp as Node3D).global_position); fac.append(Vector2.ZERO)
++			var rc: Vector3 = rp.chest_pos()
++			ex.append_array(PackedFloat32Array([rc.x, rc.y, rc.z, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.0]))
++			seen.append_array(PackedInt32Array([0, -1, -1, -1, -1, -1, -1, -1, -1]))
++			nodes[int(rp.id)] = rp
++			SurvRemote.stats.brain_published += 1
+ 	rec.pool.publish(tick, ids, teams, sq, al, pos, fac, ex, seen)
+ 	stats.published += 1
+ 	if flag("brainlockstep_v66"):   # CHECKS ONLY (golden soldier_trace, ovh/fps lanes): wait for this tick's answers so a seed replays exactly
+@@ -285,6 +299,9 @@ static func pose_due(d: Node, s: Node) -> bool:
+ 	var near_m: float = float(value("hitlod_near_m", 250.0))
+ 	if d2 < 0.0 or d2 <= near_m * near_m:
+ 		return true
++	if SurvRemote.on() and SurvRemote.nearest_d2((s as Node3D).global_position) <= near_m * near_m:   # V70 SURVREMOTE: a joiner near him (any path)
++		SurvRemote.stats.lod_kept += 1
++		return true
+ 	var every: int = maxi(1, int(value("hitlod_every", 10)))
+ 	if (int(rec.tick) + int(s.id)) % every == 0:
+ 		return true
+@@ -302,6 +319,9 @@ static func far_think(d: Node, s: Node, think_t: float) -> float:
+ 	var m: float = float(value("farthink_m", 300.0))
+ 	if d2 < 0.0 or d2 <= m * m:
+ 		return think_t
++	if SurvRemote.on() and SurvRemote.nearest_d2((s as Node3D).global_position) <= m * m:   # V70 SURVREMOTE: a joiner near him (any path)
++		SurvRemote.stats.lod_kept += 1
++		return think_t
+ 	stats.far_thinks += 1
+ 	return maxf(think_t, float(value("farthink_s", 1.0)))
+ 
+diff --git a/fps/v66/cobralock/lock.gd b/fps/v66/cobralock/lock.gd
+index ee32c0b0..a040c802 100644
+--- a/fps/v66/cobralock/lock.gd
++++ b/fps/v66/cobralock/lock.gd
+@@ -97,7 +97,8 @@ static func tick(v: Node, dt: float, cmd: Dictionary) -> Dictionary:
+ 	var cfg: Dictionary = s.cfg
+ 	s["note_t"] = float(s.note_t) + dt
+ 	if _player_driver(v) and InputMap.has_action(ACTION) and Input.is_action_just_pressed(ACTION) and L.control() != "nokey":
+-		_toggle(v, s)
++		if not (load("res://fps/v70/survremote/survremote.gd").sw("vsync8_v70") and load("res://fps/v67/vehnet/vehnet.gd").vstate_request(v, 2)):   # CRV17B item 8: a LAN joiner asks the host
++			_toggle(v, s)
+ 	match String(s.state):
+ 		"deploying":
+ 			_seek(s, minf(float(s.pos) + dt, float(cfg.get("lock_s", 3.66))))
+diff --git a/fps/v66/elephantdeploy/deploy.gd b/fps/v66/elephantdeploy/deploy.gd
+index 746ddbcc..78ccee7d 100644
+--- a/fps/v66/elephantdeploy/deploy.gd
++++ b/fps/v66/elephantdeploy/deploy.gd
+@@ -139,7 +139,8 @@ static func tick(v: Node, dt: float, cmd: Dictionary) -> Dictionary:
+ 	if String(s.state) != "destroyed" and VehDmg.wrecked(v):
+ 		s["state"] = "destroyed"
+ 	if _player_driver(v) and InputMap.has_action(ACTION) and Input.is_action_just_pressed(ACTION):
+-		toggle(v)
++		if not load("res://fps/v67/vehnet/vehnet.gd").vstate_request(v):   # CRV17B item 7: a LAN joiner asks the host (false = off / not a joiner)
++			toggle(v)
+ 	match String(s.state):
+ 		"deploying":
+ 			_pose(s, float(s.pos) + dt / maxf(0.1, float(cfg.get("deploy_s", 5.0))))
+@@ -152,7 +153,7 @@ static func tick(v: Node, dt: float, cmd: Dictionary) -> Dictionary:
+ 			if float(s.pos) <= 0.0:
+ 				s["state"] = "stowed"
+ 		"deployed":
+-			if L.spawn_on():
++			if L.spawn_on() and not _net_copy():
+ 				_spawn_tick(v, s, dt)
+ 	if L.spawn_on() and L.control() == "spawnstowed" and String(s.state) == "stowed":
+ 		_spawn_tick(v, s, dt)   # RED CONTROL: spawning while stowed (ED-NOSPAWN must FAIL)
+@@ -443,3 +444,8 @@ static func map_label(v: Node) -> String:
+ 	if String(s.state) == "deployed":
+ 		return "DEPLOYED · SPAWN" if spawn_block(v) == "" else "DEPLOYED · BLOCKED"
+ 	return ""
++
++
++## CRV17B item 7 (vstate_v70): on a LAN joiner the Elephant is the host's: its copy never spawns squads / vehicles (the host's come over the net)
++static func _net_copy() -> bool:
++	return load("res://fps/v70/survremote/survremote.gd").sw("vstate_v70") and load("res://fps/v67/net/loader.gd").is_client()
+diff --git a/fps/v67/survdrop/survdrop.gd b/fps/v67/survdrop/survdrop.gd
+index ac8574a2..8e824731 100644
+--- a/fps/v67/survdrop/survdrop.gd
++++ b/fps/v67/survdrop/survdrop.gd
+@@ -12,6 +12,7 @@
+ ##          recovers); bank and pitch from what his stick asks; throttle wanders; faster (speed_scale). Fades out on the approach: arrival unchanged.
+ ## Views (Rule 10): the first-person game, where the survival run exists. Nothing under sim/ reads this. Fiction: a video game.
+ extends RefCounted
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 SURVREMOTE
+ 
+ const PATH := "res://data/v67/survdrop.json"
+ const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
+@@ -669,7 +670,7 @@ static func _track_bolts(p, s: St, d) -> void:
+ 			stats["bolts_expired"] = int(stats.get("bolts_expired", 0)) + 1
+ 			continue
+ 		var tp: Vector3 = e[3]
+-		if String(e[1]) in ["player", "marine"] and e[2] != null and is_instance_valid(e[2]):
++		if String(e[1]) in ["player", "marine", "remote"] and e[2] != null and is_instance_valid(e[2]):
+ 			tp = (e[2] as Node3D).global_position + Vector3(0.0, 1.0, 0.0)
+ 		var miss := (b.pos as Vector3).distance_to(tp)
+ 		stats["impacts"] = int(stats.get("impacts", 0)) + 1
+@@ -737,6 +738,9 @@ static func _pick(p, s: St, mz: Vector3, g: Dictionary, d) -> void:
+ 	if pl != null and is_instance_valid(pl) and (vit == null or float(vit.get("health")) > 0.0) and not _c("noplayer"):   # noplayer / nomarine: gauge-only controls
+ 		var pp := _player_pos(game)
+ 		cands.append(["player", pl, pp, 1.0 / maxf(0.1, float(g.get("prefer_player", 1.6)))])
++	if not _c("noplayer"):
++		for b in SurvRemote.bodies():   # V70 SURVREMOTE: a joiner is a candidate like the host's player
++			cands.append(["remote", b, (b as Node3D).global_position + Vector3(0.0, 1.0, 0.0), 1.0 / maxf(0.1, float(g.get("prefer_player", 1.6)))])
+ 	var n := 0
+ 	for o in d.soldiers:
+ 		if o == null or not is_instance_valid(o) or not bool(o.alive) or String(o.team) != "unsc" or _c("nomarine"):
+@@ -770,6 +774,8 @@ static func _pick(p, s: St, mz: Vector3, g: Dictionary, d) -> void:
+ 	s.tgt_kind = bk
+ 	s.tgt = bo
+ 	s.tgt_pos = bp
++	if bk == "remote":
++		SurvRemote.stats.cicada_on_remote += 1
+ 
+ 
+ static func _player_pos(game) -> Vector3:
+@@ -783,7 +789,7 @@ static func _tpos(p, s: St) -> Vector3:
+ 	match s.tgt_kind:
+ 		"player":
+ 			return _player_pos(p.surv.game)
+-		"marine":
++		"marine", "remote":
+ 			if s.tgt != null and is_instance_valid(s.tgt):
+ 				return (s.tgt as Node3D).global_position + Vector3(0.0, 1.0, 0.0)
+ 	return s.tgt_pos
+diff --git a/fps/v67/survival/beetle_drive.gd b/fps/v67/survival/beetle_drive.gd
+index 0a2640ad..a091b1ac 100644
+--- a/fps/v67/survival/beetle_drive.gd
++++ b/fps/v67/survival/beetle_drive.gd
+@@ -5,6 +5,7 @@
+ ## fire_r_m. Team: Amalgam ('cov', VEHDMG's crew rule: Amalgam rounds and bombs do not hurt it). Killed: VEHDMG's explode and wreck (the crash lane's fade).
+ ## Fiction: a video game.
+ extends Node   # a Node: the vehicle's crew_v58 slot is typed Node (fps/actors/rover/controller.gd)
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 SURVREMOTE
+ 
+ const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")
+ 
+@@ -177,6 +178,21 @@ func _target() -> Vector3:
+ 		elif pp.distance_to((v as Node3D).global_position) < 300.0 and _ground_player():   # #121: only a player on foot or in a ground vehicle, within ~300 m
+ 			tp = pp
+ 			_on_player = true
++	if SurvRemote.on():   # V70 SURVREMOTE: a joiner by the same rule (nearest player wins; in the air = agl over beetle_air_agl_m)
++		var vp: Vector3 = (v as Node3D).global_position
++		var best := tp.distance_to(vp) if _on_player else INF
++		var walk := OS.get_environment("REACH_BEETLEWALK_V67") == "on"
++		for b in SurvRemote.bodies():
++			var bp: Vector3 = (b as Node3D).global_position
++			var dd := bp.distance_to(vp)
++			if dd >= (300.0 if walk else 600.0) or dd >= best:
++				continue
++			if walk and bp.y - _g(bp) > float(SurvRemote.value("beetle_air_agl_m", 15.0)):
++				continue
++			best = dd
++			tp = bp
++			_on_player = true
++			SurvRemote.stats.beetle_on_remote += 1
+ 	tp.y = _g(tp)
+ 	return tp
+ 
+diff --git a/fps/v67/survival/bomber_pilot.gd b/fps/v67/survival/bomber_pilot.gd
+index 87813ad1..8c0f1069 100644
+--- a/fps/v67/survival/bomber_pilot.gd
++++ b/fps/v67/survival/bomber_pilot.gd
+@@ -5,6 +5,7 @@
+ ## Shot: disabled or destroyed hands it to the crash lane (dead stick / the destroyed-hull roll); the replacement puts it back on its stand later.
+ ## Fiction: a video game.
+ extends RefCounted
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 SURVREMOTE
+ 
+ const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
+ const BomberRuns := preload("res://fps/v67/survival/bomberruns.gd")   # #124 BOMBERRUNS (bomberruns_v67)
+@@ -123,6 +124,7 @@ func _pick_target() -> void:
+ 			pp = (seat as Node3D).global_position
+ 		if Vector2(pp.x, pp.z).distance_to(Vector2(F.x, F.z)) < 2500.0:
+ 			tp = pp
++	tp = SurvRemote.bomber_pick(tp, F, tp != F, idx + runs)   # V70 SURVREMOTE: the joiners near the firebase take turns with the host
+ 	var a := float(idx) * 2.399 + float(runs) * 1.1
+ 	var j := float(cfg.get("aim_jitter_m", 120.0)) * fposmod(float(idx) * 0.618 + float(runs) * 0.37, 1.0)
+ 	target = Vector3(tp.x + cos(a) * j, 0.0, tp.z + sin(a) * j)
+diff --git a/fps/v67/survival/bomberruns.gd b/fps/v67/survival/bomberruns.gd
+index 35cf9456..e245645e 100644
+--- a/fps/v67/survival/bomberruns.gd
++++ b/fps/v67/survival/bomberruns.gd
+@@ -10,6 +10,7 @@
+ ## speed and acceleration limit, never under min_agl_m. Read by bomber_pilot.gd's tick (one call). Switch: data/v67/survival_waves.json flags.bomberruns_v67,
+ ## env REACH_BOMBERRUNS_V67=on|off. OFF = V67S4 exactly (the level run). OLDMODEL put-back row (force_v66 / reset). Fiction: a video game.
+ extends RefCounted
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 SURVREMOTE
+ 
+ 
+ static var _on := -1
+@@ -61,6 +62,7 @@ static func _plan(p) -> void:
+ 			pp = (seat as Node3D).global_position
+ 		if Vector2(pp.x, pp.z).distance_to(Vector2(F.x, F.z)) < 2500.0:
+ 			tp = pp
++	tp = SurvRemote.bomber_pick(tp, F, tp != F, lead_i / 2 + int(p.runs))   # V70 SURVREMOTE: a pair keeps one target; pairs take turns
+ 	var a := float(lead_i) * 2.399 + float(p.runs) * 1.1
+ 	var j := float(p.cfg.get("aim_jitter_m", 120.0)) * fposmod(float(lead_i) * 0.618 + float(p.runs) * 0.37, 1.0)
+ 	var tgt := Vector3(tp.x + cos(a) * j, 0.0, tp.z + sin(a) * j)
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index d19a4b41..ff1c7b98 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -34,6 +34,12 @@ const T_VBOOM := 33
+ const T_VHULL := 34
+ const T_VHIT := 35
+ const T_VVIEW := 36
++const T_VSTATE := 46                  ## CRV17B item 7 (vstate_v70): h->c reliable: n u8 x (index u16, kind u8 1 = ElephantDeploy, state u8 0 stowed / 1 deploying / 2 deployed / 3 stowing / 4 destroyed); c->h: the driver's mode key (index u16, kind u8 1)
++const SR := preload("res://fps/v70/survremote/survremote.gd")   # CRV17B: the V70 net switches (data/v70/survremote.json)
++const EDeploy := preload("res://fps/v66/elephantdeploy/deploy.gd")
++const VSTATES := ["stowed", "deploying", "deployed", "stowing", "destroyed"]
++const CLock := preload("res://fps/v66/cobralock/lock.gd")
++const CSTATES := ["mobile", "deploying", "locked", "unlocking"]   ## CRV17B item 8 (vsync8_v70): kind 2 = CobraLock; kind 3 = EngV66 engines (n u8 x (hp 0-255, out 0/1))
+ const T_VFIRE := 44                   ## LAN15: h->c and c->h, unreliable ch 1: one vehicle gun shot, drawn only (index, kind 1 shell / 2 bolt, origin, shell velocity or bolt end, hit)
+ const DS_META := "bfdoorseat_v66"     ## LAN15: a door-gun / passenger seat on a craft (fps/v66/bfflight/doorseat.gd): a rider, never the craft's driver
+ const DATA := "res://data/v67/vehnet.json"
+@@ -441,6 +447,8 @@ func _host_tick(_dt: float) -> void:
+ 		while (hist[i] as Array).size() > 400:
+ 			(hist[i] as Array).pop_front()
+ 	_host_hull(_dt)
++	if SR.sw("vstate_v70"):   # CRV17B item 7: the Elephant's deploy state (its roof AA seat and feet follow it on every machine)
++		_host_vstate()
+ 	# snapshots
+ 	var every := maxi(1, int(round(float(Engine.physics_ticks_per_second) / float(val("snap_hz", 20)))))
+ 	if tick_n % every == 0 and control != "nosnap":
+@@ -655,6 +663,227 @@ func _release(i: int, at: Vector3, r) -> void:
+ 
+ 
+ ## How long a sent correction may still be in flight (the joiner's pre-snap states keep arriving): 1.5 round trips + 75 ms, 120..400 ms.
++## CRV17B item 9 (drivetop_v70): the drive packet carries no mode, and the host's copy can sit in another mode than the joiner flies (its tuning =
++## the HOVER table while the joiner is in FLIGHT, or boost not seen): the host's limit is the craft's fastest of its live tuning, its HOVER and
++## FLIGHT tables (dropmode_v65.hover_t / flight_t) and their boost tops. Still a cap (x max_speed_x + 5 m/s): a jump faster than the craft can fly is refused.
++static func _drive_top(v) -> float:
++	var top := 0.0
++	var tabs: Array = [v.get("tuning")]
++	var dm = v.get("dropmode_v65")
++	if dm != null:
++		tabs.append(dm.get("hover_t"))
++		tabs.append(dm.get("flight_t"))
++	for t in tabs:
++		if t is Dictionary:
++			for k in ["maximum", "boostMaximum", "hoverMaximum", "hoverBoostMaximum"]:
++				if (t as Dictionary).has(k):
++					top = maxf(top, float(t[k]))
++	return top
++
++
++## CRV17B item 7 (vstate_v70). Host: the deploy state of every Elephant, to every joiner when it changes and every vstate_resend_s (late joiners).
++## The joiner's copy never decides the state itself: its own deploy tick only animates toward it; DEPLOYED places the roof AA seat and the
++## feet there (seat.sync / arms.sync), STOWING takes them away. The joiner who drives an Elephant sends its mode key here (the host toggles).
++var _vst_last: Dictionary = {}       ## host: index -> state code sent
++var _vst_t := 0.0
++var vst_tx := 0
++var vst_rx := 0
++var vst_req := 0
++
++
++static func vstate_code(v) -> int:
++	if v == null or not is_instance_valid(v) or not EDeploy.owns(v):
++		return -1
++	return VSTATES.find(EDeploy.state(v))
++
++
++func _host_vstate() -> void:
++	if not SR.sw("vstate_v70"):
++		return
++	var w = _world()
++	if w == null or w.remotes.is_empty():
++		return
++	_vst_t += 1.0 / float(Engine.physics_ticks_per_second)
++	var all := _vst_t >= float(val("vstate_resend_s", 2.0))
++	if all:
++		_vst_t = 0.0
++	var rows: Array = []
++	var v8 := SR.sw("vsync8_v70")
++	for i in list.size():
++		var c := vstate_code(list[i])
++		if c >= 0 and (all or int(_vst_last.get(i, -1)) != c):
++			rows.append([i, 1, PackedByteArray([c])])
++			_vst_last[i] = c
++		if not v8:
++			continue
++		var p2 := _vsync8_payload(list[i])   # CRV17B item 8: CobraLock state, EngV66 engines
++		for kp in p2:
++			var key := "%d|%d" % [i, int(kp[0])]
++			if all or _vst_last.get(key) != kp[1]:
++				rows.append([i, int(kp[0]), kp[1]])
++				_vst_last[key] = kp[1]
++	if rows.is_empty():
++		return
++	var b := StreamPeerBuffer.new()
++	b.put_u8(T_VSTATE)
++	b.put_u8(mini(rows.size(), 64))
++	for k in mini(rows.size(), 64):
++		b.put_u16(int(rows[k][0]))
++		b.put_u8(int(rows[k][1]))
++		if int(rows[k][1]) == 3:
++			b.put_u8((rows[k][2] as PackedByteArray).size() / 2)
++		b.put_data(rows[k][2])
++	for pid in w.remotes:
++		session.send(int(pid), b.data_array, 0, true)
++	vst_tx += 1
++
++
++func _join_vstate(b: StreamPeerBuffer) -> void:
++	if not SR.sw("vstate_v70"):
++		return
++	var r = SafeBuf.new(b)
++	var n: int = r.count_u8(4, 64)
++	if not r.ok:
++		return
++	for k in n:
++		var i: int = r.u16()
++		var kind: int = r.u8()
++		if kind >= 2 and not SR.sw("vsync8_v70"):
++			return   # an off joiner: the rest of the packet is not read (kinds 2/3 come only from an on host)
++		if kind == 3:
++			var ne: int = r.count_u8(2, 16)
++			var eb := PackedByteArray()
++			for q in ne * 2:
++				eb.append(r.u8())
++			if not r.ok:
++				return
++			if i < list.size() and is_instance_valid(list[i]):
++				apply_engines(list[i], eb)
++			continue
++		var c: int = r.u8()
++		if not r.ok:
++			return
++		if i >= list.size() or not is_instance_valid(list[i]):
++			continue
++		if kind == 2:
++			if c < CSTATES.size() and CLock.owns(list[i]):
++				apply_cobra(list[i], CSTATES[c])
++			continue
++		if kind != 1 or c < 0 or c >= VSTATES.size() or not EDeploy.owns(list[i]):
++			continue
++		apply_vstate(list[i], VSTATES[c])
++
++
++## joiner: the host's deploy state on my copy (also the gauge's door)
++func apply_vstate(v, want: String) -> void:
++	var s := EDeploy.st(v)
++	if String(s.state) == want:
++		return
++	vst_rx += 1
++	match want:
++		"deployed":
++			EDeploy._pose(s, 1.0)
++		"stowed":
++			EDeploy._pose(s, 0.0)
++	s["state"] = want
++	load("res://fps/v66/elephantaa/seat.gd").sync(v, want)
++	load("res://fps/v66/elephantdeploy/arms.gd").sync(v, want)
++
++
++## CRV17B item 8 (vsync8_v70): the host's [kind, bytes] rows for one vehicle: 2 = CobraLock state, 3 = EngV66 engines (hp 0-255 of max, out)
++static func _vsync8_payload(v) -> Array:
++	var out: Array = []
++	if v == null or not is_instance_valid(v):
++		return out
++	if v is VehicleBody3D and CLock.owns(v):
++		var c := CSTATES.find(CLock.state(v))
++		if c >= 0:
++			out.append([2, PackedByteArray([c])])
++	if (v as Object).has_meta("eng66"):
++		var eb := PackedByteArray()
++		for e in (v.get_meta("eng66").engines as Array).slice(0, 16):
++			eb.append(clampi(int(round(float(e.hp) / maxf(1.0, float(e.max)) * 255.0)), 0, 255))
++			eb.append(1 if bool(e.out) else 0)
++		if not eb.is_empty():
++			out.append([3, eb])
++	return out
++
++
++## joiner: the host's CobraLock state on my copy (end states placed at once; a transition runs on my copy's own clip)
++func apply_cobra(v, want: String) -> void:
++	var s := CLock.st(v)
++	if s.is_empty() or String(s.state) == want:
++		return
++	vst_rx += 1
++	var cfg: Dictionary = s.cfg
++	match want:
++		"locked":
++			CLock._seek(s, float(cfg.get("lock_s", 3.66)))
++			CLock._arm(v, s, true)
++			load("res://fps/v68/badger/badger.gd").swap(v, true)
++		"mobile":
++			CLock._seek(s, 0.0)
++			if String(s.state) == "locked" or String(s.state) == "unlocking":
++				CLock._arm(v, s, false)
++				load("res://fps/v68/badger/badger.gd").swap(v, false)
++		"deploying":
++			CLock._seek(s, 0.0)
++		"unlocking":
++			CLock._arm(v, s, false)
++			load("res://fps/v68/badger/badger.gd").swap(v, false)
++			CLock._seek(s, float(cfg.get("unlock_from_s", 4.04)))
++	s["state"] = want
++
++
++## joiner: the host's engine damage on my copy of a craft (the host is the one that takes the hits; a joiner flying it must feel a dead engine)
++func apply_engines(v, eb: PackedByteArray) -> void:
++	if not (v as Object).has_meta("eng66"):
++		return
++	var es: Array = v.get_meta("eng66").engines
++	var changed := false
++	for k in mini(es.size(), eb.size() / 2):
++		var e: Dictionary = es[k]
++		var hp := float(eb[k * 2]) / 255.0 * float(e.max)
++		var o := eb[k * 2 + 1] == 1
++		if absf(float(e.hp) - hp) > float(e.max) / 255.0 + 0.01 or bool(e.out) != o:
++			changed = true
++		e.hp = hp
++		if o != bool(e.out):
++			e.out = o
++			e.a = 0.0 if o else 1.0
++	if changed:
++		vst_rx += 1
++
++
++## joiner: my mode key on the Elephant I drive goes to the host (deploy.toggle calls this instead of toggling my copy)
++static func vstate_request(v, kind := 1) -> bool:
++	if node == null or not is_instance_valid(node) or not L.is_client() or not SR.sw("vstate_v70") or node.session == null:
++		return false
++	var i: int = node.index_of(v)
++	if i < 0:
++		return false
++	var b := StreamPeerBuffer.new()
++	b.put_u8(T_VSTATE)
++	b.put_u16(i)
++	b.put_u8(kind)
++	node.session.send(1, b.data_array, 0, true)
++	node.vst_req += 1
++	return true
++
++
++func _host_vstate_req(from: int, b: StreamPeerBuffer) -> void:
++	var r = SafeBuf.new(b)
++	var i: int = r.u16()
++	var kind: int = r.u8()
++	if not r.ok or i >= list.size() or not drive.has(i) or int(drive[i].peer) != from:   # only the joiner who drives it
++		return
++	vst_req += 1
++	if kind == 1:
++		EDeploy.toggle(list[i])
++	elif kind == 2 and SR.sw("vsync8_v70") and CLock.owns(list[i]):
++		CLock._toggle(list[i], CLock.st(list[i]))
++
++
+ func _corr_window_ms(pid: int) -> int:
+ 	var rtt := 40.0
+ 	if session != null and session.has_method("rtt_ms"):
+@@ -693,6 +922,8 @@ func _host_drive(from: int, b: StreamPeerBuffer) -> void:
+ 			var flight: Dictionary = dm.get("flight_t")
+ 			if flight.get("_bf66", false):
+ 				top = maxf(top, float(flight.get("maximum", top)))
++	if load("res://fps/v70/survremote/survremote.gd").sw("drivetop_v70"):   # CRV17B item 9: the craft's own top in ANY of its modes, every craft
++		top = maxf(top, _drive_top(v))
+ 	var vmax: float = top * float(val("max_speed_x", 1.5)) + 5.0
+ 	var jump: float = (stt[0] as Vector3).distance_to(d.last_ok_pos)
+ 	if (stt[2] as Vector3).length() > vmax or jump > vmax * dt_s + float(val("jump_slack_m", 2.5)):
+@@ -992,7 +1223,15 @@ func _join_map(b: StreamPeerBuffer) -> void:
+ 
+ 
+ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+-	if (t < T_VMAP or t > T_VVIEW) and t != T_VFIRE:   # 28..36, + LAN15's 44
++	if (t < T_VMAP or t > T_VVIEW) and t != T_VFIRE and t != T_VSTATE:   # 28..36, + LAN15's 44, + CRV17B's 46
++		return
++	if t == T_VSTATE:
++		b.seek(1)
++		if SR.sw("vstate_v70"):
++			if L.is_host():
++				_host_vstate_req(from, b)
++			elif map_ok:
++				_join_vstate(b)
+ 		return
+ 	if t == T_VFIRE:
+ 		b.seek(1)
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 03c58f29..d3d3d9e8 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -42,6 +42,8 @@ const AUTO_NODE := "S4gAutoTurrets"
+ const FORT_NODE := "FortTurretsV68"
+ const FT_PATH := "res://fps/v68/fortturret/loader.gd"
+ const F_HIDDEN := 16
++const AS_TGT := 32       ## V70 AATGT (CRV17 item 2): AUTOSHOT flags bit: one more u8 after the velocity = the round's target craft (1+i ship i, 101+i bomber i; 0 none)
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 AATGT switch (aatgt_v70) lives in data/v70/survremote.json
+ const DATA := "res://data/v68/survnet.json"
+ const L := preload("res://fps/v67/net/loader.gd")
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
+@@ -83,6 +85,7 @@ var _t0_ms := 0
+ var tur_fired := 0                  ## host: every turret shot seen (the turrets' own shots counters)
+ var tur_shots_tx := 0               ## host: shots sent in AUTOSHOT
+ var tur_drawn := 0                  ## joiner: AUTOSHOT shots drawn
++var tur_tgt_rx := 0                 ## joiner: V70 AATGT drawn missiles given the host's target
+ var tur_kind := {}                  ## joiner: drawn rounds by FORTWEAP weapon (TUR-WEAPONS)
+ var tur_tx := {"tick": -1, "yaw": []}   ## host: the last AUTOGUNS sent (host tick, yaw deg per turret, unquantized)
+ var tur_rx_tick := -1               ## joiner: the newest AUTOGUNS host tick applied
+@@ -186,7 +189,12 @@ func _surv():
+ 	return load(SURV).get_for(game)
+ 
+ 
++## the old crewed base-gun chairs. CRV17 item 12 (survnet_noguns_v70, data/v70/survremote.json): that node is never made any more
++## (baseguns.gd is only the base class of autoturret / fortturret), so the 8 gun-seat / gun-shot paths that ask for it are dead; with the switch on
++## nothing looks it up (a stray node of that name is never wired to a joiner's seat or shots). Off = the old lookup.
+ func _guns():
++	if SurvRemote.noguns_on():
++		return null
+ 	var sv = _surv()
+ 	return sv.get_node_or_null("SurvBaseGuns") if sv != null else null
+ 
+@@ -1391,6 +1399,11 @@ func _tur_host(dt: float) -> void:
+ 			if not e.is_empty():
+ 				e["src"] = 1 if fort else 0
+ 				e["slot"] = k - al.size() if fort else k
++				if SurvRemote.aatgt_on():   # V70 AATGT: the missile's target goes with it so the joiner's drawn missile homes too
++					var tc := _craft_code(t.get("target"))
++					if tc > 0:
++						e.flags = int(e.flags) | AS_TGT
++						e["tc"] = tc
+ 				shots.append(e)
+ 	if send and not shots.is_empty():
+ 		var n := mini(shots.size(), 64)
+@@ -1403,6 +1416,8 @@ func _tur_host(dt: float) -> void:
+ 			sb.put_u8(int(e.flags))
+ 			_put_v3(sb, e.o)
+ 			_put_v3(sb, e.v)
++			if int(e.flags) & AS_TGT != 0:
++				sb.put_u8(int(e.tc))
+ 		_to_all(sb, true)   # reliable, as the base guns' drawn shots (OP_SHOT h->c): the shot count must match
+ 		tur_shots_tx += n
+ 	_tur_t += dt
+@@ -1470,6 +1485,33 @@ func _tur_shot_fort(t: Dictionary, FT) -> Dictionary:
+ 
+ # ---- joiner ------------------------------------------------------------------------------------------------------------------------------------------
+ 
++## V70 AATGT: a craft as a byte both ends agree on (the survival pools are built in the same order on host and joiner): 1+i ship i, 101+i bomber i, 0 none
++func _craft_code(n) -> int:
++	if n == null or not is_instance_valid(n):
++		return 0
++	var sv = _surv()
++	if sv == null:
++		return 0
++	for i in mini((sv.ships as Array).size(), 100):
++		if sv.ships[i].c == n:
++			return 1 + i
++	for i in mini((sv.bombers as Array).size(), 100):
++		if sv.bombers[i].c == n:
++			return 101 + i
++	return 0
++
++
++func _craft_of(code: int):
++	var sv = _surv()
++	if sv == null or code <= 0:
++		return null
++	var i := code - 1 if code <= 100 else code - 101
++	var lst: Array = sv.ships if code <= 100 else sv.bombers
++	if i < 0 or i >= lst.size() or lst[i].c == null or not is_instance_valid(lst[i].c):
++		return null
++	return lst[i].c
++
++
+ ## the drawn rounds fly on my copies (their own _physics_process returns on a mirror, so their rounds and tracers are ticked here)
+ func _tur_join(dt: float) -> void:
+ 	if not mirror():
+@@ -1560,6 +1602,8 @@ func _join_autoshot(b: StreamPeerBuffer) -> void:
+ 	var rows: Array = []
+ 	for i in n:
+ 		rows.append([r.u8(), r.u8(), r.u8(), _get_v3(r), _get_v3(r)])
++		if int(rows[i][2]) & AS_TGT != 0:   # V70 AATGT: the target byte (only sent with the bit)
++			rows[i].append(r.u8())
+ 	if not r.ok:
+ 		return
+ 	var na = _tur_node(AUTO_NODE)
+@@ -1596,6 +1640,11 @@ func _join_autoshot(b: StreamPeerBuffer) -> void:
+ 			rd.cfg = FortWeap.weapon_cfg(c, fwk)
+ 			if fwk == "shell" or fwk == "missile":   # drawn shells fly until they land, missiles until their fuel is out (as on the host)
+ 				rd.left = float(rd.cfg.get("life_s" if fwk == "shell" else "fuel_s", rd.left))
++			if fwk == "missile" and (e as Array).size() > 5:   # V70 AATGT: home on the same craft as the host's missile (fortweap.step -> _track)
++				var tn = _craft_of(int(e[5]))
++				if tn != null:
++					rd["tgt"] = tn
++					tur_tgt_rx += 1
+ 		if fort:
+ 			rd["ft"] = slot
+ 			rd["o"] = o
+diff --git a/fps/v70/survremote/survremote.gd b/fps/v70/survremote/survremote.gd
+new file mode 100644
+index 00000000..80cf692d
+--- /dev/null
++++ b/fps/v70/survremote/survremote.gd
+@@ -0,0 +1,139 @@
++## V70 SURVREMOTE (survremote_v70, CRV17 item 1): the joiners' bodies on a LAN host, for the survival bosses and the soldier brains.
++## data/v70/survremote.json. Every call returns nothing when the switch is off, off-net, on a joiner, or with no joiner: the callers then run
++## exactly as before. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/survremote.json"
++
++static var _d: Dictionary = {}
++static var _loaded := false
++static var override: Dictionary = {}     ## tests: flag / values / "world" (a stand-in net world) by key
++static var stats := {"beetle_on_remote": 0, "bomber_on_remote": 0, "cicada_on_remote": 0, "brain_published": 0, "lod_kept": 0}
++
++
++static func _load() -> void:
++	if _loaded:
++		return
++	_loaded = true
++	var f := FileAccess.open(PATH, FileAccess.READ)
++	if f == null:
++		return
++	var d = JSON.parse_string(f.get_as_text())
++	if d is Dictionary:
++		_d = d
++
++
++static func on() -> bool:
++	if override.has("survremote_v70"):
++		return bool(override["survremote_v70"])
++	var env := OS.get_environment("REACH_SURVREMOTE_V70").to_lower()
++	if env == "on" or env == "1" or env == "true":
++		return true
++	if env == "off" or env == "0" or env == "false":
++		return false
++	_load()
++	return bool((_d.get("flags", {}) as Dictionary).get("survremote_v70", false))
++
++
++static func value(key: String, fallback):
++	if override.has(key):
++		return override[key]
++	_load()
++	return (_d.get("values", {}) as Dictionary).get(key, fallback)
++
++
++static func control() -> String:
++	if override.has("control"):
++		return String(override["control"])
++	return OS.get_environment("REACH_SURVREMOTE_CONTROL").to_lower()
++
++
++static func _world():
++	var w = override["world"] if override.has("world") else load("res://fps/v67/net/boot.gd").world
++	if w == null or not is_instance_valid(w) or String(w.get("role")) != "host":
++		return null
++	return w
++
++
++## the joiners' walking bodies on the host: alive (hp > 0) and not held frozen in the opening drop
++static func bodies() -> Array:
++	var out: Array = []
++	if not on() or control() == "nobody":
++		return out
++	var w = _world()
++	if w == null:
++		return out
++	var rs: Dictionary = w.get("remotes")
++	for pid in rs:
++		var r: Dictionary = rs[pid]
++		var b = r.get("body")
++		if b != null and is_instance_valid(b) and (b as Node).is_inside_tree() and float(r.get("hp", 100.0)) > 0.0 and not bool(r.get("frozen", false)):
++			out.append(b)
++	return out
++
++
++## the joiners' soldier proxies (the bodies the AI shoots at, id -2000 - net id) that are enemies of team
++static func proxies(team: String) -> Array:
++	if not on() or control() == "nobody" or _world() == null:
++		return []
++	if override.has("proxies"):
++		return (override["proxies"] as Array).filter(func(p): return is_instance_valid(p) and bool(p.alive) and String(p.team) != team)
++	return load("res://fps/v67/net/boot.gd").net_enemies(team)
++
++
++## the squared distance from p to the nearest joiner body, INF with none
++static func nearest_d2(p: Vector3) -> float:
++	var best := INF
++	for b in bodies():
++		best = minf(best, (b as Node3D).global_position.distance_squared_to(p))
++	return best
++
++
++## Dragonfly targets: the host's pick (tp; host_in = the host's player is near the firebase) plus every joiner within 2.5 km of the firebase F,
++## host first; turn picks one of them (bomber index + run). No joiner near: tp as before.
++static func bomber_pick(tp: Vector3, F: Vector3, host_in: bool, turn: int) -> Vector3:
++	var c: Array = [tp] if host_in else []
++	for b in bodies():
++		var bp: Vector3 = (b as Node3D).global_position
++		if Vector2(bp.x, bp.z).distance_to(Vector2(F.x, F.z)) < 2500.0:
++			c.append(bp)
++	if c.is_empty() or (host_in and c.size() == 1):
++		return tp
++	var pick: Vector3 = c[posmod(turn, c.size())]
++	if pick != tp or not host_in:
++		stats.bomber_on_remote += 1
++	return pick
++
++
++## V70 AATGT (CRV17 item 2, flag aatgt_v70 here): survnet sends a fortress / auto turret missile's target craft with its AUTOSHOT row so the joiner's
++## drawn missile homes like the host's. Env REACH_AATGT_V70=on|off wins. Both machines must agree (the row grows by a byte with the bit).
++static func aatgt_on() -> bool:
++	if override.has("aatgt_v70"):
++		return bool(override["aatgt_v70"])
++	var env := OS.get_environment("REACH_AATGT_V70").to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	_load()
++	return bool((_d.get("flags", {}) as Dictionary).get("aatgt_v70", false))
++
++
++## CRV17 item 12 (flag survnet_noguns_v70 here): survnet._guns() no longer looks up the removed SurvBaseGuns node. Env REACH_SURVNET_NOGUNS_V70=on|off wins.
++static func noguns_on() -> bool:
++	if override.has("survnet_noguns_v70"):
++		return bool(override["survnet_noguns_v70"])
++	var env := OS.get_environment("REACH_SURVNET_NOGUNS_V70").to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	_load()
++	return bool((_d.get("flags", {}) as Dictionary).get("survnet_noguns_v70", false))
++
++
++## CRV17B: a further V70 net switch in this file's flags (name = the flag; env REACH_<NAME upper>=on|off wins; override by name for tests)
++static func sw(name: String) -> bool:
++	if override.has(name):
++		return bool(override[name])
++	var env := OS.get_environment("REACH_" + name.to_upper()).to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	_load()
++	return bool((_d.get("flags", {}) as Dictionary).get(name, false))
+diff --git a/tests/v70aatgt/ri_aatgt.gd b/tests/v70aatgt/ri_aatgt.gd
+new file mode 100644
+index 00000000..85149359
+--- /dev/null
++++ b/tests/v70aatgt/ri_aatgt.gd
+@@ -0,0 +1,94 @@
++## AATGT gauge (CRV17 item 2, C2 13 Dec): a turret missile the host fires at a craft reaches the joiner with its target, so the drawn missile homes.
++## In one process: the REAL survnet host path (_tur_host -> _tur_shot_auto -> the AUTOSHOT row) with the buffer caught at _to_all, fed into the
++## REAL joiner path (_join_autoshot) on a second survnet with its own survival stand-in (the same pools, other nodes). PASS = the drawn missile's
++## tgt is the joiner's copy of the same craft (bomber 2 here) AND it turns toward it on fortweap.step. Red: REACH_AATGT_V70=off must FAIL
++## (row without the target byte: tgt null, flies straight). Fiction: a video game. Test-only.
++extends SceneTree
++
++const SN := preload("res://fps/v68/survnet/survnet.gd")
++const FW := preload("res://fps/v69/fortweap/fortweap.gd")
++
++class Pilot extends RefCounted:
++	var c: Node3D
++
++class FakeSurv extends Node3D:
++	var ships: Array = []
++	var bombers: Array = []
++
++class FakeAuto extends Node3D:
++	var rounds: Array = []
++	var tur: Array = []
++	var _air: Array = []
++	var game = null
++	func _look(d: Vector3) -> Basis:
++		return Basis.looking_at(d)
++	func _track(r: Dictionary) -> Vector3:   # autoturret._track: the target's place (air list match skipped)
++		var e = r.get("tgt")
++		return (e as Node3D).global_position if e != null and is_instance_valid(e) else Vector3.INF
++
++class Net extends "res://fps/v68/survnet/survnet.gd":
++	var caught: Array = []
++	var fake_world = null
++	func _world():
++		return fake_world
++	func _to_all(b: StreamPeerBuffer, _reliable: bool, _skip := -1) -> void:
++		caught.append(b)
++
++class FakeWorld extends Node:
++	var remotes := {2: {}}
++
++func _side(nm: String) -> Array:
++	var g := Node3D.new(); g.name = nm; root.add_child(g)
++	var sv := FakeSurv.new(); sv.name = "Surv"; g.add_child(sv)
++	g.set_meta("survival_v67", sv)
++	for i in 4:
++		var p := Pilot.new(); p.c = Node3D.new(); sv.add_child(p.c); p.c.global_position = Vector3(400.0 + i * 50.0, 300.0, 600.0); sv.ships.append(p)
++		var q := Pilot.new(); q.c = Node3D.new(); sv.add_child(q.c); q.c.global_position = Vector3(-500.0 + i * 40.0, 250.0, 800.0); sv.bombers.append(q)
++	var au := FakeAuto.new(); au.name = SN.AUTO_NODE; sv.add_child(au)
++	return [g, sv, au]
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _run() -> void:
++	var H := _side("HostGame"); var J := _side("JoinGame")
++	var hau: FakeAuto = H[2]
++	var pn := Node3D.new(); hau.add_child(pn)
++	var mz := Node3D.new(); pn.add_child(mz); mz.position = Vector3(0, 2, 0)
++	var target: Node3D = H[1].bombers[2].c
++	hau.tur = [{"cfg": {"round": "missile", "speed_mps": 70.0, "range_m": 900.0}, "pitch": pn, "muzzles": [mz], "muz_idx": 1, "fwd_sign": 1.0, "shots": 1, "target": target}]
++	var jau: FakeAuto = J[2]
++	jau.tur = [{"cfg": {"round": "missile", "speed_mps": 70.0, "range_m": 900.0}}]
++	var host := Net.new(); host.game = H[0]; host.fake_world = FakeWorld.new(); root.add_child(host.fake_world); root.add_child(host)
++	host._tur_host(0.0)
++	var fails: Array = []
++	if host.caught.is_empty():
++		fails.append("host sent no AUTOSHOT")
++	var joiner := Net.new(); joiner.game = J[0]; root.add_child(joiner)
++	var tgt_ok := false
++	var turned := 0.0
++	if not host.caught.is_empty():
++		var b: StreamPeerBuffer = host.caught[0]
++		b.seek(2)   # T_SURV, OP_AUTOSHOT
++		joiner._join_autoshot(b)
++		if jau.rounds.is_empty():
++			fails.append("joiner drew nothing")
++		else:
++			var r: Dictionary = jau.rounds.back()
++			var want: Node3D = J[1].bombers[2].c
++			tgt_ok = r.get("tgt") == want
++			if not tgt_ok:
++				fails.append("drawn %s missile tgt %s (want the joiner's bomber 2)" % [String(r.get("fw", "?")), str(r.get("tgt"))])
++			else:
++				var a: Vector3 = r.p
++				var d0: Vector3 = (r.v as Vector3).normalized()
++				r["age"] = 1.0
++				jau.game = J[0]
++				for k in 10:
++					FW.step(jau, r, a, 1.0 / 60.0)
++				turned = rad_to_deg(d0.angle_to((r.v as Vector3).normalized()))
++				if turned < 1.0:
++					fails.append("missile did not turn (%.2f deg)" % turned)
++	print("RI-AATGT: %s switch %s, rows %d, tgt on joiner %s, turned %.1f deg in 10 ticks%s" % ["PASS" if fails.is_empty() else "FAIL", str(load("res://fps/v70/survremote/survremote.gd").aatgt_on()),
++		host.caught.size(), str(tgt_ok), turned, "" if fails.is_empty() else " | " + "; ".join(fails)])
++	quit(0)
+diff --git a/tests/v70drivetop/ri_drivetop.gd b/tests/v70drivetop/ri_drivetop.gd
+new file mode 100644
+index 00000000..805680a5
+--- /dev/null
++++ b/tests/v70drivetop/ri_drivetop.gd
+@@ -0,0 +1,77 @@
++## DRIVETOP gauge (CRV17B item 9, C2 13 Dec): vehnet._host_drive (the host's check of a joiner's drive packet) must take the craft's FLIGHT speed when
++## the host's copy sits in HOVER, for every HOVER/FLIGHT craft in the real game (not only Falcon/Hawk), and must still refuse a faster-than-the-craft jump.
++## Boots the real game (survival desert, PLAY env), takes every craft with a dropmode (Drawbridge, Trebuchet, Lich, ...), sets its copy to HOVER and
++## feeds the REAL _host_drive a drive state at 0.9 x its FLIGHT top (must pass) and a 200 m-beyond-the-cap position skip (must be refused: no wall noclip).
++## Red: REACH_DRIVETOP_V70=off must FAIL (the hover cap refuses legal flight speeds). Fiction: a video game. Test-only.
++extends SceneTree
++
++const VN := preload("res://fps/v67/vehnet/vehnet.gd")
++
++class Net extends "res://fps/v67/vehnet/vehnet.gd":
++	pass
++
++var game: Node
++
++func _initialize() -> void:
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	if game.get("force_qa") != null:
++		game.set("force_qa", true)
++	root.add_child(game)
++	_run.call_deferred()
++
++func _pkt(i: int, seq: int, pos: Vector3, vel: Vector3) -> StreamPeerBuffer:
++	var b := StreamPeerBuffer.new()
++	b.put_u16(i); b.put_u32(seq)
++	VN._put_state(b, pos, Quaternion.IDENTITY, vel)
++	b.put_16(0); b.put_16(0); b.put_16(0)
++	b.seek(0)
++	return b
++
++func _run() -> void:
++	for k in 240:
++		await process_frame
++	var fails: Array = []
++	var notes: Array = []
++	var n := Net.new()
++	root.add_child(n)
++	var crafts: Array = []
++	for c in game.get("aircraft") if game.get("aircraft") != null else []:
++		if c != null and is_instance_valid(c) and c.get("dropmode_v65") != null and c.get("dropmode_v65").get("flight_t") is Dictionary:
++			crafts.append(c)
++	if crafts.is_empty():
++		fails.append("no craft with a dropmode found")
++	var seen := {}
++	for c in crafts:
++		var id := String(c.get("actor_id"))
++		if seen.has(id):
++			continue
++		seen[id] = true
++		var dm = c.dropmode_v65
++		if dm.has_method("set_mode"):
++			dm.set_mode(c, "hover", "gauge")
++		var ft: Dictionary = dm.flight_t
++		var ftop := float(ft.get("maximum", 0.0))
++		var htop := float((c.tuning as Dictionary).get("maximum", 30.0)) if c.get("tuning") is Dictionary else 30.0
++		n.list = [c]
++		var p0: Vector3 = (c as Node3D).global_position
++		var now := n.now_ms()
++		n.drive = {0: {"peer": 5, "seq": 0, "last_ok_pos": p0, "last_ok_ms": now - 100, "pos": p0, "vel": Vector3.ZERO, "spin": Vector3.ZERO, "rx_ms": now}}
++		var r0 := n.drive_refused
++		var vgood := -(c as Node3D).global_basis.z * minf(ftop * 0.9, 320.0)
++		n._host_drive(5, _pkt(0, 1, p0 + vgood * 0.1, vgood))
++		var ok_good := n.drive_refused == r0
++		n.drive[0].corr_until_ms = 0
++		var r1 := n.drive_refused
++		var jump_m := VN._drive_top(c) * 1.5 * 0.1 + 200.0   # a wall-skip: 200 m more than the cap allows in the 0.1 s since the last state
++		var lp: Vector3 = n.drive[0].last_ok_pos
++		n.drive[0].last_ok_ms = n.now_ms() - 100
++		n._host_drive(5, _pkt(0, 2, lp - (c as Node3D).global_basis.z * jump_m, vgood))
++		var ok_bad := n.drive_refused > r1
++		notes.append("%s hover %.0f flight %.0f: legal %s, %.0f m skip %s" % [id, htop, ftop, "ok" if ok_good else "REFUSED", jump_m, "refused" if ok_bad else "LET THROUGH"])
++		if ftop > htop * 1.5 + 5.0 and not ok_good:
++			fails.append(id + " legal flight speed refused")
++		if not ok_bad:
++			fails.append(id + " a wall-skip jump let through")
++	print("RI-DRIVETOP: %s switch %s | %s%s" % ["PASS" if fails.is_empty() else "FAIL", str(load("res://fps/v70/survremote/survremote.gd").sw("drivetop_v70")), "; ".join(notes), "" if fails.is_empty() else " | " + "; ".join(fails)])
++	quit(0)
+diff --git a/tests/v70netpair/c2_pair.gd b/tests/v70netpair/c2_pair.gd
+new file mode 100644
+index 00000000..2b4dce71
+--- /dev/null
++++ b/tests/v70netpair/c2_pair.gd
+@@ -0,0 +1,171 @@
++extends SceneTree
++## CRV17B item 16 + item 7 (C2 13 Dec): a REAL two-process LAN survival pair on this machine (host + headless joiner, 127.0.0.1), the shipped
++## SURVIVAL_JOIN.bat env, for CRV17 items 1/2 and CRV17B item 7. Rows (each machine prints its own):
++##   C2PAIR-TARGET  host: its player 5 km from the firebase, the joiner's body at the base: a Dragonfly launched now aims within 150 m of the
++##                  joiner (CRV17 item 1, survremote_v70). red: REACH_SURVREMOTE_V70=off on the host (aims at the empty firebase)
++##   C2PAIR-AATGT   joiner: base turret missiles drawn on the joiner carry the host's target (survnet tur_tgt_rx > 0) (CRV17 item 2, aatgt_v70).
++##                  red: REACH_AATGT_V70=off on both. Inconclusive (printed as SKIP) if the host fired no missile at a craft in the window.
++##   C2PAIR-VSTATE  joiner: the host buys an Elephant and deploys it; the joiner's copy is DEPLOYED with its roof AA seat placed (CRV17B item 7,
++##                  vstate_v70). red: REACH_VSTATE_V70=off on both.
++## Launch: tests/v70netpair/c2_pair.sh <label> <port> [env-off list]. Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const SR := preload("res://fps/v70/survremote/survremote.gd")
++const ED := preload("res://fps/v66/elephantdeploy/deploy.gd")
++var demo: Node3D
++var lines_rx: Array = []
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(1500.0).timeout.connect(func(): print("C2PAIR watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _wait_line(prefix: String, max_s: float) -> String:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(max_s * 1000.0):
++		for l in lines_rx:
++			if String(l).begins_with(prefix):
++				lines_rx.erase(l)
++				return String(l)
++		await process_frame
++	return ""
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 400000:
++		await process_frame
++	print("C2PAIR %s loaded after %.0f s" % [L.mode(), (Time.get_ticks_msec() - tl) / 1000.0])
++	var s = B.session
++	if s == null:
++		print("C2PAIR FAIL: net off")
++		quit(1)
++		return
++	_unpause()
++	s.chat_line.connect(func(l): if not bool(l.mine) and String(l.text).begins_with("#c2"): lines_rx.append(String(l.text)))
++	if L.is_host():
++		var th := Time.get_ticks_msec()
++		while s.roster.size() < 2 and Time.get_ticks_msec() - th < 600000:
++			await _secs(1.0)
++		if s.roster.size() < 2:
++			print("C2PAIR host FAIL: nobody joined")
++			quit(1)
++			return
++		s.start_game()
++		await _secs(20.0)
++		_unpause()
++		await _host(s)
++	else:
++		var tj := Time.get_ticks_msec()
++		while not s.is_started and Time.get_ticks_msec() - tj < 900000:
++			await _secs(1.0)
++		print("C2PAIR joiner started %s" % str(s.is_started))
++		await _secs(5.0)
++		_unpause()
++		await _join(s)
++	await _secs(5.0)
++	quit(0)
++
++func _host(s) -> void:
++	var sv = load("res://fps/v67/survival/surv.gd").get_for(demo)
++	var w = B.world
++	var jb: Node3D = null
++	for pid in w.remotes:
++		jb = w.remotes[pid].get("body")
++	var F: Vector3 = sv.xz(sv.val("firebase", [0, 0])) if sv != null else Vector3.ZERO
++	print("C2PAIR host: surv %s, joiner body %s at %s (%.0f m from the firebase), switches survremote %s aatgt %s vstate %s" % [str(sv != null), str(jb != null),
++		str(jb.global_position.round()) if jb != null else "-", Vector2(jb.global_position.x - F.x, jb.global_position.z - F.z).length() if jb != null else -1.0, str(SR.on()), str(SR.aatgt_on()), str(SR.sw("vstate_v70"))])
++	# ---- item 7: buy an Elephant, deploy it
++	var rq = load("res://fps/v58/req/req.gd").of(demo)
++	var res: Dictionary = rq.request(load("res://fps/points/points.gd").local_seat, "elephant") if rq != null else {}
++	print("C2PAIR host: Elephant buy -> %s" % str(res).left(200))
++	await _secs(6.0)
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++	var ei := -1
++	if vn != null:
++		vn._ensure_list()
++		for i in vn.list.size():
++			if is_instance_valid(vn.list[i]) and ED.owns(vn.list[i]):
++				ei = i
++	if ei >= 0:
++		var es := ED.st(vn.list[ei])
++		es["state"] = "deploying"   # the key's own transition (toggle refuses on the pad's slope in the cloud's flat stand-in? no: set it straight)
++		await _secs(8.0)
++		print("C2PAIR host: Elephant %d state %s, AA seat %s" % [ei, ED.state(vn.list[ei]), str(load("res://fps/v66/elephantaa/seat.gd").of(vn.list[ei]) != null)])
++	s.send_chat("#c2 eleph %d" % ei)
++	# ---- item 1: host far, a bomber now
++	(demo.player as Node3D).global_position = F + Vector3(5000.0, 0.0, 0.0) + Vector3.UP * 30.0
++	if jb != null:   # the host runs the joiner's body (setup, not under test): stand it 900 m out from the firebase, inside the bombers' 2.5 km
++		var pj := F + Vector3(0.0, 0.0, 900.0)
++		pj.y = load("res://sim/v66/desert/terrain.gd").height_at(pj.x, pj.z) + 1.0
++		jb.global_position = pj
++		if jb is CharacterBody3D:
++			(jb as CharacterBody3D).velocity = Vector3.ZERO
++	await _secs(2.0)
++	var bomber = null
++	for b in sv.bombers if sv != null else []:
++		if b.is_free():
++			bomber = b
++			break
++	var tgt_ok := false
++	var txt := "no free bomber"
++	if bomber != null and jb != null:
++		bomber.launch()
++		var d := Vector2(bomber.target.x - jb.global_position.x, bomber.target.z - jb.global_position.z).length()
++		var dF := Vector2(bomber.target.x - F.x, bomber.target.z - F.z).length()
++		tgt_ok = d <= 150.0 and Vector2(jb.global_position.x - F.x, jb.global_position.z - F.z).length() > 500.0
++		txt = "Dragonfly %d aims %.0f m from the joiner (joiner %.0f m from the firebase, aim %.0f m from it), %.0f m from the host's player" % [int(bomber.idx), d, Vector2(jb.global_position.x - F.x, jb.global_position.z - F.z).length(), dF, Vector2(bomber.target.x - demo.player.global_position.x, bomber.target.z - demo.player.global_position.z).length()]
++	print("C2PAIR-TARGET host %s: %s | survremote stats %s" % ["PASS" if tgt_ok else "FAIL", txt, str(SR.stats)])
++	# ---- item 2: let the base guns shoot at the bombers
++	for k in sv.bombers.size() if sv != null else 0:
++		if sv.bombers[k].is_free():
++			sv.bombers[k].launch()
++	await _secs(40.0)
++	var fws: Dictionary = load("res://fps/v69/fortweap/fortweap.gd").stats
++	print("C2PAIR host: turret missiles launched %d, survremote stats %s" % [int(fws.get("missile_launch", 0)), str(SR.stats)])
++	s.send_chat("#c2 done %d" % int(fws.get("missile_launch", 0)))
++	await _secs(20.0)
++
++func _join(s) -> void:
++	var l := await _wait_line("#c2 eleph", 400.0)
++	var ei := int(l.split(" ")[2]) if l != "" else -1
++	await _secs(10.0)
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++	var st := "-"
++	var seat := false
++	if vn != null and ei >= 0 and ei < vn.list.size() and is_instance_valid(vn.list[ei]):
++		st = ED.state(vn.list[ei])
++		seat = load("res://fps/v66/elephantaa/seat.gd").of(vn.list[ei]) != null
++	var okv := st == "deployed" and seat
++	print("C2PAIR-VSTATE joiner %s: host Elephant %d, my copy %s, roof AA seat %s (vstate rx %s, switch %s)" % ["PASS" if okv else "FAIL", ei, st, str(seat), str(vn.get("vst_rx") if vn != null else "-"), str(SR.sw("vstate_v70"))])
++	var d := await _wait_line("#c2 done", 300.0)
++	var sn = load("res://fps/v68/survnet/survnet.gd").node
++	var rx := int(sn.get("tur_tgt_rx")) if sn != null and sn.get("tur_tgt_rx") != null else 0
++	var drawn_m := int((sn.get("tur_kind") as Dictionary).get("missile", 0)) if sn != null and sn.get("tur_kind") is Dictionary else 0
++	var host_m := int(d.split(" ")[2]) if d != "" else 0
++	var verdict := "PASS" if rx > 0 else ("SKIP" if host_m == 0 else "FAIL")
++	print("C2PAIR-AATGT joiner %s: host missiles %d, drawn here %d, drawn with the host's target %d (switch %s)" % [verdict, host_m, drawn_m, rx, str(SR.aatgt_on())])
+diff --git a/tests/v70netpair/c2_pair.sh b/tests/v70netpair/c2_pair.sh
+new file mode 100755
+index 00000000..930ecaec
+--- /dev/null
++++ b/tests/v70netpair/c2_pair.sh
+@@ -0,0 +1,24 @@
++#!/usr/bin/env bash
++# c2_pair.sh <label> <port> [KEY=VAL ...]: host + headless joiner on 127.0.0.1 with the SURVIVAL_JOIN.bat env; extra KEY=VAL go to both. Logs logs/<label>_host.txt, _join.txt
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70netpair/c2_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "C2PAIR host loaded" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70netpair/c2_pair.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp $jp
++grep -h "^C2PAIR" "logs/${label}_host.txt" "logs/${label}_join.txt"
+diff --git a/tests/v70noguns/ri_noguns.gd b/tests/v70noguns/ri_noguns.gd
+new file mode 100644
+index 00000000..bc618b79
+--- /dev/null
++++ b/tests/v70noguns/ri_noguns.gd
+@@ -0,0 +1,23 @@
++## NOGUNS gauge (CRV17 item 12, C2 13 Dec): survnet no longer reaches for the removed SurvBaseGuns node. A survival stand-in that still holds a
++## node of that name (a leftover) must NOT be handed to survnet's gun-seat / gun-shot paths: _guns() returns null. Also counts the game code that
++## still makes or names that node (must be 0 outside this survnet lookup). Red: REACH_SURVNET_NOGUNS_V70=off must FAIL. Fiction: a video game. Test-only.
++extends SceneTree
++
++class Net extends "res://fps/v68/survnet/survnet.gd":
++	pass
++
++func _initialize() -> void:
++	var g := Node3D.new(); root.add_child(g)
++	var sv := Node3D.new(); g.add_child(sv); g.set_meta("survival_v67", sv)
++	var stray := Node.new(); stray.name = "SurvBaseGuns"; sv.add_child(stray)
++	var n := Net.new(); n.game = g
++	var got = n._guns()
++	var makers := 0
++	for f in ["res://fps/v67/survival/surv.gd", "res://fps/v67/survival/baseguns.gd", "res://fps/v67/s4g/autoturret.gd", "res://fps/v68/fortturret/fortturret.gd"]:
++		var t := FileAccess.get_file_as_string(f)
++		if t.contains("name = \"SurvBaseGuns\"") or t.contains("\"SurvBaseGuns\")") and not f.ends_with("survnet.gd"):
++			makers += 1
++	var ok: bool = got == null and makers == 0
++	print("RI-NOGUNS: %s switch %s, _guns() %s, code that makes the node %d" % ["PASS" if ok else "FAIL", str(load("res://fps/v70/survremote/survremote.gd").noguns_on()), "null" if got == null else "the stray node", makers])
++	n.free()
++	quit(0)
+diff --git a/tests/v70survremote/ri_survremote.gd b/tests/v70survremote/ri_survremote.gd
+new file mode 100644
+index 00000000..a3af6596
+--- /dev/null
++++ b/tests/v70survremote/ri_survremote.gd
+@@ -0,0 +1,93 @@
++## SURVREMOTE gauge (CRV17 item 1, C2 13 Dec): with a stand-in LAN host world holding one joiner near the firebase and the host's player far
++## away (5 km out), the real target pickers must pick the joiner: Titan Beetle (beetle_drive._target, both #121 rules), Dragonfly bomber
++## (bomber_pilot._pick_target), bomber pair plan (bomberruns._plan target) and Cicada gunner (survdrop._pick). Plus SOLO: no joiner = the
++## old picks exactly. Red: REACH_SURVREMOTE_V70=off (or REACH_SURVREMOTE_CONTROL=nobody) must FAIL. Brain-pool rows need the C++ library
++## (not in the cloud): not covered here. Fiction: a video game. Test-only.
++extends SceneTree
++
++const SR := preload("res://fps/v70/survremote/survremote.gd")
++
++class FakeSurv extends Node:
++	var game: Node
++	var vals := {"firebase": [0, 0]}
++	func xz(a) -> Vector3:
++		return Vector3(float(a[0]), 0.0, float(a[1]))
++	func val(k: String, fb):
++		return vals.get(k, fb)
++	func say(_t: String) -> void:
++		pass
++
++class FakeGame extends Node:
++	var player: Node3D
++	var possession = null
++	var aircraft: Array = []
++	var paused := false
++
++class FakeWorld extends Node:
++	var role := "host"
++	var remotes := {}
++
++var fails: Array = []
++var notes: Array = []
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _check(name: String, got: Vector3, want: Vector3, tol: float) -> void:
++	var d := Vector2(got.x - want.x, got.z - want.z).length()
++	notes.append("%s %.0f m" % [name, d])
++	if d > tol:
++		fails.append("%s picked %s, %.0f m from %s" % [name, str(got.round()), d, str(want.round())])
++
++func _run() -> void:
++	var game := FakeGame.new(); root.add_child(game)
++	var host := Node3D.new(); game.add_child(host); host.global_position = Vector3(5000, 0, 0)   # far from the firebase (0,0)
++	game.player = host
++	var surv := FakeSurv.new(); surv.game = game; root.add_child(surv)
++	var world := FakeWorld.new(); root.add_child(world)
++	var joiner := CharacterBody3D.new(); root.add_child(joiner); joiner.global_position = Vector3(150, load("res://sim/v66/desert/terrain.gd").height_at(150.0, 100.0), 100)   # on the ground
++	world.remotes[2] = {"name": "friend", "net_id": 1, "body": joiner, "hp": 100.0, "frozen": false}
++	SR.override["world"] = world
++	var J := joiner.global_position
++	var F := Vector3.ZERO
++	# Titan Beetle, 200 m from the joiner, both target rules
++	var BD = load("res://fps/v67/survival/beetle_drive.gd")
++	var walker := Node3D.new(); root.add_child(walker); walker.global_position = Vector3(300, 0, 250)
++	for walk in ["off", "on"]:
++		OS.set_environment("REACH_BEETLEWALK_V67", walk)
++		var bd = BD.new(); bd.surv = surv; bd.v = walker
++		_check("beetle(walk %s)" % walk, bd._target(), J, 1.0)
++		bd.free()
++	# Dragonfly bomber: jitter <= aim_jitter_m (120)
++	var BP = load("res://fps/v67/survival/bomber_pilot.gd")
++	var bp = BP.new(); bp.surv = surv; bp.cfg = {"aim_jitter_m": 0.0}; bp.idx = 0
++	bp._pick_target()
++	_check("bomber", bp.target, J, 1.0)
++	# bomber pair plan (bomberruns._plan): its target = the pair's tp; read it back from the run state
++	var BR = load("res://fps/v67/survival/bomberruns.gd")
++	var bp2 = BP.new(); bp2.surv = surv; bp2.cfg = {"aim_jitter_m": 0.0, "mps": 110.0}; bp2.idx = 0; bp2.pos = Vector3(-3000, 200, -3000)
++	bp2.br = {"st": "run", "v": 110.0, "vy": 0.0, "roll": 0.0, "pitch": 0.0, "gf": 0.0, "turned": 0.0, "side": 1.0, "reset_left": 0.0, "rel_t": -1.0, "dive_t": -1.0, "pull_t": -1.0, "log": []}
++	BR._plan(bp2)
++	_check("bomberruns", bp2.target, J, 1.0)
++	# Cicada gunner at 300 m from the joiner, host 5 km away (out of range_m 650)
++	var SD = load("res://fps/v67/survdrop/survdrop.gd")
++	var ship := StaticBody3D.new(); root.add_child(ship); ship.global_position = Vector3(150, 120, 380)
++	var P := {"surv": surv, "c": ship}
++	var st = SD.St.new(); st.rng.seed = 7
++	var dfake := {"soldiers": []}
++	SD._pick(P, st, ship.global_position, {"range_m": 650.0}, dfake)
++	notes.append("cicada kind '%s'" % String(st.tgt_kind))
++	if String(st.tgt_kind) != "remote" or st.tgt != joiner:
++		fails.append("cicada picked '%s' (want the joiner)" % String(st.tgt_kind))
++	# SOLO: no joiner -> the old picks (firebase for bomber/beetle-off, nothing for the Cicada)
++	world.remotes.clear()
++	var bp3 = BP.new(); bp3.surv = surv; bp3.cfg = {"aim_jitter_m": 0.0}; bp3.idx = 0
++	bp3._pick_target()
++	if Vector2(bp3.target.x, bp3.target.z).length() > 1.0:
++		fails.append("SOLO bomber moved off the firebase: %s" % str(bp3.target.round()))
++	var st2 = SD.St.new(); st2.rng.seed = 7
++	SD._pick(P, st2, ship.global_position, {"range_m": 650.0}, dfake)
++	if String(st2.tgt_kind) != "":
++		fails.append("SOLO cicada picked '%s'" % String(st2.tgt_kind))
++	print("RI-SURVREMOTE: %s switch %s control '%s' | %s%s" % ["PASS" if fails.is_empty() else "FAIL", str(SR.on()), SR.control(), ", ".join(notes), "" if fails.is_empty() else " | " + "; ".join(fails)])
++	quit(0)
+diff --git a/tests/v70vsync/ri_vsync.gd b/tests/v70vsync/ri_vsync.gd
+new file mode 100644
+index 00000000..16a1313d
+--- /dev/null
++++ b/tests/v70vsync/ri_vsync.gd
+@@ -0,0 +1,100 @@
++## VSYNC gauge (CRV17B items 7 + 8, C2 13 Dec): the host's vehnet T_VSTATE rows carry the Elephant deploy state (kind 1), the CobraLock state
++## (kind 2) and the EngV66 engines (kind 3), and a joiner's copy takes them. One process, real game (PLAY env), real code both ends: the REAL
++## vehnet _host_vstate builds the packet (caught at a stand-in session), the vehicles are then put back as a joiner's copy would be (stowed /
++## mobile / whole engines), and the REAL _join_vstate applies the packet. PASS per kind = the copy ends in the host's state.
++## Reds: REACH_VSTATE_V70=off (kind 1 and the whole path) and REACH_VSYNC8_V70=off (kinds 2, 3) must FAIL. Fiction: a video game. Test-only.
++extends SceneTree
++
++const ED := preload("res://fps/v66/elephantdeploy/deploy.gd")
++const CL := preload("res://fps/v66/cobralock/lock.gd")
++const SR := preload("res://fps/v70/survremote/survremote.gd")
++
++class FakeSession extends Node:
++	var sent: Array = []
++	var connected := true
++	func send(_to: int, bytes: PackedByteArray, _ch: int, _rel: bool) -> bool:
++		sent.append(bytes)
++		return true
++
++class FakeWorld extends Node:
++	var remotes := {2: {}}
++
++class Net extends "res://fps/v67/vehnet/vehnet.gd":
++	var fw = null
++	func _world():
++		return fw
++
++var game: Node
++
++func _initialize() -> void:
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	if game.get("force_qa") != null:
++		game.set("force_qa", true)
++	root.add_child(game)
++	_run.call_deferred()
++
++func _run() -> void:
++	for k in 240:
++		await process_frame
++	var vehs: Array = []
++	for v in game.get("vehicles") if game.get("vehicles") != null else []:
++		if v != null and is_instance_valid(v):
++			vehs.append(v)
++	for c in game.get("aircraft") if game.get("aircraft") != null else []:
++		if c != null and is_instance_valid(c) and not vehs.has(c):
++			vehs.append(c)
++	var el = null; var co = null; var cr = null
++	for v in vehs:   # cloud: no art, so no astra model and CobraLock owns nothing; give a Cobra row a bare stand-in model (no clip) so its state can run
++		if v is VehicleBody3D and v.get("astra") == null and not load("res://fps/v66/cobralock/loader.gd").vehicle(str(v.get("actor_id"))).is_empty():
++			var st_in := Node3D.new(); st_in.name = "AstraStandIn"; v.add_child(st_in); v.set("astra", st_in)
++			if v.has_meta("cobralock_v66"): v.remove_meta("cobralock_v66")
++	for v in vehs:
++		if el == null and ED.owns(v): el = v
++		if co == null and v is VehicleBody3D and CL.owns(v): co = v
++		if cr == null and (v as Object).has_meta("eng66") and (v.get_meta("eng66").engines as Array).size() >= 2: cr = v
++	var notes: Array = []
++	var fails: Array = []
++	# host side: the states to send
++	if el != null:
++		ED._pose(ED.st(el), 1.0); ED.st(el).state = "deployed"
++	if co != null:
++		var s := CL.st(co); CL._seek(s, float(s.cfg.get("lock_s", 3.66))); s.state = "locked"
++	if cr != null:
++		var e1: Dictionary = cr.get_meta("eng66").engines[1]
++		e1.hp = 0.0; e1.out = true; e1.a = 0.0
++	var host := Net.new(); host.game = game; host.list = vehs; host.fw = FakeWorld.new(); root.add_child(host.fw)
++	var ses := FakeSession.new(); root.add_child(ses); host.session = ses
++	host._host_vstate()
++	notes.append("packets %d" % ses.sent.size())
++	# the joiner's copy as it stood before
++	if el != null:
++		ED._pose(ED.st(el), 0.0); ED.st(el).state = "stowed"
++	if co != null:
++		var s2 := CL.st(co); CL._seek(s2, 0.0); s2.state = "mobile"
++	if cr != null:
++		var e2: Dictionary = cr.get_meta("eng66").engines[1]
++		e2.hp = float(e2.max); e2.out = false; e2.a = 1.0
++	var join := Net.new(); join.game = game; join.list = vehs
++	for pk in ses.sent:
++		var b := StreamPeerBuffer.new(); b.data_array = pk; b.seek(1)
++		join._join_vstate(b)
++	if el != null:
++		var ok1: bool = ED.state(el) == "deployed" and load("res://fps/v66/elephantaa/seat.gd").of(el) != null
++		notes.append("Elephant %s (AA seat %s)" % [ED.state(el), str(load("res://fps/v66/elephantaa/seat.gd").of(el) != null)])
++		if not ok1: fails.append("Elephant copy not deployed")
++	else:
++		notes.append("no Elephant in this game")
++	if co != null:
++		notes.append("%s lock %s" % [String(co.get("actor_id")), CL.state(co)])
++		if CL.state(co) != "locked": fails.append("Cobra copy not locked")
++	else:
++		fails.append("no CobraLock vehicle found")
++	if cr != null:
++		var e3: Dictionary = cr.get_meta("eng66").engines[1]
++		notes.append("%s engine 2 out %s hp %.0f" % [String(cr.get("actor_id")), str(e3.out), float(e3.hp)])
++		if not bool(e3.out): fails.append("engine copy not out")
++	else:
++		fails.append("no EngV66 craft found")
++	print("RI-VSYNC: %s vstate %s vsync8 %s | %s%s" % ["PASS" if fails.is_empty() else "FAIL", str(SR.sw("vstate_v70")), str(SR.sw("vsync8_v70")), ", ".join(notes), "" if fails.is_empty() else " | " + "; ".join(fails)])
++	quit(0)
