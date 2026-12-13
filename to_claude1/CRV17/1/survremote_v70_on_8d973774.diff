@@ -1,0 +1,400 @@
+diff --git a/data/v70/survremote.json b/data/v70/survremote.json
+new file mode 100644
+index 00000000..e34f91cd
+--- /dev/null
++++ b/data/v70/survremote.json
+@@ -0,0 +1,9 @@
++{
++ "_comment": "V70 SURVREMOTE (survremote_v70, CRV17 item 1, CRV-02 review #2/#3): on a LAN host, the survival bosses and the soldier brains also see the joiners (world.remotes), not only the host's player. Titan Beetle aggro (beetle_drive), Dragonfly bomber targets (bomber_pilot + bomberruns: each bomber/pair takes one player near the firebase in turn, host first), Cicada gunners (survdrop: a joiner is a candidate like the host's player), brains.gd: joiner proxies published to the C++ ReachBrainPool like the player (snapshot path) and the hit-box / far-think LOD keeps soldiers near a joiner at full rate (both paths). The soldier-store snapshot path still carries the host's player only (publish_store takes one player; a C++ change). OFF = ac57a0e2/8d973774 exactly. Solo (no joiners) = OFF exactly. Env REACH_SURVREMOTE_V70=on|off wins; REACH_SURVREMOTE_CONTROL=nobody = the red control (on, but no joiner is seen). Reader: fps/v70/survremote/survremote.gd. Fiction: a video game.",
++ "flags": {
++  "survremote_v70": true
++ },
++ "values": {
++  "beetle_air_agl_m": 15.0
++ }
++}
+diff --git a/fps/v66/brains/brains.gd b/fps/v66/brains/brains.gd
+index 9f2c1e49..7fde43f6 100644
+--- a/fps/v66/brains/brains.gd
++++ b/fps/v66/brains/brains.gd
+@@ -5,6 +5,7 @@
+ ## Data: data/v66/brains.json (the one reader is this file). Env REACH_BRAINTHREADS_V66 / REACH_BRAINLOCKSTEP_V66 = on|off.
+ ## Fiction: a video game.
+ extends RefCounted
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 SURVREMOTE
+ 
+ const PATH := "res://data/v66/brains.json"
+ const CLASS_NAME := "ReachBrainPool"
+@@ -144,6 +145,19 @@ static func on_tick(d: Node, tick: int) -> void:
+ 		ex.append_array(PackedFloat32Array([pc.x, pc.y, pc.z, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.0]))
+ 		seen.append_array(PackedInt32Array([0, -1, -1, -1, -1, -1, -1, -1, -1]))
+ 		nodes[int(pp.id)] = pp
++	if d.include_player and pp != null:   # V70 SURVREMOTE: the joiners' proxies go in like the player (LOD, squad contacts, friend in line)
++		for rp in SurvRemote.proxies(""):
++			if rp == null or not is_instance_valid(rp) or not bool(rp.alive) or nodes.has(int(rp.id)) and nodes[int(rp.id)] != rp:
++				continue
++			var rtm := String(rp.team)
++			if not tcode.has(rtm):
++				tcode[rtm] = tcode.size()
++			ids.append(int(rp.id)); teams.append(int(tcode[rtm])); sq.append(-1); al.append(1); pos.append((rp as Node3D).global_position); fac.append(Vector2.ZERO)
++			var rc: Vector3 = rp.chest_pos()
++			ex.append_array(PackedFloat32Array([rc.x, rc.y, rc.z, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1.0]))
++			seen.append_array(PackedInt32Array([0, -1, -1, -1, -1, -1, -1, -1, -1]))
++			nodes[int(rp.id)] = rp
++			SurvRemote.stats.brain_published += 1
+ 	rec.pool.publish(tick, ids, teams, sq, al, pos, fac, ex, seen)
+ 	stats.published += 1
+ 	if flag("brainlockstep_v66"):   # CHECKS ONLY (golden soldier_trace, ovh/fps lanes): wait for this tick's answers so a seed replays exactly
+@@ -285,6 +299,9 @@ static func pose_due(d: Node, s: Node) -> bool:
+ 	var near_m: float = float(value("hitlod_near_m", 250.0))
+ 	if d2 < 0.0 or d2 <= near_m * near_m:
+ 		return true
++	if SurvRemote.on() and SurvRemote.nearest_d2((s as Node3D).global_position) <= near_m * near_m:   # V70 SURVREMOTE: a joiner near him (any path)
++		SurvRemote.stats.lod_kept += 1
++		return true
+ 	var every: int = maxi(1, int(value("hitlod_every", 10)))
+ 	if (int(rec.tick) + int(s.id)) % every == 0:
+ 		return true
+@@ -302,6 +319,9 @@ static func far_think(d: Node, s: Node, think_t: float) -> float:
+ 	var m: float = float(value("farthink_m", 300.0))
+ 	if d2 < 0.0 or d2 <= m * m:
+ 		return think_t
++	if SurvRemote.on() and SurvRemote.nearest_d2((s as Node3D).global_position) <= m * m:   # V70 SURVREMOTE: a joiner near him (any path)
++		SurvRemote.stats.lod_kept += 1
++		return think_t
+ 	stats.far_thinks += 1
+ 	return maxf(think_t, float(value("farthink_s", 1.0)))
+ 
+diff --git a/fps/v67/survdrop/survdrop.gd b/fps/v67/survdrop/survdrop.gd
+index ac8574a2..8e824731 100644
+--- a/fps/v67/survdrop/survdrop.gd
++++ b/fps/v67/survdrop/survdrop.gd
+@@ -12,6 +12,7 @@
+ ##          recovers); bank and pitch from what his stick asks; throttle wanders; faster (speed_scale). Fades out on the approach: arrival unchanged.
+ ## Views (Rule 10): the first-person game, where the survival run exists. Nothing under sim/ reads this. Fiction: a video game.
+ extends RefCounted
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 SURVREMOTE
+ 
+ const PATH := "res://data/v67/survdrop.json"
+ const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
+@@ -669,7 +670,7 @@ static func _track_bolts(p, s: St, d) -> void:
+ 			stats["bolts_expired"] = int(stats.get("bolts_expired", 0)) + 1
+ 			continue
+ 		var tp: Vector3 = e[3]
+-		if String(e[1]) in ["player", "marine"] and e[2] != null and is_instance_valid(e[2]):
++		if String(e[1]) in ["player", "marine", "remote"] and e[2] != null and is_instance_valid(e[2]):
+ 			tp = (e[2] as Node3D).global_position + Vector3(0.0, 1.0, 0.0)
+ 		var miss := (b.pos as Vector3).distance_to(tp)
+ 		stats["impacts"] = int(stats.get("impacts", 0)) + 1
+@@ -737,6 +738,9 @@ static func _pick(p, s: St, mz: Vector3, g: Dictionary, d) -> void:
+ 	if pl != null and is_instance_valid(pl) and (vit == null or float(vit.get("health")) > 0.0) and not _c("noplayer"):   # noplayer / nomarine: gauge-only controls
+ 		var pp := _player_pos(game)
+ 		cands.append(["player", pl, pp, 1.0 / maxf(0.1, float(g.get("prefer_player", 1.6)))])
++	if not _c("noplayer"):
++		for b in SurvRemote.bodies():   # V70 SURVREMOTE: a joiner is a candidate like the host's player
++			cands.append(["remote", b, (b as Node3D).global_position + Vector3(0.0, 1.0, 0.0), 1.0 / maxf(0.1, float(g.get("prefer_player", 1.6)))])
+ 	var n := 0
+ 	for o in d.soldiers:
+ 		if o == null or not is_instance_valid(o) or not bool(o.alive) or String(o.team) != "unsc" or _c("nomarine"):
+@@ -770,6 +774,8 @@ static func _pick(p, s: St, mz: Vector3, g: Dictionary, d) -> void:
+ 	s.tgt_kind = bk
+ 	s.tgt = bo
+ 	s.tgt_pos = bp
++	if bk == "remote":
++		SurvRemote.stats.cicada_on_remote += 1
+ 
+ 
+ static func _player_pos(game) -> Vector3:
+@@ -783,7 +789,7 @@ static func _tpos(p, s: St) -> Vector3:
+ 	match s.tgt_kind:
+ 		"player":
+ 			return _player_pos(p.surv.game)
+-		"marine":
++		"marine", "remote":
+ 			if s.tgt != null and is_instance_valid(s.tgt):
+ 				return (s.tgt as Node3D).global_position + Vector3(0.0, 1.0, 0.0)
+ 	return s.tgt_pos
+diff --git a/fps/v67/survival/beetle_drive.gd b/fps/v67/survival/beetle_drive.gd
+index 0a2640ad..a091b1ac 100644
+--- a/fps/v67/survival/beetle_drive.gd
++++ b/fps/v67/survival/beetle_drive.gd
+@@ -5,6 +5,7 @@
+ ## fire_r_m. Team: Amalgam ('cov', VEHDMG's crew rule: Amalgam rounds and bombs do not hurt it). Killed: VEHDMG's explode and wreck (the crash lane's fade).
+ ## Fiction: a video game.
+ extends Node   # a Node: the vehicle's crew_v58 slot is typed Node (fps/actors/rover/controller.gd)
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 SURVREMOTE
+ 
+ const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")
+ 
+@@ -177,6 +178,21 @@ func _target() -> Vector3:
+ 		elif pp.distance_to((v as Node3D).global_position) < 300.0 and _ground_player():   # #121: only a player on foot or in a ground vehicle, within ~300 m
+ 			tp = pp
+ 			_on_player = true
++	if SurvRemote.on():   # V70 SURVREMOTE: a joiner by the same rule (nearest player wins; in the air = agl over beetle_air_agl_m)
++		var vp: Vector3 = (v as Node3D).global_position
++		var best := tp.distance_to(vp) if _on_player else INF
++		var walk := OS.get_environment("REACH_BEETLEWALK_V67") == "on"
++		for b in SurvRemote.bodies():
++			var bp: Vector3 = (b as Node3D).global_position
++			var dd := bp.distance_to(vp)
++			if dd >= (300.0 if walk else 600.0) or dd >= best:
++				continue
++			if walk and bp.y - _g(bp) > float(SurvRemote.value("beetle_air_agl_m", 15.0)):
++				continue
++			best = dd
++			tp = bp
++			_on_player = true
++			SurvRemote.stats.beetle_on_remote += 1
+ 	tp.y = _g(tp)
+ 	return tp
+ 
+diff --git a/fps/v67/survival/bomber_pilot.gd b/fps/v67/survival/bomber_pilot.gd
+index 87813ad1..8c0f1069 100644
+--- a/fps/v67/survival/bomber_pilot.gd
++++ b/fps/v67/survival/bomber_pilot.gd
+@@ -5,6 +5,7 @@
+ ## Shot: disabled or destroyed hands it to the crash lane (dead stick / the destroyed-hull roll); the replacement puts it back on its stand later.
+ ## Fiction: a video game.
+ extends RefCounted
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 SURVREMOTE
+ 
+ const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
+ const BomberRuns := preload("res://fps/v67/survival/bomberruns.gd")   # #124 BOMBERRUNS (bomberruns_v67)
+@@ -123,6 +124,7 @@ func _pick_target() -> void:
+ 			pp = (seat as Node3D).global_position
+ 		if Vector2(pp.x, pp.z).distance_to(Vector2(F.x, F.z)) < 2500.0:
+ 			tp = pp
++	tp = SurvRemote.bomber_pick(tp, F, tp != F, idx + runs)   # V70 SURVREMOTE: the joiners near the firebase take turns with the host
+ 	var a := float(idx) * 2.399 + float(runs) * 1.1
+ 	var j := float(cfg.get("aim_jitter_m", 120.0)) * fposmod(float(idx) * 0.618 + float(runs) * 0.37, 1.0)
+ 	target = Vector3(tp.x + cos(a) * j, 0.0, tp.z + sin(a) * j)
+diff --git a/fps/v67/survival/bomberruns.gd b/fps/v67/survival/bomberruns.gd
+index 35cf9456..e245645e 100644
+--- a/fps/v67/survival/bomberruns.gd
++++ b/fps/v67/survival/bomberruns.gd
+@@ -10,6 +10,7 @@
+ ## speed and acceleration limit, never under min_agl_m. Read by bomber_pilot.gd's tick (one call). Switch: data/v67/survival_waves.json flags.bomberruns_v67,
+ ## env REACH_BOMBERRUNS_V67=on|off. OFF = V67S4 exactly (the level run). OLDMODEL put-back row (force_v66 / reset). Fiction: a video game.
+ extends RefCounted
++const SurvRemote := preload("res://fps/v70/survremote/survremote.gd")   # V70 SURVREMOTE
+ 
+ 
+ static var _on := -1
+@@ -61,6 +62,7 @@ static func _plan(p) -> void:
+ 			pp = (seat as Node3D).global_position
+ 		if Vector2(pp.x, pp.z).distance_to(Vector2(F.x, F.z)) < 2500.0:
+ 			tp = pp
++	tp = SurvRemote.bomber_pick(tp, F, tp != F, lead_i / 2 + int(p.runs))   # V70 SURVREMOTE: a pair keeps one target; pairs take turns
+ 	var a := float(lead_i) * 2.399 + float(p.runs) * 1.1
+ 	var j := float(p.cfg.get("aim_jitter_m", 120.0)) * fposmod(float(lead_i) * 0.618 + float(p.runs) * 0.37, 1.0)
+ 	var tgt := Vector3(tp.x + cos(a) * j, 0.0, tp.z + sin(a) * j)
+diff --git a/fps/v70/survremote/survremote.gd b/fps/v70/survremote/survremote.gd
+new file mode 100644
+index 00000000..2afaeeff
+--- /dev/null
++++ b/fps/v70/survremote/survremote.gd
+@@ -0,0 +1,105 @@
++## V70 SURVREMOTE (survremote_v70, CRV17 item 1): the joiners' bodies on a LAN host, for the survival bosses and the soldier brains.
++## data/v70/survremote.json. Every call returns nothing when the switch is off, off-net, on a joiner, or with no joiner: the callers then run
++## exactly as before. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/survremote.json"
++
++static var _d: Dictionary = {}
++static var _loaded := false
++static var override: Dictionary = {}     ## tests: flag / values / "world" (a stand-in net world) by key
++static var stats := {"beetle_on_remote": 0, "bomber_on_remote": 0, "cicada_on_remote": 0, "brain_published": 0, "lod_kept": 0}
++
++
++static func _load() -> void:
++	if _loaded:
++		return
++	_loaded = true
++	var f := FileAccess.open(PATH, FileAccess.READ)
++	if f == null:
++		return
++	var d = JSON.parse_string(f.get_as_text())
++	if d is Dictionary:
++		_d = d
++
++
++static func on() -> bool:
++	if override.has("survremote_v70"):
++		return bool(override["survremote_v70"])
++	var env := OS.get_environment("REACH_SURVREMOTE_V70").to_lower()
++	if env == "on" or env == "1" or env == "true":
++		return true
++	if env == "off" or env == "0" or env == "false":
++		return false
++	_load()
++	return bool((_d.get("flags", {}) as Dictionary).get("survremote_v70", false))
++
++
++static func value(key: String, fallback):
++	if override.has(key):
++		return override[key]
++	_load()
++	return (_d.get("values", {}) as Dictionary).get(key, fallback)
++
++
++static func control() -> String:
++	if override.has("control"):
++		return String(override["control"])
++	return OS.get_environment("REACH_SURVREMOTE_CONTROL").to_lower()
++
++
++static func _world():
++	var w = override["world"] if override.has("world") else load("res://fps/v67/net/boot.gd").world
++	if w == null or not is_instance_valid(w) or String(w.get("role")) != "host":
++		return null
++	return w
++
++
++## the joiners' walking bodies on the host: alive (hp > 0) and not held frozen in the opening drop
++static func bodies() -> Array:
++	var out: Array = []
++	if not on() or control() == "nobody":
++		return out
++	var w = _world()
++	if w == null:
++		return out
++	var rs: Dictionary = w.get("remotes")
++	for pid in rs:
++		var r: Dictionary = rs[pid]
++		var b = r.get("body")
++		if b != null and is_instance_valid(b) and (b as Node).is_inside_tree() and float(r.get("hp", 100.0)) > 0.0 and not bool(r.get("frozen", false)):
++			out.append(b)
++	return out
++
++
++## the joiners' soldier proxies (the bodies the AI shoots at, id -2000 - net id) that are enemies of team
++static func proxies(team: String) -> Array:
++	if not on() or control() == "nobody" or _world() == null:
++		return []
++	if override.has("proxies"):
++		return (override["proxies"] as Array).filter(func(p): return is_instance_valid(p) and bool(p.alive) and String(p.team) != team)
++	return load("res://fps/v67/net/boot.gd").net_enemies(team)
++
++
++## the squared distance from p to the nearest joiner body, INF with none
++static func nearest_d2(p: Vector3) -> float:
++	var best := INF
++	for b in bodies():
++		best = minf(best, (b as Node3D).global_position.distance_squared_to(p))
++	return best
++
++
++## Dragonfly targets: the host's pick (tp; host_in = the host's player is near the firebase) plus every joiner within 2.5 km of the firebase F,
++## host first; turn picks one of them (bomber index + run). No joiner near: tp as before.
++static func bomber_pick(tp: Vector3, F: Vector3, host_in: bool, turn: int) -> Vector3:
++	var c: Array = [tp] if host_in else []
++	for b in bodies():
++		var bp: Vector3 = (b as Node3D).global_position
++		if Vector2(bp.x, bp.z).distance_to(Vector2(F.x, F.z)) < 2500.0:
++			c.append(bp)
++	if c.is_empty() or (host_in and c.size() == 1):
++		return tp
++	var pick: Vector3 = c[posmod(turn, c.size())]
++	if pick != tp or not host_in:
++		stats.bomber_on_remote += 1
++	return pick
+diff --git a/tests/v70survremote/ri_survremote.gd b/tests/v70survremote/ri_survremote.gd
+new file mode 100644
+index 00000000..a3af6596
+--- /dev/null
++++ b/tests/v70survremote/ri_survremote.gd
+@@ -0,0 +1,93 @@
++## SURVREMOTE gauge (CRV17 item 1, C2 13 Dec): with a stand-in LAN host world holding one joiner near the firebase and the host's player far
++## away (5 km out), the real target pickers must pick the joiner: Titan Beetle (beetle_drive._target, both #121 rules), Dragonfly bomber
++## (bomber_pilot._pick_target), bomber pair plan (bomberruns._plan target) and Cicada gunner (survdrop._pick). Plus SOLO: no joiner = the
++## old picks exactly. Red: REACH_SURVREMOTE_V70=off (or REACH_SURVREMOTE_CONTROL=nobody) must FAIL. Brain-pool rows need the C++ library
++## (not in the cloud): not covered here. Fiction: a video game. Test-only.
++extends SceneTree
++
++const SR := preload("res://fps/v70/survremote/survremote.gd")
++
++class FakeSurv extends Node:
++	var game: Node
++	var vals := {"firebase": [0, 0]}
++	func xz(a) -> Vector3:
++		return Vector3(float(a[0]), 0.0, float(a[1]))
++	func val(k: String, fb):
++		return vals.get(k, fb)
++	func say(_t: String) -> void:
++		pass
++
++class FakeGame extends Node:
++	var player: Node3D
++	var possession = null
++	var aircraft: Array = []
++	var paused := false
++
++class FakeWorld extends Node:
++	var role := "host"
++	var remotes := {}
++
++var fails: Array = []
++var notes: Array = []
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _check(name: String, got: Vector3, want: Vector3, tol: float) -> void:
++	var d := Vector2(got.x - want.x, got.z - want.z).length()
++	notes.append("%s %.0f m" % [name, d])
++	if d > tol:
++		fails.append("%s picked %s, %.0f m from %s" % [name, str(got.round()), d, str(want.round())])
++
++func _run() -> void:
++	var game := FakeGame.new(); root.add_child(game)
++	var host := Node3D.new(); game.add_child(host); host.global_position = Vector3(5000, 0, 0)   # far from the firebase (0,0)
++	game.player = host
++	var surv := FakeSurv.new(); surv.game = game; root.add_child(surv)
++	var world := FakeWorld.new(); root.add_child(world)
++	var joiner := CharacterBody3D.new(); root.add_child(joiner); joiner.global_position = Vector3(150, load("res://sim/v66/desert/terrain.gd").height_at(150.0, 100.0), 100)   # on the ground
++	world.remotes[2] = {"name": "friend", "net_id": 1, "body": joiner, "hp": 100.0, "frozen": false}
++	SR.override["world"] = world
++	var J := joiner.global_position
++	var F := Vector3.ZERO
++	# Titan Beetle, 200 m from the joiner, both target rules
++	var BD = load("res://fps/v67/survival/beetle_drive.gd")
++	var walker := Node3D.new(); root.add_child(walker); walker.global_position = Vector3(300, 0, 250)
++	for walk in ["off", "on"]:
++		OS.set_environment("REACH_BEETLEWALK_V67", walk)
++		var bd = BD.new(); bd.surv = surv; bd.v = walker
++		_check("beetle(walk %s)" % walk, bd._target(), J, 1.0)
++		bd.free()
++	# Dragonfly bomber: jitter <= aim_jitter_m (120)
++	var BP = load("res://fps/v67/survival/bomber_pilot.gd")
++	var bp = BP.new(); bp.surv = surv; bp.cfg = {"aim_jitter_m": 0.0}; bp.idx = 0
++	bp._pick_target()
++	_check("bomber", bp.target, J, 1.0)
++	# bomber pair plan (bomberruns._plan): its target = the pair's tp; read it back from the run state
++	var BR = load("res://fps/v67/survival/bomberruns.gd")
++	var bp2 = BP.new(); bp2.surv = surv; bp2.cfg = {"aim_jitter_m": 0.0, "mps": 110.0}; bp2.idx = 0; bp2.pos = Vector3(-3000, 200, -3000)
++	bp2.br = {"st": "run", "v": 110.0, "vy": 0.0, "roll": 0.0, "pitch": 0.0, "gf": 0.0, "turned": 0.0, "side": 1.0, "reset_left": 0.0, "rel_t": -1.0, "dive_t": -1.0, "pull_t": -1.0, "log": []}
++	BR._plan(bp2)
++	_check("bomberruns", bp2.target, J, 1.0)
++	# Cicada gunner at 300 m from the joiner, host 5 km away (out of range_m 650)
++	var SD = load("res://fps/v67/survdrop/survdrop.gd")
++	var ship := StaticBody3D.new(); root.add_child(ship); ship.global_position = Vector3(150, 120, 380)
++	var P := {"surv": surv, "c": ship}
++	var st = SD.St.new(); st.rng.seed = 7
++	var dfake := {"soldiers": []}
++	SD._pick(P, st, ship.global_position, {"range_m": 650.0}, dfake)
++	notes.append("cicada kind '%s'" % String(st.tgt_kind))
++	if String(st.tgt_kind) != "remote" or st.tgt != joiner:
++		fails.append("cicada picked '%s' (want the joiner)" % String(st.tgt_kind))
++	# SOLO: no joiner -> the old picks (firebase for bomber/beetle-off, nothing for the Cicada)
++	world.remotes.clear()
++	var bp3 = BP.new(); bp3.surv = surv; bp3.cfg = {"aim_jitter_m": 0.0}; bp3.idx = 0
++	bp3._pick_target()
++	if Vector2(bp3.target.x, bp3.target.z).length() > 1.0:
++		fails.append("SOLO bomber moved off the firebase: %s" % str(bp3.target.round()))
++	var st2 = SD.St.new(); st2.rng.seed = 7
++	SD._pick(P, st2, ship.global_position, {"range_m": 650.0}, dfake)
++	if String(st2.tgt_kind) != "":
++		fails.append("SOLO cicada picked '%s'" % String(st2.tgt_kind))
++	print("RI-SURVREMOTE: %s switch %s control '%s' | %s%s" % ["PASS" if fails.is_empty() else "FAIL", str(SR.on()), SR.control(), ", ".join(notes), "" if fails.is_empty() else " | " + "; ".join(fails)])
++	quit(0)
