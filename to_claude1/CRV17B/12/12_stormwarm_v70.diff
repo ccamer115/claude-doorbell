@@ -1,0 +1,448 @@
+diff --git a/fps/v66/desert/storm/storm_view.gd b/fps/v66/desert/storm/storm_view.gd
+index e29f7961..0db84726 100644
+--- a/fps/v66/desert/storm/storm_view.gd
++++ b/fps/v66/desert/storm/storm_view.gd
+@@ -109,6 +109,11 @@ func _ready() -> void:
+ 	_noise()
+ 	_build_wall()
+ 	_build_sheets()
++	var SW70 = load("res://fps/v70/stormwarm/stormwarm.gd")
++	if SW70.on():   # CRV17B 12 STORMWARM (stormwarm_v70): the flash's omni-on programs of the bolt, sheets, wall and unshaded props, drawn behind the load screen
++		var sw70: Node3D = SW70.new()
++		sw70.storm = self
++		add_child(sw70)
+ 	light = OmniLight3D.new()
+ 	light.shadow_enabled = false
+ 	light.light_color = Color(1.0, 0.9, 0.78)
+diff --git a/fps/v70/stormwarm/stormwarm.gd b/fps/v70/stormwarm/stormwarm.gd
+new file mode 100644
+index 00000000..0da396ff
+--- /dev/null
++++ b/fps/v70/stormwarm/stormwarm.gd
+@@ -0,0 +1,317 @@
++## CRV17B item 12 STORMWARM (stormwarm_v70; Claude1 job C2-20261213-CRV17B, 13 Dec 2026): the storm lightning first-strike stutter, the part 04F leaves.
++## Cause (diagnosed 13 Dec on Godot 4.7.2 source and measured in the cloud): the Compatibility renderer picks a shader program per draw by spec constants,
++## and DISABLE_LIGHT_OMNI is set from "does an omni light touch this instance", even for UNSHADED materials (rasterizer_scene_gles3.cpp, base pass).
++## The strike's flash light (an OmniLight3D, range 180 m) therefore needs a second "omni on" program for every unshaded material near the strike:
++## the bolt itself, the dust sheets, the wall, and any unshaded prop, Label3D or Sprite3D in reach. 04F warms the bolt with NO light (DesWarm), which builds
++## the "omni off" key the strike never uses, and 04F's lit6b pass skips unshaded materials on purpose. So the first near strike still compiles them.
++## This node draws each of those signatures once, small, in front of the camera under a dim omni (no shadow, like the flash), behind the load screen,
++## right after DesWarm finishes (a few frames; DesLoad waits 30 calm frames after that anyway). The materials stay referenced (a freed shader frees its program).
++## Switch stormwarm_v70 in data/v70/crv17b_c2.json (default ON); env REACH_STORMWARM_V70=off is the red control (nothing is drawn). Headless: nothing.
++## Fiction: a video game.
++extends Node3D
++
++const Flags := preload("res://fps/v70/c2b/flags.gd")
++const PER_FRAME := 6
++const HOLD_FRAMES := 3
++
++var storm: Node = null
++var state := 0            ## 0 wait for the camera and DesWarm, 1 drawing, 2 done
++var queue: Array = []     ## [{kind: "mesh"|"multi"|"label"|"sprite", ...}]
++var live: Array = []      ## [[node, frames_left]]
++var rig: Node3D = null
++var t0 := 0
++var waited := 0
++static var keep: Array = []
++static var stats := {"done": false, "drawn": 0, "storm": 0, "unshaded": 0, "label": 0, "sprite": 0, "ms": 0}
++static var _key_cache := {}
++
++
++static func on() -> bool:
++	return Flags.on("stormwarm_v70")
++
++
++func _ready() -> void:
++	name = "StormWarmV70"
++	process_mode = Node.PROCESS_MODE_ALWAYS
++	if not on() or DisplayServer.get_name() == "headless":
++		set_process(false)
++		stats.done = true
++
++
++func _process(_dt: float) -> void:
++	if state == 2:
++		set_process(false)
++		return
++	if state == 0:
++		waited += 1
++		var cam := get_viewport().get_camera_3d()
++		if cam == null or storm == null or not is_instance_valid(storm) or storm.get("bolt") == null:
++			return
++		var host: Node = storm.get_parent()
++		var dw = host.get_node_or_null("DesWarm") if host != null else null
++		if waited < 3600:   # after DesWarm, which runs behind the load screen (its no-light pass and ours never share a frame); a cap so it always runs
++			if dw == null and load("res://fps/v66/desert/deswarm.gd").on():
++				return   # not created yet (the storm is built before the load screen goes up)
++			if dw != null and not bool(dw.get("done")):
++				return
++		_begin(cam)
++		return
++	for i in range(live.size() - 1, -1, -1):
++		live[i][1] = int(live[i][1]) - 1
++		if int(live[i][1]) <= 0:
++			var n := live[i][0] as Node
++			if n != null and is_instance_valid(n):
++				n.queue_free()
++			live.remove_at(i)
++	var made := 0
++	while made < PER_FRAME and not queue.is_empty():
++		var nd := _spawn(queue.pop_front(), made)
++		if nd != null:
++			live.append([nd, HOLD_FRAMES])
++			stats.drawn = int(stats.drawn) + 1
++		made += 1
++	if queue.is_empty() and live.is_empty():
++		state = 2
++		if rig != null and is_instance_valid(rig):
++			rig.queue_free()
++			rig = null
++		stats.ms = Time.get_ticks_msec() - t0
++		stats.done = true
++		print("STORMWARM_V70 drew %d signatures under a dim omni in %d ms (storm %d, unshaded props %d, label3d %d, sprite3d %d)" % [int(stats.drawn), int(stats.ms), int(stats.storm), int(stats.unshaded), int(stats.label), int(stats.sprite)])
++
++
++func _begin(cam: Camera3D) -> void:
++	state = 1
++	t0 = Time.get_ticks_msec()
++	rig = Node3D.new()
++	rig.name = "StormWarmRig"
++	add_child(rig)
++	rig.global_transform = cam.global_transform
++	var om := OmniLight3D.new()   # like the strike's flash: an omni, no shadow (shadowed lights take extra passes, a different key)
++	om.name = "StormWarmOmni"
++	om.shadow_enabled = false
++	om.omni_range = 30.0
++	om.light_energy = 0.02
++	om.position = Vector3(0.0, 0.3, -1.0)
++	rig.add_child(om)
++	var seen := {}
++	# the storm's own three: the bolt in its real mesh format (vertex + uv), the dust sheets, the wall
++	var bolt := storm.get("bolt") as MeshInstance3D
++	if bolt != null and bolt.material_override != null and storm.has_method("_bolt_mesh"):
++		_add_mesh(storm.call("_bolt_mesh", Vector3.ZERO, Vector3(0, 1.5, 10), 1), [bolt.material_override], false, seen, "storm")
++	for s in storm.get("sheets"):
++		var sm := s as MeshInstance3D
++		if sm != null and sm.mesh != null:
++			_add_mesh(sm.mesh, [sm.material_override], false, seen, "storm")
++	var wl := storm.get("wall") as MeshInstance3D
++	if wl != null and wl.mesh != null:
++		_add_mesh(wl.mesh, [wl.material_override], false, seen, "storm")
++	# every other unshaded signature the flash can reach: the same roots as DesWarm
++	var host: Node = storm.get_parent()
++	var roots: Array = [host]
++	var game = host.get("game") if host != null else null
++	if game != null and is_instance_valid(game):
++		for k in ["soldiers", "player", "fx"]:
++			var r = game.get(k)
++			if r is Node:
++				roots.append(r)
++		var vs = game.get("vehicles")
++		if vs is Array:
++			roots.append_array(vs)
++	for r in roots:
++		if r == null or not is_instance_valid(r) or not (r is Node):
++			continue
++		var list: Array = (r as Node).find_children("*", "GeometryInstance3D", true, false)
++		if r is GeometryInstance3D:
++			list.append(r)
++		for gi in list:
++			if gi == bolt or (gi as Node).is_ancestor_of(self) or self.is_ancestor_of(gi) or (storm.is_ancestor_of(gi) and gi.get_parent() == storm):
++				continue
++			_collect(gi, seen)
++
++
++func _collect(gi: Node, seen: Dictionary) -> void:
++	if gi is Label3D:
++		var l := gi as Label3D
++		var key := "L%d|%d|%d|%d|%d|%d|%d|%d" % [l.billboard, int(l.shaded), int(l.double_sided), int(l.no_depth_test), int(l.fixed_size), l.alpha_cut, l.texture_filter, int(l.material_override != null)]
++		if l.material_override == null and not l.shaded and not seen.has(key):
++			seen[key] = true
++			queue.append({"kind": "label", "src": l})
++			stats.label = int(stats.label) + 1
++		return
++	if gi is Sprite3D:
++		var sp := gi as Sprite3D
++		var key2 := "P%d|%d|%d|%d|%d|%d|%d|%d" % [sp.billboard, int(sp.shaded), int(sp.double_sided), int(sp.no_depth_test), int(sp.fixed_size), sp.alpha_cut, sp.texture_filter, int(sp.transparent)]
++		if sp.material_override == null and not sp.shaded and sp.texture != null and not seen.has(key2):
++			seen[key2] = true
++			queue.append({"kind": "sprite", "src": sp})
++			stats.sprite = int(stats.sprite) + 1
++		return
++	var mesh: Mesh = null
++	var multi := false
++	if gi is MeshInstance3D:
++		mesh = (gi as MeshInstance3D).mesh
++	elif gi is MultiMeshInstance3D and (gi as MultiMeshInstance3D).multimesh != null:
++		mesh = (gi as MultiMeshInstance3D).multimesh.mesh
++		multi = true
++	if mesh == null:
++		return
++	var g := gi as GeometryInstance3D
++	if g.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY:
++		return
++	var mats: Array = []
++	var any_unshaded := false
++	for si in mesh.get_surface_count():
++		var m: Material = g.material_override
++		if m == null and gi is MeshInstance3D:
++			m = (gi as MeshInstance3D).get_active_material(si)
++		elif m == null:
++			m = mesh.surface_get_material(si)
++		mats.append(m)
++		if unshaded(m):
++			any_unshaded = true
++	if any_unshaded:
++		_add_mesh(mesh, mats, multi, seen, "unshaded")
++
++
++func _add_mesh(mesh: Mesh, mats: Array, multi: bool, seen: Dictionary, what: String) -> void:
++	if mesh == null:
++		return
++	var key := "M" if multi else "S"
++	for m in mats:
++		key += "|" + prog_key(m)
++	if seen.has(key):
++		return
++	seen[key] = true
++	for m in mats:
++		if m != null:
++			keep.append(m)
++	queue.append({"kind": "multi" if multi else "mesh", "mesh": mesh, "mats": mats})
++	stats[what] = int(stats[what]) + 1
++
++
++## true when the material (or its next pass) is drawn unshaded: the kind 04F's lit6b leaves out
++static func unshaded(m: Material) -> bool:
++	if m == null:
++		return false
++	var u := false
++	if m is BaseMaterial3D:
++		u = (m as BaseMaterial3D).shading_mode == BaseMaterial3D.SHADING_MODE_UNSHADED
++	elif m is ShaderMaterial:
++		var sh := (m as ShaderMaterial).shader
++		if sh != null and sh.get_mode() == Shader.MODE_SPATIAL:
++			for l in sh.code.split("\n"):
++				var s := l.strip_edges()
++				if s.begins_with("render_mode") and s.contains("unshaded"):
++					u = true
++					break
++	if not u and m.next_pass != null:
++		u = unshaded(m.next_pass)
++	return u
++
++
++## one key per shader program family: a ShaderMaterial by its shader; a BaseMaterial3D by its feature bits (materials with the same bits share a program)
++static func prog_key(m: Material) -> String:
++	if m == null:
++		return "-"
++	var mid := m.get_instance_id()
++	if _key_cache.has(mid):
++		return String(_key_cache[mid])
++	var k := ""
++	if m is ShaderMaterial:
++		var sh := (m as ShaderMaterial).shader
++		k = "S%d" % (sh.get_rid().get_id() if sh != null else 0)
++	elif m is BaseMaterial3D:
++		var out := PackedStringArray([m.get_class()])
++		for p in m.get_property_list():
++			if not (int(p.usage) & PROPERTY_USAGE_STORAGE):
++				continue
++			var v = m.get(p.name)
++			if v is Texture:
++				out.append("T")
++			elif v == null:
++				out.append("-")
++			elif v is bool or v is int:
++				out.append(str(v))
++		k = "B%d" % hash("".join(out))
++	else:
++		k = "R%d" % m.get_rid().get_id()
++	if m.next_pass != null:
++		k += "N" + prog_key(m.next_pass)
++	_key_cache[mid] = k
++	return k
++
++
++func _spawn(q: Dictionary, slot: int) -> Node3D:
++	if rig == null or not is_instance_valid(rig):
++		return null
++	var off := Vector3((slot % 3 - 1) * 0.12, (slot / 3 % 2) * 0.12 - 0.06, -2.0)
++	var node: Node3D = null
++	match String(q.kind):
++		"label":
++			var src := q.src as Label3D
++			if src == null or not is_instance_valid(src):
++				return null
++			var l := Label3D.new()
++			l.text = "W"
++			l.billboard = src.billboard
++			l.shaded = src.shaded
++			l.double_sided = src.double_sided
++			l.no_depth_test = src.no_depth_test
++			l.fixed_size = src.fixed_size
++			l.alpha_cut = src.alpha_cut
++			l.texture_filter = src.texture_filter
++			l.pixel_size = 0.002
++			l.extra_cull_margin = 16384.0
++			node = l
++			rig.add_child(l)
++			l.position = off
++		"sprite":
++			var sp0 := q.src as Sprite3D
++			if sp0 == null or not is_instance_valid(sp0):
++				return null
++			var sp := Sprite3D.new()
++			sp.texture = sp0.texture
++			sp.billboard = sp0.billboard
++			sp.shaded = sp0.shaded
++			sp.double_sided = sp0.double_sided
++			sp.no_depth_test = sp0.no_depth_test
++			sp.fixed_size = sp0.fixed_size
++			sp.alpha_cut = sp0.alpha_cut
++			sp.texture_filter = sp0.texture_filter
++			sp.transparent = sp0.transparent
++			var tsz := sp.texture.get_size()
++			sp.pixel_size = 0.25 / maxf(1.0, maxf(tsz.x, tsz.y))
++			sp.extra_cull_margin = 16384.0
++			node = sp
++			rig.add_child(sp)
++			sp.position = off
++		_:
++			var mesh: Mesh = q.mesh
++			var gi: GeometryInstance3D
++			if String(q.kind) == "multi":
++				var mm := MultiMesh.new()
++				mm.transform_format = MultiMesh.TRANSFORM_3D
++				mm.mesh = mesh
++				mm.instance_count = 1
++				mm.set_instance_transform(0, Transform3D.IDENTITY)
++				var mmi := MultiMeshInstance3D.new()
++				mmi.multimesh = mm
++				if (q.mats as Array).size() == 1 and q.mats[0] != null:
++					mmi.material_override = q.mats[0]
++				gi = mmi
++			else:
++				var mi := MeshInstance3D.new()
++				mi.mesh = mesh
++				for si in (q.mats as Array).size():
++					if q.mats[si] != null and si < mesh.get_surface_count():
++						mi.set_surface_override_material(si, q.mats[si])
++				gi = mi
++			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++			gi.extra_cull_margin = 16384.0
++			rig.add_child(gi)
++			var aabb: AABB = mesh.get_aabb()
++			var sz := maxf(0.001, maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z)))
++			gi.transform = Transform3D(Basis.from_scale(Vector3.ONE * (0.25 / sz)), off) * Transform3D(Basis.IDENTITY, -aabb.get_center())
++			node = gi
++	return node
+diff --git a/tests/v70stormwarm/ri_stormwarm.gd b/tests/v70stormwarm/ri_stormwarm.gd
+new file mode 100644
+index 00000000..2d6da690
+--- /dev/null
++++ b/tests/v70stormwarm/ri_stormwarm.gd
+@@ -0,0 +1,103 @@
++## CRV17B item 12 gauge (stormwarm_v70): the first near lightning strike must not build shader programs or drop a frame.
++## A small stage: camera, sun, fog, the real storm node (storm_view.gd, forced inside the dust), one unshaded prop and one Label3D near the strike,
++## and a stand-in DesWarm that first draws the bolt material with NO light, as 04F's DesWarm pass does. At frame 60 one near strike (40 m, in view).
++## Verdict: worst frame in the 30 frames after the strike under 50 ms (Claude1's n18 target: 0 frames over 50 ms).
++## In the cloud (Mesa llvmpipe) run with MESA_GLSL=dump: the runner also counts GLSL programs built between STRIKE_BEGIN and STRIKE_END (must be 0).
++## Arms: REACH_STORMWARM_V70=on (green) / off (red: must FAIL). Fiction: a video game.
++extends SceneTree
++
++const STRIKE_F := 60
++const END_F := 90
++var f := 0
++var cam: Camera3D
++var storm: Node = null
++var dw: Node = null
++var pre: MeshInstance3D = null
++var last := 0
++var worst_pre := 0.0
++var worst := 0.0
++var over50 := 0
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_DESSTORM_DEPTH", "0.9")
++	OS.set_environment("REACH_DESSTORM_GUST", "0.5")
++	var we := WorldEnvironment.new()
++	var env := Environment.new()
++	env.background_mode = Environment.BG_COLOR
++	env.background_color = Color(0.74, 0.66, 0.54)
++	env.fog_enabled = true
++	env.fog_density = 0.00042
++	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
++	env.ambient_light_color = Color(0.5, 0.45, 0.4)
++	we.environment = env
++	root.add_child(we)
++	var sun := DirectionalLight3D.new()
++	sun.rotation_degrees = Vector3(-50, 30, 0)
++	root.add_child(sun)
++	cam = Camera3D.new()
++	cam.position = Vector3(0, 1.7, 0)
++	root.add_child(cam)
++	cam.make_current()
++	var host := Node3D.new()
++	host.name = "DesertProbe"
++	root.add_child(host)
++	var gs := GDScript.new()
++	gs.source_code = "extends Node\nvar done := false\n"
++	gs.reload()
++	dw = Node.new()
++	dw.set_script(gs)
++	dw.name = "DesWarm"
++	host.add_child(dw)
++	var box := MeshInstance3D.new()   # an unshaded prop 8 m out, in the flash's reach
++	box.mesh = BoxMesh.new()
++	var um := StandardMaterial3D.new()
++	um.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
++	um.albedo_color = Color(0.9, 0.3, 0.2)
++	box.material_override = um
++	box.position = Vector3(-1.5, 1.0, -8.0)
++	host.add_child(box)
++	var tag := Label3D.new()   # a name tag (unshaded by default)
++	tag.text = "SIX"
++	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
++	tag.position = Vector3(1.5, 2.0, -8.0)
++	host.add_child(tag)
++	storm = load("res://fps/v66/desert/storm/storm_view.gd").new()
++	host.add_child(storm)
++	print("STORMWARM_PROBE arm=%s" % ("on" if load("res://fps/v70/stormwarm/stormwarm.gd").on() else "off"))
++
++
++func _process(_dt: float) -> bool:
++	f += 1
++	var now := Time.get_ticks_usec()
++	var ms := (now - last) / 1000.0 if last > 0 else 0.0
++	last = now
++	if f == 1:   # the stand-in DesWarm: the bolt material on a quad, no light (what 04F's 0.01 m bolt quad gets)
++		pre = MeshInstance3D.new()
++		pre.mesh = QuadMesh.new()
++		pre.material_override = storm.bolt.material_override
++		pre.extra_cull_margin = 16384.0
++		root.add_child(pre)
++		pre.global_position = cam.global_position + Vector3(0, 0, -2)
++	if f == 4:
++		pre.queue_free()
++		dw.done = true
++	if f > 40 and f < STRIKE_F:
++		worst_pre = maxf(worst_pre, ms)
++	if f == STRIKE_F:
++		var sw = storm.get_node_or_null("StormWarmV70")
++		print("STORMWARM_PROBE warm node %s stats %s" % [str(sw != null), str(load("res://fps/v70/stormwarm/stormwarm.gd").stats)])
++		print("STRIKE_BEGIN")
++		storm.call("_strike", cam.global_position, 40.0, -PI / 2.0, true, 1)
++	elif f > STRIKE_F and f <= END_F:
++		worst = maxf(worst, ms)
++		if ms > 50.0:
++			over50 += 1
++		if f == STRIKE_F + 3:
++			print("STORMWARM_PROBE light %s bolt %s" % [str(storm.light.visible), str(storm.bolt.visible)])
++	if f == END_F:
++		print("STRIKE_END")
++		var ok: bool = worst < 50.0 and bool(storm.light.visible or storm.strikes_fired > 0)
++		print("STORMWARM_PROBE worst_before %.1f ms, worst_after_strike %.1f ms, frames_over_50 %d, strikes %d -> verdict=%s" % [worst_pre, worst, over50, storm.strikes_fired, "PASS" if ok else "FAIL"])
++		return true
++	return false
