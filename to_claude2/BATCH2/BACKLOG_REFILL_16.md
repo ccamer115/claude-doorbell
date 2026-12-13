@@ -81,3 +81,6 @@ Coordinator reading:
 - Trebuchet: KEEP rear engines on Shift in hover and make them give REAL forward push so it travels forward at a SHALLOW nose angle instead of tilting steeply. Not a speed boost past its hover cap: thrust to hold speed at a shallow angle. REPORT the tilt needed at ~30 m/s with and without it.
 - Hover list: keep all 7 (Ballista stays).
 Monday, behind the switch, with gauge and red.
+
+## DD1 (HEAVY, free Kashyyyk thread) Video-study takeaways -> concrete ring pieces from EXISTING assets
+Both video layouts are done. Turn the takeaways into buildable pieces for the ring (pockets E wreck field/stilt huts, D butte, C canyon, B neck): walk-under hull at ~2 m clear and 10-15 m long (Kashyyyk wreck 2:02-2:06), huts on arched bases you walk through, terrace wall 2.5-3 m with 3 m stair gaps, climbable tilted crash plates (Geonosis wreck yard 3:28-3:48), 3-4 m ravine as trench, undercut rock maze. For each: which EXISTING asset/hull/rock can be placed/rotated/scaled to make it (list real asset ids), exact size/tilt/placement rules, collision check (28 m vehicle rule, crouch/walk-under clearance for infantry, no invisible walls), cost in draws/bodies. Output a pieces catalogue pieces.json + one picture, feeding ringshape draft 3 / R1 v3. Note which need new art (Astra) vs data only. CRV17C/DD1/.
