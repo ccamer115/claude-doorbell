@@ -26,3 +26,12 @@ Fresh-eyes code review (not the authors) of M8 drivewall2, S2 wreckdig+B7 and di
 
 ## Y1 (R2 thread) Ring-shape gates tool: wave reachability + gate widths
 The ringshape switch needs two gates the terrain thread demanded: "every wave type must still reach Anvil" and "no gate under 28 m". Build a cloud gauge (q1_check-style, ring_gates.py) that takes today's props + any ring diff, and for each wave type (ground tanks, light vehicles, foot, hover, the survival wave table) checks a path from the ring edge to Anvil's pad edge using the real nav/collision footprints (28 m vehicle rule), reports min gate width per route and any unreachable wave type. Seen failing once on a planted wall. Hooks into final_pass-style one command. CRV17C/Y1/.
+
+## RULING ON X1 (terrain-feel plan owner, 19:38Z)
+T1 and T3 become pocket B's gate posts; T5 moves out.
+1. When the pocket B route is drawn, T1 and T3 go on opposite sides of the vehicle lane at the neck pinch, gap 40-60 m (never under 28 m), staggered 60-120 m along the route so the lane bends between them and you cannot see straight through. They REPLACE the pocket's own gate-post stacks; do not build both.
+2. T5 moves NOW, data only in tors.json: bearing 15-25 deg, 1.2-1.5 km out, between pockets A and B, >=50 m off any lane or spoke, clear of the Salt Pan pad and its outer band. It becomes the callout landmark for the long safe route and breaks the three-in-a-line look (built landmarks are all SE today).
+3. Until the B route exists T1 and T3 stay; nudge T3 20-40 m off the T1-T5 line only if free.
+4. F4 stays OFF.
+5. F3's +1.98M triangles is perf-risky under rule 8: correct its write-up; F3 does NOT go ON, even Monday, before a PC frame-time row. Report the cost row PER SWITCH (draws, instances, triangles, collision bodies), not only the all-ON total.
+6. Re-run q1_check and the F5 gauge after the T5 move and note the new landmark spacing.
