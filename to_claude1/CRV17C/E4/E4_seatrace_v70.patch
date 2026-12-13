@@ -1,0 +1,211 @@
+diff --git a/data/v70/seatrace.json b/data/v70/seatrace.json
+new file mode 100644
+index 00000000..5dca6bea
+--- /dev/null
++++ b/data/v70/seatrace.json
+@@ -0,0 +1,2 @@
++{"_comment": "CRV17C E4 SEATRACE (13 Dec 2026): on the LAN host, the host player cannot swap into a crewed vehicle seat a joiner already holds (two drivers on one hull). Env REACH_SEATRACE_V70=on|off wins; PLAY_SAFE sets it off. Fiction: a video game.",
++ "flags": {"seatrace_v70": true}}
+diff --git a/fps/systems/possession.gd b/fps/systems/possession.gd
+index 97c0fd2c..9ce63b05 100644
+--- a/fps/systems/possession.gd
++++ b/fps/systems/possession.gd
+@@ -8,6 +8,7 @@ const VehDmgP := preload("res://fps/v58/vehdmg_v58.gd")   # V58 VEHDMG: a wreck
+ const VehSweepExit := preload("res://fps/v66/vehsweep/exit.gd")   # V66 VEHSWEEP (vehsweep_exit_v66): E out of any craft at any time, locked while crash-landing
+ const BFBoardV66 := preload("res://fps/v66/bfflight/board.gd")   # V66 BFFLIGHT (bfboard_v66, lane 3 #13): board moving land vehicles
+ const SeatDoor := preload("res://fps/v59/seatdoor/door.gd")   # V59 SEATDOOR (seatdoor_v59): the one seat door; enter / exit_vehicle / release below are its mechanics for the player's body
++const SeatRaceV70 := preload("res://fps/v70/seatrace/seatrace.gd")   # CRV17C E4 SEATRACE (seatrace_v70): the host player never swaps into a joiner's seat
+ var game: Node3D
+ var mode := "ON_FOOT"
+ var prior := "ON_FOOT"
+@@ -45,6 +46,9 @@ func enter(vehicle: PhysicsBody3D, enforce_reach := true) -> bool:
+ 	var role_v58 := ""
+ 	if mode == "ON_FOOT" and vehicle.occupied and not _net_door(vehicle) and CrewV58.crewed(vehicle):
+ 		role_v58 = CrewV58.swap_pick(vehicle)
++		if SeatRaceV70.remote_holds(vehicle, role_v58):   # CRV17C E4 SEATRACE (seatrace_v70): a joiner holds that seat (vehnet), not the crew: refused, nothing moves (off: as before)
++			message = "Seat taken"
++			return false
+ 		if SeatV58.control_check_after:   # gauge control: the old order, the crewman leaves before the checks
+ 			CrewV58.swap_out(vehicle, role_v58)
+ 		var why := _blocked_v58(vehicle, enforce_reach)   # check first, then swap: a refusal leaves the crew as it was
+diff --git a/fps/v70/seatrace/seatrace.gd b/fps/v70/seatrace/seatrace.gd
+new file mode 100644
+index 00000000..661fc93c
+--- /dev/null
++++ b/fps/v70/seatrace/seatrace.gd
+@@ -0,0 +1,50 @@
++## V70 SEATRACE switch (CRV17C E4; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
++## Env REACH_SEATRACE_V70=on|off wins; otherwise data/v70/seatrace.json flags.seatrace_v70 (true). Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/seatrace.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SEATRACE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("seatrace_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## CRV17C E4 (LAN seat race, host side). On the host, a joiner's seat lives in vehnet's seats / riders tables, not in the crew manager.
++## possession.enter's swap path (a vehicle with an AI crew aboard: "you take ONE seat, the crew keeps the rest") asked only the crew manager, so the
++## host's own player pressing E at a crewed Warthog the joiner drives was put in the DRIVER seat too: two drivers, the joiner's T_VDRIVE and the host's
++## own controls both moving the one hull. On: the seat the swap would take is refused when a joiner holds that role. Off: as before.
++static func remote_holds(v, role: String) -> bool:
++	if not on() or v == null or role == "":
++		return false
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var n = VN.node
++	if n == null or not is_instance_valid(n) or n.session == null or not is_instance_valid(n.session) or String(n.session.get("role")) != "host":
++		return false
++	var i: int = n.list.find(v)
++	if i < 0:
++		return false
++	if n.seats.has(i) and String((n.seats[i] as Dictionary).get("role", "driver")) == role:
++		return true
++	for k in n.riders:
++		if int(n.riders[k].i) == i and String(n.riders[k].role) == role:
++			return true
++	return false
+diff --git a/tests/v70seatrace/seatrace.gd b/tests/v70seatrace/seatrace.gd
+new file mode 100644
+index 00000000..104c2d54
+--- /dev/null
++++ b/tests/v70seatrace/seatrace.gd
+@@ -0,0 +1,119 @@
++## CRV17C E4 gauge: seatrace_v70 (LAN seat race on the host). Headless:
++##   godot --headless --path . --script res://tests/v70seatrace/seatrace.gd [-- --control=off]
++## The real possession.gd enter() on a stand-in host: a Warthog-like vehicle with an AI crew aboard in the GUNNER seat (crew_v58 set) while a joiner
++## holds its DRIVER seat in the real vehnet node's seats table (session role "host"). The host's own player presses E at the driver's door.
++##   TWOSEAT  the host player is refused ("Seat taken"); the joiner keeps the driver's seat; the AI gunner is not swapped out
++##   FREE     the same press with no joiner aboard still takes the driver's seat from the crew (the Halo-style swap is unchanged)
++## --control=off: env REACH_SEATRACE_V70=off. TWOSEAT must FAIL (the host player sits in the joiner's driver seat: two drivers on one hull).
++## SeatDoor is off for this gauge (REACH_SEATDOOR_V59=off): with it on, door.enter calls this same possession.enter for the player. Fiction: a video game.
++extends SceneTree
++
++
++class Crew extends RefCounted:
++	var seats := {"gunner": true}
++	var swapped := []
++
++	func _pick_seat(_v) -> String:
++		return "driver"
++
++	func _crew_of(_v):
++		return {"seats": seats, "jobs": {}}
++
++	func _swap_out(_v, role: String) -> bool:
++		swapped.append(role)
++		return true
++
++
++class Veh extends CharacterBody3D:
++	var occupied := true
++	var crew_v58 = null
++	var kind := "WARTHOG"
++	var board_anchor := Vector3(-1.2, 0, 0)
++	var seat_anchor: Node3D
++	var role := "driver"
++	var inspection_frozen := false
++
++	func can_exit() -> bool:
++		return true
++
++
++class Player extends Node3D:
++	var eye: Node3D
++	func set_active(_a: bool) -> void:
++		pass
++
++
++class Game extends Node3D:
++	var player: Player
++	var possession
++	func cancel_inputs() -> void:
++		pass
++	func select_controlled_camera() -> void:
++		pass
++
++
++class Sess extends Node:
++	var role := "host"
++	var connected := true
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _make(game: Game) -> Veh:
++	var v := Veh.new()
++	v.seat_anchor = Node3D.new()
++	v.add_child(v.seat_anchor)
++	var cs := CollisionShape3D.new()
++	cs.shape = BoxShape3D.new()
++	v.add_child(cs)
++	game.add_child(v)
++	return v
++
++
++func _run() -> void:
++	var red := "--control=off" in OS.get_cmdline_user_args()
++	OS.set_environment("REACH_SEATDOOR_V59", "off")
++	if red:
++		OS.set_environment("REACH_SEATRACE_V70", "off")
++	var SR = load("res://fps/v70/seatrace/seatrace.gd")
++	SR.reset()
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var game := Game.new()
++	root.add_child(game)
++	game.player = Player.new()
++	game.player.eye = Node3D.new()
++	game.player.add_child(game.player.eye)
++	game.add_child(game.player)
++	game.possession = load("res://fps/systems/possession.gd").new()
++	game.possession.game = game
++	var v := _make(game)
++	var crew := Crew.new()
++	v.crew_v58 = crew
++	var vn: Node = VN.new()
++	vn.session = Sess.new()
++	vn.add_child(vn.session)
++	root.add_child(vn)
++	vn.list = [v]
++	vn.seats = {0: {"peer": 2, "role": "driver", "rq": 1}}
++	VN.node = vn
++	print("SEATRACE gauge, %s (on=%s)" % ["RED control: REACH_SEATRACE_V70=off" if red else "data default", str(SR.on())])
++	var ok1: bool = game.possession.enter(v, false)
++	var two_ok: bool = not ok1 and String(game.possession.message) == "Seat taken" and crew.swapped.is_empty() and vn.seats.has(0)
++	print("SEATRACE TWOSEAT: joiner drives, AI gunner aboard, host player E at the driver's door: entered %s, message '%s', crew swapped %s -> %s" % [str(ok1), String(game.possession.message), str(crew.swapped), "PASS" if two_ok else "FAIL"])
++	# FREE: no joiner aboard
++	game.possession.mode = "ON_FOOT"
++	game.possession.seat = null
++	vn.seats = {}
++	var v2 := _make(game)
++	var crew2 := Crew.new()
++	v2.crew_v58 = crew2
++	vn.list = [v, v2]
++	var ok2: bool = game.possession.enter(v2, false)
++	var free_ok: bool = ok2 and crew2.swapped == ["driver"]
++	print("SEATRACE FREE: no joiner aboard, same press: entered %s, crew swapped %s -> %s" % [str(ok2), str(crew2.swapped), "PASS" if free_ok else "FAIL"])
++	var ok := two_ok and free_ok
++	print("SEATRACE RESULT %s" % ("PASS" if ok else "FAIL" + ("" if two_ok else " TWOSEAT") + ("" if free_ok else " FREE")))
++	VN.node = null
++	quit(0 if ok else 1)
