@@ -1,0 +1,310 @@
+diff --git a/data/v70/crv17.json b/data/v70/crv17.json
+index fefb9e68..9e2c51cb 100644
+--- a/data/v70/crv17.json
++++ b/data/v70/crv17.json
+@@ -2,8 +2,10 @@
+  "_doc": "CRV17 switches (CRV-02 review fixes, 13 Dec 2026; fiction: a video game). Read only by fps/v70/crv/crv.gd. Claude1 16:56Z: default ON here; the env REACH_<SWITCH>=off (upper case) turns one off and is its red.",
+  "flags": {
+   "crv11_safecfg": true,
+-  "_crv11_safecfg_doc": "CRV17 item 11: the game's .cfg settings writers save through fps/v68/safecfg (temp file + rename) instead of ConfigFile.save straight onto the file. off = ConfigFile.save as before.",
++  "_crv11_safecfg_doc": "CRV17 item 11: the game's .cfg settings writers save through fps/systems/safe_cfg.gd via fps/v70/crv/cfg11.gd (temp file + rename) instead of ConfigFile.save straight onto the file. off = ConfigFile.save as before.",
+   "crv16_desertroute": true,
+-  "_crv16_desertroute_doc": "CRV17 item 16: the real-input body harness (tools/realinput/body.gd) routes on the desert walk grids (no AStarGrid2D grid) and the v58 gauges skip the hangar map on them. off = the old reads (they error on the desert)."
++  "_crv16_desertroute_doc": "CRV17 item 16: the real-input body harness (tools/realinput/body.gd) routes on the desert walk grids (no AStarGrid2D grid) and the v58 gauges skip the hangar map on them. off = the old reads (they error on the desert).",
++  "crv13_hangarstrip": true,
++  "_crv13_hangarstrip_doc": "CRV17B item 13: boot RAM. Once the desert hides the Spirit's hangar (desert_game_node._hide_ship), fps/v70/crv/hangarstrip13.gd lets go of its meshes, materials and label text; the nodes and collision stay. off = the hangar keeps everything loaded (as before)."
+  }
+ }
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index 3a2fc2ae..fe0813af 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -315,6 +315,7 @@ func _hide_ship() -> void:
+ 	if game.exterior != null and game.exterior.get("bounds") != null:
+ 		game.exterior.bounds = AABB(Vector3(-8200, -800, -8200), Vector3(16400, 8000, 16400))   # the state guard's box: the whole desert and its sky
+ 	load("res://fps/v68/shipcoll/shipcoll.gd").sync(game)   # V68 SHIPCOLL (shipcoll_v68): the hangar's door bodies go down with it (off: nothing)
++	load("res://fps/v70/crv/hangarstrip13.gd").strip(game)   # CRV17B item 13 (crv13_hangarstrip): the hidden hangar lets go of its meshes/materials (off: nothing)
+ 
+ 
+ func _light() -> void:
+diff --git a/fps/v70/crv/hangarstrip13.gd b/fps/v70/crv/hangarstrip13.gd
+new file mode 100644
+index 00000000..f5cbb522
+--- /dev/null
++++ b/fps/v70/crv/hangarstrip13.gd
+@@ -0,0 +1,73 @@
++## CRV17B item 13 (13 Dec 2026): boot RAM. In the desert game the Spirit's hangar (game.world, game.exterior, presentation) is hidden and lowered
++## 6 km once at setup (desert_game_node._hide_ship) and never shown again, but every mesh, material and texture it built stays loaded. With the switch
++## on, right after that hide, the hangar's drawn resources are let go: MeshInstance3D mesh + material overrides, MultiMeshInstance3D multimesh,
++## GeometryInstance3D material_override/overlay, Label3D text. The NODES stay (the game's systems keep reading them: positions, door bodies, collision
++## shapes, markers), so nothing that holds a reference breaks; collision is untouched. A resource shared with the desert (a rock, a rifle) stays
++## alive through its other user, so only what the hangar alone held is freed.
++## Switch crv13_hangarstrip (data/v70/crv17.json, default on); REACH_CRV13_HANGARSTRIP=off = keep everything (the old behaviour, and the red).
++## Under -s/--script (every gauge and golden) the data default does nothing; only an explicit REACH_CRV13_HANGARSTRIP=on strips there, so the
++## boot_world golden's mesh/surface census does not move (same rule as CRV17 item 14).
++## Fiction: a video game.
++extends RefCounted
++
++static var last := {}   ## gauge sensor: {"roots", "mesh", "multimesh", "mats", "labels"}
++
++
++static func roots_of(game: Node) -> Array:
++	var out: Array = []
++	for k in ["world", "exterior"]:
++		if game.get(k) is Node3D:
++			out.append(game.get(k))
++	for c in game.get_children():
++		if c.get_script() != null and String(c.get_script().resource_path).ends_with("presentation.gd"):
++			out.append(c)
++	return out
++
++
++static func strip(game: Node) -> void:
++	last = {}
++	if game == null or not load("res://fps/v70/crv/crv.gd").on("crv13_hangarstrip"):
++		return
++	if _script_run() and OS.get_environment("REACH_CRV13_HANGARSTRIP").strip_edges().to_lower() != "on":
++		return
++	var n_mesh := 0
++	var n_mm := 0
++	var n_mat := 0
++	var n_lab := 0
++	var roots := roots_of(game)
++	var stack: Array = roots.duplicate()
++	while not stack.is_empty():
++		var n: Node = stack.pop_back()
++		stack.append_array(n.get_children())
++		if n is MeshInstance3D:
++			var mi := n as MeshInstance3D
++			if mi.mesh != null:
++				for i in mi.get_surface_override_material_count():
++					if mi.get_surface_override_material(i) != null:
++						mi.set_surface_override_material(i, null)
++						n_mat += 1
++				mi.mesh = null
++				n_mesh += 1
++		elif n is MultiMeshInstance3D and (n as MultiMeshInstance3D).multimesh != null:
++			(n as MultiMeshInstance3D).multimesh = null
++			n_mm += 1
++		elif n is Label3D:
++			(n as Label3D).text = ""
++			n_lab += 1
++		if n is GeometryInstance3D:
++			var g := n as GeometryInstance3D
++			if g.material_override != null:
++				g.material_override = null
++				n_mat += 1
++			if g.material_overlay != null:
++				g.material_overlay = null
++				n_mat += 1
++	last = {"roots": roots.size(), "mesh": n_mesh, "multimesh": n_mm, "mats": n_mat, "labels": n_lab}
++	print("CRV13 HANGARSTRIP roots=%d meshes=%d multimeshes=%d materials=%d labels=%d (nodes kept)" % [roots.size(), n_mesh, n_mm, n_mat, n_lab])
++
++
++static func _script_run() -> bool:
++	for a in OS.get_cmdline_args():
++		if a == "-s" or a == "--script" or a.begins_with("--script="):
++			return true
++	return false
+diff --git a/tests/crv17b/g13_hangarstrip.gd b/tests/crv17b/g13_hangarstrip.gd
+new file mode 100644
+index 00000000..81dbbc7a
+--- /dev/null
++++ b/tests/crv17b/g13_hangarstrip.gd
+@@ -0,0 +1,47 @@
++## CRV17B item 13 gauge: boots the desert like golden boot_world (4 soldiers, Esc, 180 frames + 300 more) and checks the hidden hangar:
++## hidden (world.visible false) AND 0 hangar MeshInstance3D still holding a mesh AND its collision shapes and nodes still there.
++## Sets REACH_CRV13_HANGARSTRIP=on when unset (scripted runs ignore the data default). Red: REACH_CRV13_HANGARSTRIP=off (meshes kept -> FAIL). godot --headless --path . -s tests/crv17b/g13_hangarstrip.gd  (exit 0 = PASS)
++## Fiction: a video game.
++extends SceneTree
++
++const RI := preload("res://tools/realinput/ri.gd")
++var game: Node
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_DESERTGAME_V66", "on")
++	OS.set_environment("REACH_DESERT_SOLDIERS", "4")
++	if OS.get_environment("REACH_CRV13_HANGARSTRIP") == "":
++		OS.set_environment("REACH_CRV13_HANGARSTRIP", "on")   # under -s the data default is inert (golden rule); the gauge asks for it
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	_run.call_deferred()
++
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	await RI.tap(self, KEY_ESCAPE, 4)
++	await RI.frames(self, 420)
++	var roots: Array = load("res://fps/v70/crv/hangarstrip13.gd").roots_of(game)
++	var nodes := 0
++	var mi := 0
++	var with_mesh := 0
++	var shapes := 0
++	var stack: Array = roots.duplicate()
++	while not stack.is_empty():
++		var n: Node = stack.pop_back()
++		stack.append_array(n.get_children())
++		nodes += 1
++		if n is MeshInstance3D:
++			mi += 1
++			if (n as MeshInstance3D).mesh != null:
++				with_mesh += 1
++		if n is CollisionShape3D and (n as CollisionShape3D).shape != null:
++			shapes += 1
++	var hidden: bool = game.get("world") is Node3D and not (game.world as Node3D).visible
++	var ok := hidden and roots.size() >= 2 and mi > 0 and with_mesh == 0 and shapes > 0
++	print("G13 hidden=%s roots=%d nodes=%d meshinstances=%d still_with_mesh=%d collision_shapes=%d strip=%s static_mb=%.1f" % [hidden, roots.size(), nodes, mi, with_mesh, shapes,
++		str(load("res://fps/v70/crv/hangarstrip13.gd").last), OS.get_static_memory_usage() / 1048576.0])
++	print("G13 %s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)
+diff --git a/tests/crv17b/p13_bootmem.gd b/tests/crv17b/p13_bootmem.gd
+new file mode 100644
+index 00000000..425451f3
+--- /dev/null
++++ b/tests/crv17b/p13_bootmem.gd
+@@ -0,0 +1,143 @@
++## CRV17B item 13 census: boots the desert like golden boot_world (4 soldiers, Esc, 180 frames) and says WHERE boot memory sits.
++## Lines: BOOTMEM static/peak MB + Godot's texture/buffer/video counters; then per group (hangar = game.world + game.exterior + presentation,
++## wfxwarm = WfxWarm.mats + keep, rest of the tree): nodes, MeshInstance3D, unique meshes, vertices, unique textures, texture MB (w*h*4*1.33 GUESS
++## for compressed), and how many of a group's meshes/textures are used ONLY by that group (what freeing it could give back).
++## Run windowed on the PC/laptop with art for real numbers: godot --path . -s tests/crv17b/p13_bootmem.gd  (headless works, no art in the cloud).
++## Fiction: a video game.
++extends SceneTree
++
++const RI := preload("res://tools/realinput/ri.gd")
++var game: Node
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_DESERTGAME_V66", "on")
++	if OS.get_environment("REACH_DESERT_SOLDIERS") == "":
++		OS.set_environment("REACH_DESERT_SOLDIERS", "4")
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	_run.call_deferred()
++
++
++func _mats_of(mi: MeshInstance3D) -> Array:
++	var out: Array = []
++	if mi.material_override != null:
++		out.append(mi.material_override)
++	if mi.mesh != null:
++		for i in mi.mesh.get_surface_count():
++			var m: Material = mi.get_surface_override_material(i)
++			out.append(m if m != null else mi.mesh.surface_get_material(i))
++	return out
++
++
++func _texs_of(m: Material, into: Dictionary) -> void:
++	if m == null:
++		return
++	if m is ShaderMaterial:
++		var sm := m as ShaderMaterial
++		if sm.shader != null:
++			for u in sm.shader.get_shader_uniform_list():
++				var v = sm.get_shader_parameter(u.name)
++				if v is Texture2D:
++					into[v.get_rid()] = v
++	elif m is BaseMaterial3D:
++		for p in m.get_property_list():
++			if String(p.name).ends_with("_texture") or p.name == "albedo_texture":
++				var v = m.get(p.name)
++				if v is Texture2D:
++					into[v.get_rid()] = v
++	if m.next_pass != null:
++		_texs_of(m.next_pass, into)
++
++
++func _census(roots: Array, extra_mats: Array) -> Dictionary:
++	var c := {"nodes": 0, "mi": 0, "meshes": {}, "verts": 0, "texs": {}, "mats": 0}
++	var stack: Array = roots.duplicate()
++	while not stack.is_empty():
++		var n = stack.pop_back()
++		if not (n is Node) or not is_instance_valid(n):
++			continue
++		stack.append_array(n.get_children())
++		c.nodes += 1
++		if n is MeshInstance3D:
++			var mi := n as MeshInstance3D
++			c.mi += 1
++			if mi.mesh != null and not c.meshes.has(mi.mesh.get_rid()):
++				c.meshes[mi.mesh.get_rid()] = mi.mesh
++				for s in mi.mesh.get_surface_count():
++					var a = mi.mesh.surface_get_arrays(s) if mi.mesh is ArrayMesh else []
++					if a is Array and a.size() > 0 and a[0] != null:
++						c.verts += (a[0] as PackedVector3Array).size()
++			for m in _mats_of(mi):
++				c.mats += 1
++				_texs_of(m, c.texs)
++	for m in extra_mats:
++		c.mats += 1
++		_texs_of(m, c.texs)
++	return c
++
++
++func _tex_mb(d: Dictionary, only: Dictionary = {}) -> float:
++	var b := 0.0
++	for k in d:
++		if only.is_empty() or only.has(k):
++			var t: Texture2D = d[k]
++			b += float(t.get_width() * t.get_height()) * 4.0 * 1.33
++	return b / 1048576.0
++
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	await RI.tap(self, KEY_ESCAPE, 4)
++	await RI.frames(self, 120)
++	var hangar: Array = []
++	for k in ["world", "exterior"]:
++		if game.get(k) is Node:
++			hangar.append(game.get(k))
++	for ch in game.get_children():
++		if ch.get_script() != null and String(ch.get_script().resource_path).ends_with("presentation.gd"):
++			hangar.append(ch)
++	var W = load("res://fps/v66/wfxwarm/warm.gd")
++	var wmats: Array = (W.mats as Dictionary).values()
++	var h := _census(hangar, [])
++	var w := _census([], wmats)
++	var all := _census([root], [])
++	var hangar_ids := {}
++	for n in hangar:
++		hangar_ids[n.get_instance_id()] = true
++	# the rest of the tree = everything not under a hangar root
++	var rest_roots: Array = []
++	var stack: Array = [root]
++	while not stack.is_empty():
++		var n: Node = stack.pop_back()
++		for ch in n.get_children():
++			if hangar_ids.has(ch.get_instance_id()):
++				continue
++			if ch.get_child_count() == 0 or ch is MeshInstance3D:
++				rest_roots.append(ch)
++			else:
++				stack.append(ch)
++	var r := _census(rest_roots, [])
++	var h_only_t := {}
++	for k in h.texs:
++		if not r.texs.has(k) and not w.texs.has(k):
++			h_only_t[k] = true
++	var h_only_m := 0
++	for k in h.meshes:
++		if not r.meshes.has(k):
++			h_only_m += 1
++	var w_only_t := {}
++	for k in w.texs:
++		if not r.texs.has(k) and not h.texs.has(k):
++			w_only_t[k] = true
++	print("BOOTMEM static_mb=%.1f peak_mb=%.1f tex_mem_mb=%.1f buf_mem_mb=%.1f video_mb=%.1f objects=%d resources=%d" % [
++		OS.get_static_memory_usage() / 1048576.0, OS.get_static_memory_peak_usage() / 1048576.0,
++		Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED) / 1048576.0, Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED) / 1048576.0,
++		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)])
++	for row in [["hangar", h], ["wfxwarm", w], ["rest", r], ["all", all]]:
++		var c: Dictionary = row[1]
++		print("BOOTMEM %-8s nodes=%d mi=%d meshes=%d verts=%d mats=%d texs=%d tex_mb=%.1f" % [row[0], c.nodes, c.mi, c.meshes.size(), c.verts, c.mats, c.texs.size(), _tex_mb(c.texs)])
++	print("BOOTMEM hangar_only meshes=%d texs=%d tex_mb=%.1f | wfxwarm_only texs=%d tex_mb=%.1f | wfxwarm mats=%d keep=%d" % [
++		h_only_m, h_only_t.size(), _tex_mb(h.texs, h_only_t), w_only_t.size(), _tex_mb(w.texs, w_only_t), wmats.size(), (W.keep as Array).size()])
++	quit(0)
