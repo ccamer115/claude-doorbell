@@ -1,0 +1,108 @@
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index 2978944e..50d50449 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -232,9 +232,25 @@ func _pump_packets() -> void:
+ 
+ 
+ ## to: a peer id, 0 = everyone (host) / the host (client), -n = everyone but n
++## CRV17C J8 TEST HOOK: env REACH_NETLOSS_TEST_PCT=<0..100> drops that share of this machine's UNRELIABLE sends (ENet resends reliable ones,
++## so only their delay would change on a real lossy link). Unset (the game, every bat) = 0: send() is exactly as before. Seeded (REACH_NETLOSS_TEST_SEED).
++var _loss_pct := clampf(float(OS.get_environment("REACH_NETLOSS_TEST_PCT")) if OS.get_environment("REACH_NETLOSS_TEST_PCT") != "" else 0.0, 0.0, 100.0)
++var _loss_rng := _mk_loss_rng()
++var loss_dropped := 0
++
++
++static func _mk_loss_rng() -> RandomNumberGenerator:
++	var r := RandomNumberGenerator.new()
++	r.seed = int(OS.get_environment("REACH_NETLOSS_TEST_SEED")) if OS.get_environment("REACH_NETLOSS_TEST_SEED") != "" else 7
++	return r
++
++
+ func send(to: int, bytes: PackedByteArray, channel: int, reliable: bool) -> bool:
+ 	if peer == null or not connected:
+ 		return false
++	if not reliable and _loss_pct > 0.0 and _loss_rng.randf() * 100.0 < _loss_pct:   # CRV17C J8 TEST HOOK (env REACH_NETLOSS_TEST_PCT, unset in the game): an unreliable packet lost on the wire
++		loss_dropped += 1
++		return true
+ 	peer.transfer_channel = channel
+ 	peer.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE if reliable else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE   # not ORDERED: ENet sequenced delivery lost runs of 11+ inputs in the cloud gauge; every packet carries its own seq and old ones are dropped here
+ 	peer.set_target_peer(1 if role == "join" else to)
+diff --git a/tests/v70netloss/netloss_pair.gd b/tests/v70netloss/netloss_pair.gd
+new file mode 100644
+index 00000000..5d6e16e2
+--- /dev/null
++++ b/tests/v70netloss/netloss_pair.gd
+@@ -0,0 +1,42 @@
++extends "res://tests/v70netpair/c2_pair.gd"
++## CRV17C J8: the CRV17B 16 survival pair (TARGET = survremote, VSTATE = vstate) under injected loss of every UNRELIABLE packet both machines
++## send (session.gd test hook REACH_NETLOSS_TEST_PCT), plus a health sample each second:
++##   host:   per joiner, snapshot ack lag (snap_seq - acked), input seq progress, frozen flag; remotewatch tiles round joiners if the module is loaded
++##   joiner: snapshot seq progress (c_latest), age of the newest snapshot (ms), my hp as the host last said, vehnet drawn vehicles
++## NETLOSS lines every 5 s; the runner (netloss_pair.sh) reads the last 30 s: a sync that is stale and never catches up is a FAIL.
++## Fiction: a video game. Test code only.
++
++func _initialize() -> void:
++	super._initialize()
++	_sample.call_deferred()
++
++
++func _sample() -> void:
++	var t0 := Time.get_ticks_msec()
++	var last_in := {}
++	var last_c := -1
++	while true:
++		await create_timer(1.0).timeout
++		var w = load("res://fps/v67/net/boot.gd").world
++		var s = load("res://fps/v67/net/boot.gd").session
++		if w == null or s == null or not is_instance_valid(w):
++			continue
++		var t := (Time.get_ticks_msec() - t0) / 1000.0
++		if String(w.role) == "host":
++			for pid in w.remotes:
++				var r: Dictionary = w.remotes[pid]
++				var lag: int = int(w.snap_seq) - int(r.acked)
++				var ins: int = int(r.last_seq)
++				var din: int = ins - int(last_in.get(pid, ins))
++				last_in[pid] = ins
++				if int(t) % 5 == 0:
++					print("NETLOSS host t=%d peer=%d acklag=%d in_per_s=%d frozen=%s dropped=%d snap_seq=%d" % [int(t), int(pid), lag, din, str(r.get("frozen", false)), int(s.loss_dropped), int(w.snap_seq)])
++		elif String(w.role) == "join":
++			var c := int(w.c_latest)
++			var dc := c - last_c if last_c >= 0 else 0
++			last_c = c
++			var age: int = int(Time.get_ticks_msec()) - int(w._srv_tick_at) if int(w._srv_tick_at) > 0 else -1
++			var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++			var nb: int = vn.buf.size() if vn != null else -1
++			if int(t) % 5 == 0:
++				print("NETLOSS join t=%d snaps_per_s=%d snap_age_ms=%d hp=%.0f veh_drawn=%d dropped=%d have_body=%s" % [int(t), dc, age, float(w.my_hp), nb, int(s.loss_dropped), str(w.have_body)])
+diff --git a/tests/v70netloss/netloss_pair.sh b/tests/v70netloss/netloss_pair.sh
+new file mode 100644
+index 00000000..06c24b64
+--- /dev/null
++++ b/tests/v70netloss/netloss_pair.sh
+@@ -0,0 +1,24 @@
++#!/usr/bin/env bash
++# c2_pair.sh <label> <port> [KEY=VAL ...]: host + headless joiner on 127.0.0.1 with the SURVIVAL_JOIN.bat env; extra KEY=VAL go to both. Logs logs/<label>_host.txt, _join.txt
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70netloss/netloss_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "C2PAIR host loaded" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70netloss/netloss_pair.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp $jp
++grep -h "^C2PAIR" "logs/${label}_host.txt" "logs/${label}_join.txt"
