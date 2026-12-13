@@ -1,0 +1,410 @@
+diff --git a/tests/v70swgap/hovertrim.gd b/tests/v70swgap/hovertrim.gd
+new file mode 100644
+index 00000000..1ecba3d4
+--- /dev/null
++++ b/tests/v70swgap/hovertrim.gd
+@@ -0,0 +1,76 @@
++## CRV17C C2 gauge: hovertrim_v68 (folded ON in code, hovertrim.gd on() = true since Step 6d; no gauge in tests/ until now). Headless:
++##   godot --headless --path . --script res://tests/v70swgap/hovertrim.gd [-- --control=notrim]
++## The real hook: engines.gd `ta = HoverTrimV68.residual(c, s, tw, ta)` right after `F.torque(c, s, tw)`. Stand-in craft in HOVER (nozzles up):
++##   TRIM   a Moth-like craft (its real thrust sockets if F.sockets finds them, else two engines 4 m aft), every engine whole: torque left 0
++##   LOSS   the same craft with its left engine out: what is left is exactly the lost engine's moment (-F.torque(lost)): no assist on a failure
++##   BAL    a balanced 4-engine craft (Drawbridge-like): unchanged by the trim
++## --control=notrim: env REACH_HOVERTRIM_CONTROL=notrim (the module's own red). TRIM must FAIL (the healthy Moth pitched over in 2 s, 10 Dec mo01).
++## Fiction: a video game.
++extends SceneTree
++
++const F := preload("res://fps/v67/flightdmg/flightdmg.gd")
++
++
++class Craft extends Node3D:
++	var actor_id := "moth"
++
++	func plane_mode() -> bool:
++		return false
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(pos: Array) -> Dictionary:
++	var eng: Array = []
++	for p in pos:
++		eng.append({"pos": p, "share": 1.0 / pos.size(), "a": 1.0})
++	return {"com": Vector3.ZERO, "engines": eng}
++
++
++func _run() -> void:
++	var red := "--control=notrim" in OS.get_cmdline_user_args()
++	if red:
++		OS.set_environment("REACH_HOVERTRIM_CONTROL", "notrim")
++	var H = load("res://fps/v68/hovertrim/hovertrim.gd")
++	var c := Craft.new()
++	root.add_child(c)
++	var socks: Array = []
++	var src := "stand-in (two engines 4 m aft)"
++	for id in ["moth", "banshee"]:
++		var ss: Array = F.sockets(id)
++		if ss.size() >= 2:
++			for p in ss:
++				socks.append(Vector3(float(p[0]), float(p[1]), float(p[2])))
++			src = "F.sockets('%s'), %d sockets" % [id, ss.size()]
++			break
++	if socks.is_empty():
++		socks = [Vector3(-1.5, 0.0, 4.0), Vector3(1.5, 0.0, 4.0)]
++	var mean := Vector3.ZERO
++	for p in socks:
++		mean += p
++	mean /= socks.size()
++	var s := _row(socks)
++	if mean.length() < 0.5:   # sockets about centred: put the com 4 m ahead of them so the layout is unbalanced, as the Moth's is
++		s.com = mean + Vector3(0, 0, -4.0)
++	var tw := 1.2
++	print("HOVERTRIM gauge, %s (sockets: %s, com %s)" % ["RED control: REACH_HOVERTRIM_CONTROL=notrim" if red else "main as folded", src, str(s.com)])
++	var raw := F.torque(c, s, tw)
++	var res: Vector3 = H.residual(c, s, tw, raw)
++	var trim_ok := raw.length() > 0.1 and res.length() < 1e-4
++	print("HOVERTRIM TRIM: healthy torque before trim %.3f, after %.5f (want 0) -> %s" % [raw.length(), res.length(), "PASS" if trim_ok else "FAIL"])
++	s.engines[0].a = 0.0
++	var raw2 := F.torque(c, s, tw)
++	var res2: Vector3 = H.residual(c, s, tw, raw2)
++	var lost := -F.torque(c, s, tw, true)
++	var loss_ok := lost.length() > 0.1 and res2.distance_to(lost) < 1e-4
++	print("HOVERTRIM LOSS: one engine out: left %s, lost engine's moment %s -> %s" % [str(res2), str(lost), "PASS" if loss_ok else "FAIL"])
++	var b := _row([Vector3(-3, 0, -3), Vector3(3, 0, -3), Vector3(-3, 0, 3), Vector3(3, 0, 3)])
++	var rawb := F.torque(c, b, tw)
++	var resb: Vector3 = H.residual(c, b, tw, rawb)
++	var bal_ok := resb.distance_to(rawb) < 1e-5
++	print("HOVERTRIM BAL: balanced craft torque %.5f -> %.5f (unchanged) -> %s" % [rawb.length(), resb.length(), "PASS" if bal_ok else "FAIL"])
++	var ok := trim_ok and loss_ok and bal_ok
++	print("HOVERTRIM RESULT %s" % ("PASS" if ok else "FAIL" + ("" if trim_ok else " TRIM") + ("" if loss_ok else " LOSS") + ("" if bal_ok else " BAL")))
++	quit(0 if ok else 1)
+diff --git a/tests/v70swgap/labelfix.gd b/tests/v70swgap/labelfix.gd
+new file mode 100644
+index 00000000..409d4a5a
+--- /dev/null
++++ b/tests/v70swgap/labelfix.gd
+@@ -0,0 +1,47 @@
++## CRV17C C2 gauge: labelfix_v68 (playtest #118; folded ON in data/v68/labelfix.json, no gauge in tests/ until now). Headless:
++##   godot --headless --path . --script res://tests/v70swgap/labelfix.gd [-- --control=off]
++## The real planner tacmap3d.gd:1120 calls when the switch is on: LabelFix.plan(font, YOU on screen, last-seen diamond centres).
++##   CLEAR  five crowded cases (1-4 LAST SEEN groups at 0-20 px from YOU): no label crosses YOU, another label or a diamond (LabelFix.overlaps = 0)
++##   SAME   nothing near YOU: every label sits at the old fixed offset (YOU +26 px, LAST SEEN +22 px), so an uncrowded map looks as before
++## --control=off: env REACH_LABELFIX_V68=off, so tacmap3d draws the old fixed offsets (= plan with control "nomove"). CLEAR must FAIL.
++## Fiction: a video game.
++extends SceneTree
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var red := "--control=off" in OS.get_cmdline_user_args()
++	if red:
++		OS.set_environment("REACH_LABELFIX_V68", "off")
++	var LF = load("res://fps/v68/labelfix/labelfix.gd")
++	LF.reset()
++	var on: bool = LF.on()
++	LF.control = "" if on else "nomove"   # off: tacmap3d's old offsets, which plan() reproduces with control "nomove"
++	var font: Font = ThemeDB.fallback_font
++	print("LABELFIX gauge, %s (on=%s)" % ["RED control: REACH_LABELFIX_V68=off (old fixed offsets)" if red else "data default", str(on)])
++	var me := Vector2(640, 360)
++	var cases := [
++		[me + Vector2(0, 4)],
++		[me + Vector2(0, 20)],
++		[me + Vector2(-6, 2), me + Vector2(8, 10)],
++		[me + Vector2(0, 0), me + Vector2(0, 14), me + Vector2(4, -6)],
++		[me + Vector2(-10, 0), me + Vector2(10, 0), me + Vector2(0, 12), me + Vector2(0, 24)],
++	]
++	var bad := 0
++	for i in cases.size():
++		LF.plan(font, me, cases[i])
++		var n: int = LF.overlaps(LF.last)
++		bad += n
++		print("LABELFIX case %d (%d groups): overlaps %d" % [i + 1, (cases[i] as Array).size(), n])
++	var clear_ok := bad == 0
++	print("LABELFIX CLEAR: overlaps over 5 crowded cases %d (want 0) -> %s" % [bad, "PASS" if clear_ok else "FAIL"])
++	var far := [Vector2(200, 150), Vector2(1000, 600)]
++	var p: Dictionary = LF.plan(font, me, far)
++	var same_ok: bool = (p.you as Vector2) == me + Vector2(0, 26) and (p.ls[0] as Vector2) == far[0] + Vector2(0, 22) and (p.ls[1] as Vector2) == far[1] + Vector2(0, 22)
++	print("LABELFIX SAME: uncrowded YOU at %s, LAST SEEN at %s %s -> %s" % [str(p.you), str(p.ls[0]), str(p.ls[1]), "PASS" if same_ok else "FAIL"])
++	var ok := clear_ok and same_ok and on
++	print("LABELFIX RESULT %s" % ("PASS" if ok else "FAIL" + ("" if clear_ok else " CLEAR") + ("" if same_ok else " SAME") + ("" if on else " SWITCHOFF")))
++	quit(0 if ok else 1)
+diff --git a/tests/v70swgap/onegee.gd b/tests/v70swgap/onegee.gd
+new file mode 100644
+index 00000000..cfcc469a
+--- /dev/null
++++ b/tests/v70swgap/onegee.gd
+@@ -0,0 +1,85 @@
++## CRV17C C2 gauge: jetstall_onegee_v68 (folded ON in fps/v66/bfflight/loader.gd FOLDED, Step 6d; no gauge in tests/ until now). Headless:
++##   godot --headless --path . --script res://tests/v70swgap/onegee.gd [-- --control=off]
++## Claude1's 9 Dec gate: "a 40 m drop dives at real gravity rates". A stand-in jet (plane_mode, flight state "flight", no speed, so no lift) is held
++## nose down 72 deg (past the 70 deg nose floor, so the nose does not turn) and JetStall.tick runs at 60 Hz for 0.5 s, the craft moved by its velocity.
++##   ONEG   the mean vertical acceleration is g within 3% (9.8 m/s2 from data values.jetstall.gravity_mps2)
++##   DROP   the craft falls 40 m in sqrt(2 x 40 / g) = 2.86 s within 3% (a second run, 60 Hz)
++## --control=off: L.force("jetstall_onegee_v68", false), the pre-fix double count. ONEG must FAIL (about 1.9 g at 72 deg). Fiction: a video game.
++extends SceneTree
++
++const L := preload("res://fps/v66/bfflight/loader.gd")
++
++
++class Jet extends Node3D:
++	var actor_id := ""
++	var plane_speed := 0.0
++	var flight_state := "flight"
++	var tuning := {"maximum": 365.0}
++	var velocity := Vector3.ZERO
++	var in_space := false
++
++	func plane_mode() -> bool:
++		return true
++
++	func rotate_local_safe(axis: Vector3, ang: float) -> void:
++		rotate_object_local(axis, ang)
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _jet(id: String) -> Jet:
++	var c := Jet.new()
++	c.actor_id = id
++	root.add_child(c)
++	c.rotation = Vector3(deg_to_rad(-72.0), 0, 0)
++	return c
++
++
++func _run() -> void:
++	var red := "--control=off" in OS.get_cmdline_user_args()
++	L.reset()
++	if red:
++		L.force("jetstall_onegee_v68", false)
++	var J = load("res://fps/v66/bfflight/jetstall.gd")
++	var g: float = float(J._cfg().get("gravity_mps2", 9.8))
++	var id := ""
++	for cand in ["longsword", "falcon", "hawk", "lance", "banshee", "bombard"]:
++		var t := _jet(cand)
++		if J.applies(t):
++			id = cand
++			t.free()
++			break
++		t.free()
++	print("ONEGEE gauge, %s (onegee=%s, craft '%s', g %.2f)" % ["RED control: jetstall_onegee_v68 forced off" if red else "main as folded", str(J.onegee()), id, g])
++	if id == "":
++		print("ONEGEE RESULT FAIL SETUP (no stand-in craft id that JetStall applies to)")
++		quit(1)
++		return
++	var dt := 1.0 / 60.0
++	var c := _jet(id)
++	var y0 := c.global_position.y
++	var vy_end := 0.0
++	for i in 30:
++		J.tick(c, dt)
++		c.global_position += c.velocity * dt
++		vy_end = c.velocity.y
++	var a := -vy_end / (30.0 * dt)
++	var pitch := rad_to_deg(asin(clampf(-c.global_basis.z.y, -1.0, 1.0)))
++	var oneg_ok := absf(a - g) <= 0.03 * g
++	print("ONEGEE ONEG: mean vertical accel %.2f m/s2 = %.2f g over 0.5 s (pitch at end %.1f deg) -> %s" % [a, a / g, pitch, "PASS" if oneg_ok else "FAIL"])
++	c.free()
++	var c2 := _jet(id)
++	var t := 0.0
++	var start := c2.global_position.y
++	while start - c2.global_position.y < 40.0 and t < 10.0:
++		J.tick(c2, dt)
++		c2.global_position += c2.velocity * dt
++		t += dt
++	var want := sqrt(2.0 * 40.0 / g)
++	var drop_ok := absf(t - want) <= 0.03 * want + dt
++	print("ONEGEE DROP: 40 m in %.2f s (free fall %.2f s) -> %s" % [t, want, "PASS" if drop_ok else "FAIL"])
++	var ok := oneg_ok and drop_ok
++	print("ONEGEE RESULT %s" % ("PASS" if ok else "FAIL" + ("" if oneg_ok else " ONEG") + ("" if drop_ok else " DROP")))
++	quit(0 if ok else 1)
+diff --git a/tests/v70swgap/shipcoll.gd b/tests/v70swgap/shipcoll.gd
+new file mode 100644
+index 00000000..5a840d47
+--- /dev/null
++++ b/tests/v70swgap/shipcoll.gd
+@@ -0,0 +1,101 @@
++## CRV17C C2 gauge: shipcoll_v68 (folded ON in data/v68/shipcoll/shipcoll.json, no gauge in tests/ until now). Headless:
++##   godot --headless --path . --script res://tests/v70swgap/shipcoll.gd [-- --control=off]
++## A stand-in hangar: "world" and "exterior" roots, each holding r7-style door leaves (AnimatableBody3D, sync_to_physics, physics process off, so the
++## server is not told when the parent moves: the case the 10 Dec GROUNDSWEEP/SHIPLEFT probes measured) plus one StaticBody3D. The roots are lowered 6,000 m the way desert_game_node._hide_ship does, then ShipColl.sync(game).
++##   LEFT   no collision is left where the hangar stood (ray down through every old door spot hits nothing)
++##   DOWN   every body's physics transform is within 1 m of its node (lowered with the ship)
++## --control=off: env REACH_SHIPCOLL_V68=off. LEFT must FAIL (the invisible walls Costa hit on 10 Dec). Fiction: a video game.
++extends SceneTree
++
++const DOWN := 6000.0
++
++
++class Game extends Node3D:
++	var world: Node3D
++	var exterior: Node3D
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _leaf(parent: Node3D, at: Vector3, kind: String) -> CollisionObject3D:
++	var b: CollisionObject3D
++	if kind == "door":
++		var ab := AnimatableBody3D.new()
++		ab.sync_to_physics = true
++		b = ab
++	else:
++		b = StaticBody3D.new()
++	b.collision_layer = 257
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(0.4, 6.0, 4.0)
++	cs.shape = bx
++	b.add_child(cs)
++	parent.add_child(b)
++	b.position = at
++	if kind == "door":
++		b.set_physics_process(false)
++	return b
++
++
++func _hits(g: Node3D, spots: Array) -> int:
++	var space := g.get_world_3d().direct_space_state
++	var n := 0
++	for p in spots:
++		var q := PhysicsShapeQueryParameters3D.new()
++		var sp := SphereShape3D.new()
++		sp.radius = 0.5
++		q.shape = sp
++		q.transform = Transform3D(Basis(), p)
++		q.collision_mask = 0xFFFFFFFF
++		if not space.intersect_shape(q, 1).is_empty():
++			n += 1
++	return n
++
++
++func _run() -> void:
++	var red := "--control=off" in OS.get_cmdline_user_args()
++	if red:
++		OS.set_environment("REACH_SHIPCOLL_V68", "off")
++	var S = load("res://fps/v68/shipcoll/shipcoll.gd")
++	print("SHIPCOLL gauge, %s (on=%s)" % ["RED control: REACH_SHIPCOLL_V68=off" if red else "data default", str(S.on())])
++	var g := Game.new()
++	root.add_child(g)
++	g.world = Node3D.new()
++	g.exterior = Node3D.new()
++	g.add_child(g.world)
++	g.add_child(g.exterior)
++	var spots: Array = []
++	var bodies: Array = []
++	for i in 6:
++		var p := Vector3(460.0 + 30.0 * i, 3.0, -40.0 + 16.0 * i)
++		bodies.append(_leaf(g.world if i < 4 else g.exterior, p, "door" if i != 5 else "static"))
++		spots.append(p)
++	for i in 4:
++		await physics_frame
++	var before := _hits(g, spots)
++	print("SHIPCOLL (setup) door spots that collide before the hangar is lowered: %d of %d" % [before, spots.size()])
++	for n in [g.world, g.exterior]:
++		(n as Node3D).visible = false
++		(n as Node3D).position.y -= DOWN
++	S.sync(g)
++	for i in 10:
++		await physics_frame
++	var left := _hits(g, spots)
++	var off_node := 0
++	for b in bodies:
++		var sx: Transform3D = PhysicsServer3D.body_get_state((b as CollisionObject3D).get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM)
++		var on_layers: bool = (b as CollisionObject3D).collision_layer != 0
++		if on_layers and sx.origin.distance_to((b as Node3D).global_position) > 1.0:
++			off_node += 1
++	var left_ok := left == 0
++	var down_ok := off_node == 0
++	print("SHIPCOLL LEFT: old door spots that still collide %d of %d -> %s" % [left, spots.size(), "PASS" if left_ok else "FAIL"])
++	print("SHIPCOLL DOWN: bodies whose physics transform is not their node's %d of %d (moved %d, off %d) -> %s" % [off_node, bodies.size(), int(S.stats.moved), int(S.stats.off), "PASS" if down_ok else "FAIL"])
++	var ok := left_ok and down_ok and before == spots.size()
++	if before != spots.size():
++		print("SHIPCOLL SETUP: only %d of %d stand-in bodies collided before the move: gauge invalid" % [before, spots.size()])
++	print("SHIPCOLL RESULT %s" % ("PASS" if ok else "FAIL" + ("" if left_ok else " LEFT") + ("" if down_ok else " DOWN")))
++	quit(0 if ok else 1)
+diff --git a/tests/v70swgap/tankfollow.gd b/tests/v70swgap/tankfollow.gd
+new file mode 100644
+index 00000000..21ddd72f
+--- /dev/null
++++ b/tests/v70swgap/tankfollow.gd
+@@ -0,0 +1,71 @@
++## CRV17C C2 gauge: tankfollow_v68 (folded ON in data/v68/tankfollow.json, no gauge in tests/ until now). Headless:
++##   godot --headless --path . --script res://tests/v70swgap/tankfollow.gd [-- --control=off]
++## The three crew_v58.gd hooks (settle :724, watch :817, pivot :837) on the 10 Dec cases (stand-in crew, mover and hull):
++##   SETTLE  P1: path done, the hull 8.1 m from the raw order point (the grid put the path's end 4.8 m off): the order is popped and the next planned
++##   PIVOT   P2: a Scorpion (yaw_rate 0.43) at 4 m/s, waypoint 10 m off and 80 deg off the nose (inside its ~9.5 m turning circle): it pivots
++##   WATCH   a hull circling its waypoint at a steady 9 m for 12 s: the waypoint is skipped after orbit_s (10 s)
++## --control=off: env REACH_TANKFOLLOW_V68=off. All three must FAIL (the crew held for all 900 s in the 10 Dec diag). Fiction: a video game.
++extends SceneTree
++
++
++class Dir extends RefCounted:
++	var clock := 100.0
++	var nav = null
++
++
++class Mover extends RefCounted:
++	var d := Dir.new()
++
++	func cv(k: String, dflt):
++		return 6.0 if k == "arrive_m" else dflt
++
++
++class Hull extends Node3D:
++	var row := {"yaw_rate": 0.43}
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var red := "--control=off" in OS.get_cmdline_user_args()
++	if red:
++		OS.set_environment("REACH_TANKFOLLOW_V68", "off")
++	var T = load("res://fps/v68/tankfollow/tankfollow.gd")
++	print("TANKFOLLOW gauge, %s (on=%s)" % ["RED control: REACH_TANKFOLLOW_V68=off" if red else "data default", str(T.on())])
++	var m := Mover.new()
++	var v := Hull.new()
++	root.add_child(v)
++	# SETTLE (P1)
++	v.global_position = Vector3(0, 0, 0)
++	var c := {"vid": "scorpion_1", "veh": v, "orders": [Vector3(8.1, 0, 0), Vector3(120, 0, 0)], "path": PackedVector3Array(), "path_i": 0, "goal": Vector3(8.1, 0, 0)}
++	T.settle(m, c)
++	var settle_ok: bool = (c.orders as Array).size() == 1 and int(c.get("orders_done", 0)) == 1
++	print("TANKFOLLOW SETTLE: orders left %d of 2 (hull 8.1 m from the raw order point, path done) -> %s" % [(c.orders as Array).size(), "PASS" if settle_ok else "FAIL"])
++	# PIVOT (P2)
++	var c2 := {"vid": "scorpion_1", "veh": v}
++	var piv: bool = T.pivot(m, c2, v, deg_to_rad(80.0), 10.0, 4.0, 1.0 / 60.0)
++	var pivot_ok := piv
++	print("TANKFOLLOW PIVOT: waypoint 10 m, 80 deg off the nose at 4 m/s: pivot %s -> %s" % [str(piv), "PASS" if pivot_ok else "FAIL"])
++	# WATCH (orbit at 9 m)
++	var c3 := {"vid": "scorpion_1", "veh": v, "goal": Vector3.ZERO}
++	var path := PackedVector3Array([Vector3(0, 0, 0), Vector3(30, 0, 0), Vector3(60, 0, 0)])
++	c3["path"] = path
++	var i := 0
++	var t := 0.0
++	var dt := 0.1
++	var skipped_at := -1.0
++	while t < 12.0:
++		var a := t * 0.4
++		v.global_position = Vector3(cos(a), 0, sin(a)) * 9.0
++		var ni: int = T.watch(c3, path, i, v, dt)
++		if ni != i and skipped_at < 0.0:
++			skipped_at = t
++		i = ni
++		t += dt
++	var watch_ok := i == 1 and skipped_at > 9.0 and skipped_at < 11.0
++	print("TANKFOLLOW WATCH: circling the first waypoint at 9 m for 12 s: waypoint index %d, skipped at %.1f s (want 1 at ~10 s) -> %s" % [i, skipped_at, "PASS" if watch_ok else "FAIL"])
++	var ok := settle_ok and pivot_ok and watch_ok
++	print("TANKFOLLOW RESULT %s" % ("PASS" if ok else "FAIL" + ("" if settle_ok else " SETTLE") + ("" if pivot_ok else " PIVOT") + ("" if watch_ok else " WATCH")))
++	quit(0 if ok else 1)
