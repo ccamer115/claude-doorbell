@@ -19,3 +19,12 @@ golden_lib.gd:22 stores `round(v * 1000)` = millimetres. The shift is **0.57 m /
 
 ## PC check (one row each, optional)
 Run boot_world with `REACH_STORMWARM_V70=off` -> Node3D back to 3608; with `REACH_DBSTALL50_V70=off` -> Drawbridge back to (-5463091, 6872810, 5458091).
+
+## RUN CONFIRM, diff 1 (Claude2 6f thread, cloud, 13 Dec ~21:45Z)
+Tree /root/g17 = 632d22b4 (8d973774 + main 895bbfae + I5 v3) + MAIN_be98dcaf/895bbfae_to_be98dcaf.diff + N1/N1b_cut_addons_drivewall2 (3way, clean) = cloud stand-in for lane crv17v3 before Z1. Cloud stand-in assets (placeholder glbs, flat r16, nav bins), so absolute counts are lower than the PC's; deltas are what count. g_boot_world.gd run directly (Godot 4.7.2 headless), dumps in arms/.
+| arm | classes.Node3D | nodes_total | other fields vs ON |
+|---|---|---|---|
+| v3 + N1b, stack as in data (bw_v3N1b_on.json) | 708 | 26090 | - |
+| same + REACH_STORMWARM_V70=off (bw_v3N1b_stormwarm_off.json) | **707** | **26089** | **none** (only these 2 fields differ) |
+| v3 on be98dcaf, no N1b (bw_v3_be98_noN1b.json) | 708 | 26090 | (N1b adds no Node3D) |
+Verdict: the +1 Node3D is stormwarm_v70's node (StormView child, fps/v70/stormwarm/stormwarm.gd, added at storm_view.gd:113-115). INTENDED (v3 design). The red removes exactly 1 Node3D and 1 node and nothing else.
