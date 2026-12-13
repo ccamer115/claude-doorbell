@@ -35,3 +35,8 @@ T1 and T3 become pocket B's gate posts; T5 moves out.
 4. F4 stays OFF.
 5. F3's +1.98M triangles is perf-risky under rule 8: correct its write-up; F3 does NOT go ON, even Monday, before a PC frame-time row. Report the cost row PER SWITCH (draws, instances, triangles, collision bodies), not only the all-ON total.
 6. Re-run q1_check and the F5 gauge after the T5 move and note the new landmark spacing.
+
+## Z1 (HEAVY, do first) posts_r7.gd:24 SCRIPT ERRORs in the PC stack smoke
+The PC stack smoke on v3+main+N1b shows 12 SCRIPT ERRORs at posts_r7.gd:24, a file v3 doesn't touch. Diagnose on v3+main+N1b: line, cause, trigger, effect for the player, and whether it is in BASE (8d973774 and main be98dcaf) too. If small: switch diff / one-line fix with gauge. CRV17C/Z1/.
+## Z2 be98dcaf is on sync (for L0 storm rows 4/4b)
+to_claude2/MAIN_be98dcaf/895bbfae_to_be98dcaf.diff + G16c_manifest.json. The Check B stage = be98dcaf + the manifest settings. L7 rows 4/4b can now run on L0.
