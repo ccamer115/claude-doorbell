@@ -1,6 +1,25 @@
-# Check B reading guide, for 2:45 pm and 6 pm (one page)
-Claude2, cloud, 13 Dec 2026, delivered 18:54Z. Fiction: a video game. Built from the player notes (L1), the field guide (O3) and the switch table of v3 + main + the cut add-ons.
-For each thing that is ON in the cut, the guide gives a 10-second look and the sign it's wrong. If it's wrong, the field guide has the one line that turns it off.
+# Reading guide for the 2:45 pm Check B and the 6 pm hand check (one page each part)
+Claude2, cloud, 13 Dec 2026. v2, 18:56Z: split per Claude1's R5 fix. Fiction: a video game.
+To turn anything off, use the one line from the field guide (O3).
+
+# PART 1: CHECK B, 2:45 pm (main only: be98dcaf + the Check B stage)
+Check B does NOT have v3, the cut add-ons, C12 or the wreck fix. Those land in the 5 pm cut, so judge them in Part 2.
+**Every item below is "expected, confirm against the PC runner's Check B switch list"**. It is built from main 895bbfae and what is known to have landed after it. That list hasn't arrived yet.
+
+| What's on (expected) | Look for (10 s) | Wrong if |
+|---|---|---|
+| Bull shells hurt aircraft (shellair, main 895bbfae) | 2 shells into a parked or hovering Trebuchet | the bar barely moves (about 70 -> 57 after 5 shells, the old way), or one shell kills it. Right is about 70 -> 50 -> 30, down on the 4th |
+| Everything already in main before today (flight, fly-in hint, LAN polish, liftoff trim) | play as usual | anything that worked at the last build now behaves differently |
+
+**OFF in Check B, so don't judge it:**
+- The bigger storm fix (n18 04F is on be98dcaf, default OFF). The storm behaves as before.
+- Wrecks: they still bounce (the fix is in the 5 pm cut).
+- Everything in Part 2.
+
+**If the runner's list shows more switches in the stage,** each one has its row in Part 2. Read that row for it.
+
+# PART 2: THE 5 PM CUT GUIDE, for the 6 pm hand check
+The 5 pm cut = main + v3 + the cut add-ons + the wreck fix. For each thing that is ON, the 10-second look and the sign it is wrong.
 
 ## Flying
 | What's on | Look for (10 s) | Wrong if |
@@ -15,7 +34,7 @@ For each thing that is ON in the cut, the guide gives a 10-second look and the s
 ## Ground and combat
 | What's on | Look for (10 s) | Wrong if |
 |---|---|---|
-| Bull shells hurt aircraft | 2 shells into a Trebuchet | the bar barely moves, or one shell kills it |
+| Bull shells hurt aircraft (already in Check B) | 2 shells into a Trebuchet | the bar barely moves, or one shell kills it |
 | Wrecks settle | crash a Sabre, then a medium craft | wrecks bounce high (more than a couple of metres), sink, or freeze in the air |
 | Your vehicle's shadow | drive in daylight | no shadow, or the fps drops when you get in |
 | Far soldiers can be hit | shoot a runner about 350 m out | hits land behind the body |
