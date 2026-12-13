@@ -1,0 +1,600 @@
+diff --git a/data/v70/fbvisual.json b/data/v70/fbvisual.json
+new file mode 100644
+index 00000000..06e104b6
+--- /dev/null
++++ b/data/v70/fbvisual.json
+@@ -0,0 +1,5 @@
++{
++  "_author": "gpt-6.3-astra | Reasoning: high",
++  "fbvisual_v70": false,
++  "accent": "#0F7F7A"
++}
+diff --git a/fps/v66/desert/anvil_layout.gd b/fps/v66/desert/anvil_layout.gd
+index bd242e8d..99ed5f4d 100644
+--- a/fps/v66/desert/anvil_layout.gd
++++ b/fps/v66/desert/anvil_layout.gd
+@@ -15,6 +15,7 @@
+ ## REACH_ANVIL_LAYOUT_MODE=nodes (measurement red control only): every kit part as its own scene instead of the MultiMesh.
+ ## Desert game host only. Everything here is fiction (a video game).
+ extends Node3D
++const FBV := preload("res://fps/v70/fbvisual/finish.gd") # gpt-6.3-astra | Reasoning: high
+ 
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const Loader := preload("res://sim/v66/desert/loader.gd")
+@@ -132,6 +133,7 @@ func setup(_game: Node) -> void:
+ 		gy += load("res://fps/v67/s4g/s4g.gd").plate_lift_m()   # V67S4g (s4gplate_v67, S4F-3): every building a few cm over the flattened pad (its floor plate z-fought the terrain); off: 0
+ 		var inst := ps.instantiate() as Node3D
+ 		inst.name = "B_" + String(b["id"])
++		FBV.family(inst)
+ 		_drop_retired(inst)   # Step 4.4: the retired minigun nests' art goes with their 26 colliders
+ 		add_child(inst)
+ 		inst.transform = Transform3D(Basis(Vector3.UP, deg_to_rad(float(b["godot_rotation_y_deg"]))), Vector3(float(p["x"]), gy, float(p["z"])))
+@@ -240,6 +242,8 @@ func setup(_game: Node) -> void:
+ 				node_n += 1
+ 			continue
+ 		var src := ps.instantiate() as Node3D
++		if gate:
++			FBV.finish(src)
+ 		_tips(src, conn, gate)
+ 		if mode == "merged":   # the kind's meshes baked into one mesh per material (its local layout kept), then one MultiMesh
+ 			var shown: Array = []
+@@ -393,7 +397,7 @@ func _scene(glb: String) -> PackedScene:
+ 	var f := glb.get_file()
+ 	for d in DIRS:
+ 		if ResourceLoader.exists(d + f):
+-			return load(d + f) as PackedScene
++			return load(FBV.asset(d + f)) as PackedScene
+ 	return null
+ 
+ 
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index 084d8ea2..17a8d81e 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -124,6 +124,19 @@ func setup(g: Node) -> void:
+ 		if rq != null and is_instance_valid(rq):
+ 			for rc in (rq as Node).get_children():
+ 				if rc is Node3D and not (SurvPadV67.pad_on() and rc.name == "ReqPads"):   # V67S4e SURVPAD: the Anvil pads' outlines stay
++					# FBV-01 • Keep the two dressed indoor terminals in view. gpt-6.3-astra | Reasoning: high
++					if rc.name in [&"ReqTerminal_depot", &"ReqTerminal_airpad"] and rc.has_node("ReqInsideLight") and load("res://fps/v70/fbvisual/finish.gd").enabled():
++						# FBV-01 • Recessed desk props receive light inside the baked-in cover.
++						for prop in rc.find_children("*", "MeshInstance3D", true, false):
++							if prop.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
++								prop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++						# Retain both original anchors and text. Fit the billboards to the opening at walking distance.
++						for cue in rc.get_children():
++							if cue is Label3D:
++								cue.pixel_size = 0.0044 if String(cue.name).begins_with("ReqInsideSign_") else 0.0024
++						if rc.name == &"ReqTerminal_airpad":   # FBV-01 R3 (CRV17C FBV01): the flight desk prompt drops 96 px only while the near view clips it, 0 again on exit
++							load("res://fps/v70/fbvisual/promptfit.gd").attach(rc)
++						continue
+ 					(rc as Node3D).visible = false
+ 	if DrawBudget.on() and game.get("ui") != null and game.ui.get("minimap") != null:   # desdraw_v66: the full desert map on M
+ 		var tm = load("res://fps/v66/desert/tacmap.gd").new()
+diff --git a/fps/v68/fortturret/fortturret.gd b/fps/v68/fortturret/fortturret.gd
+index f495a11c..298477e5 100644
+--- a/fps/v68/fortturret/fortturret.gd
++++ b/fps/v68/fortturret/fortturret.gd
+@@ -348,8 +348,13 @@ func _build(idx: int, vid: String, org: Vector3, v: Dictionary, at_override = nu
+ 	add_child(root)
+ 	root.global_transform = Transform3D(Basis(Vector3.UP, deg_to_rad(yaw_override if not is_nan(yaw_override) else float(FT.val("yaw_deg", 90.0)))), p)
+ 	var far_m := float(FT.val("lod_far_m", 160.0))
+-	var intact: Node3D = (load(dir + String(art.intact)) as PackedScene).instantiate()
+-	var far: Node3D = (load(dir + String(art.far)) as PackedScene).instantiate()
++	var fbv := preload("res://fps/v70/fbvisual/finish.gd") # gpt-6.3-astra | Reasoning: high
++	var pilot := vid == "v16" and fbv.enabled()
++	var intact: Node3D = (load(fbv.asset(dir + String(art.intact)) if pilot else dir + String(art.intact)) as PackedScene).instantiate()
++	var far: Node3D = (load(fbv.asset(dir + String(art.far)) if pilot else dir + String(art.far)) as PackedScene).instantiate()
++	if pilot:
++		fbv.finish(intact)
++		fbv.finish(far)
+ 	root.add_child(intact)
+ 	root.add_child(far)
+ 	_still(intact)
+diff --git a/fps/v70/fbvisual/finish.gd b/fps/v70/fbvisual/finish.gd
+new file mode 100644
+index 00000000..96c0226a
+--- /dev/null
++++ b/fps/v70/fbvisual/finish.gd
+@@ -0,0 +1,106 @@
++# gpt-6.3-astra | Reasoning: high
++extends RefCounted
++
++const FILE := "res://data/v70/fbvisual.json"
++const PILOT := ["unsc_fb_air_pad_R3b.glb", "unsc_fb_vehicle_depot_R2.glb", "unsc_fb_command_R3.glb", "unsc_gate_titanium_R4.glb", "CTR_01_intact.glb", "CTR_01_far.glb"]
++static var config: Dictionary = {}
++
++static func enabled() -> bool:
++	if config.is_empty():
++		var data = JSON.parse_string(FileAccess.get_file_as_string(FILE)) if FileAccess.file_exists(FILE) else null
++		config = data if data is Dictionary else {"fbvisual_v70": false}
++	return config.get("fbvisual_v70", false) == true
++
++static func asset(path: String) -> String:
++	if path.get_file() in PILOT and enabled():
++		var candidate := path.get_basename() + "_V2.glb"
++		if ResourceLoader.exists(candidate):
++			return candidate
++		push_warning("FBV-01 missing " + candidate)
++	return path
++
++static func finish(node: Node3D) -> void:
++	if not enabled():
++		return
++	var c := Color.from_string(String(config.get("accent", "#0F7F7A")), Color("#0F7F7A"))
++	for part in node.find_children("*", "MeshInstance3D", true, false):
++		var mi := part as MeshInstance3D
++		if mi.mesh == null:
++			continue
++		for j in mi.mesh.get_surface_count():
++			var mat := mi.get_active_material(j) as StandardMaterial3D
++			if mat == null:
++				continue
++			if mat.resource_name in ["MAD_ACCENT", "MAD_ACCENT_EMISSION"]:
++				mat.albedo_color = c
++				if mat.resource_name == "MAD_ACCENT_EMISSION":
++					mat.emission_enabled = true
++					mat.emission = c
++					mat.emission_energy_multiplier = 1.48
++
++static func court(node: Node3D) -> void:
++	if not enabled():
++		return
++	finish(node)
++	for p in [Vector3(-14.1, 3.08, 8.0), Vector3(-17.5, 4.75, 0.2), Vector3(-17.5, 8.75, 0.2), Vector3(-17.5, 6.9, 5.95), Vector3(-17.5, 10.9, 5.95), Vector3(-17.5, 14.9, 5.95), Vector3(14, 3.2, -4), Vector3(-8.9, 3, 16.7), Vector3(0, 6.1, 20.35), Vector3(0, 6.1, -20.35)]:
++		var lamp := OmniLight3D.new()
++		lamp.name = "FBV_Worklight_" + str(node.get_child_count())
++		lamp.light_color = Color("#FFE1B8")
++		lamp.omni_range = 5.8 if p.x != 0 else 7.0
++		lamp.light_energy = 3.1
++		lamp.shadow_enabled = false
++		lamp.distance_fade_enabled = true
++		lamp.distance_fade_begin = 42.0
++		lamp.distance_fade_length = 20.0
++		node.add_child(lamp)
++		lamp.position = p
++
++
++# gpt-6.3-astra | Reasoning: high
++# These resources also appear in the self-contained exchange GLBs.
++# The live scene holds one material per shared role across all three buildings.
++static var family_materials: Dictionary = {}
++static func family(node: Node3D) -> void:
++	if not enabled() or node.name not in [&"B_air_pad", &"B_vehicle_depot", &"B_firebase_command"]:
++		return
++	for part in node.find_children("*","MeshInstance3D",true,false):
++		var mi := part as MeshInstance3D
++		if mi.mesh == null or not (mi.mesh is ArrayMesh):
++			continue
++		for j in mi.mesh.get_surface_count():
++			var mat := mi.get_active_material(j) as StandardMaterial3D
++			if mat == null:
++				continue
++			var key := mat.resource_name
++			if key not in ["MAD_FIELD_02", "MAD_LETTERS_02", "MAD_APRON_02"]:
++				continue
++			if not family_materials.has(key):
++				if key == "MAD_FIELD_02":
++					var norm := load("res://fps/v70/fbvisual/normal.res") as Texture2D
++					var pack := load("res://fps/v70/fbvisual/orm.res") as Texture2D
++					if norm != null:
++						mat.normal_texture = norm
++					if pack != null:
++						mat.roughness_texture = pack
++						mat.metallic_texture = pack
++				family_materials[key] = mat
++			(mi.mesh as ArrayMesh).surface_set_material(j, family_materials[key])
++			if mi.get_surface_override_material(j) != null:
++				mi.set_surface_override_material(j, family_materials[key])
++	if node.name == &"B_firebase_command":
++		court(node)
++		return
++	finish(node)
++	var pts := [Vector3(28.50,22.23,23.26),Vector3(28.43,22.80,20.77),Vector3(25.70,22.68,18.2)] if node.name == &"B_air_pad" else [Vector3(11.78,3.53,18.10),Vector3(11.8,3.73,15.87),Vector3(14.76,3.70,11.9),Vector3(2.5,5.13,14.2)]
++	for pt in pts:
++		var light := OmniLight3D.new()
++		light.name = "FBV_Arrivals_" + str(node.get_child_count())
++		light.light_color = Color("#FFE3BF")
++		light.light_energy = 3.75
++		light.omni_range = 5.25
++		light.shadow_enabled = false
++		light.distance_fade_enabled = true
++		light.distance_fade_begin = 37.0
++		light.distance_fade_length = 21.0
++		node.add_child(light)
++		light.position = pt
+diff --git a/fps/v70/fbvisual/finish.gd.uid b/fps/v70/fbvisual/finish.gd.uid
+new file mode 100644
+index 00000000..910827f3
+--- /dev/null
++++ b/fps/v70/fbvisual/finish.gd.uid
+@@ -0,0 +1 @@
++uid://d2fuyft6fwn8x
+diff --git a/fps/v70/fbvisual/promptfit.gd b/fps/v70/fbvisual/promptfit.gd
+new file mode 100644
+index 00000000..0143a43e
+--- /dev/null
++++ b/fps/v70/fbvisual/promptfit.gd
+@@ -0,0 +1,88 @@
++## FBV-01 R3 buy prompt fit (fbvisual_v70, data/v70/fbvisual.json; no env switch of its own). Fiction: a video game.
++## Astra's note: at the end of the 73 deg walk into the flight office the floating REQUISITION prompt over the flight desk (ReqTerminal_airpad's
++## plain Label3D, pixel_size 0.0024 with the flag on) runs off the top of the screen. offset.y = -96 is the smallest tested step that fits all
++## three lines. This node applies it ONLY while the near view clips and puts 0.0 back on exit (out of reach, behind the camera, or the node leaves).
++## The clip test always uses the label's offset-0 geometry (its AABB top minus the current offset), so the fitted state cannot feed back into its own test.
++## Hysteresis: fit when the offset-0 top is above the screen top (clip > 0 px); unfit when it is HYST_PX inside it, so head bob does not flicker.
++## Visual only (Label3D.offset), no collision, no physics, no text/font/scale/anchor change.
++extends Node
++
++const OFFSET_Y := -96.0
++const HYST_PX := 24.0
++const REACH_M := 6.0
++
++var label: Label3D = null
++var fitted := false
++var toggles := 0       ## gauge sensor
++var last_clip_px := 0.0
++
++
++## Called from desert_game_node's FBV block (flag on only) for the flight desk holder. Returns the node or null.
++static func attach(holder: Node3D) -> Node:
++	if holder == null:
++		return null
++	var cue: Label3D = null
++	for c in holder.get_children():
++		if c is Label3D and not String(c.name).begins_with("ReqInsideSign_"):
++			cue = c
++			break
++	if cue == null:
++		return null
++	var n = load("res://fps/v70/fbvisual/promptfit.gd").new()
++	n.name = "FBV_PromptFit"
++	n.label = cue
++	cue.offset.y = 0.0
++	holder.add_child(n)
++	return n
++
++
++## Label-local top of the text at offset 0, metres. From the font, not get_aabb(): a billboard Label3D's AABB is padded to cover every
++## turn (measured 0.793 m for a 0.36 m tall prompt) and is only rebuilt on the next frame. Centre alignment (req.gd's default): half the block.
++static func text_top0(l: Label3D) -> float:
++	var f: Font = l.font if l.font != null else ThemeDB.fallback_font
++	var n := l.text.split("\n").size()
++	var h := n * (f.get_height(l.font_size) + l.line_spacing) - l.line_spacing
++	match l.vertical_alignment:
++		VERTICAL_ALIGNMENT_TOP:
++			return 0.0
++		VERTICAL_ALIGNMENT_BOTTOM:
++			return h * l.pixel_size
++	return 0.5 * h * l.pixel_size
++
++
++## Pixels the offset-0 text top sits ABOVE the top of the screen (> 0 = clipped). -INF = not in the near view.
++func clip_px(cam: Camera3D) -> float:
++	if label == null or not is_instance_valid(label) or cam == null or not label.is_inside_tree():
++		return -INF
++	var a := label.global_position
++	if cam.global_position.distance_to(a) > REACH_M or cam.is_position_behind(a):
++		return -INF
++	var top0 := text_top0(label)
++	var up := cam.global_basis.y.normalized() * top0 * label.global_basis.get_scale().y   # billboard: the label's up is the camera's up
++	return -cam.unproject_position(a + up).y
++
++
++func step(cam: Camera3D) -> void:
++	var c := clip_px(cam)
++	last_clip_px = c
++	var want := fitted
++	if c == -INF:
++		want = false
++	elif c > 0.0:
++		want = true
++	elif c < -HYST_PX:
++		want = false
++	if want != fitted:
++		fitted = want
++		toggles += 1
++		label.offset.y = OFFSET_Y if fitted else 0.0
++
++
++func _process(_dt: float) -> void:
++	step(get_viewport().get_camera_3d())
++
++
++func _exit_tree() -> void:
++	if label != null and is_instance_valid(label):
++		label.offset.y = 0.0
++	fitted = false
+diff --git a/fps/v70/fbvisual/promptfit.gd.uid b/fps/v70/fbvisual/promptfit.gd.uid
+new file mode 100644
+index 00000000..5f4b64a8
+--- /dev/null
++++ b/fps/v70/fbvisual/promptfit.gd.uid
+@@ -0,0 +1 @@
++uid://43keaomxa0lu
+diff --git a/tests/v70fbvisual/g_promptfit.gd b/tests/v70fbvisual/g_promptfit.gd
+new file mode 100644
+index 00000000..c292c995
+--- /dev/null
++++ b/tests/v70fbvisual/g_promptfit.gd
+@@ -0,0 +1,148 @@
++## FBV-01 R3 prompt fit gauge (CRV17C FBV01). Fiction: a video game. Headless, no render needed (Camera3D projection math only).
++## Stand-in of the flight desk exactly as req.gd + reqinside build it (Label3D font 36, outline 8, billboard, anchor +2.4 m, reqinside label_key text,
++## FBV pixel_size 0.0024), the terminal at the air pad's local (27.5, 19.2, 18.5) facing +Z, door at z 21.75. Player eye = infantry camera
++## (fov 75, KEEP_HEIGHT, near 0.07) at floor + EYE_H. Walk: door (28.5, z 23.5) -> 0.65 m in front of the terminal, then a 73 deg yaw sweep each way.
++## Head motion arm: +-0.04 m bob at 2 Hz, +-2 deg pitch nod, +-1.5 deg roll. Pitch arms 0 and -15 deg (looking at the desk).
++## Aspects: 1280x720 (16:9), 1280x800 (16:10), 1680x720 (21:9), 960x720 (4:3).
++## PASS: every in-reach sample shows all lines (text top >= 0 px and bottom <= H), offset back to 0 after the exit, <= 2 toggles per walk.
++## --red=nofit: the fit node never applies the offset (the delivered prompt): must FAIL (clipped samples).
++extends SceneTree
++
++const PF := preload("res://fps/v70/fbvisual/promptfit.gd")
++const EYE_H := 1.75
++var red := ""
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--red="):
++			red = a.substr(6)
++	_run.call_deferred()
++
++func _proj_y(cam: Camera3D, lab: Label3D, local_y: float) -> float:
++	return cam.unproject_position(lab.global_position + cam.global_basis.y.normalized() * local_y * lab.global_basis.get_scale().y).y
++
++func _run() -> void:
++	await process_frame
++	var w := Node3D.new()
++	root.add_child(w)
++	var holder := Node3D.new()
++	holder.name = "ReqTerminal_airpad"
++	holder.position = Vector3(27.5, 19.2, 18.5)
++	w.add_child(holder)
++	var label := Label3D.new()
++	var rj = JSON.parse_string(FileAccess.get_file_as_string("res://data/v68/reqinside.json"))
++	label.text = String(rj["values"]["label_key"] if rj.has("values") else rj["label_key"]) % "B"
++	label.font_size = 36
++	label.pixel_size = 0.0024
++	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
++	label.outline_size = 8
++	label.position = Vector3(0, 2.4, 0)
++	holder.add_child(label)
++	var sign := Label3D.new()
++	sign.name = "ReqInsideSign_airpad"
++	sign.text = "AIRCRAFT REQUISITION\nterminal inside"
++	holder.add_child(sign)
++	var fit = PF.attach(holder)
++	var cam := Camera3D.new()
++	cam.fov = 75
++	cam.keep_aspect = Camera3D.KEEP_HEIGHT
++	cam.near = 0.07
++	w.add_child(cam)
++	cam.current = true
++	await process_frame
++	await process_frame
++	var lines := label.text.split("\n").size()
++	var top0 := PF.text_top0(label)
++	var shift96 := PF.OFFSET_Y * label.pixel_size
++	print("PFIT label lines %d, text block %.3f m tall (top0 +%.3f m over the anchor), offset %.0f px = %.3f m down; anchor %.2f m over the eye" % [lines, 2 * top0, top0, PF.OFFSET_Y, -shift96, 2.4 - EYE_H])
++	var sizes := {"16:9": Vector2i(1280, 720), "16:10": Vector2i(1280, 800), "21:9": Vector2i(1680, 720), "4:3": Vector2i(960, 720)}
++	var fails := 0
++	var clipped_total := 0
++	for asp in sizes:
++		root.size = sizes[asp]
++		await process_frame
++		var H := float(root.size.y)
++		for pitch in [0.0, -15.0]:
++			for motion in [false, true]:
++				fit.fitted = false
++				fit.toggles = 0
++				label.offset.y = 0.0
++				var n_in := 0
++				var n_fit := 0
++				var n_miss := 0      # -96 would show all lines, offset 0 does not, and the node did not fit: a FAIL
++				var n_worse := 0     # offset 0 shows all lines, -96 would not, and the node fitted: a FAIL
++				var n_close := 0     # neither offset shows all lines (standing right under the prompt): reported, not judged
++				var n_shown := 0
++				var chatter := 0
++				var last_toggle := -1000
++				var prev_fit := false
++				var d_fit_min := INF
++				var d_fit_max := 0.0
++				var t := 0.0
++				var pts: Array = []
++				var start := Vector3(28.5, 0, 23.5)
++				var stop := Vector3(27.5, 0, 18.5 + 0.65)
++				for i in 121:   # 2 s walk at 60 Hz
++					pts.append([start.lerp(stop, i / 120.0), 0.0])
++				for i in 121:   # 73 deg sweep left then right (2 s)
++					pts.append([stop, 73.0 * sin(TAU * i / 120.0)])
++				for i in 121:   # walk back out to 7 m (exit)
++					pts.append([stop.lerp(Vector3(28.5, 0, 25.7), i / 120.0), 0.0])
++				for k in pts.size():
++					var p: Vector3 = pts[k][0]
++					var yaw_extra: float = pts[k][1]
++					var bob := 0.0
++					var nod := 0.0
++					var roll := 0.0
++					if motion:
++						bob = 0.04 * sin(TAU * 2.0 * t)
++						nod = 2.0 * sin(TAU * 1.0 * t + 0.7)
++						roll = 1.5 * sin(TAU * 1.0 * t)
++					var eye := Vector3(p.x, 19.2 + EYE_H + bob, p.z)
++					var look := Vector3(27.5, eye.y, 18.5) - eye
++					var yaw := atan2(-look.x, -look.z) + deg_to_rad(yaw_extra)
++					if k >= 242:
++						yaw = 0.0
++					cam.global_transform = Transform3D(Basis.from_euler(Vector3(deg_to_rad(pitch + nod), yaw, deg_to_rad(roll)), EULER_ORDER_YXZ), eye)
++					if red != "nofit":
++						fit.step(cam)
++					t += 1.0 / 60.0
++					var fitted_now := label.offset.y != 0.0
++					if fitted_now != prev_fit:
++						if k - last_toggle < 15:
++							chatter += 1
++						last_toggle = k
++						prev_fit = fitted_now
++					var dist := cam.global_position.distance_to(label.global_position)
++					if dist > PF.REACH_M or cam.is_position_behind(label.global_position):
++						continue
++					var ax := cam.unproject_position(label.global_position).x
++					if ax < 0 or ax > root.size.x:
++						continue
++					n_in += 1
++					var t0 := _proj_y(cam, label, top0)
++					var b0 := _proj_y(cam, label, -top0)
++					var t9 := _proj_y(cam, label, top0 + shift96)
++					var b9 := _proj_y(cam, label, -top0 + shift96)
++					var ok0 := t0 >= 0.0 and b0 <= H
++					var ok9 := t9 >= 0.0 and b9 <= H
++					if fitted_now:
++						n_fit += 1
++						d_fit_min = minf(d_fit_min, dist)
++						d_fit_max = maxf(d_fit_max, dist)
++					if (ok9 if fitted_now else ok0):
++						n_shown += 1
++					if not ok0 and ok9 and not fitted_now:
++						n_miss += 1
++					elif ok0 and not ok9 and fitted_now:
++						n_worse += 1
++					elif not ok0 and not ok9:
++						n_close += 1
++				var off_after := label.offset.y
++				var ok: bool = n_miss == 0 and n_worse == 0 and off_after == 0.0 and chatter == 0
++				if not ok:
++					fails += 1
++				clipped_total += n_miss
++				print("PFIT %-5s pitch %5.1f motion %-5s in-view %3d all-lines-shown %3d fitted %3d (at %.2f-%.2f m) missed %3d worse %2d too-close-for-96 %3d chatter %d offset_after_exit %.0f %s" % [asp, pitch, str(motion), n_in, n_shown, n_fit, d_fit_min if n_fit > 0 else 0.0, d_fit_max, n_miss, n_worse, n_close, chatter, off_after, "PASS" if ok else "FAIL"])
++	print("PFIT RESULT %s (%d failing rows, %d missed samples)%s" % ["PASS" if fails == 0 else "FAIL", fails, clipped_total, " red=" + red if red != "" else ""])
++	quit(0)
+diff --git a/tests/v70fbvisual/on_boot_world.gd b/tests/v70fbvisual/on_boot_world.gd
+new file mode 100644
+index 00000000..f5504192
+--- /dev/null
++++ b/tests/v70fbvisual/on_boot_world.gd
+@@ -0,0 +1,7 @@
++## FBV-01 ON arm of tests/golden/g_boot_world.gd (CRV17C FBV01). The flag is set in memory only (FBV.config), data/v70/fbvisual.json stays false on disk.
++extends "res://tests/golden/g_boot_world.gd"
++const FBVON := preload("res://fps/v70/fbvisual/finish.gd")
++
++func _initialize() -> void:
++	FBVON.config = {"fbvisual_v70": true, "accent": "#0F7F7A"}
++	super._initialize()
+diff --git a/tests/v70fbvisual/on_flight_tape.gd b/tests/v70fbvisual/on_flight_tape.gd
+new file mode 100644
+index 00000000..72adf59f
+--- /dev/null
++++ b/tests/v70fbvisual/on_flight_tape.gd
+@@ -0,0 +1,7 @@
++## FBV-01 ON arm of tests/golden/g_flight_tape.gd (CRV17C FBV01). The flag is set in memory only (FBV.config), data/v70/fbvisual.json stays false on disk.
++extends "res://tests/golden/g_flight_tape.gd"
++const FBVON := preload("res://fps/v70/fbvisual/finish.gd")
++
++func _initialize() -> void:
++	FBVON.config = {"fbvisual_v70": true, "accent": "#0F7F7A"}
++	super._initialize()
+diff --git a/tests/v70fbvisual/on_hit_damage.gd b/tests/v70fbvisual/on_hit_damage.gd
+new file mode 100644
+index 00000000..a93e5f54
+--- /dev/null
++++ b/tests/v70fbvisual/on_hit_damage.gd
+@@ -0,0 +1,7 @@
++## FBV-01 ON arm of tests/golden/g_hit_damage.gd (CRV17C FBV01). The flag is set in memory only (FBV.config), data/v70/fbvisual.json stays false on disk.
++extends "res://tests/golden/g_hit_damage.gd"
++const FBVON := preload("res://fps/v70/fbvisual/finish.gd")
++
++func _initialize() -> void:
++	FBVON.config = {"fbvisual_v70": true, "accent": "#0F7F7A"}
++	super._initialize()
+diff --git a/tests/v70fbvisual/on_soldier_trace.gd b/tests/v70fbvisual/on_soldier_trace.gd
+new file mode 100644
+index 00000000..7edbe470
+--- /dev/null
++++ b/tests/v70fbvisual/on_soldier_trace.gd
+@@ -0,0 +1,7 @@
++## FBV-01 ON arm of tests/golden/g_soldier_trace.gd (CRV17C FBV01). The flag is set in memory only (FBV.config), data/v70/fbvisual.json stays false on disk.
++extends "res://tests/golden/g_soldier_trace.gd"
++const FBVON := preload("res://fps/v70/fbvisual/finish.gd")
++
++func _initialize() -> void:
++	FBVON.config = {"fbvisual_v70": true, "accent": "#0F7F7A"}
++	super._initialize()
+diff --git a/tests/v70fbvisual/on_waves.gd b/tests/v70fbvisual/on_waves.gd
+new file mode 100644
+index 00000000..54dfca89
+--- /dev/null
++++ b/tests/v70fbvisual/on_waves.gd
+@@ -0,0 +1,7 @@
++## FBV-01 ON arm of tests/golden/g_waves.gd (CRV17C FBV01). The flag is set in memory only (FBV.config), data/v70/fbvisual.json stays false on disk.
++extends "res://tests/golden/g_waves.gd"
++const FBVON := preload("res://fps/v70/fbvisual/finish.gd")
++
++func _initialize() -> void:
++	FBVON.config = {"fbvisual_v70": true, "accent": "#0F7F7A"}
++	super._initialize()
+diff --git a/tests/v70fbvisual/p_collision.gd b/tests/v70fbvisual/p_collision.gd
+new file mode 100644
+index 00000000..543e1d49
+--- /dev/null
++++ b/tests/v70fbvisual/p_collision.gd
+@@ -0,0 +1,62 @@
++## FBV-01 collision census (CRV17C FBV01, the COLLISION_CHECK method in the running game): boots the desert exactly like g_boot_world, then hashes
++## every CollisionObject3D (class, layer, mask, global transform mm) and every CollisionShape3D (shape class, global transform mm, size/points/faces).
++## --fbv=on sets the flag in memory. Prints FBVCOL rows; the two arms must print the same hash.
++extends "res://tests/golden/g_boot_world.gd"
++const FBVC := preload("res://fps/v70/fbvisual/finish.gd")
++
++func _initialize() -> void:
++	if "--fbv=on" in OS.get_cmdline_user_args():
++		FBVC.config = {"fbvisual_v70": true, "accent": "#0F7F7A"}
++	super._initialize()
++
++func _mm(v: Vector3) -> String:
++	return "%d,%d,%d" % [roundi(v.x * 1000), roundi(v.y * 1000), roundi(v.z * 1000)]
++
++func _xf(x: Transform3D) -> String:
++	return _mm(x.origin) + "|" + _mm(x.basis.x) + "|" + _mm(x.basis.y) + "|" + _mm(x.basis.z)
++
++func _shape(s: Shape3D) -> String:
++	if s == null:
++		return "null"
++	if s is BoxShape3D: return "box " + _mm(s.size)
++	if s is SphereShape3D: return "sph %d" % roundi(s.radius * 1000)
++	if s is CapsuleShape3D: return "cap %d %d" % [roundi(s.radius * 1000), roundi(s.height * 1000)]
++	if s is CylinderShape3D: return "cyl %d %d" % [roundi(s.radius * 1000), roundi(s.height * 1000)]
++	if s is ConvexPolygonShape3D:
++		var acc := Vector3.ZERO
++		for p in s.points: acc += p
++		return "cvx %d %s" % [s.points.size(), _mm(acc)]
++	if s is ConcavePolygonShape3D:
++		var f: PackedVector3Array = s.get_faces()
++		var acc2 := Vector3.ZERO
++		for p in f: acc2 += p
++		return "con %d %s" % [f.size(), _mm(acc2)]
++	if s is HeightMapShape3D: return "hm %d %d" % [s.map_width, s.map_depth]
++	return s.get_class()
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	await RI.tap(self, KEY_ESCAPE, 4)
++	await RI.frames(self, 120)
++	var bodies: Array = []
++	var shapes: Array = []
++	var stack: Array = [root]
++	while not stack.is_empty():
++		var n: Node = stack.pop_back()
++		stack.append_array(n.get_children())
++		if n is CollisionObject3D:
++			var co := n as CollisionObject3D
++			bodies.append("%s L%d M%d %s" % [co.get_class(), co.collision_layer, co.collision_mask, _xf(co.global_transform)])
++		elif n is CollisionShape3D:
++			var cs := n as CollisionShape3D
++			shapes.append("%s %s %s" % [_shape(cs.shape), _xf(cs.global_transform), "off" if cs.disabled else "on"])
++	bodies.sort()
++	shapes.sort()
++	var hb := "\n".join(bodies).sha256_text()
++	var hs := "\n".join(shapes).sha256_text()
++	print("FBVCOL bodies %d hash %s" % [bodies.size(), hb.substr(0, 16)])
++	print("FBVCOL shapes %d hash %s" % [shapes.size(), hs.substr(0, 16)])
++	var f := FileAccess.open(OS.get_environment("FBVCOL_OUT"), FileAccess.WRITE)
++	if f != null:
++		f.store_string("\n".join(bodies) + "\n----\n" + "\n".join(shapes))
++	quit(0)
