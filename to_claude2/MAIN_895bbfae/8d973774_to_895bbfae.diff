@@ -1,0 +1,406 @@
+diff --git a/data/v70/shellair.json b/data/v70/shellair.json
+new file mode 100644
+index 00000000..94b5b918
+--- /dev/null
++++ b/data/v70/shellair.json
+@@ -0,0 +1,10 @@
++{
++ "_doc": "SHELLAIR (shellair_v70, 13 Dec 2026; fiction: a video game). Costa 13 Dec 14:59Z (build G16): 'I shot the Trebuchet like 10 times with the Bull, its health didn't move that much. I like the health it has, but the damage from the Bull should be way higher.' Cause found: the player's shell bursts (Bull/Wraith cannon in fps/v58/vehicle_v58.gd _detonate, Warthog rocket fps/v58/hog_v58.gd, rocket salvo fps/v66/gunlook/salvo.gd, Trebuchet missiles fps/v66/vulghost/vulguns.gd) only paid a target that is a land vehicle (VehDmg.is_vehicle: VehicleBody3D 'ROVER'). A craft (CharacterBody3D 'DROPSHIP') in the burst took nothing, even on a direct hit. VehDmg.shell_hit already has a craft branch (AirDmg, class 'heavy'): nothing reached it. ON: (1) those four bursts pay craft too, through VehDmg.shell_hit; (2) a shell's damage on a craft is multiplied by craft_heavy_x (by the craft's size class, a per-actor row wins) in shell_hit and in an AI tank crew's shell splash (crew_v58, src.shell). Why a multiplier: crash.json craft rows take heavy x1.0-1.3, airbal_v68 raised the MAD hulls (Trebuchet 3600), and a Bull shell is 160, so even with the gate fixed a Trebuchet would need ~23 direct hits; a Bull needs 5 on another Bull (1100 hp, heavy x1.5). x4.5 puts a Bull shell at 720 on a Trebuchet: 4 direct hits disable it, 5 destroy it, the same count as Bull vs Bull. Light craft go in 1-2. Other heavy sources (Beetle beam, base heavy gun, grenades, blasts) are untouched. Numbers are for Costa to tune. Switch shellair_v70 ON in data (rule 8: cloud green = ON; PLAY_SAFE turns it off); env REACH_SHELLAIR_V70=on|off wins. Red controls REACH_SHELLAIR_CONTROL=nocraft (the old gate: craft take nothing) | nox (craft pay but x1.0).",
++ "flags": {
++  "shellair_v70": true
++ },
++ "values": {
++  "craft_heavy_x": {"small": 4.5, "medium": 4.5, "large": 4.5},
++  "craft_heavy_x_by_actor": {}
++ }
++}
+diff --git a/fps/v58/crew_v58.gd b/fps/v58/crew_v58.gd
+index 85494ff9..9931ebf7 100644
+--- a/fps/v58/crew_v58.gd
++++ b/fps/v58/crew_v58.gd
+@@ -1000,7 +1000,7 @@ func _splash(c: Dictionary, shooter: Node, gdef: Dictionary, at: Vector3, plasma
+ 		var pd: float = (g.player.global_position + Vector3.UP).distance_to(at)
+ 		if pd < r:
+ 			preload("res://fps/v68/blastwall/blastwall.gd").player(g, dmg * (1.0 - pd / r) * preload("res://fps/v68/blastwall/blastwall.gd").frac(g, at, g.player.global_position + Vector3.UP), "Plasma mortar" if plasma else "Shell", at, plasma)   # V68 BLASTWALL (blastwall_v68): wall check + shield first
+-	VehDmg.splash(_game(), at, r, dmg, "heavy", {"team": String(c.team), "id": int(shooter.id), "label": String(gdef.get("gun", "Shell"))})
++	VehDmg.splash(_game(), at, r, dmg, "heavy", {"team": String(c.team), "id": int(shooter.id), "label": String(gdef.get("gun", "Shell")), "shell": true})   # V70 SHELLAIR (shellair_v70): an AI tank shell (craft x in VehDmg.splash)
+ 	return
+ 
+ 
+diff --git a/fps/v58/hog_v58.gd b/fps/v58/hog_v58.gd
+index 1ea20368..3c7c72e5 100644
+--- a/fps/v58/hog_v58.gd
++++ b/fps/v58/hog_v58.gd
+@@ -501,7 +501,7 @@ func _burst(at: Vector3, normal: Vector3, direct: Object) -> void:
+ 			continue
+ 		seen[key] = true
+ 		var near: bool = (col as Node3D).global_position.distance_to(at) <= inner
+-		if VehDmg.is_vehicle(col):
++		if VehDmg.is_vehicle(col) or preload("res://fps/v70/shellair/shellair.gd").craft(col):   # V70 SHELLAIR (shellair_v70): a craft in the rocket's burst too (off: land vehicles only)
+ 			VehDmg.shell_hit(game, col, at, radius, dmg, col == direct, {"team": "unsc", "id": -1000, "label": String(rover.display_name)})
+ 			splash_victims += 1
+ 		elif col.has_method("hit"):
+diff --git a/fps/v58/vehdmg_v58.gd b/fps/v58/vehdmg_v58.gd
+index 7f2c5f3c..618cb0b0 100644
+--- a/fps/v58/vehdmg_v58.gd
++++ b/fps/v58/vehdmg_v58.gd
+@@ -199,7 +199,7 @@ static func splash(game, at: Vector3, radius: float, dmg: float, cls: String, sr
+ 				continue
+ 			var dc := 0.0 if c == direct else maxf(0.0, _centre(c).distance_to(at) - _half(c))
+ 			if dc <= radius:
+-				out[c] = AirDmgV66.damage(game, c, dmg * lerpf(1.0, edge, clampf(dc / maxf(radius, 0.01), 0.0, 1.0)), cls, src, "", (c as Node3D).global_transform.affine_inverse() * at)
++				out[c] = AirDmgV66.damage(game, c, dmg * preload("res://fps/v70/shellair/shellair.gd").splash_x(c, src) * lerpf(1.0, edge, clampf(dc / maxf(radius, 0.01), 0.0, 1.0)), cls, src, "", (c as Node3D).global_transform.affine_inverse() * at)
+ 	return out
+ 
+ 
+@@ -207,7 +207,7 @@ static func splash(game, at: Vector3, radius: float, dmg: float, cls: String, sr
+ static func shell_hit(game, v, at: Vector3, radius: float, dmg: float, direct: bool, src: Dictionary) -> float:
+ 	if AirDmgV66.on() and AirDmgV66.is_craft(v):   # V66 CRASH (airdmg_v66)
+ 		var dc := 0.0 if direct else maxf(0.0, _centre(v).distance_to(at) - _half(v))
+-		return 0.0 if dc > radius else AirDmgV66.damage(game, v, dmg * (1.0 - dc / maxf(radius, 0.01)), "heavy", src)
++		return 0.0 if dc > radius else AirDmgV66.damage(game, v, dmg * preload("res://fps/v70/shellair/shellair.gd").x(v) * (1.0 - dc / maxf(radius, 0.01)), "heavy", src)   # V70 SHELLAIR (shellair_v70): a shell bites a craft harder (off: x1.0)
+ 	if not is_vehicle(v) or bool(st(v).wreck):
+ 		return 0.0
+ 	if VehNetV67.claim_shell(game, v, at, radius, dmg, direct, src):   # V67 VEHNET: the joiner's shell goes to the host (VBOOM)
+diff --git a/fps/v58/vehicle_v58.gd b/fps/v58/vehicle_v58.gd
+index dfd39480..102c1694 100644
+--- a/fps/v58/vehicle_v58.gd
++++ b/fps/v58/vehicle_v58.gd
+@@ -1210,7 +1210,7 @@ func _detonate(sh: Dictionary, at: Vector3, normal: Vector3, collider: Object) -
+ 			continue
+ 		seen[key] = true
+ 		var near: bool = (col as Node3D).global_position.distance_to(at) <= inner
+-		if VehDmg.is_vehicle(col):   # V58 VEHDMG: a vehicle in the burst takes the shell's damage (all of it when the shell struck it, falling off to nothing at the edge otherwise)
++		if VehDmg.is_vehicle(col) or preload("res://fps/v70/shellair/shellair.gd").craft(col):   # V70 SHELLAIR (shellair_v70): a craft in the burst too (off: land vehicles only)   # V58 VEHDMG: a vehicle in the burst takes the shell's damage (all of it when the shell struck it, falling off to nothing at the edge otherwise)
+ 			var sp: Dictionary = VehDmg.shell_spec(_tid())   # V65 VEH0: _tid()
+ 			if rounds_cfg.has("vd_damage"):   # V66 COBRALOCK: the lockdown railgun's own hit points
+ 				sp = {"damage": float(rounds_cfg.vd_damage), "radius": radius}
+diff --git a/fps/v66/gunlook/salvo.gd b/fps/v66/gunlook/salvo.gd
+index 9db2a33d..b39a3a0a 100644
+--- a/fps/v66/gunlook/salvo.gd
++++ b/fps/v66/gunlook/salvo.gd
+@@ -265,7 +265,7 @@ static func _blast(v, p: Dictionary, at: Vector3, normal: Vector3, direct) -> vo
+ 		seen[key] = true
+ 		var d: float = (c as Node3D).global_position.distance_to(at)
+ 		var fall := lerpf(1.0, float(p.get("edge", 0.2)), clampf(d / radius, 0.0, 1.0))
+-		if VehDmg.is_vehicle(c):
++		if VehDmg.is_vehicle(c) or preload("res://fps/v70/shellair/shellair.gd").craft(c):   # V70 SHELLAIR (shellair_v70): a craft in the rocket's burst too (off: land vehicles only)
+ 			VehDmg.shell_hit(game, c, at, radius, float(p.get("damage", 160.0)), c == direct, {"team": String(L.section("interop").get("player_team", "")), "id": -1000, "label": String(v.get("display_name"))})
+ 		elif c.has_method("hit"):
+ 			for i in (3 if d <= radius * 0.45 else 1):
+diff --git a/fps/v66/vulghost/vulguns.gd b/fps/v66/vulghost/vulguns.gd
+index 12cb9842..23f9b4c6 100644
+--- a/fps/v66/vulghost/vulguns.gd
++++ b/fps/v66/vulghost/vulguns.gd
+@@ -501,7 +501,7 @@ static func _land(craft, r: Dictionary) -> void:
+ 			continue
+ 		seen[key] = true
+ 		var near: bool = (c as Node3D).global_position.distance_to(at) <= radius * 0.45
+-		if VehDmg.is_vehicle(c):
++		if VehDmg.is_vehicle(c) or preload("res://fps/v70/shellair/shellair.gd").craft(c):   # V70 SHELLAIR (shellair_v70): a craft in the missile's burst too (off: land vehicles only)
+ 			VehDmg.shell_hit(game, c, at, radius, v("missile_damage"), c == col, {"team": "unsc", "id": -1000, "label": "Vulture"})
+ 		elif c.has_method("hit"):
+ 			for k in (3 if near else 1):
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index c3b6043b..e921dc10 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -109,6 +109,16 @@ var hit_log: Array = []               ## host: [outcome, claim] (the gauge reads
+ var held: Dictionary = {}             ## host: name -> {nid, body, hp, gen}: a dropped player's body, kept grace_s for a rejoin under the same name
+ var _held_gen := 0
+ var shots_rx: Dictionary = {}         ## joiner: SHOT ids drawn
++## CRV-02 F2 netring_v70 (13 Dec 2026, ON; env REACH_NETRING_V70=off = before): shots_sent and shots_rx grew for the whole match (one id per NPC
++## shot). ON keeps only the newest RING_CAP ids (trimmed in one slice once RING_SLACK more have piled up, so at most RING_CAP + RING_SLACK).
++## The id lists are for NET-SHOT matching and the joiner's never-draw-twice test; a duplicate of an id older than ~4,096 shots never arrives.
++## The running totals below carry the counts the NETCORE lines and gauges print, so they read the same either way.
++const RING_CAP := 4096
++const RING_SLACK := 1024
++var ring_on: bool = OS.get_environment("REACH_NETRING_V70").strip_edges().to_lower() != "off"
++var shots_sent_n := 0                 ## host: every id ever sent (= shots_sent.size() with the ring off)
++var shots_rx_n := 0                   ## joiner: every SHOT drawn (= shots_rx.size() with the ring off)
++var _rx_order: Array = []             ## joiner, ring on: shots_rx's ids in arrival order (oldest dropped first)
+ var hits_out := 0                     ## joiner: HIT claims sent
+ var my_hp := -1.0                     ## joiner: the host's last word on my hit points (-1: none yet)
+ var deaths_seen := 0                   ## joiner: deaths the host reported (hp back to full)
+@@ -1127,7 +1137,7 @@ func _on_npc_shot(shooter, origin: Vector3, v: Vector3, kind: int, life: float)
+ 		b.put_u8(team_u8)
+ 		b.put_utf8_string(gun)
+ 		session.send(0, b.data_array, S.CH_EVT, true)
+-		shots_sent.append(shot_seq)
++		_sent_push(shot_seq)
+ 		net_shot_packets_sent += 1
+ 		net_shot_bytes_sent += b.data_array.size()
+ 		return
+@@ -1182,7 +1192,7 @@ func _flush_npc_shots() -> void:
+ 				b.put_u32(name_b.size())
+ 				if not name_b.is_empty():
+ 					b.put_data(name_b)
+-			shots_sent.append(int(s[0]))
++			_sent_push(int(s[0]))
+ 			cnt += 1
+ 			idx += 1
+ 		var end := b.get_position()
+@@ -1243,12 +1253,34 @@ func _read_shot_rec(r, tk: int, batched: bool, sid: int = 0) -> Dictionary:
+ 	return {"sid": sid, "tk": tk, "snid": snid, "kind": kind, "o": o, "v": v, "speed": speed, "life": life, "team": team, "gun": gun}
+ 
+ 
++## netring_v70: the host's sent-id list, newest RING_CAP kept when the ring is on
++func _sent_push(id: int) -> void:
++	shots_sent.append(id)
++	shots_sent_n += 1
++	if ring_on and shots_sent.size() > RING_CAP + RING_SLACK:
++		shots_sent = shots_sent.slice(shots_sent.size() - RING_CAP)
++
++
++## netring_v70: the joiner's drawn-id set, newest RING_CAP kept when the ring is on
++func _rx_push(sid: int) -> void:
++	shots_rx[sid] = true
++	shots_rx_n += 1
++	if not ring_on:
++		return
++	_rx_order.append(sid)
++	if _rx_order.size() > RING_CAP + RING_SLACK:
++		var cut := _rx_order.size() - RING_CAP
++		for i in cut:
++			shots_rx.erase(_rx_order[i])
++		_rx_order = _rx_order.slice(cut)
++
++
+ ## joiner: draw it once, aged by how many host ticks old it is (the host tick now = the newest snapshot's + the local time since)
+ func _draw_shot_rec(rec: Dictionary) -> void:
+ 	var sid := int(rec.sid)
+ 	if shots_rx.has(sid):
+ 		return      # never twice
+-	shots_rx[sid] = true
++	_rx_push(sid)
+ 	var now_tick := float(_srv_tick) + float(now_ms() - _srv_tick_at) / 1000.0 * float(phys_hz)
+ 	var age := clampf((now_tick - float(rec.tk)) / float(phys_hz), 0.0, 2.0) if _srv_tick > 0 else 0.0
+ 	if cw != null and cw.has_method("draw_shot"):
+@@ -1403,6 +1435,6 @@ func core_line() -> String:
+ 		for k in hits_in:
+ 			if k != "applied":
+ 				ref.append("%s %d" % [k, int(hits_in[k])])
+-		return "NETCORE host shots sent %d (seq %d), hits applied %d, refused {%s}, held %d, shot packets %d (%d B, each to %d joiners)" % [shots_sent.size(), shot_seq, int(hits_in.applied), ", ".join(ref), held.size(), net_shot_packets_sent, net_shot_bytes_sent, remotes.size()]
++		return "NETCORE host shots sent %d (seq %d), hits applied %d, refused {%s}, held %d, shot packets %d (%d B, each to %d joiners)" % [shots_sent_n, shot_seq, int(hits_in.applied), ", ".join(ref), held.size(), net_shot_packets_sent, net_shot_bytes_sent, remotes.size()]
+ 	var made: int = int(cw.get("net_tracer_nodes_created")) if cw != null and cw.get("net_tracer_nodes_created") != null else 0
+-	return "NETCORE join shots drawn %d, hit claims %d, hp %.0f, damage taken %.0f, tracer/bolt nodes made %d" % [shots_rx.size(), hits_out, my_hp, dmg_taken, made]
++	return "NETCORE join shots drawn %d, hit claims %d, hp %.0f, damage taken %.0f, tracer/bolt nodes made %d" % [shots_rx_n, hits_out, my_hp, dmg_taken, made]
+diff --git a/fps/v70/shellair/shellair.gd b/fps/v70/shellair/shellair.gd
+new file mode 100644
+index 00000000..d7b72787
+--- /dev/null
++++ b/fps/v70/shellair/shellair.gd
+@@ -0,0 +1,58 @@
++## SHELLAIR (shellair_v70, 13 Dec 2026): tank shells, rockets and missiles hurt aircraft. Fiction: a video game. See data/v70/shellair.json.
++## craft(col): a craft in a player shell's burst is paid too (the four burst loops asked only VehDmg.is_vehicle). x(c, cls): the craft's shell multiplier.
++## Switch shellair_v70 (data flag, ON); env REACH_SHELLAIR_V70=on|off wins, read on every call. Red: REACH_SHELLAIR_CONTROL=nocraft | nox.
++extends RefCounted
++
++const PATH := "res://data/v70/shellair.json"
++const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
++static var _d = null
++static var stats := {"craft_bursts": 0, "x_applied": 0}
++
++
++static func _read() -> Dictionary:
++	if _d == null:
++		var t := FileAccess.get_file_as_string(PATH)
++		var v = JSON.parse_string(t) if t != "" else null
++		_d = v if v is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_SHELLAIR_V70").strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_read().get("flags", {}) as Dictionary).get("shellair_v70", false))
++
++
++static func control() -> String:
++	return OS.get_environment("REACH_SHELLAIR_CONTROL").strip_edges().to_lower()
++
++
++## The burst loops: true = this collider is a live craft the shell should pay (off: false, the old gate).
++static func craft(col) -> bool:
++	if not on() or control() == "nocraft" or not AirDmg.on() or not AirDmg.is_craft(col):
++		return false
++	stats.craft_bursts = int(stats.craft_bursts) + 1
++	return true
++
++
++## A shell's damage multiplier on craft c (off, red 'nox' or not a craft: 1.0).
++static func x(c) -> float:
++	if not on() or control() == "nox" or not AirDmg.is_craft(c):
++		return 1.0
++	var vals: Dictionary = _read().get("values", {})
++	var by_actor: Dictionary = vals.get("craft_heavy_x_by_actor", {})
++	var k: float
++	if by_actor.has(AirDmg.aid(c)):
++		k = float(by_actor[AirDmg.aid(c)])
++	else:
++		k = float((vals.get("craft_heavy_x", {}) as Dictionary).get(AirDmg.size_class(c), 1.0))
++	stats.x_applied = int(stats.x_applied) + 1
++	return k
++
++
++## VehDmg.splash's craft loop: only a shell (src.shell, set by an AI tank crew's splash gun) is multiplied.
++static func splash_x(c, src: Dictionary) -> float:
++	return x(c) if bool(src.get("shell", false)) else 1.0
+diff --git a/tests/v69lan/six_hold.gd b/tests/v69lan/six_hold.gd
+index e0155e78..7469be8d 100644
+--- a/tests/v69lan/six_hold.gd
++++ b/tests/v69lan/six_hold.gd
+@@ -779,7 +779,7 @@ func _run() -> void:
+ 				tracer_end = int(tn)
+ 				if el >= 60.0 and tracer_at_60 < 0:
+ 					tracer_at_60 = int(tn)
+-			print("SIXHOLD t=%.0f joiner %s connected %s snap_bytes %d fps %.0f tracer_nodes %s shots_drawn %d" % [el, s.my_name, str(s.connected), snap, fps, str(tn), (w.get("shots_rx") as Dictionary).size() if w != null and w.get("shots_rx") is Dictionary else -1])
++			print("SIXHOLD t=%.0f joiner %s connected %s snap_bytes %d fps %.0f tracer_nodes %s shots_drawn %d" % [el, s.my_name, str(s.connected), snap, fps, str(tn), int(w.get("shots_rx_n")) if w != null and w.get("shots_rx_n") != null else ((w.get("shots_rx") as Dictionary).size() if w != null and w.get("shots_rx") is Dictionary else -1)])
+ 	_tags_gauge(w, s)      # lan_14: name tags over the other players' heads, on this machine
+ 	_shots_on = false
+ 	var atn = demo.find_child("S4gAutoTurrets", true, false)   # lan_12: Firebase Command's own guns (roof battery + 2 AA pods) on this machine
+@@ -859,7 +859,7 @@ func _run() -> void:
+ 		else:
+ 			print("SIX-TRACER joiner %s n/a (no counter)" % s.my_name)
+ 		var rx := (int(s.payload_in.get(26, 0)) - pi26) + (int(s.payload_in.get(38, 0)) - pi38)
+-		var drawn := (w.get("shots_rx") as Dictionary).size() if w != null and w.get("shots_rx") is Dictionary else -1
++		var drawn := int(w.get("shots_rx_n")) if w != null and w.get("shots_rx_n") != null else ((w.get("shots_rx") as Dictionary).size() if w != null and w.get("shots_rx") is Dictionary else -1)   # CRV-02 F2: the running total (the id set is a ring)
+ 		if _env_f("SIX_SHOTS_HZ", 0.0) > 0.0:
+ 			print("SIX-SHOTRX joiner %s %s: shot bytes in %d (26 %d, 38 %d), rounds drawn %d" % [s.my_name, "PASS" if rx > 0 and drawn > 0 else "FAIL", rx, int(s.payload_in.get(26, 0)) - pi26, int(s.payload_in.get(38, 0)) - pi38, drawn])
+ 		if not s.send(1, PackedByteArray([END_READY]), 0, true):
+diff --git a/tests/v70netring/probe_netring.gd b/tests/v70netring/probe_netring.gd
+new file mode 100644
+index 00000000..4bd2b644
+--- /dev/null
++++ b/tests/v70netring/probe_netring.gd
+@@ -0,0 +1,33 @@
++extends SceneTree
++## CRV-02 F2 gauge (13 Dec 2026): netring_v70 caps the LAN world's two shot-id lists (fps/v67/net/world.gd shots_sent, shots_rx).
++## Pushes 3 x RING_CAP + 7 ids through the world's own push functions (the ones the send and draw paths call) and checks:
++##   NETRING-SENT   host list size <= RING_CAP + RING_SLACK, newest id kept, running total = ids pushed
++##   NETRING-RX     joiner set size <= RING_CAP + RING_SLACK, newest RING_CAP ids still refused a second draw, running total = ids pushed
++## Red (must FAIL): REACH_NETRING_V70=off (the lists grow to every id, the old behaviour).
++## Headless, no game scene, no lock-time cost worth timing. Fiction: a video game.
++
++func _initialize() -> void:
++	var W = load("res://fps/v67/net/world.gd")
++	var w = W.new()
++	var cap: int = int(w.RING_CAP)
++	var slack: int = int(w.RING_SLACK)
++	var n := cap * 3 + 7
++	for i in n:
++		w._sent_push(i + 1)
++		w._rx_push(i + 1)
++	var sz_s: int = w.shots_sent.size()
++	var ok_s: bool = sz_s <= cap + slack and int(w.shots_sent[-1]) == n and int(w.shots_sent_n) == n
++	print("NETRING-SENT %s: %d ids pushed, list holds %d (cap %d + slack %d), newest %d, total %d (ring_on %s)" % [
++		"PASS" if ok_s else "FAIL", n, sz_s, cap, slack, int(w.shots_sent[-1]), int(w.shots_sent_n), str(w.ring_on)])
++	var sz_r: int = (w.shots_rx as Dictionary).size()
++	var recent_ok := true
++	for i in range(n - cap + 1, n + 1):
++		if not w.shots_rx.has(i):
++			recent_ok = false
++			break
++	var ok_r: bool = sz_r <= cap + slack and recent_ok and int(w.shots_rx_n) == n
++	print("NETRING-RX %s: set holds %d, newest %d all still known (never drawn twice): %s, total %d" % [
++		"PASS" if ok_r else "FAIL", sz_r, cap, str(recent_ok), int(w.shots_rx_n)])
++	w.free()
++	print("NETRING %s" % ("PASS" if ok_s and ok_r else "FAIL"))
++	quit(0 if ok_s and ok_r else 1)
+diff --git a/tests/v70shellair/shellair.gd b/tests/v70shellair/shellair.gd
+new file mode 100644
+index 00000000..eca60532
+--- /dev/null
++++ b/tests/v70shellair/shellair.gd
+@@ -0,0 +1,88 @@
++## SHELLAIR (shellair_v70) headless gauge. Fiction: a video game. Run: godot --headless -s res://tests/v70shellair/shellair.gd
++## Rows: gate (the burst loops' new test) off/on/red, Bull shell on each craft (direct hits to disable / destroy), AI tank splash x, red 'nox'.
++## Prints SHELLAIR_ROW lines and SHELLAIR_RESULT PASS|FAIL. Control env REACH_SHELLAIR_CONTROL (red runs must FAIL).
++extends SceneTree
++
++const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")
++const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
++const SA := preload("res://fps/v70/shellair/shellair.gd")
++
++var fails := []
++var craft_src := "extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"vulture\"\n"
++
++
++func _craft(aid: String) -> CharacterBody3D:
++	var s := GDScript.new()
++	s.source_code = craft_src
++	s.reload()
++	var c := CharacterBody3D.new()
++	c.set_script(s)
++	c.set("actor_id", aid)
++	var cs := CollisionShape3D.new()
++	var b := BoxShape3D.new()
++	b.size = Vector3(12, 5, 18)
++	cs.shape = b
++	c.add_child(cs)
++	root.add_child(c)
++	return c
++
++
++func _check(name: String, ok: bool, info: String) -> void:
++	print("SHELLAIR_ROW %s %s %s" % [name, "OK" if ok else "FAIL", info])
++	if not ok:
++		fails.append(name)
++
++
++## Bull shells (160, splashup off) straight onto the craft until it is down. Returns [hits to disable, hits to destroy, per-hit take].
++func _shots(aid: String) -> Array:
++	var c := _craft(aid)
++	var src := {"team": "unsc", "id": -1000, "label": "Bull"}
++	var dis := -1
++	var take0 := 0.0
++	for i in 40:
++		var t: float = VehDmg.shell_hit(null, c, c.global_position, 12.5, 160.0, true, src)
++		if i == 0:
++			take0 = t
++		var stt := String(AirDmg.st(c).state)
++		if dis < 0 and stt != "ok":
++			dis = i + 1
++		if stt in ["down", "gone"]:
++			c.queue_free()
++			return [dis, i + 1, take0]
++	c.queue_free()
++	return [dis, -1, take0]
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_AIRBAL_V68", "on")
++	var red := SA.control()
++	print("SHELLAIR gauge: control '%s', airdmg %s, airbal on" % [red, str(AirDmg.on())])
++	# 1 the gate
++	var c := _craft("vulture")
++	OS.set_environment("REACH_SHELLAIR_V70", "off")
++	var g_off := SA.craft(c)
++	OS.set_environment("REACH_SHELLAIR_V70", "")
++	var g_on := SA.craft(c)
++	_check("gate_off", not g_off, "off: craft in burst = %s (the old gate)" % str(g_off))
++	_check("gate_on", g_on, "on (data flag): craft in burst = %s" % str(g_on))
++	_check("gate_land_only", not SA.craft(Node3D.new()), "a non-craft is not paid here")
++	c.queue_free()
++	# 2 Bull shells on each craft, ON vs OFF
++	var want := {"vulture": [4, 5], "pelican": [3, 4], "longsword": [3, 4], "falcon": [2, 2], "sabre": [1, 2], "hawk": [2, 2], "banshee": [1, 1], "lich": [4, 5], "phantom": [2, 3]}
++	for aid in want:
++		OS.set_environment("REACH_SHELLAIR_V70", "off")
++		var off := _shots(aid)
++		OS.set_environment("REACH_SHELLAIR_V70", "")
++		var on := _shots(aid)
++		var hp := float(AirDmg.L.craft_row(aid).get("hp", 800))
++		_check("bull_" + aid, int(on[0]) == int(want[aid][0]) and int(on[1]) == int(want[aid][1]),
++			"take/hit off %.0f on %.0f | direct hits to disable off %d on %d | to destroy off %d on %d" % [off[2], on[2], off[0], on[0], off[1], on[1]])
++	# 3 AI tank splash (src.shell) vs a plain heavy splash
++	var c2 := _craft("pelican")
++	var a: Dictionary = VehDmg.splash(null, c2.global_position, 5.0, 160.0, "heavy", {"team": "cov", "id": 7, "label": "scorpion_cannon", "shell": true}, c2)
++	var c3 := _craft("pelican")
++	var b: Dictionary = VehDmg.splash(null, c3.global_position, 5.0, 160.0, "heavy", {"team": "cov", "id": 7, "label": "beam"}, c3)
++	print("SHELLAIR splash: game null -> aircraft list empty; checked through SA.splash_x instead")
++	_check("ai_shell_x", is_equal_approx(SA.splash_x(c2, {"shell": true}), 4.5) and is_equal_approx(SA.splash_x(c3, {}), 1.0), "AI shell x %.2f, other heavy x %.2f" % [SA.splash_x(c2, {"shell": true}), SA.splash_x(c3, {})])
++	print("SHELLAIR_RESULT %s %s" % ["PASS" if fails.is_empty() else "FAIL", str(fails)])
++	quit(0 if fails.is_empty() else 1)
