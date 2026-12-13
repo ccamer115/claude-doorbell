@@ -1,0 +1,63 @@
+diff --git a/data/v66/desert/desert.json b/data/v66/desert/desert.json
+index 609de5d9..100f07af 100644
+--- a/data/v66/desert/desert.json
++++ b/data/v66/desert/desert.json
+@@ -1,6 +1,8 @@
+ {
+   "_comment": "DESERTMAP lane (S-2026-11-26-DFBMAP). Every switch OFF = V65 (plus the floor-walk copy, its own switches OFF). Reader: sim/v66/desert/loader.gd. Fiction: a video game.",
+   "flags": {
++    "stamptri_v70": true,
++    "_stamptri_v70_doc": "CRV17C GG1: a ground patch's height (terrain.gd height_at) from the patched 2 m nodes on the ground's own triangles, the same surface as the collision tiles and the drawn patch mesh (gsweep TERRAIN 0 on patches). Off = the old sum (base triangle + bilinear patch), up to 0.6 m off the collision on a terrace step. Env REACH_STAMPTRI_V70=off|on. Fiction: a video game.",
+     "anvil_layout_v66": true,
+     "anvilcoll_v66": true,
+     "anvilcollmerge_v67": true,
+diff --git a/sim/v66/desert/terrain.gd b/sim/v66/desert/terrain.gd
+index 12d3ad54..880d78de 100644
+--- a/sim/v66/desert/terrain.gd
++++ b/sim/v66/desert/terrain.gd
+@@ -34,6 +34,7 @@ static func load_map() -> bool:
+ 	meta = d["meta"]
+ 	code_m = float(meta.get("code_m", 0.004)); offset_m = float(meta.get("offset_m", 0.0))
+ 	n = d["n"]; step = d["step"]; half = d["half"]; codes = d["codes"]
++	stamptri = Loader.flag("stamptri_v70")   # CRV17C GG1
+ 	far_n = d["far_n"]; far_step = d["far_step"]; far_half = d["far_half"]; far_codes = d["far_codes"]
+ 	return n > 0
+ 
+@@ -55,10 +56,34 @@ static func inside(x: float, z: float) -> bool:
+ ## The ground height at world (x, z). Outside the 12 km ground: the far scenery grid (drawing only; nothing walks there).
+ ## groundstamp_v66: plus any pre-baked ground patch laid over it (a crash crater or trench, stamp()); none laid = the ground as it was.
+ static func height_at(x: float, z: float) -> float:
+-	var h := _height_base(x, z)
+ 	if not stamps.is_empty() and _stamp_cell_has(x, z):   # one array read for the ground with no patch in its 128 m cell
+-		h += stamp_delta(x, z)
+-	return h
++		if stamptri and inside(x, z):   # CRV17C GG1 (stamptri_v70): on the ground's own 2 m triangles of the patched nodes = the collision tiles' surface
++			return _height_tri_stamped(x, z)
++		return _height_base(x, z) + stamp_delta(x, z)
++	return _height_base(x, z)
++
++
++## CRV17C GG1 (stamptri_v70, ON in data/v66/desert/desert.json; env REACH_STAMPTRI_V70=off = the old sum): a patched spot's height from the four
++## patched nodes (node_h_stamped, what the collision tiles and the nav bake's stamped grid hold) on the sampler's diagonal. The old sum (base
++## triangle + the patch's own bilinear grid) leaves the collision by up to 0.6 m on a 2.75 m terrace step or a 2.5 m trench wall (gsweep TERRAIN
++## mismatches; a soldier's floor walk and the collision disagree there). Off the patches nothing changes.
++static var stamptri := true
++
++
++static func _height_tri_stamped(x: float, z: float) -> float:
++	var gx := (x + half) / step
++	var gz := (z + half) / step
++	var c := mini(int(floor(gx)), n - 2)
++	var r := mini(int(floor(gz)), n - 2)
++	var u := gx - float(c)
++	var v := gz - float(r)
++	var h00 := node_h_stamped(c, r)
++	var h10 := node_h_stamped(c + 1, r)
++	var h01 := node_h_stamped(c, r + 1)
++	var h11 := node_h_stamped(c + 1, r + 1)
++	if u + v <= 1.0:
++		return h00 + u * (h10 - h00) + v * (h01 - h00)
++	return h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11)
+ 
+ 
+ static func _height_base(x: float, z: float) -> float:

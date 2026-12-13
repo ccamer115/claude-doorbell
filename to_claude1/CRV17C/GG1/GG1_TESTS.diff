@@ -1,0 +1,746 @@
+diff --git a/tests/v70gg1/gg1_ground.gd b/tests/v70gg1/gg1_ground.gd
+new file mode 100644
+index 00000000..2dd2b4d9
+--- /dev/null
++++ b/tests/v70gg1/gg1_ground.gd
+@@ -0,0 +1,311 @@
++## CRV17C GG1 ground gauge (checks 1 and 2 of the height-patch harness). Fiction: a video game. Test code only.
++## The patches are the game's groundstamp_v66 patches (sim/v66/desert/terrain.gd stamp()), laid by GG1_ENTRY's static apply()
++## (the ringshape height layer; default tests/v70gg1/gg1_standin_layer.gd, which reads GG1_PATCHES = a gg1.py patches JSON).
++##   godot --headless --path . --script res://tests/v70gg1/gg1_ground.gd -- off
++##     CHECK 1: with REACH_RINGSHAPE_V70=off, apply() must leave the ground byte-identical: no patch laid, the node grid's bytes (codes, far
++##     codes) and height_at() at 1 m over every patch footprint hash the same as before apply(), and the height file the game resolves is the
++##     same file (sha) as GG1_BASE_SHA when given.  Red: GG1_CONTROL=ignore_switch (the layer lays with the switch off) -> FAIL.
++##   godot --headless --path . --script res://tests/v70gg1/gg1_ground.gd -- on before|after|cached
++##     CHECK 2: REACH_RINGSHAPE_V70=on. The REAL collision tiles (fps/v66/desert/terrain_collide.gd, watched bodies at each patch) and the REAL
++##     drawn patch mesh (fps/v66/desert/terrain_view.gd _patch_mesh) against the one sampler (Terrain.height_at), on a GG1_FINE (0.5) m grid
++##     over each footprint + 4 m: a down ray's hit off the sampler by > 5 cm = TERRAIN mismatch (gsweep's rule), drawn mesh off the collision
++##     by > 5 cm = DRAWN mismatch. Seams: along each footprint edge the patch mesh against the cut-away base ground drawn at LOD 2/4/8/16/32 m
++##     (terrain_view LOD_STEPS + the 64 m tile): the gap the patch ADDS over today's LOD error there must be <= 5 cm.
++##     Order of laying: before (patches laid, then tiles built), after (tiles built, then laid: the restamp queue), cached (tiles built, body
++##     away so they are freed and cached, laid, body back: the cache drop).
++##     Red: a patch off the 2 m node grid (gg1 synthetic red_g2: yaw 30 deg, dx 1 m) -> TERRAIN/DRAWN mismatches -> FAIL.
++## Output: GG1G lines + GG1_OUT json. Exit 0 = PASS.
++extends SceneTree
++
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++var res := {}
++var lines: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _entry():
++	var p := OS.get_environment("GG1_ENTRY")
++	return load(p if p != "" else "res://tests/v70gg1/gg1_standin_layer.gd")
++
++
++func _patches() -> Array:
++	if OS.get_environment("GG1_PATCHES") == "":
++		return []
++	var doc = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("GG1_PATCHES")))
++	return doc.get("patches", []) if doc is Dictionary else []
++
++
++func _rect_of(p: Dictionary) -> Rect2:
++	var dx := float(p.dx)
++	var dz := float(p.get("dz", -1.0))
++	if dz <= 0.0:
++		dz = dx
++	var hx := 0.5 * float(int(p.cols) - 1) * dx
++	var hz := 0.5 * float(int(p.rows) - 1) * dz
++	var co := cos(float(p.get("yaw", 0.0)))
++	var si := sin(float(p.get("yaw", 0.0)))
++	var ex := absf(co) * hx + absf(si) * hz
++	var ez := absf(si) * hx + absf(co) * hz
++	return Rect2(float(p.origin[0]) - ex, float(p.origin[1]) - ez, 2.0 * ex, 2.0 * ez)
++
++
++func _ground_hash(rects: Array) -> String:
++	var hc := HashingContext.new()
++	hc.start(HashingContext.HASH_SHA256)
++	hc.update(Terrain.codes)
++	hc.update(Terrain.far_codes)
++	var b := PackedFloat64Array()
++	var hs := float(OS.get_environment("GG1_HASH_STEP")) if OS.get_environment("GG1_HASH_STEP") != "" else 1.0
++	for r in rects:
++		var rr := (r as Rect2).grow(4.0)
++		var z := rr.position.y
++		while z <= rr.end.y:
++			var x := rr.position.x
++			while x <= rr.end.x:
++				b.append(Terrain.height_at(x, z))
++				x += hs
++			z += hs
++	hc.update(b.to_byte_array())
++	return hc.finish().hex_encode()
++
++
++func _file_sha(p: String) -> String:
++	return FileAccess.get_sha256(p) if FileAccess.file_exists(p) else "missing"
++
++
++func _run() -> void:
++	var args := OS.get_cmdline_user_args()
++	var mode := args[0] if args.size() > 0 else "off"
++	if not Terrain.load_map():
++		_out("FAIL", "the desert ground did not load")
++		return
++	var pats := _patches()
++	var rects: Array = []
++	for p in pats:
++		rects.append(_rect_of(p))
++	if OS.get_environment("GG1_RING_M") != "":   # a change with no patch list (e.g. a props-only draft): hash the whole ring's ground
++		var rm := float(OS.get_environment("GG1_RING_M"))
++		rects.append(Rect2(-rm, -rm, 2.0 * rm, 2.0 * rm))
++	res["mode"] = mode
++	res["patches"] = pats.size()
++	if mode == "off":
++		await _check1(rects)
++	else:
++		await _check2(pats, rects, args[1] if args.size() > 1 else "before")
++
++
++func _check1(rects: Array) -> void:
++	var Rim = load("res://sim/v67/desertrim/rim.gd")
++	var hpath: String = Rim.path("res://data/v66/desert/", "height_2m.r16")
++	var h0 := _ground_hash(rects)
++	var n0 := Terrain.stamps.size()
++	var laid := int(_entry().apply()) if OS.get_environment("GG1_ENTRY") != "none" else 0
++	var h1 := _ground_hash(rects)
++	var n1 := Terrain.stamps.size()
++	var fsha := _file_sha(hpath)
++	var want := OS.get_environment("GG1_BASE_SHA")
++	var file_ok := want == "" or fsha.begins_with(want)
++	var ok := h0 == h1 and n1 == n0 and laid == 0 and file_ok
++	res["check1"] = {"switch": OS.get_environment("REACH_RINGSHAPE_V70"), "control": OS.get_environment("GG1_CONTROL"), "hash_before": h0.left(16),
++		"hash_after": h1.left(16), "patches_laid": laid, "stamps": n1, "height_file": hpath, "height_sha": fsha.left(12), "want_sha": want}
++	_out("PASS" if ok else "FAIL", "CHECK 1 switch OFF: ground hash %s -> %s, patches laid %d, stamps %d, height file %s sha %s%s" % [h0.left(12), h1.left(12),
++		laid, n1, hpath, fsha.left(12), ("" if want == "" else " (want " + want.left(12) + ")")])
++
++
++func _ticks(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _check2(pats: Array, rects: Array, order: String) -> void:
++	OS.set_environment("REACH_RINGSHAPE_V70", "on")
++	var TC = load("res://fps/v66/desert/terrain_collide.gd")
++	var tc: Node3D = TC.new()
++	root.add_child(tc)
++	var bodies: Array = []
++	for r in rects:
++		var rr := r as Rect2
++		for pt in [rr.get_center(), rr.position, rr.position + Vector2(rr.size.x, 0), rr.position + Vector2(0, rr.size.y), rr.end]:
++			var b := Node3D.new()
++			root.add_child(b)
++			b.global_position = Vector3(pt.x, Terrain.height_at(pt.x, pt.y), pt.y)
++			tc.watch(b)
++			bodies.append([b, b.global_position])
++	if order == "before":
++		_entry().apply()
++		await _ticks(40)
++	else:
++		await _ticks(40)
++		if order == "cached":
++			for bb in bodies:
++				(bb[0] as Node3D).global_position = (bb[1] as Vector3) + Vector3(3000, 0, 3000)
++			await _ticks(40)
++		_entry().apply()
++		await _ticks(10 + 4 * pats.size())
++		if order == "cached":
++			for bb in bodies:
++				(bb[0] as Node3D).global_position = bb[1]
++			await _ticks(40)
++	var space := root.get_world_3d().direct_space_state
++	var TV = load("res://fps/v66/desert/terrain_view.gd")
++	var tv = TV.new()
++	var fine := float(OS.get_environment("GG1_FINE")) if OS.get_environment("GG1_FINE") != "" else 0.5
++	var tot := {"rays": 0, "miss": 0, "terrain_mm": 0, "drawn_mm": 0, "terrain_max": 0.0, "drawn_max": 0.0, "seam_added_max": 0.0}
++	var per: Array = []
++	for i in pats.size():
++		var p: Dictionary = pats[i]
++		var id := "ringshape:" + String(p.id)
++		if not Terrain.stamps.has(id):
++			per.append({"id": p.id, "error": "not laid"})
++			tot.miss += 1
++			continue
++		var s: Dictionary = Terrain.stamps[id]
++		var mi: MeshInstance3D = tv._patch_mesh(s)
++		var verts: PackedVector3Array = (mi.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
++		var rr := (rects[i] as Rect2).grow(4.0)
++		var st := {"id": p.id, "rays": 0, "terrain_mm": 0, "drawn_mm": 0, "terrain_max": 0.0, "drawn_max": 0.0, "first_terrain_mm": null, "mesh_lookup_bad": 0}
++		var z := rr.position.y
++		while z <= rr.end.y:
++			var x := rr.position.x
++			while x <= rr.end.x:
++				var q := PhysicsRayQueryParameters3D.create(Vector3(x, 2000.0, z), Vector3(x, -2000.0, z))
++				var hit := space.intersect_ray(q)
++				st.rays += 1
++				if hit.is_empty():
++					tot.miss += 1
++				else:
++					var hy: float = (hit.position as Vector3).y
++					var sy := Terrain.height_at(x, z)
++					var e := absf(hy - sy)
++					st.terrain_max = maxf(st.terrain_max, e)
++					if e > 0.05:
++						st.terrain_mm += 1
++						if st.first_terrain_mm == null:
++							st.first_terrain_mm = [snappedf(x, 0.01), snappedf(z, 0.01), snappedf(hy, 0.001), snappedf(sy, 0.001)]
++					var dy = _drawn_y(s, verts, x, z)
++					if dy == null:
++						dy = Terrain._height_base(x, z)   # outside the patch: the base ground (LOD 2 m)
++					elif typeof(dy) == TYPE_STRING:
++						st.mesh_lookup_bad += 1
++						dy = sy
++					var e2 := absf(float(dy) - hy)
++					st.drawn_max = maxf(st.drawn_max, e2)
++					if e2 > 0.05:
++						st.drawn_mm += 1
++				x += fine
++			z += fine
++		st["seams"] = _seams(s, verts)
++		per.append(st)
++		tot.rays += st.rays
++		tot.terrain_mm += st.terrain_mm
++		tot.drawn_mm += st.drawn_mm
++		tot.terrain_max = maxf(tot.terrain_max, st.terrain_max)
++		tot.drawn_max = maxf(tot.drawn_max, st.drawn_max)
++		for sm in st.seams:
++			tot.seam_added_max = maxf(tot.seam_added_max, float(sm.added_max))
++		mi.free()
++	tv.free()
++	res["check2"] = {"order": order, "fine_m": fine, "total": tot, "patches": per, "tiles": tc.tiles.size()}
++	var ok: bool = tot.miss == 0 and tot.terrain_mm == 0 and tot.drawn_mm == 0 and tot.seam_added_max <= 0.05 and pats.size() > 0
++	_out("PASS" if ok else "FAIL", "CHECK 2 (%s): %d rays on %d patches, %d misses, TERRAIN mismatches %d (max %.3f m), DRAWN mismatches %d (max %.3f m), seam added max %.3f m"
++		% [order, tot.rays, pats.size(), tot.miss, tot.terrain_mm, tot.terrain_max, tot.drawn_mm, tot.drawn_max, tot.seam_added_max])
++
++
++## The drawn patch mesh's height at (x, z): the triangle of terrain_view's own vertex array (cell (c, r) -> triangles a b d, b e d). null = outside.
++func _drawn_y(s: Dictionary, verts: PackedVector3Array, x: float, z: float):
++	var rx := x - float(s.ox)
++	var rz := z - float(s.oz)
++	var lx := rx * float(s.cos) - rz * float(s.sin)
++	var lz := rx * float(s.sin) + rz * float(s.cos)
++	var gx := (lx + float(s.hx)) / float(s.dx)
++	var gz := (lz + float(s.hz)) / float(s.dz)
++	var cols := int(s.cols)
++	var rows := int(s.rows)
++	if gx < 0.0 or gz < 0.0 or gx > float(cols - 1) or gz > float(rows - 1):
++		return null
++	var c := mini(int(gx), cols - 2)
++	var r := mini(int(gz), rows - 2)
++	var base := (r * (cols - 1) + c) * 6
++	if base + 5 >= verts.size():
++		return "bad"
++	var p := Vector2(x, z)
++	for t in 2:
++		var a := verts[base + t * 3]
++		var b := verts[base + t * 3 + 1]
++		var d := verts[base + t * 3 + 2]
++		var bc := _bary(p, Vector2(a.x, a.z), Vector2(b.x, b.z), Vector2(d.x, d.z))
++		if bc.x >= -1e-4 and bc.y >= -1e-4 and bc.z >= -1e-4:
++			return a.y * bc.x + b.y * bc.y + d.y * bc.z
++	return "bad"
++
++
++func _bary(p: Vector2, a: Vector2, b: Vector2, c: Vector2) -> Vector3:
++	var v0 := b - a
++	var v1 := c - a
++	var v2 := p - a
++	var den := v0.x * v1.y - v1.x * v0.y
++	if absf(den) < 1e-12:
++		return Vector3(-1, -1, -1)
++	var v := (v2.x * v1.y - v1.x * v2.y) / den
++	var w := (v0.x * v2.y - v2.x * v0.y) / den
++	return Vector3(1.0 - v - w, v, w)
++
++
++## Seams: along the footprint edge (the cut in the base ground, shader stamp_rect), the patch mesh's edge against the base ground drawn at each
++## LOD (heights from the same 2 m nodes every k nodes, the sampler's diagonal). added = |patch - base LOD| - |base sampler - base LOD|.
++func _seams(s: Dictionary, verts: PackedVector3Array) -> Array:
++	var out: Array = []
++	var cols := int(s.cols)
++	var rows := int(s.rows)
++	var pts: Array = []
++	for c in cols:
++		pts.append([c, 0]); pts.append([c, rows - 1])
++	for r in rows:
++		pts.append([0, r]); pts.append([cols - 1, r])
++	for lod in [2.0, 4.0, 8.0, 16.0, 32.0, 64.0]:
++		var added := 0.0
++		var pre := 0.0
++		for cr in pts:
++			var lx := float(cr[0]) * float(s.dx) - float(s.hx)
++			var lz := float(cr[1]) * float(s.dz) - float(s.hz)
++			var x := float(s.ox) + lx * float(s.cos) + lz * float(s.sin)
++			var z := float(s.oz) - lx * float(s.sin) + lz * float(s.cos)
++			var py := Terrain.height_at(x, z)            # the patch mesh vertex (terrain_view: pts = height_at)
++			var by := _lod_y(x, z, lod)                  # the base ground drawn at this LOD (unpatched grid)
++			var b0 := Terrain._height_base(x, z)
++			pre = maxf(pre, absf(b0 - by))
++			added = maxf(added, absf(py - by) - absf(b0 - by))
++		out.append({"lod_m": lod, "added_max": snappedf(maxf(added, 0.0), 0.0001), "base_lod_err_max": snappedf(pre, 0.0001)})
++	return out
++
++
++func _lod_y(x: float, z: float, lod: float) -> float:
++	var k := int(lod / Terrain.step)
++	var gx := (x + Terrain.half) / (Terrain.step * k)
++	var gz := (z + Terrain.half) / (Terrain.step * k)
++	var c := int(floor(gx))
++	var r := int(floor(gz))
++	var u := gx - float(c)
++	var v := gz - float(r)
++	var h00 := Terrain.node_h(c * k, r * k)
++	var h10 := Terrain.node_h((c + 1) * k, r * k)
++	var h01 := Terrain.node_h(c * k, (r + 1) * k)
++	var h11 := Terrain.node_h((c + 1) * k, (r + 1) * k)
++	if u + v <= 1.0:
++		return h00 + u * (h10 - h00) + v * (h01 - h00)
++	return h11 + (1.0 - u) * (h01 - h11) + (1.0 - v) * (h10 - h11)
++
++
++func _out(verdict: String, msg: String) -> void:
++	res["verdict"] = verdict
++	res["line"] = msg
++	print("GG1G %s %s" % [verdict, msg])
++	var o := OS.get_environment("GG1_OUT")
++	if o != "":
++		var f := FileAccess.open(o, FileAccess.WRITE)
++		f.store_string(JSON.stringify(res, " "))
++		f.close()
++	quit(0 if verdict == "PASS" else 1)
+diff --git a/tests/v70gg1/gg1_hull.gd b/tests/v70gg1/gg1_hull.gd
+new file mode 100644
+index 00000000..2450e337
+--- /dev/null
++++ b/tests/v70gg1/gg1_hull.gd
+@@ -0,0 +1,235 @@
++## CRV17C GG1 check 6: walk-under hull (DD1 lean-to wreck). Fiction: a video game. Test code only.
++##   godot --headless --path . --script res://tests/v70gg1/gg1_hull.gd -- [synth|red_convex|red_low]
++##   GG1_HULL=res://...tscn|glb  (+ GG1_HULL_XFORM "x,y,z,yaw_deg,pitch_deg,roll_deg"): the real piece, its own MeshInstance3D (drawn) and
++##   CollisionShape3D (collision) children, on a flat test floor at y = 0 (the piece's own ground; terrain is checked by gg1_ground.gd).
++## Rules (DD1 ruling 4, 20:28Z): every collision shape on the hull is a trimesh (ConcavePolygonShape3D, no convex parts); a stand strip with
++## >= 2.2 m clear runs under the hull from one open side to the other (walk-through); where lower, every crouch spot (1.3-2.2 m clear: crouch
++## capsule 1.15 m + 0.15) joins a stand spot or the open air (crouch-enterable, no crouch pocket); and the collision ceiling matches the drawn
++## underside within 5 cm at every spot (no invisible wall: a down-facing ray against the drawn triangles vs the physics ray).
++## Synthetic sample: an A-frame of two plates (hull side + wing) 24 m long, ridge 3.6 m high; reds: red_convex (the same piece on a convex
++## shape, as 5 convex parts would fill the gaps) and red_low (ridge lowered to 2.0 m: nowhere 2.2 m clear).
++extends SceneTree
++
++const STAND := 2.2
++const CROUCH := 1.3
++const CELL := 0.25
++var out := {}
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _plate(st: SurfaceTool, a: Vector3, b: Vector3, length: float, th: float) -> void:
++	# a slab from edge a to edge b (both along x, from -length/2 to +length/2), th thick (downward normal side)
++	var d := (b - a)
++	var n := Vector3(0, d.z, -d.y).normalized() * th
++	var p := [a, b, b + n, a + n]
++	var v: Array = []
++	for x in [-length / 2.0, length / 2.0]:
++		for q in p:
++			v.append(Vector3(x, (q as Vector3).y, (q as Vector3).z))
++	var quads := [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]]
++	for qd in quads:
++		for t in [[qd[0], qd[1], qd[2]], [qd[0], qd[2], qd[3]]]:
++			for i in t:
++				st.add_vertex(v[i])
++
++
++func _synth(ridge: float) -> Node3D:
++	var st := SurfaceTool.new()
++	st.begin(Mesh.PRIMITIVE_TRIANGLES)
++	_plate(st, Vector3(0, 0.0, -5.0), Vector3(0, ridge, 0.0), 24.0, 0.4)      # hull side, from the ground up to the ridge
++	_plate(st, Vector3(0, ridge, 0.0), Vector3(0, ridge * 0.35, 6.0), 24.0, 0.4)   # wing, down to a 1.26 m (x ridge/3.6) edge on a prop
++	var mesh := st.commit()
++	var root3 := Node3D.new()
++	var mi := MeshInstance3D.new()
++	mi.mesh = mesh
++	root3.add_child(mi)
++	var body := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	cs.shape = mesh.create_convex_shape() if OS.get_cmdline_user_args().has("red_convex") else mesh.create_trimesh_shape()
++	if cs.shape is ConcavePolygonShape3D:
++		(cs.shape as ConcavePolygonShape3D).backface_collision = true   # the stand-in's plates are not wound outward (a real baked trimesh is)
++	body.add_child(cs)
++	root3.add_child(body)
++	return root3
++
++
++func _run() -> void:
++	var args := OS.get_cmdline_user_args()
++	var piece: Node3D
++	var hp := OS.get_environment("GG1_HULL")
++	if hp != "":
++		piece = (load(hp) as PackedScene).instantiate() if load(hp) is PackedScene else null
++		var xf := OS.get_environment("GG1_HULL_XFORM").split(",")
++		if piece != null and xf.size() == 6:
++			piece.position = Vector3(float(xf[0]), float(xf[1]), float(xf[2]))
++			piece.rotation_degrees = Vector3(float(xf[4]), float(xf[3]), float(xf[5]))
++	else:
++		piece = _synth(2.0 if args.has("red_low") else 3.6)
++	if piece == null:
++		_done(false, "no piece to check (GG1_HULL did not load)")
++		return
++	root.add_child(piece)
++	var floor_b := StaticBody3D.new()
++	var fcs := CollisionShape3D.new()
++	var fb := BoxShape3D.new()
++	fb.size = Vector3(400, 1, 400)
++	fcs.shape = fb
++	floor_b.add_child(fcs)
++	floor_b.position = Vector3(0, -0.5, 0)
++	root.add_child(floor_b)
++	for i in 3:
++		await physics_frame
++	# collision shapes on the piece
++	var kinds := {}
++	var non_tri := 0
++	for cs in piece.find_children("*", "CollisionShape3D", true, false):
++		var k := (cs as CollisionShape3D).shape.get_class() if (cs as CollisionShape3D).shape != null else "none"
++		kinds[k] = int(kinds.get(k, 0)) + 1
++		if k != "ConcavePolygonShape3D":
++			non_tri += 1
++	# drawn triangles (world space)
++	var tris := PackedVector3Array()
++	var aabb := AABB()
++	var first := true
++	for mi in piece.find_children("*", "MeshInstance3D", true, false):
++		var m := (mi as MeshInstance3D).mesh
++		if m == null:
++			continue
++		var xf: Transform3D = (mi as MeshInstance3D).global_transform
++		for f in m.get_faces():
++			var w: Vector3 = xf * f
++			tris.append(w)
++			if first:
++				aabb = AABB(w, Vector3.ZERO)
++				first = false
++			else:
++				aabb = aabb.expand(w)
++	var space := root.get_world_3d().direct_space_state
++	var x0 := aabb.position.x - 2.0
++	var z0 := aabb.position.z - 2.0
++	var nx := int((aabb.size.x + 4.0) / CELL)
++	var nz := int((aabb.size.z + 4.0) / CELL)
++	var cls := PackedByteArray()   # 0 open air, 1 stand, 2 crouch, 3 blocked
++	cls.resize(nx * nz)
++	var mism := 0
++	var mism_at = null
++	for j in nz:
++		for i in nx:
++			var x := x0 + (float(i) + 0.5) * CELL
++			var z := z0 + (float(j) + 0.5) * CELL
++			var q := PhysicsRayQueryParameters3D.create(Vector3(x, 0.02, z), Vector3(x, 20.0, z))
++			q.hit_from_inside = false
++			var h := space.intersect_ray(q)
++			var coll := 999.0 if h.is_empty() else float((h.position as Vector3).y)
++			var drawn := 999.0
++			for t in range(0, tris.size(), 3):
++				var hit = Geometry3D.ray_intersects_triangle(Vector3(x, 0.02, z), Vector3.UP, tris[t], tris[t + 1], tris[t + 2])
++				if hit != null:
++					drawn = minf(drawn, (hit as Vector3).y)
++			if absf(minf(coll, 50.0) - minf(drawn, 50.0)) > 0.05:
++				mism += 1
++				if mism_at == null:
++					mism_at = [snappedf(x, 0.01), snappedf(z, 0.01), snappedf(coll, 0.01), snappedf(drawn, 0.01)]
++			var c := minf(coll, drawn)
++			cls[j * nx + i] = 0 if c >= 50.0 else (1 if c >= STAND else (2 if c >= CROUCH else 3))
++	# walk-through: a stand-or-open component under the piece touching the outside on two opposite sides, through >= 1 stand cell
++	var under := func(i: int, j: int) -> bool:
++		var x := x0 + (float(i) + 0.5) * CELL
++		var z := z0 + (float(j) + 0.5) * CELL
++		return x > aabb.position.x and x < aabb.end.x and z > aabb.position.z and z < aabb.end.z
++	var lab := PackedInt32Array()
++	lab.resize(nx * nz)
++	lab.fill(0)
++	var n_lab := 0
++	var through := false
++	var stand_cells := 0
++	var crouch_cells := 0
++	for k in nx * nz:
++		if cls[k] == 1:
++			stand_cells += 1
++		elif cls[k] == 2:
++			crouch_cells += 1
++	for k in nx * nz:
++		if cls[k] != 1 or lab[k] != 0:
++			continue
++		n_lab += 1
++		var stack := [k]
++		lab[k] = n_lab
++		var sides := {}
++		while not stack.is_empty():
++			var p: int = stack.pop_back()
++			var pi := p % nx
++			var pj := p / nx
++			for d in [[1, 0], [-1, 0], [0, 1], [0, -1]]:
++				var qi := pi + int(d[0])
++				var qj := pj + int(d[1])
++				if qi < 0 or qj < 0 or qi >= nx or qj >= nz:
++					continue
++				var qk := qj * nx + qi
++				if cls[qk] == 0:   # open air next to the strip: which side of the piece it opens to
++					var ox := x0 + (float(qi) + 0.5) * CELL
++					var oz := z0 + (float(qj) + 0.5) * CELL
++					if ox <= aabb.position.x: sides["w"] = true
++					if ox >= aabb.end.x: sides["e"] = true
++					if oz <= aabb.position.z: sides["n"] = true
++					if oz >= aabb.end.z: sides["s"] = true
++				elif cls[qk] == 1 and lab[qk] == 0:
++					lab[qk] = n_lab
++					stack.append(qk)
++		if (sides.has("w") and sides.has("e")) or (sides.has("n") and sides.has("s")):
++			through = true
++	# crouch pockets: a crouch component with no stand / open neighbour
++	var pockets := 0
++	var seen := PackedByteArray()
++	seen.resize(nx * nz)
++	for k in nx * nz:
++		if cls[k] != 2 or seen[k] == 1:
++			continue
++		var stack := [k]
++		seen[k] = 1
++		var reach := false
++		while not stack.is_empty():
++			var p: int = stack.pop_back()
++			var pi := p % nx
++			var pj := p / nx
++			for d in [[1, 0], [-1, 0], [0, 1], [0, -1]]:
++				var qi := pi + int(d[0])
++				var qj := pj + int(d[1])
++				if qi < 0 or qj < 0 or qi >= nx or qj >= nz:
++					reach = true
++					continue
++				var qk := qj * nx + qi
++				if cls[qk] == 1 or cls[qk] == 0:
++					reach = true
++				elif cls[qk] == 2 and seen[qk] == 0:
++					seen[qk] = 1
++					stack.append(qk)
++		if not reach:
++			pockets += 1
++	var why: Array = []
++	if non_tri > 0:
++		why.append("%d collision shape(s) not trimesh %s" % [non_tri, str(kinds)])
++	if not through:
++		why.append("no %.1f m clear walk-through under the piece (stand cells %d)" % [STAND, stand_cells])
++	if pockets > 0:
++		why.append("%d crouch pocket(s) not reachable from stand or open air" % pockets)
++	if mism > 0:
++		why.append("%d spots where the collision ceiling leaves the drawn underside by > 5 cm (first %s: invisible wall)" % [mism, str(mism_at)])
++	out = {"shapes": kinds, "stand_m2": stand_cells * CELL * CELL, "crouch_m2": crouch_cells * CELL * CELL, "walk_through": through,
++		"crouch_pockets": pockets, "ceiling_mismatch_spots": mism, "fails": why}
++	_done(why.is_empty(), "stand %.0f m2, crouch %.0f m2, walk-through %s, crouch pockets %d, ceiling mismatches %d, shapes %s%s" % [out.stand_m2, out.crouch_m2,
++		str(through), pockets, mism, str(kinds), ("" if why.is_empty() else " | " + "; ".join(why))])
++
++
++func _done(ok: bool, msg: String) -> void:
++	out["verdict"] = "PASS" if ok else "FAIL"
++	print("GG1H %s CHECK 6 walk-under hull: %s" % [out.verdict, msg])
++	var o := OS.get_environment("GG1_OUT")
++	if o != "":
++		var f := FileAccess.open(o, FileAccess.WRITE)
++		f.store_string(JSON.stringify(out, " "))
++		f.close()
++	quit(0 if ok else 1)
+diff --git a/tests/v70gg1/gg1_standin_layer.gd b/tests/v70gg1/gg1_standin_layer.gd
+new file mode 100644
+index 00000000..05abd16f
+--- /dev/null
++++ b/tests/v70gg1/gg1_standin_layer.gd
+@@ -0,0 +1,27 @@
++## CRV17C GG1 stand-in for the ringshape height-patch layer (gauges only; never in a build). Fiction: a video game.
++## Lays the patches of GG1_PATCHES (gg1.py JSON) with the game's own groundstamp (sim/v66/desert/terrain.gd stamp()) when the ringshape switch
++## is on (env REACH_RINGSHAPE_V70=on|off, default OFF, as ringshape_v70). The real layer (DD1 / ringshape draft 3) replaces this file:
++## gg1_ground.gd calls GG1_ENTRY's static apply() (default: this file).
++## Red control (check 1): GG1_CONTROL=ignore_switch lays the patches with the switch OFF too.
++extends RefCounted
++
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++
++
++static func on() -> bool:
++	return OS.get_environment("REACH_RINGSHAPE_V70").to_lower() == "on" or OS.get_environment("GG1_CONTROL") == "ignore_switch"
++
++
++static func apply() -> int:
++	if not on():
++		return 0
++	var doc = JSON.parse_string(FileAccess.get_file_as_string(OS.get_environment("GG1_PATCHES")))
++	var k := 0
++	for p in (doc.get("patches", []) as Array):
++		var dh := PackedFloat32Array()
++		for v in (p.dh as Array):
++			dh.append(float(v))
++		Terrain.stamp("ringshape:" + String(p.id), Vector3(float(p.origin[0]), 0.0, float(p.origin[1])), float(p.get("yaw", 0.0)), float(p.dx),
++				int(p.cols), int(p.rows), dh, float(p.get("dz", -1.0)))
++		k += 1
++	return k
+diff --git a/tests/v70navcheck/nav_walk.gd b/tests/v70navcheck/nav_walk.gd
+new file mode 100644
+index 00000000..5b4009cd
+--- /dev/null
++++ b/tests/v70navcheck/nav_walk.gd
+@@ -0,0 +1,149 @@
++## AA1 nav_check walker (CRV17C AA1). Fiction: a video game.
++## Runs the game's own desert pathfinder (fps/v66/desert/nav_desert.gd, find_path_cls) on a baked nav folder (env NAV_DIR: nav_<class>.bin
++## from tools/desert/bake_nav.py) and walks every planned path cell by cell on that class's grid.
++##   NAV_DIR=<dir> NAV_OUT=<file.json> godot --headless --path . --script res://tests/v70navcheck/nav_walk.gd
++## Movers (bearing 0 = north = -z, clockwise; 16 bearings each):
++##   foot (soldier grid), light vehicle (ghost grid), tank (wraith grid), Locust (locust grid), Beetle walker (scarab grid): ring edge r 2,000 m -> Anvil pad edge r 300 m
++##   survival infantry (soldier): dropship landing ring r 350 m -> pad edge r 300 m.
++##   survival Titan Beetle: it does NOT use the walk grids (fps/v67/survival/beetle_drive.gd steers straight at its target), so it is a straight line
++##   from its spawn r 475 m to its standoff r 160 m, checked on the soldier grid: "blocked" = the line crosses a closed cell (a rock footprint or a
++##   slope over 38 deg) it would walk into; the count is the obstacles crossed.
++## Per walker: spawn closed (no open cell within 24 cells), refused (unreachable / no route), stuck (the planned path crosses a closed cell of its own
++## class when walked at half-cell steps), path length / straight line. goal_snapped (info only): the goal cell was closed, so the game's planner
++## ended at the nearest open cell of the same component, more than 2 cells away (the game does the same, nav_desert._nearest_open, 8 cells).
++extends SceneTree
++
++const NavDesert := preload("res://fps/v66/desert/nav_desert.gd")
++
++class NavDir extends "res://fps/v66/desert/nav_desert.gd":
++	var dir := ""
++	func _read(name: String) -> CNav:
++		var b := FileAccess.get_file_as_bytes(dir.path_join("nav_%s.bin" % name))
++		if b.size() < 16 or b.slice(0, 7).get_string_from_ascii() != "DESNAV1":
++			return null
++		var hl := b.decode_u32(8)
++		var hdr = JSON.parse_string(b.slice(12, 12 + hl).get_string_from_utf8())
++		var c := CNav.new()
++		c.name = name
++		c.n = int(hdr["n"]); c.cell = float(hdr["cell"]); c.half = float(hdr["half"]); c.S = int(hdr["sector_cells"]); c.ns = int(hdr["sectors"])
++		var nn := c.n * c.n
++		var o := 12 + hl
++		c.lab = b.slice(o, o + nn * 2); o += nn * 2
++		c.cost = b.slice(o, o + nn); o += nn
++		var nodes := int(hdr["nodes"]); var edges := int(hdr["edges"])
++		c.nodes = b.slice(o, o + nodes * 4).to_int32_array(); o += nodes * 4
++		c.nsec = b.slice(o, o + nodes * 4).to_int32_array(); o += nodes * 4
++		c.offs = b.slice(o, o + (nodes + 1) * 4).to_int32_array(); o += (nodes + 1) * 4
++		c.dst = b.slice(o, o + edges * 4).to_int32_array(); o += edges * 4
++		c.wts = b.slice(o, o + edges * 4).to_int32_array()
++		var tmp: Dictionary = {}
++		for i in c.nodes.size():
++			var sc: int = c.nsec[i]
++			if not tmp.has(sc):
++				tmp[sc] = []
++			(tmp[sc] as Array).append(i)
++		for sc in tmp:
++			c.sec_nodes[sc] = PackedInt32Array(tmp[sc])
++		return c
++
++const MOVERS := [
++	["foot", "soldier", 2000.0, 300.0],
++	["light_vehicle", "ghost", 2000.0, 300.0],
++	["tank", "wraith", 2000.0, 300.0],
++	["locust", "locust", 2000.0, 300.0],
++	["beetle_walker", "scarab", 2000.0, 300.0],
++	["surv_infantry", "soldier", 350.0, 300.0],
++]
++
++func _p(b_deg: float, r: float) -> Vector3:
++	var a := deg_to_rad(b_deg)
++	return Vector3(r * sin(a), 0.0, -r * cos(a))
++
++func _init() -> void:
++	var nav := NavDir.new()
++	nav.dir = OS.get_environment("NAV_DIR")
++	var out_path := OS.get_environment("NAV_OUT")
++	if not nav.build_all():
++		print("NAVWALK: FAIL could not read the nav folder ", nav.dir)
++		quit(2)
++		return
++	var rows := []
++	var summ := {}
++	var sc = nav.cls["soldier"]
++	var sb := {"walkers": 16, "blocked": 0, "obstacles": 0}
++	for k in 16:
++		var a := _p(22.5 * k, 475.0); var g := _p(22.5 * k, 160.0)
++		var runs := 0; var inrun := false; var first := Vector3.INF
++		for t in range(316):
++			var q := a.lerp(g, t / 315.0)
++			var closed := not NavDesert.is_open(sc, NavDesert.cidx(sc, q.x, q.z))
++			if closed and not inrun:
++				runs += 1
++				if first == Vector3.INF:
++					first = q
++			inrun = closed
++		if runs > 0:
++			sb.blocked += 1; sb.obstacles += runs
++		rows.append({"mover": "surv_titan_beetle_straight", "class": "soldier", "bearing": 22.5 * k, "result": "blocked" if runs > 0 else "ok", "obstacles": runs,
++			"first_hit": [snappedf(first.x, 0.1), snappedf(first.z, 0.1)] if runs > 0 else null, "len_m": 315.0})
++	summ["surv_titan_beetle_straight"] = sb
++	print("NAVWALK surv_titan_beetle_straight (no planner) walkers 16  blocked %d  obstacles crossed %d" % [sb.blocked, sb.obstacles])
++	for mv in MOVERS:
++		var who: String = mv[0]; var cn: String = mv[1]
++		var c = nav.cls[cn]
++		var s := {"walkers": 0, "spawn_closed": 0, "refused": 0, "stuck": 0, "goal_snapped": 0, "ratio": [], "len_m": 0.0}
++		for k in 16:
++			var b := 22.5 * k
++			var goal_r: float = mv[3]
++			if who == "beetle_walker" and OS.get_environment("NAV_BEETLE_GOAL_R") != "":   # diagnosis only: move the Beetle's goal off the pad edge
++				goal_r = float(OS.get_environment("NAV_BEETLE_GOAL_R"))
++			var a := _p(b, mv[2]); var g := _p(b, goal_r)
++			s.walkers += 1
++			var row := {"mover": who, "class": cn, "bearing": b}
++			var ia: int = NavDesert._nearest_open(c, NavDesert.cidx(c, a.x, a.z), 24, -1)
++			if ia < 0:
++				s.spawn_closed += 1; row["result"] = "spawn_closed"; rows.append(row); continue
++			var a2 := NavDesert.cpos(c, ia)
++			var path := nav.find_path_cls(a2, g, cn)
++			if path.is_empty():
++				s.refused += 1; row["result"] = "refused: " + nav.last_reason; rows.append(row); continue
++			var pts := PackedVector3Array([a2]); pts.append_array(path)
++			var L := 0.0; var bad := 0; var first_bad := Vector3.INF
++			for i in range(1, pts.size()):
++				var p0 := pts[i - 1]; var p1 := pts[i]
++				var d := Vector2(p1.x - p0.x, p1.z - p0.z).length(); L += d
++				var n := maxi(1, int(ceil(d / (c.cell * 0.5))))
++				for t in range(n + 1):
++					var q := p0.lerp(p1, float(t) / n)
++					if not NavDesert.is_open(c, NavDesert.cidx(c, q.x, q.z)):
++						bad += 1
++						if first_bad == Vector3.INF:
++							first_bad = q
++			var end := pts[pts.size() - 1]
++			var miss := Vector2(end.x - g.x, end.z - g.z).length()
++			var straight := Vector2(g.x - a2.x, g.z - a2.z).length()
++			var stuck: bool = bad > 0
++			if miss > c.cell * 2.0 + 0.01:
++				s.goal_snapped += 1
++			if stuck:
++				s.stuck += 1
++			s.ratio.append(L / maxf(straight, 1.0)); s.len_m += L
++			row.merge({"result": "stuck" if stuck else "ok", "len_m": snappedf(L, 0.1), "straight_m": snappedf(straight, 0.1), "ratio": snappedf(L / maxf(straight, 1.0), 0.001),
++				"closed_samples": bad, "first_closed": [snappedf(first_bad.x, 0.1), snappedf(first_bad.z, 0.1)] if bad > 0 else null, "end_miss_m": snappedf(miss, 0.1), "waypoints": path.size()})
++			rows.append(row)
++		var r: Array = s["ratio"]
++		r.sort()
++		s["ratio_median"] = snappedf(r[r.size() / 2], 0.001) if r.size() > 0 else -1.0
++		s["ratio_max"] = snappedf(r[r.size() - 1], 0.001) if r.size() > 0 else -1.0
++		s["len_m"] = snappedf(s.len_m, 0.1)
++		s.erase("ratio")
++		summ[who] = s
++		print("NAVWALK %-18s %-7s walkers %d  spawn_closed %d  refused %d  stuck %d  goal_snapped %d  path/straight median %.3f max %.3f" % [who, cn, s.walkers, s.spawn_closed, s.refused, s.stuck, s.goal_snapped, s.ratio_median, s.ratio_max])
++	var bad_total := 0
++	for k in summ:
++		bad_total += int(summ[k].get("spawn_closed", 0)) + int(summ[k].get("refused", 0)) + int(summ[k].get("stuck", 0)) + int(summ[k].get("blocked", 0))
++	print("NAVWALK RESULT %s: %d of %d walkers unreachable or stuck" % ["PASS" if bad_total == 0 else "FAIL", bad_total, 16 * (MOVERS.size() + 1)])
++	if out_path != "":
++		var f := FileAccess.open(out_path, FileAccess.WRITE)
++		f.store_string(JSON.stringify({"summary": summ, "walkers": rows, "stats": nav.stats}, " "))
++	quit(0 if bad_total == 0 else 1)
