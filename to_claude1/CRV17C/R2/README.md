@@ -19,7 +19,7 @@ Base = clean 8d973774 + main 895bbfae + I5 v3 + N1 (+ I3 gate tool), i.e. the Q2
 | 7b | **K6 fix savefallback_v70 (this thread, K6_savefallback_v70_MONDAY.diff)** | written here | see below |
 | 8 | M6 stormq (c86ece7b) | clean | |
 
-**MONDAY_STACK.diff** = all of the above as one diff on top of the cut tree (8d973774 + main + v3 + N1 + I3): 40 files, +2,261/-17. Stack list: stack_monday.txt (main, v3, N1, I3, MONDAY_STACK.diff).
+**MONDAY_STACK.diff** (refreshed 19:35Z with the E2 gauge fix, E2_gauge_fix/) = all of the above as one diff on top of the cut tree (8d973774 + main + v3 + N1 + I3): 40 files, +2,261/-17. Stack list: stack_monday.txt (main, v3, N1, I3, MONDAY_STACK.diff).
 
 ## K6 fix (as described in K6): savefallback_v70, ON in data/v70/savefallback.json, env REACH_SAVEFALLBACK_V70=off = red
 When save.json is missing and save.1.json exists, LOAD offers save.1.json, says "The last save was cut off; loading the one before (save.1.json)", and the LOAD row reads "LOAD (last save cut off: the one before)". Only the missing-file case changes. A present save.json (good or refused) runs the X16 code as before. Files: fps/v70/savefallback/savefallback.gd, client/save/save_ui.gd (+8: load_save, load_row_text), data json, and the K6 drill's check mirrors the game's new path.
@@ -55,6 +55,6 @@ set "REACH_STORMQ_V70=off"
 | M7 rockvary | PASS 0 fails | off: FAIL 2 |
 | M6 stormq | PASS | off: FAIL 3 rows |
 | K6 savefallback | staged after_roll loads save.1.json; 20/20 random kills OK | off: "No save yet" |
-| **E2's own gauge** | **FAIL heavy_rate** (wants <= 8 heavy claims/s; M2 allows 12 per craft). PASS with REACH_SALVOCLAIM_V70=off | Known (N4 MONDAY_PLAN): the one-line gauge fix (E2's gauge sets REACH_SALVOCLAIM_V70=off when unset) is **not** in any diff yet. Land it with M2. |
+| **E2's own gauge** | **FAIL heavy_rate** (wants <= 8 heavy claims/s; M2 allows 12 per craft). PASS with REACH_SALVOCLAIM_V70=off | **FIXED 19:35Z** (E2_gauge_fix/, folded into MONDAY_STACK.diff): with the fix, E2 PASS; its red still FAILs. |
 
 Not run here: the M7/N2 look (Costa D1, laptop), PC/laptop rows each README lists.
