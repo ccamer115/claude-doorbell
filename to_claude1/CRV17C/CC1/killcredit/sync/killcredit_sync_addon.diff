@@ -1,0 +1,224 @@
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 6a366df1..58fa17a9 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -35,6 +35,7 @@ const OP_CLAIM := 8     ## c->h reliable: a joiner's base-gun round ended: slot,
+ const OP_AIRHIT := 9    ## c->h reliable: a joiner's round on a craft: index, raw, class, zone, piece point
+ const OP_AUTOGUNS := 10 ## h->c unreliable gun_hz: host tick u32; n_auto u8 x (yaw i16, pitch i16); n_fort u8 x (yaw i16, pitch i16, hp u16, state u8 0 intact / 1 wreck); angles rad * 10000
+ const FortWeap := preload("res://fps/v69/fortweap/fortweap.gd")   # V69 FORTWEAP: the fortress guns' weapon on the wire (flags bits 2-3)
++const OP_EARN := 20     ## h->c reliable: CRV17C killcredit_v70 SYNC, this joiner's earned points total on the host (u32); handled in fps/v70/killcredit/killcredit.gd
+ const OP_AUTOSHOT := 11 ## h->c reliable, one per physics frame with shots: n u8 x (src u8 0 auto / 1 fort, slot u8, flags u8 1 aa / 2 fort air cfg, origin 3 f32, velocity 3 f32): drawn only
+ const TUR_Q := 10000.0  ## AUTOGUNS angle steps per radian (i16: +-3.2767 rad covers a wrapped angle; 0.006 deg a step)
+ const TUR_MAX := 32     ## turrets per list on the wire (the game has 3 + 2)
+@@ -826,6 +827,7 @@ func _host_tick(dt: float) -> void:
+ 	var w = _world()
+ 	if w == null or w.remotes.is_empty():
+ 		return
++	load("res://fps/v70/killcredit/killcredit.gd").host_tick(self, w.remotes, dt)   # CRV17C killcredit_v70 SYNC: each joiner's earned points go to it (off: nothing)
+ 	for slot in gun_seat.keys():   # a joiner who left frees its chair
+ 		if not w.remotes.has(int(gun_seat[slot])):
+ 			var st = _station(int(slot))
+@@ -935,6 +937,9 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			OP_AIRHIT:
+ 				_host_airhit(from, b)
+ 		return
++	if op == 20:   # CRV17C killcredit_v70 SYNC OP_EARN (20: clear of 6f OP_UPLINK 13 / OP_STRIKE 14) h->c reliable: this joiner's earned total on the host
++		load("res://fps/v70/killcredit/killcredit.gd").join_rx(r)
++		return
+ 	if op == 12:   # LANVEH (Step 5.3) OP_REQSPAWN h->c reliable: a pad vehicle the host made (name, item, transform, buyer): the joiner makes its copy
+ 		load("res://fps/v69/lanveh/lanveh.gd").join_spawn(self, r)
+ 		return
+diff --git a/fps/v70/killcredit/killcredit.gd b/fps/v70/killcredit/killcredit.gd
+index b7b25f90..b8abe8a8 100644
+--- a/fps/v70/killcredit/killcredit.gd
++++ b/fps/v70/killcredit/killcredit.gd
+@@ -26,3 +26,51 @@ static func as_joiner(peer: int, work: Callable) -> void:
+ 	Points.set_shooter_seat("net:%d" % peer)
+ 	work.call()
+ 	Points.set_shooter_seat(before)
++
++
++# ---- CRV17C killcredit SYNC (same switch): the joiner sees what its kills earned -------------------------------------------------------------------
++## Host (survnet _host_tick, LAN host with joiners): each joiner's seat "net:<peer>" EARNED total goes to that joiner (survnet OP_EARN 20, reliable,
++## u32) when it changes, checked every sync_s. Joiner (survnet _on_packet): the rise since the last total it saw is awarded to its own local seat
++## (ledger.award "kill (host)"), so the points chip and the buy menu read it as they read every award. Only earnings travel: the joiner's own
++## spends (pad reservations, strikes, shop) stay on its own book, so its number is never above the host's for the same seat.
++const OP_EARN := 20
++static var _sent := {}        ## host: peer -> earned total last sent
++static var _t := 0.0
++static var _seen := -1        ## joiner: last total seen from the host (-1 = none yet this session)
++static var stats := {"earn_tx": 0, "earn_rx": 0, "earn_awarded": 0}
++
++
++static func host_tick(sn: Node, remotes: Dictionary, dt: float) -> void:
++	if not on():
++		return
++	_t += dt
++	if _t < 0.5:
++		return
++	_t = 0.0
++	for pid in remotes:
++		var seat := "net:%d" % int(pid)
++		if not Points.ledger.seats.has(seat):
++			continue
++		var e := int(Points.ledger.seat(seat)["earned"])
++		if int(_sent.get(pid, 0)) == e:
++			continue
++		_sent[pid] = e
++		var b: StreamPeerBuffer = sn._buf(OP_EARN)
++		b.put_u32(clampi(e, 0, 0x7fffffff))
++		sn._send(int(pid), b, true)
++		stats.earn_tx = int(stats.earn_tx) + 1
++	for pid in _sent.keys():
++		if not remotes.has(pid):
++			_sent.erase(pid)
++
++
++static func join_rx(r) -> void:
++	var e: int = r.u32()
++	if not r.ok or not on():
++		return
++	stats.earn_rx = int(stats.earn_rx) + 1
++	var rise := e - maxi(_seen, 0)
++	_seen = e
++	if rise > 0:
++		Points.ledger.award(String(Points.local_seat), "kill (host)", rise)
++		stats.earn_awarded = int(stats.earn_awarded) + rise
+diff --git a/tests/v70killcredit/kcsync_pair.gd b/tests/v70killcredit/kcsync_pair.gd
+new file mode 100644
+index 00000000..932a52e5
+--- /dev/null
++++ b/tests/v70killcredit/kcsync_pair.gd
+@@ -0,0 +1,99 @@
++extends SceneTree
++## CRV17C killcredit_v70 SYNC pair gauge (Claude2, 13 Dec 2026): a REAL two-process pair (host + headless joiner, 127.0.0.1, SURVIVAL_JOIN.bat env).
++## Both books start at 0 points (the host's seat net:<joiner> and the joiner's own local seat). The host then applies 5 kills for the joiner through
++## killcredit.as_joiner + points.on_soldier_death (exactly what world.gd _host_hit wraps round a joiner's killing claim; the cloud has no soldier art
++## for a real shot). Then:
++##   SEEN   the joiner's own points reach >= 450 (OP_EARN from the host, read the way the points chip and buy menu read them: ledger.points(local))
++##   BUY    the joiner buys a Coywolf (450) through req.gd: its own reservation passes, and the host's answer is not "Not enough points"
++##          (V2_c reqpoints_v70 checks the host's net seat; the cloud factory then can't make the vehicle: "could not be made" is a pass here)
++## Prints KCH / KCJ lines and one RESULT per side. Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const P := preload("res://fps/points/points.gd")
++const KC := preload("res://fps/v70/killcredit/killcredit.gd")
++var demo: Node3D
++var answers: Array = []
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(900.0).timeout.connect(func(): print("KC watchdog (hang?)"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 600000:
++		await process_frame
++	_unpause()
++	var s = B.session
++	print("KC switch killcredit_v70 on=%s reqpoints present %s" % [KC.on(), ResourceLoader.exists("res://fps/v70/reqpoints/reqpoints.gd")])
++	if L.is_host():
++		while s.roster.size() < 2:
++			await _secs(1.0)
++		s.start_game()
++		var w = B.world
++		while w == null or w.remotes.is_empty() or int((w.remotes.values()[0] as Dictionary).get("net_id", 0)) <= 0:
++			await _secs(1.0)
++			w = B.world
++		var jp: int = w.remotes.keys()[0]
++		var seat := "net:%d" % jp
++		P.ledger.seat(seat)["points"] = 0
++		await _secs(10.0)
++		_unpause()
++		var v := Node3D.new()
++		v.set_script(load("res://tests/v70killcredit/fakevictim.gd"))
++		root.add_child(v)
++		var local0 := int(P.ledger.seat(String(P.local_seat))["earned"])
++		for i in 5:
++			KC.as_joiner(jp, func(): P.on_soldier_death(null, v, -1000))
++		print("KCH kills applied for joiner %d: %s points %d earned %d; host's own seat earned +%d" % [jp, seat, int(P.ledger.points(seat)), int(P.ledger.seat(seat)["earned"]), int(P.ledger.seat(String(P.local_seat))["earned"]) - local0])
++		await _secs(45.0)
++		print("KCH earn sent %s; net seat now %d points" % [str(KC.stats), int(P.ledger.points(seat))])
++		await _secs(5.0)
++		quit(0)
++	else:
++		var w = B.world
++		while w == null or int(w.get("my_net_id")) <= 0 or int(w.get("c_latest")) <= 0:
++			await _secs(1.0)
++			w = B.world
++		var me := String(P.local_seat)
++		P.ledger.seat(me)["points"] = 0
++		print("KCJ in play: my seat '%s' set to 0 points" % me)
++		var t0 := Time.get_ticks_msec()
++		while int(P.ledger.points(me)) < 450 and Time.get_ticks_msec() - t0 < 40000:
++			await _secs(0.5)
++		var pts := int(P.ledger.points(me))
++		var seen := pts >= 450
++		print("KCJ SEEN %s: my points %d after %.1f s (earn rx %s)" % [seen, pts, float(Time.get_ticks_msec() - t0) / 1000.0, str(KC.stats)])
++		_unpause()
++		var rq = load("res://fps/v58/req/req.gd").of(demo)
++		var res: Dictionary = rq.request(me, "warthog_gauss") if rq != null else {"ok": false, "reason": "no requisition here"}
++		var reserved: bool = String(res.get("reason", "?")) == "" and bool(res.get("net_wait", false))
++		print("KCJ BUY local: %s (reserved %s); my points now %d" % [str(res).left(160), reserved, int(P.ledger.points(me))])
++		print("KCJ RESULT %s" % ("PASS" if seen and reserved else "FAIL: " + ("" if seen else "points never reached the joiner; ") + ("" if reserved else "the joiner's own buy was refused")))
++		await _secs(8.0)
++		quit(0 if seen and reserved else 1)
+diff --git a/tests/v70killcredit/kcsync_pair.sh b/tests/v70killcredit/kcsync_pair.sh
+new file mode 100755
+index 00000000..85164d97
+--- /dev/null
++++ b/tests/v70killcredit/kcsync_pair.sh
+@@ -0,0 +1,27 @@
++#!/usr/bin/env bash
++# kcsync_pair.sh <label> <port> [KEY=VAL ...]: CRV17C killcredit SYNC pair. Logs logs/<label>_host.txt, _join.txt; then counts SCRIPT ERROR / ERROR
++# lines between each side's BEGIN and END, grouped by their "at:" file:line, and prints both RESULT lines. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70killcredit/kcsync_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++sleep 8
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70killcredit/kcsync_pair.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp; hrc=$?; wait $jp; jrc=$?
++echo "== rc host $hrc join $jrc"
++grep -h "^KC\|NETORDER host applied REQBUY\|LANVEH join" "logs/${label}_host.txt" "logs/${label}_join.txt"
++if grep -q "^KCJ RESULT PASS" "logs/${label}_join.txt" && grep -q "NETORDER host applied REQBUY" "logs/${label}_host.txt" && ! grep -q "REQBUY.*Not enough points" "logs/${label}_host.txt"; then echo "KCSYNC PASS"; exit 0; else echo "KCSYNC FAIL"; exit 1; fi

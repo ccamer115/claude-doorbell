@@ -1,0 +1,412 @@
+diff --git a/data/v70/killcredit.json b/data/v70/killcredit.json
+new file mode 100644
+index 00000000..ca85adaa
+--- /dev/null
++++ b/data/v70/killcredit.json
+@@ -0,0 +1,2 @@
++{"_comment": "CRV17C CC1 M1 follow-up (Claude2, 13 Dec 2026): killcredit_v70. On the LAN host, a joiner's applied hit claim (world.gd _host_hit) runs with the points shooter seat set to that joiner's seat 'net:<peer>', so the kill it causes pays that seat (points.gd on_soldier_death -> seat_now()) and the v64 score credits it too, instead of the host's own seat. Before: every joiner kill paid the HOST's seat (killer -1000 -> seat_now() = the local seat). The seat that was set before is put back right after the claim, so the host's own kills and any outer seat are untouched. Changes the points economy, so DEFAULT OFF until Costa / Claude1 say so. Goes with V2_c reqpoints_v70 (the host's net seat is what REQBUY checks): with both on, the host's book for a joiner earns, so the host never refuses before the joiner's own book (the joiner's local book still earns nothing: a points message to the joiner is a follow-on). Env REACH_KILLCREDIT_V70=on|off wins. Reader fps/v70/killcredit/killcredit.gd. Fiction: a video game.",
++ "flags": {"killcredit_v70": false}}
+diff --git a/fps/points/points.gd b/fps/points/points.gd
+index d717c353..99417ba6 100644
+--- a/fps/points/points.gd
++++ b/fps/points/points.gd
+@@ -98,7 +98,7 @@ static func inside_friendly(director: Node, p: Vector3) -> bool:
+ ## ---- the three hooks ---------------------------------------------------------------------------------------------------------------------------------------------------------------
+ ## 1. a soldier died (fps/merge02/director.gd on_death). killer_id -1000 is the player's (or a seat's) rifle.
+ static func on_soldier_death(director: Node, victim: Node, killer_id: int) -> void:
+-	if control_hook_off or killer_id != -1000 or victim == null:
++	if control_hook_off or victim == null or not (killer_id == -1000 or (killer_id <= -2000 and shooter_seat.begins_with("net:"))):   # CRV17C killcredit_v70 (after 6f): a LAN joiner's kill (6f-3 id -2000 - net id) pays the seat killcredit set; nothing sets a net: seat with the switch off
+ 		return
+ 	if String(victim.get("team")) != "cov":
+ 		return
+diff --git a/fps/v64/score/score.gd b/fps/v64/score/score.gd
+index cd94b20c..11083a07 100644
+--- a/fps/v64/score/score.gd
++++ b/fps/v64/score/score.gd
+@@ -69,7 +69,7 @@ static func on_death(director, victim, killer_id: int) -> void:
+ 		return
+ 	stats["deaths_seen"] = int(stats["deaths_seen"]) + 1
+ 	var game = director.get("game") if director != null else null
+-	var seat := PointsV58.seat_now() if killer_id == -1000 else ""
++	var seat := PointsV58.seat_now() if killer_id == -1000 or (killer_id <= -2000 and String(PointsV58.shooter_seat).begins_with("net:")) else ""   # CRV17C killcredit_v70 (after 6f): a joiner's kill scores for its net seat
+ 	var pool := float(victim.max_shield) + float(victim.max_hp)
+ 	var evs: Array = Shared.score.soldier_killed(victim.get_instance_id(), String(victim.type_id), String(victim.team), pool, seat, player_team(game), _spots(), Shared.now)
+ 	_publish(evs, _soldier_name(victim), String(victim.type_id))
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 6d0a508c..6b5b8b3c 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -1390,7 +1390,7 @@ func _host_hit(from: int, sb) -> void:
+ 	var victim = _soldier_by_nid(int(c.nid))
+ 	if why == "" and victim != null:
+ 		var part := String(c.part) if String(c.part) in ["head", "torso", "arm", "leg"] else "torso"
+-		victim.take_damage(minf(float(c.dmg), float(DamageF6.claim_row(String(c.gun)).dmg_max)), part, (r.body as Node3D).global_position, -2000 - int(r.net_id), "net_" + String(c.gun))   # Step 6f-3 (RG5-10): credit and aggro to the joiner who fired (-2000 - net id), not the host player (-1000)
++		load("res://fps/v70/killcredit/killcredit.gd").as_joiner(from, func(): victim.take_damage(minf(float(c.dmg), float(DamageF6.claim_row(String(c.gun)).dmg_max)), part, (r.body as Node3D).global_position, -2000 - int(r.net_id), "net_" + String(c.gun)))   # CRV17C killcredit_v70: the kill pays the joiner's seat net:<peer> (off: as 6f-3 alone)   # Step 6f-3 (RG5-10): credit and aggro to the joiner who fired (-2000 - net id), not the host player (-1000)
+ 		var d = game.get("soldiers")
+ 		if d != null and d.get("stats") != null:
+ 			d.stats.hits = int(d.stats.get("hits", 0)) + 1
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 3df11a9d..84609bc2 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -38,6 +38,7 @@ const OP_AUTOGUNS := 10 ## h->c unreliable gun_hz: host tick u32; n_auto u8 x (y
+ const FortWeap := preload("res://fps/v69/fortweap/fortweap.gd")   # V69 FORTWEAP: the fortress guns' weapon on the wire (flags bits 2-3)
+ const OP_STRIKE := 14   ## c->h reliable: a joiner's strike call: kind utf8, where 3 f32 (Step 6f-7b, RG5-4); the host runs it
+ const OP_UPLINK := 13   ## h->c reliable on change (and every uplink_resend_s): up u8 (0 none, 1 standing or wrecked), hp f32, where 3 f32 (Step 6f-5, RG5-10b; 12 is LANVEH OP_REQSPAWN)
++const OP_EARN := 20     ## h->c reliable: CRV17C killcredit_v70 SYNC, this joiner's earned points total on the host (u32); handled in fps/v70/killcredit/killcredit.gd
+ const OP_AUTOSHOT := 11 ## h->c reliable, one per physics frame with shots: n u8 x (src u8 0 auto / 1 fort, slot u8, flags u8 1 aa / 2 fort air cfg, origin 3 f32, velocity 3 f32): drawn only
+ const TUR_Q := 10000.0  ## AUTOGUNS angle steps per radian (i16: +-3.2767 rad covers a wrapped angle; 0.006 deg a step)
+ const TUR_MAX := 32     ## turrets per list on the wire (the game has 3 + 2)
+@@ -844,6 +845,7 @@ func _host_tick(dt: float) -> void:
+ 	if w == null or w.remotes.is_empty():
+ 		return
+ 	_host_uplink(dt)   # Step 6f-5 (RG5-10b)
++	load("res://fps/v70/killcredit/killcredit.gd").host_tick(self, w.remotes, dt)   # CRV17C killcredit_v70 SYNC: each joiner's earned points go to it (off: nothing)
+ 	for slot in gun_seat.keys():   # a joiner who left frees its chair
+ 		if not w.remotes.has(int(gun_seat[slot])):
+ 			var st = _station(int(slot))
+@@ -955,6 +957,9 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			OP_STRIKE:
+ 				_host_strike(from, b)
+ 		return
++	if op == 20:   # CRV17C killcredit_v70 SYNC OP_EARN (20: clear of 6f OP_UPLINK 13 / OP_STRIKE 14) h->c reliable: this joiner's earned total on the host
++		load("res://fps/v70/killcredit/killcredit.gd").join_rx(r)
++		return
+ 	if op == 12:   # LANVEH (Step 5.3) OP_REQSPAWN h->c reliable: a pad vehicle the host made (name, item, transform, buyer): the joiner makes its copy
+ 		load("res://fps/v69/lanveh/lanveh.gd").join_spawn(self, r)
+ 		return
+diff --git a/fps/v70/killcredit/killcredit.gd b/fps/v70/killcredit/killcredit.gd
+new file mode 100644
+index 00000000..b8abe8a8
+--- /dev/null
++++ b/fps/v70/killcredit/killcredit.gd
+@@ -0,0 +1,76 @@
++## CRV17C killcredit_v70 (data/v70/killcredit.json, default OFF; env REACH_KILLCREDIT_V70=on|off wins). Fiction: a video game.
++## A joiner's applied hit claim runs with the points shooter seat = "net:<peer>", so its kill pays the joiner's seat on the host, not the host's.
++extends RefCounted
++
++const PATH := "res://data/v70/killcredit.json"
++const Points := preload("res://fps/points/points.gd")
++static var _f = null
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_KILLCREDIT_V70").strip_edges().to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	if _f == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_f = bool(((d.get("flags", {}) as Dictionary).get("killcredit_v70", false))) if d is Dictionary and d.get("flags") is Dictionary else false
++	return bool(_f)
++
++
++## Run `work` with the shooter seat set to joiner `peer`'s seat; the seat set before is put back after (also when nested). Off: just runs it.
++static func as_joiner(peer: int, work: Callable) -> void:
++	if not on():
++		work.call()
++		return
++	var before := String(Points.shooter_seat)
++	Points.set_shooter_seat("net:%d" % peer)
++	work.call()
++	Points.set_shooter_seat(before)
++
++
++# ---- CRV17C killcredit SYNC (same switch): the joiner sees what its kills earned -------------------------------------------------------------------
++## Host (survnet _host_tick, LAN host with joiners): each joiner's seat "net:<peer>" EARNED total goes to that joiner (survnet OP_EARN 20, reliable,
++## u32) when it changes, checked every sync_s. Joiner (survnet _on_packet): the rise since the last total it saw is awarded to its own local seat
++## (ledger.award "kill (host)"), so the points chip and the buy menu read it as they read every award. Only earnings travel: the joiner's own
++## spends (pad reservations, strikes, shop) stay on its own book, so its number is never above the host's for the same seat.
++const OP_EARN := 20
++static var _sent := {}        ## host: peer -> earned total last sent
++static var _t := 0.0
++static var _seen := -1        ## joiner: last total seen from the host (-1 = none yet this session)
++static var stats := {"earn_tx": 0, "earn_rx": 0, "earn_awarded": 0}
++
++
++static func host_tick(sn: Node, remotes: Dictionary, dt: float) -> void:
++	if not on():
++		return
++	_t += dt
++	if _t < 0.5:
++		return
++	_t = 0.0
++	for pid in remotes:
++		var seat := "net:%d" % int(pid)
++		if not Points.ledger.seats.has(seat):
++			continue
++		var e := int(Points.ledger.seat(seat)["earned"])
++		if int(_sent.get(pid, 0)) == e:
++			continue
++		_sent[pid] = e
++		var b: StreamPeerBuffer = sn._buf(OP_EARN)
++		b.put_u32(clampi(e, 0, 0x7fffffff))
++		sn._send(int(pid), b, true)
++		stats.earn_tx = int(stats.earn_tx) + 1
++	for pid in _sent.keys():
++		if not remotes.has(pid):
++			_sent.erase(pid)
++
++
++static func join_rx(r) -> void:
++	var e: int = r.u32()
++	if not r.ok or not on():
++		return
++	stats.earn_rx = int(stats.earn_rx) + 1
++	var rise := e - maxi(_seen, 0)
++	_seen = e
++	if rise > 0:
++		Points.ledger.award(String(Points.local_seat), "kill (host)", rise)
++		stats.earn_awarded = int(stats.earn_awarded) + rise
+diff --git a/tests/v70killcredit/fakevictim.gd b/tests/v70killcredit/fakevictim.gd
+new file mode 100644
+index 00000000..e8d585ac
+--- /dev/null
++++ b/tests/v70killcredit/fakevictim.gd
+@@ -0,0 +1,4 @@
++## killcredit gauge: an Amalgam soldier as points.on_soldier_death reads it (team, position). Fiction: a video game.
++extends Node3D
++
++var team := "cov"
+diff --git a/tests/v70killcredit/g_killcredit.gd b/tests/v70killcredit/g_killcredit.gd
+new file mode 100644
+index 00000000..a16ad5f8
+--- /dev/null
++++ b/tests/v70killcredit/g_killcredit.gd
+@@ -0,0 +1,99 @@
++## CRV17C killcredit_v70 gauge (headless): who a joiner's kill pays on the LAN host. Fiction: a video game.
++## Drives the real points path (points.gd on_soldier_death -> seat_now -> ledger) through killcredit.as_joiner, the wrapper world.gd _host_hit
++## puts round a joiner's applied claim. Run: godot --headless --path . -s res://tests/v70killcredit/g_killcredit.gd
++##   ON:  REACH_KILLCREDIT_V70=on  must PASS      red: default data (OFF) or REACH_KILLCREDIT_V70=off must FAIL
++## Arms: K2 two joiners + the host kill in turn; K3 three joiners, same frame, inside an outer seat (the referee's), a no-kill claim mixed in;
++##       KREQ the host's REQBUY view (V2_c reqpoints_v70) of joiner 2 after its kills; KWIRE world.gd _host_hit really calls the wrapper.
++extends SceneTree
++
++const P := preload("res://fps/points/points.gd")
++const KC := preload("res://fps/v70/killcredit/killcredit.gd")
++var bad := 0
++
++
++func _victim() -> Node3D:
++	var v := Node3D.new()
++	v.set_script(load("res://tests/v70killcredit/fakevictim.gd"))
++	return v
++
++
++func _kill_by(peer: int, v: Node3D, dies := true) -> void:
++	var work := func():
++		if dies:
++			P.on_soldier_death(null, v, -1000)   # what soldier.take_damage -> director.on_death does for a killing claim (killer -1000)
++	if peer == 1:
++		work.call()   # the host's own shot: not wrapped
++	else:
++		KC.as_joiner(peer, work)
++
++
++func _check(name: String, got: Dictionary, want: Dictionary) -> void:
++	var ok := true
++	for k in want:
++		if int(got.get(k, 0)) != int(want[k]):
++			ok = false
++	if not ok:
++		bad += 1
++	print("KILLCREDIT %-5s got %s want %s -> %s" % [name, str(got), str(want), "PASS" if ok else "FAIL"])
++
++
++func _earned(seats: Array) -> Dictionary:
++	var out := {}
++	for s in seats:
++		out[s] = int(P.ledger.seat(s)["earned"])
++	return out
++
++
++func _init() -> void:
++	var kill := int(P.Ledger.earn_value("kill", 100.0))
++	var L := String(P.local_seat)
++	print("KILLCREDIT switch on=%s kill=%d local seat '%s'" % [KC.on(), kill, L])
++	var v := _victim()
++	# K2: host, joiner 2, joiner 3, joiner 2 again
++	P.reset()
++	for who in [1, 2, 3, 2]:
++		_kill_by(who, v)
++	_check("K2", _earned([L, "net:2", "net:3"]), {L: kill, "net:2": 2 * kill, "net:3": kill})
++	# K3: three joiners in one frame inside an outer seat (the host referee's), one claim that does not kill, then the host
++	P.reset()
++	P.set_shooter_seat("seat:referee")
++	for who in [2, 3, 4, 4, 3, 2]:
++		_kill_by(who, v)
++	_kill_by(3, v, false)
++	var outer := String(P.shooter_seat)
++	P.set_shooter_seat("")
++	_kill_by(1, v)
++	_check("K3", _earned([L, "net:2", "net:3", "net:4", "seat:referee"]), {L: kill, "net:2": 2 * kill, "net:3": 2 * kill, "net:4": 2 * kill, "seat:referee": 0})
++	var ok_outer := outer == "seat:referee"
++	if not ok_outer:
++		bad += 1
++	print("KILLCREDIT K3SEAT outer seat after the claims '%s' (want seat:referee) -> %s" % [outer, "PASS" if ok_outer else "FAIL"])
++	# KREQ: V2_c's host check reads net:2's book; after 5 kills from 0 points it can pay a 450 Coywolf
++	P.reset()
++	P.ledger.seat("net:2")["points"] = 0
++	for i in 5:
++		_kill_by(2, v)
++	var RP = load("res://fps/v70/reqpoints/reqpoints.gd") if ResourceLoader.exists("res://fps/v70/reqpoints/reqpoints.gd") else null
++	var pts: int = int(P.ledger.points("net:2"))
++	var can: bool = pts >= 450
++	var kreq: bool = can
++	if not kreq:
++		bad += 1
++	print("KILLCREDIT KREQ net:2 has %d after 5 kills from 0 (reqpoints present %s, counts net %s): a 450 buy %s -> %s" % [pts, RP != null, RP.counts("net") if RP != null else false, "passes" if can else "is refused", "PASS" if kreq else "FAIL"])
++	# K6F (only on a tree with Step 6f: 6f-3 gives a joiner's claim killer id -2000 - net id): 3 joiners' kills with their 6f ids pay their seats; the
++	# same id with no seat set (6f alone) pays nobody
++	if FileAccess.get_file_as_string("res://fps/points/points.gd").contains("killer_id <= -2000"):
++		P.reset()
++		for who in [2, 3, 4]:
++			KC.as_joiner(who, func(): P.on_soldier_death(null, v, -2000 - who))
++		P.on_soldier_death(null, v, -2003)
++		_check("K6F", _earned([L, "net:2", "net:3", "net:4"]), {L: 0, "net:2": kill, "net:3": kill, "net:4": kill})
++	# KWIRE: the wrapper is what _host_hit calls round the claim
++	var src := FileAccess.get_file_as_string("res://fps/v67/net/world.gd")
++	var wired := src.contains("killcredit.gd\").as_joiner(from, func(): victim.take_damage(")
++	if not wired:
++		bad += 1
++	print("KILLCREDIT KWIRE world.gd _host_hit wraps the claim: %s -> %s" % [wired, "PASS" if wired else "FAIL"])
++	v.free()
++	print("KILLCREDIT %s %d bad" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)
+diff --git a/tests/v70killcredit/kcsync_pair.gd b/tests/v70killcredit/kcsync_pair.gd
+new file mode 100644
+index 00000000..932a52e5
+--- /dev/null
++++ b/tests/v70killcredit/kcsync_pair.gd
+@@ -0,0 +1,99 @@
++extends SceneTree
++## CRV17C killcredit_v70 SYNC pair gauge (Claude2, 13 Dec 2026): a REAL two-process pair (host + headless joiner, 127.0.0.1, SURVIVAL_JOIN.bat env).
++## Both books start at 0 points (the host's seat net:<joiner> and the joiner's own local seat). The host then applies 5 kills for the joiner through
++## killcredit.as_joiner + points.on_soldier_death (exactly what world.gd _host_hit wraps round a joiner's killing claim; the cloud has no soldier art
++## for a real shot). Then:
++##   SEEN   the joiner's own points reach >= 450 (OP_EARN from the host, read the way the points chip and buy menu read them: ledger.points(local))
++##   BUY    the joiner buys a Coywolf (450) through req.gd: its own reservation passes, and the host's answer is not "Not enough points"
++##          (V2_c reqpoints_v70 checks the host's net seat; the cloud factory then can't make the vehicle: "could not be made" is a pass here)
++## Prints KCH / KCJ lines and one RESULT per side. Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const P := preload("res://fps/points/points.gd")
++const KC := preload("res://fps/v70/killcredit/killcredit.gd")
++var demo: Node3D
++var answers: Array = []
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(900.0).timeout.connect(func(): print("KC watchdog (hang?)"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 600000:
++		await process_frame
++	_unpause()
++	var s = B.session
++	print("KC switch killcredit_v70 on=%s reqpoints present %s" % [KC.on(), ResourceLoader.exists("res://fps/v70/reqpoints/reqpoints.gd")])
++	if L.is_host():
++		while s.roster.size() < 2:
++			await _secs(1.0)
++		s.start_game()
++		var w = B.world
++		while w == null or w.remotes.is_empty() or int((w.remotes.values()[0] as Dictionary).get("net_id", 0)) <= 0:
++			await _secs(1.0)
++			w = B.world
++		var jp: int = w.remotes.keys()[0]
++		var seat := "net:%d" % jp
++		P.ledger.seat(seat)["points"] = 0
++		await _secs(10.0)
++		_unpause()
++		var v := Node3D.new()
++		v.set_script(load("res://tests/v70killcredit/fakevictim.gd"))
++		root.add_child(v)
++		var local0 := int(P.ledger.seat(String(P.local_seat))["earned"])
++		for i in 5:
++			KC.as_joiner(jp, func(): P.on_soldier_death(null, v, -1000))
++		print("KCH kills applied for joiner %d: %s points %d earned %d; host's own seat earned +%d" % [jp, seat, int(P.ledger.points(seat)), int(P.ledger.seat(seat)["earned"]), int(P.ledger.seat(String(P.local_seat))["earned"]) - local0])
++		await _secs(45.0)
++		print("KCH earn sent %s; net seat now %d points" % [str(KC.stats), int(P.ledger.points(seat))])
++		await _secs(5.0)
++		quit(0)
++	else:
++		var w = B.world
++		while w == null or int(w.get("my_net_id")) <= 0 or int(w.get("c_latest")) <= 0:
++			await _secs(1.0)
++			w = B.world
++		var me := String(P.local_seat)
++		P.ledger.seat(me)["points"] = 0
++		print("KCJ in play: my seat '%s' set to 0 points" % me)
++		var t0 := Time.get_ticks_msec()
++		while int(P.ledger.points(me)) < 450 and Time.get_ticks_msec() - t0 < 40000:
++			await _secs(0.5)
++		var pts := int(P.ledger.points(me))
++		var seen := pts >= 450
++		print("KCJ SEEN %s: my points %d after %.1f s (earn rx %s)" % [seen, pts, float(Time.get_ticks_msec() - t0) / 1000.0, str(KC.stats)])
++		_unpause()
++		var rq = load("res://fps/v58/req/req.gd").of(demo)
++		var res: Dictionary = rq.request(me, "warthog_gauss") if rq != null else {"ok": false, "reason": "no requisition here"}
++		var reserved: bool = String(res.get("reason", "?")) == "" and bool(res.get("net_wait", false))
++		print("KCJ BUY local: %s (reserved %s); my points now %d" % [str(res).left(160), reserved, int(P.ledger.points(me))])
++		print("KCJ RESULT %s" % ("PASS" if seen and reserved else "FAIL: " + ("" if seen else "points never reached the joiner; ") + ("" if reserved else "the joiner's own buy was refused")))
++		await _secs(8.0)
++		quit(0 if seen and reserved else 1)
+diff --git a/tests/v70killcredit/kcsync_pair.sh b/tests/v70killcredit/kcsync_pair.sh
+new file mode 100755
+index 00000000..85164d97
+--- /dev/null
++++ b/tests/v70killcredit/kcsync_pair.sh
+@@ -0,0 +1,27 @@
++#!/usr/bin/env bash
++# kcsync_pair.sh <label> <port> [KEY=VAL ...]: CRV17C killcredit SYNC pair. Logs logs/<label>_host.txt, _join.txt; then counts SCRIPT ERROR / ERROR
++# lines between each side's BEGIN and END, grouped by their "at:" file:line, and prints both RESULT lines. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70killcredit/kcsync_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++sleep 8
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70killcredit/kcsync_pair.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp; hrc=$?; wait $jp; jrc=$?
++echo "== rc host $hrc join $jrc"
++grep -h "^KC\|NETORDER host applied REQBUY\|LANVEH join" "logs/${label}_host.txt" "logs/${label}_join.txt"
++if grep -q "^KCJ RESULT PASS" "logs/${label}_join.txt" && grep -q "NETORDER host applied REQBUY" "logs/${label}_host.txt" && ! grep -q "REQBUY.*Not enough points" "logs/${label}_host.txt"; then echo "KCSYNC PASS"; exit 0; else echo "KCSYNC FAIL"; exit 1; fi

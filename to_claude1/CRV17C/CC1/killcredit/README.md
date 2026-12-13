@@ -31,3 +31,6 @@ It runs the real points path through the wrapper world.gd uses.
 
 ## Not run here
 A real 2- or 3-joiner LAN kill: the cloud has no soldier art (P5 row 5). PC/laptop row: two joiners each kill 3 Amalgam with the switch on, then compare the host's points log seats net:2 / net:3 against the host's own seat.
+
+## Step 6f note (20:35Z)
+After 6f lands, apply `killcredit_with_sync_AFTER_6F.diff` (on cut + L8 6f) instead of this diff plus sync/. 6f-3's killer id -2000 - net id would otherwise make joiner kills pay nobody. See sync/README.md.
