@@ -1,0 +1,266 @@
+diff --git a/data/v70/seatbool.json b/data/v70/seatbool.json
+new file mode 100644
+index 00000000..d37af951
+--- /dev/null
++++ b/data/v70/seatbool.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 SEATBOOL (CRV17C X2 M-1): PC diff-03's boarding rule changes (doorseat._boardable state/speed/rolling/gear-contact rule, vehnet._blocked_craft on it, LAN dropship may_board, LAN riders hold seats against AI, AI yield after the other checks + crew job drop, settle_j97 cleared on a seat take) run only with this switch on. Off = the boarding rules before diff-03 (incl. the bayexit at_rest path), keeping only diff-03's null-safe reads. Reader fps/v70/seatbool/seatbool.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_SEATBOOL_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "seatbool_v70": true
++ }
++}
+diff --git a/fps/v59/seatdoor/door.gd b/fps/v59/seatdoor/door.gd
+index 71721e54..4a01802b 100644
+--- a/fps/v59/seatdoor/door.gd
++++ b/fps/v59/seatdoor/door.gd
+@@ -377,7 +377,7 @@ static func enter(game, body, host, role := "", opts := {}) -> Dictionary:
+ 			for e in riders(game, host):
+ 				if String(e.role) == r and e.body != body:
+ 					holder = e.body
+-			if holder == null and ResourceLoader.exists("res://fps/v67/vehnet/vehnet.gd"):
++			if holder == null and ResourceLoader.exists("res://fps/v67/vehnet/vehnet.gd") and load("res://fps/v70/seatbool/seatbool.gd").on():   # SEATBOOL_V70 (diff-03): a LAN rider holds its seat (off: not checked)
+ 				var vn = load("res://fps/v67/vehnet/vehnet.gd").node
+ 				if is_instance_valid(vn):
+ 					var vi: int = vn.list.find(host)
+diff --git a/fps/v66/bfflight/board.gd b/fps/v66/bfflight/board.gd
+index e8b75130..43303e57 100644
+--- a/fps/v66/bfflight/board.gd
++++ b/fps/v66/bfflight/board.gd
+@@ -34,7 +34,7 @@ static func may_board(v) -> bool:
+ 	if v.can_exit():
+ 		return true
+ 	var DS = load("res://fps/v66/bfflight/doorseat.gd")
+-	if v != null and String(v.get("kind")) == "DROPSHIP" and DS._lan_live() and DS._boardable(v):
++	if load("res://fps/v70/seatbool/seatbool.gd").on() and str(v.get("kind")) == "DROPSHIP" and DS._lan_live() and DS._boardable(v):   # SEATBOOL_V70 (diff-03): a LAN dropship at rest may be boarded (off: not this path); str(): String(null) is a SCRIPT ERROR (X2 L-2)
+ 		return true
+ 	if not on() or not land(v) or L.control == "board_speed":
+ 		return false
+diff --git a/fps/v66/bfflight/doorseat.gd b/fps/v66/bfflight/doorseat.gd
+index 515f83f1..2c01b852 100644
+--- a/fps/v66/bfflight/doorseat.gd
++++ b/fps/v66/bfflight/doorseat.gd
+@@ -65,6 +65,8 @@ static func _lan_live() -> bool:
+ 
+ 
+ static func _boardable(c) -> bool:
++	if not load("res://fps/v70/seatbool/seatbool.gd").on():   # SEATBOOL_V70 off: the rule before diff-03 (null-safe reads kept)
++		return _boardable_base(c)
+ 	if c == null or not is_instance_valid(c) or (c is Node3D and not (c as Node3D).visible):
+ 		return false
+ 	var air = load("res://fps/v66/crash/airdmg.gd")
+@@ -90,6 +92,11 @@ static func _boardable(c) -> bool:
+ 	return not remote_held and (String(c.get("flight_state")) == "parked" or c.get("landed") == true)
+ 
+ 
++## SEATBOOL_V70 off: _boardable as before diff-03 (bool(c.get("landed")) read null-safe)
++static func _boardable_base(c) -> bool:
++	return str(c.get("flight_state")) == "parked" or c.get("landed") == true or load("res://fps/v66/l2feel/settle.gd").resting(c) or load("res://fps/v69/bayexit/bayexit.gd").at_rest(c)
++
++
+ static func pick(game, c, pos: Vector3) -> Dictionary:
+ 	if not applies(c) or (c.get("occupied") == true and not _lan_live()) or not _boardable(c):   # LAN15: on LAN a friend may already sit in the pilot's seat (the gunner rides, the friend flies)
+ 		return {}
+diff --git a/fps/v66/bfflight/squad_pilot.gd b/fps/v66/bfflight/squad_pilot.gd
+index 48e46094..601d7857 100644
+--- a/fps/v66/bfflight/squad_pilot.gd
++++ b/fps/v66/bfflight/squad_pilot.gd
+@@ -56,7 +56,7 @@ static func taken_roles(crew, v = null) -> Array:
+ 		if mine != "":
+ 			out.append(mine)
+ 		var VN = load("res://fps/v67/vehnet/vehnet.gd")
+-		if is_instance_valid(VN.node):
++		if is_instance_valid(VN.node) and load("res://fps/v70/seatbool/seatbool.gd").on():   # SEATBOOL_V70 (diff-03): LAN riders' roles count as taken (off: not counted)
+ 			var vi: int = VN.node.list.find(v)
+ 			for rd in VN.node.riders.values():
+ 				if int(rd.i) == vi and not out.has(String(rd.role)):
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index 35703d33..a43ecc27 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -270,6 +270,9 @@ func _real_row(v, role: String) -> bool:
+ 
+ func _blocked_craft(v) -> bool:
+ 	var air = load("res://fps/v66/crash/airdmg.gd")
++	if not load("res://fps/v70/seatbool/seatbool.gd").on():   # SEATBOOL_V70 off: the rule before diff-03 (null-safe reads kept)
++		var on_ground: bool = str(v.get("flight_state")) == "parked" or v.get("landed") == true or load("res://fps/v66/l2feel/settle.gd").resting(v) or load("res://fps/v69/bayexit/bayexit.gd").at_rest(v)
++		return air.is_craft(v) and (not v.visible or air.state(v) != "ok" or not on_ground)
+ 	return air.is_craft(v) and not load("res://fps/v66/bfflight/doorseat.gd")._boardable(v)
+ 
+ 
+@@ -278,7 +281,7 @@ func _door_taken_after_ai_yield(v, role: String) -> bool:
+ 	for e in D.riders(game, v):
+ 		if String(e.role) == role and not D.is_player(game, e.body):
+ 			D.exit(game, e.body, "yield")
+-	var m = D._mgr(game)
++	var m = D._mgr(game) if load("res://fps/v70/seatbool/seatbool.gd").on() else null   # SEATBOOL_V70 (diff-03): the AI's crew job is dropped too (off: not)
+ 	var c = m._crew_of(v) if m != null else null
+ 	if c is Dictionary and (c.get("jobs", {}) as Dictionary).has(role):
+ 		var jb = c.jobs[role]
+@@ -566,7 +569,7 @@ func _host_seat(from: int, b: StreamPeerBuffer) -> void:
+ 		if r != null and is_instance_valid(r.body) and r.body.has_method("set_active"):
+ 			r.body.set_active(false)   # RB-G6: the hidden seated body stops its own gravity / move_and_slide inside the hull
+ 		v.set("occupied", true)
+-		if (v as Object).has_meta("settle_j97"):
++		if (v as Object).has_meta("settle_j97") and load("res://fps/v70/seatbool/seatbool.gd").on():   # SEATBOOL_V70 (diff-03) (off: kept)
+ 			(v as Object).remove_meta("settle_j97")
+ 		if role == "driver":
+ 			var p0: Vector3 = (v as Node3D).global_position
+@@ -592,6 +595,8 @@ func _host_ride(from: int, rq: int, i: int, role: String, v, r) -> void:
+ 		why = "already seated"
+ 	elif not _real_row(v, role) or _blocked_craft(v):
+ 		why = "no available door row"
++	elif not load("res://fps/v70/seatbool/seatbool.gd").on() and _door_taken_after_ai_yield(v, role):   # SEATBOOL_V70 off: the AI yield before the other checks, as before diff-03
++		why = "seat taken"
+ 	elif load("res://fps/v58/vehdmg_v58.gd").wrecked(v):
+ 		why = "wreck"
+ 	elif (r.body as Node3D).global_position.distance_to((v as Node3D).global_position) > float(val("seat_reach_m", 12.0)) + _motion(v).length() * 0.5:
+@@ -600,7 +605,7 @@ func _host_ride(from: int, rq: int, i: int, role: String, v, r) -> void:
+ 		for k in riders:
+ 			if int(riders[k].i) == i and String(riders[k].role) == role and int(riders[k].peer) != from:
+ 				why = "seat taken"
+-	if why == "" and _door_taken_after_ai_yield(v, role):
++	if why == "" and load("res://fps/v70/seatbool/seatbool.gd").on() and _door_taken_after_ai_yield(v, role):   # SEATBOOL_V70 (diff-03): after the other checks
+ 		why = "seat taken"
+ 	if why == "":
+ 		riders["%d|%d" % [i, from]] = {"i": i, "peer": from, "role": role, "rq": rq}
+diff --git a/fps/v70/seatbool/seatbool.gd b/fps/v70/seatbool/seatbool.gd
+new file mode 100644
+index 00000000..52c6f2b6
+--- /dev/null
++++ b/fps/v70/seatbool/seatbool.gd
+@@ -0,0 +1,32 @@
++## V70 SEATBOOL switch (CRV17C X2 M-1: puts PC diff-03's boarding rule changes behind a switch; Claude1 ruling 13 Dec 16:56Z: new CRV switches
++## default ON in data, PLAY_SAFE.bat turns them off). ON = diff-03's boarding rules: doorseat._boardable checks state, speed, rolling and gear
++## contacts; vehnet._blocked_craft uses it; LAN dropship may_board; LAN riders hold seats against AI; the AI yield runs after the other checks
++## and drops the AI's crew job; a joiner taking a seat clears settle_j97. OFF = the boarding rules before diff-03 (parked / landed / settle
++## resting / bayexit at_rest), with only diff-03's null-safe reads kept (`== true` in place of bool(null), which is a SCRIPT ERROR).
++## Env REACH_SEATBOOL_V70=on|off wins; otherwise data/v70/seatbool.json flags.seatbool_v70 (true). Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/seatbool.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SEATBOOL_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("seatbool_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
+diff --git a/tests/v70seatbool/g_seatbool.gd b/tests/v70seatbool/g_seatbool.gd
+new file mode 100644
+index 00000000..9ca538f2
+--- /dev/null
++++ b/tests/v70seatbool/g_seatbool.gd
+@@ -0,0 +1,77 @@
++extends SceneTree
++## V70 SEATBOOL gauge (seatbool_v70, CRV17C X2 M-1). Fiction: a video game.
++## Stub craft (CharacterBody3D, kind DROPSHIP, actor falcon) through the boarding gates diff-03 changed. Each row has the answer diff-03 gives (ON)
++## and the answer the tree before diff-03 gives (BASE). Runs on a tree with or without fps/v70/seatbool (on a base tree every row must give BASE).
++##   godot --headless --path <tree> --script res://tests/v70seatbool/g_seatbool.gd -- [--want=on|off]
++## want=on (default; data ON or REACH_SEATBOOL_V70=on): PASS = every row gives ON.   Red: REACH_SEATBOOL_V70=off -> FAIL.
++## want=off (REACH_SEATBOOL_V70=off, or a base tree): PASS = every row gives BASE.
++
++const STUB_SRC := "extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"falcon\"\nvar flight_state := \"flight\"\nvar landed := false\nvar occupied := false\nvar real_speed := 0.0\nvar gear := [Vector3.ZERO, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO]\nvar sc := 4\nfunc can_exit() -> bool:\n\treturn false\nfunc support_count() -> int:\n\treturn sc\n"
++
++var gs: GDScript
++var w: Node3D
++
++
++func _craft(opts: Dictionary) -> CharacterBody3D:
++	var c: CharacterBody3D = gs.new()
++	w.add_child(c)
++	for k in opts:
++		if k == "meta":
++			for mk in opts.meta:
++				c.set_meta(mk, opts.meta[mk])
++		else:
++			c.set(k, opts[k])
++	return c
++
++
++func _initialize() -> void:
++	var want := "on"
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--want="):
++			want = a.substr(7)
++	gs = GDScript.new()
++	gs.source_code = STUB_SRC
++	gs.reload()
++	w = Node3D.new()
++	root.add_child(w)
++	var has_sb := ResourceLoader.exists("res://fps/v70/seatbool/seatbool.gd")
++	var sb_on: bool = has_sb and load("res://fps/v70/seatbool/seatbool.gd").on()
++	print("SEATBOOL tree has switch: %s, on: %s, want: %s" % [str(has_sb), str(sb_on), want])
++	var DS = load("res://fps/v66/bfflight/doorseat.gd")
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var SP = load("res://fps/v66/bfflight/squad_pilot.gd")
++	var vn = VN.new()
++	var rows := []   # [name, got, on_answer, base_answer]
++	# 1 a dead-stick (disabled) craft that has landed and stopped
++	var c1 := _craft({"landed": true, "meta": {"cr66": {"hp": 100.0, "max": 800.0, "state": "disabled"}}})
++	rows.append(["disabled_landed _boardable", DS._boardable(c1), false, true])
++	# 2 a landed craft still moving 5 m/s
++	var c2 := _craft({"landed": true, "velocity": Vector3(5, 0, 0), "real_speed": 5.0})
++	rows.append(["landed_moving _boardable", DS._boardable(c2), false, true])
++	rows.append(["landed_moving _blocked_craft", vn._blocked_craft(c2), true, false])
++	# 3 landed, not parked, still, only 1 gear contact
++	var c3 := _craft({"landed": true, "sc": 1})
++	rows.append(["landed_1gear _boardable", DS._boardable(c3), false, true])
++	# 4 parked but rolltakeoff says rolling
++	var c4 := _craft({"flight_state": "parked", "meta": {"rt69": {"roll": true}}})
++	rows.append(["parked_rolling _boardable", DS._boardable(c4), false, true])
++	# 5 control: parked, still, 4 gear contacts (same both ways)
++	var c5 := _craft({"flight_state": "parked"})
++	rows.append(["control_parked _boardable", DS._boardable(c5), true, true])
++	rows.append(["control_parked _blocked_craft", vn._blocked_craft(c5), false, false])
++	# 6 a LAN rider (peer 2) holds troop_gunner_l on c5: the squad sees it taken
++	VN.node = vn
++	vn.list = [c5]
++	vn.riders = {"0|2": {"i": 0, "peer": 2, "role": "troop_gunner_l", "rq": 1}}
++	rows.append(["lan_rider taken_roles", (SP.taken_roles(null, c5) as Array).has("troop_gunner_l"), true, false])
++	VN.node = null
++	var bad := []
++	for r in rows:
++		var exp_v = r[2] if want == "on" else r[3]
++		var ok: bool = r[1] == exp_v
++		print("SEATBOOL ROW %-32s got %-5s on %-5s base %-5s %s" % [r[0], str(r[1]), str(r[2]), str(r[3]), "ok" if ok else "MISMATCH"])
++		if not ok:
++			bad.append(r[0])
++	print("SEATBOOL RESULT %s rows=%d want=%s%s" % ["PASS" if bad.is_empty() else "FAIL", rows.size(), want, "" if bad.is_empty() else " " + ", ".join(bad)])
++	vn.free()
++	quit(0 if bad.is_empty() else 1)
+diff --git a/tests/v70seatbool/parse_touched.gd b/tests/v70seatbool/parse_touched.gd
+new file mode 100644
+index 0000000..3f83bad
+--- /dev/null
++++ b/tests/v70seatbool/parse_touched.gd
+@@ -0,0 +1,13 @@
++extends SceneTree
++## SEATBOOL PARSE gate: every script the add-on touches loads and compiles. Fiction: a video game.
++const FILES := ["res://fps/v70/seatbool/seatbool.gd", "res://fps/v59/seatdoor/door.gd", "res://fps/v66/bfflight/board.gd", "res://fps/v66/bfflight/doorseat.gd", "res://fps/v66/bfflight/squad_pilot.gd", "res://fps/v67/vehnet/vehnet.gd", "res://tests/v70seatbool/g_seatbool.gd"]
++func _initialize() -> void:
++	var bad := 0
++	for f in FILES:
++		var s = load(f)
++		var ok: bool = s is GDScript and (s as GDScript).can_instantiate()
++		print("PARSE %s %s" % ["ok " if ok else "BAD", f])
++		if not ok:
++			bad += 1
++	print("PARSE RESULT %s files=%d" % ["PASS" if bad == 0 else "FAIL", FILES.size()])
++	quit(0 if bad == 0 else 1)
