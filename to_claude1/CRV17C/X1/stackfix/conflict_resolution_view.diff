@@ -1,0 +1,120 @@
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index 97d869e9..ded66419 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -480,6 +480,7 @@ func _place_player() -> void:
+ var rock_bodies: Dictionary = {}
+ var rock_grid: Dictionary = {}   ## 100 m buckets of rock_list indices (only the near buckets are looked at)
+ var rock_list: Array = []
++const RingVar := preload("res://fps/v70/ringvar/ringvar.gd")   ## RINGVAR_V70 (CRV17C T1 F3)
+ var rock_t := 0.0
+ var _fps_t := 0.0
+ var _fps_label: Label = null
+@@ -490,6 +491,7 @@ func _rocks() -> void:
+ 	var pj: Dictionary = Loader.json("props.json")
+ 	if pj.is_empty():
+ 		return
++	RingVar.apply(pj["props"])   # RINGVAR_V70 (ringvar_v70): ring boulders get sector mesh mix, size and tilt (off: nothing)
+ 	var by_mesh := {}
+ 	for p in pj["props"]:
+ 		if p["nav"] and String(p["mesh"]) != "":
+@@ -522,10 +524,10 @@ func _rocks() -> void:
+ 		mm.instance_count = rows.size()
+ 		for i in rows.size():
+ 			var r: Dictionary = rows[i]
+-			if RockVaryV70.on() or r.has("rv"):   # V70 RINGSHAPE: rv pieces too. V70 ROCKVARY (rockvary_v70, CRV17C M7): per-rock size, shape, tilt and sink; off: the line below as before
++			if not r.has("rvar") and (RockVaryV70.on() or r.has("rv")):   # V70 RINGSHAPE: rv pieces too. V70 ROCKVARY (rockvary_v70, CRV17C M7): per-rock size, shape, tilt and sink. STACKFIX: an F3 ringvar rock ("rvar") keeps its own look
+ 				mm.set_instance_transform(i, RockVaryV70.xform(r, Vector3.ZERO) * src.transform)
+ 				continue
+-			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"]))) * src.transform)
++			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, float(r["yaw"])) * RingVar.local_basis(r), Vector3(float(r["x"]), float(r["y"]), float(r["z"]))) * src.transform)   # RINGVAR_V70: identity basis unless "rvar"
+ 		var mmi := MultiMeshInstance3D.new()
+ 		mmi.multimesh = mm
+ 		mmi.material_override = src.get_active_material(0)
+@@ -538,11 +540,25 @@ func _rocks() -> void:
+ ## rock_small_m (the boulders) get a draw range of rock_small_end_m; the big outcrops and cliffs keep no range. Off: one
+ ## MultiMesh per kind over the whole 12 km map, never culled.
+ func _rock_cells(src: MeshInstance3D, rows: Array) -> void:
++	var rv_rows := []   # RINGVAR_V70: the rewritten ring rocks are all boulder size (< rock_small_m), so they get their own cells with the boulders' draw range
++	var plain := []
++	for r in rows:
++		(rv_rows if r.has("rvar") else plain).append(r)
++	if not rv_rows.is_empty():
++		_rock_cells_of(src, plain, false)
++		_rock_cells_of(src, rv_rows, true)
++		return
++	_rock_cells_of(src, rows, false)
++
++
++func _rock_cells_of(src: MeshInstance3D, rows: Array, rv: bool) -> void:
++	if rows.is_empty():
++		return
+ 	var cell := float(Loader.value("rockcell_m", 512.0))
+ 	if OS.get_environment("CITYM_ROCKCELL") != "":   # measurement arm only (tests/v66desert/cityperf_arms.sh): the cell size swept
+ 		cell = float(OS.get_environment("CITYM_ROCKCELL"))
+ 	var ab := src.mesh.get_aabb()
+-	var small := maxf(ab.size.x, maxf(ab.size.y, ab.size.z)) < float(Loader.value("rock_small_m", 8.0))
++	var small := rv or maxf(ab.size.x, maxf(ab.size.y, ab.size.z)) < float(Loader.value("rock_small_m", 8.0))
+ 	var cells := {}
+ 	for r in rows:
+ 		var k := Vector2i(floori(float(r["x"]) / cell), floori(float(r["z"]) / cell))
+@@ -560,12 +576,12 @@ func _rock_cells(src: MeshInstance3D, rows: Array) -> void:
+ 		mm.instance_count = list.size()
+ 		for i in list.size():
+ 			var r: Dictionary = list[i]
+-			if RockVaryV70.on() or r.has("rv"):   # V70 RINGSHAPE: rv pieces too. V70 ROCKVARY (rockvary_v70, CRV17C M7): same cell, the rock's own size, shape, tilt and sink; off: as before
++			if not r.has("rvar") and (RockVaryV70.on() or r.has("rv")):   # V70 RINGSHAPE: rv pieces too. V70 ROCKVARY (rockvary_v70, CRV17C M7): per-rock size, shape, tilt and sink. STACKFIX: an F3 ringvar rock ("rvar") keeps its own look
+ 				mm.set_instance_transform(i, RockVaryV70.xform(r, org) * src.transform)
+ 				continue
+-			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"])) - org) * src.transform)
++			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, float(r["yaw"])) * RingVar.local_basis(r), Vector3(float(r["x"]), float(r["y"]), float(r["z"])) - org) * src.transform)   # RINGVAR_V70: identity basis unless "rvar"
+ 		var mmi := MultiMeshInstance3D.new()
+-		mmi.name = "RockCell_%s_%d_%d" % [String(src.mesh.resource_name).left(12), k.x, k.y]
++		mmi.name = "RockCell_%s_%d_%d%s" % [String(src.mesh.resource_name).left(12), k.x, k.y, "_rv" if rv else ""]
+ 		mmi.multimesh = mm
+ 		mmi.material_override = src.get_active_material(0)
+ 		mmi.position = org
+@@ -593,13 +609,16 @@ func _rock_bodies() -> void:
+ 			add_child(b)
+ 			b.position = Vector3(float(r["x"]), float(r["y"]), float(r["z"]))
+ 			b.rotation.y = float(r["yaw"])
+-			var rv70 := RockVaryV70.on() or r.has("rv")   # V70 RINGSHAPE: rv pieces too. V70 ROCKVARY (rockvary_v70, CRV17C M7): the body takes the drawn rock's yaw + tilt + sink, the shape its size
++			var rv70 := not r.has("rvar") and (RockVaryV70.on() or r.has("rv"))   # STACKFIX: F3 "rvar" rocks keep their own look. V70 RINGSHAPE: rv pieces too. V70 ROCKVARY (rockvary_v70, CRV17C M7): the body takes the drawn rock's yaw + tilt + sink, the shape its size
+ 			if rv70:
+ 				b.transform = RockVaryV70.body_xform(r)
+ 			var rf68 = load("res://fps/v68/rockfit/rockfit.gd").shape_node(String(r["mesh"]))   # V68 ROCKFIT (rockfit_v68): the drawn rock's top, not one tall box (off: null)
++			var rvb: Basis = RingVar.local_basis(r)   # RINGVAR_V70: the collision gets the drawing's scale and tilt (identity when off)
+ 			if rf68 != null:
+ 				if rv70:
+ 					RockVaryV70.fit_shape(r, rf68)
++				else:
++					rf68.transform = Transform3D(rvb, Vector3.ZERO) * rf68.transform
+ 				b.add_child(rf68)
+ 				rock_bodies[i] = b
+ 				continue
+@@ -611,6 +630,9 @@ func _rock_bodies() -> void:
+ 			cs.position = Vector3(0, float(dm[1]) * 0.5, 0)
+ 			if rv70:
+ 				RockVaryV70.fit_shape(r, cs)
++			elif r.has("rvar"):   # RINGVAR_V70: dim is already the scaled size, so only the tilt (about the rock's foot)
++				var tb := Basis.from_euler(Vector3(float(r["tilt"][0]), 0.0, float(r["tilt"][1])))
++				cs.transform = Transform3D(tb, tb * cs.position)
+ 			b.add_child(cs)
+ 			rock_bodies[i] = b
+ 	for i in rock_bodies.keys():
+diff --git a/sim/v66/desert/loader.gd b/sim/v66/desert/loader.gd
+index bd188c5b..25ad8341 100644
+--- a/sim/v66/desert/loader.gd
++++ b/sim/v66/desert/loader.gd
+@@ -51,8 +51,10 @@ static func json(file: String) -> Dictionary:
+ 	if f == null:
+ 		return {}
+ 	var d = JSON.parse_string(f.get_as_text())
++	if file == "props.json" and d is Dictionary:   # V70 RINGSTRIP (ringstrip_v70, Q1 F2): rocks off the spokes and lanes (off: untouched)
++		d = load("res://fps/v70/ringstrip/ringstrip.gd").apply(d, Rim.path(DIR, file))   # T1_ALL: moves first (they index the file's own rows) ...
+ 	if file == "props.json" and d is Dictionary and d.has("props"):   # V70 RINGTOR (ringtor_v70, CRV17C T1 F5): the ring's landmark tors join the rocks (off: nothing added)
+-		(d["props"] as Array).append_array(load("res://fps/v70/ringtor/ringtor.gd").pieces())
++		(d["props"] as Array).append_array(load("res://fps/v70/ringtor/ringtor.gd").pieces())   # ... then the tors are appended (no index shifts)
+ 		(d["props"] as Array).append_array(load("res://fps/v70/ringshape/ringshape.gd").pieces())   # V70 RINGSHAPE (ringshape_v70, CRV17C RINGSHAPE): the 2 km ring's masses and necks (off: nothing added)
+ 	return d if d is Dictionary else {}
+ 
