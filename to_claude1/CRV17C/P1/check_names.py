@@ -10,10 +10,15 @@ so a doc that says "ON in this build" can be checked by eye. Prints CHECKNAMES R
 """
 import argparse, json, os, re, sys
 
+# names that only exist on the PC's own trees (not in v3 + main 895bbfae): reported OK, marked PC-only, when the tree lacks them.
+# On the PC cut tree they are found the normal way. Add more with --pc-only NAME.
+PC_ONLY = {"REACH_N18_V70": "PC main be98dcaf (N18 storm fix)", "REACH_WRECKDIG_V70": "STACK_CHECK/wreckdig_v70, landed by the PC"}
+
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tree", required=True)
+    ap.add_argument("--pc-only", action="append", default=[], help="extra PC-only switch name")
     ap.add_argument("docs", nargs="+")
     a = ap.parse_args()
     tree = os.path.abspath(a.tree)
@@ -44,6 +49,8 @@ def main():
                 v = "OK data default %s" % ("ON" if flags[nm] is True else "OFF" if flags[nm] is False else flags[nm])
             elif nm in code:
                 v = "OK (env read in code, no data flag)"
+            elif nm in PC_ONLY or nm in a.pc_only:
+                v = "OK PC-only, not in this tree (%s)" % PC_ONLY.get(nm, "--pc-only")
             else:
                 v = "UNKNOWN (not in this tree)"
                 bad += 1
