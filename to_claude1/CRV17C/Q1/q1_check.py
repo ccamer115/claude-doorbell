@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CRV17C Q1 gauge (Claude2, 13 Dec 2026): checks a P2-format metrics pair (ring.py -> part1, ring2.py -> part2) against the Q1 targets.
 Cloud only, no game run: re-run P2's scripts on a candidate props.json, then
-    python -I q1_check.py <part1.json> <part2.json>
+    python -I q1_check.py <part1.json> <part2.json> [--only=F2,RW]
 Prints one line per target (PASS/FAIL, value vs target) and Q1 RESULT per fix F1-F6. Exit 0 only if every target passes.
 Red control: today's /mnt/project-files/CRV17C/P2/P2_metrics_part1.json + part2 must FAIL every fix.
 """
@@ -77,6 +77,13 @@ T = [
     ("F6", "sightline rays past 400 m", lambda a, b: get(b, "sightlines|clear_to_first_hidden|share_over_400"), "<=", 0.12),
     ("F6", "sightline median (m), keep in 120-250", lambda a, b: get(b, "sightlines|clear_to_first_hidden|median"), "between", (120.0, 250.0)),
     ("F6", "open share (64 m blocks < 3 objects), keep 60-75 %", lambda a, b: get(a, "clutter|open_share(<3 cover objects)"), "between", (0.60, 0.75)),
+    # RW = ring-wide targets (Claude1 terrain ruling 3, 13 Dec 19:03Z; MAPSTUDY3_SUMMARY section 4 A1 and section 5); layers from P2 ring.py part1.
+    ("RW", "second level within 30 m, share of fight ground", lambda a, b: get(a, "layers|second_level_share"), "between", (0.20, 0.30)),
+    ("RW", "pocket sectors with second level >= 0.40 (need >= 2)", lambda a, b: sum(1 for v in get(a, "layers|by_sector").values() if float(v) >= 0.40), ">=", 2),
+    ("RW", "sector A (open vehicle sector) second level", lambda a, b: float([v for k, v in get(a, "layers|by_sector").items() if k.startswith("A")][0]), "<=", 0.15),
+    ("RW", "tank-passable share of the 1,000 m circle", lambda a, b: get(b, "arcs|1000|wraith_with_props|passable_share"), "<=", 0.60),
+    ("RW", "distinct least-cost tank paths from 16 bearings", lambda a, b: corridors(a), "<=", 8),
+    ("RW", "sightline rays past 400 m", lambda a, b: get(b, "sightlines|clear_to_first_hidden|share_over_400"), "<=", 0.12),
 ]
 
 
@@ -89,10 +96,14 @@ def ok(v, op, t):
 
 
 def main():
-    a = json.load(open(sys.argv[1]))
-    b = json.load(open(sys.argv[2]))
+    args = [x for x in sys.argv[1:] if not x.startswith("--only=")]
+    only = [x[7:] for x in sys.argv[1:] if x.startswith("--only=")]
+    a = json.load(open(args[0]))
+    b = json.load(open(args[1]))
     fixes = {}
     for fx, label, fn, op, t in T:
+        if only and fx not in only[0].split(","):
+            continue
         try:
             v = fn(a, b)
             good = ok(v, op, t)
