@@ -1,0 +1,96 @@
+diff --git a/data/v70/respawnproof.json b/data/v70/respawnproof.json
+index 96011019..d9d6bbb0 100644
+--- a/data/v70/respawnproof.json
++++ b/data/v70/respawnproof.json
+@@ -1,3 +1,3 @@
+-{"_comment": "RESPAWNPROOF_V70 (CRV17C V2 b, P5 row 11 'T_RESPAWN on demand', K7 note): respawnsync_v70's host side moved a joiner's copy to the base and set its hp full on any T_RESPAWN near the base, with no death behind it: a free heal and teleport home (P5: 233 m, hp full). On: the host takes a T_RESPAWN only with a reason it saw itself in the last window_s: the joiner's copy was hurt (hp under full, or a hit), fell fast (vertical speed past fall_mps: a hard landing), or sat in a vehicle (a wreck while seated); and at most one per cooldown_s. Otherwise it is refused like a far one (the joiner is corrected back to its copy). Reader fps/v70/respawnproof/respawnproof.gd. Default ON (Claude1 16:56Z ruling); env REACH_RESPAWNPROOF_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++{"_comment": "RESPAWNPROOF_V70 (CRV17C V2 b, P5 row 11 'T_RESPAWN on demand', K7 note): respawnsync_v70's host side moved a joiner's copy to the base and set its hp full on any T_RESPAWN near the base, with no death behind it: a free heal and teleport home (P5: 233 m, hp full). On: the host takes a T_RESPAWN only with a reason it saw itself in the last window_s: the joiner's copy was hurt (hp under full, or a hit), fell fast (vertical speed past fall_mps: a hard landing), or sat in a vehicle or rode in its troop bay (a wreck), or was within a host blast (Dragonfly bomb, Titan Beetle round; CC1); and at most one per cooldown_s. Otherwise it is refused like a far one (the joiner is corrected back to its copy). Reader fps/v70/respawnproof/respawnproof.gd. Default ON (Claude1 16:56Z ruling); env REACH_RESPAWNPROOF_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
+  "flags": {"respawnproof_v70": true},
+- "values": {"window_s": 12.0, "fall_mps": 12.0, "cooldown_s": 5.0, "_doc": "GUESSES. window_s: how far back a hit, fall or seat counts (the joiner's death screen + respawn takes a few s). fall_mps: downward speed the host's copy must reach for a fall to count (a 7 m drop is ~11.7 m/s). cooldown_s: one accepted respawn per joiner per this many s."}}
++ "values": {"window_s": 12.0, "fall_mps": 12.0, "cooldown_s": 2.5, "blast_slack_m": 4.0, "_doc": "GUESSES. window_s: how far back a hit, fall or seat counts (the joiner's death screen + respawn takes a few s). fall_mps: downward speed the host's copy must reach for a fall to count (a 7 m drop is ~11.7 m/s). cooldown_s: one accepted respawn per joiner per this many s (CC1: 2.5, under the death camera's 3 s minimum). blast_slack_m (CC1): a host blast marks joiner copies within its radius + this (the copy trails the joiner by up to ~200 ms)."}}
+diff --git a/fps/v67/beetleguns/beetleguns.gd b/fps/v67/beetleguns/beetleguns.gd
+index 365b00b7..0655f268 100644
+--- a/fps/v67/beetleguns/beetleguns.gd
++++ b/fps/v67/beetleguns/beetleguns.gd
+@@ -314,6 +314,7 @@ static func _impact(v, at: Vector3, col, d_veh: float, cls: String, d_sol: float
+ 	if team == "":
+ 		team = "cov"
+ 	var src := {"team": team, "id": -3200, "label": "Titan Beetle"}
++	load("res://fps/v70/respawnproof/respawnproof.gd").note_blast(at, maxf(R, 1.5))   # V70 RESPAWNPROOF (CC1): a joiner this round kills in its own game may respawn (off / not host: nothing)
+ 	var dealt := 0.0
+ 	var direct_veh = null
+ 	if col != null and is_instance_valid(col):
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index 713c8bd7..38d84b0c 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -812,6 +812,7 @@ func _tick_bombs(dt: float) -> void:
+ 
+ ## one bomb burst: Amalgam bombs hurt the UNSC side (soldiers, the player on foot, vehicles and craft not crewed by the Amalgam). GUESS: no friendly fire on Amalgam soldiers.
+ func _burst(at: Vector3, R: float, D: float, src: Dictionary, full_fx: bool) -> void:
++	preload("res://fps/v70/respawnproof/respawnproof.gd").note_blast(at, R)   # V70 RESPAWNPROOF (CC1): a joiner this bomb kills in its own game may respawn (off / not host: nothing)
+ 	if game.get("fx") != null:
+ 		if full_fx:
+ 			VehDmg._visual(game, null, at, R)
+diff --git a/fps/v70/respawnproof/respawnproof.gd b/fps/v70/respawnproof/respawnproof.gd
+index de958a57..c3497cb1 100644
+--- a/fps/v70/respawnproof/respawnproof.gd
++++ b/fps/v70/respawnproof/respawnproof.gd
+@@ -2,9 +2,10 @@
+ ## game respawned it tell the host (T_RESPAWN); the host moved its copy to that spot and set hp full whenever the spot was near the base or the
+ ## start. Nothing asked whether the joiner had died: a scripted joiner sent one at full health 233 m out and got a free heal and a ride home.
+ ## The deaths respawnsync exists for leave marks the host sees itself: a hit (its hp record drops, or on_proxy_hit), a hard landing (the host
+-## ticks the same body, so it falls fast too), or a vehicle seat (a wreck while seated). On: world.gd notes those per joiner (note_tick,
++## ticks the same body, so it falls fast too), or a vehicle seat or troop-bay ride (a wreck), or a host blast near it (CC1). On: world.gd notes those per joiner (note_tick,
+ ## note_hit) and host_respawn takes a T_RESPAWN only if one of them is less than window_s old, and at most one per cooldown_s; else it is
+-## refused like a far spot. Known gap: a death the host's copy shows no sign of (none known today) is refused and snaps back as before B2.
++## refused like a far spot. Known gap (CC1): the joiner's OWN orbital strike runs only in its own game (the host never hears of it), so that
++## death at full host hp is still refused and snaps back as before B2.
+ ## data/v70/respawnproof.json flags.respawnproof_v70 (default ON); env REACH_RESPAWNPROOF_V70=on|off wins (=off = the red). Fiction: a video game.
+ extends RefCounted
+ 
+@@ -52,6 +53,11 @@ static func note_tick(r: Dictionary, body: CharacterBody3D, pid: int, vn) -> voi
+ 			if int(vn.seats[i].peer) == pid:
+ 				r["rp_seat_ms"] = now
+ 				break
++		if vn.get("riders") is Dictionary:   # CC1: a troop-bay / passenger rider (vehnet riders) dies in a crash too
++			for k in (vn.riders as Dictionary):
++				if int((vn.riders[k] as Dictionary).get("peer", 0)) == pid:
++					r["rp_seat_ms"] = now
++					break
+ 
+ 
+ ## world.on_proxy_hit: the host hurt this joiner's copy (also the host-caused death, whose hp is put back to full at once)
+@@ -60,6 +66,23 @@ static func note_hit(r: Dictionary) -> void:
+ 		r["rp_hurt_ms"] = Time.get_ticks_msec()
+ 
+ 
++## CC1: a blast the HOST sets off where a joiner's game takes the damage itself (a Dragonfly bomb: survnet OP_BOMB; a Titan Beetle round) marks every
++## joiner copy within the radius + blast_slack_m, so the joiner's own death from it is taken. Host only; nothing when off.
++static func note_blast(at: Vector3, radius: float) -> void:
++	if not on():
++		return
++	var w = load("res://fps/v67/net/boot.gd").world
++	if w == null or not is_instance_valid(w) or String(w.get("role")) != "host":
++		return
++	var reach := radius + float(val("blast_slack_m", 4.0))
++	var now := Time.get_ticks_msec()
++	for pid in (w.remotes as Dictionary):
++		var r = w.remotes[pid]
++		var b = (r as Dictionary).get("body")
++		if b != null and is_instance_valid(b) and (b as Node3D).global_position.distance_to(at) <= reach:
++			r["rp_blast_ms"] = now
++
++
+ ## respawnsync.host_respawn, before it moves the copy: "" = take it, else why it is refused
+ static func refuse_why(rm: Dictionary) -> String:
+ 	if not on():
+@@ -71,7 +94,7 @@ static func refuse_why(rm: Dictionary) -> String:
+ 		stats.last = "a second respawn inside cooldown_s"
+ 		return stats.last
+ 	var why := ""
+-	for k in ["rp_hurt_ms", "rp_fall_ms", "rp_seat_ms"]:
++	for k in ["rp_hurt_ms", "rp_fall_ms", "rp_seat_ms", "rp_blast_ms"]:
+ 		if rm.has(k) and now - int(rm[k]) < win:
+ 			why = k
+ 			break
