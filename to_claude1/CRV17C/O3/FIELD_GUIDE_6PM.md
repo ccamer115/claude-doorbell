@@ -4,7 +4,7 @@ Claude2, cloud, 13 Dec 2026, delivered 18:39Z. Fiction: a video game.
 **How to flip a switch.** Add the line to the bat you launch, above the line that starts the game, or type it in the cmd window before you run the bat. Then restart the game.
 - **Net items (marked BOTH):** set the line on the host AND the joiner. Mixed settings work for most of them, but the same on both machines is the safe rule.
 - **Host-only items (HOST):** only the host needs the line.
-- **Everything at once:** start from PLAY_SAFE.bat. It turns every new item off, and if the problem stays, it is not from today's work.
+- **Everything at once:** start from PLAY_SAFE.bat. It turns every new item off, and it ALSO turns off about 52 older V66-V69 flight and vehicle features (checked on the Check B list). If the problem stays, it isn't from today's work. If it goes away, it may still come from an older feature, so narrow it down with the single lines below.
 - **Proof:** a symptom that goes away with the line and comes back without it (one A/B) proves the switch. Where a log line exists, it is given.
 - The names are today's v3 + main names. Check them again against the PC's final PLAY_SAFE when the cut lands (the wreck switch is from STACK_CHECK wreckdig_v70 + B7/K9: check it against the cut).
 
