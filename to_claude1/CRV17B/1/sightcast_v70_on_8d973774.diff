@@ -1,0 +1,381 @@
+diff --git a/bin/reach_sight.gdextension b/bin/reach_sight.gdextension
+index cc2d2b9..4b8671c 100644
+--- a/bin/reach_sight.gdextension
++++ b/bin/reach_sight.gdextension
+@@ -9,3 +9,6 @@ reloadable = false
+ windows.editor.x86_64 = "res://bin/reach_sight.windows.template_debug.x86_64.dll"
+ windows.debug.x86_64 = "res://bin/reach_sight.windows.template_debug.x86_64.dll"
+ windows.release.x86_64 = "res://bin/reach_sight.windows.template_release.x86_64.dll"
++; CRV17B 1 SIGHTCAST (13 Dec): Linux build of the same source (cloud gauges; godot-cpp c83a6514, api 4.7.2). The PC uses the Windows lines above.
++linux.editor.x86_64 = "res://bin/reach_sight.linux.template_debug.x86_64.so"
++linux.debug.x86_64 = "res://bin/reach_sight.linux.template_debug.x86_64.so"
+diff --git a/data/v70/sightcast.json b/data/v70/sightcast.json
+new file mode 100644
+index 0000000..21c8838
+--- /dev/null
++++ b/data/v70/sightcast.json
+@@ -0,0 +1,6 @@
++{
++  "_comment": "SIGHTCAST (CRV17B item 1, 13 Dec 2026). Read only by fps/v70/sightcast/sightcast.gd. Env REACH_SIGHTCAST_V70=on|off wins. sightcast_v70: the feet hearing scan (hearnative_v68) calls the fixed C++ ReachSight.near_nodes (reach_sight 1.1: no Object wrappers, no instance-binding errors) instead of the 12 Dec GDScript stand-in. Needs reach_sight 1.1 or newer; an older DLL keeps the GDScript stand-in (one warning). Off = the 12 Dec GDScript stand-in, exactly. Fiction: a video game.",
++  "flags": {
++    "sightcast_v70": true
++  }
++}
+diff --git a/fps/v68/sightnative/sightnative.gd b/fps/v68/sightnative/sightnative.gd
+index 39607f9..2e4362b 100644
+--- a/fps/v68/sightnative/sightnative.gd
++++ b/fps/v68/sightnative/sightnative.gd
+@@ -17,6 +17,7 @@ extends RefCounted
+ 
+ const PATH := "res://data/v68/sightnative.json"
+ const CLASS_NAME := "ReachSight"
++const SightCast := preload("res://fps/v70/sightcast/sightcast.gd")   # CRV17B 1 SIGHTCAST (sightcast_v70): fixed C++ near_nodes (off: the 12 Dec GDScript stand-in)
+ const MAX_CHECKS := 8
+ 
+ static var _cache: Dictionary = {}
+@@ -35,7 +36,7 @@ static var counting := shadow or report_s > 0.0 or OS.get_environment("REACH_SIG
+ static var control := OS.get_environment("REACH_SIGHTNATIVE_CONTROL").to_lower()
+ static var stats := {"perceives": 0, "cands": 0, "gd_calls": 0, "gd_nonsoldier": 0, "native_calls": 0, "native_rays": 0, "rays": 0, "query_objects": 0,
+ 	"shadow_checks": 0, "shadow_cands": 0, "shadow_diff": 0, "shadow_budget_checks": 0, "shadow_budget_diff": 0, "first_diff": "",
+-	"hear_scans": 0, "hear_gd_iter": 0, "hear_native": 0, "hear_shadow_diff": 0}
++	"hear_scans": 0, "hear_gd_iter": 0, "hear_native": 0, "hear_shadow_diff": 0, "hear_cpp": 0}
+ 
+ 
+ static func flag(name: String) -> bool:
+@@ -217,11 +218,16 @@ static func feet(b, enemies: Array, feet_m: float) -> Array:
+ 	# binding in reach_sight.dll, so every call that met the player printed "Cannot find instance binding callbacks" (185-240 errors with backtraces a
+ 	# survival run; adding the body-class headers to the DLL did not fix it). The same test in GDScript, same numbers as the C++ (distance < r + 0.01; a
+ 	# non-3D entry is kept), so the kept list is identical and no object crosses into the DLL.
+-	var rr := feet_m + 0.01
+ 	var out: Array = []
+-	for e in enemies:
+-		if not (e is Node3D) or (e as Node3D).global_position.distance_to(me) < rr:
+-			out.append(e)
++	if SightCast.live(k):   # CRV17B 1 SIGHTCAST (sightcast_v70): reach_sight 1.1 reads positions through the Variant API (no Object wrappers), same contract
++		stats.hear_cpp += 1
++		for i in k.near_nodes(me, enemies, feet_m):
++			out.append(enemies[i])
++	else:
++		var rr := feet_m + 0.01
++		for e in enemies:
++			if not (e is Node3D) or (e as Node3D).global_position.distance_to(me) < rr:
++				out.append(e)
+ 	if shadow:   # the game keeps the full list; check that C++ kept every enemy the original distance test passes
+ 		for e in enemies:
+ 			if e.global_position.distance_to(me) < feet_m and not out.has(e):
+diff --git a/fps/v70/sightcast/sightcast.gd b/fps/v70/sightcast/sightcast.gd
+new file mode 100644
+index 0000000..996b9d8
+--- /dev/null
++++ b/fps/v70/sightcast/sightcast.gd
+@@ -0,0 +1,48 @@
++## SIGHTCAST (sightcast_v70, CRV17B item 1, 13 Dec 2026). Fiction: a video game. The one reader of res://data/v70/sightcast.json.
++## on(): env REACH_SIGHTCAST_V70=on|off wins, else the data flag (default true).
++## native_ok(k): the loaded ReachSight reports version 1.1 or newer (1.0 = the cast bug: near_nodes keeps every entry and logs an
++##   instance-binding error per player entry), so the fixed C++ near_nodes may be used. Older DLL + switch on = one warning, GDScript stand-in.
++extends RefCounted
++
++const PATH := "res://data/v70/sightcast.json"
++const MIN_MINOR := 1
++
++static var _on := -1
++static var _ok := -1
++static var _warned := false
++
++
++static func on() -> bool:
++	if _on < 0:
++		var env := OS.get_environment("REACH_SIGHTCAST_V70").to_lower()
++		if env == "on" or env == "off":
++			_on = 1 if env == "on" else 0
++		else:
++			_on = 0
++			var f := FileAccess.open(PATH, FileAccess.READ)
++			if f != null:
++				var dd = JSON.parse_string(f.get_as_text())
++				if dd is Dictionary and bool((dd.get("flags", {}) as Dictionary).get("sightcast_v70", false)):
++					_on = 1
++	return _on == 1
++
++
++static func native_ok(k) -> bool:
++	if k == null:
++		return false
++	if _ok < 0:
++		_ok = 0
++		var v := str(k.version())   # "reach_sight 1.1 (...)"
++		var parts := v.get_slice(" ", 1).split(".")
++		if parts.size() >= 2 and parts[0].is_valid_int() and parts[1].is_valid_int():
++			if int(parts[0]) > 1 or (int(parts[0]) == 1 and int(parts[1]) >= MIN_MINOR):
++				_ok = 1
++		if _ok == 0 and not _warned:
++			_warned = true
++			print("SIGHTCAST WARNING: sightcast_v70 is on but the loaded reach_sight is '%s' (needs 1.1+, the cast fix); hearing stays on the GDScript stand-in" % v)
++	return _ok == 1
++
++
++## the fixed C++ hearing scan is live
++static func live(k) -> bool:
++	return on() and native_ok(k)
+diff --git a/native/reach_sight/src/reach_sight.cpp b/native/reach_sight/src/reach_sight.cpp
+index bf734bc..157879a 100644
+--- a/native/reach_sight/src/reach_sight.cpp
++++ b/native/reach_sight/src/reach_sight.cpp
+@@ -1,6 +1,5 @@
+ // SIGHTNATIVE: see reach_sight.h. Built with -ffp-contract=off -fno-fast-math (as reach_soldier) so float math matches GDScript's. Fiction: a video game.
+ #include "reach_sight.h"
+-#include <godot_cpp/classes/node3d.hpp>
+ #include <godot_cpp/classes/physics_direct_space_state3d.hpp>
+ #include <godot_cpp/core/math.hpp>
+ #include <godot_cpp/variant/dictionary.hpp>
+@@ -18,9 +17,10 @@ void ReachSight::_bind_methods() {
+ 
+ ReachSight::ReachSight() {
+ 	q_.instantiate();
++	sn_gpos_ = StringName("global_position");
+ }
+ 
+-String ReachSight::version() const { return String("reach_sight 1.0 (SIGHTNATIVE: batched sight checks, feet hearing scan)"); }
++String ReachSight::version() const { return String("reach_sight 1.1 (SIGHTNATIVE: batched sight checks, feet hearing scan; SIGHTCAST: no Object wrappers in near_nodes)"); }
+ 
+ static inline bool ray_clear(PhysicsDirectSpaceState3D *ss, const Ref<PhysicsRayQueryParameters3D> &q, const Vector3 &a, const Vector3 &b) {
+ 	q->set_from(a);
+@@ -90,15 +90,33 @@ PackedInt32Array ReachSight::see(Object *space, const Vector3 &eye, const Vector
+ }
+ 
+ PackedInt32Array ReachSight::near_nodes(const Vector3 &me, const Array &nodes, double r) {
++	// SIGHTCAST (CRV17B 1): 1.0 did `Object *ob = nodes[i]; Object::cast_to<Node3D>(ob)`. Turning the Variant into a C++ Object needs godot-cpp
++	// instance-binding callbacks for the object's exact engine class; on the PC (lane fps 12 Dec, fps_09/fps_11) that lookup failed for the player's CharacterBody3D ("Cannot find instance
++	// binding callbacks"), ob came back null, and `nd == nullptr` counted as "keep": every entry was kept, with an error per entry.
++	// 1.1 never builds a wrapper: it asks the engine for global_position through the Variant API. Same contract as the GDScript feet test:
++	// kept if it has no Vector3 global_position (not a Node3D, or freed), or if distance < r + 1 cm. Among engine classes only Node3D has a
++	// Vector3 global_position; a script object that declares one is dropped past r, which the caller's own test (brain.gd feet loop,
++	// global_position.distance_to < feet_m) would drop anyway, so the hearing result is the same. (An is_class() call per entry cost 4x: measured.)
+ 	hear_calls_++;
+ 	PackedInt32Array out;
+ 	const double rr = (control_ == 3 ? r * 0.5 : r) + 0.01;
+ 	const int64_t n = nodes.size();
+ 	hear_scanned_ += n;
+ 	for (int64_t i = 0; i < n; i++) {
+-		Object *ob = nodes[i];
+-		Node3D *nd = Object::cast_to<Node3D>(ob);
+-		if (nd == nullptr || (double)nd->get_global_position().distance_to(me) < rr) {
++		const Variant &v = nodes[i];
++		bool keep = true;
++		if (v.get_type() == Variant::OBJECT) {
++			bool valid = false;
++			const Variant p = v.get_named(sn_gpos_, valid);
++			if (valid && p.get_type() == Variant::VECTOR3) {
++				keep = (double)((Vector3)p).distance_to(me) < rr;
++			} else {
++				hear_nonnode_++;   // freed, or no Vector3 global_position (not a Node3D)
++			}
++		} else {
++			hear_nonnode_++;
++		}
++		if (keep) {
+ 			out.push_back((int32_t)i);
+ 		}
+ 	}
+@@ -115,9 +133,10 @@ PackedInt32Array ReachSight::counts() const {
+ 	c.push_back((int32_t)hear_calls_);
+ 	c.push_back((int32_t)hear_scanned_);
+ 	c.push_back((int32_t)hear_kept_);
++	c.push_back((int32_t)hear_nonnode_);
+ 	return c;
+ }
+ 
+ void ReachSight::reset_counts() {
+-	calls_ = rays_ = cands_ = cone_out_ = hear_calls_ = hear_scanned_ = hear_kept_ = 0;
++	calls_ = rays_ = cands_ = cone_out_ = hear_calls_ = hear_scanned_ = hear_kept_ = hear_nonnode_ = 0;
+ }
+diff --git a/native/reach_sight/src/reach_sight.h b/native/reach_sight/src/reach_sight.h
+index f8631d9..7059487 100644
+--- a/native/reach_sight/src/reach_sight.h
++++ b/native/reach_sight/src/reach_sight.h
+@@ -10,6 +10,7 @@
+ #include <godot_cpp/variant/packed_float64_array.hpp>
+ #include <godot_cpp/variant/packed_int32_array.hpp>
+ #include <godot_cpp/variant/packed_vector3_array.hpp>
++#include <godot_cpp/variant/string_name.hpp>
+ #include <godot_cpp/variant/vector3.hpp>
+ #include <cstdint>
+ 
+@@ -21,6 +22,8 @@ class ReachSight : public RefCounted {
+ 	Ref<PhysicsRayQueryParameters3D> q_;   // one ray query, reused (GDScript makes a new one per ray)
+ 	int64_t control_ = 0;                  // red controls: 1 = cone 1.5x wide, 2 = no head ray, 3 = hearing radius halved
+ 	int64_t calls_ = 0, rays_ = 0, cands_ = 0, cone_out_ = 0, hear_calls_ = 0, hear_scanned_ = 0, hear_kept_ = 0;
++	int64_t hear_nonnode_ = 0;             // SIGHTCAST (sightcast_v70, CRV17B 1): entries kept because they are not a live Node3D
++	StringName sn_gpos_;                  // "global_position", made once
+ 
+ protected:
+ 	static void _bind_methods();
+@@ -36,8 +39,10 @@ public:
+ 			const PackedVector3Array &head, const PackedInt32Array &cached, int64_t budget, int64_t mask);
+ 	// the feet loop's first test: indices of `nodes` (in order) whose global_position is within r (+1 cm, the caller re-tests) of `me`;
+ 	// anything that is not a Node3D is always kept (the caller's own test decides).
++	// SIGHTCAST (1.1, CRV17B item 1): entries are read through the Variant API (global_position), never turned into a C++ Object
++	// wrapper, so no instance-binding lookup happens (1.0's Object::cast_to<Node3D> failed for CharacterBody3D and silently kept every entry).
+ 	PackedInt32Array near_nodes(const Vector3 &me, const Array &nodes, double r);
+-	PackedInt32Array counts() const;   // calls, rays, candidates, cone/dist outs, hear calls, hear scanned, hear kept
++	PackedInt32Array counts() const;   // calls, rays, candidates, cone/dist outs, hear calls, hear scanned, hear kept, hear kept as not-Node3D (1.1)
+ 	void reset_counts();
+ };
+ 
+diff --git a/tests/v70sightcast/sightcast_gauge.gd b/tests/v70sightcast/sightcast_gauge.gd
+new file mode 100644
+index 0000000..0060775
+--- /dev/null
++++ b/tests/v70sightcast/sightcast_gauge.gd
+@@ -0,0 +1,151 @@
++extends SceneTree
++## CRV17B item 1 SIGHTCAST gauge (sightcast_v70, 13 Dec 2026). Fiction: a video game.
++##   godot --headless --path . --script res://tests/v70sightcast/sightcast_gauge.gd
++## Builds one of every body a soldier's enemy list can hold (the player's CharacterBody3D first: the class 1.0 failed on), plus non-3D entries,
++## then runs the feet hearing scan through sightnative.gd feet() and straight through ReachSight.near_nodes, against the GDScript reference.
++## Rows (each PASS/FAIL), then SIGHTCAST-GAUGE PASS|FAIL:
++##   LIVE     the fixed C++ path is live (library loaded, version 1.1+, switch on)       red: REACH_SIGHTCAST_V70=off, or a 1.0 DLL
++##   SAME     near_nodes keeps exactly the GDScript list, in order
++##   FILTER   C++ dropped the far bodies (kept < scanned); 1.0 kept all of them
++##   FEET     feet() called the C++ scan (stats.hear_cpp +1) and returned the reference list
++##   NOERR    0 "instance binding" errors in the log during the scan (1.0 printed one per CharacterBody3D entry)
++##            red for the trap itself: REACH_SIGHTCAST_CONTROL=fakeerr pushes one such error inside the scan window
++##   FREED    a freed entry in the list is kept and does not crash (1.0 crashed, signal 11)
++##   HALF     planted failure is seen: set_control(3) (radius halved) drops the 5 m body (proves SAME can fail)
++
++const SN := preload("res://fps/v68/sightnative/sightnative.gd")
++const SC := preload("res://fps/v70/sightcast/sightcast.gd")
++const FEET_M := 6.0
++
++
++class ErrTrap extends Logger:
++	var hits := 0
++	var all := 0
++	func _log_error(_function: String, _file: String, _line: int, code: String, rationale: String, _editor_notify: bool, _error_type: int, _script_backtrace: Array) -> void:
++		all += 1
++		if ("instance binding" in code) or ("instance binding" in rationale):
++			hits += 1
++	func _log_message(_message: String, _error: bool) -> void:
++		pass
++
++
++class FakeS extends RefCounted:
++	var global_position := Vector3.ZERO
++
++
++class FakeB extends RefCounted:
++	var s := FakeS.new()
++
++
++var _rows: Array = []
++
++
++func _row(name: String, ok: bool, note: String) -> void:
++	_rows.append(ok)
++	print("SIGHTCAST-%s %s (%s)" % [name, "PASS" if ok else "FAIL", note])
++
++
++func _ref(me: Vector3, ents: Array, r: float) -> Array:
++	var out: Array = []
++	for e in ents:
++		if not (e is Node3D) or (e as Node3D).global_position.distance_to(me) < r + 0.01:
++			out.append(e)
++	return out
++
++
++var _done := false
++
++
++func _process(_dt: float) -> bool:   # the root is in the tree from the first frame on (not yet in _initialize)
++	if not _done:
++		_done = true
++		_run()
++	return false
++
++
++func _run() -> void:
++	var trap := ErrTrap.new()
++	OS.add_logger(trap)
++	var me := Vector3(10.0, 0.0, 10.0)
++	var root3 := Node3D.new()
++	root.add_child(root3)
++	var specs := [
++		[CharacterBody3D.new(), Vector3(3, 0, 0)],    # the player (1.0: "Cannot find instance binding callbacks")
++		[CharacterBody3D.new(), Vector3(0, 0, 50)],
++		[RigidBody3D.new(), Vector3(2, 0, 0)],
++		[VehicleBody3D.new(), Vector3(100, 0, 0)],
++		[Area3D.new(), Vector3(0, 1, 0)],
++		[StaticBody3D.new(), Vector3(80, 0, 0)],
++		[AnimatableBody3D.new(), Vector3(4, 0, 0)],
++		[Node3D.new(), Vector3(200, 0, 0)],
++		[CharacterBody3D.new(), Vector3(5, 0, 0)],    # inside 6 m, outside 3 m: the HALF row's planted drop
++		[CharacterBody3D.new(), Vector3(6.005, 0, 0)],  # the +1 cm edge: kept by both
++		[CharacterBody3D.new(), Vector3(6.02, 0, 0)],   # just past the edge: dropped by both
++	]
++	var ents: Array = []
++	for sp in specs:
++		var n: Node3D = sp[0]
++		root3.add_child(n)
++		n.global_position = me + sp[1]
++		ents.append(n)
++	var plain := Node.new()     # not 3D: always kept
++	root.add_child(plain)
++	ents.append(plain)
++	var flat := Node2D.new()    # not 3D, has a Vector2 global_position: always kept
++	root.add_child(flat)
++	ents.append(flat)
++	var ref := _ref(me, ents, FEET_M)
++
++	var k = SN.kern()
++	var ver: String = str(k.version()) if k != null else "MISSING"
++	var live := SC.live(k)
++	_row("LIVE", live, "library %s, switch %s" % [ver, "on" if SC.on() else "off"])
++
++	var got: Array = []
++	var c0 := PackedInt32Array()
++	var c1 := PackedInt32Array()
++	var errs0 := trap.hits
++	if k != null:
++		k.reset_counts()
++		if OS.get_environment("REACH_SIGHTCAST_CONTROL") == "fakeerr":   # planted failure for NOERR: proves the trap sees an instance-binding error
++			push_error("Cannot find instance binding callbacks for class 'CharacterBody3D' (planted by REACH_SIGHTCAST_CONTROL=fakeerr)")
++		var idx: PackedInt32Array = k.near_nodes(me, ents, FEET_M)
++		for i in idx:
++			got.append(ents[i])
++		c1 = k.counts()
++	var errs := trap.hits - errs0
++	_row("SAME", k != null and got == ref, "C++ kept %d, GDScript kept %d of %d" % [got.size(), ref.size(), ents.size()])
++	var scanned := c1[5] if c1.size() > 5 else -1
++	var kept := c1[6] if c1.size() > 6 else -1
++	_row("FILTER", live and kept >= 0 and kept < scanned and kept == ref.size(), "scanned %d kept %d, nonnode %s" % [scanned, kept, str(c1[7]) if c1.size() > 7 else "n/a (1.0)"])
++
++	var b := FakeB.new()
++	b.s.global_position = me
++	var h0 := int(SN.stats.hear_cpp)
++	var fout: Array = SN.feet(b, ents, FEET_M)
++	_row("FEET", int(SN.stats.hear_cpp) == h0 + 1 and fout == ref, "feet() C++ calls %d, kept %d of %d" % [int(SN.stats.hear_cpp) - h0, fout.size(), ents.size()])
++	_row("NOERR", errs == 0 and k != null, "%d instance-binding errors in the scan, %d errors total" % [errs, trap.all])
++
++	var half_ok := false
++	if k != null:
++		k.set_control(3)
++		var hidx: PackedInt32Array = k.near_nodes(me, ents, FEET_M)
++		k.set_control(0)
++		var hgot: Array = []
++		for i in hidx:
++			hgot.append(ents[i])
++		half_ok = hgot != ref and not hgot.has(specs[8][0]) and ref.has(specs[8][0])
++	_row("HALF", half_ok, "planted control hear_half must differ from the reference (it drops the 5 m body)")
++
++	# FREED last (1.0 segfaults here: its Object cast on a freed entry; seen 13 Dec on the Linux build of 1.0, signal 11)
++	var freed_ok := false
++	if k != null and live:
++		var gone := Node3D.new()
++		gone.free()
++		var fidx: PackedInt32Array = k.near_nodes(me, [gone, ents[1]], FEET_M)
++		freed_ok = fidx == PackedInt32Array([0])
++	_row("FREED", freed_ok, "a freed entry is kept (the caller decides), no crash; skipped unless the fixed path is live")
++
++	var ok := not _rows.has(false)
++	print("SIGHTCAST-GAUGE %s (%d/%d rows) library '%s'" % ["PASS" if ok else "FAIL", _rows.count(true), _rows.size(), ver])
++	quit(0 if ok else 1)
