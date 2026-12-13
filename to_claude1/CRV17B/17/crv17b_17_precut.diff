@@ -1,0 +1,194 @@
+diff --git a/tests/crv17b/g17_precut.py b/tests/crv17b/g17_precut.py
+new file mode 100644
+index 00000000..565ff82d
+--- /dev/null
++++ b/tests/crv17b/g17_precut.py
+@@ -0,0 +1,72 @@
++#!/usr/bin/env python3
++"""CRV17B item 17 gauge for tools/v70/cut/precut.py. Builds tiny game trees from one real imported PNG of this tree and checks:
++good -> PASS + build_sha.txt; no .godot -> FAIL; PNG changed after import -> FAIL; new PNG never imported -> FAIL;
++PNG under .gdignore -> ignored (PASS). Red: REACH_CRV17B_PRECUT=off (the old cut) makes the 3 bad trees pass -> gauge FAIL.
++Run from the game root: python3 tests/crv17b/g17_precut.py   (exit 0 = PASS). Fiction: a video game.
++"""
++import os, re, shutil, subprocess, sys, tempfile
++
++ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
++TOOL = os.path.join(ROOT, "tools", "v70", "cut", "precut.py")
++SHA = "8d973774aa"
++
++
++def pick():
++    for d, subs, files in os.walk(ROOT):
++        subs[:] = [s for s in subs if s not in (".godot", ".git")]
++        for f in files:
++            if f.endswith(".png") and os.path.isfile(os.path.join(d, f + ".import")):
++                src = os.path.join(d, f)
++                t = open(src + ".import").read()
++                m = re.search(r'dest_files=\["res://([^"]+)"', t)
++                if m and os.path.isfile(os.path.join(ROOT, m.group(1))):
++                    return os.path.relpath(src, ROOT), m.group(1)
++    sys.exit("G17 no imported PNG in this tree (run godot --headless --import)")
++
++
++def tree(rel, dest, godot=True):
++    t = tempfile.mkdtemp(prefix="g17_")
++    for p in (rel, rel + ".import"):
++        os.makedirs(os.path.dirname(os.path.join(t, p)), exist_ok=True)
++        shutil.copy2(os.path.join(ROOT, p), os.path.join(t, p))
++    if godot:
++        base = re.match(r"(.*-[0-9a-f]{32})", dest).group(1)
++        for p in (dest, base + ".md5"):
++            os.makedirs(os.path.dirname(os.path.join(t, p)), exist_ok=True)
++            shutil.copy2(os.path.join(ROOT, p), os.path.join(t, p))
++    return t
++
++
++def run(t):
++    r = subprocess.run([sys.executable, TOOL, "--root", t, "--sha", SHA], capture_output=True, text=True)
++    return r.returncode, r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr.strip()
++
++
++def main():
++    rel, dest = pick()
++    cases = []
++    t = tree(rel, dest); rc, out = run(t)
++    sha_ok = os.path.isfile(os.path.join(t, "build_sha.txt")) and open(os.path.join(t, "build_sha.txt")).read() == SHA + "\n"
++    cases.append(("good", rc == 0 and sha_ok, rc, out))
++    t = tree(rel, dest, godot=False); rc, out = run(t)
++    cases.append(("noimport_dir", rc == 1 and not os.path.exists(os.path.join(t, "build_sha.txt")), rc, out))
++    t = tree(rel, dest)
++    with open(os.path.join(t, rel), "ab") as f:
++        f.write(b"\0")                      # re-rendered after the last --import
++    rc, out = run(t); cases.append(("stale_png", rc == 1, rc, out))
++    t = tree(rel, dest)
++    shutil.copy2(os.path.join(t, rel), os.path.join(os.path.dirname(os.path.join(t, rel)), "g17_new_req_pic.png"))
++    rc, out = run(t); cases.append(("new_png_noimport", rc == 1, rc, out))
++    t = tree(rel, dest)
++    os.makedirs(os.path.join(t, "docs")); open(os.path.join(t, "docs", ".gdignore"), "w").close()
++    shutil.copy2(os.path.join(t, rel), os.path.join(t, "docs", "x.png"))
++    rc, out = run(t); cases.append(("gdignore_skipped", rc == 0, rc, out))
++    ok = all(c[1] for c in cases)
++    for name, good, rc, out in cases:
++        print("G17 %-17s %s rc=%d | %s" % (name, "ok" if good else "BAD", rc, out))
++    print("G17 %s (%s)" % ("PASS" if ok else "FAIL", rel))
++    return 0 if ok else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tools/v70/cut/precut.py b/tools/v70/cut/precut.py
+new file mode 100644
+index 00000000..399a284e
+--- /dev/null
++++ b/tools/v70/cut/precut.py
+@@ -0,0 +1,110 @@
++#!/usr/bin/env python3
++"""CRV17B item 17 (13 Dec 2026): run at the cut, after `godot --headless --import` and before --export-release.
++
++1. Import check (the req pictures trap): every importable source file Godot can see (no .gdignore above it) must have
++   <file>.import, its dest_files must exist under .godot/imported, and the .md5 beside them must hold the source's current md5.
++   A file never imported, or changed after the last import (e.g. req_pictures.gd re-rendered the PNGs), is a FAIL: the export
++   would ship without it or with the old copy.
++2. Writes res://build_sha.txt (one line: the sha) so the build can name itself (CRV17 item 14 reads it; export_presets
++   include_filter already ships *.txt).
++
++Switch: on by default. REACH_CRV17B_PRECUT=off = the old cut (no check, no build_sha.txt) and is the red control.
++Usage: python3 tools/v70/cut/precut.py --root <game tree> [--sha <main sha>]   (exit 0 = ready to export, 1 = not)
++Fiction: a video game.
++"""
++import argparse, hashlib, os, re, subprocess, sys
++
++EXTS = {"png", "jpg", "jpeg", "webp", "svg", "tga", "bmp", "exr", "hdr", "ktx", "dds",
++        "glb", "gltf", "fbx", "obj", "blend", "wav", "ogg", "mp3", "ttf", "otf", "woff", "woff2", "fnt", "font"}
++SKIP_DIRS = {".godot", ".git", ".import"}
++
++
++def md5(p):
++    h = hashlib.md5()
++    with open(p, "rb") as f:
++        for b in iter(lambda: f.read(1 << 20), b""):
++            h.update(b)
++    return h.hexdigest()
++
++
++def sources(root):
++    for d, subs, files in os.walk(root):
++        if ".gdignore" in files:
++            subs[:] = []
++            continue
++        subs[:] = [s for s in subs if s not in SKIP_DIRS]
++        for f in files:
++            if f.rsplit(".", 1)[-1].lower() in EXTS:
++                yield os.path.join(d, f)
++
++
++def res_to_abs(root, res):
++    return os.path.join(root, res[len("res://"):]) if res.startswith("res://") else res
++
++
++def check_one(root, src):
++    imp = src + ".import"
++    rel = os.path.relpath(src, root)
++    if not os.path.isfile(imp):
++        return "NOIMPORT " + rel
++    t = open(imp, encoding="utf-8", errors="replace").read()
++    if re.search(r'^importer="(skip|keep)"', t, re.M):
++        return None
++    m = re.search(r"^dest_files=\[(.*)\]", t, re.M)
++    dests = re.findall(r'"([^"]+)"', m.group(1)) if m else []
++    if not dests:
++        return "NODEST " + rel
++    for dst in dests:
++        if not os.path.isfile(res_to_abs(root, dst)):
++            return "MISSING " + rel + " -> " + dst
++    base = re.match(r"(.*-[0-9a-f]{32})", dests[0])
++    md5p = res_to_abs(root, base.group(1) + ".md5") if base else ""
++    if not md5p or not os.path.isfile(md5p):
++        return "NOMD5 " + rel
++    sm = re.search(r'source_md5="([0-9a-f]+)"', open(md5p).read())
++    if not sm or sm.group(1) != md5(src):
++        return "STALE " + rel
++    return None
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--root", required=True)
++    ap.add_argument("--sha", default="")
++    ap.add_argument("--max-list", type=int, default=40)
++    a = ap.parse_args()
++    root = os.path.abspath(a.root)
++    if os.environ.get("REACH_CRV17B_PRECUT", "").strip().lower() == "off":
++        print("PRECUT off (REACH_CRV17B_PRECUT=off): no import check, no build_sha.txt")
++        return 0
++    bad, n = [], 0
++    if not os.path.isdir(os.path.join(root, ".godot", "imported")):
++        bad.append("NOIMPORTDIR .godot/imported (run godot --headless --import first)")
++    for s in sources(root):
++        n += 1
++        why = check_one(root, s)
++        if why:
++            bad.append(why)
++    sha = a.sha.strip()
++    if not sha:
++        try:
++            sha = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
++        except Exception:
++            sha = ""
++    if not re.fullmatch(r"[0-9a-f]{7,40}", sha):
++        bad.append("NOSHA (pass --sha <main sha>; no git HEAD in the tree)")
++    for b in bad[: a.max_list]:
++        print("PRECUT " + b)
++    if len(bad) > a.max_list:
++        print("PRECUT ... %d more" % (len(bad) - a.max_list))
++    if bad:
++        print("PRECUT FAIL sources=%d problems=%d (build_sha.txt not written)" % (n, len(bad)))
++        return 1
++    with open(os.path.join(root, "build_sha.txt"), "w", newline="\n") as f:
++        f.write(sha + "\n")
++    print("PRECUT PASS sources=%d build_sha.txt=%s" % (n, sha))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
