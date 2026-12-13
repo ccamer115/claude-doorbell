@@ -1,25 +1,43 @@
-# CRV17C K8: Costa's playtest notes n01-n31, status on v3 (cloud, 13 Dec ~18:30Z). Fiction: a video game.
-Tree read: 8d973774 + I5 stack (= v3 content, checked in CRV17C/I7) ; main 895bbfae adds shellair_v70 only (MAIN_895bbfae diff).
-Source of the note texts: every file I can read (CRV17B backlogs, CRV17C READMEs, N18/RB-G16_REPORT, FLYIN_HITCH, LIFTOFF_CHECK, sync branch to_claude1/to_claude2).
-**The note tracker itself is not on sync or in project files**, so 13 notes (n04, n05, n07, n12, n13, n19, n22-n26, n28, n30) have no text I can see. They are listed as UNKNOWN, not guessed. One paste of the tracker fills them.
-"In code" = checked in the tree, not taken from a README.
+# CRV17C K8: Costa's playtest notes n01-n34, status on v3 (cloud, 13 Dec ~18:55Z, v2 of this table). Fiction: a video game.
+Note text and tracker status/fixed_in: Claude1's tracker copy NOTES_n01_n34_2026-12-13T1820Z.md (this folder). "Covered by" and "In v3/main" are checked in the tree (8d973774 + I5 v3 content; main 895bbfae adds shellair_v70), not taken from READMEs.
+**Depends on wreckdig_v70 (stack-check d245499c, not in the v3 diff):** n29 and n33 rows below. Lanes Claude 2 must not touch are marked "hands off".
 
-| Note | What Costa saw (short) | Covered by | Gauge result (cloud) | In v3 / main, ON? | PC / laptop rows owed |
-|---|---|---|---|---|---|
-| n01, n02 | fly-in first-play hitch / stall | FLYIN_HITCH (flyhitch) | no 5-7 s stall on ac57a0e2; ~1.0 s first-play hitch -> 0.3 s (kinematic teleport sweep 423,540 -> 152 pairs); red sweep FAIL | in I5 stack (FLYIN_HITCH diff first in apply order), ON | PC first-play timing in the windowed build |
-| n03 | Drawbridge won't fly slower than 90 m/s | CRV17C B5 (no patch) | slow flight works on main: stallflight overwrites the old 0.4 x top floor; gauge B5 | already in main (stallflight_v69 + fl_01 folded) | dbstall50 pilot recovery stays OFF by design; PC hand check |
-| n06 | Flight -> Hover handover on VTOL craft | RB-G16 diff 01 (ruling 2A: only Z toggles) | (PC lane) | the Z-hover hint is in data/v69/flyin.json on 8d973774 (in code); full diff 01 status: PC's | PC row of RB-G16 |
-| n08 | survival clock runs during spawn / LAN unfreeze | N18 diff 02 | (PC lane) | in main 8d973774: dropin.holding_clock() in dropin.gd and crashobj.gd (in code) | - |
-| n09, n10 | liftoff tilt / upset on hover takeoff | hovertrim_v68 + tiltsafe_v68 (LIFTOFF_CHECK) | lab: 4 craft PASS, red notrim FAIL; **desert (CRV17C C1): Moth, Crossbow, Ballista, Trebuchet PASS, upsets 0; red 550 upsets** | in main, ON | 30 Hz row; real-art nose clearance at -68 deg pitch (C1 note) |
-| n11 | Crossbow / Ballista Shift boost too slow | RB-A25 patches (boost rows add_g 20, jerk 6 -> 15) | (PC lane) | falcon row present in data/v69/boost.json (in code) | boost FX: CRV17B 15 boostfx_v70, ON |
-| n14, n15, n16 | LAN polish: name tags float 2.5 m, parked checks too strict (vehnet seat, door gun) | N18 diff 03 | (PC lane) | in main 8d973774: Label3D parented to the soldier model (client_world.gd ~262), parked-or-landed-or-resting checks in vehnet.gd:273 and doorseat.gd:68 (in code) | - |
-| n17 | Firebase auto turrets must fire and show on the joiner | CRV17C B4 (parked), CRV17 2 aatgt_v70 | in-process gauge PASS (missile turns 23 deg on target); pair row SKIP (no turrets without art) | aatgt_v70 in v3, ON | laptop/PC pair with Anvil art (B4) |
-| n18 | storm lightning stutter | N18 diff 04 / 04F (PC has it), CRV17B 12 stormwarm_v70 | stormwarm gauge (CRV17B 12) | 04F: PC lane, NOT in main 895bbfae (no strike_near in storm_view.gd, in code); stormwarm_v70 in v3, ON | n18 laptop ABAB (L7 runbook) |
-| n20 | LAN joiner snaps back on respawn; rifle hits refused after death | CRV17C B2 respawnsync_v70 | HOSTKILL OK with switch off (lan_17 holds); LOCAL row: OFF FAIL, ON PASS | in v3, ON | real pair row on PC |
-| n21 | LAN joiner fps 1 near the Warthog | CRV17C B3 (gauge only) | lan_15f fix holds; no remainder | fix in main (vehnet _kinematic never freezes a VehicleBody3D) | laptop joiner fps row near a Warthog |
-| n27 | Bull vs aircraft too weak (Trebuchet 70 -> 57 after 5 shells) | SHELLAIR_V70 (main 895bbfae), CRV17C B6 gauge | ON: 70 -> 50 -> 30 -> 10 -> 0, down on shell 4; x1.0 reproduces Costa's 57 | in main 895bbfae, ON | PC hand check |
-| n29 | enemy wrecks bounce instead of settling | wreckdig_v70 (STACK_CHECK), CRV17C B7, K9 follow-up | B7: every craft type in a class table; per-type gauge | wreckdig: in the 5 pm stack lane (STACK_CHECK step 6), NOT in the v3 diff (no fps/v70/wreckdig in the v3 tree, in code) | small-craft bounce numbers (B7 bounce sim / K9) |
-| n31 | Low / High graphics setting (1600x900 soft) | PC runner (B1 removed 17:08Z) | - | PC lane, not in v3 | PC timing before the default |
-| n04, n05, n07, n12, n13, n19, n22, n23, n24, n25, n26, n28, n30 | UNKNOWN: text not in any file this thread can read | - | - | - | send the tracker lines |
+| Note | Costa's note (short) | Tracker | Covered by (cloud work) | Gauge result (cloud) | In v3 / main, ON? | Rows still owed |
+|---|---|---|---|---|---|---|
+| n01 | Drop-in spawns far away, not high up | open | FLYIN_HITCH (hitch only) | first-play hitch ~1.0 s -> 0.3 s, red sweep FAIL. The spawn place/height itself is NOT addressed | flyhitch in v3, ON | the spawn-height ask needs its own item |
+| n02 | Reached base in 5-7 s, not ~40 s (check the 40 s math) | open | FLYIN_HITCH timeline | no 5-7 s stall left; the 40 s estimate was not re-derived | - | re-derive the 40 s figure (design/PM) |
+| n03 | Drawbridge won't fly slower than 90 m/s | open | CRV17C B5 | slow flight works on main (old 0.4 x top floor overridden by stallflight) | main | PC hand check |
+| n04 | No stall when climbing | fixed (G16_0935) | - | - | main | - |
+| n05 | Nose down: no speed gain | fixed (G16_0935) | - | - | main | - |
+| n06 | Flight -> hover: altitude locks, momentum lost | fixed (G16_0935, Z-only) | - | - | main (Z-hover hint in flyin data, in code) | - |
+| n07 | Drawbridge exit teleports to the back | fixed (bayexit) | - | - | main | - |
+| n08 | Survival clock starts only on leaving the vehicle | prog (G16b) | N18 diff 02 | - | main 8d973774: dropin.holding_clock() in code | PC confirm |
+| n09 | Trebuchet: hold Space, dies within a second | open | hovertrim_v68 + tiltsafe_v68 (LIFTOFF_CHECK, CRV17C C1) | **desert: Trebuchet hover PASS, upsets 0**; lab 4/4 PASS; red notrim FAIL (515-550 upsets) | main, ON | 30 Hz row; PC hand check with real art |
+| n10 | Small MAD flyers: Space tap, camera pans down, blows up | open | same as n09 | **desert: Moth, Crossbow, Ballista PASS, upsets 0** | main, ON | same |
+| n11 | Crossbow forward flight tops out ~30 m/s | open (awaiting word) | RB-A25 boost rows; CRV17B 15 boostfx_v70 | - | boost rows on main (falcon row in boost.json, in code); boostfx in v3 ON | PC hand check |
+| n12 | Delete the big gray survival turrets | fixed | - | - | main | - |
+| n13 | Firebase turrets should have different real weapons | fixed | - | - | main | - |
+| n14 | LAN: joiner vanishes when entering a vehicle | open (awaiting word) | N18 diff 03 / land-lan-3 | - | main: parked-or-landed-or-resting checks (vehnet.gd:273), in code | real LAN pair |
+| n15 | LAN: joiners refused seats / pad vehicles; door gun | open | N18 diff 03; CRV17C E4 seatrace_v70 | E4 gauge (E4 folder) | main + E4 in v3 ON | real LAN pair |
+| n16 | LAN: host name tag missing on the joiner | open | N18 diff 03 | - | main: Label3D parented to the soldier model (client_world.gd ~262), in code | real LAN pair |
+| n17 | LAN: Firebase auto turrets fire and show on the joiner | open | CRV17 2 aatgt_v70, CRV17C B4 (parked) | in-process PASS (missile turns 23 deg); pair SKIP (no turrets without art) | aatgt in v3, ON | laptop/PC pair with Anvil art |
+| n18 | Storm stutter on the laptop | open | 04F (PC), CRV17B 12 stormwarm_v70 | stormwarm gauge | 04F NOT in main 895bbfae (PC lane); stormwarm in v3 ON | laptop ABAB |
+| n19 | Hitch when an Amalgam ship explodes | fixed | - | - | main | - |
+| n20 | LAN: joiner snaps back on respawn; hits refused after death | open | CRV17C B2 respawnsync_v70 | LOCAL row OFF FAIL / ON PASS; HOSTKILL OK | v3, ON | real LAN pair |
+| n21 | LAN: joiner fps ~1 near the Warthog | open | CRV17C B3 (gauge only) | lan_15f fix holds, no remainder | main | laptop joiner row near a Warthog |
+| n22 | Hover on ground: hold Ctrl 3 s to shut engines off | prog (engoff_01) | G16_REGPACK engoff | engoff PASS 7/7; red FAIL | main (afebea85) | PC hand check |
+| n23 | Drawbridge / Crossbow forward flight weak (~50 m/s, stalls) | prog (fl_01) | G16_REGPACK oomph | oomph x3 PASS; red FAIL | main | PC hand check |
+| n24 | Hover belly hit at 25 m/s does no damage | prog (fl_01) | G16_REGPACK hithover | hithover x2 PASS; red FAIL | main | PC hand check |
+| n25 | Flight: nose-down ground touch backs the craft up (assist) | prog (fl_01) | G16_REGPACK hitplane | hitplane x2 PASS; red FAIL | main | PC hand check |
+| n26 | Buy menu shows old pictures | prog (buy_01/02 on PC) | hands off (buy menu) | stack check: cards hidden until pictures are rendered | PC lane | PC |
+| n27 | Bull vs aircraft too weak (70 -> 57 after 5 shells) | prog | SHELLAIR_V70, CRV17C B6 | ON: down on shell 4; x1.0 reproduces 57 | main 895bbfae, ON | PC hand check |
+| n28 | Trebuchet lags when flying low | prog | hands off (lowfly) | - | - | owner thread |
+| n29 | Enemy wrecks bounce instead of settling | prog | **wreckdig_v70 (stack-check d245499c)**, CRV17C B7 | B7: every craft type in a class table, gauge per type | **NOT in the v3 diff** (no fps/v70/wreckdig in the v3 tree) | lands with stack-check; PC |
+| n30 | Gunner seat (gunship chin guns) | prog | hands off (gunner seat) | - | - | owner thread |
+| n31 | Low / High graphics setting | prog | PC runner (B1 removed) | - | PC lane, not in v3 | PC timing |
+| n32 | Drawbridge stall speed 50 m/s | prog (approved 17:34Z) | CRV17C B5 dbstall50_v70 | B5 gauge | v3, ON (data/v70/dbstall50.json true; pilot recovery part OFF by design) | PC hand check |
+| n33 | Small craft bounce too high (~8 m) | prog (bounce sim) | B7 bounce sim / K9, **on wreckdig_v70** | pending B7 bounce-sim report | not in v3 | K9 rerun after the B7 data diff |
+| n34 | City building doors and windows open and passable | prog (elsewhere) | another thread | - | - | owner thread |
 
-Also seen while building this (not tied to a note number): CRV-02 review fixes A1 remotewatch_v70 (a joiner far from the host keeps its ground; real LAN pair ON PASS / red FAIL) and A6 netlast_v70 (a remote no longer sticks one pose behind), both in v3, ON.
+Count: 8 fixed (tracker), 18 with cloud work mapped here, 4 hands-off lanes (n26, n28, n30, n31 PC), 2 open asks with no item yet (n01 spawn height, n02 the 40 s figure).
+Also in v3 from the CRV-02 review (no note number): A1 remotewatch_v70 (a joiner far from the host keeps its ground; real LAN pair ON PASS / red FAIL), A6 netlast_v70 (a remote no longer sticks one pose behind).
