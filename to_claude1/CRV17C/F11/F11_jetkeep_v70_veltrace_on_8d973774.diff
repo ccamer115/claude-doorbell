@@ -1,0 +1,260 @@
+diff --git a/data/v70/jetkeep.json b/data/v70/jetkeep.json
+new file mode 100644
+index 0000000..9fed527
+--- /dev/null
++++ b/data/v70/jetkeep.json
+@@ -0,0 +1,6 @@
++{
++  "_comment": "JETKEEP (CRV17C F11, 13 Dec 2026). Read only by fps/v70/jetkeep/jetkeep.gd. Env REACH_JETKEEP_V70=on|off wins. jetkeep_v70: while ZKEEP2 (zkeep2_v67, folded ON) is still bending a craft's HOVER-exit travel onto its nose, jetstall_v66's velocity line (fwd x speed + sink) uses that travel instead of the bare nose. Off: jetstall rebuilt the velocity along the nose every tick, so for every jet with a HOVER mode (Lance/sabre, Bombard/longsword, seraph, space banshee, gigas) zkeep2's kept travel was thrown away, and on the desert STALLFLIGHT's first tick took that nose velocity as its state (measured: 0.1 deg off the nose vs the Drawbridge's 35.7 deg, kept ~40 deg). Only the velocity's direction changes; speed, sink and the nose drop are as before. Fiction: a video game.",
++  "flags": {
++    "jetkeep_v70": true
++  }
++}
+diff --git a/fps/v66/bfflight/jetstall.gd b/fps/v66/bfflight/jetstall.gd
+index 6463175..9f462bc 100644
+--- a/fps/v66/bfflight/jetstall.gd
++++ b/fps/v66/bfflight/jetstall.gd
+@@ -130,7 +130,10 @@ static func tick(c, dt: float) -> void:
+ 	c.set_meta("jetstall_v66", sink)
+ 	if lf < 1.0:
+ 		stats.stalled_ticks = int(stats.stalled_ticks) + 1
+-	c.velocity = fwd * float(c.plane_speed) + Vector3.DOWN * sink
++	var path: Vector3 = fwd
++	if (c as Object).has_meta("zkeep2_dir") and load("res://fps/v70/jetkeep/jetkeep.gd").on():   # CRV17C F11 JETKEEP (jetkeep_v70): keep ZKEEP2's HOVER-exit travel while it bends onto the nose
++		path = ((c as Object).get_meta("zkeep2_dir") as Vector3).normalized()
++	c.velocity = path * float(c.plane_speed) + Vector3.DOWN * sink
+ 	# the nose drops toward the ground while the wings do not carry the craft (about the world axis that turns the nose straight down, whatever the
+ 	# bank, so an inverted craft's nose drops too; never past nose_floor_deg down; the roll is left as it is)
+ 	var pitch_deg := rad_to_deg(asin(clampf(fwd.y, -1.0, 1.0)))
+diff --git a/fps/v70/jetkeep/jetkeep.gd b/fps/v70/jetkeep/jetkeep.gd
+new file mode 100644
+index 0000000..8302b90
+--- /dev/null
++++ b/fps/v70/jetkeep/jetkeep.gd
+@@ -0,0 +1,22 @@
++## JETKEEP (jetkeep_v70, CRV17C F11, 13 Dec 2026). Fiction: a video game. The one reader of res://data/v70/jetkeep.json.
++## on(): env REACH_JETKEEP_V70=on|off wins, else the data flag (default true). Read once.
++extends RefCounted
++
++const PATH := "res://data/v70/jetkeep.json"
++
++static var _on := -1
++
++
++static func on() -> bool:
++	if _on < 0:
++		var env := OS.get_environment("REACH_JETKEEP_V70").to_lower()
++		if env == "on" or env == "off":
++			_on = 1 if env == "on" else 0
++		else:
++			_on = 0
++			var f := FileAccess.open(PATH, FileAccess.READ)
++			if f != null:
++				var dd = JSON.parse_string(f.get_as_text())
++				if dd is Dictionary and bool((dd.get("flags", {}) as Dictionary).get("jetkeep_v70", false)):
++					_on = 1
++	return _on == 1
+diff --git a/fps/v70/veltrace/veltrace.gd b/fps/v70/veltrace/veltrace.gd
+new file mode 100644
+index 0000000..57604b6
+--- /dev/null
++++ b/fps/v70/veltrace/veltrace.gd
+@@ -0,0 +1,81 @@
++## VELTRACE (CRV17C F11, 13 Dec 2026): a gauge-only recorder of the plane tick's velocity layers (fps/vehicles/flight_plane.gd). Fiction: a video game.
++## Off unless env REACH_VELTRACE=1 (then flight_plane.gd calls mark() after each layer; off = one static bool test a layer, nothing else).
++## Every layer below is an OVERWRITER: it sets c.velocity from its own state (nose, travel, sink, its own velocity state) without reading the
++## incoming c.velocity (stallflight reads it only on its first tick or after a contact). So in one tick, an earlier layer that changed the
++## velocity followed by a later layer that changed it again = the earlier result was thrown away (a clobber), unless the pair is a known,
++## designed supersede (SUPERSEDES). Prints VELTRACE-ORDER (the order seen), VELTRACE-PAIR lines and a VELTRACE-SUMMARY every report_ticks ticks.
++extends RefCounted
++
++const ORDER := ["base", "zkeep2", "flyfeel", "jetstall", "boost", "stallflight", "landing"]
++## designed supersedes (the later layer is meant to replace the earlier one's result): "earlier>later" -> why
++static var SUPERSEDES := {
++	"base>zkeep2": "zkeep2 keeps the HOVER exit travel instead of the nose (its purpose)",
++	"base>flyfeel": "FLYFEEL travel replaces the nose line (its purpose)",
++	"base>jetstall": "jetstall adds the stall sink to the nose line (rebuilds nose x speed itself)",
++	"base>stallflight": "STALLFLIGHT's velocity state replaces throttle x top (Costa 5 Dec ruling)",
++	"zkeep2>stallflight": "STALLFLIGHT replaces every older flight layer while it applies",
++	"flyfeel>stallflight": "STALLFLIGHT replaces every older flight layer while it applies",
++	"jetstall>stallflight": "STALLFLIGHT replaces every older flight layer while it applies (old_pre/old_post undo jetstall's nose push)",
++	"base>landing": "the supported descent replaces flight below 0.3 m/s",
++}
++
++static var on := OS.get_environment("REACH_VELTRACE") == "1"
++static var report_ticks := int(OS.get_environment("REACH_VELTRACE_EVERY")) if OS.get_environment("REACH_VELTRACE_EVERY").is_valid_int() else 120
++static var _tick_id := -1
++static var _last := Vector3.ZERO
++static var _changed: Array = []
++static var pairs: Dictionary = {}     ## "a>b" -> count
++static var active: Dictionary = {}    ## layer -> ticks it changed the velocity
++static var seen_order: Array = []
++static var ticks := 0
++
++
++static func mark(c, layer: String) -> void:
++	var v: Vector3 = c.velocity
++	if layer == "begin":
++		_flush()
++		ticks += 1
++		_changed = []
++		_last = v
++		return
++	if layer not in seen_order:
++		seen_order.append(layer)
++	if layer == "base" or not v.is_equal_approx(_last):
++		_changed.append(layer)
++		active[layer] = int(active.get(layer, 0)) + 1
++	_last = v
++
++
++static func _flush() -> void:
++	if _changed.size() >= 2:
++		for i in range(_changed.size() - 1):
++			var k := "%s>%s" % [_changed[i], _changed[i + 1]]
++			pairs[k] = int(pairs.get(k, 0)) + 1
++	_changed = []
++	if ticks > 0 and ticks % report_ticks == 0:
++		report()
++
++
++## zkeep2 > jetstall is a clobber unless JETKEEP (jetkeep_v70) makes jetstall build on zkeep2's travel (then it adds only the sink)
++static func _designed(k: String) -> bool:
++	if k == "zkeep2>jetstall":
++		return load("res://fps/v70/jetkeep/jetkeep.gd").on() and not SUPERSEDES.is_empty()
++	return SUPERSEDES.has(k)
++
++
++static func clobbers() -> Dictionary:
++	var out := {}
++	for k in pairs:
++		if not _designed(k):
++			out[k] = pairs[k]
++	return out
++
++
++static func report() -> void:
++	print("VELTRACE-ORDER %s" % " > ".join(PackedStringArray(seen_order)))
++	print("VELTRACE-ACTIVE %s" % JSON.stringify(active))
++	for k in pairs:
++		var why := String(SUPERSEDES.get(k, "jetkeep_v70: jetstall keeps zkeep2's travel and adds only the sink"))
++		print("VELTRACE-PAIR %s x%d %s" % [k, int(pairs[k]), ("designed: " + why) if _designed(k) else "CLOBBER"])
++	var cl := clobbers()
++	print("VELTRACE-SUMMARY ticks %d, %d pair kind(s), %d clobber kind(s) %s" % [ticks, pairs.size(), cl.size(), JSON.stringify(cl)])
+diff --git a/fps/vehicles/flight_plane.gd b/fps/vehicles/flight_plane.gd
+index 3a5fd23..ff72d08 100644
+--- a/fps/vehicles/flight_plane.gd
++++ b/fps/vehicles/flight_plane.gd
+@@ -17,6 +17,7 @@ const S4FixV67 := preload("res://fps/v67/s4fix/s4fix.gd")
+ const NoHandoverV68 := preload("res://fps/v68/nohandover/nohandover.gd")
+ const SeatV58 := preload("res://fps/v58/seat_v58.gd")
+ const FlyFeelV65 := preload("res://fps/v65/flyfeel/flyfeel.gd")
++const VelTrace := preload("res://fps/v70/veltrace/veltrace.gd")   # CRV17C F11: gauge-only velocity layer recorder (env REACH_VELTRACE=1; off: one bool test a layer)
+ 
+ 
+ static func step(c, dt: float, cmd: Dictionary) -> void:
+@@ -164,14 +165,21 @@ static func step(c, dt: float, cmd: Dictionary) -> void:
+ 		c.plane_speed = move_toward(c.plane_speed,desired_speed,accel*dt)
+ 		# Arcade translation follows the physical nose each step. Collision can
+ 		# remove speed; it never introduces conserved sideways momentum.
++		if VelTrace.on: VelTrace.mark(c,"begin")
+ 		c.velocity = -c.global_basis.z*c.plane_speed
+-		S4FixV67.zkeep2_travel(c,dt)   # V68 ZKEEP2 (zkeep2_v67): just out of HOVER the craft keeps its travel; the wings' lift bends the path onto the nose
++		if VelTrace.on: VelTrace.mark(c,"base")
++		S4FixV67.zkeep2_travel(c,dt)
++		if VelTrace.on: VelTrace.mark(c,"zkeep2")   # V68 ZKEEP2 (zkeep2_v67): just out of HOVER the craft keeps its travel; the wings' lift bends the path onto the nose
+ 		if ff_on:FlyFeelV65.travel(c,dt)   # V65 FLYFEEL: boost-turn bleed; the hull moves along its travel (the nose when the slide is off)
++		if VelTrace.on: VelTrace.mark(c,"flyfeel")
+ 		StallV69.old_pre(c)   # V69 STALLFLIGHT v1.4h: remember the attitude of the hull before the old stall rule (off: nothing)
+ 		if c.flight_state=="flight": BFJetStallV66.tick(c,dt)   # V66 BFFLIGHT (jetstall_v66): below stall speed the wings stop carrying it: it sinks, the nose drops, a dive buys speed back
++		if VelTrace.on: VelTrace.mark(c,"jetstall")
+ 		StallV69.old_post(c)   # V69 STALLFLIGHT v1.4h: the nose push of the old stall rule is taken back while stall flight flies the craft (off: nothing)
+ 		BoostV69.flight(c,dt,cmd)   # V69 BOOST (boost_v69): while the boost burns, ask STALLFLIGHT for this craft's extra push along the nose (off: nothing)
++		if VelTrace.on: VelTrace.mark(c,"boost")
+ 		StallV69.travel(c,dt,cmd)   # V69 STALLFLIGHT (stallflight_v69): the velocity is a real state (weight, lift, drag, thrust, stall) instead of throttle x top speed along the nose (off: nothing)
++		if VelTrace.on: VelTrace.mark(c,"stallflight")
+ 		if c.flight_state=="landing" and c.plane_speed<0.3 and c.global_basis.y.dot(Vector3.UP)>0.995:
+ 			var landing_pose: Transform3D = landing.pose
+ 			var gap: float = c.global_position.y-landing_pose.origin.y
+@@ -179,6 +187,7 @@ static func step(c, dt: float, cmd: Dictionary) -> void:
+ 			if c.craft_anim != null and c.craft_anim.get("legs") != null and not (c.craft_anim.legs as Array).is_empty() and float(c.craft_anim.g) < 0.995 and gap > 0.5:
+ 				c.velocity = Vector3.ZERO   # V58 FIXMISC: hold the supported descent until the legs are fully down (they stroke for gear_move_s); never touch down on stowed legs
+ 			c.flight_message = "LANDING · supported descent"
++		if VelTrace.on: VelTrace.mark(c,"landing")
+ 	var old_velocity: Vector3 = c.velocity
+ 	if crawling and c.occupied and c.flight_state=="flight" and not c.pose_clear(c.global_transform):
+ 		c.v58_depenetrate()   # V58 CRAFT (nostuck_v58)
+diff --git a/tests/v70veltrace/veltrace_gauge.gd b/tests/v70veltrace/veltrace_gauge.gd
+new file mode 100644
+index 0000000..cb6b701
+--- /dev/null
++++ b/tests/v70veltrace/veltrace_gauge.gd
+@@ -0,0 +1,68 @@
++extends "res://tests/v69stallflight/stallflight.gd"
++## CRV17C F11 VELTRACE gauge (13 Dec 2026). Fiction: a video game. Run with env REACH_VELTRACE=1 (the recorder in fps/vehicles/flight_plane.gd).
++##   REACH_VELTRACE=1 godot --headless --fixed-fps 60 --path . --script res://tests/v70veltrace/veltrace_gauge.gd -- --arm=vt_demo --craft=<id>
++##   REACH_VELTRACE=1 godot ... -- --arm=vt_latent --craft=sabre
++## The rig is tests/v69stallflight's (the game's own craft controller, seated, flown by the game's tick). Each arm prints the order of the velocity
++## layers, every pair of layers that both changed the velocity in one tick (designed or CLOBBER) and one verdict line VELTRACE-<ARM>: PASS|FAIL.
++##   vt_demo    the demo path (desert, stall flight on): 6 s level at full lever, 6 s climb at 30 deg, 6 s at lever 0: PASS = 0 clobbers.
++##   vt_entry   the demo path: a jet with a HOVER mode (sabre, longsword) leaves HOVER with its travel 40 deg below the nose: the travel must reach
++##              STALLFLIGHT (craft moves > 5 deg off its nose over 6 ticks). The one real clobber found: jetstall rebuilt the velocity on the nose
++##              (fixed by jetkeep_v70). Red: REACH_JETKEEP_V70=off -> FAIL (0.1 deg).
++##   vt_latent  the detector itself, off the desert (stall flight off): with REACH_JETKEEP_V70=off it must SEE zkeep2 > jetstall as a CLOBBER
++##              (PASS = seen); with jetkeep on it must see none (PASS = clean).
++## Red for the list: REACH_VELTRACE_CONTROL=nosupersede (no designed-supersede list: every pair counts) -> vt_demo FAIL.
++
++const VT := preload("res://fps/v70/veltrace/veltrace.gd")
++
++
++func _run() -> void:
++	if not arm.begins_with("vt_"):
++		await super._run()
++		return
++	await _f(2)
++	if OS.get_environment("REACH_VELTRACE") != "1":
++		print("VELTRACE-%s: FAIL (run with REACH_VELTRACE=1)" % arm.to_upper())
++		quit(2)
++		return
++	if OS.get_environment("REACH_VELTRACE_CONTROL") == "nosupersede":
++		VT.SUPERSEDES.clear()
++	SF.reset()
++	SF.override = sets.duplicate()
++	if arm == "vt_demo":   # (a craft row with no art in this tree flies with a null model: the plane tick's last line errors after every layer ran; the trace is complete)
++		await spawn(3000.0, 185.0, 0.0, 0.0, 1.0)
++		await _f(360)
++		await spawn(3000.0, 185.0, 30.0, 0.0, 1.0)
++		await _f(360)
++		await spawn(3000.0, 120.0, 0.0, 0.0, 0.0)
++		await _f(360)
++		VT.report()
++		var cl := VT.clobbers()
++		var ok: bool = cl.is_empty() and int(VT.ticks) > 900
++		print("VELTRACE-VT_DEMO[%s]: %s (%d ticks, active %s, clobbers %s)" % [craft_id, "PASS" if ok else "FAIL", int(VT.ticks), JSON.stringify(VT.active), JSON.stringify(cl)])
++		quit(0 if ok else 1)
++	elif arm == "vt_latent" or arm == "vt_entry":
++		if arm == "vt_latent":
++			game.desert_v66 = false   # the hangar maps: stall flight is desert-only, the older layers fly the craft
++		var c := await spawn(3000.0, 185.0, 0.0, 0.0, 1.0)
++		var kept: Vector3 = (-(c as Node3D).global_basis.z).rotated(Vector3.RIGHT, deg_to_rad(-40.0)).normalized()   # HOVER exit travel 40 deg below the nose
++		c.velocity = kept * float(c.plane_speed if float(c.plane_speed) > 1.0 else 150.0)   # leaving HOVER with this travel: the game's own entry (flight_model.gd zkeep2_enter) keeps it
++		c.was_plane_mode = false
++		var p0: Vector3 = c.global_position
++		await _f(6)
++		var moved: Vector3 = c.global_position - p0
++		var ang := rad_to_deg(moved.normalized().angle_to(-(c as Node3D).global_basis.z))
++		VT.report()
++		var seen: bool = VT.clobbers().has("zkeep2>jetstall")
++		var jk: bool = load("res://fps/v70/jetkeep/jetkeep.gd").on()
++		if arm == "vt_entry":   # the demo path: does the HOVER exit travel reach STALLFLIGHT's first tick (which takes c.velocity as its state)?
++			var ok_e: bool = ang > 5.0
++			print("VELTRACE-VT_ENTRY[%s]: %s (desert, stall flight on: over 6 ticks the craft moved %.1f deg off its nose; zkeep2 kept ~40 deg: %s)" % [craft_id, "PASS" if ok_e else "FAIL", ang, "kept travel survives" if ok_e else "kept travel thrown away"])
++			quit(0 if ok_e else 1)
++			return
++		var ok_l: bool = (not seen and ang > 5.0) if jk else seen
++		print("VELTRACE-VT_LATENT[%s]: %s (jetkeep %s, zkeep2 > jetstall clobber %s; over 6 ticks the craft moved %.1f deg off its nose (zkeep2 asks about 40 deg, bending back at its own rate): %s)" % [
++			craft_id, "PASS" if ok_l else "FAIL", "on" if jk else "off", "SEEN" if seen else "not seen", ang, "kept travel thrown away" if ang < 5.0 else "kept travel survives"])
++		quit(0 if ok_l else 1)
++	else:
++		print("VELTRACE-%s: FAIL (unknown arm)" % arm.to_upper())
++		quit(2)
