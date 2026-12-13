@@ -1,0 +1,197 @@
+diff --git a/data/v70/lifecount.json b/data/v70/lifecount.json
+new file mode 100644
+index 00000000..9facb9f0
+--- /dev/null
++++ b/data/v70/lifecount.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 LIFECOUNT (CRV17C M3 = J10, MONDAY): the host puts each joiner's death count (mod 8) and a 'counter present' bit in the spare flag bits of that joiner's player record, so a host-side kill from full hit points inside one snapshot (hp 100 > 0 > 100) is still seen by the joiner. Reader fps/v70/lifecount/lifecount.gd. Default ON; PLAY_SAFE.bat sets REACH_LIFECOUNT_V70=off (records byte-identical to before, joiner reads hp as before). Env wins. Fiction: a video game.",
++ "flags": {
++  "lifecount_v70": true
++ }
++}
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 3c883d26..5fc4821a 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -127,6 +127,7 @@ var shots_rx_n := 0                   ## joiner: every SHOT drawn (= shots_rx.si
+ var _rx_order: Array = []             ## joiner, ring on: shots_rx's ids in arrival order (oldest dropped first)
+ var hits_out := 0                     ## joiner: HIT claims sent
+ var my_hp := -1.0                     ## joiner: the host's last word on my hit points (-1: none yet)
++var my_lives := -1                    ## joiner, V70 LIFECOUNT (M3): the host's death counter in my record (-1: none yet)
+ var deaths_seen := 0                   ## joiner: deaths the host reported (hp back to full)
+ var dmg_taken := 0.0                  ## joiner: damage the host's rounds did to me (applied to the game's own vitals)
+ var _srv_tick := 0                    ## joiner: the host tick of the newest snapshot, and when it came (to age a bolt)
+@@ -658,7 +659,7 @@ func _capture() -> Dictionary:
+ 	for pid in remotes:
+ 		var r: Dictionary = remotes[pid]
+ 		if is_instance_valid(r.body):
+-			w[int(r.net_id)] = _rec_player(r.body, float(r.get("hp", 100.0)))
++			w[int(r.net_id)] = _rec_player(r.body, float(r.get("hp", 100.0)), load("res://fps/v70/lifecount/lifecount.gd").bits(int(r.get("deaths", 0))))   # V70 LIFECOUNT (M3): + the death counter bits (0 when off)
+ 	for nm in held:
+ 		if is_instance_valid(held[nm].body):
+ 			w[int(held[nm].nid)] = _rec_player(held[nm].body, float(held[nm].hp))      # a held body stays in the world (it stands where it was)
+@@ -713,8 +714,8 @@ static func _gun_of(s: Node) -> String:
+ 	return "assault_rifle"
+ 
+ 
+-func _rec_player(p: CharacterBody3D, hp := 100.0) -> PackedInt32Array:
+-	var f := C.F_ALIVE | (C.F_CROUCH if bool(p.get("crouched")) else 0) | (0 if p.is_on_floor() else C.F_AIRBORNE)
++func _rec_player(p: CharacterBody3D, hp := 100.0, lbits := 0) -> PackedInt32Array:
++	var f := lbits | C.F_ALIVE | (C.F_CROUCH if bool(p.get("crouched")) else 0) | (0 if p.is_on_floor() else C.F_AIRBORNE)
+ 	var pitch: float = p.eye.rotation.x if p.get("eye") != null else 0.0
+ 	return C.make(p.global_position, p.rotation.y, pitch, p.velocity, hp, 0, f)
+ 
+@@ -994,7 +995,7 @@ func _client_snap(r) -> void:
+ 		var rec: PackedInt32Array = w[nid]
+ 		if int(nid) == own:
+ 			_reconcile(rec, ack_in)
+-			_own_hp(float(rec[C.R_HP]))
++			_own_hp(float(rec[C.R_HP]), load("res://fps/v70/lifecount/lifecount.gd").read(int(rec[C.R_FLG])))   # V70 LIFECOUNT (M3): + the host's death counter (-1: none)
+ 			continue
+ 		var seen_rec: PackedInt32Array = (_c_noted.get(nid, PackedInt32Array()) as PackedInt32Array) if netlast else (base.get(nid, PackedInt32Array()) as PackedInt32Array)   # V70 A6FIX netlast_v70 (Astra #8)
+ 		if netlast:
+@@ -1462,14 +1463,23 @@ func _hit_check(r: Dictionary, c: Dictionary) -> String:
+ 
+ 
+ ## joiner: the host's word on my hit points: a drop is damage to the game's own vitals (its own death and return to the start, as for any hit)
+-func _own_hp(hp: float) -> void:
++func _own_hp(hp: float, lives := -1) -> void:
++	if lives >= 0:   # V70 LIFECOUNT (M3): the host's death counter decides host-side deaths (a kill from full hp inside one snapshot included)
++		var was := my_lives
++		my_lives = lives
++		if was >= 0 and lives != was and game.get("vitals") != null:
++			dmg_taken += maxf(my_hp, 0.0)
++			deaths_seen += 1
++			my_hp = hp
++			game.vitals.damage(100000.0, "Enemy fire")
++			return
+ 	if load("res://fps/v70/respawnsync/respawnsync.gd").hold_hp(self, hp):   # V70 RESPAWNSYNC: after my own respawn, no hp drop until the host's record is full again
+ 		return
+ 	if my_hp >= 0.0 and hp < my_hp - 0.01 and game.get("vitals") != null:
+ 		var d := my_hp - hp
+ 		dmg_taken += d
+ 		game.vitals.damage(d, "Enemy fire")
+-	elif my_hp >= 0.0 and my_hp < 99.9 and hp >= 99.9 and game.get("vitals") != null:
++	elif lives < 0 and my_hp >= 0.0 and my_hp < 99.9 and hp >= 99.9 and game.get("vitals") != null:   # V70 LIFECOUNT: with the counter, full hp again is a heal, not a death
+ 		# the host's copy of my body died (its hp is back to full, the body at the start): my own game dies the same death, so both stand at the start
+ 		dmg_taken += my_hp
+ 		deaths_seen += 1
+@@ -1490,6 +1500,7 @@ func _client_relink() -> void:
+ 	host_ack_in = 0
+ 	clock_off = INF
+ 	my_hp = -1.0
++	my_lives = -1   # V70 LIFECOUNT (M3)
+ 	_srv_tick = 0
+ 
+ 
+diff --git a/fps/v70/lifecount/lifecount.gd b/fps/v70/lifecount/lifecount.gd
+new file mode 100644
+index 00000000..f7292083
+--- /dev/null
++++ b/fps/v70/lifecount/lifecount.gd
+@@ -0,0 +1,59 @@
++## V70 LIFECOUNT (lifecount_v70, CRV17C M3; J10 finding, B2 leftover). MONDAY item, not for the 13 Dec cut.
++## Before: the host keeps a joiner's hit points; a kill sets them back to 100 and moves the host's copy to the respawn spot in the same tick. The
++## joiner learns hp only from snapshots and spots a host-side death only as "my hp was under 99.9 and is now full", so a kill from FULL hp inside
++## one snapshot (one big hit, or several rounds between two snapshots, or a lost wound snapshot) is never seen: no death on the joiner's screen,
++## no death count, and reconcile drags its body to the respawn spot.
++## On: the host writes, in that joiner's player record flags, bit 7 = "counter present" and bits 4-6 = its death count mod 8 (bits 0-3 are
++## F_ALIVE/F_CROUCH/F_TRIGGER/F_AIRBORNE; proxies read flags by mask). The flags byte rides the snapshot delta against the acked snapshot, so a
++## lost packet is re-sent until acked: +1 byte per death per client, 0 in steady state, no new message type. The joiner treats a changed counter
++## as the host's word that it died, and no longer guesses a death from "hp back to full" when the counter is present.
++## Mixed builds: a host without the counter sends bit 7 clear (the joiner keeps the old hp guess); a joiner without it ignores the bits.
++## OFF (either side) = exactly the old records / the old reading. Default ON in data/v70/lifecount.json; env REACH_LIFECOUNT_V70=off wins.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/lifecount.json"
++const F_LIVES_ON := 128      ## record flag bit 7: the counter below is present
++const LIVES_SHIFT := 4       ## record flag bits 4-6: deaths mod 8
++static var override := -1    ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_LIFECOUNT_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("lifecount_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++
++
++## host: the flag bits for a joiner's record (0 when off: the record is byte-identical to before)
++static func bits(deaths: int) -> int:
++	if not on():
++		return 0
++	return F_LIVES_ON | ((deaths & 7) << LIVES_SHIFT)
++
++
++## joiner: the counter in my own record, or -1 when the host sent none (or this side is off)
++static func read(flags: int) -> int:
++	if not on() or (flags & F_LIVES_ON) == 0:
++		return -1
++	return (flags >> LIVES_SHIFT) & 7
+diff --git a/tests/v70fullkill/ri_fullkill.gd b/tests/v70fullkill/ri_fullkill.gd
+index bd67558a..80d78575 100644
+--- a/tests/v70fullkill/ri_fullkill.gd
++++ b/tests/v70fullkill/ri_fullkill.gd
+@@ -9,7 +9,8 @@ extends SceneTree
+ ##   SPLITONE  the host lands 60 + 60 in the same frame from full hp (two rounds inside one snapshot). Must die once.  today: FAIL (the repro)
+ ## Each row also reports where the joiner stands 3 s later: in the failing rows the host's copy went to the respawn spot, the joiner's game
+ ## never died, and reconcile drags the joiner there with no death (no death screen, no death count, hp never dropped).
+-## Run: tests/v70fullkill/run_pair.sh. Exit 0 = PASS (all rows OK). On v3 today: FAIL FULLONE, SPLITONE; TWOSNAP OK.
++## Run: tests/v70fullkill/run_pair.sh [off]. Exit 0 = PASS (all rows OK). On v3 without M3: FAIL FULLONE, SPLITONE; TWOSNAP OK.
++## M3 (lifecount_v70): ON = PASS; red REACH_LIFECOUNT_V70=off = FAIL FULLONE, SPLITONE. Mixed builds (LC_HOST=off or LC_JOIN=off): TWOSNAP must stay OK.
+ const K := preload("res://tests/v67net/keys.gd")
+ const L := preload("res://fps/v67/net/loader.gd")
+ const B := preload("res://fps/v67/net/boot.gd")
+@@ -80,7 +81,7 @@ func _run() -> void:
+ 	s.chat_line.connect(func(l): if not bool(l.mine) and String(l.text).begins_with("#"): lines_rx.append(String(l.text)))
+ 	var w = B.world
+ 	var RS = load("res://fps/v70/respawnsync/respawnsync.gd")
+-	print("FULLKILL %s up: switch %s" % [L.mode(), "on" if RS.on() else "off"])
++	print("FULLKILL %s up: respawnsync %s, lifecount %s" % [L.mode(), "on" if RS.on() else "off", "on" if load("res://fps/v70/lifecount/lifecount.gd").on() else "off"])
+ 	if L.is_host():
+ 		var th := Time.get_ticks_msec()
+ 		while (s.roster.size() < 2 or w.remotes.is_empty()) and Time.get_ticks_msec() - th < 120000:
+diff --git a/tests/v70fullkill/run_pair.sh b/tests/v70fullkill/run_pair.sh
+index 221afe5a..997b124f 100644
+--- a/tests/v70fullkill/run_pair.sh
++++ b/tests/v70fullkill/run_pair.sh
+@@ -1,12 +1,14 @@
+ #!/usr/bin/env bash
+-# V70 FULLKILL pair: host + joiner on localhost (headless). CRV17C J10 repro (no switch: the gauge fails today on purpose). Fiction: a video game.
++# V70 FULLKILL pair: host + joiner on localhost (headless). CRV17C J10 repro, M3 gauge for lifecount_v70.
++# Arg "off" = red control (REACH_LIFECOUNT_V70=off on both). Mixed builds: LC_HOST=off or LC_JOIN=off sets the switch on one side only. Fiction: a video game.
+ G=${GODOT:-godot}; cd "$(dirname "$0")/../.."
+ PORT=${RS_PORT:-24910}
++if [ "$1" = "off" ]; then LC_HOST=off; LC_JOIN=off; fi
+ 
+-REACH_NET_V67=host REACH_NET_PORT_V67=$PORT REACH_NET_NAME_V67=Host timeout 320 $G --headless --path . -s res://tests/v70fullkill/ri_fullkill.gd > /tmp/fk_host.log 2>&1 &
++REACH_LIFECOUNT_V70=${LC_HOST:-} REACH_NET_V67=host REACH_NET_PORT_V67=$PORT REACH_NET_NAME_V67=Host timeout 320 $G --headless --path . -s res://tests/v70fullkill/ri_fullkill.gd > /tmp/fk_host.log 2>&1 &
+ HP=$!
+ sleep 8
+-REACH_NET_V67=join REACH_NET_PORT_V67=$PORT REACH_NET_CODE_V67=127.0.0.1:$PORT REACH_NET_NAME_V67=Joiner timeout 320 $G --headless --path . -s res://tests/v70fullkill/ri_fullkill.gd > /tmp/fk_join.log 2>&1
++REACH_LIFECOUNT_V70=${LC_JOIN:-} REACH_NET_V67=join REACH_NET_PORT_V67=$PORT REACH_NET_CODE_V67=127.0.0.1:$PORT REACH_NET_NAME_V67=Joiner timeout 320 $G --headless --path . -s res://tests/v70fullkill/ri_fullkill.gd > /tmp/fk_join.log 2>&1
+ JR=$?
+ wait $HP
+ grep -h "^FULLKILL" /tmp/fk_host.log /tmp/fk_join.log
