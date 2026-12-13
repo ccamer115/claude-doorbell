@@ -11,7 +11,7 @@ A5. F5: G16 rules RED (watchdog, boot) while cut+smoke are GREEN; diagnose why, 
 A6. Any smaller finding in CRV-02_REVIEW.md or CRV-02-Astra_REVIEW.md not yet covered by CRV17 items 1-17 or batch 2: list them with a 1-line verdict each and patch the real ones.
 
 ## B. Open tracker notes (logic-testable in the cloud)
-B1. n31: Low / High graphics setting (1600x900 looks soft): a menu/setting that changes the 3D pixel budget and render scale, default High unless perf says otherwise; PC timing before default.
+B1. REMOVED (n31 graphics Low/High is being built by the PC runner; skip).
 B2. n20: LAN joiner snaps back on respawn and rifle hits are refused after death: verify lan_17 on main, find any remainder.
 B3. n21: LAN joiner fps collapses near the Warthog (lan_15f says 1 to 134 fps): verify with a gauge, find any remainder.
 B4. n17: Firebase auto turrets must fire and show on the joiner (turrets_14 v2): verify with the 2-process pair from batch 2 item 16.
