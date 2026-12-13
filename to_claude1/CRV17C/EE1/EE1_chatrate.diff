@@ -1,0 +1,107 @@
+diff --git a/data/v70/chatrate.json b/data/v70/chatrate.json
+new file mode 100644
+index 00000000..a9b77b99
+--- /dev/null
++++ b/data/v70/chatrate.json
+@@ -0,0 +1,12 @@
++{
++ "_comment": "CRV17C EE1 (Claude2, 13 Dec 2026): chatrate_v70. P5 row 17 \"chat flood\" (2,050 lines relayed in 4 s). The host relays a joiner's T_CHAT_UP only within a per-joiner line bucket (rate_lines_s, bank_lines). Over it the line is dropped (not shown, not relayed) and counted; the sender gets one \"slow down\" line per notice_s. Reader fps/v70/chatrate/chatrate.gd. Default ON (Monday); env REACH_CHATRATE_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {
++  "chatrate_v70": true
++ },
++ "values": {
++  "rate_lines_s": 1.0,
++  "bank_lines": 6.0,
++  "notice_s": 5.0,
++  "_doc": "rate 1 line/s, bank 6 (six quick lines, then one a second). GUESSES; a typing player is far below."
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index 9de81e6e..8f414893 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -553,6 +553,12 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			var text := r.utf8(256).strip_edges().substr(0, 200)
+ 			if not r.ok or text == "":
+ 				return
++			var crw: String = load("res://fps/v70/chatrate/chatrate.gd").why(from, now_ms())   # CRV17C EE1 (chatrate_v70): a per-joiner line budget (off: "")
++			if crw != "":
++				if crw == "drop+notice":
++					say("NETCHAT host: dropping lines from %s (peer %d): too many too fast" % [String(roster[from].name), from])
++					_send_chat_line(from, {"from": 1, "name": host_name, "text": "(too many lines too fast: some were not sent)", "seq": 0, "mine": false, "rt_ms": -1}, 0)
++				return
+ 			chat_seq += 1
+ 			var line := {"from": from, "name": String(roster[from].name), "text": text, "seq": chat_seq, "mine": false, "rt_ms": -1}
+ 			say("NETCHAT host rx from %s (peer %d) seq %d: %s" % [line.name, from, chat_seq, text])
+diff --git a/fps/v70/chatrate/chatrate.gd b/fps/v70/chatrate/chatrate.gd
+new file mode 100644
+index 00000000..c3bda81c
+--- /dev/null
++++ b/fps/v70/chatrate/chatrate.gd
+@@ -0,0 +1,65 @@
++## CRV17C EE1 chatrate_v70: P5 row 17 "chat flood" (2,050 lines relayed in 4 s). Fiction: a video game.
++## The host relays a joiner's T_CHAT_UP only within a per-joiner line bucket (rate_lines_s, bank_lines). Over it the line is dropped (not shown, not relayed) and counted; the sender gets one "slow down" line per notice_s.
++## data/v70/chatrate.json flags.chatrate_v70 (default ON); env REACH_CHATRATE_V70=on|off wins (read on every call; =off is the red, the old code exactly).
++extends RefCounted
++
++const PATH := "res://data/v70/chatrate.json"
++const NAME := "chatrate_v70"
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++static func count(k: String, n := 1) -> void:
++	stats[k] = int(stats.get(k, 0)) + n
++
++
++## Token bucket keyed in `store`: refills at rate per second up to bank (starts full); takes up to `want`, returns what it took.
++static func take(store: Dictionary, key: String, rate: float, bank: float, want: float, now_ms: int) -> float:
++	var b = store.get(key)
++	if not (b is Array):
++		b = [bank, now_ms]
++	var lvl := minf(bank, float(b[0]) + rate * float(now_ms - int(b[1])) / 1000.0)
++	var got := clampf(want, 0.0, maxf(lvl, 0.0))
++	store[key] = [lvl - got, now_ms]
++	return got
++
++static var _b := {}
++static var _note := {}
++
++## session T_CHAT_UP on the host: "" = relay it; "drop" = over the joiner's line budget (not shown, not relayed); "drop+notice" = also tell the sender once.
++static func why(from: int, now_ms: int) -> String:
++	if not on():
++		return ""
++	if take(_b, str(from), val("rate_lines_s", 1.0), val("bank_lines", 6.0), 1.0, now_ms) >= 1.0:
++		return ""
++	count("dropped")
++	if now_ms >= int(_note.get(from, 0)):
++		_note[from] = now_ms + int(val("notice_s", 5.0) * 1000.0)
++		return "drop+notice"
++	return "drop"
++
++
++## a link that left: its budget goes with it (a rejoin is a new link anyway)
++static func forget(from: int) -> void:
++	_b.erase(str(from))
++	_note.erase(from)

@@ -1,0 +1,101 @@
+diff --git a/data/v70/seatgun.json b/data/v70/seatgun.json
+new file mode 100644
+index 00000000..6f8c5806
+--- /dev/null
++++ b/data/v70/seatgun.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "CRV17C EE1 (Claude2, 13 Dec 2026): seatgun_v70. CC1/M1 LOW-1 \"heavy gun per vehicle, not per seat\". airclaim counts a vehicle's heavy gun for a seat only if that seat fires it: a shell gun (rounds_cfg) from driver or gunner; a Warthog rocket row from the gunner only (hog_v58.gd:350); a salvo profile or the Vulture's missiles from the driver only. passenger / commander / dummy / nuke rows get none. Reader fps/v70/seatgun/seatgun.gd. Default ON (Monday); env REACH_SEATGUN_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {
++  "seatgun_v70": true
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v70/airclaim/airclaim.gd b/fps/v70/airclaim/airclaim.gd
+index 32f444b5..43b32e31 100644
+--- a/fps/v70/airclaim/airclaim.gd
++++ b/fps/v70/airclaim/airclaim.gd
+@@ -99,8 +99,9 @@ static func heavy_gun(v, role: String) -> Dictionary:
+ 	var rate := 0.0
+ 	if v == null or not is_instance_valid(v) or role.begins_with("troop_"):
+ 		return {"raw": 0.0, "rate": 0.0}
++	var SG = load("res://fps/v70/seatgun/seatgun.gd")   # CRV17C EE1 (seatgun_v70): a heavy gun counts only for the seat that fires it (off: every non-troop seat)
+ 	var rc = v.get("rounds_cfg")   # vehicle_v58: a shell gun on an arc (Scorpion, Wraith, Cobra ...)
+-	if rc is Dictionary and not (rc as Dictionary).is_empty():
++	if rc is Dictionary and not (rc as Dictionary).is_empty() and SG.fires(role, "shell"):
+ 		var tid: String = String(v._tid()) if v.has_method("_tid") else String(v.get("actor_id"))
+ 		raw = maxf(raw, float(VehDmg.shell_spec(tid).get("damage", 0.0)))
+ 		raw = maxf(raw, float((rc as Dictionary).get("vd_damage", 0.0)))
+@@ -109,16 +110,16 @@ static func heavy_gun(v, role: String) -> Dictionary:
+ 	var hog = v.get("hog")   # rover_v58: a variant's turret weapon row (rocket burst damage)
+ 	# CC1/M1 fix: only the ROCKET row is a heavy gun; the Gauss round reaches a craft as player_round "small" (hog_v58.gd:462), never "heavy",
+ 	# and its row has no damage (the old default 120 let a Gauss Warthog forge heavy 120 x SHELLAIR)
+-	if hog != null and is_instance_valid(hog) and hog.get("weapon") is Dictionary and String((hog.get("weapon") as Dictionary).get("kind", "gauss")) == "rocket":
++	if hog != null and is_instance_valid(hog) and hog.get("weapon") is Dictionary and String((hog.get("weapon") as Dictionary).get("kind", "gauss")) == "rocket" and SG.fires(role, "rocket"):
+ 		var w: Dictionary = hog.get("weapon")
+ 		raw = maxf(raw, float(w.get("damage", 120.0)))
+ 		rate = maxf(rate, float(w.get("rate", 0.0)))
+-	if ResourceLoader.exists("res://fps/v66/gunlook/salvo.gd"):   # J-97 a bound rocket salvo (none bound today)
++	if ResourceLoader.exists("res://fps/v66/gunlook/salvo.gd") and SG.fires(role, "pilot"):   # J-97 a bound rocket salvo (none bound today)
+ 		var p: Dictionary = load("res://fps/v66/gunlook/salvo.gd").profile(v)
+ 		if not p.is_empty():
+ 			raw = maxf(raw, float(p.get("damage", 160.0)))
+ 			rate = maxf(rate, 1.0 / maxf(float(p.get("interval_s", 0.11)), 0.01))
+-	if ResourceLoader.exists("res://fps/v66/vulghost/vulguns.gd"):   # the Vulture's bay missiles (heavy shell_hit)
++	if ResourceLoader.exists("res://fps/v66/vulghost/vulguns.gd") and SG.fires(role, "pilot"):   # the Vulture's bay missiles (heavy shell_hit)
+ 		var VG = load("res://fps/v66/vulghost/vulguns.gd")
+ 		if VG.on() and VG.handles(v):
+ 			raw = maxf(raw, VG.v("missile_damage"))
+diff --git a/fps/v70/seatgun/seatgun.gd b/fps/v70/seatgun/seatgun.gd
+new file mode 100644
+index 00000000..eba2a26a
+--- /dev/null
++++ b/fps/v70/seatgun/seatgun.gd
+@@ -0,0 +1,47 @@
++## CRV17C EE1 seatgun_v70: CC1/M1 LOW-1 "heavy gun per vehicle, not per seat". Fiction: a video game.
++## airclaim counts a vehicle's heavy gun for a seat only if that seat fires it: a shell gun (rounds_cfg) from driver or gunner; a Warthog rocket row from the gunner only (hog_v58.gd:350); a salvo profile or the Vulture's missiles from the driver only. passenger / commander / dummy / nuke rows get none.
++## data/v70/seatgun.json flags.seatgun_v70 (default ON); env REACH_SEATGUN_V70=on|off wins (read on every call; =off is the red, the old code exactly).
++extends RefCounted
++
++const PATH := "res://data/v70/seatgun.json"
++const NAME := "seatgun_v70"
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++static func count(k: String, n := 1) -> void:
++	stats[k] = int(stats.get(k, 0)) + n
++
++## airclaim.heavy_gun: may a joiner in seat `role` fire this kind of heavy gun? kind = "shell" (rounds_cfg), "rocket" (Warthog row), "pilot" (salvo / Vulture bays).
++## Off: true (the vehicle's gun for every non-troop seat, as before).
++static func fires(role: String, kind: String) -> bool:
++	if not on():
++		return true
++	match kind:
++		"shell":
++			return role in ["driver", "gunner"]
++		"rocket":
++			return role == "gunner"
++		"pilot":
++			return role == "driver"
++	return false

@@ -1,0 +1,91 @@
+diff --git a/data/v70/salvobank.json b/data/v70/salvobank.json
+new file mode 100644
+index 00000000..13b4d43b
+--- /dev/null
++++ b/data/v70/salvobank.json
+@@ -0,0 +1,10 @@
++{
++ "_comment": "CRV17C EE1 (Claude2, 13 Dec 2026): salvobank_v70. CC1 LOW L4 / M1 LOW-3 \"M2 refuses claims after a 3.6 s freeze\". M2's per-craft heavy limit (12 in any 1 s window) refused the start of the next salvo when a freeze bunched two salvos together. On: per craft a token bucket instead: refills at per_craft()/s, holds bank_x x per_craft() (two salvos). A forged steady flood is still held to 12/s. Reader fps/v70/salvobank/salvobank.gd. Default ON (Monday); env REACH_SALVOBANK_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {
++  "salvobank_v70": true
++ },
++ "values": {
++  "bank_x": 2.0,
++  "_doc": "bank_x 2 = two 12-tube salvos bunched by a freeze."
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 52ea4275..dca0cc44 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -1273,7 +1273,8 @@ func _airhit_rate_why(from: int, cls: String, i: int) -> String:
+ 	var e2: bool = load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit")
+ 	var SC = load("res://fps/v70/salvoclaim/salvoclaim.gd")
+ 	if e2 and cls == "heavy" and SC.on():
+-		if not _rate(from, "airhit_heavy@%d" % i, SC.per_craft()):
++		var SB = load("res://fps/v70/salvobank/salvobank.gd")   # CRV17C EE1 (salvobank_v70): per-craft bucket with a two-salvo bank (off: M2's 1 s window)
++		if not (SB.fits(from, i, SC.per_craft(), now_ms()) if SB.on() else _rate(from, "airhit_heavy@%d" % i, SC.per_craft())):
+ 			return "too many heavy claims on one craft"
+ 		if not _rate(from, "airhit_heavy_all", SC.per_joiner()):
+ 			return "too many heavy claims"
+diff --git a/fps/v70/salvobank/salvobank.gd b/fps/v70/salvobank/salvobank.gd
+new file mode 100644
+index 00000000..900c31fc
+--- /dev/null
++++ b/fps/v70/salvobank/salvobank.gd
+@@ -0,0 +1,54 @@
++## CRV17C EE1 salvobank_v70: CC1 LOW L4 / M1 LOW-3 "M2 refuses claims after a 3.6 s freeze". Fiction: a video game.
++## M2's per-craft heavy limit (12 in any 1 s window) refused the start of the next salvo when a freeze bunched two salvos together. On: per craft a token bucket instead: refills at per_craft()/s, holds bank_x x per_craft() (two salvos). A forged steady flood is still held to 12/s.
++## data/v70/salvobank.json flags.salvobank_v70 (default ON); env REACH_SALVOBANK_V70=on|off wins (read on every call; =off is the red, the old code exactly).
++extends RefCounted
++
++const PATH := "res://data/v70/salvobank.json"
++const NAME := "salvobank_v70"
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++static func count(k: String, n := 1) -> void:
++	stats[k] = int(stats.get(k, 0)) + n
++
++
++## Token bucket keyed in `store`: refills at rate per second up to bank (starts full); takes up to `want`, returns what it took.
++static func take(store: Dictionary, key: String, rate: float, bank: float, want: float, now_ms: int) -> float:
++	var b = store.get(key)
++	if not (b is Array):
++		b = [bank, now_ms]
++	var lvl := minf(bank, float(b[0]) + rate * float(now_ms - int(b[1])) / 1000.0)
++	var got := clampf(want, 0.0, maxf(lvl, 0.0))
++	store[key] = [lvl - got, now_ms]
++	return got
++
++static var _b := {}
++
++## survnet._airhit_rate_why with M2 on: true = this heavy claim on craft i fits the per-craft bucket (refill per_craft/s, bank bank_x x per_craft).
++## Replaces M2's 1 s sliding window for the per-craft row only; the per-joiner row is unchanged.
++static func fits(from: int, i: int, per_craft: float, now_ms: int) -> bool:
++	if take(_b, "%d|%d" % [from, i], per_craft, per_craft * val("bank_x", 2.0), 1.0, now_ms) >= 1.0:
++		return true
++	count("refused")
++	return false

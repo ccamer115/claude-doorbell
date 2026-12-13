@@ -1,0 +1,99 @@
+diff --git a/data/v70/hitbudget.json b/data/v70/hitbudget.json
+new file mode 100644
+index 00000000..6b54a7e9
+--- /dev/null
++++ b/data/v70/hitbudget.json
+@@ -0,0 +1,11 @@
++{
++ "_comment": "CRV17C EE1 (Claude2, 13 Dec 2026): hitbudget_v70. P5 row 5 \"forged soldier hits\" (150 a claim x 24/s = 3,600 dmg/s, code read). A joiner's T_HIT on a soldier pays from a per-joiner damage bucket (base damage before the part multiplier, as the claim carries it). Legit: assault rifle 12 / 0.115 s = 104/s, chaingun ~154/s; rate 300, bank 450. Reader fps/v70/hitbudget/hitbudget.gd. Default ON (Monday); env REACH_HITBUDGET_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {
++  "hitbudget_v70": true
++ },
++ "values": {
++  "rate_dmg_s": 300.0,
++  "bank_dmg": 450.0,
++  "_doc": "rate 300 = ~2 x the fastest legal fire (AR 104/s, LRV chaingun ~154/s); bank 450 = three 150 claims at once (lag bunching)."
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index b540bb35..ca9379f5 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -1397,7 +1397,9 @@ func _host_hit(from: int, sb) -> void:
+ 	var victim = _soldier_by_nid(int(c.nid))
+ 	if why == "" and victim != null:
+ 		var part := String(c.part) if String(c.part) in ["head", "torso", "arm", "leg"] else "torso"
+-		victim.take_damage(minf(float(c.dmg), float(L.value("hit_dmg_max", 150.0))), part, (r.body as Node3D).global_position, -1000, "net_" + String(c.gun))
++		var hdmg: float = load("res://fps/v70/hitbudget/hitbudget.gd").pay(from, minf(float(c.dmg), float(L.value("hit_dmg_max", 150.0))), now_ms())   # CRV17C EE1 (hitbudget_v70): a per-joiner damage bucket (off: as claimed)
++		if hdmg > 0.0:
++			victim.take_damage(hdmg, part, (r.body as Node3D).global_position, -1000, "net_" + String(c.gun))
+ 		var d = game.get("soldiers")
+ 		if d != null and d.get("stats") != null:
+ 			d.stats.hits = int(d.stats.get("hits", 0)) + 1
+diff --git a/fps/v70/hitbudget/hitbudget.gd b/fps/v70/hitbudget/hitbudget.gd
+new file mode 100644
+index 00000000..37777ffc
+--- /dev/null
++++ b/fps/v70/hitbudget/hitbudget.gd
+@@ -0,0 +1,60 @@
++## CRV17C EE1 hitbudget_v70: P5 row 5 "forged soldier hits" (150 a claim x 24/s = 3,600 dmg/s, code read). Fiction: a video game.
++## A joiner's T_HIT on a soldier pays from a per-joiner damage bucket (base damage before the part multiplier, as the claim carries it). Legit: assault rifle 12 / 0.115 s = 104/s, chaingun ~154/s; rate 300, bank 450.
++## data/v70/hitbudget.json flags.hitbudget_v70 (default ON); env REACH_HITBUDGET_V70=on|off wins (read on every call; =off is the red, the old code exactly).
++extends RefCounted
++
++const PATH := "res://data/v70/hitbudget.json"
++const NAME := "hitbudget_v70"
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++static func count(k: String, n := 1) -> void:
++	stats[k] = int(stats.get(k, 0)) + n
++
++
++## Token bucket keyed in `store`: refills at rate per second up to bank (starts full); takes up to `want`, returns what it took.
++static func take(store: Dictionary, key: String, rate: float, bank: float, want: float, now_ms: int) -> float:
++	var b = store.get(key)
++	if not (b is Array):
++		b = [bank, now_ms]
++	var lvl := minf(bank, float(b[0]) + rate * float(now_ms - int(b[1])) / 1000.0)
++	var got := clampf(want, 0.0, maxf(lvl, 0.0))
++	store[key] = [lvl - got, now_ms]
++	return got
++
++static var _b := {}
++
++## world._host_hit, after _hit_check passed: the damage this soldier claim pays (base damage, before the part multiplier).
++static func pay(from: int, dmg: float, now_ms: int) -> float:
++	if not on():
++		return dmg
++	var got := take(_b, str(from), val("rate_dmg_s", 300.0), val("bank_dmg", 450.0), dmg, now_ms)
++	if got < dmg:
++		count("over_dmg", int(round(dmg - got)))
++		count("clamped")
++	return got
++
++
++static func forget(from: int) -> void:
++	_b.erase(str(from))

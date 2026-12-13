@@ -1,0 +1,101 @@
+diff --git a/data/v70/blastbudget.json b/data/v70/blastbudget.json
+new file mode 100644
+index 00000000..5f2018df
+--- /dev/null
++++ b/data/v70/blastbudget.json
+@@ -0,0 +1,13 @@
++{
++ "_comment": "CRV17C EE1 (Claude2, 13 Dec 2026): blastbudget_v70. P5 row 3 \"forged blast / missile craft hits\" (913 / 1,140 raw/s paid). Per-joiner damage buckets for \"blast\" and \"missile\"/\"plasma\" craft claims, as smallbudget. missile: Elephant AA pod 4 x 180 then 8 s reload = 720 a burst, ~82 raw/s; blast: the joiner's own strike (missile salvo 6 x 260, capped 200 per claim, maybe 2 craft; cooldown 60 s). Reader fps/v70/blastbudget/blastbudget.gd. Default ON (Monday); env REACH_BLASTBUDGET_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {
++  "blastbudget_v70": true
++ },
++ "values": {
++  "missile_rate_raw_s": 120.0,
++  "missile_bank_raw": 1000.0,
++  "blast_rate_raw_s": 120.0,
++  "blast_bank_raw": 2400.0,
++  "_doc": "missile: rate 120 (1.5 x the AA pod average 82/s), bank 1000 (one 4 x 180 = 720 salvo + slack). blast: rate 120, bank 2400 (a strike missile salvo, 6 claims at the 200 cap, on 2 craft). GUESSES."
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 52ea4275..d64c537d 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -1260,7 +1260,12 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 	if raw > cap:
+ 		stats["airhit_capped"] = int(stats.get("airhit_capped", 0)) + 1
+ 	var nid: int = int(r.net_id)
+-	AirDmg.damage(game, craft, minf(raw, cap), cls, {"team": "unsc", "id": -2000 - nid, "label": label}, zone, lp if has_l else Vector3.INF)
++	var pay := minf(raw, cap)
++	pay = load("res://fps/v70/blastbudget/blastbudget.gd").pay(from, cls, pay, now_ms())   # CRV17C EE1 (blastbudget_v70): blast/missile/plasma claims from per-joiner buckets (off: as claimed)
++	if pay <= 0.0:
++		stats["airhit_budget_zero"] = int(stats.get("airhit_budget_zero", 0)) + 1
++		return
++	AirDmg.damage(game, craft, pay, cls, {"team": "unsc", "id": -2000 - nid, "label": label}, zone, lp if has_l else Vector3.INF)
+ 
+ 
+ ## The claim-rate checks of _host_airhit: "" = within the limits, else the refusal's reason. Craft index `i` (vehnet's list).
+diff --git a/fps/v70/blastbudget/blastbudget.gd b/fps/v70/blastbudget/blastbudget.gd
+new file mode 100644
+index 00000000..72230109
+--- /dev/null
++++ b/fps/v70/blastbudget/blastbudget.gd
+@@ -0,0 +1,57 @@
++## CRV17C EE1 blastbudget_v70: P5 row 3 "forged blast / missile craft hits" (913 / 1,140 raw/s paid). Fiction: a video game.
++## Per-joiner damage buckets for "blast" and "missile"/"plasma" craft claims, as smallbudget. missile: Elephant AA pod 4 x 180 then 8 s reload = 720 a burst, ~82 raw/s; blast: the joiner's own strike (missile salvo 6 x 260, capped 200 per claim, maybe 2 craft; cooldown 60 s).
++## data/v70/blastbudget.json flags.blastbudget_v70 (default ON); env REACH_BLASTBUDGET_V70=on|off wins (read on every call; =off is the red, the old code exactly).
++extends RefCounted
++
++const PATH := "res://data/v70/blastbudget.json"
++const NAME := "blastbudget_v70"
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++static func count(k: String, n := 1) -> void:
++	stats[k] = int(stats.get(k, 0)) + n
++
++
++## Token bucket keyed in `store`: refills at rate per second up to bank (starts full); takes up to `want`, returns what it took.
++static func take(store: Dictionary, key: String, rate: float, bank: float, want: float, now_ms: int) -> float:
++	var b = store.get(key)
++	if not (b is Array):
++		b = [bank, now_ms]
++	var lvl := minf(bank, float(b[0]) + rate * float(now_ms - int(b[1])) / 1000.0)
++	var got := clampf(want, 0.0, maxf(lvl, 0.0))
++	store[key] = [lvl - got, now_ms]
++	return got
++
++static var _b := {}
++
++## survnet._host_airhit, after every check passed: what this blast/missile/plasma claim pays. Other classes: unchanged.
++static func pay(from: int, cls: String, amount: float, now_ms: int) -> float:
++	if not on() or not (cls in ["blast", "missile", "plasma"]):
++		return amount
++	var k := "blast" if cls == "blast" else "missile"
++	var got := take(_b, "%d|%s" % [from, k], val(k + "_rate_raw_s", 120.0), val(k + "_bank_raw", 1000.0 if k == "missile" else 2400.0), amount, now_ms)
++	if got < amount:
++		count("over_raw", int(round(amount - got)))
++		count("clamped")
++	return got

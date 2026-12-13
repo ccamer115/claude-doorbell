@@ -1,0 +1,76 @@
+diff --git a/data/v70/renamelock.json b/data/v70/renamelock.json
+new file mode 100644
+index 00000000..8520766f
+--- /dev/null
++++ b/data/v70/renamelock.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "CRV17C EE1 (Claude2, 13 Dec 2026): renamelock_v70. P5 row 15 \"HELLO rename mid-game\" (renamed to \"Host 2\"). A second T_HELLO on a link already in the roster keeps the name it joined with (the token is kept too). A rejoin is a new link and still picks its name as before. Reader fps/v70/renamelock/renamelock.gd. Default ON (Monday); env REACH_RENAMELOCK_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {
++  "renamelock_v70": true
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index 9de81e6e..3dbcf8c9 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -486,7 +486,10 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				return
+ 			if nm == "":
+ 				nm = "Player %d" % roster.size()
+-			nm = _unique_name(nm, from, tok)   # 12 Dec: two machines with the same name get "Name 2" (a rejoin under a free name still finds its body)
++			if load("res://fps/v70/renamelock/renamelock.gd").on() and roster.has(from):   # CRV17C EE1 (renamelock_v70): a link already in the roster keeps its name (off: the asked name)
++				nm = load("res://fps/v70/renamelock/renamelock.gd").name_for(roster, from, nm)
++			else:
++				nm = _unique_name(nm, from, tok)   # 12 Dec: two machines with the same name get "Name 2" (a rejoin under a free name still finds its body)
+ 			roster[from] = {"name": nm, "token": tok} if HeldToken.on() else {"name": nm}
+ 			var w := buf(T_WELCOME)
+ 			w.put_u32(from)
+diff --git a/fps/v70/renamelock/renamelock.gd b/fps/v70/renamelock/renamelock.gd
+new file mode 100644
+index 00000000..3c4c2f23
+--- /dev/null
++++ b/fps/v70/renamelock/renamelock.gd
+@@ -0,0 +1,41 @@
++## CRV17C EE1 renamelock_v70: P5 row 15 "HELLO rename mid-game" (renamed to "Host 2"). Fiction: a video game.
++## A second T_HELLO on a link already in the roster keeps the name it joined with (the token is kept too). A rejoin is a new link and still picks its name as before.
++## data/v70/renamelock.json flags.renamelock_v70 (default ON); env REACH_RENAMELOCK_V70=on|off wins (read on every call; =off is the red, the old code exactly).
++extends RefCounted
++
++const PATH := "res://data/v70/renamelock.json"
++const NAME := "renamelock_v70"
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++static func count(k: String, n := 1) -> void:
++	stats[k] = int(stats.get(k, 0)) + n
++
++## session T_HELLO on the host: the name to use. A link already in the roster keeps the name it joined with (on); off: the asked name.
++static func name_for(roster: Dictionary, from: int, asked: String) -> String:
++	if on() and roster.has(from) and roster[from] is Dictionary and String(roster[from].get("name", "")) != "":
++		if asked != String(roster[from].name):
++			count("kept")
++		return String(roster[from].name)
++	return asked

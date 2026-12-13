@@ -1,0 +1,112 @@
+diff --git a/data/v70/inputflood.json b/data/v70/inputflood.json
+new file mode 100644
+index 00000000..b31efb24
+--- /dev/null
++++ b/data/v70/inputflood.json
+@@ -0,0 +1,11 @@
++{
++ "_comment": "CRV17C EE1 (Claude2, 13 Dec 2026): inputflood_v70. P5 row 19 \"input flood\" (2,560 records a frame, 344-498 ms host hitch). A joiner sends one T_INPUT per tick (60/s, up to 32 records each, mostly resent copies). On: T_INPUT packets from one joiner draw from a packet bucket (rate_pkts_s, bank_pkts); over it the packet is dropped before its records are read. The queue is also cut to 12 right where records are added (the old cut ran only on the host tick, so a flood grew the queue for a whole frame). Reader fps/v70/inputflood/inputflood.gd. Default ON (Monday); env REACH_INPUTFLOOD_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {
++  "inputflood_v70": true
++ },
++ "values": {
++  "rate_pkts_s": 120.0,
++  "bank_pkts": 40.0,
++  "_doc": "rate 120 packets/s = 2 x the joiner's 60 Hz send; bank 40 = a 650 ms freeze worth of packets arriving at once."
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index b540bb35..0eaee6a6 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -825,6 +825,8 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				var rm = remotes.get(from)
+ 				if rm == null:
+ 					return
++				if load("res://fps/v70/inputflood/inputflood.gd").drop(from, now_ms()):   # CRV17C EE1 (inputflood_v70): a per-joiner packet budget, checked before the records are read (off: false)
++					return
+ 				var ack: int = r.u32()
+ 				var n: int = r.count_u8(INPUT_REC_BYTES, 64)      # the joiner sends at most 32
+ 				if not r.ok:
+@@ -849,6 +851,7 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 								print("HGAP %d..%d lost" % [last_q + 1, int(rec.seq) - 1])
+ 						rm.q.append(rec)
+ 						last_q = int(rec.seq)
++				load("res://fps/v70/inputflood/inputflood.gd").trim(rm.q)   # CRV17C EE1 (inputflood_v70): the 12-input cut at once (off: only on the host tick)
+ 			T_ORDER:
+ 				var oid0: int = r.u32()
+ 				var squad: String = r.utf8(NET_STR_MAX)
+diff --git a/fps/v70/inputflood/inputflood.gd b/fps/v70/inputflood/inputflood.gd
+new file mode 100644
+index 00000000..c0dfe2c6
+--- /dev/null
++++ b/fps/v70/inputflood/inputflood.gd
+@@ -0,0 +1,67 @@
++## CRV17C EE1 inputflood_v70: P5 row 19 "input flood" (2,560 records a frame, 344-498 ms host hitch). Fiction: a video game.
++## A joiner sends one T_INPUT per tick (60/s, up to 32 records each, mostly resent copies). On: T_INPUT packets from one joiner draw from a packet bucket (rate_pkts_s, bank_pkts); over it the packet is dropped before its records are read. The queue is also cut to 12 right where records are added (the old cut ran only on the host tick, so a flood grew the queue for a whole frame).
++## data/v70/inputflood.json flags.inputflood_v70 (default ON); env REACH_INPUTFLOOD_V70=on|off wins (read on every call; =off is the red, the old code exactly).
++extends RefCounted
++
++const PATH := "res://data/v70/inputflood.json"
++const NAME := "inputflood_v70"
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++static func count(k: String, n := 1) -> void:
++	stats[k] = int(stats.get(k, 0)) + n
++
++
++## Token bucket keyed in `store`: refills at rate per second up to bank (starts full); takes up to `want`, returns what it took.
++static func take(store: Dictionary, key: String, rate: float, bank: float, want: float, now_ms: int) -> float:
++	var b = store.get(key)
++	if not (b is Array):
++		b = [bank, now_ms]
++	var lvl := minf(bank, float(b[0]) + rate * float(now_ms - int(b[1])) / 1000.0)
++	var got := clampf(want, 0.0, maxf(lvl, 0.0))
++	store[key] = [lvl - got, now_ms]
++	return got
++
++static var _b := {}
++
++## world.gd T_INPUT on the host, before the records are read: true = drop this packet (over the joiner's packet budget).
++static func drop(from: int, now_ms: int) -> bool:
++	if not on():
++		return false
++	if take(_b, str(from), val("rate_pkts_s", 120.0), val("bank_pkts", 40.0), 1.0, now_ms) >= 1.0:
++		return false
++	count("dropped")
++	return true
++
++
++## world.gd, right after records are added: the old 12-input cut, applied at once (on) instead of only on the next host tick.
++static func trim(q: Array) -> void:
++	if on():
++		while q.size() > 12:
++			q.pop_front()
++			count("trimmed")
++
++
++static func forget(from: int) -> void:
++	_b.erase(str(from))

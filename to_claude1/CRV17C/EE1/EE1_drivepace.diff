@@ -1,0 +1,110 @@
+diff --git a/data/v70/drivepace.json b/data/v70/drivepace.json
+new file mode 100644
+index 00000000..a8406b6d
+--- /dev/null
++++ b/data/v70/drivepace.json
+@@ -0,0 +1,14 @@
++{
++ "_comment": "CRV17C EE1 (Claude2, 13 Dec 2026): drivepace_v70. P5 row 8 \"vehicle speed hack\" (41 m/s on a 30 m/s car, x1.37). vehnet checks each drive state against top x 1.5 + 5 m/s (room for ramps, knocks, a mode the host has not seen). On: also the joiner's SUSTAINED horizontal pace over window_s of host time must stay under top x pace_x + pace_add_mps (+ descent x descent_x, so a long downhill run is not refused). A burst over it is still fine; a steady lie is refused like any other drive state (re-anchor + one correction). Reader fps/v70/drivepace/drivepace.gd. Default ON (Monday); env REACH_DRIVEPACE_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {
++  "drivepace_v70": true
++ },
++ "values": {
++  "window_s": 3.0,
++  "pace_x": 1.15,
++  "pace_add_mps": 2.0,
++  "descent_x": 1.0,
++  "ground_only": true,
++  "_doc": "window 3 s of host receive time (a 300 ms lag spike inflates a 3 s window by ~10 %, under the 15 %). pace_x 1.15 + 2 m/s; descent_x adds the window's height loss rate. Ground vehicles only (craft keep the old cap)."
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index 6a651855..83b4f21d 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -932,6 +932,8 @@ func _host_drive(from: int, b: StreamPeerBuffer) -> void:
+ 	var wall_why := ""   # DRIVEWALL_V70 (CRV17C E1): the move must not pass through the world or under the ground (off: the old speed/jump check only)
+ 	if (stt[2] as Vector3).length() <= vmax and jump <= vmax * dt_s + float(val("jump_slack_m", 2.5)) and DriveWallV70.on():
+ 		wall_why = DriveWallV70.check(v as Node3D, d.last_ok_pos, stt[0])
++	if wall_why == "" and (stt[2] as Vector3).length() <= vmax and jump <= vmax * dt_s + float(val("jump_slack_m", 2.5)):   # CRV17C EE1 (drivepace_v70): the sustained pace too (off: "")
++		wall_why = load("res://fps/v70/drivepace/drivepace.gd").why(d, stt[0], top, now, load("res://fps/v66/crash/airdmg.gd").is_craft(v))
+ 	if (stt[2] as Vector3).length() > vmax or jump > vmax * dt_s + float(val("jump_slack_m", 2.5)) or wall_why != "":
+ 		# refused. Consume the seq (an older in-flight state must not be judged again) and re-anchor on where the host's copy really is, which is
+ 		# where the correction will put the joiner: no extrapolation away from it, and the next state is judged from there, not from a stale pose.
+diff --git a/fps/v70/drivepace/drivepace.gd b/fps/v70/drivepace/drivepace.gd
+new file mode 100644
+index 00000000..d5577e8e
+--- /dev/null
++++ b/fps/v70/drivepace/drivepace.gd
+@@ -0,0 +1,70 @@
++## CRV17C EE1 drivepace_v70: P5 row 8 "vehicle speed hack" (41 m/s on a 30 m/s car, x1.37). Fiction: a video game.
++## vehnet checks each drive state against top x 1.5 + 5 m/s (room for ramps, knocks, a mode the host has not seen). On: also the joiner's SUSTAINED horizontal pace over window_s of host time must stay under top x pace_x + pace_add_mps (+ descent x descent_x, so a long downhill run is not refused). A burst over it is still fine; a steady lie is refused like any other drive state (re-anchor + one correction).
++## data/v70/drivepace.json flags.drivepace_v70 (default ON); env REACH_DRIVEPACE_V70=on|off wins (read on every call; =off is the red, the old code exactly).
++extends RefCounted
++
++const PATH := "res://data/v70/drivepace.json"
++const NAME := "drivepace_v70"
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++static func count(k: String, n := 1) -> void:
++	stats[k] = int(stats.get(k, 0)) + n
++
++## vehnet._host_drive, after the old speed/jump check passed: "" = take this state, else the refusal reason (vehnet then refuses it as any other
++## drive state: re-anchor on the host's copy, one correction). d = the drive row; it keeps the ACCEPTED states of the last window as [host ms, pos].
++## The pace is judged from the newest accepted state at least window_s old to this one, so it needs window_s of history first, and a lag spike
++## (states bunched on arrival) inflates it by at most spike / window_s. A refused state is not kept: a steady liar's accepted track moves at the limit.
++## top = the host's top speed for this vehicle (the old check's). craft = aircraft (skipped while ground_only).
++static func why(d: Dictionary, pos: Vector3, top: float, now_ms: int, craft: bool) -> String:
++	if not on() or (craft and val("ground_only", 1.0) > 0.5):
++		return ""
++	var h: Array = d.get("pace_h", [])
++	var win := int(val("window_s", 3.0) * 1000.0)
++	var a := -1
++	for k in range(h.size() - 1, -1, -1):
++		if now_ms - int(h[k][0]) >= win:
++			a = k
++			break
++	if a > 0:
++		h = h.slice(a)
++		a = 0
++	if a == 0:
++		var span := float(now_ms - int(h[0][0])) / 1000.0
++		var p0: Vector3 = h[0][1]
++		var flat := Vector2(pos.x - p0.x, pos.z - p0.z).length() / span
++		var drop := maxf(0.0, p0.y - pos.y) / span
++		var lim := top * val("pace_x", 1.15) + val("pace_add_mps", 2.0) + drop * val("descent_x", 1.0)
++		if flat > lim:
++			count("refused")
++			d["pace_h"] = h
++			return "pace %.1f m/s over %.1f s (limit %.1f)" % [flat, span, lim]
++	h.append([now_ms, pos])
++	d["pace_h"] = h
++	return ""
++
++
++## vehnet: a seat change starts a new history (a new driver)
++static func reset(d: Dictionary) -> void:
++	d.erase("pace_h")
