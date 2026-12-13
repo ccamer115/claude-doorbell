@@ -1,0 +1,128 @@
+diff --git a/fps/v69/flyin/flyin.gd b/fps/v69/flyin/flyin.gd
+index b5e40022..35288610 100644
+--- a/fps/v69/flyin/flyin.gd
++++ b/fps/v69/flyin/flyin.gd
+@@ -214,7 +214,11 @@ func _seat_and_launch() -> bool:
+ 	var dm = craft.get("dropmode_v65")
+ 	if dm != null and dm.has_method("set_mode"):
+ 		dm.set_mode(craft, "flight", "fly-in")
+-	craft.global_transform = start_xf
++	var old_xf: Transform3D = craft.global_transform
++	_warp(craft, start_xf)
++	for px in craft.get_children():   # its craft-proxy stand-ins (CraftProxyV66 / CraftProxyHoverV68) jump with it, not swept behind it
++		if px is CharacterBody3D:
++			_warp(px, start_xf * (old_xf.affine_inverse() * (px as Node3D).global_transform))
+ 	start_speed = float(FL.value("start_mps", 115.0))
+ 	craft.set("velocity", -basis.z * start_speed)
+ 	craft.set("landed", false)
+@@ -224,14 +228,53 @@ func _seat_and_launch() -> bool:
+ 	craft.set("throttle", clampf(float(FL.value("start_throttle", 0.0)) if float(FL.value("start_throttle", 0.0)) > 0.0 else start_speed / t_max, 0.0, 1.0))
+ 	craft.reset_physics_interpolation()
+ 	if game.get("possession") != null and game.possession.seat == craft:
+-		(game.player as Node3D).global_transform = craft.get("seat_anchor").global_transform
++		_warp(game.player as Node3D, craft.get("seat_anchor").global_transform)
+ 		(game.player as Node3D).reset_physics_interpolation()
++	var us0 := Time.get_ticks_usec()
++	var n_sync := _resync_parked(game)
++	_say("parked bodies placed without a sweep: %d (%.1f ms)" % [n_sync, float(Time.get_ticks_usec() - us0) / 1000.0])
+ 	start_dist = Vector2(p.x - home.origin.x, p.z - home.origin.z).length()
+ 	start_agl = p.y - _ground(p.x, p.z, p.y)
+ 	last_pos = p
+ 	return true
+ 
+ 
++## A teleport of a kinematic body is read by the physics server as one tick of motion: its shapes are swept along the whole jump (pad -> start,
++## ~8 km) for the next step, which pairs them with every shape on the way. Set as STATIC for the move (the server places a static body at once),
++## then back to KINEMATIC (first_time_kinematic: no motion to sweep).
++static func _warp(b: Node3D, xf: Transform3D) -> void:
++	if not (b is PhysicsBody3D) or not b.is_inside_tree() or FL.control() == "sweep" \
++			or PhysicsServer3D.body_get_mode((b as PhysicsBody3D).get_rid()) != PhysicsServer3D.BODY_MODE_KINEMATIC:
++		b.global_transform = xf
++		return
++	var rid := (b as PhysicsBody3D).get_rid()
++	PhysicsServer3D.body_set_mode(rid, PhysicsServer3D.BODY_MODE_STATIC)
++	b.global_transform = xf
++	PhysicsServer3D.body_set_mode(rid, PhysicsServer3D.BODY_MODE_KINEMATIC)
++
++
++## The same sweep waits in every kinematic body that was moved while the physics server was off (menu / load): the parked survival craft
++## (Dragonflies, pooled craft at their pool slots) and their proxies still sit at their old server place (often 0,0,0), km from their node.
++## The first play step would sweep them all the way (~127k broadphase pairs, the 2nd half of the first-tick hitch). Place them at once.
++static func _resync_parked(root: Node) -> int:
++	if FL.control() == "sweep" or root == null:
++		return 0
++	var n := 0
++	var stack: Array = [root]
++	while not stack.is_empty():
++		var nd: Node = stack.pop_back()
++		stack.append_array(nd.get_children())
++		if nd is PhysicsBody3D:
++			var rid := (nd as PhysicsBody3D).get_rid()
++			if PhysicsServer3D.body_get_mode(rid) != PhysicsServer3D.BODY_MODE_KINEMATIC:
++				continue
++			var srv: Transform3D = PhysicsServer3D.body_get_state(rid, PhysicsServer3D.BODY_STATE_TRANSFORM)
++			if srv.origin.distance_to((nd as Node3D).global_position) > 20.0:
++				_warp(nd as Node3D, (nd as Node3D).global_transform)
++				n += 1
++	return n
++
++
+ # ---- every tick ------------------------------------------------------------------------------------------------------------------------------------------
+ 
+ func _tick(dt: float) -> void:
+diff --git a/tests/v70flyhitch/ri_flyhitch.gd b/tests/v70flyhitch/ri_flyhitch.gd
+new file mode 100644
+index 00000000..a6404c14
+--- /dev/null
++++ b/tests/v70flyhitch/ri_flyhitch.gd
+@@ -0,0 +1,50 @@
++## FLYHITCH gauge (C2 13 Dec, n01/n02): the first play steps of the fly-in must not sweep teleported bodies. Runs the ri_flyin row (--row=start
++## by default, or high; not land: its setup moves the craft back to the pad by a test teleport inside the window) and watches the physics broadphase pairs on the first 3 frames after the game unpauses.
++## A kinematic body moved km away while the server was off (craft to its start in the air; parked survival craft + proxies) is swept along the
++## whole jump on the next step: ~423k pairs on ac57a0e2 vs ~140 in steady flight. PASS = the base row passes AND max pairs <= 5,000.
++## Red: --control=sweep (REACH_FLYIN_CONTROL=sweep, the plain teleports) must FAIL on pairs. Fiction: a video game. Test-only.
++extends "res://tests/v69flyin/ri_flyin.gd"
++
++const PAIRS_MAX := 5000
++
++class Watch extends Node:
++	var t
++	var was_paused := true
++	var after := -1
++	var pairs_max := 0
++	var ms: Array = []
++	var last_us := 0
++	func _process(_d: float) -> void:
++		var now := Time.get_ticks_usec()
++		var g = t.game
++		if g != null and is_instance_valid(g) and after < 0:   # the game unpauses inside a frame's process: the next frame's physics step is the 1st play step
++			var p := bool(g.get("paused"))
++			if was_paused and not p:
++				after = 0
++			was_paused = p
++		elif after >= 0 and after < 3:   # read after that frame's physics step(s)
++			pairs_max = maxi(pairs_max, int(Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS)))
++			ms.append((now - last_us) / 1000.0)
++			after += 1
++		last_us = now
++	func _physics_process(_d: float) -> void:   # also read before each step: the monitor holds the previous step's count
++		if after >= 0 and after <= 3:
++			pairs_max = maxi(pairs_max, int(Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS)))
++
++var watch: Watch
++
++func _initialize() -> void:
++	super._initialize()
++	watch = Watch.new()
++	watch.t = self
++	watch.process_priority = -1000
++	watch.process_physics_priority = -1000
++	watch.process_mode = Node.PROCESS_MODE_ALWAYS
++	root.add_child.call_deferred(watch)
++
++func _finish(verdict: String, text: String) -> void:
++	if not done and watch != null:
++		var ok := verdict == "PASS" and watch.after >= 3 and watch.pairs_max <= PAIRS_MAX
++		print("RI-FLYHITCH: %s first 3 play frames pairs max %d (limit %d), frame ms %s, base row %s" % ["PASS" if ok else "FAIL", watch.pairs_max, PAIRS_MAX,
++			str(watch.ms.map(func(x): return snappedf(x, 0.1))), "ok" if verdict == "PASS" else "bad"])
++	super._finish(verdict, text)

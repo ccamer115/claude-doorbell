@@ -1,0 +1,58 @@
+diff --git a/data/v70/flyhitch.json b/data/v70/flyhitch.json
+new file mode 100644
+index 00000000..98556f47
+--- /dev/null
++++ b/data/v70/flyhitch.json
+@@ -0,0 +1,2 @@
++{"_comment": "FLYHITCH_V70 (switch for the fly-in hitch fix that landed in main 50040a12 with no switch; FLYIN_HITCH n01/n02). On: the fly-in's teleports of kinematic bodies (the craft, its proxies, the seated player) are placed as STATIC for the move, then back to KINEMATIC, and every kinematic body whose physics-server place is > 20 m from its node is placed the same way once at launch (no 423,540-pair sweep on the first play step; ~1.0 s -> ~0.3 s cloud). Off = the old plain teleports, no resync (the same as REACH_FLYIN_CONTROL=sweep). Reader fps/v70/flyhitch/flyhitch.gd. Default ON (Claude1 16:56Z ruling); env REACH_FLYHITCH_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {"flyhitch_v70": true}}
+diff --git a/fps/v69/flyin/flyin.gd b/fps/v69/flyin/flyin.gd
+index 35288610..e2ff4633 100644
+--- a/fps/v69/flyin/flyin.gd
++++ b/fps/v69/flyin/flyin.gd
+@@ -243,7 +243,7 @@ func _seat_and_launch() -> bool:
+ ## ~8 km) for the next step, which pairs them with every shape on the way. Set as STATIC for the move (the server places a static body at once),
+ ## then back to KINEMATIC (first_time_kinematic: no motion to sweep).
+ static func _warp(b: Node3D, xf: Transform3D) -> void:
+-	if not (b is PhysicsBody3D) or not b.is_inside_tree() or FL.control() == "sweep" \
++	if not (b is PhysicsBody3D) or not b.is_inside_tree() or FL.control() == "sweep" or not load("res://fps/v70/flyhitch/flyhitch.gd").on() \
+ 			or PhysicsServer3D.body_get_mode((b as PhysicsBody3D).get_rid()) != PhysicsServer3D.BODY_MODE_KINEMATIC:
+ 		b.global_transform = xf
+ 		return
+@@ -257,7 +257,7 @@ static func _warp(b: Node3D, xf: Transform3D) -> void:
+ ## (Dragonflies, pooled craft at their pool slots) and their proxies still sit at their old server place (often 0,0,0), km from their node.
+ ## The first play step would sweep them all the way (~127k broadphase pairs, the 2nd half of the first-tick hitch). Place them at once.
+ static func _resync_parked(root: Node) -> int:
+-	if FL.control() == "sweep" or root == null:
++	if FL.control() == "sweep" or root == null or not load("res://fps/v70/flyhitch/flyhitch.gd").on():   # FLYHITCH_V70 (CRV17C Z3): the switch (off = no resync)
+ 		return 0
+ 	var n := 0
+ 	var stack: Array = [root]
+diff --git a/fps/v70/flyhitch/flyhitch.gd b/fps/v70/flyhitch/flyhitch.gd
+new file mode 100644
+index 00000000..c5f32d4d
+--- /dev/null
++++ b/fps/v70/flyhitch/flyhitch.gd
+@@ -0,0 +1,22 @@
++## FLYHITCH_V70 (CRV17C Z3, 13 Dec): the switch for the fly-in first-play-tick hitch fix (FLYIN_HITCH, landed in main 50040a12 with no switch).
++## fps/v69/flyin/flyin.gd _warp / _resync_parked do their work only while this is on. Off = the old plain teleports and no resync (what
++## REACH_FLYIN_CONTROL=sweep already did as a gauge red). data/v70/flyhitch.json flags.flyhitch_v70 (default ON); env REACH_FLYHITCH_V70=on|off wins.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/flyhitch.json"
++const NAME := "flyhitch_v70"
++static var _on := -1
++
++
++static func on() -> bool:
++	if _on < 0:
++		var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_on = 1 if d is Dictionary and bool(((d as Dictionary).get("flags", {}) as Dictionary).get(NAME, false)) else 0
++	return _on == 1

@@ -1,0 +1,106 @@
+diff --git a/data/v70/stalltp.json b/data/v70/stalltp.json
+new file mode 100644
+index 00000000..01ab7f32
+--- /dev/null
++++ b/data/v70/stalltp.json
+@@ -0,0 +1,3 @@
++{"_comment": "STALLTP_V70 (CRV17C Z3: PC ri_flyin crash row frozen at 300 m). stallflight_v69 keeps its own velocity and takes the hull's real move instead when the two differ (a contact): real = (position - last position) / dt. A teleport of a flying craft (a test setup, a state recovery, a net correction) is read as that move: 6.6 km in one tick = 393,000 m/s, the craft is thrown out of the world box and the state guard rescues it (or, with its pad blocked, pauses the game: the PC freeze). On: a move longer than max(tp_min_m, tp_k x the kept speed x dt) is a teleport, not a contact: the kept velocity stays. A contact only ever shortens the move. Reader fps/v70/stalltp/stalltp.gd. Default ON (Claude1 16:56Z ruling); env REACH_STALLTP_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {"stalltp_v70": true},
++ "values": {"tp_min_m": 30.0, "tp_k": 4.0, "_doc": "GUESSES. tp_min_m: a jump shorter than this is always read as before (a contact or a small correction). tp_k: x the kept speed's own one-tick move."}}
+diff --git a/fps/v69/stallflight/stallflight.gd b/fps/v69/stallflight/stallflight.gd
+index 1a1eb468..909d478a 100644
+--- a/fps/v69/stallflight/stallflight.gd
++++ b/fps/v69/stallflight/stallflight.gd
+@@ -262,6 +262,8 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
+ 	if s.has("v") and frame - int(s.get("frame", -9)) <= 1:
+ 		vel = s.v
+ 		var real: Vector3 = ((c as Node3D).global_position - (s.pos as Vector3)) / maxf(float(s.dt), 0.0001)
++		if load("res://fps/v70/stalltp/stalltp.gd").is_teleport((c as Node3D).global_position - (s.pos as Vector3), vel, float(s.dt)):   # V70 STALLTP (CRV17C Z3): a teleport is not a contact (off: false)
++			real = vel
+ 		if real.distance_to(vel) > val("contact_tol_mps", 0.5):
+ 			vel = real
+ 			stats.contact = int(stats.contact) + 1
+diff --git a/fps/v70/stalltp/stalltp.gd b/fps/v70/stalltp/stalltp.gd
+new file mode 100644
+index 00000000..bf47a9b1
+--- /dev/null
++++ b/fps/v70/stalltp/stalltp.gd
+@@ -0,0 +1,45 @@
++## STALLTP_V70 (CRV17C Z3, 13 Dec). stallflight_v69 (fps/v69/stallflight/stallflight.gd travel) keeps the craft's velocity as its own state and, when
++## the hull really moved differently (a contact), takes the real move: (position - last position) / dt. A teleport of a flying craft is read the
++## same way: the ri_flyin crash row's setup jump (6.6 km down in one tick) became 393,000 m/s, the next step threw the craft out of the world box,
++## and the state guard put it on its pad (cloud, clear pad: a crash on the pad, a false PASS) or paused the game (PC, pad blocked: frozen 90 s).
++## On: a move longer than max(tp_min_m, tp_k x |kept velocity| x dt) is a teleport, not a contact; the kept velocity stays. A contact only ever
++## makes the move shorter, so contacts read exactly as before. data/v70/stalltp.json flags.stalltp_v70 (default ON); env REACH_STALLTP_V70=on|off
++## wins (=off = the red). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/stalltp.json"
++const NAME := "stalltp_v70"
++static var _d = null
++static var _on := -1
++static var teleports := 0   ## gauges: jumps not taken as a velocity
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if _on < 0:
++		var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			_on = 1 if bool((_data().get("flags", {}) as Dictionary).get(NAME, false)) else 0
++	return _on == 1
++
++
++## true = this "real" move is a teleport: keep the velocity state (off: false, the old read)
++static func is_teleport(moved: Vector3, kept: Vector3, dt: float) -> bool:
++	if not on():
++		return false
++	var v: Dictionary = _data().get("values", {})
++	var lim := maxf(float(v.get("tp_min_m", 30.0)), float(v.get("tp_k", 4.0)) * kept.length() * dt)
++	if moved.length() > lim:
++		teleports += 1
++		return true
++	return false
+diff --git a/tests/v69flyin/ri_flyin.gd b/tests/v69flyin/ri_flyin.gd
+index 555e7430..f73346c6 100644
+--- a/tests/v69flyin/ri_flyin.gd
++++ b/tests/v69flyin/ri_flyin.gd
+@@ -10,7 +10,7 @@
+ ##   land   SETUP (the one placed step): the craft put back parked on its own pad, pilot still seated (= a touchdown). Then a real E held 1.3 s (the exit hold). Wants: the base drop
+ ##          is finished when the craft is at the pad, still holding before E, standing on 4 supports, on foot, holding() false, outcome landed, the survival clock runs after it.   red: nohand
+ ##   crash  SETUP: 1 s into the flight the game's own AirDmg.disable (shot down: dead stick). No keys. Wants within 90 s: a crash seen, the player on foot within 40 m of the
+-##          wreck (or the game's own death), holding() false, outcome crash-*.   red: nocrash
++##          wreck (or the game's own death), holding() false, outcome crash-*, and no state-guard rescue (Z3: the cloud's old PASS was a rescue onto the pad).   red: nocrash
+ ##   cap    cap_s 8 (override): holding() false at ~8 s, the player still flying (seated), outcome cap.
+ ##   skip   finish(true) as tests/v67surv/dropin_wait.gd does: on foot at the base spawn, the craft back on its pad, holding() false.
+ ##   off    REACH_FLYIN_V69=off: the V67 cutscene node (dropin.gd) runs, no seat is taken.
+@@ -199,6 +199,7 @@ func _row_land() -> void:
+ func _row_crash() -> void:
+ 	_where = "crash setup"
+ 	await RI.seconds(self, 1.0)
++	var rec0: int = int(game.state_guard.recoveries) if game.get("state_guard") != null else 0   # Z3: a state-guard rescue is not a crash
+ 	var p0: Vector3 = craft.global_position   # SETUP (v1.2: the start is now ~7 km up, too long a fall for this row): 300 m over the ground below, same heading and speed
+ 	craft.global_position = Vector3(p0.x, float(Terrain.height_at(p0.x, p0.z)) + 300.0, p0.z)
+ 	craft.reset_physics_interpolation()
+@@ -218,8 +219,10 @@ func _row_crash() -> void:
+ 	var fails: PackedStringArray = []
+ 	if holding(): fails.append("still holding after 90 s (phase %s, seated %s)" % [String(fly.phase), str(seated())])
+ 	if not out.begins_with("crash"): fails.append("outcome '%s'" % out)
++	var rescues: int = (int(game.state_guard.recoveries) if game.get("state_guard") != null else 0) - rec0
++	if rescues > 0: fails.append("the state guard rescued the craft %d x (FPS_STATE_RECOVERED): not a dead-stick crash (Z3)" % rescues)
+ 	if out == "crash-wreck" and (not on_foot or d > 40.0): fails.append("on foot %s, %.0f m from the wreck" % [str(on_foot), d])
+-	var txt := "outcome %s after %.1f s, on foot %s, %.0f m from the wreck, crash_t %.1f" % [out, k / 60.0, str(on_foot), d, float(fly.crash_t)]
++	var txt := "outcome %s after %.1f s, on foot %s, %.0f m from the wreck, crash_t %.1f, guard rescues %d" % [out, k / 60.0, str(on_foot), d, float(fly.crash_t), rescues]
+ 	_finish("PASS" if fails.is_empty() else "FAIL", txt + ("" if fails.is_empty() else " | " + "; ".join(fails)))
+ 
+ 
