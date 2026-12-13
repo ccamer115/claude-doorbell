@@ -1,0 +1,134 @@
+diff --git a/tests/v70nodll/nodll.gd b/tests/v70nodll/nodll.gd
+new file mode 100644
+index 0000000..a97862e
+--- /dev/null
++++ b/tests/v70nodll/nodll.gd
+@@ -0,0 +1,128 @@
++extends SceneTree
++
++## CRV17C O1 NO-DLL gauge (13 Dec 2026). Fiction: a video game. The PC may cut without new native libraries, so sightcast_v70 and poseguard_v70
++## (both ON in data) can run with reach_sight / reach_soldier ABSENT, or with the OLD reach_sight 1.0 DLL. This gauge shows that in either case
++## the game's hearing scan returns exactly what 8d973774 returns, the log gets at most one line, and nothing retries the library.
++## Headless, stand-ins: a brain-shaped object (b.s = a Node3D), 200 enemies (Node3D) + the player's CharacterBody3D (25 m out) + 1 non-3D entry, moved between calls; the real
++## fps/v68/sightnative/sightnative.gd feet() (the only game caller: fps/merge02/brain.gd:383) is called CALLS times.
++##   LIB    which libraries are loaded (values only: ReachSight + its version, ReachPose)
++##   SAME   every call returns the same list, element for element, as 8d973774's feet() (copied below as _base_feet: library missing = the
++##          whole list; library loaded = the 12 Dec GDScript stand-in, distance < r + 0.01, a non-3D entry kept)
++##   ONCE   the library is looked up once: after the first call SightNative's state is decided (_kstate 1 or 2) and stays; the runner also
++##          counts the SIGHTNATIVE / SIGHTCAST lines in the log (absent: 1 SIGHTNATIVE ERROR; old 1.0: 1 SIGHTCAST WARNING; 1.1: 0)
++##   NOHITCH no call after the first takes over 2 ms (a retried library open would show here)
++##   POSE   poseguard_v70 reads ON; PoseGuardV70.apply(null) is false with no error; ReachPose absent = nothing to guard (no game script
++##          makes a ReachPose: the runner greps the tree)
++## --control=retry   red: the gauge forgets SightNative's decision before every call (a loader that retries): ONCE / NOHITCH red, log lines x CALLS
++## --control=drop    red: one entry dropped from each answer (a filter that is not identical): SAME red
++## --control=nogate  SightCast's version gate forced open with the 1.0 library (values only: on Linux 1.0 answers right; its per-entry binding
++##                   error on the player's body was seen only on Windows, so this cannot go red in the cloud)
++## Prints NODLL RESULT PASS|FAIL <rows>; exit 0/1.
++
++const SightNative := preload("res://fps/v68/sightnative/sightnative.gd")
++const CALLS := 500
++const FEET_M := 12.0
++
++var _rows := {}
++var _fail: Array = []
++
++
++func _row(name: String, ok: bool, detail: String) -> void:
++	_rows[name] = ok
++	if not ok:
++		_fail.append(name)
++	print("NODLL %-7s %s  %s" % [name, "PASS" if ok else "FAIL", detail])
++
++
++## 8d973774 fps/v68/sightnative/sightnative.gd feet(), not shadow, not counting: the reference
++func _base_feet(k, enemies: Array, me: Vector3) -> Array:
++	if not (SightNative.flag("hearnative_v68") and k != null):
++		return enemies
++	var rr := FEET_M + 0.01
++	var out: Array = []
++	for e in enemies:
++		if not (e is Node3D) or (e as Node3D).global_position.distance_to(me) < rr:
++			out.append(e)
++	return out
++
++
++func _initialize() -> void:
++	process_frame.connect(_run, CONNECT_ONE_SHOT)
++
++
++func _run() -> void:
++	var control := ""
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("--control="):
++			control = String(a).trim_prefix("--control=")
++	var has_sight := ClassDB.class_exists("ReachSight")
++	var ver := ""
++	if has_sight:
++		var kk = ClassDB.instantiate("ReachSight")
++		ver = str(kk.version())
++	_row("LIB", true, "ReachSight %s%s, ReachPose %s, hearnative_v68 %s, sightcast_v70 %s" % [
++		"loaded" if has_sight else "ABSENT", (" '" + ver + "'") if ver != "" else "", "loaded" if ClassDB.class_exists("ReachPose") else "ABSENT",
++		str(SightNative.flag("hearnative_v68")), str(load("res://fps/v70/sightcast/sightcast.gd").on()) if ResourceLoader.exists("res://fps/v70/sightcast/sightcast.gd") else "n/a (base)"])
++	var me := Node3D.new()
++	root.add_child(me)
++	var b := {"s": me}
++	var enemies: Array = []
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 70
++	for i in 200:
++		var e := Node3D.new()
++		root.add_child(e)
++		enemies.append(e)
++	var player := CharacterBody3D.new()   # the player's body: the class reach_sight 1.0 had no instance binding for (the 12 Dec PC errors)
++	root.add_child(player)
++	enemies.append(player)
++	enemies.append(RefCounted.new())   # a non-3D entry (kept by both)
++	var same := 0
++	var first_bad := ""
++	var worst_ms := 0.0
++	var first_ms := 0.0
++	var decided_after_first := -1
++	var changed := 0
++	for c in CALLS:
++		for e in enemies:
++			if e is CharacterBody3D:
++				(e as Node3D).position = Vector3(25, 0, 0)   # outside feet_m: only a broken near_nodes keeps it
++			elif e is Node3D:
++				(e as Node3D).position = Vector3(rng.randf_range(-30, 30), 0, rng.randf_range(-30, 30))
++		if control == "retry":
++			SightNative._kstate = 0
++			SightNative._warned = false
++		if control == "nogate" and ResourceLoader.exists("res://fps/v70/sightcast/sightcast.gd"):
++			load("res://fps/v70/sightcast/sightcast.gd")._ok = 1
++		if c > 0 and SightNative._kstate == 0:
++			changed += 1   # the decision was dropped: this call looks the library up again
++		var t0 := Time.get_ticks_usec()
++		var got: Array = SightNative.feet(b, enemies, FEET_M)
++		var ms := float(Time.get_ticks_usec() - t0) / 1000.0
++		if control == "drop" and got.size() > 0:
++			got = got.slice(0, got.size() - 1)   # red: one kept entry lost, as a wrong filter would
++		if c == 0:
++			first_ms = ms
++			decided_after_first = SightNative._kstate
++		else:
++			worst_ms = maxf(worst_ms, ms)
++		var want: Array = _base_feet(SightNative._k if SightNative._kstate == 1 else null, enemies, me.global_position)
++		if got == want:
++			same += 1
++		elif first_bad == "":
++			first_bad = "call %d: got %d entries, 8d973774 gives %d" % [c, got.size(), want.size()]
++	_row("SAME", same == CALLS, "%d/%d calls identical to 8d973774's feet() (kept %s)%s" % [same, CALLS,
++		"the whole list: library missing" if SightNative._kstate != 1 else "within %.0f m" % FEET_M, "" if first_bad == "" else "; first: " + first_bad])
++	_row("ONCE", decided_after_first in [1, 2] and changed == 0,
++		"library state decided on call 1 (%s); looked up again on %d later calls" % [
++		{1: "loaded", 2: "not available"}.get(decided_after_first, "undecided"), changed])
++	_row("NOHITCH", worst_ms < 2.0, "call 1 %.3f ms, worst of calls 2-%d %.3f ms (limit 2 ms)" % [first_ms, CALLS, worst_ms])
++	if ResourceLoader.exists("res://fps/v70/poseguard/poseguard.gd"):
++		var pg = load("res://fps/v70/poseguard/poseguard.gd")
++		var ap: bool = pg.apply(null)
++		_row("POSE", pg.on() and not ap and not ClassDB.class_exists("ReachPose"), "poseguard_v70 on=%s, apply(null)=%s, ReachPose %s" % [
++			str(pg.on()), str(ap), "loaded" if ClassDB.class_exists("ReachPose") else "absent (nothing to guard)"])
++	else:
++		_row("POSE", true, "base tree: no poseguard_v70")
++	print("NODLL RESULT %s%s" % ["PASS" if _fail.is_empty() else "FAIL", "" if _fail.is_empty() else " " + " ".join(_fail)])
++	quit(0 if _fail.is_empty() else 1)
