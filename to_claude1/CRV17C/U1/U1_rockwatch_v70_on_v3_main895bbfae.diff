@@ -1,0 +1,203 @@
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index 0b8602b..0baa730 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -578,6 +578,7 @@ func _rock_bodies() -> void:
+ 				var r: Dictionary = rock_list[i]
+ 				if Vector2(float(r["x"]) - p.x, float(r["z"]) - p.z).length() < 300.0:
+ 					want[i] = true
++	load("res://fps/v70/rockwatch/rockwatch.gd").add_wants(self, want)   # V70 ROCKWATCH (U1): + rocks round joiner-driven vehicles on the LAN host (off: nothing)
+ 	for i in want:
+ 		if not rock_bodies.has(i):
+ 			var r: Dictionary = rock_list[i]
+diff --git a/data/v70/rockwatch.json b/data/v70/rockwatch.json
+new file mode 100644
+index 0000000..fdd5370
+--- /dev/null
++++ b/data/v70/rockwatch.json
+@@ -0,0 +1,3 @@
++{"_comment": "CRV17C U1 ROCKWATCH (13 Dec 2026, M8 Monday follow-up): on the LAN host, rock collision bodies also stream round every joiner-driven vehicle (not only round the host's player), so drivewall's sweep has rocks to hit past 300 m. DEFAULT OFF (Monday item). Env REACH_ROCKWATCH_V70=on|off wins; PLAY_SAFE sets it off. Fiction: a video game.",
++ "flags": {"rockwatch_v70": false},
++ "values": {"joiner_rock_r_m": 150.0, "_doc_joiner_rock_r_m": "radius round each joiner-driven vehicle; bodies are re-chosen every 2 s, so 150 m keeps >= 70 m of built rocks ahead of a 40 m/s vehicle"}}
+diff --git a/fps/v70/rockwatch/rockwatch.gd b/fps/v70/rockwatch/rockwatch.gd
+new file mode 100644
+index 0000000..bda98d5
+--- /dev/null
++++ b/fps/v70/rockwatch/rockwatch.gd
+@@ -0,0 +1,77 @@
++## V70 ROCKWATCH (rockwatch_v70, CRV17C U1; the M8 Monday follow-up). Fiction: a video game.
++## Rock collision bodies stream only within 300 m of the HOST's player (desert_game_node.gd _rock_bodies, every 2 s). On the LAN host a
++## joiner-driven vehicle more than ~300 m from the host player is moved on the host to the joiner's drive states, and drivewall_v70 (E1/M8)
++## sweeps that move against layer 1, but there were no rock bodies out there to hit: a modified joiner could drive through rocks (fail-open).
++## On (host only): every vehicle a joiner drives (vehnet `drive` table) also wants the rock bodies within joiner_rock_r_m (150 m) of it,
++## on the same 2 s pass, through the same body builder (rockfit shape or box). Bodies nobody wants any more are freed as before.
++## OFF = exactly the old code. Default OFF in data/v70/rockwatch.json; env REACH_ROCKWATCH_V70=on|off wins (PLAY_SAFE.bat: off).
++extends RefCounted
++
++const PATH := "res://data/v70/rockwatch.json"
++const VEHNET := "res://fps/v67/vehnet/vehnet.gd"
++const NETL := "res://fps/v67/net/loader.gd"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++static var stats := {"centres": 0, "added": 0}   ## last pass: joiner vehicles looked at, rocks they added to the want list
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_ROCKWATCH_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_doc = _read()
++			_v = 1 if bool((_doc.get("flags", {}) as Dictionary).get("rockwatch_v70", false)) else 0
++	return _v == 1
++
++
++static func _read() -> Dictionary:
++	var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++	return d if d is Dictionary else {}
++
++
++static func value(k: String, d):
++	if _doc.is_empty():
++		_doc = _read()
++	return (_doc.get("values", {}) as Dictionary).get(k, d)
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
++	_doc = {}
++
++
++## desert_game_node._rock_bodies(): add the rocks round every joiner-driven vehicle to `want` (index -> true). Off, or not the host: nothing.
++static func add_wants(dg: Node, want: Dictionary) -> void:
++	stats = {"centres": 0, "added": 0}
++	if not on() or not load(NETL).is_host():
++		return
++	var vn = load(VEHNET).node
++	if vn == null or not is_instance_valid(vn):
++		return
++	var r_m := float(value("joiner_rock_r_m", 150.0))
++	var cells := int(ceil(r_m / 100.0))
++	for i in vn.drive.keys():
++		var v = vn.list[i] if int(i) < vn.list.size() else null
++		if v == null or not is_instance_valid(v) or not (v is Node3D):
++			continue
++		stats.centres += 1
++		var p: Vector3 = (v as Node3D).global_position
++		var g0 := Vector2i(int(floor(p.x / 100.0)), int(floor(p.z / 100.0)))
++		for gx in range(g0.x - cells, g0.x + cells + 1):
++			for gz in range(g0.y - cells, g0.y + cells + 1):
++				for j in dg.rock_grid.get(Vector2i(gx, gz), []):
++					if want.has(j):
++						continue
++					var r: Dictionary = dg.rock_list[j]
++					if Vector2(float(r["x"]) - p.x, float(r["z"]) - p.z).length() < r_m:
++						want[j] = true
++						stats.added += 1
+diff --git a/tests/v70rockwatch/rockwatch.gd b/tests/v70rockwatch/rockwatch.gd
+new file mode 100644
+index 0000000..923a808
+--- /dev/null
++++ b/tests/v70rockwatch/rockwatch.gd
+@@ -0,0 +1,93 @@
++## CRV17C U1 ROCKWATCH gauge: the REAL desert_game_node._rock_bodies() and the REAL vehnet node/drive table on a LAN host.
++## Fiction: a video game. Run: REACH_NET_V67=host REACH_ROCKWATCH_V70=on godot --headless --path . --script res://tests/v70rockwatch/rockwatch.gd
++## Red: REACH_ROCKWATCH_V70=off (or no env: data default OFF). Joiner row: REACH_NET_V67=join ... -- --control=join
++## Scene: host player at (0, 0, 0); a joiner drives a vehicle at (800, 0, 0) heading +x. Rocks: NEAR_HOST (100 m from the host),
++## AHEAD (rock 20 m ahead of the joiner's vehicle, in its path), FAR (2 km away). One _rock_bodies() pass (the 2 s pass), then physics:
++##   BODY  : AHEAD has a collision body                     (off: none -> the hole M8 named)
++##   SWEEP : E1 drivewall._wall() (the real sweep, layer 1) along the vehicle's 40 m move hits the AHEAD rock   (off: no hit = it drives through)
++##   HOST  : NEAR_HOST still has its body; FAR has none (no blow-up)
++##   FREE  : the joiner leaves the seat (drive entry gone) -> next pass frees AHEAD's body (no leak)
++##   JOINER: on a joiner (REACH_NET_V67=join) nothing is added (host only) [run separately: --control=join]
++extends SceneTree
++
++var fails: Array = []
++
++
++func _row(name: String, ok: bool, detail: String) -> void:
++	print("ROCKWATCH row %-6s %s  %s" % [name, "ok" if ok else "FAIL", detail])
++	if not ok:
++		fails.append(name)
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var ctl := ""
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--control="):
++			ctl = a.split("=")[1]
++	var RW = load("res://fps/v70/rockwatch/rockwatch.gd")
++	RW.override = 0 if ctl == "off" else -1   # default: env REACH_ROCKWATCH_V70, then data (default OFF)
++	var game := Node3D.new()
++	game.name = "GaugeGame"
++	root.add_child(game)
++	var pl := CharacterBody3D.new()
++	game.add_child(pl)
++	game.set_meta("dummy", true)
++	var DG = load("res://fps/v66/desert/desert_game_node.gd")
++	var dg = DG.new()
++	dg.set_physics_process(false)
++	dg.set_process(false)
++	var gs := GDScript.new()
++	gs.source_code = "extends Node3D\nvar player\nvar vehicles: Array = []\n"
++	gs.reload()
++	var g2 = gs.new()
++	root.add_child(g2)
++	g2.player = pl
++	dg.game = g2
++	g2.add_child(dg)
++	dg.set_physics_process(false)   # the gauge runs the 2 s pass itself
++	var rocks := [
++		{"name": "NEAR_HOST", "x": 100.0, "z": 0.0},
++		{"name": "AHEAD", "x": 820.0, "z": 0.0},
++		{"name": "FAR", "x": 2000.0, "z": 0.0}]
++	for r in rocks:
++		var row := {"mesh": "u1_gauge_box", "x": r.x, "y": 0.0, "z": r.z, "yaw": 0.0, "dim": [4.0, 3.0, 4.0], "nav": true}
++		dg.rock_list.append(row)
++		var gk := Vector2i(int(floor(r.x / 100.0)), int(floor(r.z / 100.0)))
++		if not dg.rock_grid.has(gk):
++			dg.rock_grid[gk] = []
++		dg.rock_grid[gk].append(dg.rock_list.size() - 1)
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var vn = VN.new()
++	vn.name = "VehNetGauge"
++	vn.set_process(false)
++	vn.set_physics_process(false)
++	root.add_child(vn)
++	VN.node = vn
++	var veh := Node3D.new()
++	root.add_child(veh)
++	veh.global_position = Vector3(800, 1.0, 0)
++	vn.list = [veh]
++	vn.drive = {0: {"peer": 2}}
++	pl.global_position = Vector3(0, 1.0, 0)
++	dg._rock_bodies()
++	for _i in 3:
++		await physics_frame
++	var host := OS.get_environment("REACH_NET_V67") == "host"
++	print("ROCKWATCH switch on=%s host=%s stats=%s bodies=%s" % [RW.on(), host, JSON.stringify(RW.stats), str(dg.rock_bodies.keys())])
++	if ctl == "join":
++		_row("JOINER", not dg.rock_bodies.has(1), "AHEAD body on a joiner: %s" % dg.rock_bodies.has(1))
++	else:
++		_row("BODY", dg.rock_bodies.has(1), "AHEAD (800 m from the host, 20 m ahead of the joiner's vehicle) has a body: %s" % dg.rock_bodies.has(1))
++		var why: String = load("res://fps/v70/drivewall/drivewall.gd")._wall(veh, Vector3(800, 1.0, 0), Vector3(840, 1.0, 0))   # E1's real WALL sweep (layer 1, 0.5 m lift)
++		_row("SWEEP", why != "", "E1 drivewall _wall() on the joiner's 40 m move: %s" % (why if why != "" else "clear (drives through the rock)"))
++		_row("HOST", dg.rock_bodies.has(0) and not dg.rock_bodies.has(2), "NEAR_HOST body %s, FAR body %s" % [dg.rock_bodies.has(0), dg.rock_bodies.has(2)])
++		vn.drive = {}
++		dg._rock_bodies()
++		_row("FREE", not dg.rock_bodies.has(1) and dg.rock_bodies.has(0), "after the joiner leaves: AHEAD body %s, NEAR_HOST body %s" % [dg.rock_bodies.has(1), dg.rock_bodies.has(0)])
++	print("ROCKWATCH RESULT %s%s" % ["PASS" if fails.is_empty() else "FAIL ", " ".join(fails)])
++	VN.node = null
++	quit(0 if fails.is_empty() else 1)
