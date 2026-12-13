@@ -56,3 +56,10 @@ Seen: two concentric perfect circles at 1 and 1.4 km with ruler-straight radial 
 5. Shapes from the Geonosis pictures: undercut rock maze you go around, natural ravines 3-4 m, bending pass (see study4/MAPSTUDY4_geonosis.md; copy on sync to_claude2/MAPSTUDY4/ when I push it).
 6. The black NW sight wall is one straight 600 m line: break into 3-4 staggered fins.
 7. Show the tank paths again on draft 2; pass = every path bends at least once round a mass and no two adjacent paths reach Anvil within 300 m of each other. Same gates, switch OFF.
+
+## HOVER RULING (Costa 19:48Z) + new heavy item BB1; SCRAP boosthover_v70
+Costa: "For hover mode, I don't think there should be a boost. And not every flying vehicle should be able to hover. There's very specific crafts that can hover. The ones that can't hover usually have higher speeds and have their own roles. That's why I don't want a drawbridge to go as fast as a saber."
+1. SCRAP boosthover_v70 (do not offer it).
+2. No boost at all in hover mode. Today Space+Shift boosts in light hover: remove that.
+3. AUDIT every flying craft: which can enter hover today (e.g. Bombard and the jets on the light-hover scheme)? Propose which SHOULD hover, by role. Only VTOL-type craft (Drawbridge, Trebuchet, Crossbow, Moth...) are candidates; fast fixed-wing (Sabre, Bombard, fighters) get no hover.
+4. Send the AUDIT TABLE FIRST (craft, class, can hover now y/n and via which scheme, hover speed cap, boost in hover now y/n, proposed hover y/n, role reason). Costa picks the final list; the diff (switch OFF by default, env red, PLAY_SAFE line, gauge) waits for his pick. Monday. CRV17C/BB1/.
