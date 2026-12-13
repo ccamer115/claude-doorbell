@@ -1,0 +1,171 @@
+From abc616025699655d054d6c4375da12383152d619 Mon Sep 17 00:00:00 2001
+From: Claude2 <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 20:36:31 +0000
+Subject: [PATCH 12/13] 6f-3b joiner kill pay: Damage.pay_id pays a joiner's
+ -2000 - net id to the host's seat (as before 6f) until killcredit_v70 sets a
+ net: seat; director points+score, soldier score damage, score vehicle rows;
+ gauge rg5_03b (red REACH_DAMAGE6F_CONTROL=nopayhost)
+
+---
+ fps/combat/damage.gd               | 17 +++++++++
+ fps/merge02/director.gd            |  4 +--
+ fps/merge02/soldier.gd             |  2 +-
+ fps/v64/score/score.gd             |  4 +--
+ tests/v69dmg/rg5_03b_fakecov.gd    |  4 +++
+ tests/v69dmg/rg5_03b_joiner_pay.gd | 55 ++++++++++++++++++++++++++++++
+ 6 files changed, 81 insertions(+), 5 deletions(-)
+ create mode 100644 tests/v69dmg/rg5_03b_fakecov.gd
+ create mode 100644 tests/v69dmg/rg5_03b_joiner_pay.gd
+
+diff --git a/fps/combat/damage.gd b/fps/combat/damage.gd
+index 60816f11..98840e39 100644
+--- a/fps/combat/damage.gd
++++ b/fps/combat/damage.gd
+@@ -150,6 +150,23 @@ static func joiner_id(peer: int) -> int:
+ ##   skip_team: "" (friendly fire on) or a team whose joiners the burst spares (Strike "noff")
+ ##   wall: true = BlastWall.frac between the burst and his chest, as the site's player branch does
+ ## Returns how many joiners were hurt. Solo, joiner, no world: 0 (nothing to do).
++## Step 6f-3b (L8 v2): the killer / shooter id the points and score books get. Before 6f a joiner's claim carried -1000, so its kills and
++## damage paid this machine's seat (the host's). 6f-3 credits the claim to -2000 - net id, which points.gd and score.gd don't pay (they pay -1000
++## only), so a joiner's kill would pay nobody. Until killcredit_v70 has set a "net:" seat for this claim, an id <= -2000 is paid as -1000, as
++## before 6f. With a net: seat set, the id passes through and killcredit's own rule pays that seat (so no id is paid twice).
++## always = true (score.on_damage only): pay -1000 even with a net: seat, because score.on_damage books seat_now(), which IS that net: seat
++## (killcredit's after-6f diff does not touch on_damage, so a joiner's damage/assist rows would otherwise be lost with killcredit ON).
++## Gauge control (never set in play): REACH_DAMAGE6F_CONTROL=nopayhost = the unfixed 6f (the id passes through).
++static func pay_id(id: int, always := false) -> int:
++	if id > -2000:
++		return id
++	if not always and String(load("res://fps/points/points.gd").shooter_seat).begins_with("net:"):
++		return id
++	if OS.get_environment("REACH_DAMAGE6F_CONTROL") == "nopayhost":
++		return id
++	return -1000
++
++
+ static var splash_joiner_hits := 0
+ 
+ 
+diff --git a/fps/merge02/director.gd b/fps/merge02/director.gd
+index d656feeb..a96986c8 100644
+--- a/fps/merge02/director.gd
++++ b/fps/merge02/director.gd
+@@ -749,8 +749,8 @@ func player_shot(origin: Vector3, end: Vector3, hit: Dictionary, with_event: boo
+ func on_death(victim: Node, killer_id: int) -> void:
+ 	stats.kills += 1
+ 	FeelBusF1.on_death(self, victim, killer_id)   # V64 FEEL1: the kill feed
+-	PointsV58.on_soldier_death(self, victim, killer_id)   # V58 POINTS: the earn hook (fps/points/points.gd)
+-	ScoreV64.on_death(self, victim, killer_id)   # V64 FEEL2S (score_v64)
++	PointsV58.on_soldier_death(self, victim, DamageF6.pay_id(killer_id))   # V58 POINTS: the earn hook (fps/points/points.gd); Step 6f-3b: a joiner's -2000 - net id pays as before 6f
++	ScoreV64.on_death(self, victim, DamageF6.pay_id(killer_id))   # V64 FEEL2S (score_v64)
+ 	kills.append([clock, killer_id, victim.id, victim.team, ""])
+ 	if tactics != null:
+ 		tactics.release(victim.id)
+diff --git a/fps/merge02/soldier.gd b/fps/merge02/soldier.gd
+index 7f66b7f5..110ca21a 100644
+--- a/fps/merge02/soldier.gd
++++ b/fps/merge02/soldier.gd
+@@ -349,7 +349,7 @@ func _apply_damage_6f(amount: float, part: String, from_pos: Vector3, shooter_id
+ 	if brain != null:
+ 		brain.on_damaged(from_pos, shooter_id, dealt, part)     # the killing hit is reacted to (logged) too
+ 	HitFeedV59.on_damage(self, shooter_id, gun, part, hp <= 0.0)   # V59 FEELA HITFEED: the player's hit marker and hit sound (only for a hit that did damage to an enemy)
+-	ScoreV64.on_damage(self, shooter_id, pool_v64)   # V64 FEEL2S (score_v64)
++	ScoreV64.on_damage(self, DamageF6.pay_id(shooter_id, true), pool_v64)   # V64 FEEL2S (score_v64); Step 6f-3b: a joiner's -2000 - net id counts as before 6f
+ 	FeelBusF1.on_damage(self, shooter_id, gun, part, _f1_sh0, hp <= 0.0)   # V64 FEEL1: the one ShotResult door (hit, shield hit/pop, flesh, headshot, kill)
+ 	if hp <= 0.0:
+ 		hp = 0.0
+diff --git a/fps/v64/score/score.gd b/fps/v64/score/score.gd
+index cd94b20c..3e918f6b 100644
+--- a/fps/v64/score/score.gd
++++ b/fps/v64/score/score.gd
+@@ -111,7 +111,7 @@ static func poll_vehicles(game) -> void:
+ 		var taken: float = float(st.get("taken", 0.0))
+ 		if taken > float(rec.taken):
+ 			var src: Dictionary = st.get("last_src", {})
+-			if int(src.get("id", -1)) == -1000:
++			if preload("res://fps/combat/damage.gd").pay_id(int(src.get("id", -1))) == -1000:   # Step 6f-3b: a joiner's vehicle claim (-2000 - net id) pays as before 6f
+ 				Shared.score.add_damage(key, PointsV58.local_seat, player_team(game), taken - float(rec.taken), Shared.now)
+ 				stats["damage_rows"] = int(stats["damage_rows"]) + 1
+ 		elif taken < float(rec.taken):
+@@ -121,7 +121,7 @@ static func poll_vehicles(game) -> void:
+ 			if not bool(rec.done):
+ 				rec.done = true
+ 				var src2: Dictionary = st.get("last_src", {})
+-				var seat := PointsV58.local_seat if int(src2.get("id", -1)) == -1000 else ""
++				var seat := PointsV58.local_seat if preload("res://fps/combat/damage.gd").pay_id(int(src2.get("id", -1))) == -1000 else ""   # Step 6f-3b
+ 				var evs: Array = Shared.score.vehicle_killed(key, VehDmg.vid(v), VehDmg.max_hp(v), seat, String(src2.get("team", "")), _spots(), Shared.now)
+ 				_publish(evs, vehicle_name(v), VehDmg.vid(v))
+ 		else:
+diff --git a/tests/v69dmg/rg5_03b_fakecov.gd b/tests/v69dmg/rg5_03b_fakecov.gd
+new file mode 100644
+index 00000000..32a7dba2
+--- /dev/null
++++ b/tests/v69dmg/rg5_03b_fakecov.gd
+@@ -0,0 +1,4 @@
++## rg5_03b gauge: an Amalgam soldier as points.on_soldier_death reads it (team, position). Fiction: a video game.
++extends Node3D
++
++var team := "cov"
+diff --git a/tests/v69dmg/rg5_03b_joiner_pay.gd b/tests/v69dmg/rg5_03b_joiner_pay.gd
+new file mode 100644
+index 00000000..f3740b4b
+--- /dev/null
++++ b/tests/v69dmg/rg5_03b_joiner_pay.gd
+@@ -0,0 +1,55 @@
++## Step 6f-3b gauge (L8 v2, headless): with killcredit OFF, a LAN joiner's kill (6f-3 killer id -2000 - net id) pays the host's seat exactly
++## as before 6f (when the claim carried -1000). Fiction: a video game. Run: godot --headless --path . -s res://tests/v69dmg/rg5_03b_joiner_pay.gd
++##   PASS = "RG5-3b PASS", exit 0.  Red: REACH_DAMAGE6F_CONTROL=nopayhost (= the unfixed 6f: the id passes through) must FAIL (joiner kills pay nobody).
++## Arms: HOST a host kill (-1000) pays local; JOIN joiner kills -2002/-2003 pay local like the host's (today's rule); PASSNET with a "net:" seat
++## set (what killcredit_v70 does when ON) the id passes through untouched (killcredit's own rule pays it, so nothing is paid twice);
++## SOLDIER a soldier's own id is untouched; WIRE director.on_death, soldier.on_damage and score.poll_vehicles really call Damage.pay_id.
++extends SceneTree
++
++const P := preload("res://fps/points/points.gd")
++const D := preload("res://fps/combat/damage.gd")
++var bad := 0
++
++
++func _victim() -> Node3D:
++	var v := Node3D.new()
++	v.set_script(load("res://tests/v69dmg/rg5_03b_fakecov.gd"))
++	return v
++
++
++func _check(name: String, ok: bool, msg: String) -> void:
++	if not ok:
++		bad += 1
++	print("RG5-3b %-7s %s -> %s" % [name, msg, "PASS" if ok else "FAIL"])
++
++
++func _initialize() -> void:
++	var kill := int(P.Ledger.earn_value("kill", 100.0))
++	var L := String(P.local_seat)
++	var v := _victim()
++	P.reset()
++	P.set_shooter_seat("")
++	# what director.on_death hands the points book: Damage.pay_id(killer_id)
++	P.on_soldier_death(null, v, D.pay_id(-1000))
++	_check("HOST", int(P.ledger.seat(L)["earned"]) == kill, "host kill: local earned %d (want %d)" % [int(P.ledger.seat(L)["earned"]), kill])
++	P.reset()
++	for id in [-2002, -2003, -2002]:
++		P.on_soldier_death(null, v, D.pay_id(id))
++	var e := int(P.ledger.seat(L)["earned"])
++	_check("JOIN", e == 3 * kill, "3 joiner kills (ids -2002/-2003): local earned %d (want %d = today's rule, the host's seat)" % [e, 3 * kill])
++	P.set_shooter_seat("net:3")
++	var pid := D.pay_id(-2003)
++	_check("PASSNET", pid == -2003, "with a net: seat set (killcredit ON), pay_id(-2003) = %d (want -2003, killcredit pays it)" % pid)
++	var pda := D.pay_id(-2003, true)
++	_check("DMGNET", pda == -1000, "with a net: seat set, the score damage row id pay_id(-2003, true) = %d (want -1000: score.on_damage books seat_now() = the net: seat)" % pda)
++	P.set_shooter_seat("")
++	_check("SOLDIER", D.pay_id(17) == 17 and D.pay_id(-1) == -1, "soldier ids 17/-1 unchanged")
++	var dsrc := FileAccess.get_file_as_string("res://fps/merge02/director.gd")
++	var ssrc := FileAccess.get_file_as_string("res://fps/merge02/soldier.gd")
++	var csrc := FileAccess.get_file_as_string("res://fps/v64/score/score.gd")
++	var wire := dsrc.contains("PointsV58.on_soldier_death(self, victim, DamageF6.pay_id(killer_id))") and dsrc.contains("ScoreV64.on_death(self, victim, DamageF6.pay_id(killer_id))") \
++		and ssrc.contains("ScoreV64.on_damage(self, DamageF6.pay_id(shooter_id, true)") and csrc.count("damage.gd\").pay_id(") == 2
++	_check("WIRE", wire, "director points+score, soldier score damage, score vehicle damage+kill call pay_id")
++	v.free()
++	print("RG5-3b %s (%d bad) control '%s'" % ["PASS" if bad == 0 else "FAIL", bad, OS.get_environment("REACH_DAMAGE6F_CONTROL")])
++	quit(0 if bad == 0 else 1)
+-- 
+2.43.0
+

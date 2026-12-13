@@ -1,0 +1,410 @@
+From 00c01fc09ff2481ddd2b2a9bfb8b48ffe2fac46b Mon Sep 17 00:00:00 2001
+From: Claude2 <c2@local>
+Date: Sun, 13 Dec 2026 14:20:09 +0000
+Subject: [PATCH 02/13] 6f-2 player damage door (foot/seated/any/kill) + 22
+ sites; _own_hp seated fix; RG5-7
+
+---
+ fps/combat/damage.gd                | 45 ++++++++++++++++++++++++++++-
+ fps/merge02/director.gd             |  3 +-
+ fps/systems/demo.gd                 |  2 +-
+ fps/systems/ship_systems.gd         |  2 +-
+ fps/v58/foefire_v58.gd              |  5 ++--
+ fps/v58/vehdmg_v58.gd               | 10 ++-----
+ fps/v66/crash/airdmg.gd             |  2 +-
+ fps/v66/crash/mgr.gd                |  8 ++---
+ fps/v66/enginedmg/engines.gd        |  2 +-
+ fps/v66/vehsweep/missiles.gd        |  4 +--
+ fps/v67/beetleguns/beetleguns.gd    |  4 +--
+ fps/v67/net/world.gd                |  5 ++--
+ fps/v67/vehnet/vehnet.gd            |  2 +-
+ fps/v68/blastwall/blastwall.gd      |  2 +-
+ fps/v69/strike/node.gd              |  2 +-
+ tests/v69dmg/rg5_07_seated_ownhp.gd | 43 +++++++++++++++++++++++++++
+ 16 files changed, 111 insertions(+), 30 deletions(-)
+ create mode 100644 tests/v69dmg/rg5_07_seated_ownhp.gd
+
+diff --git a/fps/combat/damage.gd b/fps/combat/damage.gd
+index 16d75396..8b9d9e80 100644
+--- a/fps/combat/damage.gd
++++ b/fps/combat/damage.gd
+@@ -12,7 +12,8 @@
+ ## Solo and LAN host: applied here, by the target's own adapter, with the inner arithmetic unchanged statement for statement (the goldens
+ ## hit_table, damage_table and soldier_trace must not move by one milli-hp). LAN joiner: no local hit point changes (the host decides).
+ ##
+-## Adapters this file owns (only they may write hp / shield): Soldier._apply_damage_6f (fps/merge02/soldier.gd).
++## Adapters this file owns (only they may write hp / shield): Soldier._apply_damage_6f (fps/merge02/soldier.gd); the player's Vitals.damage
++## (on foot, fps/systems/vitals.gd) and FoeFire.hurt_seated / _player_down (seated, fps/v58/foefire_v58.gd).
+ ## Rule (6f-8, tools/rules/one_damage.py): no `.take_damage(` / `.hp -=` / `.shield -=` outside this file and its adapters.
+ class_name Damage
+ extends RefCounted
+@@ -26,6 +27,8 @@ static func apply(game, target, raw: float, kind: String, src: Dictionary, opts:
+ 		return 0.0
+ 	if target.has_method("_apply_damage_6f"):     # an NPC soldier (fps/merge02/soldier.gd), or a LAN proxy of one
+ 		return _soldier(game, target, raw, kind, src, opts)
++	if game != null and target == game.get("vitals"):   # this machine's player (6f-2): the target is game.vitals
++		return _player(game, target, raw, kind, src, opts)
+ 	return 0.0
+ 
+ 
+@@ -54,3 +57,43 @@ static func soldier_hit(s, amount: float, part: String, from_pos: Vector3, shoot
+ ## Is this machine a LAN joiner (its proxies' hit points change only from the host)?
+ static func joiner() -> bool:
+ 	return NetL.is_client()
++
++
++## ---- the player (6f-2) ----------------------------------------------------------------------------------------------------------------------
++## Damage.apply(game, game.vitals, amount, kind, {"label": reason}, {"player": mode}). The player's shield is NOT taken here: the callers that
++## had one keep their own (FeelBus via director / BlastWall.player / BeetleFix.shield), so each path's numbers stay as they were.
++##   mode "foot"   (default) Vitals.damage: refused while seated, paused or dead (the old vitals.damage call)
++##   mode "seated" FoeFire.hurt_seated: the open-seat rule (armour, then health; works while seated)
++##   mode "any"    foot when on foot, else seated (6f-2 RG5-7: the host's word on a LAN joiner's hit points lands whether he walks or sits)
++##   mode "kill"   health 0 and FoeFire._player_down(label) (a wrecked seat, a crushed craft): the old two statements
++## Returns the health the player lost here; player_ok tells whether the hit was taken (Vitals.damage's old bool answer).
++static var player_ok := false
++
++
++static func _player(game, vt, raw: float, _kind: String, src: Dictionary, opts: Dictionary) -> float:
++	var label := String(src.get("label", "Hit"))
++	var mode := String(opts.get("player", "foot"))
++	if mode == "any":
++		var pm = game.get("possession")
++		mode = "foot" if pm == null or String(pm.mode) == "ON_FOOT" else "seated"
++	var h0 := float(vt.health)
++	match mode:
++		"seated":
++			load("res://fps/v58/foefire_v58.gd").hurt_seated(game, raw, label)
++			player_ok = float(vt.health) < h0
++		"kill":
++			vt.health = 0.0
++			load("res://fps/v58/foefire_v58.gd")._player_down(game, label)
++			player_ok = true
++		_:
++			player_ok = bool(vt.damage(raw, label))
++	return h0 - float(vt.health)
++
++
++## The player door with the old bool answer (Vitals.damage's): true when the hit was taken.
++static func player_hit(game, amount: float, label: String, mode := "foot", kind := "bullet") -> bool:
++	if game == null or game.get("vitals") == null:
++		player_ok = false
++		return false
++	apply(game, game.vitals, amount, kind, {"label": label}, {"player": mode})
++	return player_ok
+diff --git a/fps/merge02/director.gd b/fps/merge02/director.gd
+index fa93d3a1..d656feeb 100644
+--- a/fps/merge02/director.gd
++++ b/fps/merge02/director.gd
+@@ -148,6 +148,7 @@ var close_pairs_pre := 0
+ var log_on := false
+ var _net_class: Script = null
+ const SOLDIER_NET_BASE := 100000    ## MERGE-02 INT: soldiers register with MergeNet as SOLDIER_NET_BASE + their id (the dummy and other FPS entities keep the low ids)
++const DamageF6 := preload("res://fps/combat/damage.gd")   # Step 6f: the one damage call
+ ## Gauge control only (tests/merge02/test_int_soldier_net.gd): the pre-INT string id, which MergeNet.register cannot take.
+ static var control_string_id := false
+ ## MERGE-02_1 N2 (soldiers_net_m021): the host hangar (fps/merge021/host_hangar.gd) sets this; a soldier then registers with MergeNet through it (-> the packed record). Invalid = MERGE-02's registration.
+@@ -615,7 +616,7 @@ func _resolve_hit(shooter: Node, hit: Dictionary, damage: float, gun: String, pl
+ 	if col == game.player:
+ 		if shooter.team == "cov":
+ 			damage = FeelBusF1.player_hit(self, shooter, damage, plasma)   # V64 FEEL1: the player's shield (feelshield_v64) takes it first; the damage indicator
+-		if shooter.team == "cov" and game.vitals.damage(damage, "Plasma" if plasma else "Rifle fire"):
++		if shooter.team == "cov" and DamageF6.player_hit(game, damage, "Plasma" if plasma else "Rifle fire", "foot", "plasma" if plasma else "bullet"):   # Step 6f-2
+ 			stats.player_hits_taken += 1
+ 		return
+ 	if col != null and VehDmg.soldier_round(self, col, damage, shooter, plasma, int(hit.get("shape", -1)), hit.get("position", Vector3.INF)):   # V67 GEARDMG: + the hit point   # V66 CRASH: + the hit piece (craft zones)   # V58 VEHDMG (vehdmg_v58): a round on any land vehicle wears its hit points (the spark below still draws); replaces the two pools below while on
+diff --git a/fps/systems/demo.gd b/fps/systems/demo.gd
+index 60830456..13ef6317 100644
+--- a/fps/systems/demo.gd
++++ b/fps/systems/demo.gd
+@@ -640,7 +640,7 @@ func _physics_process(dt: float) -> void:
+ 		"ON_FOOT" when not dying_c1 and not load("res://fps/v67/net/boot.gd").holds_own_body(self):   # NETFIX (net_v67 joiner only): no tick before the host placed the body
+ 			player.tick(dt,cmd)
+ 			if player.landing_speed>11:
+-				vitals.damage((player.landing_speed-11)*5,"Hard landing")
++				preload("res://fps/combat/damage.gd").player_hit(self, (player.landing_speed-11)*5, "Hard landing", "foot", "fall")   # Step 6f-2
+ 		"DEV": dev.tick(dt,cmd)
+ 	for v in vehicles:
+ 		if v != null:
+diff --git a/fps/systems/ship_systems.gd b/fps/systems/ship_systems.gd
+index 4714ebc1..1ad3a757 100644
+--- a/fps/systems/ship_systems.gd
++++ b/fps/systems/ship_systems.gd
+@@ -93,5 +93,5 @@ func refresh() -> void:
+ func tick(dt: float) -> void:
+ 	hazard_clock = maxf(0,hazard_clock-dt)
+ 	if not power_isolated and game.possession.mode=="ON_FOOT" and game.player.position.distance_to(fault_pos)<2.5 and hazard_clock==0:
+-		game.vitals.damage(15,"Electrical discharge")
++		preload("res://fps/combat/damage.gd").player_hit(game, 15, "Electrical discharge", "foot", "burn")   # Step 6f-2
+ 		hazard_clock = 1
+diff --git a/fps/v58/foefire_v58.gd b/fps/v58/foefire_v58.gd
+index abece115..8efa70dc 100644
+--- a/fps/v58/foefire_v58.gd
++++ b/fps/v58/foefire_v58.gd
+@@ -156,7 +156,7 @@ static func vehicle_hit(game, col: Object, damage: float, grenade: bool, reason:
+ 	v.set_meta("foefire_taken", float(v.get_meta("foefire_taken", 0.0)) + take)
+ 	var bleed: float = damage * float(row.get("bleed", 0.0))
+ 	if bleed > 0.0:
+-		hurt_seated(game, bleed, reason)
++		preload("res://fps/combat/damage.gd").player_hit(game, bleed, reason, "seated", "bullet")   # Step 6f-2
+ 	if left <= 0.0 and seated_target(game) == v:
+ 		knock_out(game, v)
+ 	elif game.possession.mode == "ROVER" and game.possession.seat == v:
+@@ -215,8 +215,7 @@ static func knock_out(game, v: PhysicsBody3D) -> void:
+ 			arms._boom_sound(String(fd["sound"]), at)
+ 	if game.fx != null:
+ 		game.fx.impact(at, Vector3.UP, false, true)
+-	game.vitals.health = 0.0
+-	_player_down(game, "Vehicle destroyed · medical recovery · returned to hangar")
++	preload("res://fps/combat/damage.gd").player_hit(game, 0.0, "Vehicle destroyed · medical recovery · returned to hangar", "kill", "blast")   # Step 6f-2: health 0 + _player_down
+ 	v.set_meta("foefire_hull", hull_max(v))
+ 	if game.has_method("reset_vehicle"):
+ 		game.reset_vehicle(v)      # the wreck is recovered to its pad (a husk is the next wave's art)
+diff --git a/fps/v58/vehdmg_v58.gd b/fps/v58/vehdmg_v58.gd
+index 618cb0b0..9905f54c 100644
+--- a/fps/v58/vehdmg_v58.gd
++++ b/fps/v58/vehdmg_v58.gd
+@@ -167,7 +167,7 @@ static func damage(game, v, raw: float, cls: String, src: Dictionary) -> float:
+ 		var FoeFire = load("res://fps/v58/foefire_v58.gd")
+ 		var bleed: float = raw * float(r.get("bleed", 0.0))
+ 		if bleed > 0.0 and FoeFire.on():
+-			FoeFire.hurt_seated(game, bleed, String(src.get("label", "Hit")))
++			preload("res://fps/combat/damage.gd").player_hit(game, bleed, String(src.get("label", "Hit")), "seated", cls)   # Step 6f-2
+ 	if float(s.hp) <= 0.0:
+ 		explode(game, v, src)
+ 	elif seated and game.possession.mode == "ROVER":
+@@ -446,9 +446,7 @@ static func explode(game, v, src: Dictionary) -> void:
+ 			cm.stats.wrecked = int(cm.stats.wrecked) + 1   # V59 SEATDOOR
+ 			cm.d.emit(-1, "control", {"event": "crew_wreck", "vehicle": c_v59.vid})   # V59 SEATDOOR
+ 		if player_in_v59:   # V59 SEATDOOR: the player who sat in it dies like on foot (medical recovery), as before
+-			var FoeFire_v59 = load("res://fps/v58/foefire_v58.gd")   # V59 SEATDOOR
+-			game.vitals.health = 0.0   # V59 SEATDOOR
+-			FoeFire_v59._player_down(game, "Vehicle destroyed · medical recovery · returned to hangar")   # V59 SEATDOOR
++			preload("res://fps/combat/damage.gd").player_hit(game, 0.0, "Vehicle destroyed · medical recovery · returned to hangar", "kill", "blast")   # V59 SEATDOOR; Step 6f-2: health 0 + _player_down
+ 			player_gone = true   # V59 SEATDOOR
+ 	elif cm != null and not control_no_crew_death:   # V59 SEATDOOR: was `if`
+ 		var c = cm._crew_of(v)
+@@ -469,9 +467,7 @@ static func explode(game, v, src: Dictionary) -> void:
+ 			cm.d.emit(-1, "control", {"event": "crew_wreck", "vehicle": c.vid})
+ 	# 2. the player in the seat dies like on foot (medical recovery)
+ 	if not door_v59 and game.get("possession") != null and game.possession.seat == v and game.possession.mode == "ROVER":   # V59 SEATDOOR: + not door_v59 (player_gone is declared above)
+-		var FoeFire = load("res://fps/v58/foefire_v58.gd")
+-		game.vitals.health = 0.0
+-		FoeFire._player_down(game, "Vehicle destroyed · medical recovery · returned to hangar")
++		preload("res://fps/combat/damage.gd").player_hit(game, 0.0, "Vehicle destroyed · medical recovery · returned to hangar", "kill", "blast")   # Step 6f-2: health 0 + _player_down
+ 		player_gone = true
+ 	v.occupied = false
+ 	# 3. the blast: bodies inside the radius are hurt and thrown, other vehicles take it too
+diff --git a/fps/v66/crash/airdmg.gd b/fps/v66/crash/airdmg.gd
+index 7a10da7d..2b57f168 100644
+--- a/fps/v66/crash/airdmg.gd
++++ b/fps/v66/crash/airdmg.gd
+@@ -164,7 +164,7 @@ static func _damage(game, c, raw: float, cls: String, src: Dictionary, zone := "
+ 	var seated := _seated_player(game, c)
+ 	if zone == "cockpit" and seated and steam != "unsc":
+ 		var FoeFire = load("res://fps/v58/foefire_v58.gd")
+-		FoeFire.hurt_seated(game, take * float(L.sub("zones", "cockpit_bleed", 0.25)), String(src.get("label", "Hit")) + " · cockpit")
++		preload("res://fps/combat/damage.gd").player_hit(game, take * float(L.sub("zones", "cockpit_bleed", 0.25)), String(src.get("label", "Hit")) + " · cockpit", "seated", cls)   # Step 6f-2
+ 	if zone == "tail":
+ 		s.tail_hit = true
+ 	if (zone.begins_with("engine") or zone.begins_with("fan")) and String(s.state) == "disabled":
+diff --git a/fps/v66/crash/mgr.gd b/fps/v66/crash/mgr.gd
+index 64fa7a68..85d607a0 100644
+--- a/fps/v66/crash/mgr.gd
++++ b/fps/v66/crash/mgr.gd
+@@ -143,7 +143,7 @@ func on_touchdown(c, j: Dictionary, hit_obj) -> void:
+ 			b.take_damage(mh * hurt * x, "torso", c.global_position, -1, "crash")
+ 	if _player_in(c) and game.get("vitals") != null:
+ 		var FoeFire = load("res://fps/v58/foefire_v58.gd")
+-		FoeFire.hurt_seated(game, float(game.vitals.get("max_health") if game.vitals.get("max_health") != null else 100.0) * hurt, "Crash landing" if o == "hard" else "Belly landing")
++		preload("res://fps/combat/damage.gd").player_hit(game, float(game.vitals.get("max_health") if game.vitals.get("max_health") != null else 100.0) * hurt, "Crash landing" if o == "hard" else "Belly landing", "seated", "collision")   # Step 6f-2
+ 	c.set("flight_message", ("BELLY-IN · everyone walks away" if o == "belly" else "HARD CRASH · climb out") + " · sliding to a stop")
+ 	var gt := ground_type((c as Node3D).global_position)
+ 	var fwd: Vector3 = -(c as Node3D).global_basis.z
+@@ -205,7 +205,7 @@ func _crush(c) -> void:
+ 	if pp != null and load("res://fps/v68/e2hold/e2hold.gd").aboard(c, _player()): pp = null   # E2HOLD_V68 (aboardcrush_v68): the player walking inside this craft is not crushed by it (off: false)
+ 	if pp != null and load("res://fps/v68/crushcover/crushcover.gd").spared(game, c, box, _player()): pp = null   # CRUSHCOVER_V68 (crushcover_v68): no crush through an intact hull (off: false, as before)
+ 	if pp != null and box.has_point(inv * (pp as Vector3)) and game.get("vitals") != null:
+-		game.vitals.damage(10000.0, "Crushed by a falling craft")
++		preload("res://fps/combat/damage.gd").player_hit(game, 10000.0, "Crushed by a falling craft", "foot", "crush")   # Step 6f-2
+ 		crushed += 1
+ 	var light: Array = _cfg("wreck", "light_vehicles", [])
+ 	for v in VehDmg.all_vehicles(game):
+@@ -307,9 +307,7 @@ func on_destroyed(c, why: String, src: Dictionary) -> void:
+ 		b.take_damage(10000.0, "torso", at, int(src.get("id", -1)), "craft_destroyed")
+ 	if OS.get_environment("REACH_CRASHPROF") == "on": print("CRASHPROF destroyed step eject %.1f ms" % ((Time.get_ticks_usec() - tp_eject) / 1000.0))
+ 	if player_was_in and game.get("vitals") != null and game.get("possession") != null:
+-		var FoeFire = load("res://fps/v58/foefire_v58.gd")
+-		game.vitals.health = 0.0
+-		FoeFire._player_down(game, "Craft destroyed · medical recovery · returned to hangar")
++		preload("res://fps/combat/damage.gd").player_hit(game, 0.0, "Craft destroyed · medical recovery · returned to hangar", "kill", "crush")   # Step 6f-2: health 0 + _player_down
+ 	if game.get("fx") != null:
+ 		var tp_visual := Time.get_ticks_usec()
+ 		VehDmg._visual(game, c, at, R)
+diff --git a/fps/v66/enginedmg/engines.gd b/fps/v66/enginedmg/engines.gd
+index 520f75cc..44e32495 100644
+--- a/fps/v66/enginedmg/engines.gd
++++ b/fps/v66/enginedmg/engines.gd
+@@ -203,7 +203,7 @@ static func on_hit(game, c, take: float, zone: String, at_local: Vector3, src: D
+ 		if through > 0.0 and AirDmg._seated_player(game, c) and String(src.get("team", "")) != "unsc":
+ 			var hurt := through * float(ck.get("pilot_x", 0.5))
+ 			s.pilot_taken = float(s.pilot_taken) + hurt
+-			load("res://fps/v58/foefire_v58.gd").hurt_seated(game, hurt, String(src.get("label", "Hit")) + " · cockpit")
++			preload("res://fps/combat/damage.gd").player_hit(game, hurt, String(src.get("label", "Hit")) + " · cockpit", "seated", "heavy")   # Step 6f-2
+ 		elif soak > 0.0:
+ 			_say(game, c, "%s · cockpit armour %d%%" % [String(src.get("label", "Hit")), ceili(100.0 * float(s.armour) / maxf(1.0, float(s.armour_max)))])
+ 		return take * float(ck.get("hull_x", 0.5))
+diff --git a/fps/v66/vehsweep/missiles.gd b/fps/v66/vehsweep/missiles.gd
+index 57f7449d..5f055321 100644
+--- a/fps/v66/vehsweep/missiles.gd
++++ b/fps/v66/vehsweep/missiles.gd
+@@ -169,11 +169,11 @@ func _physics_process(dt: float) -> void:
+ 			_burst(m, true)
+ 			var A = load("res://fps/v66/crash/airdmg.gd")
+ 			if c == game.get("player"):
+-				game.vitals.damage(1000.0, "Super MAC missile")   # a man on foot does not survive a hit
++				preload("res://fps/combat/damage.gd").player_hit(game, 1000.0, "Super MAC missile", "foot", "missile")   # Step 6f-2   # a man on foot does not survive a hit
+ 			elif not A.is_craft(c): # CLAUDE1 #47: a ground vehicle past the line: it and whoever drives it
+ 				load("res://fps/v58/vehdmg_v58.gd").damage(game, c, 100000.0, "heavy", {"team": "reach", "id": -2001, "label": "Super MAC missile"})
+ 				if game.possession.seat == c:
+-					load("res://fps/v58/foefire_v58.gd").hurt_seated(game, 1000.0, "Super MAC missile")
++					preload("res://fps/combat/damage.gd").player_hit(game, 1000.0, "Super MAC missile", "seated", "missile")   # Step 6f-2
+ 			elif A.on():
+ 				A.damage(game, c, float(A.st(c).max) * _v("hit_frac", 0.6), "missile", {"team": "reach", "id": -2001, "label": "Super MAC missile"})
+ 			load("res://fps/v66/vehsweep/edge.gd").stats["hits"] = int(load("res://fps/v66/vehsweep/edge.gd").stats["hits"]) + 1
+diff --git a/fps/v67/beetleguns/beetleguns.gd b/fps/v67/beetleguns/beetleguns.gd
+index 365b00b7..172e724a 100644
+--- a/fps/v67/beetleguns/beetleguns.gd
++++ b/fps/v67/beetleguns/beetleguns.gd
+@@ -329,7 +329,7 @@ static func _impact(v, at: Vector3, col, d_veh: float, cls: String, d_sol: float
+ 			col.hit()
+ 			dealt += 1.0
+ 		elif col == g.get("player") and team != "unsc" and _on_foot(g):
+-			g.vitals.damage(Fix.shield(g, v, d_pl), "Titan Beetle")   # V68 BEETLEFIX: the shield takes it first
++			preload("res://fps/combat/damage.gd").player_hit(g, Fix.shield(g, v, d_pl), "Titan Beetle", "foot", "beam")   # Step 6f-2   # V68 BEETLEFIX: the shield takes it first
+ 			dealt += d_pl
+ 	if R > 0.0:
+ 		var d = g.get("soldiers")
+@@ -346,7 +346,7 @@ static func _impact(v, at: Vector3, col, d_veh: float, cls: String, d_sol: float
+ 		if pl != null and col != pl and team != "unsc" and _on_foot(g):
+ 			var dp: float = ((pl as Node3D).global_position + Vector3(0, 1, 0)).distance_to(at)
+ 			if dp <= R and Fix.clear(v, at, (pl as Node3D).global_position + Vector3(0, 1, 0)):   # V68 BEETLEFIX: no splash through a wall
+-				g.vitals.damage(Fix.shield(g, v, d_pl * (1.0 - dp / R)), "Titan Beetle")   # V68 BEETLEFIX: the shield takes it first
++				preload("res://fps/combat/damage.gd").player_hit(g, Fix.shield(g, v, d_pl * (1.0 - dp / R)), "Titan Beetle", "foot", "blast")   # Step 6f-2   # V68 BEETLEFIX: the shield takes it first
+ 				dealt += d_pl * (1.0 - dp / R)
+ 		var sp: Dictionary = VehDmg.splash(g, at, R, d_veh * 0.5, cls, src, null, 0.0, direct_veh if direct_veh != null else v)   # the struck vehicle took its direct share already; the Beetle itself is its own team (refused)
+ 		for k in sp:
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 3c883d26..23b17862 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -798,6 +798,7 @@ const _WORLD_TYPES := [T_SPAWN, T_DESPAWN, T_ORDER, T_ORDER_ACK, T_VIEW, T_HELLO
+ const INPUT_REC_BYTES := 11           ## seq u32, mx i8, my i8, buttons u8, yaw u16, pitch i16
+ const VIEW_REC_BYTES := 21            ## nid u16, cat u8, host ms u32, delay u16, drawn 3 x i32 cm
+ const NET_STR_MAX := 256              ## names, squads, order kinds, reasons, hit parts: far longer than any the game makes
++const DamageF6 := preload("res://fps/combat/damage.gd")   # Step 6f: the one damage call
+ 
+ 
+ ## Step 5.1: every packet is read through SafeBuf (size-checked); a short or malformed one is dropped whole before it changes anything.
+@@ -1468,12 +1469,12 @@ func _own_hp(hp: float) -> void:
+ 	if my_hp >= 0.0 and hp < my_hp - 0.01 and game.get("vitals") != null:
+ 		var d := my_hp - hp
+ 		dmg_taken += d
+-		game.vitals.damage(d, "Enemy fire")
++		DamageF6.apply(game, game.vitals, d, "bullet", {"label": "Enemy fire"}, {"player": "any", "from_host_net": true})   # Step 6f-2 (RG5-7): seated too
+ 	elif my_hp >= 0.0 and my_hp < 99.9 and hp >= 99.9 and game.get("vitals") != null:
+ 		# the host's copy of my body died (its hp is back to full, the body at the start): my own game dies the same death, so both stand at the start
+ 		dmg_taken += my_hp
+ 		deaths_seen += 1
+-		game.vitals.damage(my_hp + 1000.0, "Enemy fire")
++		DamageF6.apply(game, game.vitals, my_hp + 1000.0, "bullet", {"label": "Enemy fire"}, {"player": "any", "from_host_net": true})   # Step 6f-2 (RG5-7): seated too
+ 	my_hp = hp
+ 
+ 
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index b0789341..85c4bc2f 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -1635,7 +1635,7 @@ func _join_wreck(v) -> void:
+ 		# so both stand at the start. Done here, not through my hit points: a death from full health never shows in them (the host's hp is back to full)
+ 		var w = _world()
+ 		if game.get("vitals") != null and float(game.vitals.health) > 0.0:
+-			game.vitals.damage(float(val("wreck_seated_dmg", 10000.0)), "Vehicle destroyed")
++			preload("res://fps/combat/damage.gd").player_hit(game, float(val("wreck_seated_dmg", 10000.0)), "Vehicle destroyed", "foot", "blast")   # Step 6f-2
+ 			if w != null:
+ 				w.deaths_seen += 1
+ 	var s: Dictionary = VD.st(v)
+diff --git a/fps/v68/blastwall/blastwall.gd b/fps/v68/blastwall/blastwall.gd
+index 21f796f4..16b04305 100644
+--- a/fps/v68/blastwall/blastwall.gd
++++ b/fps/v68/blastwall/blastwall.gd
+@@ -139,4 +139,4 @@ static func player(game, amount: float, reason: String, at: Vector3, plasma: boo
+ 		br[reason] = int(br.get(reason, 0)) + 1
+ 	if left <= 0.0:
+ 		return true
+-	return bool(game.vitals.damage(left, reason))
++	return preload("res://fps/combat/damage.gd").player_hit(game, left, reason, "foot", "blast")   # Step 6f-2
+diff --git a/fps/v69/strike/node.gd b/fps/v69/strike/node.gd
+index 02dba1a6..6f955c09 100644
+--- a/fps/v69/strike/node.gd
++++ b/fps/v69/strike/node.gd
+@@ -581,7 +581,7 @@ func _hurt(k: String, at: Vector3, src: Dictionary) -> void:
+ 				var fp := Vector3(pc.x - at.x, 0.0, pc.z - at.z)
+ 				fp = fp.normalized() if fp.length() > 0.05 else Vector3.BACK
+ 				m._throw(pl as Node3D, fp * (thr * fallp + 1.0) + Vector3.UP * (thu * fallp + 1.0), true)
+-			game.vitals.damage(Strike.damage_at(k, dp), "Own %s" % String(src.label).to_lower())
++			preload("res://fps/combat/damage.gd").player_hit(game, Strike.damage_at(k, dp), "Own %s" % String(src.label).to_lower(), "foot", "blast")   # Step 6f-2
+ 			stats.ff_player = int(stats.ff_player) + 1
+ 	if not Strike.ctl("immune"):
+ 		_hurt_vehicles(k, at, src)
+diff --git a/tests/v69dmg/rg5_07_seated_ownhp.gd b/tests/v69dmg/rg5_07_seated_ownhp.gd
+new file mode 100644
+index 00000000..f2a47deb
+--- /dev/null
++++ b/tests/v69dmg/rg5_07_seated_ownhp.gd
+@@ -0,0 +1,43 @@
++## RG5-7 (Step 6f-2, RB-G5): a LAN joiner who is SEATED when the host's word on his hit points arrives must still lose them.
++## Before 6f-2 world._own_hp called vitals.damage, which refuses while possession.mode != "ON_FOOT": the drop was lost for good (my_hp moved on).
++## One process (the hangar demo as tests/v67net_core's hangar row, no network): the joiner's NetWorldV67 script, fed the host's numbers by hand.
++##   arm A seated: mode ROVER, host hp 100 -> 60  => health 100 -> 60      arm B on foot (control): 100 -> 70 => health -> 70 (unchanged rule)
++## Red: on main before 6f-2 arm A stays at 100. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_07_seated_ownhp.gd
++extends SceneTree
++
++var demo: Node3D
++
++
++func _initialize() -> void:
++	create_timer(180.0).timeout.connect(func(): print("RG5-7 FAIL: watchdog"); quit(2))
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _arm(seated: bool, host_hp: float) -> float:
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "join"
++	w.my_hp = 100.0
++	demo.vitals.heal()
++	demo.paused = false
++	demo.possession.mode = "ROVER" if seated else "ON_FOOT"
++	w._own_hp(host_hp)
++	var h := float(demo.vitals.health)
++	demo.possession.mode = "ON_FOOT"
++	w.free()
++	return h
++
++
++func _run() -> void:
++	for i in 30:
++		await physics_frame
++	var a := _arm(true, 60.0)
++	var b := _arm(false, 70.0)
++	var ok: bool = is_equal_approx(a, 60.0) and is_equal_approx(b, 70.0)
++	print("RG5-7 %s: seated joiner, host hp 100 -> 60: health %.1f (want 60); on-foot control 100 -> 70: health %.1f (want 70)" % ["PASS" if ok else "FAIL", a, b])
++	quit(0 if ok else 1)
+-- 
+2.43.0
+

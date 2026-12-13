@@ -1,0 +1,257 @@
+From 197fd3d52d9638a3fe2188b7ad7cc8794904d79c Mon Sep 17 00:00:00 2001
+From: Claude2 <c2@local>
+Date: Sun, 13 Dec 2026 15:31:19 +0000
+Subject: [PATCH 06/13] 6f-6 burst door: Damage.splash puts each host burst on
+ LAN joiners' bodies (proxies -> on_proxy_hit); strike, vehicle blast, plasma
+ grenade, crew shell, Beetle splash, Dragonfly (no SURV BOMBS mirror); RG5-6
+
+---
+ fps/combat/damage.gd                | 57 +++++++++++++++++++
+ fps/v58/crew_v58.gd                 |  2 +
+ fps/v58/foefire_v58.gd              |  1 +
+ fps/v58/vehdmg_v58.gd               |  2 +
+ fps/v67/beetleguns/beetleguns.gd    |  2 +
+ fps/v67/survival/surv.gd            |  3 +
+ fps/v69/strike/node.gd              |  1 +
+ tests/v69dmg/rg5_06_joiner_blast.gd | 87 +++++++++++++++++++++++++++++
+ 8 files changed, 155 insertions(+)
+ create mode 100644 tests/v69dmg/rg5_06_joiner_blast.gd
+
+diff --git a/fps/combat/damage.gd b/fps/combat/damage.gd
+index 0c76790e..43811cf6 100644
+--- a/fps/combat/damage.gd
++++ b/fps/combat/damage.gd
+@@ -130,3 +130,60 @@ static func joiner_id(peer: int) -> int:
+ 	var w = load("res://fps/v67/net/boot.gd").world
+ 	var r = w.remotes.get(peer) if w != null and is_instance_valid(w) else null
+ 	return -2000 - (int(r.net_id) if r != null else 0)
++
++
++## ---- bursts (6f-6) --------------------------------------------------------------------------------------------------------------------------
++## The LAN joiners' half of a burst. Each burst site keeps its own soldier loop and its own player branch (their numbers are the goldens'); on a
++## LAN host this one call then hurts every joiner whose BODY is inside R: the host's proxy of it (NetProxiesV67), through world.on_proxy_hit
++## (the joiner's hit points, sent in his player record: the same path an NPC round on him takes). A seated or riding joiner is skipped, as the
++## host's own player is (his vehicle takes the burst through VehDmg.splash). Before 6f-6 no burst reached a joiner at all (RG5-6).
++##   fall: Callable(dist_m, chest) -> raw damage there (the site's own player formula; chest = his proxy's chest point)
++##   skip_team: "" (friendly fire on) or a team whose joiners the burst spares (Strike "noff")
++##   wall: true = BlastWall.frac between the burst and his chest, as the site's player branch does
++## Returns how many joiners were hurt. Solo, joiner, no world: 0 (nothing to do).
++static var splash_joiner_hits := 0
++
++
++static func splash(game, at: Vector3, R: float, fall: Callable, shooter_id: int, skip_team := "", wall := true, chest_up := 1.0) -> int:
++	if not NetL.is_host():
++		return 0
++	var w = load("res://fps/v67/net/boot.gd").world
++	if w == null or not is_instance_valid(w) or w.get("proxy_dir") == null or not is_instance_valid(w.proxy_dir):
++		return 0
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++	var n := 0
++	for pid in w.remotes.keys():
++		var r: Dictionary = w.remotes[pid]
++		if float(r.get("hp", 100.0)) <= 0.0:
++			continue
++		if is_instance_valid(vn) and _peer_seated(vn, int(pid)):
++			continue
++		var px = w.proxy_dir.by_id.get(int(r.net_id))
++		if px == null or not is_instance_valid(px) or not (px as Node3D).is_inside_tree():
++			continue
++		if skip_team != "" and String(px.get("team")) == skip_team:
++			continue
++		var chest: Vector3 = (px as Node3D).global_position + Vector3(0.0, chest_up, 0.0)
++		var dd := chest.distance_to(at)
++		if dd > R:
++			continue
++		var f := 1.0
++		if wall:
++			f = float(preload("res://fps/v68/blastwall/blastwall.gd").frac(game, at, chest))
++		var dmg := float(fall.call(dd, chest)) * f
++		if dmg <= 0.0:
++			continue
++		w.on_proxy_hit(int(r.net_id), dmg, shooter_id)
++		n += 1
++		splash_joiner_hits += 1
++	return n
++
++
++static func _peer_seated(vn, pid: int) -> bool:
++	for i in vn.seats.keys():
++		if int(vn.seats[i].peer) == pid:
++			return true
++	for k in vn.riders.keys():
++		if int(vn.riders[k].peer) == pid:
++			return true
++	return false
+diff --git a/fps/v58/crew_v58.gd b/fps/v58/crew_v58.gd
+index 9931ebf7..680070d9 100644
+--- a/fps/v58/crew_v58.gd
++++ b/fps/v58/crew_v58.gd
+@@ -1000,6 +1000,8 @@ func _splash(c: Dictionary, shooter: Node, gdef: Dictionary, at: Vector3, plasma
+ 		var pd: float = (g.player.global_position + Vector3.UP).distance_to(at)
+ 		if pd < r:
+ 			preload("res://fps/v68/blastwall/blastwall.gd").player(g, dmg * (1.0 - pd / r) * preload("res://fps/v68/blastwall/blastwall.gd").frac(g, at, g.player.global_position + Vector3.UP), "Plasma mortar" if plasma else "Shell", at, plasma)   # V68 BLASTWALL (blastwall_v68): wall check + shield first
++	if c.team == "cov" and g != null:
++		preload("res://fps/combat/damage.gd").splash(g, at, r, func(dj: float, _c: Vector3) -> float: return dmg * (1.0 - dj / r), int(shooter.id))   # Step 6f-6 (RG5-6): LAN joiners' bodies too
+ 	VehDmg.splash(_game(), at, r, dmg, "heavy", {"team": String(c.team), "id": int(shooter.id), "label": String(gdef.get("gun", "Shell")), "shell": true})   # V70 SHELLAIR (shellair_v70): an AI tank shell (craft x in VehDmg.splash)
+ 	return
+ 
+diff --git a/fps/v58/foefire_v58.gd b/fps/v58/foefire_v58.gd
+index 8efa70dc..78816e5b 100644
+--- a/fps/v58/foefire_v58.gd
++++ b/fps/v58/foefire_v58.gd
+@@ -436,6 +436,7 @@ static func _explode(d: Node, g: Dictionary) -> void:
+ 			var dp: float = pf.distance_to(pos)
+ 			if dp <= radius:
+ 				preload("res://fps/v68/blastwall/blastwall.gd").player(game, base * lerpf(1.0, edge, dp / radius) * preload("res://fps/v68/blastwall/blastwall.gd").frac(d, pos, pf), "Plasma grenade", pos, true)   # V68 BLASTWALL (blastwall_v68): wall check + shield first
++		preload("res://fps/combat/damage.gd").splash(game, pos, radius, func(dj: float, cj: Vector3) -> float: return base * lerpf(1.0, edge, dj / radius) * float(preload("res://fps/v68/blastwall/blastwall.gd").frac(d, pos, cj)), int(g["thrower"]), "", false, 0.9)   # Step 6f-6 (RG5-6): LAN joiners' bodies too
+ 	st.blasts.append({"pos": pos, "t": d.clock, "thrower": g["thrower"], "stuck_vehicle": stuck_v, "vehicle_dmg": vdmg})
+ 	d.emit(int(g["thrower"]), "grenade_blast", {"pos": pos, "stuck_vehicle": stuck_v, "vehicle_dmg": vdmg})
+ 	var arms: Node = _arms(game)
+diff --git a/fps/v58/vehdmg_v58.gd b/fps/v58/vehdmg_v58.gd
+index 7f8da7dc..095b203f 100644
+--- a/fps/v58/vehdmg_v58.gd
++++ b/fps/v58/vehdmg_v58.gd
+@@ -557,6 +557,8 @@ static func _blast(game, m, v, at: Vector3, R: float, D: float, src: Dictionary,
+ 				tossed += 1
+ 			preload("res://fps/v68/blastwall/blastwall.gd").player(game, D * fallp, "Vehicle explosion", at)   # V68 BLASTWALL (blastwall_v68): shield first
+ 			hurt += 1
++	if not skip_player:
++		hurt += preload("res://fps/combat/damage.gd").splash(game, at, R, func(dj: float, cj: Vector3) -> float: return D * (1.0 - dj / R) * float(preload("res://fps/v68/blastwall/blastwall.gd").frac(game, at, cj, [v])), shooter_id, "", false)   # Step 6f-6 (RG5-6): LAN joiners' bodies too (no throw: his own game moves him)
+ 	# the other vehicles in the radius take the blast (a chain); a player sitting in one of them is hurt through its hull
+ 	var tq_splash := Time.get_ticks_usec()
+ 	splash(game, at, R, D, "blast", {"team": "", "id": shooter_id, "label": "Vehicle explosion"}, null, 0.0, v)
+diff --git a/fps/v67/beetleguns/beetleguns.gd b/fps/v67/beetleguns/beetleguns.gd
+index 172e724a..fd2b04d5 100644
+--- a/fps/v67/beetleguns/beetleguns.gd
++++ b/fps/v67/beetleguns/beetleguns.gd
+@@ -348,6 +348,8 @@ static func _impact(v, at: Vector3, col, d_veh: float, cls: String, d_sol: float
+ 			if dp <= R and Fix.clear(v, at, (pl as Node3D).global_position + Vector3(0, 1, 0)):   # V68 BEETLEFIX: no splash through a wall
+ 				preload("res://fps/combat/damage.gd").player_hit(g, Fix.shield(g, v, d_pl * (1.0 - dp / R)), "Titan Beetle", "foot", "blast")   # Step 6f-2   # V68 BEETLEFIX: the shield takes it first
+ 				dealt += d_pl * (1.0 - dp / R)
++		if team != "unsc":
++			preload("res://fps/combat/damage.gd").splash(g, at, R, func(dj: float, cj: Vector3) -> float: return d_pl * (1.0 - dj / R) if Fix.clear(v, at, cj) else 0.0, -3200, "", false)   # Step 6f-6 (RG5-6): LAN joiners' bodies too (no Beetle shield: that is the host player's)
+ 		var sp: Dictionary = VehDmg.splash(g, at, R, d_veh * 0.5, cls, src, null, 0.0, direct_veh if direct_veh != null else v)   # the struck vehicle took its direct share already; the Beetle itself is its own team (refused)
+ 		for k in sp:
+ 			if k != direct_veh:
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index 63fdac36..6db877c4 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -831,6 +831,9 @@ func _burst(at: Vector3, R: float, D: float, src: Dictionary, full_fx: bool) ->
+ 		var dp: float = ((pl as Node3D).global_position + Vector3(0, 1, 0)).distance_to(at)
+ 		if dp <= R:
+ 			preload("res://fps/v68/blastwall/blastwall.gd").player(game, D * (1.0 - dp / R) * preload("res://fps/v68/blastwall/blastwall.gd").frac(game, at, (pl as Node3D).global_position + Vector3(0, 1, 0)), "Dragonfly bomb", at)   # V68 BLASTWALL (blastwall_v68): wall check + shield first (off: vitals.damage as before)
++	var SNb = load("res://fps/v68/survnet/survnet.gd")
++	if not (SNb.live() and SNb.on() and not SNb.ctl("nobombs")):   # Step 6f-6 (RG5-6): no SURV BOMBS mirror: the host's burst reaches LAN joiners' bodies (with it, each joiner's own game takes its bomb)
++		preload("res://fps/combat/damage.gd").splash(game, at, R, func(dj: float, _c: Vector3) -> float: return D * (1.0 - dj / R), int(src.get("id", -3100)))
+ 	VehDmg.splash(game, at, R, D, "blast", src, null, 0.0)
+ 	blast.emit(at, R, D, "Dragonfly bomb")
+ 
+diff --git a/fps/v69/strike/node.gd b/fps/v69/strike/node.gd
+index 55feaa97..82c2fe8d 100644
+--- a/fps/v69/strike/node.gd
++++ b/fps/v69/strike/node.gd
+@@ -583,6 +583,7 @@ func _hurt(k: String, at: Vector3, src: Dictionary) -> void:
+ 				m._throw(pl as Node3D, fp * (thr * fallp + 1.0) + Vector3.UP * (thu * fallp + 1.0), true)
+ 			preload("res://fps/combat/damage.gd").player_hit(game, Strike.damage_at(k, dp), "Own %s" % String(src.label).to_lower(), "foot", "blast")   # Step 6f-2
+ 			stats.ff_player = int(stats.ff_player) + 1
++	preload("res://fps/combat/damage.gd").splash(game, at, R, func(dj: float, _c: Vector3) -> float: return Strike.damage_at(k, dj), int(src.id), "unsc" if spare_unsc else "", false)   # Step 6f-6 (RG5-6): LAN joiners' bodies too
+ 	if not Strike.ctl("immune"):
+ 		_hurt_vehicles(k, at, src)
+ 	if uplink_up():
+diff --git a/tests/v69dmg/rg5_06_joiner_blast.gd b/tests/v69dmg/rg5_06_joiner_blast.gd
+new file mode 100644
+index 00000000..38d3211f
+--- /dev/null
++++ b/tests/v69dmg/rg5_06_joiner_blast.gd
+@@ -0,0 +1,87 @@
++## RG5-6 (Step 6f-6): a LAN host's bursts must reach the joiners' bodies. Before 6f-6 every burst site hurt NPC soldiers and the host's own
++## player only: a joiner standing in a Dragonfly bomb (no SURV BOMBS mirror) or a vehicle's blast lost nothing (remotes[pid].hp stayed 100).
++## After: Damage.splash puts the site's own player formula on the host's proxy of each joiner's body (world.on_proxy_hit -> his hp record ->
++## the joiner's own game through _own_hp, RG5-7's path).
++## One process, hangar demo, no network: a host NetWorldV67 with one joiner (peer 7, net id 3) whose proxy stands 1 m from each burst.
++##   A  Surv._burst (Dragonfly bomb, 12 m, 60: not a kill, so hp shows the drop)                 -> joiner hp drops
++##   B  VehDmg._blast (a stand-in rover's death blast)           -> joiner hp drops
++##   C  control: the same bomb 25 m away                         -> no drop
++##   D  control: the joiner sits in a VehNet seat (his vehicle takes the burst) -> no drop
++## Red: main before 6f-6 gives no drop in A and B. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_06_joiner_blast.gd
++extends SceneTree
++
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_NET_V67", "host")
++	OS.set_environment("REACH_SURVNET_V68", "off")
++	create_timer(180.0).timeout.connect(func(): print("RG5-6 FAIL: watchdog"); quit(2))
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _stub(src: String, base: Object) -> Object:
++	var sc := GDScript.new()
++	sc.source_code = src
++	sc.reload()
++	base.set_script(sc)
++	return base
++
++
++func _run() -> void:
++	for i in 30:
++		await physics_frame
++	var P: Vector3 = demo.player.global_position
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "host"
++	var pd: Node = _stub("extends Node3D\nvar by_id := {}\n", Node3D.new())
++	demo.add_child(pd)
++	w.proxy_dir = pd
++	var px: Node3D = _stub("extends Node3D\nvar team := \"unsc\"\nvar alive := true\nvar id := -2003\n", Node3D.new())
++	pd.add_child(px)
++	pd.by_id[3] = px
++	px.global_position = P + Vector3(0, 0, 4)
++	w.remotes[7] = {"name": "J", "net_id": 3, "body": px, "hp": 100.0, "hit_t": []}
++	B.world = w
++	var chest: Vector3 = px.global_position + Vector3(0, 1, 0)
++	# A Dragonfly bomb
++	var sv = load("res://fps/v67/survival/surv.gd").new()
++	sv.game = demo
++	sv._burst(chest + Vector3(1, 0, 0), 12.0, 60.0, {"id": -3100}, false)
++	var hA := float(w.remotes[7].hp)
++	w.remotes[7].hp = 100.0
++	# B a vehicle's death blast
++	var v := VehicleBody3D.new()
++	_stub("extends VehicleBody3D\nvar kind := \"ROVER\"\nvar actor_id := \"warthog\"\n", v)
++	demo.add_child(v)
++	v.global_position = P + Vector3(0, 0, 14)
++	v.freeze = true
++	load("res://fps/v58/vehdmg_v58.gd")._blast(demo, null, v, chest + Vector3(1, 0, 0), 9.0, 60.0, {"id": -1}, true)
++	var hB0 := float(w.remotes[7].hp)
++	w.remotes[7].hp = 100.0
++	load("res://fps/v58/vehdmg_v58.gd")._blast(demo, null, v, chest + Vector3(1, 0, 0), 9.0, 60.0, {"id": -1}, false)
++	var hB := float(w.remotes[7].hp)
++	w.remotes[7].hp = 100.0
++	# C far
++	sv._burst(chest + Vector3(25, 0, 0), 12.0, 60.0, {"id": -3100}, false)
++	var hC := float(w.remotes[7].hp)
++	w.remotes[7].hp = 100.0
++	# D seated
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var vn = VN.new()
++	vn.seats[0] = {"peer": 7, "role": "driver", "rq": 0}
++	VN.node = vn
++	sv._burst(chest + Vector3(1, 0, 0), 12.0, 60.0, {"id": -3100}, false)
++	var hD := float(w.remotes[7].hp)
++	VN.node = null
++	var ok := hA < 100.0 and hB < 100.0 and is_equal_approx(hB0, 100.0) and is_equal_approx(hC, 100.0) and is_equal_approx(hD, 100.0)
++	print("RG5-6 %s: joiner hp after A bomb 1 m %.1f, B vehicle blast 1 m %.1f (skip_player arm %.1f), C bomb 25 m %.1f (control), D seated %.1f (control); want A,B < 100, rest 100" % ["PASS" if ok else "FAIL", hA, hB, hB0, hC, hD])
++	B.world = null
++	quit(0 if ok else 1)
+-- 
+2.43.0
+

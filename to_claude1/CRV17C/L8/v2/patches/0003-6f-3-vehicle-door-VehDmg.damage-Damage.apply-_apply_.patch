@@ -1,0 +1,262 @@
+From d62b4dd260dd1c7a3826917a0f4e01dddf6e024c Mon Sep 17 00:00:00 2001
+From: Claude2 <c2@local>
+Date: Sun, 13 Dec 2026 15:18:40 +0000
+Subject: [PATCH 03/13] 6f-3 vehicle door (VehDmg.damage -> Damage.apply ->
+ _apply_vehicle_6f); joiner claims credited -2000-nid (soldier+vehicle+gear);
+ RG5-10a
+
+---
+ fps/combat/damage.gd                    | 26 +++++++-
+ fps/combat/damage.gd.uid                |  1 +
+ fps/v58/vehdmg_v58.gd                   | 18 +++---
+ fps/v67/gear/gearnet.gd                 |  2 +-
+ fps/v67/net/world.gd                    |  2 +-
+ fps/v67/vehnet/vehnet.gd                |  2 +-
+ tests/v69dmg/rg5_05_proxy_shield.gd.uid |  1 +
+ tests/v69dmg/rg5_07_seated_ownhp.gd.uid |  1 +
+ tests/v69dmg/rg5_10a_joiner_credit.gd   | 79 +++++++++++++++++++++++++
+ 9 files changed, 120 insertions(+), 12 deletions(-)
+ create mode 100644 fps/combat/damage.gd.uid
+ create mode 100644 tests/v69dmg/rg5_05_proxy_shield.gd.uid
+ create mode 100644 tests/v69dmg/rg5_07_seated_ownhp.gd.uid
+ create mode 100644 tests/v69dmg/rg5_10a_joiner_credit.gd
+
+diff --git a/fps/combat/damage.gd b/fps/combat/damage.gd
+index 8b9d9e80..dec8a6eb 100644
+--- a/fps/combat/damage.gd
++++ b/fps/combat/damage.gd
+@@ -23,13 +23,15 @@ const NetL := preload("res://fps/v67/net/loader.gd")
+ 
+ ## One target. Returns what the target took (hit points + shield) on solo / host; 0.0 when nothing was applied here.
+ static func apply(game, target, raw: float, kind: String, src: Dictionary, opts: Dictionary = {}) -> float:
++	if String(opts.get("pool", "")) == "vehicle":   # 6f-3: VehDmg.damage's door (a fortress turret, a craft or a land vehicle; never a soldier or the player)
++		return _vehicle(game, target, raw, kind, src, opts)
+ 	if target == null or not is_instance_valid(target):
+ 		return 0.0
+ 	if target.has_method("_apply_damage_6f"):     # an NPC soldier (fps/merge02/soldier.gd), or a LAN proxy of one
+ 		return _soldier(game, target, raw, kind, src, opts)
+ 	if game != null and target == game.get("vitals"):   # this machine's player (6f-2): the target is game.vitals
+ 		return _player(game, target, raw, kind, src, opts)
+-	return 0.0
++	return _vehicle(game, target, raw, kind, src, opts)
+ 
+ 
+ ## The soldier adapter. The order and the arguments are those of the old Soldier.take_damage call, so the inner float math is unchanged.
+@@ -97,3 +99,25 @@ static func player_hit(game, amount: float, label: String, mode := "foot", kind
+ 		return false
+ 	apply(game, game.vitals, amount, kind, {"label": label}, {"player": mode})
+ 	return player_ok
++
++
++## ---- vehicles (6f-3) ------------------------------------------------------------------------------------------------------------------------
++## A fortress turret, a craft (AirDmg) or a land vehicle, in the order VehDmg.damage always tested them. The land vehicle's own arithmetic is
++## VehDmg._apply_vehicle_6f (unchanged). A LAN joiner never wears a listed vehicle's hull itself (VehNet.drop_damage), as before.
++static func _vehicle(game, v, raw: float, cls: String, src: Dictionary, _opts: Dictionary) -> float:
++	if v != null and v is Object and is_instance_valid(v) and (v as Object).has_meta("fortturret_v68"):
++		return load("res://fps/v68/fortturret/fortturret.gd").damage_body(game, v, raw, cls, src)   # Step 4.2b: a fortress turret's hit points
++	var Air = load("res://fps/v66/crash/airdmg.gd")
++	if Air.on() and Air.is_craft(v):   # V66 CRASH (airdmg_v66)
++		return Air.damage(game, v, raw, cls, src)
++	if load("res://fps/v67/vehnet/vehnet.gd").drop_damage(v):   # V67 VEHNET
++		return 0.0
++	return load("res://fps/v58/vehdmg_v58.gd")._apply_vehicle_6f(game, v, raw, cls, src)
++
++
++## ---- LAN ids ---------------------------------------------------------------------------------------------------------------------------------
++## The shooter id of a LAN joiner's claim on the host: -2000 - his net id (director.target_by_id resolves it to his body's proxy). 0 peer = unknown: -2000.
++static func joiner_id(peer: int) -> int:
++	var w = load("res://fps/v67/net/boot.gd").world
++	var r = w.remotes.get(peer) if w != null and is_instance_valid(w) else null
++	return -2000 - (int(r.net_id) if r != null else 0)
+diff --git a/fps/combat/damage.gd.uid b/fps/combat/damage.gd.uid
+new file mode 100644
+index 00000000..a6934d09
+--- /dev/null
++++ b/fps/combat/damage.gd.uid
+@@ -0,0 +1 @@
++uid://c0hgro6e3qv8w
+diff --git a/fps/v58/vehdmg_v58.gd b/fps/v58/vehdmg_v58.gd
+index 9905f54c..7f8da7dc 100644
+--- a/fps/v58/vehdmg_v58.gd
++++ b/fps/v58/vehdmg_v58.gd
+@@ -138,12 +138,14 @@ static func _half(v) -> float:
+ 
+ ## One hit. raw = the weapon's damage; cls = "small" | "heavy" | "blast" (the vehicle's row says how much of it the hull takes). src = {team, id, label}.
+ ## Returns the hit points taken. A vehicle that holds the shooter's own team takes nothing.
++## Step 6f-3: the old callers' door; the hit goes through the one damage call (fps/combat/damage.gd), which routes a fortress turret, a craft or a
++## land vehicle (below, _apply_vehicle_6f) exactly as this function's first lines did.
+ static func damage(game, v, raw: float, cls: String, src: Dictionary) -> float:
+-	if v != null and v is Object and is_instance_valid(v) and (v as Object).has_meta("fortturret_v68"): return load("res://fps/v68/fortturret/fortturret.gd").damage_body(game, v, raw, cls, src)   # Step 4.2b: a hit on a fortress turret wears its hit points
+-	if AirDmgV66.on() and AirDmgV66.is_craft(v):   # V66 CRASH (airdmg_v66)
+-		return AirDmgV66.damage(game, v, raw, cls, src)
+-	if VehNetV67.drop_damage(v):   # V67 VEHNET: a joiner never wears a listed vehicle's hull itself
+-		return 0.0
++	return preload("res://fps/combat/damage.gd").apply(game, v, raw, cls, src, {"pool": "vehicle"})
++
++
++## Step 6f-3: the land-vehicle adapter of Damage.apply (only fps/combat/damage.gd calls it). The old damage() body after its routing lines, unchanged.
++static func _apply_vehicle_6f(game, v, raw: float, cls: String, src: Dictionary) -> float:
+ 	if not is_vehicle(v) or raw <= 0.0:
+ 		return 0.0
+ 	var s: Dictionary = st(v)
+@@ -235,16 +237,16 @@ static func crewed_target_vehicle(b, tgt):
+ 
+ 
+ ## The hooks' one-liners.
+-static func player_round(game, col: Object, raw: float, label: String, shape_v66: int = -1, at_v67 := Vector3.INF) -> bool:   # V67 GEARDMG: + the hit point (wheel/tread zones)
++static func player_round(game, col: Object, raw: float, label: String, shape_v66: int = -1, at_v67 := Vector3.INF, src_id := -1000) -> bool:   # Step 6f-3: + src_id (a LAN joiner's claim: -2000 - net id; else this machine's player)   # V67 GEARDMG: + the hit point (wheel/tread zones)
+ 	col = load("res://fps/v66/elephantaa/seat.gd").host_of(col)   # J-90 r4 ELEPHANTAA: a round on the AA seat counts on its Elephant (damage zone ROOF)
+ 	if AirDmgV66.on() and AirDmgV66.is_craft(col):   # V66 CRASH (airdmg_v66): the player's round on a craft (shape_v66: the hit piece, for its zone)
+-		AirDmgV66.damage(game, col as Node, raw, "small", {"team": "unsc", "id": -1000, "label": label}, AirDmgV66.zone_of(col, shape_v66), AirDmgV66.piece_local(col, shape_v66))
++		AirDmgV66.damage(game, col as Node, raw, "small", {"team": "unsc", "id": src_id, "label": label}, AirDmgV66.zone_of(col, shape_v66), AirDmgV66.piece_local(col, shape_v66))
+ 		return true
+ 	if not is_vehicle(col):
+ 		return false
+ 	if VehNetV67.claim_round(game, col, raw, label, at_v67):   # V67 VEHNET: the joiner's round goes to the host (VHIT)
+ 		return true
+-	if damage(game, col as Node, raw, "small", {"team": "unsc", "id": -1000, "label": label}) > 0.0:
++	if damage(game, col as Node, raw, "small", {"team": "unsc", "id": src_id, "label": label}) > 0.0:
+ 		GearV67.hit(game, col, at_v67, raw, "small")   # V67 GEARDMG
+ 	return true
+ 
+diff --git a/fps/v67/gear/gearnet.gd b/fps/v67/gear/gearnet.gd
+index 1ee11db6..4ce79e45 100644
+--- a/fps/v67/gear/gearnet.gd
++++ b/fps/v67/gear/gearnet.gd
+@@ -188,7 +188,7 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			print("GEARNET refused a claim from %d: %s" % [from, why])
+ 			return
+ 		claims_ok += 1
+-		load("res://fps/v58/vehdmg_v58.gd").player_round(game, v, minf(raw, float(Gear.val("net", {}).get("claim_raw_max", 200.0))), "Rifle" if cls == "small" else "Hit", -1, at)
++		load("res://fps/v58/vehdmg_v58.gd").player_round(game, v, minf(raw, float(Gear.val("net", {}).get("claim_raw_max", 200.0))), "Rifle" if cls == "small" else "Hit", -1, at, preload("res://fps/combat/damage.gd").joiner_id(from))   # Step 6f-3 (RG5-10): the joiner's id
+ 		if OS.get_environment("GEARNET_DEBUG") == "1":
+ 			print("GEARNET claim %s#%d at local %s zone '%s' mask %d" % [rid, ord, str((v as Node3D).to_local(at)), Gear.zone_at(v, at), Gear.mask(v)])
+ 
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 23b17862..427fc207 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -1390,7 +1390,7 @@ func _host_hit(from: int, sb) -> void:
+ 	var victim = _soldier_by_nid(int(c.nid))
+ 	if why == "" and victim != null:
+ 		var part := String(c.part) if String(c.part) in ["head", "torso", "arm", "leg"] else "torso"
+-		victim.take_damage(minf(float(c.dmg), float(L.value("hit_dmg_max", 150.0))), part, (r.body as Node3D).global_position, -1000, "net_" + String(c.gun))
++		victim.take_damage(minf(float(c.dmg), float(L.value("hit_dmg_max", 150.0))), part, (r.body as Node3D).global_position, -2000 - int(r.net_id), "net_" + String(c.gun))   # Step 6f-3 (RG5-10): credit and aggro to the joiner who fired (-2000 - net id), not the host player (-1000)
+ 		var d = game.get("soldiers")
+ 		if d != null and d.get("stats") != null:
+ 			d.stats.hits = int(d.stats.get("hits", 0)) + 1
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index 85c4bc2f..ef8a7cc5 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -1499,7 +1499,7 @@ func _host_hit(from: int, b: StreamPeerBuffer) -> void:
+ 		print("VEHNET host: refused a round claim from %d: %s" % [from, why])
+ 		return
+ 	hits_ok += 1
+-	load("res://fps/v58/vehdmg_v58.gd").player_round(game, v, minf(raw, float(val("claim_raw_max", 200.0))), label, -1, at)
++	load("res://fps/v58/vehdmg_v58.gd").player_round(game, v, minf(raw, float(val("claim_raw_max", 200.0))), label, -1, at, int(_src_of(from, label).id))   # Step 6f-3 (RG5-10): the joiner's id, not the host player's -1000
+ 
+ 
+ func _host_boom(from: int, b: StreamPeerBuffer) -> void:
+diff --git a/tests/v69dmg/rg5_05_proxy_shield.gd.uid b/tests/v69dmg/rg5_05_proxy_shield.gd.uid
+new file mode 100644
+index 00000000..f20456b2
+--- /dev/null
++++ b/tests/v69dmg/rg5_05_proxy_shield.gd.uid
+@@ -0,0 +1 @@
++uid://b51a71qgxu1kr
+diff --git a/tests/v69dmg/rg5_07_seated_ownhp.gd.uid b/tests/v69dmg/rg5_07_seated_ownhp.gd.uid
+new file mode 100644
+index 00000000..57b7a17d
+--- /dev/null
++++ b/tests/v69dmg/rg5_07_seated_ownhp.gd.uid
+@@ -0,0 +1 @@
++uid://cu8a7fpm2ksgf
+diff --git a/tests/v69dmg/rg5_10a_joiner_credit.gd b/tests/v69dmg/rg5_10a_joiner_credit.gd
+new file mode 100644
+index 00000000..e6d9c684
+--- /dev/null
++++ b/tests/v69dmg/rg5_10a_joiner_credit.gd
+@@ -0,0 +1,79 @@
++## RG5-10a (Step 6f-3, RB-G5 RG5-10 first half): a LAN joiner's accepted claims must be credited to that joiner (-2000 - net id), not to the
++## host's own player (-1000). Before 6f-3 world._host_hit (soldier round) and VehNet._host_hit (vehicle round) both passed -1000, so the kill
++## credit, the AI's aggro and the host's hit marker went to the host player.
++## One process, hangar demo, no network: the host's NetWorldV67 and VehNetV67 scripts fed one claim each by hand from peer 7 (net id 3).
++##   soldier: REACH_NET_CONTROL=trusthit (the gauge control that skips the geometry checks) -> victim.last_attacker == -2003
++##   vehicle: a stand-in ROVER body in VehNet's table -> VehDmg.st(v).last_src.id == -2003
++## Red: main before 6f-3 gives -1000 for both. Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_10a_joiner_credit.gd
++extends SceneTree
++
++const B := preload("res://fps/v67/net/boot.gd")
++const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
++var demo: Node3D
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_NET_CONTROL", "trusthit")
++	create_timer(180.0).timeout.connect(func(): print("RG5-10a FAIL: watchdog"); quit(2))
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _rover() -> VehicleBody3D:
++	var sc := GDScript.new()
++	sc.source_code = "extends VehicleBody3D\nvar kind := \"ROVER\"\nvar actor_id := \"warthog\"\n"
++	sc.reload()
++	var v := VehicleBody3D.new()
++	v.set_script(sc)
++	v.name = "RG5StandIn"
++	demo.add_child(v)
++	v.global_position = demo.player.global_position + Vector3(6, 0, 0)
++	v.freeze = true
++	return v
++
++
++func _run() -> void:
++	for i in 30:
++		await physics_frame
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.game = demo
++	w.role = "host"
++	var body := Node3D.new()
++	demo.add_child(body)
++	body.global_position = demo.player.global_position + Vector3(2, 0, 0)
++	w.remotes[7] = {"name": "J", "net_id": 3, "body": body, "hp": 100.0, "hit_t": []}
++	B.world = w
++	# soldier round
++	var s_id := -999
++	var d = demo.get("soldiers")
++	var s = d.spawn("cov_grunt", "plasma_pistol", demo.player.global_position + Vector3(0, 0, -8), 0.0, "", false) if d != null else null
++	if s != null:
++		w.ids[s.get_instance_id()] = 55
++		var b := StreamPeerBuffer.new()
++		b.put_u32(1); b.put_u32(0); b.put_u16(55); b.put_utf8_string("torso")
++		for c in [0, 0, 0, 0, 0, 0]:
++			b.put_32(c)
++		b.put_u16(100); b.put_utf8_string("assault_rifle")
++		b.seek(0)
++		w._host_hit(7, SafeBuf.new(b))
++		s_id = int(s.last_attacker)
++	# vehicle round
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").new()
++	vn.game = demo
++	var v := _rover()
++	vn.list = [v]
++	var vb := StreamPeerBuffer.new()
++	vb.put_u16(0); vb.put_float(30.0); vb.put_utf8_string("Rifle"); vb.put_u8(0)
++	vb.put_float(0.0); vb.put_float(0.0); vb.put_float(0.0)
++	vb.seek(0)
++	vn._host_hit(7, vb)
++	var VD = load("res://fps/v58/vehdmg_v58.gd")
++	var v_id := int((VD.st(v).get("last_src", {}) as Dictionary).get("id", -999))
++	var ok: bool = s_id == -2003 and v_id == -2003
++	print("RG5-10a %s: soldier claim credited to %d, vehicle claim credited to %d (want -2003 = -2000 - net id 3; -1000 is the host player)" % ["PASS" if ok else "FAIL", s_id, v_id])
++	B.world = null
++	quit(0 if ok else 1)
+-- 
+2.43.0
+

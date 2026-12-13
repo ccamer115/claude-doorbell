@@ -1,0 +1,274 @@
+From 83a8f9ef0fd4e5f4b8ad39c0f912f3650032d548 Mon Sep 17 00:00:00 2001
+From: Claude2 <c2@local>
+Date: Sun, 13 Dec 2026 15:24:33 +0000
+Subject: [PATCH 05/13] 6f-5 Uplink door + LAN sync (SURV OP_UPLINK 13, joiner
+ copy never self-damages); RG5-10b
+
+---
+ fps/combat/damage.gd                |  8 ++-
+ fps/v68/survnet/survnet.gd          | 44 ++++++++++++++
+ fps/v69/strike/node.gd              | 29 ++++++++-
+ tests/v69dmg/rg5_10b_uplink_sync.gd | 91 +++++++++++++++++++++++++++++
+ 4 files changed, 170 insertions(+), 2 deletions(-)
+ create mode 100644 tests/v69dmg/rg5_10b_uplink_sync.gd
+
+diff --git a/fps/combat/damage.gd b/fps/combat/damage.gd
+index 6cf1edc9..0c76790e 100644
+--- a/fps/combat/damage.gd
++++ b/fps/combat/damage.gd
+@@ -14,7 +14,7 @@
+ ##
+ ## Adapters this file owns (only they may write hp / shield): Soldier._apply_damage_6f (fps/merge02/soldier.gd); the player's Vitals.damage
+ ## (on foot, fps/systems/vitals.gd) and FoeFire.hurt_seated / _player_down (seated, fps/v58/foefire_v58.gd); VehDmg._apply_vehicle_6f (land vehicles,
+-## + GearV67 wheel zones and CrewV58 wear inside it); AirDmg._damage (craft, + Engines); FortTurret.damage_body / take (fortress turrets).
++## + GearV67 wheel zones and CrewV58 wear inside it); AirDmg._damage (craft, + Engines); FortTurret.damage_body / take (fortress turrets); StrikeNode._apply_uplink_6f (the Orbital Uplink).
+ ## Rule (6f-8, tools/rules/one_damage.py): no `.take_damage(` / `.hp -=` / `.shield -=` outside this file and its adapters.
+ class_name Damage
+ extends RefCounted
+@@ -26,6 +26,12 @@ const NetL := preload("res://fps/v67/net/loader.gd")
+ static func apply(game, target, raw: float, kind: String, src: Dictionary, opts: Dictionary = {}) -> float:
+ 	if String(opts.get("pool", "")) == "craft":   # 6f-4: AirDmg.damage's door: the craft adapter (AirDmg._damage: the SurvNet claim first, then the hull)
+ 		return float(load("res://fps/v66/crash/airdmg.gd")._damage(game, target, raw, kind, src, String(opts.get("zone", "")), opts.get("at_local", Vector3.INF)))
++	if String(opts.get("pool", "")) == "uplink":   # 6f-5: StrikeNode.uplink_damage's door; a LAN joiner's copy takes nothing (the host's word: SURV UPLINK)
++		if joiner():
++			return 0.0
++		var u0 := float(target.uplink_hp)
++		target._apply_uplink_6f(raw, String(src.get("label", "")))
++		return u0 - float(target.uplink_hp)
+ 	if String(opts.get("pool", "")) == "vehicle":   # 6f-3: VehDmg.damage's door (a fortress turret, a craft or a land vehicle; never a soldier or the player)
+ 		return _vehicle(game, target, raw, kind, src, opts)
+ 	if target == null or not is_instance_valid(target):
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 019841fd..4ff9f0f6 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -35,6 +35,7 @@ const OP_CLAIM := 8     ## c->h reliable: a joiner's base-gun round ended: slot,
+ const OP_AIRHIT := 9    ## c->h reliable: a joiner's round on a craft: index, raw, class, zone, piece point
+ const OP_AUTOGUNS := 10 ## h->c unreliable gun_hz: host tick u32; n_auto u8 x (yaw i16, pitch i16); n_fort u8 x (yaw i16, pitch i16, hp u16, state u8 0 intact / 1 wreck); angles rad * 10000
+ const FortWeap := preload("res://fps/v69/fortweap/fortweap.gd")   # V69 FORTWEAP: the fortress guns' weapon on the wire (flags bits 2-3)
++const OP_UPLINK := 13   ## h->c reliable on change (and every uplink_resend_s): up u8 (0 none, 1 standing or wrecked), hp f32, where 3 f32 (Step 6f-5, RG5-10b; 12 is LANVEH OP_REQSPAWN)
+ const OP_AUTOSHOT := 11 ## h->c reliable, one per physics frame with shots: n u8 x (src u8 0 auto / 1 fort, slot u8, flags u8 1 aa / 2 fort air cfg, origin 3 f32, velocity 3 f32): drawn only
+ const TUR_Q := 10000.0  ## AUTOGUNS angle steps per radian (i16: +-3.2767 rad covers a wrapped angle; 0.006 deg a step)
+ const TUR_MAX := 32     ## turrets per list on the wire (the game has 3 + 2)
+@@ -829,6 +830,7 @@ func _host_tick(dt: float) -> void:
+ 	var w = _world()
+ 	if w == null or w.remotes.is_empty():
+ 		return
++	_host_uplink(dt)   # Step 6f-5 (RG5-10b)
+ 	for slot in gun_seat.keys():   # a joiner who left frees its chair
+ 		if not w.remotes.has(int(gun_seat[slot])):
+ 			var st = _station(int(slot))
+@@ -966,6 +968,8 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			_join_shot(b)
+ 		OP_AUTOGUNS:
+ 			_join_autoguns(b)
++		OP_UPLINK:
++			_join_uplink(r)
+ 		OP_AUTOSHOT:
+ 			_join_autoshot(b)
+ 
+@@ -1707,3 +1711,43 @@ func _join_autoshot(b: StreamPeerBuffer) -> void:
+ 			if pn is Node3D and is_instance_valid(pn) and game.fx.has_method("recoil_turret"):
+ 				game.fx.recoil_turret(pn)
+ 		tur_drawn += 1
++
++
++## ---- Step 6f-5 (RG5-10b): the Orbital Uplink over LAN ------------------------------------------------------------------------------------------
++## Host: the dish's state (none / standing hp / wrecked) goes to every joiner on change and every uplink_resend_s (late joiners). Joiner: the
++## strike node's net_uplink builds / updates / wrecks its copy. Before 6f-5 the Uplink had no net hooks at all.
++var _uplink_key := ""
++var _uplink_t := 0.0
++
++
++func _host_uplink(dt: float) -> void:
++	var sn = load("res://fps/v69/strike/strike.gd").node_of(game)
++	if sn == null:
++		return
++	var up: bool = sn.uplink != null and is_instance_valid(sn.uplink)
++	var hp: float = float(sn.uplink_hp) if up else 0.0
++	var at: Vector3 = (sn.uplink as Node3D).global_position if up else Vector3.ZERO
++	var key := "%d|%d|%d|%d" % [1 if up else 0, int(ceil(hp)), int(at.x * 10.0), int(at.z * 10.0)]
++	_uplink_t += dt
++	if key == _uplink_key and _uplink_t < float(val("uplink_resend_s", 5.0)):
++		return
++	_uplink_key = key
++	_uplink_t = 0.0
++	var b := _buf(OP_UPLINK)
++	b.put_u8(1 if up else 0)
++	b.put_float(hp)
++	_put_v3(b, at)
++	_to_all(b, true)
++	stats["uplink_tx"] = int(stats.get("uplink_tx", 0)) + 1
++
++
++func _join_uplink(r) -> void:
++	var up: bool = r.u8() == 1
++	var hp: float = r.f32()
++	var at := _get_v3(r)
++	if not r.ok or not is_finite(hp) or not at.is_finite():
++		return
++	stats["uplink_rx"] = int(stats.get("uplink_rx", 0)) + 1
++	var sn = load("res://fps/v69/strike/strike.gd").node_of(game)
++	if sn != null:
++		sn.net_uplink(up, hp, at)
+diff --git a/fps/v69/strike/node.gd b/fps/v69/strike/node.gd
+index 6f955c09..55feaa97 100644
+--- a/fps/v69/strike/node.gd
++++ b/fps/v69/strike/node.gd
+@@ -665,13 +665,15 @@ func buy_uplink(req: Node, seat: String, row: Dictionary) -> Dictionary:
+ 	return {"ok": true, "reason": "", "vehicle": null, "pad": "uplink"}
+ 
+ 
+-func make_uplink() -> void:
++func make_uplink(at := Vector3.INF) -> void:   # Step 6f-5: + at (a LAN joiner builds the host's dish where the host says)
+ 	if uplink != null and is_instance_valid(uplink):
+ 		uplink.queue_free()
+ 	var u := Strike.uplink_row()
+ 	var xz: Array = u.get("xz", [-38.0, 34.0]) as Array
+ 	var p := Vector3(float(xz[0]), 0.0, float(xz[1]))
+ 	p.y = ground(p)
++	if at.is_finite():
++		p = at
+ 	uplink = load("res://fps/v69/strike/uplink_factory.gd").build_dish()
+ 	uplink.name = "StrikeUplinkV69"
+ 	(game as Node).add_child(uplink)
+@@ -681,7 +683,13 @@ func make_uplink() -> void:
+ 	events.append([clock, "uplink", str(p)])
+ 
+ 
++## Step 6f-5: the old callers' door: the hit goes through the one damage call (a LAN joiner's copy takes none: the host's word comes on SURV UPLINK).
+ func uplink_damage(dmg: float, why: String) -> void:
++	preload("res://fps/combat/damage.gd").apply(game, self, dmg, "blast", {"label": why}, {"pool": "uplink"})
++
++
++## Step 6f-5: the Uplink adapter of Damage.apply (only fps/combat/damage.gd calls it). The old uplink_damage body, unchanged.
++func _apply_uplink_6f(dmg: float, why: String) -> void:
+ 	if not uplink_up() or dmg <= 0.0:
+ 		return
+ 	uplink_hp -= dmg
+@@ -695,6 +703,25 @@ func uplink_damage(dmg: float, why: String) -> void:
+ 		load("res://fps/v69/strike/uplink_factory.gd").wreck(uplink)   # the wreck stays
+ 
+ 
++## Step 6f-5 (RG5-10b): a LAN joiner's copy of the host's Uplink (SURV UPLINK): built where the host's stands, its hit points the host's, wrecked
++## when the host's is (no damage of its own: Damage.apply drops the joiner's).
++func net_uplink(up: bool, hp: float, at: Vector3) -> void:
++	if not up:
++		if uplink != null and is_instance_valid(uplink):
++			uplink.queue_free()
++		uplink = null
++		uplink_hp = 0.0
++		return
++	if uplink == null or not is_instance_valid(uplink) or uplink.global_position.distance_to(at) > 0.5:
++		make_uplink(at)
++	var was := uplink_hp
++	uplink_hp = maxf(0.0, hp)
++	if was > 0.0 and uplink_hp <= 0.0:
++		stats.uplink_lost = int(stats.uplink_lost) + 1
++		say("Orbital Uplink destroyed: the lance is offline")
++		load("res://fps/v69/strike/uplink_factory.gd").wreck(uplink)
++
++
+ ## Amalgam bombs (survival) hurt the Uplink too.
+ func _hook_surv() -> void:
+ 	_surv_hooked = true
+diff --git a/tests/v69dmg/rg5_10b_uplink_sync.gd b/tests/v69dmg/rg5_10b_uplink_sync.gd
+new file mode 100644
+index 00000000..219d03be
+--- /dev/null
++++ b/tests/v69dmg/rg5_10b_uplink_sync.gd
+@@ -0,0 +1,91 @@
++## RG5-10b (Step 6f-5, RB-G5 RG5-10 second half): the Orbital Uplink (StrikeUplinkV69, 1,500 hp) must reach LAN joiners: built where the
++## host's stands, its hit points the host's, wrecked when the host's is; a joiner's own copy never takes damage of its own.
++## Before 6f-5 the Uplink had no net hooks: the joiner never saw it hurt or wrecked.
++## One process: a host game and a joiner game (stand-in nodes) each with the real StrikeV69 node; the host's SurvNet script makes the packets,
++## the joiner's reads them (no socket: a session stand-in keeps what was sent). Fiction: a video game. Test code only.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v69dmg/rg5_10b_uplink_sync.gd
++extends SceneTree
++
++const Strike := preload("res://fps/v69/strike/strike.gd")
++const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
++var sent: Array = []
++
++
++class SessStub:
++	extends Node
++	var log: Array
++	func send(_to: int, data: PackedByteArray, _ch: int, _rel: bool) -> void:
++		log.append(data)
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_STRIKE_V69", "on")
++	OS.set_environment("REACH_SURVNET_V68", "on")
++	OS.set_environment("REACH_VEHNET_V67", "on")
++	OS.set_environment("REACH_SURVIVAL_V67", "on")
++	create_timer(120.0).timeout.connect(func(): print("RG5-10b FAIL: watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _game(nm: String) -> Node3D:
++	var g := Node3D.new()
++	g.name = nm
++	root.add_child(g)
++	Strike.attach(g)
++	return g
++
++
++## through the joiner's real packet door (_on_packet as a joiner with SURV mirror on), so an op number that another op already uses shows here
++func _deliver(sj) -> void:
++	OS.set_environment("REACH_NET_V67", "join")
++	for d in sent:
++		var b := StreamPeerBuffer.new()
++		b.data_array = d
++		sj._on_packet(1, 37, b)
++	sent.clear()
++	OS.set_environment("REACH_NET_V67", "off")
++
++
++func _run() -> void:
++	var hg := _game("HostGame")
++	var jg := _game("JoinGame")
++	await physics_frame
++	var hs = Strike.node_of(hg)
++	var js = Strike.node_of(jg)
++	var SN = load("res://fps/v68/survnet/survnet.gd")
++	var sh = SN.new()
++	sh.game = hg
++	var ss := SessStub.new()
++	ss.log = sent
++	sh.session = ss
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.remotes[7] = {"name": "J", "net_id": 3}
++	load("res://fps/v67/net/boot.gd").world = w   # the host's one joiner (peer 7)
++	var sj = SN.new()
++	sj.game = jg
++	if hs == null or js == null:
++		print("RG5-10b FAIL: no StrikeV69 node (strike_v69 off?)")
++		quit(1)
++		return
++	if not sh.has_method("_host_uplink"):
++		print("RG5-10b FAIL: the host has no Uplink sync (no SURV UPLINK op): joiner uplink stays %s" % ("absent" if js.uplink == null else "%.0f" % js.uplink_hp))
++		quit(1)
++		return
++	hs.make_uplink()
++	hs.uplink_damage(400.0, "test")
++	sh._host_uplink(0.016)
++	_deliver(sj)
++	var a_hp: float = js.uplink_hp
++	var a_pos_ok: bool = js.uplink != null and (js.uplink as Node3D).global_position.distance_to((hs.uplink as Node3D).global_position) < 0.01
++	# the joiner's own copy takes nothing of its own
++	OS.set_environment("REACH_NET_V67", "join")
++	js.uplink_damage(300.0, "joiner local")
++	var b_hp: float = js.uplink_hp
++	OS.set_environment("REACH_NET_V67", "off")
++	hs.uplink_damage(5000.0, "test kill")
++	sh._host_uplink(0.016)
++	_deliver(sj)
++	var c_hp: float = js.uplink_hp
++	var ok: bool = is_equal_approx(a_hp, 1100.0) and a_pos_ok and is_equal_approx(b_hp, 1100.0) and c_hp <= 0.0 and int(js.stats.uplink_lost) == 1
++	print("RG5-10b %s: host hurt 1500 -> 1100: joiner copy %.0f at the host's spot %s; joiner's own hit ignored: %.0f; host wrecked: joiner %.0f, lost %d" % ["PASS" if ok else "FAIL", a_hp, str(a_pos_ok), b_hp, c_hp, int(js.stats.uplink_lost)])
++	quit(0 if ok else 1)
+-- 
+2.43.0
+
