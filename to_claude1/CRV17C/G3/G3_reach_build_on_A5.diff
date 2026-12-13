@@ -1,0 +1,87 @@
+--- a/tools/buildloop/reach_build.py (A5)
++++ b/tools/buildloop/reach_build.py
+@@ -11,8 +11,13 @@
+ 
+ Results of every stage land in <out folder>/BUILD_RESULT.json (the tracker update reads that file).
+ Manifest keys: see example_manifest.json. Paths may be absolute or relative to "root".
++G3 (CRV17C, stale pck files): "deleted": [paths] and/or "deleted_since": "<commit the base pck was exported from>" with "repo": "<git folder>"
++  = source files deleted in git since the base pck. cut drops them (and their .remap/.import/.gdc/.uid companions) from the new pck's directory
++  (pckstale.py next to this file); "stale": "check" instead makes any such entry RED. No key: cut says "stale files not checked".
+ """
+ import datetime, hashlib, json, os, re, shutil, statistics, subprocess, sys, tempfile
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++import pckstale   # G3 (CRV17C): files deleted in git but still in the patched pck
+ 
+ HERE = os.path.dirname(os.path.abspath(__file__))
+ SET_RE = re.compile(r'^(\s*set\s+")([A-Za-z0-9_]+)=([^"]*)(".*)$', re.I)
+@@ -196,12 +201,44 @@
+                 raise Red("patchpck failed rc=%d: %s %s" % (r.returncode, r.stdout[-400:], r.stderr[-400:]))
+         if not self.m.get("keep_overlay"):
+             shutil.rmtree(ov, ignore_errors=True)
+-        self.save_stage("cut", {"verdict": "GREEN", "linked": linked, "bats": self.bats, "notes": notes,
++        stale = self.stale_pck(outpck)   # G3 (CRV17C)
++        self.save_stage("cut", {"verdict": "GREEN", "linked": linked, "bats": self.bats, "notes": notes, "stale": stale,
+                                 "pck_bytes": os.path.getsize(outpck),
+                                 "overlay": {rel: [h[:16], src] for rel, (_, h, src) in sorted(files.items())},
+                                 "bat_changes": {b: self.bat_text(b)[1] for b in self.bats}})
+         print("CUT GREEN:", self.out)
+ 
++    # ---------- G3 (CRV17C): source files deleted in git since the base pck must not stay in the new pck
++    def deleted_paths(self):
++        if "deleted" not in self.m and "deleted_since" not in self.m:
++            return None
++        dels = list(self.m.get("deleted", []))
++        if "deleted_since" in self.m:
++            repo = self.p(self.m.get("repo", "."))
++            r = subprocess.run(["git", "-C", repo, "diff", "--name-only", "--diff-filter=D", self.m["deleted_since"], self.m.get("deleted_until", "HEAD")],
++                               capture_output=True, text=True)
++            if r.returncode != 0:
++                raise Red("git diff for deleted files failed: %s" % r.stderr.strip()[:200])
++            dels += [l.strip() for l in r.stdout.splitlines() if l.strip()]
++        return dels
++
++    def stale_pck(self, outpck):
++        dels = self.deleted_paths()
++        if dels is None:
++            print("stale files not checked (no \"deleted\" / \"deleted_since\" in the manifest)")
++            return {"checked": False}
++        if self.m.get("stale", "drop") == "check":
++            _, gone = pckstale.stale(outpck, dels)
++            if gone:
++                raise Red("%d file(s) deleted in git are still in the pck: %s" % (len(gone), ", ".join(gone[:12])))
++            return {"checked": True, "deleted_asked": len(dels), "dropped": []}
++        _, gone = pckstale.drop(outpck, dels)
++        _, left = pckstale.stale(outpck, dels)
++        if left:
++            raise Red("stale entries left after the drop: %s" % ", ".join(left[:12]))
++        print("stale: %d deleted path(s) asked, %d pck entr%s dropped" % (len(dels), len(gone), "y" if len(gone) == 1 else "ies"))
++        return {"checked": True, "deleted_asked": len(dels), "dropped": gone}
++
+     def firewall(self):
+         task = self.m.get("firewall_task", "Project Reach Firewall Allow")
+         r = subprocess.run(["schtasks", "/run", "/tn", task], capture_output=True, text=True)
+@@ -458,6 +495,24 @@
+     print("red as meant: perf too few runs")
+     assert busy_check(["codex"], [sys.executable, "-c", "print('Codex.exe')"]).startswith("running")
+     print("red as meant: busy PC")
++    # G3 (CRV17C): a file deleted in git stays in a binary-patched pck. "stale": "check" is RED on it; the default drops it.
++    real = os.path.join(t, "Test Builds", "BASE3")
++    os.makedirs(real)
++    for nm in ("ProjectReach.exe", "PLAY.bat"):
++        shutil.copyfile(os.path.join(base, nm), os.path.join(real, nm))
++    pckstale.write_pck(os.path.join(real, "ProjectReach.pck"), {"fps/a.gd": b"one", "fps/old/gone.gd": b"old", "fps/old/gone.gd.uid": b"uid://x",
++                                                                "keep.txt": b"hi"})
++    noop = os.path.join(t, "nooppatch.py")
++    open(noop, "w").write("pass\n")
++    expect_red("stale check", lambda: mk(base_build="Test Builds/BASE3", out_build="Test Builds/OUT3a", patchpck=noop, deleted=["fps/old/gone.gd"],
++                                         stale="check").cut(), "still in the pck")
++    b3 = mk(base_build="Test Builds/BASE3", out_build="Test Builds/OUT3b", patchpck=noop, deleted=["fps/old/gone.gd"])
++    b3.cut()
++    left = [e["path"] for e in pckstale.read_pck(os.path.join(b3.out, "ProjectReach.pck"))["ents"]]
++    assert left == ["fps/a.gd", "keep.txt"], left
++    assert json.load(open(b3.result_path))["stages"]["cut"]["stale"]["dropped"] == ["fps/old/gone.gd", "fps/old/gone.gd.uid"]
++    assert len(pckstale.read_pck(os.path.join(real, "ProjectReach.pck"))["ents"]) == 4, "base pck touched"
++    print("stale drop green: gone.gd + its .uid left the new pck, the base pck kept all 4")
+     b.save_stage("smoke", {"verdict": "RED"})
+     b.m["smoke"] = {}
+     b.report()

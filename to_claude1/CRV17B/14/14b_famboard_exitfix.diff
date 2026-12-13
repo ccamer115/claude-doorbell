@@ -1,0 +1,70 @@
+diff --git a/tests/v70board/ri_famboard.gd b/tests/v70board/ri_famboard.gd
+index e5659a2d..973d6560 100644
+--- a/tests/v70board/ri_famboard.gd
++++ b/tests/v70board/ri_famboard.gd
+@@ -9,6 +9,8 @@ extends SceneTree
+ ##   BOARD-<role>  for EVERY seat the vehicle has: the body is put on that seat's boarding point (fixture: no walk, the walk is not the action
+ ##                 under test; the desert walk route is CRV17 item 16's), a REAL E (Input event) seats it there: possession.seat == the vehicle,
+ ##                 the vehicle's role == that seat; then a real E gets out again
++##   EXIT-<role>   after each seat: wait until the vehicle is stopped, real E (up to 5), the body is on foot; else EXIT BAD + a fixture exit
++##                 (fix 13 Dec ~17:45Z after the laptop run: the first E was not taken, and the vehicle was freed with the body still seated)
+ ## Usage (windowed or headless; needs the vehicle art, so the PC or laptop):
+ ##   godot --path . --script res://tests/v70board/ri_famboard.gd -- [--veh=Coyote|Jackrabbit|Antelope|Coywolf|Lobo|Dingo|all] [--control=no_e]
+ ## Lines: FAMBOARD <name> SPAWN|BOARD-<role> ok|BAD ..., FAMBOARD <name>: PASS|FAIL, then FAMBOARD: PASS|FAIL (<n vehicles failed>)
+@@ -98,6 +100,34 @@ func _e() -> void:
+ 	await RI.frames(self, 25)
+ 
+ 
++func _speed(v) -> float:
++	for k in ["linear_velocity", "velocity"]:
++		if v.get(k) is Vector3:
++			return (v.get(k) as Vector3).length()
++	return 0.0
++
++
++## Out again with a real E, the way a player does it: wait until the vehicle has stopped ("E to exit when stopped / landed"), press E, check,
++## up to 5 presses. The first E right after boarding was not taken on the laptop (13 Dec), so the next seat read as the driver's.
++## If no E gets the body out: EXIT BAD (a failed seat), then possession.exit_vehicle() as a fixture so the next seat starts on foot.
++func _get_out(n: String, role: String, v) -> bool:
++	await RI.frames(self, 20)
++	for i in 5:
++		var w := 0
++		while w < 240 and _speed(v) > 0.3:
++			await physics_frame
++			w += 1
++		await RI.tap(self, KEY_E, 3)
++		await RI.frames(self, 30)
++		if game.possession.seat != v:
++			print("FAMBOARD %s EXIT-%s ok after %d E (speed %.2f)" % [n, role, i + 1, _speed(v)])
++			return true
++	print("FAMBOARD %s EXIT-%s BAD 5 E presses did not get out (speed %.2f, '%s'); fixture exit" % [n, role, _speed(v), str(game.possession.get("message"))])
++	game.possession.exit_vehicle()
++	await RI.frames(self, 10)
++	return false
++
++
+ func _run() -> void:
+ 	await RI.frames(self, 60)
+ 	var w := 0
+@@ -137,12 +167,18 @@ func _run() -> void:
+ 			if not ok:
+ 				fails += 1
+ 			print("FAMBOARD %s BOARD-%s %s mode %s role %s ('%s')" % [n, role, "ok" if ok else "BAD", game.possession.mode, _role_now(v), str(game.possession.get("message"))])
+-			if game.possession.seat == v:
+-				await RI.tap(self, KEY_E, 3)   # out again (a real E)
+-				await RI.frames(self, 30)
++			if game.possession.seat == v and not await _get_out(n, String(role), v):
++				fails += 1
+ 		print("FAMBOARD %s: %s (%d of %d seats failed)" % [n, "PASS" if fails == 0 else "FAIL", fails, roles.size()])
+ 		if fails > 0:
+ 			bad_veh += 1
++		if game.possession.seat == v:   # never free a vehicle the body still sits in (laptop 13 Dec: freed-instance errors + control ownership assert)
++			game.possession.exit_vehicle()
++			await RI.frames(self, 10)
++		if game.possession.seat == v:
++			print("FAMBOARD %s CLEANUP BAD still seated after the fallback exit: run stopped ('%s')" % [n, str(game.possession.get("message"))])
++			bad_veh += 1
++			break
+ 		v.queue_free()
+ 		await RI.frames(self, 10)
+ 	print("FAMBOARD: %s (%d) control '%s' switch %s" % ["PASS" if bad_veh == 0 else "FAIL", bad_veh, control, OS.get_environment("REACH_COYOTEBOARD_V70")])

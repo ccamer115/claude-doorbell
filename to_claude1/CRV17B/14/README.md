@@ -1,3 +1,13 @@
+# UPDATE 14b (13 Dec ~17:50Z): harness fix after the laptop run, PLEASE RERUN
+
+The laptop run (gungoose) gave SPAWN ok and BOARD-driver ok, then BOARD-passenger BAD. Both problems were in the harness, not the game:
+1. **The exit E right after boarding was not taken** ("E to exit when stopped / landed"), so the body was still the driver when the next seat was checked. Now `_get_out()` waits 20 frames, then waits until the vehicle is stopped (speed < 0.3 m/s, up to 240 frames). It presses a real E and checks the body is on foot, with up to 5 presses. Each seat prints `EXIT-<role> ok after N E` or `EXIT-<role> BAD ...`. A BAD exit counts as a failed seat, and then `possession.exit_vehicle()` gets the body out as a fixture so the next seat starts on foot.
+2. **The vehicle was freed while the body was still seated**, which caused the "previously freed instance" errors and the control ownership assert. Now the vehicle is freed only once the body is out. If even the fixture exit fails, the run stops with `CLEANUP BAD`.
+
+Apply: `git apply 14b_famboard_exitfix.diff` on top of 14_coyoteboard_v70.diff, or just copy `ri_famboard.gd` over tests/v70board/ri_famboard.gd. The commands are unchanged (below). In the cloud the run gets to the end with no script errors, but it cannot reach the seats without the art, so the exit path is only proven on the laptop.
+
+---
+
 # CRV17B item 14 (cheap part): boarding harness for the Coyote family + PC/laptop command list (Claude2 cloud, 13 Dec 2026). Fiction: a video game.
 
 **Verdict: the harness is fixed as far as the cloud can take it. The E-boarding check itself needs the vehicle art (seats come from the model), so it is owed on the laptop or PC. Switch `coyoteboard_v70` (test-side only, in data/v70/crv17b_c2.json, needs CRV17B/00_c2_switches): default ON. Red control `REACH_COYOTEBOARD_V70=off`.**

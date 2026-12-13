@@ -1,0 +1,191 @@
+diff --git a/data/v70/crv17b_c2.json b/data/v70/crv17b_c2.json
+index 3b2cfa58..3309ce8d 100644
+--- a/data/v70/crv17b_c2.json
++++ b/data/v70/crv17b_c2.json
+@@ -1,2 +1,2 @@
+-{"_comment": "CRV17B (batch 2) switches of Claude2's items 10, 11, 12, 14, 15, plus CRV17C F9 (foldforce_v70). Reader fps/v70/c2b/flags.gd. Default ON (Claude1 16:56Z); env REACH_<FLAG upper case>=on|off wins, =off is each item's red control. A flag whose item has not landed does nothing. Fiction: a video game.",
+- "flags": {"poolwarm_v70": true, "sootshare_v70": true, "stormwarm_v70": true, "coyoteboard_v70": true, "boostfx_v70": true, "foldforce_v70": true}}
++{"_comment": "CRV17B (batch 2) switches of Claude2's items 10, 11, 12, 14, 15, plus CRV17C F9 (foldforce_v70), F10 (perid_v70). Reader fps/v70/c2b/flags.gd. Default ON (Claude1 16:56Z); env REACH_<FLAG upper case>=on|off wins, =off is each item's red control. A flag whose item has not landed does nothing. Fiction: a video game.",
++ "flags": {"poolwarm_v70": true, "sootshare_v70": true, "stormwarm_v70": true, "coyoteboard_v70": true, "boostfx_v70": true, "foldforce_v70": true, "perid_v70": true}}
+diff --git a/fps/v68/freefall/freefall.gd b/fps/v68/freefall/freefall.gd
+index 5147150e..a342c6c3 100644
+--- a/fps/v68/freefall/freefall.gd
++++ b/fps/v68/freefall/freefall.gd
+@@ -46,6 +46,12 @@ static func use_craft(c) -> void:
+ 	_cid = AirDmg.aid(c) if c != null and not ctl("nocraft") else ""   # RED CONTROL nocraft: every craft flies the shared (Drawbridge) row
+ 
+ 
++## CRV17C F10 (perid_v70): rates()/motion() hand _cid back as they found it, so no later read sees a craft that is not being stepped. Off = the id stays.
++static func _put_back(keep_cid: String) -> void:
++	if load("res://fps/v70/c2b/flags.gd").on("perid_v70"):
++		_cid = keep_cid
++
++
+ ## The craft's attitude rates: the lab's own craft tuning when its row names one (values.craft.<id>.tuning: the Bombard's rollRate 0.7), else the game's.
+ static func tun(c, k: String, d: float) -> float:
+ 	var cr: Dictionary = ((data().get("values", {}) as Dictionary).get("craft", {}) as Dictionary).get(_cid, {}) if _cid != "" else {}
+@@ -179,6 +185,7 @@ static func hud_speed(c):
+ ## Sets the craft's pitch/yaw/roll velocities for this tick. pitch_in, yaw_in, roll_in: deadstick.gd's stick (-1..1), read before its jam scaling.
+ ## No cap, no sag, no target attitude: with the stick centred the rates settle to the jam's bias plus the shake.
+ static func rates(c, s: Dictionary, dt: float, pitch_in: float, yaw_in: float, roll_in: float) -> void:
++	var keep_cid := _cid   # CRV17C F10 (perid_v70): put the last craft's id back when done
+ 	use_craft(c)
+ 	var yaw_rate := tun(c, "yawRate", 0.6) * val("turn_x", 0.5)
+ 	var pitch_rate := tun(c, "pitchRate", 0.6) * val("pitch_x", 1.6)
+@@ -214,6 +221,7 @@ static func rates(c, s: Dictionary, dt: float, pitch_in: float, yaw_in: float, r
+ 	var bp := deg_to_rad(val("buffet_pitch_dps", 3.0))
+ 	c.roll_velocity = float(c.roll_velocity) + (br * (sin(tt * 1.7 + ph) + 0.6 * sin(tt * 3.3 + ph * 2.0))) * dt * 3.0
+ 	c.pitch_velocity = float(c.pitch_velocity) + bp * sin(tt * 2.3 + ph) * dt * 3.0
++	_put_back(keep_cid)
+ 
+ 
+ # ---- motion: gravity, lift, drag, sideways decay (pure) --------------------------------------------------------------------------------------------------------
+@@ -296,6 +304,7 @@ static func step_velocity(basis: Basis, vel: Vector3, vr: float, dt: float, thr:
+ ## The craft's motion this tick: its own velocity is the state (a slide off a wall carries over), the hull's attitude is whatever the stick made it.
+ ## Writes deadstick's summary keys: ds_v (airspeed), ds_s (sink), ds_stall_t; ff_aoa, ff_stalled for the HUD line and gauges.
+ static func motion(c, s: Dictionary, dt: float, move_y: float = 0.0, jet: bool = false) -> void:
++	var keep_cid := _cid   # CRV17C F10 (perid_v70): put the last craft's id back when done
+ 	use_craft(c)
+ 	var thr := 0.0
+ 	if jet:   # the game's own throttle rule (controller.tick_plane): W raises it, S lowers it, at the craft's throttleRate
+@@ -317,6 +326,7 @@ static func motion(c, s: Dictionary, dt: float, move_y: float = 0.0, jet: bool =
+ 		s.ds_stall_t = float(s.get("ds_stall_t", 0.0)) + dt
+ 	s.ff_warn = stall_level(float(r.aoa), bool(r.stalled))
+ 	warn_hud(c, int(s.ff_warn))
++	_put_back(keep_cid)
+ 
+ 
+ ## Rev 23 stall warning (lab HUD): 1 (amber) when |nose vs path| is over warn_frac (0.75) of stall_deg, 2 (red) when stalled, else 0.
+diff --git a/fps/v69/stallflight/stallflight.gd b/fps/v69/stallflight/stallflight.gd
+index 30199336..7ec41cc7 100644
+--- a/fps/v69/stallflight/stallflight.gd
++++ b/fps/v69/stallflight/stallflight.gd
+@@ -54,6 +54,15 @@ static func val(k: String, d: float) -> float:
+ const FOLDED := {"stallflight_v69": true}   # Step 6d (12 Dec 2026): flight switches folded, no env, no data flag
+ 
+ 
++## CRV17C F10 (perid_v70): val() for a named craft, whatever _cid holds (the static _cid is the craft being stepped; a read for another craft passes its id).
++static func val_for(id: String, k: String, d: float) -> float:
++	var keep := _cid
++	_cid = id
++	var v := val(k, d)
++	_cid = keep
++	return v
++
++
+ static func flag(name: String) -> bool:
+ 	if override.has(name):
+ 		return bool(override[name])
+@@ -121,7 +130,7 @@ static func static_at(h: float, static_g: float, from_m: float, to_m: float, hig
+ ## values.jetstall.stall_mps_by_craft, only while jetstall_craftstall_v68 is on; env REACH_JETSTALL_CRAFTSTALL_V68 wins). Read, never copied.
+ static var _js_rows = null
+ static func own_stall_mps(id: String) -> float:
+-	var mine := val("stall_mps", 0.0)
++	var mine := val_for(id, "stall_mps", 0.0) if load("res://fps/v70/c2b/flags.gd").on("perid_v70") else val("stall_mps", 0.0)   # CRV17C F10 (perid_v70): the named craft's row, not the last craft stepped
+ 	if mine > 0.0:
+ 		return mine
+ 	if val("use_jetstall_craftstall", 1.0) <= 0.0:
+@@ -181,7 +190,7 @@ static func applies(c) -> bool:
+ 		return false
+ 	if skips(String(c.actor_id)):   # v1.4g: a craft kept on the old flight model (values.craft.<id>.skip)
+ 		return false
+-	if val("desert_only", 1.0) > 0.5:
++	if (val_for(String(c.actor_id), "desert_only", 1.0) if load("res://fps/v70/c2b/flags.gd").on("perid_v70") else val("desert_only", 1.0)) > 0.5:   # CRV17C F10 (perid_v70): this craft's row, not the last craft stepped
+ 		var p = (c as Node).get_parent()
+ 		if p == null or p.get("desert_v66") != true:
+ 			return false
+@@ -377,7 +386,11 @@ static func travel(c, dt: float, cmd: Dictionary) -> void:
+ 	s.tg = tg
+ 	if bool(s.stalled):
+ 		stats.stalled = int(stats.stalled) + 1
++	var lvl_cid: String = FF._cid
++	if load("res://fps/v70/c2b/flags.gd").on("perid_v70"):   # CRV17C F10 (perid_v70): the warning reads this craft's freefall row (it ran after FF._cid went back to the last craft stepped)
++		FF._cid = _cid
+ 	FF.warn_hud(c, FF.stall_level(float(r.aoa), bool(s.stalled)) if sup < 0.05 and spd > 1.0 else 0)
++	FF._cid = lvl_cid
+ 	var nose := rad_to_deg(asin(clampf((-b.z).y, -1.0, 1.0)))
+ 	var path := rad_to_deg(asin(clampf(vel.y / vel.length(), -1.0, 1.0))) if vel.length() > 0.01 else 0.0
+ 	if bool(s.stalled):
+diff --git a/tests/v70perid/fakecraft.gd b/tests/v70perid/fakecraft.gd
+new file mode 100644
+index 00000000..051be116
+--- /dev/null
++++ b/tests/v70perid/fakecraft.gd
+@@ -0,0 +1,14 @@
++## CRV17C F10 gauge prop: the fields SF.applies / FF.motion read. Fiction: a video game.
++extends Node3D
++var actor_id := "hawk"
++var occupied := true
++var flight_state := "flight"
++var in_space := false
++var crash_state := ""
++var bay_scale := 1.0
++var velocity := Vector3(0, 0, -80)
++var throttle := 0.5
++var pitch_velocity := 0.0
++var yaw_velocity := 0.0
++var roll_velocity := 0.0
++var tuning := {"throttleRate": 0.55, "maximum": 120.0}
+diff --git a/tests/v70perid/g_perid.gd b/tests/v70perid/g_perid.gd
+new file mode 100644
+index 00000000..d62d29ed
+--- /dev/null
++++ b/tests/v70perid/g_perid.gd
+@@ -0,0 +1,57 @@
++## CRV17C F10 gauge (Claude2, 13 Dec 2026): flight reads for one craft must not pick up the row of the last craft stepped (the static _cid).
++## Fiction: a video game. Run: godot --headless --path . --script res://tests/v70perid/g_perid.gd
++## Red: REACH_PERID_V70=off -> FAIL. The rows below are gauge rows laid over the data in memory (today's data has no per-craft desert_only).
++extends SceneTree
++
++const SF := preload("res://fps/v69/stallflight/stallflight.gd")
++const FF := preload("res://fps/v68/freefall/freefall.gd")
++const Fake := preload("res://tests/v70perid/fakecraft.gd")
++
++
++func _craft(id: String) -> Node3D:
++	var c: Node3D = Fake.new()
++	c.actor_id = id
++	return c
++
++
++func _init() -> void:
++	var bad := 0
++	var rows := []
++	SF.reset()
++	var d: Dictionary = SF.data().duplicate(true)
++	var cr: Dictionary = (d["values"] as Dictionary)["craft"]
++	cr["falcon"]["desert_only"] = 0.0     # gauge row: the Falcon flies this model off the desert too
++	cr["hawk"]["stall_mps"] = 61.0        # gauge row: the Hawk's own stall differs from the Falcon's 50
++	SF._data = d
++	var hawk := _craft("hawk")
++	var falcon := _craft("falcon")
++	# 1: last craft stepped = falcon; the hawk (no desert parent) keeps the shared desert_only 1 -> not applied
++	SF._cid = "falcon"
++	var a1 := SF.applies(hawk)
++	rows.append(["applies(hawk) after falcon", a1, false])
++	# 2: last craft stepped = hawk; the falcon's own row says anywhere -> applied
++	SF._cid = "hawk"
++	var a2 := SF.applies(falcon)
++	rows.append(["applies(falcon) after hawk", a2, true])
++	# 3: own_stall_mps names its craft
++	SF._cid = "falcon"
++	var s3 := SF.own_stall_mps("hawk")
++	rows.append(["own_stall_mps(hawk) after falcon", s3, 61.0])
++	rows.append(["_cid untouched by the reads", SF._cid, "falcon"])
++	# 4: FF.motion / FF.rates put the id back
++	FF._cid = "pelican"
++	var ls := _craft("longsword")
++	var st := {}
++	FF.motion(ls, st, 1.0 / 60.0, 0.0, false)
++	rows.append(["FF._cid after motion(longsword)", FF._cid, "pelican"])
++	FF.rates(ls, st, 1.0 / 60.0, 0.0, 0.0, 0.0)
++	rows.append(["FF._cid after rates(longsword)", FF._cid, "pelican"])
++	for r in rows:
++		var ok: bool = r[1] == r[2]
++		if not ok:
++			bad += 1
++		print("PERID %s = %s (want %s) %s" % [r[0], r[1], r[2], "ok" if ok else "BAD"])
++	hawk.free(); falcon.free(); ls.free()
++	SF.reset(); FF._cid = ""
++	print("PERID %s (%d bad)" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)
