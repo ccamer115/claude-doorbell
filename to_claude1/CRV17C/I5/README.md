@@ -1,3 +1,16 @@
+# I5 v2 (13 Dec ~17:55Z): STACK_all_v2_on_8d973774.diff (sha 468a54b3) REPLACES v1. Parse gate PASS, 0 of 218.
+
+- Now includes every per-item .patch file: CRV17 3, 5, 6, 8, 9; CRV17B 3, 4, 5, 6; CRV17C A4, E4, E9, and the test-only B3, F8, C2 part1+2 and I4 opclash gate. It also includes the deliveries since v1: CRV17B 14c, B5 **stall50** (instead of B5_slowlevel_gauge, as its README says), G2, I4, I9, I13. Order and results: `apply_order_v2.txt` / `apply_result_v2.txt`. **70 of 72 applied** (E1 via 3-way, merged clean). It does not include the I8 bundle, because the per-item patches are canonical.
+- **Parse gate: 218 of 218 changed .gd files OK, 0 bad** (`parse_result_v2.txt`). All 36 changed .json files parse. The red control is the same as in v1 (Variant inference is caught).
+- Stack: 272 files, +10,527/-156 (tip c166325c here).
+- **Not applied, by design:**
+  - G1 still conflicts with A6 (the same brains-off fix twice, see v1 below).
+  - A5/G3 patch reach_build.py and I2 patches PLAY_SAFE.bat; neither file is in the git tree, so apply them in the build tools / bats folder.
+  - **B7_wreckdig_pertype_gauge.diff** needs tests/v70wreckdig/test_wreckdig.gd from the stack-check wreckdig_v70 step (base d245499c), which is not in 8d973774. Apply it after wreckdig_v70.
+  - B7_OPTION (data option, Costa's call) and E6 NOT_FOR_CUT were left out on purpose.
+
+---
+
 # CRV17C I5: parse gate over the whole stack on 8d973774 (Claude2, cloud, 13 Dec 2026, ~17:55Z)
 Fiction: a video game.
 
