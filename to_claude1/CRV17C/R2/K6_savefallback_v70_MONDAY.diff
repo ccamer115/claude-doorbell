@@ -1,0 +1,102 @@
+diff --git a/client/save/save_ui.gd b/client/save/save_ui.gd
+index f5858331..32084815 100644
+--- a/client/save/save_ui.gd
++++ b/client/save/save_ui.gd
+@@ -18,6 +18,7 @@ extends Node
+ ## the next mark carried past a load. Nothing here runs with the switch off.
+ 
+ const SaveFile := preload("res://sim/save/save_file.gd")
++const SaveFallbackV70 := preload("res://fps/v70/savefallback/savefallback.gd")   ## V70 SAVEFALLBACK (savefallback_v70, CRV17C K6, MONDAY)
+ const SaveData := preload("res://sim/save/loader.gd")
+ const Style := preload("res://client/hud/style.gd")
+ const X2Ui := preload("res://client/hud/x2_ui.gd")
+@@ -279,6 +280,11 @@ static func load_save(v, path: String = "") -> String:   # V49 lane UI: `path` =
+ 		return ""
+ 	if control_ignore_path:
+ 		path = ""   # SAVEROUND49's negative control only: the LOAD row's file is ignored (never set in the game)
++	if path == "":
++		var fb_v70: String = SaveFallbackV70.path()   # V70 SAVEFALLBACK: save.json missing (cut off between the roll and the rename): load save.1.json
++		if fb_v70 != "":
++			say("The last save was cut off; loading the one before (%s)" % fb_v70.get_file(), false)
++			path = fb_v70
+ 	if SaveData.galaxy_on():   # V50 lane SAVE (R-P49-7): a galaxy file loads from any screen; a lone-battle file does not load into a galaxy
+ 		var gline := load_galaxy_or_refuse(path)
+ 		if gline != "~":
+@@ -356,6 +362,8 @@ static func load_row_text() -> String:
+ 	var p: String = ProjectSettings.globalize_path(SaveFile.save_path())
+ 	if not FileAccess.file_exists(p):
+ 		_row_mtime = -1
++		if SaveFallbackV70.path() != "":   # V70 SAVEFALLBACK
++			return "LOAD (last save cut off: the one before)"
+ 		return "LOAD (no save yet)"
+ 	var mt: int = FileAccess.get_modified_time(p)
+ 	if mt == _row_mtime and _row_text != "":
+diff --git a/data/v70/savefallback.json b/data/v70/savefallback.json
+new file mode 100644
+index 00000000..1e67892c
+--- /dev/null
++++ b/data/v70/savefallback.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 SAVEFALLBACK (CRV17C K6 fix, MONDAY): save.json missing after a crash between the roll and the final rename -> LOAD offers save.1.json. Reader fps/v70/savefallback/savefallback.gd. Default ON; env REACH_SAVEFALLBACK_V70=off = the X16 code (red). PLAY_SAFE: set \"REACH_SAVEFALLBACK_V70=off\". Fiction: a video game.",
++ "flags": {
++  "savefallback_v70": true
++ }
++}
+diff --git a/fps/v70/savefallback/savefallback.gd b/fps/v70/savefallback/savefallback.gd
+new file mode 100644
+index 00000000..0a40bc3f
+--- /dev/null
++++ b/fps/v70/savefallback/savefallback.gd
+@@ -0,0 +1,37 @@
++## V70 SAVEFALLBACK (savefallback_v70, CRV17C K6 fix, MONDAY). Fiction: a video game.
++## SaveFile.write_bytes rolls save.json to save.1.json and only then renames save.json.tmp to save.json. A crash between those two renames
++## leaves no save.json, and LOAD said "No save yet" although save.1.json is a good save (K6 drill, stage after_roll).
++## On: when save.json is missing and save.1.json exists, LOAD offers save.1.json ("the last save was cut off; loading the one before").
++## Only the missing-file case changes; a present save.json (good or refused) is handled exactly as before.
++## Env REACH_SAVEFALLBACK_V70=on|off wins, then data/v70/savefallback.json flags.savefallback_v70 (ON). OFF = the X16 code exactly.
++extends RefCounted
++
++const SaveFile := preload("res://sim/save/save_file.gd")
++const PATH := "res://data/v70/savefallback.json"
++static var _flag := -1
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_SAVEFALLBACK_V70").strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	if _flag < 0:
++		_flag = 0
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("savefallback_v70", false)):
++			_flag = 1
++	return _flag == 1
++
++
++static func reset() -> void:
++	_flag = -1
++
++
++## the rolled copy to load instead of a missing save.json, or "" (switch off, save.json present, or no save.1.json)
++static func path() -> String:
++	if not on() or SaveFile.exists():
++		return ""
++	var p: String = SaveFile.save_path(SaveFile.rolled_name(1))
++	return p if FileAccess.file_exists(p) else ""
+diff --git a/tests/v70savedrill/savedrill.gd b/tests/v70savedrill/savedrill.gd
+index 3c6a6341..444368ae 100644
+--- a/tests/v70savedrill/savedrill.gd
++++ b/tests/v70savedrill/savedrill.gd
+@@ -137,6 +137,9 @@ func _check() -> void:
+ 	var known: Dictionary = _known()
+ 	# the game's own path: save_ui.load_save("") reads save.json only ("No save yet" when it is missing)
+ 	var game: String = "no_save" if not SaveFile.exists() else _try(SaveFile.save_path(), known)
++	var fb: String = load("res://fps/v70/savefallback/savefallback.gd").path()   # V70 SAVEFALLBACK (K6 fix): the game's LOAD offers save.1.json when save.json is missing
++	if game == "no_save" and fb != "":
++		game = _try(fb, known) + "(fallback " + fb.get_file() + ")"
+ 	var copies: Array = []
+ 	var best := ""
+ 	for k in range(0, SaveData.rolling_copies() + 1):
