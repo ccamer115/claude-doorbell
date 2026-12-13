@@ -1,0 +1,230 @@
+diff --git a/data/v70/salvoclaim.json b/data/v70/salvoclaim.json
+new file mode 100644
+index 00000000..188fcc49
+--- /dev/null
++++ b/data/v70/salvoclaim.json
+@@ -0,0 +1,5 @@
++{
++  "_doc": "CRV17C M2 salvoclaim_v70 (survnet _host_airhit): a joiner's legal rocket salvo is never refused as 'too many heavy claims'. Each rocket that bursts makes one 'heavy' claim per craft in its burst (gunlook/salvo.gd -> vehdmg shell_hit -> AirDmg -> survnet claim_air), so a 12-tube salvo (salvo_12, 0.11 s apart) puts 10 claims on one craft inside 1 s and 20 with two craft in the burst, against the CRV17C E2 limit of 8 heavy claims/s per joiner. On: 'heavy' claims are counted per craft (the most tubes of any gunlook salvo profile, floor per_craft_min) and per joiner (that x craft_per_burst), and no longer against the general 30/s airhit limit; blast/missile keep the 8/s limit. Off (env REACH_SALVOCLAIM_V70=off): the E2 8/s heavy limit as before.",
++  "flags": {"salvoclaim_v70": true},
++  "values": {"per_craft_min": 8, "craft_per_burst": 3}
++}
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 6a366df1..82ffbc35 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -1240,13 +1240,11 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 		why = "no body for that joiner"
+ 	elif (r.body as Node3D).global_position.distance_to((craft as Node3D).global_position) > float(val("airhit_reach_m", 600.0)) + _speed(craft) * 0.5:
+ 		why = "too far"
+-	elif not _rate(from, "airhit", float(val("airhit_rate", 30))):
+-		why = "too many claims"
++	else:
++		why = _airhit_rate_why(from, cls, i)   # CRV17C M2 (salvoclaim_v70): the claim-rate checks, in one place a gauge can drive
+ 	var cap := float(val("airhit_raw_max", 200.0))
+-	if why == "" and load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit"):   # CRV17C E2 (crv17c_e2_airhit): the cap and the rate by class (off: one 200 cap, one rate)
++	if why == "" and load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit"):   # CRV17C E2 (crv17c_e2_airhit): the cap by class (off: one 200 cap)
+ 		cap = airhit_cap(cls)
+-		if cls in ["heavy", "blast", "missile"] and not _rate(from, "airhit_" + cls, float(val("airhit_rate_heavy", 8.0))):
+-			why = "too many heavy claims"
+ 	if why != "":
+ 		stats.airhit_refused = int(stats.airhit_refused) + 1
+ 		_refuse("craft hit", from, why)
+@@ -1258,6 +1256,28 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 	AirDmg.damage(game, craft, minf(raw, cap), cls, {"team": "unsc", "id": -2000 - nid, "label": label}, zone, lp if has_l else Vector3.INF)
+ 
+ 
++## The claim-rate checks of _host_airhit: "" = within the limits, else the refusal's reason. Craft index `i` (vehnet's list).
++## Old (and salvoclaim_v70 off): every claim counts against airhit_rate (30/s); with CRV17C E2 on, heavy/blast/missile also against 8/s per joiner.
++## CRV17C M2 (salvoclaim_v70, data/v70/salvoclaim.json, env REACH_SALVOCLAIM_V70): a rocket makes one "heavy" claim per craft in its burst, so a legal
++## 12-tube salvo (salvo_12, 0.11 s apart) is 10 claims a second on one craft, more with two craft in the burst: 8/s dropped rockets. On (with E2 on),
++## "heavy" counts per craft (the most tubes of any salvo profile, 12) and per joiner (x craft_per_burst 3 = 36), not against the 30/s general limit;
++## a forged flood on one craft is still held to 12/s. blast/missile keep 8/s.
++func _airhit_rate_why(from: int, cls: String, i: int) -> String:
++	var e2: bool = load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit")
++	var SC = load("res://fps/v70/salvoclaim/salvoclaim.gd")
++	if e2 and cls == "heavy" and SC.on():
++		if not _rate(from, "airhit_heavy@%d" % i, SC.per_craft()):
++			return "too many heavy claims on one craft"
++		if not _rate(from, "airhit_heavy_all", SC.per_joiner()):
++			return "too many heavy claims"
++		return ""
++	if not _rate(from, "airhit", float(val("airhit_rate", 30))):
++		return "too many claims"
++	if e2 and cls in ["heavy", "blast", "missile"] and not _rate(from, "airhit_" + cls, float(val("airhit_rate_heavy", 8.0))):
++		return "too many heavy claims"
++	return ""
++
++
+ ## CRV17C E2 (crv17c_e2_airhit): the most a joiner's claimed hit of class `cls` can be, from what a player can legally fire (data values win).
+ ## The old single cap (200) let a rifle claim 16x a rifle round, and cut a SHELLAIR shell (Bull 160 x craft_heavy_x 4.5 = 720) to 200.
+ ## small: vehicle/player guns (largest legal 90: dmg_raw / vehicle_raw rows; rifles 8-16). heavy: the largest shell/rocket on the shell path
+diff --git a/fps/v70/salvoclaim/salvoclaim.gd b/fps/v70/salvoclaim/salvoclaim.gd
+new file mode 100644
+index 00000000..4b367dbf
+--- /dev/null
++++ b/fps/v70/salvoclaim/salvoclaim.gd
+@@ -0,0 +1,52 @@
++## CRV17C M2 salvoclaim_v70 reader (data/v70/salvoclaim.json; env REACH_SALVOCLAIM_V70=on|off wins). Fiction: a video game.
++## The legal heavy-claim budget a joiner's rocket salvo needs on the host (fps/v68/survnet/survnet.gd _airhit_rate_why).
++extends RefCounted
++
++const PATH := "res://data/v70/salvoclaim.json"
++const GUNLOOK := "res://data/v66/gunlook.json"
++static var _d = null
++static var _tubes := -1
++
++
++static func _read() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_SALVOCLAIM_V70").strip_edges().to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	var f = _read().get("flags")
++	return bool((f as Dictionary).get("salvoclaim_v70", false)) if f is Dictionary else false
++
++
++static func _val(k: String, d: float) -> float:
++	var v = _read().get("values")
++	return float((v as Dictionary).get(k, d)) if v is Dictionary else d
++
++
++## The most tubes of any salvo profile in data/v66/gunlook.json (12 = salvo_12): the most rockets one launcher can put on one craft
++## before its reload (reload_wait_s >= 1.6 s, so no second ripple lands inside the same 1 s window).
++static func max_tubes() -> int:
++	if _tubes < 0:
++		_tubes = 0
++		var g = JSON.parse_string(FileAccess.get_file_as_string(GUNLOOK)) if FileAccess.file_exists(GUNLOOK) else null
++		var s = g.get("salvo") if g is Dictionary else null
++		if s is Dictionary:
++			for k in s:
++				if s[k] is Dictionary and (s[k] as Dictionary).has("tubes"):
++					_tubes = maxi(_tubes, int(s[k].tubes))
++	return _tubes
++
++
++## Heavy claims a joiner may make on ONE craft in any 1 s.
++static func per_craft() -> float:
++	return maxf(_val("per_craft_min", 8.0), float(max_tubes()))
++
++
++## Heavy claims a joiner may make on all craft together in any 1 s (one rocket's burst can catch several craft).
++static func per_joiner() -> float:
++	return per_craft() * maxf(1.0, _val("craft_per_burst", 3.0))
+diff --git a/fps/v70/salvoclaim/salvoclaim.gd.uid b/fps/v70/salvoclaim/salvoclaim.gd.uid
+new file mode 100644
+index 00000000..06816b36
+--- /dev/null
++++ b/fps/v70/salvoclaim/salvoclaim.gd.uid
+@@ -0,0 +1 @@
++uid://tamg3shwowmn
+diff --git a/tests/v70salvoclaim/fakeclock_sn.gd b/tests/v70salvoclaim/fakeclock_sn.gd
+new file mode 100644
+index 00000000..5185aa34
+--- /dev/null
++++ b/tests/v70salvoclaim/fakeclock_sn.gd
+@@ -0,0 +1,8 @@
++## CRV17C M2 gauge helper: survnet with a fake clock (no tree, no session). Fiction: a video game.
++extends "res://fps/v68/survnet/survnet.gd"
++
++var t_ms := 100000
++
++
++func now_ms() -> int:
++	return t_ms
+diff --git a/tests/v70salvoclaim/fakeclock_sn.gd.uid b/tests/v70salvoclaim/fakeclock_sn.gd.uid
+new file mode 100644
+index 00000000..e88e113a
+--- /dev/null
++++ b/tests/v70salvoclaim/fakeclock_sn.gd.uid
+@@ -0,0 +1 @@
++uid://bixbhvy2ntykw
+diff --git a/tests/v70salvoclaim/g_salvoclaim.gd b/tests/v70salvoclaim/g_salvoclaim.gd
+new file mode 100644
+index 00000000..4aa9bd25
+--- /dev/null
++++ b/tests/v70salvoclaim/g_salvoclaim.gd
+@@ -0,0 +1,70 @@
++## CRV17C M2 salvoclaim_v70 gauge (headless): drives survnet._airhit_rate_why with a fake clock. Fiction: a video game.
++## Run: godot --headless --path . -s res://tests/v70salvoclaim/g_salvoclaim.gd   (red: REACH_SALVOCLAIM_V70=off must FAIL)
++## Arms (each on a fresh survnet, joiner peer 2):
++##   S12_ONE   a 12-rocket salvo (salvo_12: 0.11 s apart) on one craft: 12 heavy claims, all must pass
++##   S12_TWO   the same salvo with two craft in every burst: 24 claims, all must pass
++##   S6_THREE  salvo_6_heavy (0.2 s apart) with three craft in every burst: 18 claims, all must pass
++##   S12_MIX   S12_TWO plus the joiner's coax (small) at 20/s for the same 1.3 s: all must pass
++##   FLOOD     a forged 30/s heavy stream on one craft for 2 s: some must be refused (<= 12 in any 1 s)
++##   FLOODALL  a forged heavy stream on 6 craft x 12 at once: some must be refused (joiner total)
++##   BLAST     blast claims still held to 8/s (20 at once: 12 refused)
++extends SceneTree
++
++var bad := 0
++
++
++func _arm(name: String, events: Array, want_all: bool, want_refused_min := 1) -> void:
++	var sn = load("res://tests/v70salvoclaim/fakeclock_sn.gd").new()
++	var ok := 0
++	var no := 0
++	var whys := {}
++	for e in events:
++		sn.t_ms = 100000 + int(e[0])
++		var why: String = sn._airhit_rate_why(2, String(e[1]), int(e[2]))
++		if why == "":
++			ok += 1
++		else:
++			no += 1
++			whys[why] = int(whys.get(why, 0)) + 1
++	var pass_: bool = (no == 0) if want_all else (no >= want_refused_min)
++	if not pass_:
++		bad += 1
++	print("SALVOCLAIM %-9s claims %3d ok %3d refused %3d %s -> %s" % [name, events.size(), ok, no, str(whys), "PASS" if pass_ else "FAIL"])
++	sn.free()
++
++
++func _salvo(tubes: int, gap_s: float, craft: Array, t0_ms := 0) -> Array:
++	var out := []
++	for k in tubes:
++		for c in craft:
++			out.append([t0_ms + int(round(k * gap_s * 1000.0)), "heavy", c])
++	return out
++
++
++func _init() -> void:
++	var SC = load("res://fps/v70/salvoclaim/salvoclaim.gd")
++	print("SALVOCLAIM switch on=%s e2=%s per_craft=%.0f per_joiner=%.0f max_tubes=%d" % [SC.on(), load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit"), SC.per_craft(), SC.per_joiner(), SC.max_tubes()])
++	_arm("S12_ONE", _salvo(12, 0.11, [4]), true)
++	_arm("S12_TWO", _salvo(12, 0.11, [4, 7]), true)
++	_arm("S6_THREE", _salvo(6, 0.2, [4, 7, 9]), true)
++	var mix := _salvo(12, 0.11, [4, 7])
++	for k in 26:
++		mix.append([k * 50, "small", 4])
++	mix.sort_custom(func(a, b): return int(a[0]) < int(b[0]))
++	_arm("S12_MIX", mix, true)
++	var flood := []
++	for k in 60:
++		flood.append([int(k * 1000.0 / 30.0), "heavy", 4])
++	_arm("FLOOD", flood, false, 20)
++	var fall := []
++	for c in [1, 2, 3, 4, 5, 6]:
++		for k in 12:
++			fall.append([k * 10, "heavy", c])
++	fall.sort_custom(func(a, b): return int(a[0]) < int(b[0]))
++	_arm("FLOODALL", fall, false, 30)
++	var bl := []
++	for k in 20:
++		bl.append([k * 10, "blast", 4])
++	_arm("BLAST", bl, false, 12)
++	print("SALVOCLAIM %s %d bad" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)
+diff --git a/tests/v70salvoclaim/g_salvoclaim.gd.uid b/tests/v70salvoclaim/g_salvoclaim.gd.uid
+new file mode 100644
+index 00000000..b5ed1c60
+--- /dev/null
++++ b/tests/v70salvoclaim/g_salvoclaim.gd.uid
+@@ -0,0 +1 @@
++uid://dmvasywm8434v
