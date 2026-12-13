@@ -1,0 +1,140 @@
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index b078934..4537b69 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -270,6 +270,11 @@ func _real_row(v, role: String) -> bool:
+ 
+ func _blocked_craft(v) -> bool:
+ 	var air = load("res://fps/v66/crash/airdmg.gd")
++	if load("res://fps/v70/craftgate/craftgate.gd").on():   # V70 CRAFTGATE (S5): a ground vehicle is never a blocked craft; ask that first, so its missing 'landed' is never read
++		if not air.is_craft(v):
++			return false
++		var grounded: bool = str(v.get("flight_state")) == "parked" or v.get("landed") == true or load("res://fps/v66/l2feel/settle.gd").resting(v) or load("res://fps/v69/bayexit/bayexit.gd").at_rest(v)
++		return not v.visible or air.state(v) != "ok" or not grounded
+ 	var on_ground: bool = str(v.get("flight_state")) == "parked" or bool(v.get("landed")) or load("res://fps/v66/l2feel/settle.gd").resting(v) or load("res://fps/v69/bayexit/bayexit.gd").at_rest(v)
+ 	return air.is_craft(v) and (not v.visible or air.state(v) != "ok" or not on_ground)
+ 
+diff --git a/data/v70/craftgate.json b/data/v70/craftgate.json
+new file mode 100644
+index 0000000..e5bdf2a
+--- /dev/null
++++ b/data/v70/craftgate.json
+@@ -0,0 +1,2 @@
++{"_comment": "CRV17C S5 CRAFTGATE (13 Dec 2026): vehnet _blocked_craft() asks 'is it a craft?' first, so a ground vehicle's seat claim no longer calls bool() on its missing 'landed' (the LAN host's 'Nonexistent bool constructor' error, one per seat claim). Same answers as before, no error line. Env REACH_CRAFTGATE_V70=on|off wins; PLAY_SAFE sets it off. Fiction: a video game.",
++ "flags": {"craftgate_v70": true}}
+diff --git a/fps/v70/craftgate/craftgate.gd b/fps/v70/craftgate/craftgate.gd
+new file mode 100644
+index 0000000..e5a305b
+--- /dev/null
++++ b/fps/v70/craftgate/craftgate.gd
+@@ -0,0 +1,50 @@
++## V70 CRAFTGATE switch (CRV17C S5; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
++## Env REACH_CRAFTGATE_V70=on|off wins; otherwise data/v70/craftgate.json flags.craftgate_v70 (true). Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/craftgate.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_CRAFTGATE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("craftgate_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## CRV17C E4 (LAN seat race, host side). On the host, a joiner's seat lives in vehnet's seats / riders tables, not in the crew manager.
++## possession.enter's swap path (a vehicle with an AI crew aboard: "you take ONE seat, the crew keeps the rest") asked only the crew manager, so the
++## host's own player pressing E at a crewed Warthog the joiner drives was put in the DRIVER seat too: two drivers, the joiner's T_VDRIVE and the host's
++## own controls both moving the one hull. On: the seat the swap would take is refused when a joiner holds that role. Off: as before.
++static func remote_holds(v, role: String) -> bool:
++	if not on() or v == null or role == "":
++		return false
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var n = VN.node
++	if n == null or not is_instance_valid(n) or n.session == null or not is_instance_valid(n.session) or String(n.session.get("role")) != "host":
++		return false
++	var i: int = n.list.find(v)
++	if i < 0:
++		return false
++	if n.seats.has(i) and String((n.seats[i] as Dictionary).get("role", "driver")) == role:
++		return true
++	for k in n.riders:
++		if int(n.riders[k].i) == i and String(n.riders[k].role) == role:
++			return true
++	return false
+diff --git a/tests/v70craftgate/craftgate.gd b/tests/v70craftgate/craftgate.gd
+new file mode 100644
+index 0000000..bb868e3
+--- /dev/null
++++ b/tests/v70craftgate/craftgate.gd
+@@ -0,0 +1,37 @@
++## CRV17C S5 CRAFTGATE gauge: the REAL vehnet._blocked_craft() on a ground vehicle and on craft. Fiction: a video game.
++## Run: godot --headless --path . --script res://tests/v70craftgate/craftgate.gd > log 2>&1 ; tests/v70craftgate/run.sh judges the log.
++## Prints the answers; the shell side counts "Nonexistent 'bool' constructor" lines (must be 0 with the switch ON).
++## Answers must not change with the switch: ground vehicle -> false; parked craft -> false; flying craft -> true; hidden parked craft -> true.
++extends SceneTree
++
++const CRAFT_SRC := "extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"pelican\"\nvar flight_state := \"parked\"\nvar landed := true\n"
++
++
++func _init() -> void:
++	var VN = load("res://fps/v67/vehnet/vehnet.gd")
++	var vn = VN.new()
++	var gs := GDScript.new()
++	gs.source_code = CRAFT_SRC
++	gs.reload()
++	var hog := VehicleBody3D.new()      # stands in for a vehicle_v58 / rover: no 'landed', no 'flight_state', not a craft
++	var parked = gs.new()
++	var flying = gs.new()
++	flying.flight_state = "flying"
++	flying.landed = false
++	flying.velocity = Vector3(0, 0, -40)   # moving: not at rest (bayexit.at_rest)
++	var hidden = gs.new()
++	hidden.visible = false
++	var want := {"ground_vehicle": false, "parked_craft": false, "flying_craft": true, "hidden_craft": true}
++	var got := {}
++	var ok := true
++	for k in want:
++		var v = {"ground_vehicle": hog, "parked_craft": parked, "flying_craft": flying, "hidden_craft": hidden}[k]
++		for _i in 5:   # five seat claims each, like five boardings in a night
++			got[k] = vn._blocked_craft(v)
++		if got[k] != want[k]:
++			ok = false
++	print("CRAFTGATE switch on=%s answers %s" % [load("res://fps/v70/craftgate/craftgate.gd").on(), JSON.stringify(got)])
++	print("CRAFTGATE ANSWERS ", "SAME" if ok else "WRONG")
++	for o in [hog, parked, flying, hidden, vn]:
++		o.free()
++	quit(0 if ok else 1)
+diff --git a/tests/v70craftgate/run.sh b/tests/v70craftgate/run.sh
+new file mode 100755
+index 0000000..f0aaaa7
+--- /dev/null
++++ b/tests/v70craftgate/run.sh
+@@ -0,0 +1,11 @@
++#!/bin/sh
++# CRV17C S5 gauge wrapper. Usage: GODOT=<godot> tests/v70craftgate/run.sh [label]   (red: REACH_CRAFTGATE_V70=off tests/v70craftgate/run.sh red)
++# PASS = answers SAME and 0 "Nonexistent 'bool' constructor" lines in the log.
++L=${1:-on}; LOG=/tmp/craftgate_$L.log
++"$GODOT" --headless --path . --script res://tests/v70craftgate/craftgate.gd > "$LOG" 2>&1
++N=$(grep -c "Nonexistent 'bool' constructor" "$LOG")
++grep "^CRAFTGATE" "$LOG"
++AT=$(grep -A1 "Nonexistent 'bool' constructor" "$LOG" | grep "at:" | sort | uniq -c | head -3)
++[ -n "$AT" ] && echo "errors at: $AT"
++if grep -q "CRAFTGATE ANSWERS SAME" "$LOG" && [ "$N" -eq 0 ]; then echo "CRAFTGATE RESULT PASS (bool errors 0)"; exit 0; fi
++echo "CRAFTGATE RESULT FAIL (bool errors $N)"; exit 1
