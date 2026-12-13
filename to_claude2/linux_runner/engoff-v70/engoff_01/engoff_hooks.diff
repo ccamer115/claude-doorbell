@@ -1,0 +1,74 @@
+--- a/fps/vehicles/flight_model.gd
++++ b/fps/vehicles/flight_model.gd
+@@ -18,6 +18,7 @@
+ const VehExitV66 := preload("res://fps/v66/vehsweep/exit.gd")
+ const VehEdgeV66 := preload("res://fps/v66/vehsweep/edge.gd")
+ const S4FixV67 := preload("res://fps/v67/s4fix/s4fix.gd")
++const EngOffV70 := preload("res://fps/v70/engoff/engoff.gd")   # V70 ENGOFF (engoff_v70): hold Ctrl 3 s on the ground = engines off, Space = on
+ 
+ 
+ static func tick(c, dt: float, cmd: Dictionary) -> void:
+@@ -71,7 +72,8 @@
+ 		c.space_was_held = bool(cmd.get("rise",false))
+ 	c.was_plane_mode = false
+ 	if FlightHover.flies(c):   # the seated pilot of a hover aircraft in HOVER
+-		FlightHover.step(c,dt,cmd)
++		if not EngOffV70.tick(c,dt,cmd,FlightHover):   # V70 ENGOFF (engoff_v70, Costa 13 Dec): engines shut off on the ground = gravity only, no hover step (off: always false)
++			FlightHover.step(c,dt,cmd)
+ 		EngV66.post(c,dt)   # V66 ENGDMG (L0, Claude1 1 Dec): post on the heli path too (inert with enginedmg_v66 off)
+ 		return
+ 	c.tick_hover(dt,cmd)
+--- a/fps/v66/l2feel/settle.gd
++++ b/fps/v66/l2feel/settle.gd
+@@ -33,6 +33,8 @@
+ 
+ ## clips.gd: the engines are off (empty and owned by the settle): the rotors spin down.
+ static func engines_off(c) -> bool:
++	if load("res://fps/v70/engoff/engoff.gd").off(c):   # V70 ENGOFF (engoff_v70): the pilot shut the engines off on the ground (rotors + plumes wind down; off: never)
++		return true
+ 	return on() and c != null and not bool(c.get("occupied")) and c.has_meta("settle_j97")
+ 
+ 
+--- a/fps/v66/vulghost/vulengines.gd
++++ b/fps/v66/vulghost/vulengines.gd
+@@ -282,6 +282,8 @@
+ 			target = 1.6
+ 	elif occupied:
+ 		target = 0.12   # idle on the ground with a pilot aboard
++	if load("res://fps/v70/engoff/engoff.gd").off(craft):   # V70 ENGOFF (engoff_v70): engines shut off on the ground (off: never)
++		target = 0.0
+ 	burn = lerpf(burn, target, 1.0 - exp(-7.0 * dt))
+ 	var dm = craft.get("dropmode_v65")
+ 	var vec_target := 0.0 if plane else 1.0
+--- a/fps/v66/lance/engines.gd
++++ b/fps/v66/lance/engines.gd
+@@ -27,7 +27,7 @@
+ 	if fx == null or not is_instance_valid(craft):
+ 		return
+ 	clock += dt
+-	var parked := String(craft.get("flight_state")) == "parked" and not bool(craft.get("occupied"))
++	var parked: bool = (String(craft.get("flight_state")) == "parked" and not bool(craft.get("occupied"))) or load("res://fps/v70/engoff/engoff.gd").off(craft)   # V70 ENGOFF (engoff_v70): engines shut off on the ground = the parked flame-out (off: never)
+ 	var thr := 0.0 if parked else clampf(absf(float(craft.get("throttle")) if craft.get("throttle") != null else 0.0), 0.05, 1.0)
+ 	var vel: Vector3 = craft.get("velocity") if craft.get("velocity") is Vector3 else Vector3.ZERO
+ 	fx.set_drive(thr, vel.length() / maxf(1.0, float(L.value("engines", "speed_full_mps", 450.0))), bool(craft.get("boost_active")) and not parked, dt)
+--- a/fps/systems/audio.gd
++++ b/fps/systems/audio.gd
+@@ -6,6 +6,7 @@
+ var class_streams := {}   # V64 FEEL1 RELOADCLASS
+ const DesLoaderV66 := preload("res://sim/v66/desert/loader.gd")   # GROUNDSKIN (groundstep_v66)
+ const WfxVoices := preload("res://fps/v64/wfx/voices.gd")   # V64 WFX (sndtail_v64): free voice first, grow to a cap, never cut a tail
++const EngOffV70 := preload("res://fps/v70/engoff/engoff.gd")   # V70 ENGOFF (engoff_v70): engine voices fade out when the pilot shuts the engines off
+ var game: Node
+ var pool: Array[AudioStreamPlayer] = []
+ var spatial: Array[AudioStreamPlayer3D] = []
+@@ -243,6 +244,10 @@
+ 			var hull_gain := 6.0 if v!=game.rover else 0.0
+ 			idle.volume_db = -24+spool[i]*10+hull_gain
+ 			load_voice.volume_db = -32+spool[i]*21+hull_gain
++			var eo70: float = EngOffV70.sound_gain(v,dt)   # V70 ENGOFF (engoff_v70): engines shut off on the ground: the voices fade out (off: 1.0 = as before)
++			if eo70 < 1.0:
++				idle.volume_db += linear_to_db(maxf(eo70,0.0001))
++				load_voice.volume_db += linear_to_db(maxf(eo70,0.0001))
+ 		if v.impact>3.5 and suspension_wait<=0:
+ 			play_world("suspension",v.global_position,-10)
+ 			suspension_wait = 0.3
