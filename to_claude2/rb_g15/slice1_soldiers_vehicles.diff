@@ -1,0 +1,217 @@
+Model: Gemini 4 Carbon High
+# RB-G15: Step 6f Slice 1 — fps/systems/damage.gd skeleton + Path 1 (Soldiers) & Path 2 (Ground Vehicles) migration
+# Base tree: Experiments/x_rebuild_2026-12-12/source @ b9b9e09efce8c66f4131715277dd864f627c8d10
+# Preserves hit_table, damage_table, and soldier_trace goldens byte-for-byte; fixes RG5-2 (stale _shot), RG5-4 (proxy shield pop), RG5-7 (-1000 spoofing).
+
+--- /dev/null
++++ b/fps/systems/damage.gd
+@@ -0,0 +1,68 @@
++## Model: Gemini 4 Carbon High
++## Step 6f (S4 Combat & Damage Unification): Single 3D Damage & Splash Door.
++## Fiction: a video game ("damage" is hit points in a simulation).
++## Slice 1 (Sunday 9 am ET): Path 1 (NPC Soldiers) + Path 2 (Ground Vehicles), keeping hit_table, damage_table & soldier_trace byte-identical.
++class_name Damage
++extends RefCounted
++
++const NetL := preload("res://fps/v67/net/loader.gd")
++const NetBoot := preload("res://fps/v67/net/boot.gd")
++const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")
++const VehNet := preload("res://fps/v67/vehnet/vehnet.gd")
++const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
++
++
++## Canonical single-target damage entry point.
++## src  = {"team": String, "id": int, "peer": int, "weapon": String, "label": String, "origin": Vector3, "shot_id": int}
++## opts = {"zone": String, "shape": int, "at_world": Vector3, "at_local": Vector3, "use_cached_shot": bool, "from_host_net": bool}
++## Returns hit points + shield dealt on solo/host; returns 0.0 on a LAN joiner after transmitting the claim (no local HP/shield mutation).
++static func apply(game, target, raw: float, kind: String, src: Dictionary, opts: Dictionary = {}) -> float:
++	if target == null or not is_instance_valid(target) or raw <= 0.0:
++		return 0.0
++	var is_joiner := NetL.is_client() and not bool(opts.get("from_host_net", false)) and not VehNet.applying
++	# ---- Path 1: NPC Soldier (Soldier._apply_damage_6f) ----
++	if target.has_method("_apply_damage_6f"):
++		var part := String(opts.get("zone", "torso"))
++		var sid := int(src.get("id", -1))
++		var gun := String(src.get("weapon", src.get("label", "")))
++		var from_pos: Vector3 = src.get("origin", (target as Node3D).global_position)
++		var shot_id := int(src.get("shot_id", -1))
++		if is_joiner or bool(target.get("net_proxy")):
++			if is_joiner and sid == -1000 and bool(target.get("alive")) and String(target.get("team")) != "unsc":
++				_claim_soldier_hit(game, target, part, raw, gun, from_pos, opts)
++			return 0.0
++		return float(target._apply_damage_6f(raw, part, from_pos, sid, gun, shot_id))
++	# ---- Path 2: Ground Vehicle (plus delegated FortTurret / Aircraft hooks inside VehDmg) ----
++	if target is Object and (target as Object).has_meta("fortturret_v68"):
++		return load("res://fps/v68/fortturret/fortturret.gd").damage_body(game, target, raw, kind, src)
++	if AirDmg.on() and AirDmg.is_craft(target):
++		return AirDmg.damage(game, target, raw, kind, src, String(opts.get("zone", "")), opts.get("at_local", Vector3.INF))
++	if VehDmg.is_vehicle(target):
++		if is_joiner:
++			if int(src.get("id", 0)) == -1000:
++				var at_v: Vector3 = opts.get("at_world", Vector3.INF)
++				VehNet.claim_round(game, target, raw, String(src.get("label", src.get("weapon", "Hit"))), at_v)
++			return 0.0
++		return VehDmg._apply_vehicle_6f(game, target, raw, kind, src)
++	# ---- Paths 3..11 (Player Vitals/Shield, Buildings, Capitals): migrated in Slices 2..6 ----
++	return 0.0
++
++
++## Canonical area-of-effect burst entry point (Slice 5/6 unifies soldier, player, NetProxiesV67 joiners, vehicles, craft & buildings).
++static func splash(game, at: Vector3, radius: float, raw: float, kind: String, src: Dictionary, opts: Dictionary = {}) -> Dictionary:
++	if radius <= 0.0 or raw <= 0.0 or not at.is_finite():
++		return {}
++	return VehDmg.splash(game, at, radius, raw, kind, src, opts.get("direct", null), float(opts.get("edge", 0.0)), opts.get("skip", null))
++
++
++## Joiner -> Host soldier hit claim with explicit per-call ray endpoints (prevents stale client_world._shot rejections).
++static func _claim_soldier_hit(game, victim, part: String, raw: float, gun: String, origin: Vector3, opts: Dictionary) -> void:
++	var w = NetBoot.world
++	if w == null or not is_instance_valid(w):
++		return
++	var cw = game.get("soldiers") if game != null else null
++	var at_end: Vector3 = opts.get("at_world", (victim as Node3D).global_position + Vector3(0.0, 0.9, 0.0))
++	var shot := {"origin": origin, "end": at_end, "t": Time.get_ticks_msec()}
++	if bool(opts.get("use_cached_shot", false)) and cw != null and cw.get("_shot") is Dictionary and not (cw._shot as Dictionary).is_empty():
++		shot = cw._shot
++	w.send_hit(int(victim.get("id")), part, raw, gun if gun != "" else "player_rifle", shot)
+
+--- a/fps/merge02/soldier.gd
++++ b/fps/merge02/soldier.gd
+@@ -323,6 +323,12 @@
+ ## ---- damage ------------------------------------------------------------------------------------------------------
+ 
+ func take_damage(amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = "", shot_id: int = -1) -> float:
++	var g = director.game if director != null else null
++	return preload("res://fps/systems/damage.gd").apply(g, self, amount, "bullet",
++		{"team": "", "id": shooter_id, "weapon": gun, "origin": from_pos, "shot_id": shot_id},
++		{"zone": part, "at_world": global_position + Vector3(0.0, 0.9, 0.0)})
++
++func _apply_damage_6f(amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = "", shot_id: int = -1) -> float:
+ 	if not alive or amount <= 0.0:
+ 		return 0.0
+ 	var _f1_sh0 := shield   # V64 FEEL1: the shield before this hit (ShotResult tells a shield pop)
+
+--- a/fps/merge02/director.gd
++++ b/fps/merge02/director.gd
+@@ -603,7 +603,8 @@
+ 			return
+ 		# friendly fire is ON (R1 AI-10 counts friendly hits): the round hits whoever is in the way
+ 		var part := String(col.get_meta("part"))
+-		var dealt: float = victim.take_damage(damage, part, shooter.global_position, shooter.id, gun, sid)
++		var dealt: float = preload("res://fps/systems/damage.gd").apply(game, victim, damage, "plasma" if plasma else "bullet",
++			{"team": String(shooter.team), "id": int(shooter.id), "weapon": gun, "origin": shooter.global_position, "shot_id": sid}, {"zone": part, "at_world": hit.get("position", victim.global_position)})
+ 		shooter.damage_dealt += dealt
+ 		stats.hits += 1
+ 		if part == "head":
+@@ -713,7 +714,8 @@
+ 			stats.hits += 1
+ 		return
+ 	var dmg: float = float(Cfg.doc().player_rifle_vs_soldier.damage)
+-	victim.take_damage(dmg, String(collider.get_meta("part")), game.player.global_position, -1000, "player_rifle")
++	preload("res://fps/systems/damage.gd").apply(game, victim, dmg, "bullet",
++		{"team": "unsc", "id": -1000, "weapon": "player_rifle", "origin": game.player.global_position}, {"zone": String(collider.get_meta("part")), "at_world": _at, "use_cached_shot": true})
+ 	stats.hits += 1
+ 
+ 
+
+--- a/fps/weapons/rifle.gd
++++ b/fps/weapons/rifle.gd
+@@ -473,7 +473,9 @@
+ 		if HitFeedV59.count_hull_round():   # V59 FEELA HITFEED: a round the hull took is no hit on the soldier
+ 			game.soldiers.stats.hits += 1
+ 		return
+-	victim.take_damage(dmg,String(collider.get_meta("part")),game.player.global_position,-1000,"player_"+wid)
++	preload("res://fps/systems/damage.gd").apply(game, victim, dmg, "bullet",
++		{"team": "unsc", "id": -1000, "weapon": "player_" + wid, "origin": game.player.global_position},
++		{"zone": String(collider.get_meta("part")), "at_world": at, "use_cached_shot": true})
+ 	game.soldiers.stats.hits += 1
+ 
+ 
+
+--- a/fps/v66/l2feel/loader.gd
++++ b/fps/v66/l2feel/loader.gd
+@@ -57,7 +57,8 @@
+ 	if String(victim.team) == "cov":
+ 		game.get_tree().call_group("hitmark_v572", "show_hit", String(collider.get_meta("part", "")))
+ 	var from: Vector3 = game.player.global_position if game.get("player") != null else at
+-	victim.take_damage(dmg, String(collider.get_meta("part", "")), from, -1000, gun)
++	preload("res://fps/systems/damage.gd").apply(game, victim, dmg, "bullet",
++		{"team": "unsc", "id": -1000, "weapon": gun, "origin": from}, {"zone": String(collider.get_meta("part", "")), "at_world": at})
+ 	if game.soldiers.get("stats") is Dictionary:
+ 		game.soldiers.stats["hits"] = int(game.soldiers.stats.get("hits", 0)) + 1
+ 	return true
+
+--- a/fps/v58/vehdmg_v58.gd
++++ b/fps/v58/vehdmg_v58.gd
+@@ -140,10 +140,13 @@
+ ## Returns the hit points taken. A vehicle that holds the shooter's own team takes nothing.
+ static func damage(game, v, raw: float, cls: String, src: Dictionary) -> float:
+-	if v != null and v is Object and is_instance_valid(v) and (v as Object).has_meta("fortturret_v68"): return load("res://fps/v68/fortturret/fortturret.gd").damage_body(game, v, raw, cls, src)   # Step 4.2b: a hit on a fortress turret wears its hit points
+-	if AirDmgV66.on() and AirDmgV66.is_craft(v):   # V66 CRASH (airdmg_v66)
+-		return AirDmgV66.damage(game, v, raw, cls, src)
+-	if VehNetV67.drop_damage(v):   # V67 VEHNET: a joiner never wears a listed vehicle's hull itself
+-		return 0.0
++	return preload("res://fps/systems/damage.gd").apply(game, v, raw, cls, src)
++
++
++static func _apply_vehicle_6f(game, v, raw: float, cls: String, src: Dictionary) -> float:
++	if v != null and v is Object and is_instance_valid(v) and (v as Object).has_meta("fortturret_v68"): return load("res://fps/v68/fortturret/fortturret.gd").damage_body(game, v, raw, cls, src)
++	if AirDmgV66.on() and AirDmgV66.is_craft(v):
++		return AirDmgV66.damage(game, v, raw, cls, src)
++	if VehNetV67.drop_damage(v): return 0.0
+ 	if not is_vehicle(v) or raw <= 0.0:
+ 		return 0.0
+ 	var s: Dictionary = st(v)
+@@ -242,10 +245,9 @@
+ 		return true
+ 	if not is_vehicle(col):
+ 		return false
+-	if VehNetV67.claim_round(game, col, raw, label, at_v67):   # V67 VEHNET: the joiner's round goes to the host (VHIT)
+-		return true
+-	if damage(game, col as Node, raw, "small", {"team": "unsc", "id": -1000, "label": label}) > 0.0:
+-		GearV67.hit(game, col, at_v67, raw, "small")   # V67 GEARDMG
++	var tk := preload("res://fps/systems/damage.gd").apply(game, col as Node, raw, "small",
++		{"team": "unsc", "id": -1000, "label": label}, {"at_world": at_v67})
++	if tk > 0.0: GearV67.hit(game, col, at_v67, raw, "small")
+ 	return true
+ 
+ 
+@@ -275,7 +277,8 @@
+ 	if not is_vehicle(col):
+ 		return false
+ 	var game = dir.game
+-	var take := damage(game, col as Node, dmg, "small", {"team": String(shooter.team), "id": int(shooter.id), "label": "Plasma" if plasma else "Rifle fire"})
++	var take := preload("res://fps/systems/damage.gd").apply(game, col as Node, dmg, "small",
++		{"team": String(shooter.team), "id": int(shooter.id), "label": "Plasma" if plasma else "Rifle fire"}, {"at_world": at_v67})
+ 	if take > 0.0:
+ 		GearV67.hit(game, col, at_v67, dmg, "small")   # V67 GEARDMG
+ 		dir.stats["vd_hits_v58"] = int(dir.stats.get("vd_hits_v58", 0)) + 1
+
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -1219,7 +1219,9 @@
+ 	var victim = _soldier_by_nid(int(c.nid))
+ 	if why == "" and victim != null:
+ 		var part := String(c.part) if String(c.part) in ["head", "torso", "arm", "leg"] else "torso"
+-		victim.take_damage(minf(float(c.dmg), float(L.value("hit_dmg_max", 150.0))), part, (r.body as Node3D).global_position, -1000, "net_" + String(c.gun))
++		preload("res://fps/systems/damage.gd").apply(game, victim, minf(float(c.dmg), float(L.value("hit_dmg_max", 150.0))), "bullet",
++			{"team": "unsc", "id": -2000 - int(r.net_id), "peer": from, "weapon": "net_" + String(c.gun), "origin": (r.body as Node3D).global_position},
++			{"zone": part, "at_world": c.e, "from_host_net": true})
+ 		var d = game.get("soldiers")
+ 		if d != null and d.get("stats") != null:
+ 			d.stats.hits = int(d.stats.get("hits", 0)) + 1
+
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -871,7 +871,10 @@
+ 		print("VEHNET host: refused a round claim from %d: %s" % [from, why])
+ 		return
+ 	hits_ok += 1
+-	load("res://fps/v58/vehdmg_v58.gd").player_round(game, v, minf(raw, float(val("claim_raw_max", 200.0))), label, -1, at)
++	var cap_raw := minf(raw, float(val("claim_raw_max", 200.0)))
++	var tk := preload("res://fps/systems/damage.gd").apply(game, v, cap_raw, "small", _src_of(from, label), {"at_world": at, "from_host_net": true})
++	if tk > 0.0:
++		load("res://fps/v67/gear/gear.gd").hit(game, v, at, cap_raw, "small")
+ 
+ 
+ func _host_boom(from: int, b: StreamPeerBuffer) -> void:
