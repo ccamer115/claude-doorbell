@@ -1,0 +1,221 @@
+diff --git a/data/v70/mergecap.json b/data/v70/mergecap.json
+new file mode 100644
+index 00000000..531f7a40
+--- /dev/null
++++ b/data/v70/mergecap.json
+@@ -0,0 +1,9 @@
++{
++ "_comment": "V70 MERGECAP (CRV17B item 3): CrowdV66 merge captures (GDScript _merge/_skin_cpu) capped at merges_per_frame per frame across new-pool, near-walk and far-walk captures. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_MERGECAP_V70=off. Env wins. merges_per_frame is a GUESS. Fiction: a video game.",
++ "flags": {
++  "mergecap_v70": true
++ },
++ "values": {
++  "merges_per_frame": 1
++ }
++}
+\ No newline at end of file
+diff --git a/fps/v66/crowd/crowd.gd b/fps/v66/crowd/crowd.gd
+index dac6a2c5..43a82cb9 100644
+--- a/fps/v66/crowd/crowd.gd
++++ b/fps/v66/crowd/crowd.gd
+@@ -11,6 +11,7 @@ const Brains := preload("res://fps/v66/brains/brains.gd")
+ const Cpp := preload("res://fps/v66/cpp/cpp.gd")
+ const CrewV58 := preload("res://fps/v58/crew_v58.gd")   # S3 FPS (lane/fps): was a load() per soldier per frame in _riding
+ const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP (CRV17 item 3)
++const MergeCapV70 := preload("res://fps/v70/mergecap/mergecap.gd")   # V70 MERGECAP (CRV17B item 3)
+ 
+ static var stats := {"far_drawn": 0, "types": 0, "meshes": 0, "frames": 0, "surfaces": 0, "merged_parts": 0, "walk_poses": 0, "walk_drawn": 0}
+ 
+@@ -68,6 +69,9 @@ func take(s: Node3D) -> bool:
+ 			_learn_walk(tid, s)      # a near soldier poses himself normally this frame: learn the type's walk from him
+ 		return false
+ 	if not types.has(tid):
++		if MergeCapV70.on() and not _mc_take():   # V70 MERGECAP: this frame's captures are spent; he draws himself and is tried next frame
++			_release(s)
++			return false
+ 		types[tid] = {"lists": [_list(_merge(s))], "ready": false}
+ 		for k in phases:
+ 			types[tid].lists.append(null)
+@@ -120,6 +124,8 @@ func _learn_walk(tid: String, s: Node3D) -> void:
+ 	var t: Dictionary = types[tid]
+ 	if t.lists[1 + b] != null:
+ 		return
++	if MergeCapV70.on() and not _mc_take():   # V70 MERGECAP: one budget a frame for every capture path
++		return
+ 	t.lists[1 + b] = _list(_merge(s))
+ 	stats.walk_poses += 1
+ 	var done := true
+@@ -156,6 +162,25 @@ func _learn_far(tid: String, s: Node3D) -> void:
+ 		learner.erase(tid)
+ 
+ 
++## V70 MERGECAP (CRV17B item 3): the frame's capture budget (MergeCapV70.per_frame(), read once)
++var _mc_f := -1
++var _mc_n := 0
++var _mc_cap := -1
++
++
++func _mc_take() -> bool:
++	if _mc_cap < 0:
++		_mc_cap = MergeCapV70.per_frame()
++	var f := Engine.get_process_frames()
++	if f != _mc_f:
++		_mc_f = f
++		_mc_n = 0
++	if _mc_n >= _mc_cap:
++		return false
++	_mc_n += 1
++	return true
++
++
+ ## RV-4 (outside review, Astra): soldier._process returns early for a rider and a death clip, so take() never runs for him and a model the crowd
+ ## hid stayed hidden while the crowd stopped drawing him (an invisible far rider or dying body). The soldier calls this on those paths.
+ func let_go(s: Node3D) -> void:
+diff --git a/fps/v70/mergecap/mergecap.gd b/fps/v70/mergecap/mergecap.gd
+new file mode 100644
+index 00000000..8f32b556
+--- /dev/null
++++ b/fps/v70/mergecap/mergecap.gd
+@@ -0,0 +1,37 @@
++## V70 MERGECAP switch (CRV17B item 3; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
++## Env REACH_MERGECAP_V70=on|off wins; otherwise data/v70/mergecap.json flags.mergecap_v70 (true). Read once. Fiction: a video game.
++## CrowdV66 captures (merges) a soldier's posed model into one mesh with _merge (+ _skin_cpu for skinned bodies, a GDScript loop over every vertex):
++## the frozen pose of each new pool and each walk pose. Far learners were capped at one capture a frame; a new pool's first capture and the near
++## walkers' captures were not, so a wave of new types (or several near walkers) could stack many captures into one frame. On: at most
++## values.merges_per_frame captures a frame across all three paths; a soldier refused this frame draws himself and is tried again next frame.
++extends RefCounted
++
++const PATH := "res://data/v70/mergecap.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_MERGECAP_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("mergecap_v70", false)) else 0
++	return _v == 1
++
++
++static func per_frame() -> int:
++	var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++	return maxi(1, int((d.get("values", {}) as Dictionary).get("merges_per_frame", 1))) if d is Dictionary else 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
+diff --git a/tests/v70mergecap/mergecap.gd b/tests/v70mergecap/mergecap.gd
+new file mode 100644
+index 00000000..e3c26029
+--- /dev/null
++++ b/tests/v70mergecap/mergecap.gd
+@@ -0,0 +1,99 @@
++## V70 MERGECAP gauge (CRV17B item 3). Headless: godot --headless --path . --script res://tests/v70mergecap/mergecap.gd [-- --control=off]
++## The real CrowdV66 take() / _merge on stand-in soldiers (one box mesh each, so one merged part = one capture).
++##   NEWPOOLS  12 far soldiers of 12 new types appear in the same frame (a wave): at most merges_per_frame (1) captures in any frame, and all
++##             12 pools are made within 14 frames.
++##   NEAR      4 near walkers of one fresh type at the start of a walk bin, plus 6 new far types, all in one frame: at most 1 capture that frame.
++## --control=off: env REACH_MERGECAP_V70=off (old code): NEWPOOLS 12 captures in one frame -> FAIL. Fiction: a video game.
++extends SceneTree
++
++const MC := preload("res://fps/v70/mergecap/mergecap.gd")
++
++
++func _stub(src: String) -> Object:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++var sol: Object
++var mot: Object
++
++
++func _soldier(ty: String, at: Vector3, walking: bool) -> Node3D:
++	var s := Node3D.new()
++	s.set_script(sol)
++	s.type_id = ty
++	root.add_child(s)
++	s.global_position = at
++	var m := Node3D.new()
++	s.add_child(m)
++	var mi := MeshInstance3D.new()
++	mi.mesh = BoxMesh.new()
++	m.add_child(mi)
++	s.model = m
++	if walking:
++		s.velocity = Vector3(3, 0, 0)
++		s.motion = mot.new()
++	return s
++
++
++func _run() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	if off:
++		OS.set_environment("REACH_MERGECAP_V70", "off")
++	else:
++		OS.unset_environment("REACH_MERGECAP_V70")
++	MC.reset()
++	print("MERGECAP gauge, %s: switch reads %s, merges_per_frame %d" % ["env REACH_MERGECAP_V70=off (red control)" if off else "env unset, data default", "ON" if MC.on() else "OFF", MC.per_frame()])
++	sol = _stub("extends Node3D\nvar alive := true\nvar model: Node3D\nvar spawn_t := 5.0\nvar type_id := \"\"\nvar velocity := Vector3.ZERO\nvar motion = null\nvar id := 1\n")
++	mot = _stub("extends RefCounted\nvar phase := 0.01\nfunc render(_a, _b): pass\nfunc step_len(_v): return 1.4\n")
++	var cam := Camera3D.new()
++	root.add_child(cam)
++	cam.make_current()
++	var c: Node = load("res://fps/v66/crowd/crowd.gd").new()
++	c.name = "CrowdV66"
++	c.phases = 4
++	c.walk_on = true
++	root.add_child(c)
++	await process_frame
++	# NEWPOOLS
++	var far: Array = []
++	for i in 12:
++		far.append(_soldier("type_%02d" % i, Vector3(200 + i * 3, 0, 0), false))
++	var per: Array = []
++	var made_at := -1
++	for f in 20:
++		var p0 := int(c.stats.merged_parts)
++		for s in far:
++			c.take(s)
++		per.append(int(c.stats.merged_parts) - p0)
++		if made_at < 0 and c.types.size() >= 12:
++			made_at = f + 1
++		await process_frame
++	var mx: int = per.max()
++	var np_ok: bool = mx <= 1 and made_at > 0 and made_at <= 14
++	print("MERGECAP NEWPOOLS: captures per frame %s; max %d (want <= 1); all 12 pools by frame %d (want <= 14) -> %s" % [str(per.slice(0, 14)), mx, made_at, "PASS" if np_ok else "FAIL"])
++	# NEAR
++	var near: Array = []
++	for i in 4:
++		near.append(_soldier("walker", Vector3(10 + i, 0, 0), true))
++	var far2: Array = []
++	for i in 6:
++		far2.append(_soldier("late_%02d" % i, Vector3(-200 - i * 3, 0, 0), false))
++	c.types["walker"] = {"lists": [null, null, null, null, null], "ready": false}   # the walker pool exists (frozen pose made earlier); its walk bins are empty
++	var q0 := int(c.stats.merged_parts)
++	for s in near:
++		c.take(s)
++	for s in far2:
++		c.take(s)
++	var nq := int(c.stats.merged_parts) - q0
++	var near_ok: bool = nq <= 1
++	print("MERGECAP NEAR: 4 near walkers + 6 new far pools in one frame: %d captures (want <= 1) -> %s" % [nq, "PASS" if near_ok else "FAIL"])
++	var ok: bool = np_ok and near_ok
++	print("MERGECAP RESULT %s" % ("PASS" if ok else "FAIL" + ("" if np_ok else " NEWPOOLS") + ("" if near_ok else " NEAR")))
++	quit(0 if ok else 1)
