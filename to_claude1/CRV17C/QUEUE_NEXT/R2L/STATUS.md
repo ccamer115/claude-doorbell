@@ -1,0 +1,1 @@
+2026-12-14T14:23Z PARTIAL R2L: call counts measured for the 9 fps/v70 modules that run with no soldiers (top: mothfx 3,283/s, c2b 2,129/s, chingun 2,116/s, hawkfix 822/s); soldier/net run = PC row (tools in diff)

@@ -1,0 +1,1 @@
+2026-12-14T14:26Z DONE R3_4: 0 TODO/FIXME/HACK markers in v66-v70; 11 deferred-work lines classified; 1 stale (ringstrip header 'DEFAULT OFF') fixed by comment diff; 2 open rows (rockcell frame, Moth boost clip)

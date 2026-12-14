@@ -1,0 +1,198 @@
+diff --git a/data/v66/aggro.json b/data/v66/aggro.json
+index 19c6f9c6..01b64eb3 100644
+--- a/data/v66/aggro.json
++++ b/data/v66/aggro.json
+@@ -1,10 +1,9 @@
+ {
+-  "_comment": "J-20261128-96 AGGRO (playtest checklist #50 enemies react and attack when shot, #55 squads actually fight on the map). Read only by fps/v66/aggro/aggro.gd. Env REACH_<FLAG upper case>=on|off wins over this file. Every flag OFF = the tree before J-96 exactly. aggro_v66: a soldier hit by an enemy knows where that shooter is for aggro_s (refreshed on every hit), checks one sight ray to him out to aggro_sight_m with no view cone, and fights him (the normal target pick, cover and closing-in code). aggro_squad_v66 (needs aggro_v66): his squadmates within squad_share_m get the same contact for squad_aggro_s. aggro_air_v66 (needs aggro_v66): a player in a craft or turret seat is a target too (before: the player proxy was alive only on foot or in a land vehicle), and their sight ray passes the craft he sits in. desfront_v66 (desert game host only): the Amalgam waves spawn wave_r_min_m to wave_r_min_m + 3 x wave_r_step_m out (before: 900-1,500 m) and head for the nearest living UNSC soldier, re-aimed every front_reaim_s (before: the empty map centre, 0,0). aibudget_rays_v66 (J-96 r6, needs aggro_v66): a hard per-tick cap on aggro and squad sight rays: what is left of ray_cap_per_tick (d.los calls a tick, brains included) after the brains' own sight; never less than ray_floor_per_tick for aggro; contacts with no room queue round-robin, oldest first, a priority contact (within prio_near_m of the player, or hit within prio_hit_s) counted prio_head_s older. Values are GUESSES, unratified (ray_cap 11 = Claude1 03:20Z, the PC n=200 OFF arm measured 11.4). Fiction: a video game.",
++  "_comment": "J-20261128-96 AGGRO (playtest checklist #50 enemies react and attack when shot, #55 squads actually fight on the map). Read only by fps/v66/aggro/aggro.gd. Env REACH_<FLAG upper case>=on|off wins over this file. Every flag OFF = the tree before J-96 exactly. aggro_v66: a soldier hit by an enemy knows where that shooter is for aggro_s (refreshed on every hit), checks one sight ray to him out to aggro_sight_m with no view cone, and fights him (the normal target pick, cover and closing-in code). aggro_squad_v66 (needs aggro_v66): his squadmates within squad_share_m get the same contact for squad_aggro_s. aggro_air_v66 (needs aggro_v66): a player in a craft or turret seat is a target too (before: the player proxy was alive only on foot or in a land vehicle), and their sight ray passes the craft he sits in. desfront_v66 REMOVED 14 Dec 2026 (OFF backlog, Costa 14:07Z no-OFF rule): its desert_game_node hooks were never folded (the J-96 fold hooked brain/director only), so the switch changed nothing either way; the desert host keeps its 900-1,500 m waves walking to (0, 0). Values are GUESSES, unratified (ray_cap 11 = Claude1 03:20Z, the PC n=200 OFF arm measured 11.4). Fiction: a video game.",
+   "flags": {
+     "aggro_v66": true,
+     "aggro_squad_v66": true,
+     "aggro_air_v66": false,
+-    "desfront_v66": false,
+     "aibudget_rays_v66": true
+   },
+   "values": {
+@@ -13,11 +12,6 @@
+     "squad_aggro_s": 15.0,
+     "squad_share_m": 120.0,
+     "squad_share_every_s": 0.5,
+-    "wave_r_min_m": 250.0,
+-    "wave_r_step_m": 50.0,
+-    "front_reaim_s": 3.0,
+-    "front_reaim_min_m": 40.0,
+-    "front_commit_s": 20.0,
+     "ray_cap_per_tick": 11,
+     "ray_floor_per_tick": 2,
+     "prio_head_s": 0.5,
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5da7d212..526a0187 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -2029,15 +2029,6 @@
+     "data/v66/desert/desert.json"
+    ]
+   },
+-  "desfront_v66": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 66,
+-   "default": false,
+-   "expires": 69,
+-   "files": [
+-    "data/v66/aggro.json"
+-   ]
+-  },
+   "deslight_v66": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 66,
+diff --git a/fps/v66/aggro/aggro.gd b/fps/v66/aggro/aggro.gd
+index da7c65c5..dbcf1c75 100644
+--- a/fps/v66/aggro/aggro.gd
++++ b/fps/v66/aggro/aggro.gd
+@@ -22,7 +22,7 @@
+ ##   aggro_air_v66    the player in a craft or turret seat is alive to the soldiers (PlayerProxy.alive), and their sight ray to him passes the craft
+ ##                    he sits in (its hull is what they see, as foefire_v58 does for a land vehicle). Their rounds then meet the craft's hull
+ ##                    (airdmg_v66 owns that damage). Grenades stay land-vehicle only (foefire_v58.seated_target is unchanged).
+-##   desfront_v66     the desert waves spawn 450-750 m out and head for the nearest living UNSC soldier, re-aimed every front_reaim_s.
++##   (desfront_v66 REMOVED 14 Dec, OFF backlog: its desert_game_node hooks were never folded, so #55 above is still the desert host's behaviour.)
+ ##   aibudget_rays_v66 (J-96 r6, 1 Dec; Claude1 03:20Z after the PC r4 bar: n=100 +0.76 ms PASS, n=200 +3.15 ms FAIL, sight rays 15.4 vs 11.4 a tick)
+ ##                    a hard per-tick cap on the sight rays aggro and squad contacts cast. The brain's own sight is untouched. Each tick aggro may cast
+ ##                    what is left of ray_cap_per_tick after the brains' own sight rays (measured on the tick before), and never less than
+@@ -42,7 +42,7 @@ const PATH := "res://data/v66/aggro.json"
+ static var _doc: Dictionary = {}
+ static var _loaded := false
+ static var _cache: Dictionary = {}
+-static var stats := {"hits": 0, "contacts": 0, "refresh": 0, "rays": 0, "seen": 0, "new_sightings": 0, "shared": 0, "air_alive": 0, "front_reaims": 0, "waves": 0, "los_drop": 0, "think_with_aggro": 0,
++static var stats := {"hits": 0, "contacts": 0, "refresh": 0, "rays": 0, "seen": 0, "new_sightings": 0, "shared": 0, "air_alive": 0, "los_drop": 0, "think_with_aggro": 0,
+ 	"cap_inline": 0, "cap_queued": 0, "cap_served": 0, "cap_served_prio": 0, "cap_dropped": 0, "cap_wait_max_ms": 0, "cap_queue_max": 0, "cap_ticks": 0, "cap_los_aggro": 0, "cap_over_ticks": 0}
+ ## aibudget_rays_v66 state: the queue (brain instance id -> [brain, since clock, shooter id]) and this tick's numbers
+ static var _q := {}
+@@ -105,10 +105,6 @@ static func air_on() -> bool:
+ 	return (on() and flag("aggro_air_v66")) or load("res://fps/v68/amalair/amalair.gd").on()   # V68 AMALAIR (amalair_v68): one path for "the player in a craft is a target"
+ 
+ 
+-static func front_on() -> bool:
+-	return flag("desfront_v66")
+-
+-
+ static func rays_on() -> bool:
+ 	return on() and flag("aibudget_rays_v66")
+ 
+@@ -386,75 +382,3 @@ static func _sees(d: Node, eye: Vector3, e) -> bool:
+ 	return d.los(eye, e.chest_pos()) or d.los(eye, e.head_pos())
+ 
+ 
+-## ---- desfront_v66: the desert waves -------------------------------------------------------------------------------------------------------------
+-
+-## desert_game_node._waves: how far out wave number `w` spawns (off: the old 900 + (w % 4) x 200 m).
+-static func wave_radius(w: int) -> float:
+-	if not front_on():
+-		return 900.0 + float(w % 4) * 200.0
+-	stats.waves += 1
+-	return float(value("wave_r_min_m", 450.0)) + float(w % 4) * float(value("wave_r_step_m", 100.0))
+-
+-
+-## The nearest living UNSC soldier to `from` (the player when there is none, else the map centre).
+-static func front_goal(game, d, from: Vector3) -> Vector3:
+-	var best := Vector3.INF
+-	var bd := INF
+-	for s in d.soldiers:
+-		if not is_instance_valid(s) or not s.alive or String(s.team) != "unsc":
+-			continue
+-		var dd: float = (s.global_position as Vector3).distance_squared_to(from)
+-		if dd < bd:
+-			bd = dd
+-			best = s.global_position
+-	if best == Vector3.INF and game != null and game.get("player") != null:
+-		best = game.player.global_position
+-	if best == Vector3.INF:
+-		best = Vector3.ZERO
+-	return Vector3(best.x, 0.0, best.z)
+-
+-
+-## desert_game_node._process, right after _waves: every front_reaim_s each Amalgam wave squad's goal is the nearest living UNSC soldier to its centre.
+-static var _reaim_t := 0.0
+-static func tick(game, dt: float) -> void:
+-	if not front_on():
+-		return
+-	var d = game.get("soldiers")
+-	if d == null:
+-		return
+-	_reaim_t -= dt
+-	if _reaim_t > 0.0:
+-		return
+-	_reaim_t = float(value("front_reaim_s", 3.0))
+-	var pf := AiProf.t()   # J-96 r4 AIPROF
+-	_tick_squads(game, d)
+-	AiProf.add("aggro_front", pf)
+-
+-
+-static func _tick_squads(game, d) -> void:
+-	for sid in d.squads.keys():
+-		if not String(sid).begins_with("cov_wave_"):
+-			continue
+-		var sq = d.squads[sid]
+-		var c := Vector3.ZERO
+-		var n := 0
+-		for mid in sq.members:
+-			var m = d.by_id.get(mid)
+-			if m != null and m.alive:
+-				c += m.global_position
+-				n += 1
+-		if n == 0:
+-			continue
+-		var ng: Vector3 = front_goal(game, d, c / float(n))
+-		# J-96 r2 (PC run B4: 579 re-aims in 7 min, 6 waves): hysteresis and a commit time. A squad keeps its goal unless the new one is more than
+-		# front_reaim_min_m away from it AND it has held the old one for front_commit_s. A wave with no goal yet (INF) takes it at once.
+-		var cur: Vector3 = sq.goal
+-		var held_t: float = float(sq.get_meta("desfront_t", -999.0)) if sq.has_meta("desfront_t") else -999.0
+-		var now: float = float(d.clock)
+-		if cur != Vector3.INF and cur.distance_to(ng) <= float(value("front_reaim_min_m", 40.0)):
+-			continue
+-		if cur != Vector3.INF and now - held_t < float(value("front_commit_s", 20.0)):
+-			continue
+-		sq.goal = ng
+-		sq.set_meta("desfront_t", now)
+-		stats.front_reaims += 1
+diff --git a/tests/v66aggro/fold_gate_j96.gd b/tests/v66aggro/fold_gate_j96.gd
+index c1015990..f1d294b0 100644
+--- a/tests/v66aggro/fold_gate_j96.gd
++++ b/tests/v66aggro/fold_gate_j96.gd
+@@ -4,7 +4,7 @@ extends SceneTree
+ ##   FOLD-STAMP  aggro.gd is "J-96 r6" with sha 53c1d5e466ca, brain.gd and director.gd carry the hook lines, no AIPROF timer lines (j96stamp.gd)
+ ##   FOLD-HOOKS  the 8 hook lines are each there exactly once (brain 5, director 3)
+ ##   FOLD-LOAD   brain.gd and director.gd load (no parse error) and brain.gd has the AggroV66 constant
+-##   FOLD-OFF    data/v66/aggro.json ships every J-96 flag false (aggro_v66, aggro_squad_v66, aggro_air_v66, desfront_v66, aibudget_rays_v66); the switches
++##   FOLD-OFF    data/v66/aggro.json ships every J-96 flag false (aggro_v66, aggro_squad_v66, aggro_air_v66, aibudget_rays_v66); the switches
+ ##               this run sees from the environment are printed (a play row turns them on with REACH_AGGRO_V66=on ...)
+ ## RED: REACH_J96_STAMP_EXPECT="J-96 r9" must FAIL FOLD-STAMP (the assert bites).
+ ##   godot --headless --path . --script res://tests/v66aggro/fold_gate_j96.gd
+@@ -46,13 +46,13 @@ func _initialize() -> void:
+ 	_gate("FOLD-LOAD", b_ok and d_ok and has_c, "brain.gd %s (AggroV66 %s), director.gd %s" % ["compiles" if b_ok else "DOES NOT COMPILE", str(has_c), "compiles" if d_ok else "DOES NOT COMPILE"])
+ 	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/v66/aggro.json"))
+ 	var fl: Dictionary = doc.get("flags", {}) if doc is Dictionary else {}
+-	var want := ["aggro_v66", "aggro_squad_v66", "aggro_air_v66", "desfront_v66", "aibudget_rays_v66"]
++	var want := ["aggro_v66", "aggro_squad_v66", "aggro_air_v66", "aibudget_rays_v66"]
+ 	var on_in_file: Array = []
+ 	for k in want:
+ 		if not fl.has(k) or bool(fl[k]):
+ 			on_in_file.append(k)
+ 	_gate("FOLD-OFF", on_in_file.is_empty(), "data flags all false" if on_in_file.is_empty() else "not false (or missing) in data/v66/aggro.json: %s" % str(on_in_file))
+-	print("FOLD-J96 switches this run sees (env beats file): aggro %s squad %s air %s desfront %s rays %s" % [Aggro.on(), Aggro.squad_on(), Aggro.air_on(), Aggro.front_on(), Aggro.rays_on()])
++	print("FOLD-J96 switches this run sees (env beats file): aggro %s squad %s air %s rays %s" % [Aggro.on(), Aggro.squad_on(), Aggro.air_on(), Aggro.rays_on()])
+ 	print("FOLD-GATE-J96: %s (%d fail)" % ["PASS" if fails == 0 else "FAIL", fails])
+ 	quit(0 if fails == 0 else 1)
+ 
+diff --git a/tools/v70/deadcode/deadcode.py b/tools/v70/deadcode/deadcode.py
+index 1494f3d0..3be9affc 100644
+--- a/tools/v70/deadcode/deadcode.py
++++ b/tools/v70/deadcode/deadcode.py
+@@ -36,7 +36,6 @@ KEEP = {
+     "fps/v68/survnet/survnet.gd:on_fire": "MISSING HOOK, not dead: its doc names baseguns._fire as the caller; no caller exists (R1 finding 1, owner call)",
+     "fps/v68/e2hold/e2hold.gd:wreck_from": "MISSING HOOK: its doc names mgr.gd _to_wreck as the caller; none exists (R1 finding 2)",
+     "fps/v68/fortturret/fortturret.gd:end_line": "MISSING HOOK: its doc names survend.gd as the caller (end_kills is hooked, end_line is not) (R1 finding 3)",
+-    "fps/v66/aggro/aggro.gd:wave_radius": "MISSING HOOK: desfront_v66 (data OFF) is read by nothing outside aggro.gd; OFF backlog row (R1 finding 4)",
+ }
+ 
+ 

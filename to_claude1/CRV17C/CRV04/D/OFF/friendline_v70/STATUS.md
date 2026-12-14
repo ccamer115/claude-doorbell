@@ -1,0 +1,1 @@
+2026-12-14T14:22Z friendline_v70 ON (data flip + gauge tests/v70friendline/fl_on.gd PASS, red env off FAIL bad=2; cost <=2.3 us per Marine shot decision with 3 joiners). PLAY_SAFE set REACH_FRIENDLINE_V70=off. HANDBACK.md

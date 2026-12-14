@@ -58,3 +58,4 @@
 14:14Z HAWKBEETLE HAWK+BEETLE re-synced for laptop timing; RED R7 n18 DONE on laptop (0 frames >100 ms in 6 runs; OneDrive outbox RED_R7_n18).
 14:20Z CRV04 A pair under load on fec5a422: not load; respawnauth gauge fails when desert height file present (own floors); test-only rig fix coming: to_claude1/CRV17C/CRV04/A/load_fec5a422/.
 14:21Z Q6 ff3mfix carry (7a9e3e2f), Q7 already on main, R2I fix warnings 97->31 (4 diffs), R3_1 dead code 18 symbols (7807a1f9), R2N TIER2_TOOL_LIST (Costa OK needed): to_claude1/CRV17C/QUEUE_NEXT/.
+14:28Z OFF-burn rows (CRV04/D/OFF + OFF_BACKLOG.md), R2E fuzz, R2L partial, R3_2 test honesty, R3_3 exledger, R3_4 TODO inventory, R3_5 typing (no gain): to_claude1/CRV17C/.

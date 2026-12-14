@@ -35,3 +35,13 @@ laptop_health: na (cloud)
 
 ## Questions / blockers
 - Can I get the PC's failing pair log (ra_join.log), or the failing row names?
+
+## UPDATE 2026-12-14T14:26:39Z: rig fix shipped (coordinator 14:19Z go, PC rows 14:23Z)
+- The PC's failing rows (CHEAT, REALFALL, HOSTKILL, with the desert height file present; CRV04A_PC_FAIL_ROWS.md) are the same three rows, under the same condition, that failed here. It is the same rig case.
+- Fix (test-only, no game file, no switch): CRV04A_respawnauth_rigfix_on_fec5a422_plus_A.diff (sha256 starts 307e3b99; one file, tests/v70respawnauth/ri_respawnauth.gd; apply after CRV04 A).
+  1. The gauge sets REACH_DESERTGAME_V66=off for both processes, unless the caller set it, so the desert game stays out of the rig.
+  2. A guard: if a DesertGame node still loads, it prints "RESPAWNAUTH RIG INVALID" and exits 4, instead of failing rows.
+- Runs on fec5a422+A with the desert height file present:
+  - ON: PASS 3/3 (fix_1..3.out).
+  - Red, run_pair.sh off: still FAILs (CHEAT, NANYAW_REFUSED, NANYAW_THEN_REAL, REPLAY; fix_red.out).
+  - Guard red, REACH_DESERTGAME_V66=on: RIG INVALID, exit 4 (fix_guard.out).

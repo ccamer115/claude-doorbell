@@ -1,0 +1,1 @@
+hawkfix_v70: ALREADY FLIPPED ON by the Hawk thread: CRV17C/HAWKBEETLE/HAWK/J30_FLIP_hawkfix_all_mothfx_on_fec5a422.diff (hawkfix_v70 false -> true, gauges in HAWK/gauges). No new work here. 2026-12-14T14:27Z

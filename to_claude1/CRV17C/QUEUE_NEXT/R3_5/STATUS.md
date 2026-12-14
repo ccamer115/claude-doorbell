@@ -1,0 +1,1 @@
+R3_5 DONE 2026-12-14T14:27Z (date -u): static typing in v70 hot loops measured as no gain (typed vs untyped local same within noise, ~0.03-0.06 us); no game change on purpose. Real lever = 75 per-frame load() sites (~2.2 us each, list in perframe_load_sites.txt), proposed as a follow-up item. Tests-only bench diff sha abf7168f on fec5a422.

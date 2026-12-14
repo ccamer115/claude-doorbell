@@ -1,0 +1,154 @@
+diff --git a/tests/v70tickcost/cc.gd b/tests/v70tickcost/cc.gd
+new file mode 100644
+index 00000000..759e89ed
+--- /dev/null
++++ b/tests/v70tickcost/cc.gd
+@@ -0,0 +1,8 @@
++## R2L scratch call counter (instrumented copies only). Fiction: a video game.
++class_name CallCountR2L
++extends RefCounted
++static var c := {}
++static var on := false
++static func hit(k: String) -> void:
++	if on:
++		c[k] = int(c.get(k, 0)) + 1
+diff --git a/tests/v70tickcost/run.gd b/tests/v70tickcost/run.gd
+new file mode 100644
+index 00000000..8e3d8df4
+--- /dev/null
++++ b/tests/v70tickcost/run.gd
+@@ -0,0 +1,52 @@
++## R2L scratch: load the desert survival game single player, count v70 func calls for RUN_S seconds of play. Fiction: a video game.
++extends SceneTree
++var demo: Node3D
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(1500.0).timeout.connect(func(): print("R2L watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 400000:
++		await process_frame
++	print("R2L loaded %s after %.0f s" % [str(_loaded()), (Time.get_ticks_msec() - tl) / 1000.0])
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++	await create_timer(5.0).timeout
++	var run_s := float(OS.get_environment("R2L_RUN_S") if OS.get_environment("R2L_RUN_S") != "" else "120")
++	CallCountR2L.c.clear()
++	CallCountR2L.on = true
++	var f0 := Engine.get_physics_frames()
++	var p0 := Engine.get_process_frames()
++	var t0 := Time.get_ticks_msec()
++	var sold0 := get_nodes_in_group("soldiers").size()
++	await create_timer(run_s).timeout
++	CallCountR2L.on = false
++	var wall := (Time.get_ticks_msec() - t0) / 1000.0
++	var pf := Engine.get_physics_frames() - f0
++	var gt := pf / float(Engine.physics_ticks_per_second)   # game seconds (physics ticks / rate)
++	var sv = load("res://fps/v67/survival/surv.gd")
++	print("R2L run wall %.1f s, physics frames %d (= %.1f game s), process frames %d, soldiers %d -> %d" % [wall, pf, gt, Engine.get_process_frames() - p0, sold0, get_nodes_in_group("soldiers").size()])
++	var keys: Array = CallCountR2L.c.keys()
++	keys.sort_custom(func(a, b): return int(CallCountR2L.c[a]) > int(CallCountR2L.c[b]))
++	for k in keys:
++		print("R2LC\t%s\t%d\t%.1f" % [k, int(CallCountR2L.c[k]), int(CallCountR2L.c[k]) / max(gt, 0.001)])
++	print("R2L done")
++	quit(0)
+diff --git a/tools/v70/tickcost/arm.sh b/tools/v70/tickcost/arm.sh
+new file mode 100755
+index 00000000..ad466c9e
+--- /dev/null
++++ b/tools/v70/tickcost/arm.sh
+@@ -0,0 +1,16 @@
++#!/usr/bin/env bash
++# arm.sh <label> [off]  : survival env from SURVIVAL_JOIN.bat (no net), optional every data/v70 flag =off
++cd "${R2L_TREE:?R2L_TREE=<instrumented scratch copy>}"
++while IFS= read -r line; do line="${line%$'\r'}"; [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"; done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for v in $(env | grep -o '^REACH_NET[A-Z0-9_]*'); do unset $v; done
++export REACH_NOGRAB=1
++sd=$(mktemp -d); export REACH_SETTINGS_DIR=$sd/s REACH_SAVES_ROOT_V53=$sd/v
++if [ "$2" = off ]; then for f in $(python3 -c "
++import json,glob
++for j in glob.glob('data/v70/*.json'):
++  try: d=json.load(open(j))
++  except Exception: continue
++  for k in (d.get('flags') or {}): 
++    if not k.startswith('_'): print('REACH_'+k.upper())"); do export $f=off; done; fi
++timeout 1500 "${GODOT:?GODOT=path}" --headless --path . --script res://tests/v70tickcost/run.gd > "${R2L_OUT:-/tmp}/r2l_$1.txt" 2>&1
++echo "exit $?" >> "${R2L_OUT:-/tmp}/r2l_$1.txt"
+diff --git a/tools/v70/tickcost/instr.py b/tools/v70/tickcost/instr.py
+new file mode 100644
+index 00000000..83e8d7b2
+--- /dev/null
++++ b/tools/v70/tickcost/instr.py
+@@ -0,0 +1,54 @@
++#!/usr/bin/env python3
++"""R2L (QUEUE_NEXT refill 2 item L) scratch instrumenter. Fiction: a video game.
++Then: tests/v70tickcost/run.gd via tools/v70/tickcost/arm.sh <label> [off] in that copy (R2L_RUN_S seconds, default 120).
++Output lines R2LC<TAB>module/func<TAB>calls<TAB>calls per game second.
++: put a call counter at the top of every func in fps/v70/**/*.gd of a SCRATCH tree (never the source)."""
++import os, re, sys
++if len(sys.argv) < 3 or sys.argv[2] != "--scratch":
++    sys.exit("usage: instr.py <SCRATCH copy of the game> --scratch   (it edits every fps/v70 .gd in place; never run it on the source)")
++game = sys.argv[1]
++FN = re.compile(r'^(\s*)(static\s+)?func\s+([A-Za-z0-9_]+)\s*\(')
++n_f = n_skip = 0
++for root, _, names in os.walk(os.path.join(game, "fps", "v70")):
++    for nm in names:
++        if not nm.endswith(".gd"):
++            continue
++        p = os.path.join(root, nm)
++        mod = os.path.relpath(root, os.path.join(game, "fps", "v70")).split(os.sep)[0]
++        lines = open(p, encoding="utf-8").read().split("\n")
++        out = []
++        i = 0
++        while i < len(lines):
++            l = lines[i]
++            m = FN.match(l)
++            if not m:
++                out.append(l); i += 1; continue
++            # find the signature end (line ending with ':' after the parens close)
++            j = i
++            depth = 0
++            while True:
++                s = re.sub(r'"[^"]*"', '""', lines[j].split("#")[0])
++                depth += s.count("(") - s.count(")")
++                if depth <= 0 and s.rstrip().endswith(":"):
++                    break
++                if depth <= 0 and ":" in s and not s.rstrip().endswith(":"):
++                    j = -1
++                    break
++                j += 1
++                if j >= len(lines):
++                    j = -1
++                    break
++            if j < 0:   # one-line func body: skip
++                out.append(l); i += 1; n_skip += 1; continue
++            out.extend(lines[i:j + 1])
++            k = j + 1
++            while k < len(lines) and lines[k].strip() == "":
++                k += 1
++            ind = re.match(r'^(\s*)', lines[k]).group(1) if k < len(lines) else "\t"
++            if len(ind) <= len(m.group(1)):
++                ind = m.group(1) + "\t"
++            out.append('%sCallCountR2L.hit("%s/%s")' % (ind, mod, m.group(3)))
++            n_f += 1
++            i = j + 1
++        open(p, "w", encoding="utf-8").write("\n".join(out))
++print("instrumented %d funcs, skipped %d one-line funcs" % (n_f, n_skip))

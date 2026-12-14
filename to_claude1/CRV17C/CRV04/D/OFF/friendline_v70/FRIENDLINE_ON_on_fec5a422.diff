@@ -1,0 +1,94 @@
+diff --git a/data/v70/friendline.json b/data/v70/friendline.json
+index 290bdfe0..736ae625 100644
+--- a/data/v70/friendline.json
++++ b/data/v70/friendline.json
+@@ -1,6 +1,6 @@
+ {
+- "_comment": "MON_2 item 4a (Claude2 cloud, 14 Dec 2026): friendline_v70. Marines (brain.gd friendly line of fire) held fire for friendly soldiers and the host's own player but not for LAN joiners' bodies, so they shot straight through friends. On: the joiners' bodies on the host are tested with the host player's rule (0.75 m round the shot line). Reader fps/v70/friendline/friendline.gd. DEFAULT ON (Costa 14 Dec 02:07Z). PLAY_SAFE: set REACH_FRIENDLINE_V70=off. Fiction: a video game. Landed OFF (J-20261214-11): cost with a friend joined not timed yet.",
++ "_comment": "MON_2 item 4a (Claude2 cloud, 14 Dec 2026): friendline_v70. Marines (brain.gd friendly line of fire) held fire for friendly soldiers and the host's own player but not for LAN joiners' bodies, so they shot straight through friends. On: the joiners' bodies on the host are tested with the host player's rule (0.75 m round the shot line). Reader fps/v70/friendline/friendline.gd. DEFAULT ON (Costa 14 Dec 02:07Z). PLAY_SAFE: set REACH_FRIENDLINE_V70=off. Fiction: a video game. Landed OFF (J-20261214-11): cost with a friend joined not timed yet. ON 14 Dec (OFF backlog, Costa 14:07Z no-OFF rule): cloud cost bench tests/v70friendline/fl_on.gd FLON-COST (see CRV17C/CRV04/D/OFF/friendline_v70/HANDBACK.md); the laptop pair timing row stays owed and decides only if it shows a cost.",
+  "flags": {
+-  "friendline_v70": false
++  "friendline_v70": true
+  }
+ }
+diff --git a/tests/v70friendline/fl_on.gd b/tests/v70friendline/fl_on.gd
+new file mode 100644
+index 00000000..ae1cd2b9
+--- /dev/null
++++ b/tests/v70friendline/fl_on.gd
+@@ -0,0 +1,75 @@
++extends SceneTree
++## OFF backlog row friendline_v70 -> ON (CRV04 D burn-down, Costa 14 Dec 14:07Z no-OFF rule). Test code only. Fiction: a video game.
++## Run: godot --headless --path . -s res://tests/v70friendline/fl_on.gd          (red: REACH_FRIENDLINE_V70=off in the env: FLON-DATA and FLON-HOLD FAIL)
++## No override: the switch comes from data/v70/friendline.json and the env, exactly as the game reads it.
++##   FLON-DATA  friendline_v70 reads ON (data default ON; env unset)
++##   FLON-HOLD  a REAL world.gd as LAN host, one joiner body on a Marine's shot line (brain.gd's line after both answers): held
++##   FLON-FREE  the same joiner 3 m off the line: not held (no new refusal to fire)
++##   FLON-COST  info: microseconds per Marine shot decision for the added test (brain.gd lines after _friend_in_line) with 0 / 1 / 3 joiners,
++##              against the switch off. Single player and LAN-joiner games have no world host: the added test returns on its first lines.
++## Verdict "FLON PASS|FAIL bad=<n>".
++const FL := preload("res://fps/v70/friendline/friendline.gd")
++var bad := 0
++
++
++func _initialize() -> void:
++	FL.reset()
++	_go.call_deferred()
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("FLON %-10s %s  %s" % [n, "ok  " if ok else "FAIL", what])
++
++
++func _answer(own: bool, team: String, a: Vector3, b: Vector3, w) -> bool:   # brain.gd (MON_2 FRIENDLINE line), the world passed in
++	var fil_now := own
++	if not fil_now and team == "unsc" and FL.on():
++		fil_now = FL.blocks(team, a, b, w)
++	return fil_now
++
++
++func _us(w, a: Vector3, b: Vector3, n: int) -> float:
++	var t0 := Time.get_ticks_usec()
++	for i in n:
++		_answer(false, "unsc", a, b, w)
++	return float(Time.get_ticks_usec() - t0) / float(n)
++
++
++func _go() -> void:
++	_row("FLON-DATA", FL.on(), "friendline_v70 reads %s (env REACH_FRIENDLINE_V70='%s')" % ["ON" if FL.on() else "OFF", OS.get_environment("REACH_FRIENDLINE_V70")])
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.role = "host"
++	var bodies: Array = []
++	for i in 3:
++		var bd := Node3D.new()
++		get_root().add_child(bd)
++		bodies.append(bd)
++	bodies[0].global_position = Vector3(10.0, 0.0, 0.0)
++	bodies[1].global_position = Vector3(-40.0, 0.0, 25.0)
++	bodies[2].global_position = Vector3(60.0, 0.0, -30.0)
++	w.remotes = {2: {"name": "A", "net_id": 2, "body": bodies[0], "hp": 100.0}}
++	var a := Vector3(0.0, 1.2, 0.0)
++	var b := Vector3(30.0, 1.2, 0.0)
++	_row("FLON-HOLD", _answer(false, "unsc", a, b, w), "joiner on the Marine's line -> hold fire")
++	bodies[0].global_position = Vector3(10.0, 0.0, 3.0)
++	_row("FLON-FREE", not _answer(false, "unsc", a, b, w), "joiner 3 m off the line -> fire")
++	var n := 200000
++	var on_now := FL.on()
++	var rows := []
++	for k in [0, 1, 3]:
++		var rm := {}
++		for i in k:
++			rm[2 + i] = {"name": "J%d" % i, "net_id": 2 + i, "body": bodies[i], "hp": 100.0}
++		w.remotes = rm
++		FL.override = 1
++		var c_on := _us(w, a, b, n)
++		FL.override = 0
++		var c_off := _us(w, a, b, n)
++		FL.override = -1
++		rows.append("%d joiner(s): on %.3f us, off %.3f us, added %.3f us" % [k, c_on, c_off, c_on - c_off])
++	print("FLON COST      info  per Marine shot decision (%d calls each): %s" % [n, "; ".join(rows)])
++	w.free()
++	print("FLON %s bad=%d (switch %s)" % ["PASS" if bad == 0 else "FAIL", bad, "ON" if on_now else "OFF"])
++	quit(0 if bad == 0 else 1)

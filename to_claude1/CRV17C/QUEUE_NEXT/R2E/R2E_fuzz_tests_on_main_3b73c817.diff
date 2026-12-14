@@ -1,0 +1,120 @@
+diff --git a/tests/v69lan/fuzz_common.gd b/tests/v69lan/fuzz_common.gd
+index 1fdcb0fe..f0d16a89 100644
+--- a/tests/v69lan/fuzz_common.gd
++++ b/tests/v69lan/fuzz_common.gd
+@@ -2,7 +2,11 @@
+ extends RefCounted
+ 
+ ## every type id any listener reads: session 1-8, world 20-27 + 38 (shot batch) + 40/41, vehnet 28-36, survnet 37, gearnet 60/61; plus unknowns
+-const TYPES := [1, 2, 3, 4, 5, 6, 7, 8, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 60, 61, 0, 9, 19, 39, 42, 59, 62, 255]
++## R2E (14 Dec, main 3b73c817): + 44 VFIRE, 45 RESPAWN, 46 VSTATE
++const TYPES := [1, 2, 3, 4, 5, 6, 7, 8, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 44, 45, 46, 60, 61, 0, 9, 19, 39, 42, 59, 62, 255]
++
++
++static var sweep := -1   ## R2E: the sweep's position
+ 
+ 
+ ## one malformed packet: the type byte, then (a) nothing, (b) 1-80 random bytes, (c) a huge length prefix (a string / count claiming more than is
+@@ -10,7 +14,14 @@ const TYPES := [1, 2, 3, 4, 5, 6, 7, 8, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29,
+ static func packet(rng: RandomNumberGenerator) -> PackedByteArray:
+ 	var t: int = TYPES[rng.randi_range(0, TYPES.size() - 1)]
+ 	var out := PackedByteArray([t])
+-	var style := rng.randi_range(0, 9)
++	var style := rng.randi_range(0, 12)
++	if rng.randi_range(0, 1) == 0:   # R2E (e) SWEEP (half the packets; 2000 packets cover ~95% of the 42 x 25 pairs): every type x sub-op byte 0-24 in turn, then a short random body, so each op's reader is reached
++		sweep += 1
++		out[0] = TYPES[sweep % TYPES.size()]
++		out.append((sweep / TYPES.size()) % 25)
++		for i in rng.randi_range(0, 40):
++			out.append(rng.randi_range(0, 255))
++		return out
+ 	if style == 0:
+ 		return out
+ 	var n := rng.randi_range(1, 80) if style <= 6 else (rng.randi_range(81, 1400) if style == 7 else rng.randi_range(1, 12))
+diff --git a/tests/v70fuzz/fz_host.sh b/tests/v70fuzz/fz_host.sh
+new file mode 100755
+index 00000000..b2a09f97
+--- /dev/null
++++ b/tests/v70fuzz/fz_host.sh
+@@ -0,0 +1,15 @@
++#!/usr/bin/env bash
++# fuzz the real LAN survival host (3b73c817) with the Step 5.1 fuzz client
++cd ${TREE:-$(cd "$(dirname "$0")/../.." && pwd)}; G=${GODOT:-~/w/Godot_v4.7.2-stable_linux.x86_64}; L=$1; N=${2:-2000}; SEED=${3:-1}
++while IFS= read -r line; do line="${line%$'\r'}"; [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"; done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host REACH_NET_PORT_V67=24567 REACH_NOGRAB=1 NQ_START=1 NQ_HOLD_S=150
++  exec timeout 400 $G --headless --path . --script res://tests/v70netquit/nq.gd ) > logs/fz_${L}_host.txt 2>&1 &
++hp=$!
++for i in $(seq 1 300); do grep -q "^NQ host loaded" logs/fz_${L}_host.txt && break; sleep 1; done
++sleep 5
++FUZZ_PORT=24567 FUZZ_PROTO=${FP:-10} FUZZ_N=$N FUZZ_SEED=$SEED timeout 300 $G --headless --path . --script res://tests/v69lan/fuzz_client.gd > logs/fz_${L}_client.txt 2>&1
++echo "client rc=$?"
++wait $hp; hrc=$?; echo "host rc=$hrc"
++grep -h "LANFUZZ" logs/fz_${L}_client.txt
++bash tests/v70fuzz/judge.sh host logs/fz_${L}_host.txt logs/fz_${L}_client.txt $hrc
+diff --git a/tests/v70fuzz/fz_join.sh b/tests/v70fuzz/fz_join.sh
+new file mode 100755
+index 00000000..332b5b67
+--- /dev/null
++++ b/tests/v70fuzz/fz_join.sh
+@@ -0,0 +1,12 @@
++#!/usr/bin/env bash
++cd ${TREE:-$(cd "$(dirname "$0")/../.." && pwd)}; G=${GODOT:-~/w/Godot_v4.7.2-stable_linux.x86_64}; L=$1; N=${2:-2000}; SEED=${3:-1}
++while IFS= read -r line; do line="${line%$'\r'}"; [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"; done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++FUZZ_PORT=24599 FUZZ_N=$N FUZZ_SEED=$SEED timeout 500 $G --headless --path . --script res://tests/v69lan/fuzz_host.gd > logs/fz_${L}_srv.txt 2>&1 &
++sp=$!; sleep 3
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR=$sd/j REACH_SAVES_ROOT_V53=$sd/js REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:24599 REACH_NET_NAME_V67=FriendA REACH_NOGRAB=1 NQ_HOLD_S=${HOLD:-200}
++  exec timeout 450 $G --headless --path . --script res://tests/v70netquit/nq.gd ) > logs/fz_${L}_join.txt 2>&1
++jrc=$?; echo "joiner rc=$jrc"
++wait $sp; echo "srv rc=$?"
++grep -h "LANFUZZ" logs/fz_${L}_srv.txt
++bash tests/v70fuzz/judge.sh join logs/fz_${L}_join.txt logs/fz_${L}_srv.txt $jrc
+diff --git a/tests/v70fuzz/judge.sh b/tests/v70fuzz/judge.sh
+new file mode 100755
+index 00000000..5ed5361e
+--- /dev/null
++++ b/tests/v70fuzz/judge.sh
+@@ -0,0 +1,13 @@
++#!/usr/bin/env bash
++# R2E judge: one fuzz log pair -> PASS/FAIL. FAIL on: fuzz row FAIL (link down / no welcome), the game process not exiting 0,
++# or any SCRIPT ERROR / net-code ERROR line that the no-fuzz cloud baseline does not have (cloud-only asset noise is allowed).
++# Usage: judge.sh <side host|join> <game log> <fuzz log> <game rc>. Fiction: a video game.
++side=$1; glog=$2; flog=$3; rc=$4; bad=0
++grep -q "row FUZZ-$( [ "$side" = host ] && echo HOST || echo JOIN ): PASS" "$flog" || { echo "  fuzz row not PASS"; bad=1; }
++[ "$rc" = 0 ] || { echo "  game rc $rc (crash or hang)"; bad=1; }
++grep -q "^NQ tree_exiting" "$glog" || { echo "  game never reached a clean quit"; bad=1; }
++n=$(grep -A1 "SCRIPT ERROR" "$glog" | grep -vE "terrain_view.gd:95|get_width' on a null|^--$" | grep -c .)
++[ "$n" = 0 ] || { echo "  $n new SCRIPT ERROR lines:"; grep -A1 "SCRIPT ERROR" "$glog" | grep -vE "terrain_view.gd:95|get_width' on a null|^--$" | sort | uniq -c | head -6; bad=1; }
++m=$(grep -E "^ERROR" "$glog" | grep -ciE "stream_peer|safe_buf|/net/|vehnet|survnet|gearnet|respawnsync|packet")
++[ "$m" = 0 ] || { echo "  $m net-code ERROR lines"; bad=1; }
++echo "R2E FUZZ-$side $([ $bad = 0 ] && echo PASS || echo FAIL)"
+diff --git a/tests/v70fuzz/red_index.patch b/tests/v70fuzz/red_index.patch
+new file mode 100644
+index 00000000..36452634
+--- /dev/null
++++ b/tests/v70fuzz/red_index.patch
+@@ -0,0 +1,23 @@
++diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
++index a43e9c89..af73df21 100644
++--- a/fps/v68/survnet/survnet.gd
+++++ b/fps/v68/survnet/survnet.gd
++@@ -946,6 +946,8 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
++ 				var p: float = r.f32()
++ 				if not r.ok:
++ 					return
+++				var red_tab := [0.0, 0.0, 0.0, 0.0]   # R2E RED: a packet byte used as an unchecked index (the fault class the fuzz must catch)
+++				red_tab[slot] = y
++ 				if int(gun_seat.get(slot, -1)) == from and is_finite(y) and is_finite(p):
++ 					gun_aim[slot] = [y, clampf(p, -0.4, 1.25)]
++ 			OP_SHOT:
++@@ -973,6 +975,9 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
++ 		OP_WARN:
++ 			stats.warn_rx = int(stats.warn_rx) + 1
++ 			var sv = _surv()
+++			var red_tab2 := ["", ""]   # R2E RED: unchecked index on the joiner
+++			var ri: int = b.get_u8()
+++			red_tab2[ri] = "x"
++ 			var msg: String = r.utf8()
++ 			if sv != null and r.ok:
++ 				sv.warn(msg)

@@ -1,0 +1,1 @@
+R2E DONE 2026-12-14T14:25Z (date -u): malformed-packet fuzz, host + joiner 2000 packets each on 3b73c817 PASS (no crash/hang/new error); fuzz gains 44/45/46 + type x sub-op sweep; red (unchecked index in survnet) FAILS host + joiner. Tests-only diff R2E_fuzz_tests_on_main_3b73c817.diff sha fbd552c3. No game change, no switch. Applies clean on fec5a422 too. PC row owed.

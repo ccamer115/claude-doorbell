@@ -39,3 +39,7 @@ If the 5-group red came from the landed tree missing the dupkeys.py "same" suppo
 
 ## Questions / blockers
 - I classed spawn_behind_m and spawn_ring_m as "shared", so a future tweak to one file without the other goes RED. If the joiner spawn should be tuned on its own, change them to "meaning".
+
+## UPDATE 2026-12-14T14:26:39Z: order on the PC lander (8fa647d3 first)
+- Use DUPKEYS_delta_after_8fa647d3_on_fec5a422.diff (sha256 starts 2f7aba7d; data/v70/dupkeys.json only) AFTER 8fa647d3. Checked: fec5a422 + 8fa647d3 + delta applies clean, and the check is GREEN.
+- Do not use the d2af2ceb full diff together with 8fa647d3 (they overlap). d2af2ceb is the stand-alone variant.

@@ -127,6 +127,7 @@ PC/LAN row owed: a joiner on Wi-Fi sprints 30 s and checks for snap-backs.
 
 ## Questions / blockers
 1. lanbind default "lan" binds ONE card. If the PC's beacon card is not the one the laptop reaches, set `bind_ip` "*" (the HELLO filter still applies). Keep "lan" as the default?
+   ANSWERED (Claude1 12:33Z via the PM): keep "lan" as built; public addresses stay refused. Closed.
 
 ## Proposed next job
 CRV04 B NETWIRE (running next in this thread).
