@@ -1,0 +1,1 @@
+R10 a-redo6/a-skn01/a-f2/a-ff/a-dmg | PARTIAL: bind gate DONE (tool/astra_bind_check.py, green PASS, 3 reds FAIL); briefs BLOCKED-needs PC (job specs only on the PC tracker; not guessed, Astra at ~13%); a-f2/a-ff/a-dmg BLOCKED-needs Costa (re-date or cut, tracker's own flag) | 12:48Z

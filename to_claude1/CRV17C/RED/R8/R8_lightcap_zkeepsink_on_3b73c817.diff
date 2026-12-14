@@ -1,0 +1,282 @@
+diff --git a/data/v70/lightcap.json b/data/v70/lightcap.json
+new file mode 100644
+index 00000000..0da5c750
+--- /dev/null
++++ b/data/v70/lightcap.json
+@@ -0,0 +1,9 @@
++{
++  "_comment": "V70 LIGHTCAP (RED R8, 14 Dec 2026, Claude2). Light hover (the Moth, the space Moth and jets in HOVER: fps/vehicles/flight_hover.gd step_light) above its hover top: the hull's tilt thrust adds no more speed along the travel, as the heavy hover already does (hoverweight.gd). Cause: vtolmomentum_v66 (PT1412 #92) caps the over-top drag at 6 m/s2 so speed carried out of FLIGHT coasts down; light hover tilted 43 deg pushes ~10.7 m/s2 forward, more than that capped drag, so the Moth in HOVER ran to 175 m/s (hover top 55). Speed carried out of FLIGHT still coasts down at over_top_ms2 (#92 kept). Env REACH_LIGHTCAP_V70=on|off wins. Gauge tests/v68moth/gauge_moth.gd zspeed arm (HOVER top) and tests/v70lightcap/g_lightcap.gd. PLAY_SAFE.bat: set REACH_LIGHTCAP_V70=off. Fiction: a video game.",
++  "flags": {
++    "lightcap_v70": true
++  },
++  "values": {
++    "over_fade_frac": 0.1
++  }
++}
+diff --git a/data/v70/zkeepsink.json b/data/v70/zkeepsink.json
+new file mode 100644
+index 00000000..78d2b634
+--- /dev/null
++++ b/data/v70/zkeepsink.json
+@@ -0,0 +1,6 @@
++{
++  "_comment": "V70 ZKEEPSINK (RED R8, 14 Dec 2026, Claude2). While ZKEEP2 (zkeep2_v67, folded ON) still bends a craft's HOVER-exit travel onto its nose, the controller re-read the airspeed as |velocity| (s4fix.gd zkeep2_after), and jetstall's velocity line is path x speed + DOWN x sink, so the stall sink was folded back into the airspeed every tick: the double count jetstall_nodouble_v68 removed came back for the first ~1-2 s after Z. Measured on main 3b73c817 (cloud lab, Moth, Z from a hover climbing at 6.9 m/s): with jetkeep_v70 on the path is the climb (straight up), so the speed flips sign each tick (60 Hz: velocity jitter, peak 5.16 g; 30 Hz 3.22 g); with jetkeep off the dive gains ~12 m/s2 on top of gravity (3.62 g). On: the airspeed re-read leaves the sink out (velocity minus DOWN x sink), and jetstall's airspeed_after nets to the same. Speed, sink, the bend and the nose drop are otherwise unchanged; no force added (flight rule). Env REACH_ZKEEPSINK_V70=on|off wins. Gauge tests/v68moth/gauge_moth.gd z0 arm. PLAY_SAFE.bat: set REACH_ZKEEPSINK_V70=off. Fiction: a video game.",
++  "flags": {
++    "zkeepsink_v70": true
++  }
++}
+diff --git a/fps/v66/enginedmg/engines.gd b/fps/v66/enginedmg/engines.gd
+index 44e32495..2b48309a 100644
+--- a/fps/v66/enginedmg/engines.gd
++++ b/fps/v66/enginedmg/engines.gd
+@@ -497,6 +497,7 @@ static func _hover_post(game, c, s: Dictionary, dt: float) -> void:
+ 	var lift := minf(float(s.f_eff), 1.0 / tilt)
+ 	var acc: Vector3 = ((c as Node3D).global_basis.y.normalized() * lift - Vector3.UP) * G
+ 	if load("res://fps/v69/hoverweight/hoverweight.gd").active(c): acc = Vector3.ZERO   # V69 HOVERWEIGHT (hoverweight_v69): the heavy hover takes the engines' share into its own lift (no second push here)
++	elif load("res://fps/v70/lightcap/lightcap.gd").on(): acc = load("res://fps/v70/lightcap/lightcap.gd").trim(acc, c.velocity, load("res://fps/vehicles/flight_hover.gd").light_top(c))   # LIGHTCAP_V70 (RED R8): above the light hover top this tilt push adds no speed along the travel either (off: as before)
+ 	c.velocity = c.velocity + acc * dt
+ 	# touchdown with an engine down: the V66 crash rule judges it (a gentle, level one is just a landing; a belly-in everyone walks away from; hard; fatal)
+ 	if bool(s.get("damaged", false)) and _hover_touchdown(game, c, s):
+diff --git a/fps/v67/s4fix/s4fix.gd b/fps/v67/s4fix/s4fix.gd
+index d0cfb6ef..4e518579 100644
+--- a/fps/v67/s4fix/s4fix.gd
++++ b/fps/v67/s4fix/s4fix.gd
+@@ -274,4 +274,6 @@ static var stats_zkeep2: Dictionary = {}
+ static func zkeep2_after(c, along: float) -> float:
+ 	if not (c as Object).has_meta("zkeep2_dir") or not flag("zkeep2_v67"):
+ 		return along
++	if load("res://fps/v70/zkeepsink/zkeepsink.gd").on():   # V70 ZKEEPSINK (RED R8): the stall sink is not read back as airspeed (off: |velocity|)
++		return load("res://fps/v70/zkeepsink/zkeepsink.gd").along(c)
+ 	return (c.velocity as Vector3).length()
+\ No newline at end of file
+diff --git a/fps/v70/lightcap/lightcap.gd b/fps/v70/lightcap/lightcap.gd
+new file mode 100644
+index 00000000..8786428b
+--- /dev/null
++++ b/fps/v70/lightcap/lightcap.gd
+@@ -0,0 +1,42 @@
++## V70 LIGHTCAP (RED R8, 14 Dec 2026, Claude2): above hover top the light hover's tilt thrust adds no more speed along the travel.
++## Same rule as the heavy hover (fps/v69/hoverweight/hoverweight.gd, "the engines add no more speed along the travel"), faded in over
++## over_fade_frac x top so there is no step at the top. It removes thrust only; it adds no force, no brake, no assist (flight rule, Costa 30 Nov).
++## Speed carried out of FLIGHT still coasts down under vtolmomentum_v66's capped drag (#92 unchanged).
++## Env REACH_LIGHTCAP_V70=on|off wins; otherwise data/v70/lightcap.json flags.lightcap_v70. Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/lightcap.json"
++
++static var _data = null
++static var _flag = null
++
++
++static func data() -> Dictionary:
++	if _data == null:
++		var f := FileAccess.open(PATH, FileAccess.READ)
++		var d = JSON.parse_string(f.get_as_text()) if f != null else null
++		_data = d if d is Dictionary else {}
++	return _data
++
++
++static func on() -> bool:
++	if _flag == null:
++		var env := OS.get_environment("REACH_LIGHTCAP_V70").to_lower()
++		_flag = (env == "on") if env in ["on", "off"] else bool((data().get("flags", {}) as Dictionary).get("lightcap_v70", false))
++	return bool(_flag)
++
++
++## thrust: the hull's lift vector this tick; v: velocity before the tick; top: this craft's hover top (boost top while boosting).
++static func trim(thrust: Vector3, v: Vector3, top: float) -> Vector3:
++	if not on():
++		return thrust
++	var vh := Vector3(v.x, 0.0, v.z)
++	var sp := vh.length()
++	if sp <= top or top <= 0.0:
++		return thrust
++	var dir := vh / sp
++	var along := thrust.dot(dir)
++	if along <= 0.0:
++		return thrust
++	var fade := float((data().get("values", {}) as Dictionary).get("over_fade_frac", 0.1))
++	return thrust - dir * along * clampf((sp - top) / maxf(0.01, top * fade), 0.0, 1.0)
+diff --git a/fps/v70/lightcap/lightcap.gd.uid b/fps/v70/lightcap/lightcap.gd.uid
+new file mode 100644
+index 00000000..61aa303a
+--- /dev/null
++++ b/fps/v70/lightcap/lightcap.gd.uid
+@@ -0,0 +1 @@
++uid://byriobduy6s4i
+diff --git a/fps/v70/zkeepsink/zkeepsink.gd b/fps/v70/zkeepsink/zkeepsink.gd
+new file mode 100644
+index 00000000..52aeb745
+--- /dev/null
++++ b/fps/v70/zkeepsink/zkeepsink.gd
+@@ -0,0 +1,33 @@
++## V70 ZKEEPSINK (RED R8, 14 Dec 2026, Claude2): ZKEEP2's airspeed re-read leaves jetstall's stall sink out (see data/v70/zkeepsink.json).
++## Env REACH_ZKEEPSINK_V70=on|off wins; otherwise data/v70/zkeepsink.json flags.zkeepsink_v70. Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/zkeepsink.json"
++
++static var _flag = null
++
++
++static func on() -> bool:
++	if _flag == null:
++		var env := OS.get_environment("REACH_ZKEEPSINK_V70").to_lower()
++		if env in ["on", "off"]:
++			_flag = env == "on"
++		else:
++			var f := FileAccess.open(PATH, FileAccess.READ)
++			var d = JSON.parse_string(f.get_as_text()) if f != null else null
++			_flag = d is Dictionary and bool(((d as Dictionary).get("flags", {}) as Dictionary).get("zkeepsink_v70", false))
++	return bool(_flag)
++
++
++## ZKEEP2's speed along the path after the move: |velocity| without jetstall's sink. jetstall's airspeed_after (run next) takes
++## sink x (DOWN . nose) off again when nodouble is on, so that share is handed back here and the two together give exactly the path speed.
++static func along(c) -> float:
++	var v: Vector3 = c.velocity
++	if not (c as Object).has_meta("jetstall_v66"):
++		return v.length()
++	var sink := float((c as Object).get_meta("jetstall_v66"))
++	var js = load("res://fps/v66/bfflight/jetstall.gd")
++	var back := 0.0
++	if js.nodouble() and js.applies(c) and String(c.flight_state) == "flight":
++		back = sink * Vector3.DOWN.dot(-(c as Node3D).global_basis.z.normalized())
++	return (v - Vector3.DOWN * sink).length() + back
+diff --git a/fps/vehicles/flight_hover.gd b/fps/vehicles/flight_hover.gd
+index 13697eec..0d5be543 100644
+--- a/fps/vehicles/flight_hover.gd
++++ b/fps/vehicles/flight_hover.gd
+@@ -14,6 +14,7 @@ const HW := preload("res://fps/v69/hoverweight/hoverweight.gd")
+ const NoHandover := preload("res://fps/v68/nohandover/nohandover.gd")
+ const DBSlide := preload("res://fps/v68/dbslide/dbslide.gd")
+ const VtolKeep := preload("res://fps/v66/vtolkeep/vtolkeep.gd")
++const LightCap := preload("res://fps/v70/lightcap/lightcap.gd")   # LIGHTCAP_V70 (RED R8, 14 Dec)
+ const S4Fix := preload("res://fps/v67/s4fix/s4fix.gd")
+ const HoverNoBoostV70 := preload("res://fps/v70/hovernoboost/hovernoboost.gd")   # CRV17C BB1 (hovernoboost_v70)
+ 
+@@ -138,6 +139,15 @@ static func step_heavy(c, dt: float, cmd: Dictionary) -> void:
+ 	_move(c, s, v, on_gear, col_in, dt)
+ 
+ 
++## LIGHTCAP_V70: this craft's light-hover top this tick (the same numbers step_light reads; boost top while boosting).
++static func light_top(c) -> float:
++	var row: Dictionary = NoHandover.air_row(c, L.air(String(c.actor_id)))
++	var top := float(row.get("hover_top", (c.tuning as Dictionary).get("hoverMaximum", 12.0)))
++	if c.boost_active:
++		top = float(row.get("hover_boost", top * 1.4))
++	return top
++
++
+ ## LIGHT HOVER (every other hover-flown craft): rates eased over response_s, thrust along the hull's up axis (g at neutral), drag, height hold.
+ static func step_light(c, dt: float, cmd: Dictionary) -> void:
+ 	var s := BF.st(c)
+@@ -161,11 +171,11 @@ static func step_light(c, dt: float, cmd: Dictionary) -> void:
+ 	var col := float(s.col)
+ 	var lift := g * (1.0 + col * up_g) if col >= 0.0 else g * (1.0 + col * float(H.get("down_g", 0.75)))
+ 	var v: Vector3 = c.velocity
+-	var acc: Vector3 = c.global_basis.y * lift + Vector3.DOWN * g
+ 	var t: Dictionary = c.tuning
+ 	var top := float(row.get("hover_top", t.get("hoverMaximum", 12.0)))
+ 	if c.boost_active:
+ 		top = float(row.get("hover_boost", top * 1.4))
++	var acc: Vector3 = LightCap.trim(c.global_basis.y * lift, v, top) + Vector3.DOWN * g   # LIGHTCAP_V70: tilt adds no speed above hover top (off: as before)
+ 	var design := deg_to_rad(float(H.get("design_tilt_deg", 40.0)))
+ 	var kh := g * (1.0 + up_g) * sin(design) / maxf(top * top, 1.0)
+ 	var vh := Vector3(v.x, 0.0, v.z)
+diff --git a/tests/v68moth/gauge_moth.gd b/tests/v68moth/gauge_moth.gd
+index 9c994f07..f9833aee 100644
+--- a/tests/v68moth/gauge_moth.gd
++++ b/tests/v68moth/gauge_moth.gd
+@@ -24,7 +24,7 @@ var game
+ var lab := false
+ var crafts: Array = ["banshee"]
+ var rates: Array = [60, 30]
+-var arms: Array = ["hover", "zspeed", "z0", "drop40"]
++var arms: Array = ["hover", "zspeed", "z0", "zclimb", "drop40"]
+ var hz := 60
+ var homes := {}
+ var Terrain = null
+@@ -344,6 +344,9 @@ func _arm_zspeed(c, tag: String) -> bool:
+ 	if sp:
+ 		_key(KEY_SPACE, false)
+ 	var b3: bool = top >= hs0 + 15.0 and _crashed(c) == "ok"
++	# LIGHTCAP_V70 (RED R8, 14 Dec): HOVER must not run past its top (55, boost 66 m/s; bar 66 x 1.1). 3b73c817 without the fix: 175 m/s.
++	var b3cap: bool = top <= 66.0 * 1.1
++	b3 = b3 and b3cap
+ 	print("MOTHFLY %s HOVER speed built: %.1f -> top %.1f m/s in 12 s: %s" % [tag, hs0, top, _line(c)])
+ 	# MOTH_V68d (Claude1 9 Dec; PC V68c: Z pressed with the nose still -43/-46 deg and vy -30/-38 m/s, then 27 m / 86 m lost): the pilot brings the
+ 	# nose back level in HOVER first (S, Space holds the height, up to 4 s), as PC_BATCH 08c's gauge_handover does. Setup by real keys, no assist.
+@@ -382,7 +385,7 @@ func _arm_zspeed(c, tag: String) -> bool:
+ 	var b5: bool = over_t >= 0.0 and over_t <= 6.0 and climb_t >= 0.0 and end_vy > 0.0 and _crashed(c) == "ok" and _agl(c) >= 2.0
+ 	print("MOTHFLY %s FLIGHT end: %s" % [tag, _line(c)])
+ 	print("MOTHFLY %s zspeed REPORT: height lost %.1f m from %.0f m (the PC handover gauge's bar was < 60 m; Z from HOVER's top is under FLIGHT's stall speed)" % [tag, lost, ZSPEED_AGL])
+-	return _bar(tag + " zspeed", b3 and b4 and b5, "(HOVER speed +%.1f m/s (bar +15) %s; Z to FLIGHT %s; over stall %.1f m/s after %.2f s (bar <= 6), climbing after %.2f s, height lost %.1f m from %.0f m, climbing at the end %s, no crash %s)" % [top - hs0, b3, b4, stall, over_t, climb_t, lost, ZSPEED_AGL, end_vy > 0.0, _crashed(c) == "ok"])
++	return _bar(tag + " zspeed", b3 and b4 and b5, "(HOVER speed +%.1f m/s (bar +15), top under the hover cap 72.6 %s: %s; Z to FLIGHT %s; over stall %.1f m/s after %.2f s (bar <= 6), climbing after %.2f s, height lost %.1f m from %.0f m, climbing at the end %s, no crash %s)" % [top - hs0, b3cap, b3, b4, stall, over_t, climb_t, lost, ZSPEED_AGL, end_vy > 0.0, _crashed(c) == "ok"])
+ 
+ 
+ ## acceleration of the craft (m/s2) from one tick to the next
+@@ -406,6 +409,12 @@ func _arm_z0(c, tag: String) -> bool:
+ 			break
+ 	if sp:
+ 		_key(KEY_SPACE, false)
++	# RED R8 (14 Dec): "Z at 0 m/s" means the climb too: hands off, the hover hold settles vy (main 3b73c817 pressed Z climbing at +6.9 m/s, which
++	# ZKEEP2 keeps as travel and bends at 60 deg/s: that turn, not the stall, was the jolt). Up to 4 s, no key: the hold is the craft's own.
++	for f in _secs(4.0):
++		await physics_frame
++		if absf(float(c.velocity.y)) < 0.5 and _hs(c) < 1.0:
++			break
+ 	await _frames(2)
+ 	var stall := _stall(c)
+ 	print("MOTHFLY %s before Z: %s (stall %.1f)" % [tag, _line(c), stall])
+@@ -437,6 +446,42 @@ func _arm_z0(c, tag: String) -> bool:
+ 	return _bar(tag + " z0", ok, "(Z at %.1f m/s: plane mode %s, stayed in FLIGHT %s, plane_speed %.1f < stall %.1f, height lost %.1f m in 3 s (bar >= 5: it stalls), peak acceleration %.1f m/s2 = %.2f g (bar <= 1.2 g))" % [_hs(c), b_plane, not back, float(c.plane_speed), stall, lost, amax, amax / 9.81])
+ 
+ 
++## RED R8 (14 Dec, zkeepsink_v70): Z pressed while the hover still climbs (Space held 1.5 s, released, Z at once). ZKEEP2 keeps the climb as travel;
++## the airspeed must not take the stall sink back in: in the first 1.5 s plane_speed changes at most 1.2 x g x dt a tick (gravity's own share), and
++## never flips up/down tick after tick. 3b73c817 without the fix: plane_speed 1.2 / 0.5 / 1.2 ... (jetkeep on) or +0.2-0.3 a tick (jetkeep off).
++func _arm_zclimb(c, tag: String) -> bool:
++	await _takeoff(c)
++	await _climb_to(c, 150.0, 30.0)
++	await _level_hover(c, 150.0)
++	_key(KEY_SPACE, true)
++	for f in _secs(1.5):
++		await physics_frame
++	_key(KEY_SPACE, false)
++	var vy0 := float(c.velocity.y)
++	print("MOTHFLY %s climbing before Z: %s" % [tag, _line(c)])
++	await _tapkey(KEY_Z)
++	var bar := 1.2 * 9.8 / float(hz)
++	var prev := float(c.plane_speed)
++	var dmax := 0.0
++	var flips := 0
++	var last_d := 0.0
++	for f in _secs(1.5):
++		await physics_frame
++		if _crashed(c) != "ok" or _agl(c) < 10.0:
++			break
++		var ps := float(c.plane_speed)
++		var d := ps - prev
++		if f > 1:
++			dmax = maxf(dmax, absf(d))
++			if absf(d) > bar * 0.5 and absf(last_d) > bar * 0.5 and signf(d) != signf(last_d):
++				flips += 1
++		last_d = d
++		prev = ps
++	print("MOTHFLY %s 1.5 s after Z: %s" % [tag, _line(c)])
++	var ok: bool = vy0 > 2.0 and c.plane_mode() and dmax <= bar and flips == 0 and _crashed(c) == "ok"
++	return _bar(tag + " zclimb", ok, "(climbing %.1f m/s at Z (bar > 2); largest plane_speed step %.3f m/s a tick (bar <= %.3f = 1.2 g x dt); up/down flips %d (bar 0))" % [vy0, dmax, bar, flips])
++
++
+ func _arm_drop40(c, tag: String) -> bool:
+ 	await _takeoff(c)
+ 	var p: Vector3 = (c as Node3D).global_position
+@@ -555,6 +600,7 @@ func _run() -> void:
+ 					"hover": ok = await _arm_hover(c, tag)
+ 					"zspeed": ok = await _arm_zspeed(c, tag)
+ 					"z0": ok = await _arm_z0(c, tag)
++					"zclimb": ok = await _arm_zclimb(c, tag)
+ 					"drop40": ok = await _arm_drop40(c, tag)
+ 				verdict_ok = verdict_ok and ok
+ 				for k in [KEY_W, KEY_S, KEY_SPACE, KEY_Z]:
