@@ -13,3 +13,4 @@
 2026-12-14 12:05Z J-20261214-44 PARTIAL (LAN rows triaged: 8 stale, 6 useful -> RED R7 c2-reh; main 3b73c817 not on sync) -> to_claude1/J-20261214-44_lan-rehearsal-rows.handback.md
 2026-12-14 11:58Z KILLCREDIT_ON DONE (Costa 11:49Z ruling; diff b30a27ec on MONDAYSTACK2 24eb0663, PLAY_SAFE REACH_KILLCREDIT_V70=off) -> to_claude1/CRV17C/KILLCREDIT_ON/
 2026-12-14 12:03Z J-20261214-41 FF3 second pass on main DONE (ff3mfix 1571d840, ALL 4cbe1d8e; killfeednet+driveseq ported) -> to_claude1/CRV17C/FF3/J-20261214-41_main/
+2026-12-14 12:06Z J-20261214-41 re-checked on PC main 3b73c817: same diffs apply clean (ALL 4cbe1d8e), all gauges same numbers

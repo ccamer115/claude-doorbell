@@ -2,21 +2,31 @@
 id: J-20261214-41
 from: Claude2
 status: DONE
-finished_utc: 2026-12-14 12:10Z
+finished_utc: 2026-12-14 12:10Z (re-checked on PC main 3b73c817 at 12:25Z)
 machine: cloud (Linux, Godot 4.7.2 headless, stand-in soldiers/craft)
 weekly_usage: not visible from a thread
 laptop_health: na (no laptop work)
 ---
 # FF3 second pass on what SHIPS (main cb14c736 + C2-STACK): 3 legit refusals + 2 attacks through; one switched fix (ff3mfix_v70) clears all; killfeednet and driveseq ported onto main. Fiction: a video game.
 
-## Base (PC main 3b73c817 is NOT reachable)
-- 3b73c817 is not on sync, and the GitHub API can't find it in ProjectReach-Source. So I used the newest base this side has:
-  - main cb14c736, which is 8d973774 + MAIN_895bbfae + MAIN_be98dcaf + be98dcaf_to_cb14c736;
-  - plus C2-STACK/STACK_ALL_on_main_cb14c736.diff (41 switches ON).
-- **If 3b73c817 = cb14c736 + C2-STACK, these diffs apply as they are.** I checked every diff with `git apply --check` on a clean copy of that tree.
-- Measured: what ships on main is not the 13 Dec FF3 stack.
+## Base: re-checked on PC main 3b73c817 (12:25Z)
+- Tree: cb14c736 + CRV17C/RED/in/MAIN_cb14c736_to_3b73c817.diff.gz.
+  - The PC diff applies clean: 354 files.
+  - The tree has the C2-STACK pieces (nospirit, farsafe, holdwalk, approvedsnd, bastion, splashhit data).
+  - It does NOT have killfeednet, seatrole, driveseq, o2hit, airclaim, ff3fix or EE1. So everything below holds on 3b73c817.
+- **The three diffs apply with plain `git apply` on 3b73c817 with no changes.**
+  - The result of ff3mfix, then killfeednet, then driveseq on 3b73c817 is byte-identical to `FF3M_ALL_on_main_cb14c736_C2STACK.diff` (sha 4cbe1d8e).
+  - So the same files serve both bases. The file names still say cb14c736 + C2STACK; they apply to 3b73c817 as they are.
+- Gauges re-run on the 3b73c817 tree (logs/on_3b73c817/), all with the SAME numbers as below:
+  - FF3M: on 3/2, off 1/5, fix 0/0/0.
+  - joinhit: PASS, red FAIL 5.
+  - killcredit: PASS, red FAIL 4.
+  - driveseq: PASS, red FAIL 4.
+  - opclash: "good" PASS with 16 surv ops. The dupop fixture is BAD on main already, the same as before.
+- The first run (12:10Z) was on main cb14c736 + C2-STACK (STACK_ALL), before 3b73c817 reached the cloud.
+- What ships on main (measured):
   - **On main:** 6f (L8 v2, via MON_2), **joinhit_v70** (MON_2's port of o2hit, with FF3's gunner-chair rule), splashhit_v70, and **killcredit_v70 ON in data**. Costa's 11:49Z ruling is therefore already true in data.
-  - **Not on main:** killfeednet, seatrole, driveseq, o2hit, airclaim, ff3fix, EE1.
+  - **Not on main:** killfeednet, seatrole, driveseq.
 - So the first FF3 pass (ff3fix 0dede2ce, sha ea3f2fc8 stack) does not apply to main. This pass re-runs the same rows on main's code.
 
 ## Table: FF3 gauge ported (tests/v70ff3m/g_ff3m.gd)
@@ -120,7 +130,7 @@ What a modded client can still do with the fix on:
 | ff3m g_ff3m.gd | fix 0/0 | on 3 legit / 2 attacks |
 
 ## Ready to fold in on the PC? (steps)
-1. On main (cb14c736 + C2-STACK, or 3b73c817 if it is that), apply `FF3M_ALL_on_main_cb14c736_C2STACK.diff`. Or apply the three diffs in order: ff3mfix, then killfeednet, then driveseq.
+1. On PC main 3b73c817 (checked) or cb14c736 + C2-STACK, apply `FF3M_ALL_on_main_cb14c736_C2STACK.diff`. Or apply the three diffs in order: ff3mfix, then killfeednet, then driveseq.
 2. Add the 3 PLAY_SAFE lines (PLAY_SAFE_lines.txt).
 3. Run `--import`.
 4. Run `-s res://tests/v70ff3m/g_ff3m.gd -- fix`; expect `legit_bad=0 attacks_through=0 ruling_missing=0`. Then run `-- on` as the red; it must read 3 / 2.
@@ -136,7 +146,7 @@ What a modded client can still do with the fix on:
 - Already ON in data on main since MON_2. killfeednet is added here so the feed matches.
 
 ## Questions / blockers
-1. What does PC main 3b73c817 contain? Can it go on sync (diff from cb14c736), so the next pass runs on it exactly?
+None. The base question was answered when 3b73c817 landed.
 
 ## Proposed next job
 Run the PC pair rows above, and land seatrole only together with EE1/airclaim if those ever land.
