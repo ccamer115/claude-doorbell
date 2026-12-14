@@ -1,0 +1,391 @@
+diff --git a/data/v70/gearlow.json b/data/v70/gearlow.json
+new file mode 100644
+index 00000000..e29067e5
+--- /dev/null
++++ b/data/v70/gearlow.json
+@@ -0,0 +1,9 @@
++{
++ "about": "GEARLOW (gearlow_v70, 14 Dec 2026, G19 note n52): the Trebuchet's legs went up on their own close to the ground. Rule: an automatic retract (gear down -> up) never starts or continues while the lowest gear point is under min_clear_m above the ground; the gear only goes up on its own above that. Visual only (the gear clip; the hitboxes and gear rays never move). Env REACH_GEARLOW_V70=on|off wins.",
++ "switches": {
++  "gearlow_v70": true
++ },
++ "values": {
++  "min_clear_m": 10.0
++ }
++}
+diff --git a/fps/v66/vehsweep/clips.gd b/fps/v66/vehsweep/clips.gd
+index 69ac7ba0..ed011725 100644
+--- a/fps/v66/vehsweep/clips.gd
++++ b/fps/v66/vehsweep/clips.gd
+@@ -193,6 +193,8 @@ func _physics_process(dt: float) -> void:
+ 			var down := 1.0 if (_parked() or _agl() < float(L.value("gear_agl_m", 30.0))) else 0.0
+ 			if down > 0.0 and not _parked() and load("res://fps/v67/s4fix/s4fix.gd").gear_fast(craft):   # V67S4e #104 (gearfast_v67): no gear in fast flight near the ground (off: false)
+ 				down = 0.0
++			if down == 0.0 and load("res://fps/v70/gearlow/gearlow.gd").on():   # V70 GEARLOW (gearlow_v70, n52): no automatic retract under min_clear_m (off: unchanged)
++				down = load("res://fps/v70/gearlow/gearlow.gd").hold(craft, float(ch.get("b", down)), down, _agl())
+ 			var gb: float = move_toward(float(ch.get("b", down)), down, dt / maxf(float(L.value("gear_s", 2.0)), 0.01))
+ 			ch["b"] = gb
+ 			if absf(gb - float(ch.v)) > 0.002:
+diff --git a/fps/v70/gearlow/gearlow.gd b/fps/v70/gearlow/gearlow.gd
+new file mode 100644
+index 00000000..2bb9cd29
+--- /dev/null
++++ b/fps/v70/gearlow/gearlow.gd
+@@ -0,0 +1,64 @@
++## V70 GEARLOW (gearlow_v70, 14 Dec 2026; G19 note n52). Fiction: a video game.
++## Costa G19: "Flying the Trebuchet close to the ground, the landing legs randomly went up on their own even though I was really close to the ground".
++## Cause (cloud probe tests/v70gearlow/probe_gearlow.gd, main fec5a422): the Trebuchet (actor "vulture", E2 model) poses its legs with the vehsweep
++##   clips.gd "gear" channel: down under gear_agl_m (30 m) or parked, BUT V67S4e #104 gear_fast() (gearfast_v67) sends it up whenever the craft is in
++##   FLIGHT mode (dropmode plane()) or over 25 m/s along the ground, with NO height floor. So a low hover that crosses 25 m/s, or Z into FLIGHT a few
++##   metres up, retracts the legs at any height (measured down to 2 m), and it flips back and forth as the speed wanders around 25 m/s. The height read
++##   itself (one ray straight down from the origin, layer 1) is right: it is not the cause.
++## Rule (switch on): an automatic retract never happens while the lowest gear point is under min_clear_m (10 m) above the ground: a leg that is
++##   down (or on its way down) stays down / keeps coming down there. Above min_clear_m every old rule is unchanged. A gear already fully stowed
++##   low (a fast pass begun higher up) is left stowed, so #104 (no gear popping out in a fast low pass) still holds. Visual only: the hitboxes and
++##   the gear rays never moved with the clip, so nothing about flight, landing or crashing changes (no flight assist).
++## Hook: fps/v66/vehsweep/clips.gd _physics_process, "gear" channel, after the gear_fast line. Off = exactly as before.
++extends RefCounted
++
++const PATH := "res://data/v70/gearlow.json"
++
++static var _data = null
++static var _on := -1
++static var stats := {"held": 0}
++
++
++static func data() -> Dictionary:
++	if _data == null:
++		_data = {}
++		if FileAccess.file_exists(PATH):
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++			if d is Dictionary:
++				_data = d
++	return _data
++
++
++static func value(k: String, dflt):
++	return (data().get("values", {}) as Dictionary).get(k, dflt)
++
++
++static func on() -> bool:
++	if _on < 0:
++		var e := OS.get_environment("REACH_GEARLOW_V70")
++		if e != "":
++			_on = 1 if e == "on" else 0
++		else:
++			_on = 1 if bool((data().get("switches", {}) as Dictionary).get("gearlow_v70", false)) else 0
++	return _on == 1
++
++
++## Height of the craft's lowest gear point over the ground, from clips.gd _agl() (measured from 0.5 m above the origin).
++static func clearance(c, agl: float) -> float:
++	var lo := 0.0
++	var g = c.get("gear")
++	if g is Array:
++		for p in g:
++			if p is Vector3:
++				lo = minf(lo, (p as Vector3).y)
++	return agl - 0.5 + lo
++
++
++## clips.gd gear channel: `down` is the old rule's target (1 down, 0 stowed), b_now the leg's blend now (0 stowed .. 1 down).
++static func hold(c, b_now: float, down: float, agl: float) -> float:
++	if not on() or down > 0.0 or b_now <= 0.0 or c == null:
++		return down
++	if clearance(c, agl) < float(value("min_clear_m", 10.0)):
++		stats["held"] = int(stats["held"]) + 1
++		return 1.0
++	return down
+diff --git a/tests/v70gearlow/probe_gearlow.gd b/tests/v70gearlow/probe_gearlow.gd
+new file mode 100644
+index 00000000..8914f303
+--- /dev/null
++++ b/tests/v70gearlow/probe_gearlow.gd
+@@ -0,0 +1,287 @@
++## GEARLOW probe + gauge (14 Dec 2026, G19 note n52): does the seated Trebuchet's (actor "vulture") landing gear go up on its own close to the ground?
++## Flies the seated craft along a straight line at set clearances of its lowest gear point over the sand, in HOVER and FLIGHT, at set speeds and pitches.
++## Test-only autopilot (as tests/v70lowfly/probe_trblow.gd): before each tick the hull is posed at the asked clearance, heading and pitch with the row's
++## velocity; the game's own ticks run (controller, vehsweep clips.gd). The E2 glb is not in the cloud tree, so the craft's VehSweepClips "gear"
++## channel is fed a stand-in AnimationPlayer (1 s clip "g"): the channel code that decides the gear (down / up, its blend b) is the game's own.
++## Each row starts with the gear fully down (b = 1). Prints a GEARLOW row line: min b, ticks with b < 1, first tick it moved up, AGL read by clips.gd
++## (_agl) vs true clearance (terrain), real speed, plane_mode, gear_fast. Then a speed-wander row (hover at 4 m, speed 18..32..18 m/s: flicker) and two
++## crash rows (released at 1.5 m sinking, no posing: what the hull does on its own).
++## GAUGE: GEARLOW: PASS when no row under min_clear_m retracted (min b == 1 in every row whose clearance < 10 m); else FAIL. Red: REACH_GEARLOW_V70=off.
++## Env GEARLOW_QUICK=1: fewer rows. Fiction: a video game.
++extends SceneTree
++
++var game
++var c = null
++var T = null
++var vs = null           # the craft's VehSweepClips node
++var ch: Dictionary = {}
++var posing := false
++var recording := false
++var mode := "hover"
++var clear_m := 5.0
++var speed := 10.0
++var pitch_deg := 0.0
++var yaw := -PI / 2.0
++var start := Vector3.ZERO
++var gear_lo := 0.0
++var rec: Array = []
++var bad_rows := 0
++var rows_low := 0
++var retract_rows_low := 0
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_DESERTGAME_V66", "on")
++	for k in ["REACH_SURVIVAL_V67", "REACH_SURVCLEAR_V67", "REACH_DROPIN_V67", "REACH_BASEDROP_V67", "REACH_FLYIN_V69", "REACH_S4GSTART_V67"]:   # as tests/v70g19fix/test_fans.gd: the Trebuchet stands on its pad, not put away
++		OS.set_environment(k, "off")
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(1500.0).timeout.connect(func():
++		print("GEARLOW: FAIL (watchdog)")
++		quit(3))
++	physics_frame.connect(_tick)
++	_run.call_deferred()
++
++
++func _ground(p: Vector3) -> float:
++	return float(T.height_at(p.x, p.z))
++
++
++func _tick() -> void:
++	if game != null and game.get("vitals") != null and game.vitals.health > 0.0:
++		game.vitals.health = maxf(game.vitals.health, 100.0)
++	if c == null:
++		return
++	if vs != null and recording:
++		var g: Vector3 = c.global_position
++		var S4 = load("res://fps/v67/s4fix/s4fix.gd")
++		rec.append({"b": float(ch.get("b", 1.0)), "agl": float(vs._agl()), "tc": g.y + gear_lo - _ground(g), "hs": Vector2(c.velocity.x, c.velocity.z).length(), "plane": bool(c.plane_mode()), "fast": bool(S4.gear_fast(c)), "crash": String(c.get("crash_state"))})
++	if not posing:
++		return
++	var g2: Vector3 = c.global_position
++	var fwd := Vector3(-sin(yaw), 0, -cos(yaw))
++	var p := Vector3(g2.x, _ground(g2) + clear_m - gear_lo, g2.z)
++	c.global_transform = Transform3D(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, deg_to_rad(pitch_deg)), p)
++	c.velocity = fwd * speed
++	if mode == "flight":
++		c.plane_speed = speed
++		c.throttle = 0.6
++		c.flight_state = "flight"
++	c.landed = false
++
++
++func _f(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _set_mode(m: String) -> void:
++	mode = m
++	if c.get("dropmode_v65") != null:
++		c.dropmode_v65.set_mode(c, m, "probe")
++	c.flight_state = "flight"
++
++
++func _reset_gear() -> void:
++	ch["b"] = 1.0
++	ch["v"] = -99.0
++
++
++func _place() -> void:
++	c.global_transform = Transform3D(Basis(Vector3.UP, yaw), Vector3(start.x, _ground(start) + clear_m - gear_lo, start.z))
++	c.velocity = Vector3.ZERO
++
++
++func _row(m: String, sp: float, cm: float, pd: float, ticks: int) -> void:
++	speed = sp
++	clear_m = cm
++	pitch_deg = pd
++	_place()
++	_reset_gear()
++	rec.clear()
++	recording = true
++	posing = true
++	await _f(ticks)
++	posing = false
++	recording = false
++	var minb := 1.0
++	var upt := 0
++	var first := -1
++	var agl_lo := INF
++	var agl_hi := -INF
++	var tr_lo := INF
++	var hs := 0.0
++	var plane := 0
++	var fast := 0
++	for i in range(3, rec.size()):   # the first 3 ticks are the teleport into the row (gear reset, velocity set): not counted
++		var r: Dictionary = rec[i]
++		minb = minf(minb, r.b)
++		if r.b < 0.999:
++			upt += 1
++			if first < 0:
++				first = i
++		agl_lo = minf(agl_lo, r.agl)
++		agl_hi = maxf(agl_hi, r.agl)
++		tr_lo = minf(tr_lo, r.tc)
++		hs += r.hs
++		plane += int(r.plane)
++		fast += int(r.fast)
++	var low := cm < 10.0
++	if low:
++		rows_low += 1
++		if minb < 0.999:
++			retract_rows_low += 1
++	print("GEARLOW row mode=%s speed=%4.0f clear=%4.1f pitch=%+3.0f | min_b=%.2f ticks_b<1=%d/%d first_up_tick=%d | agl(clips) %.1f..%.1f true_clear_min %.1f | mean_hspeed %.1f plane %d/%d gear_fast %d/%d %s" % [m, sp, cm, pd, minb, upt, rec.size(), first, agl_lo, agl_hi, tr_lo, hs / maxf(rec.size(), 1), plane, rec.size(), fast, rec.size(), ("RETRACTED-LOW" if (low and minb < 0.999) else "")])
++	rec.clear()
++
++
++## hover at 4 m with the speed wandering 18 -> 32 -> 18 m/s over 6 s: count gear direction changes
++func _wander() -> void:
++	clear_m = 4.0
++	pitch_deg = 0.0
++	_place()
++	_reset_gear()
++	rec.clear()
++	recording = true
++	posing = true
++	var n := 360
++	for i in n:
++		speed = 18.0 + 14.0 * sin(PI * float(i) / float(n)) * (1.0 if i % 120 < 100 else 0.8)
++		await physics_frame
++	posing = false
++	recording = false
++	var flips := 0
++	var last := 0
++	var prev := float(rec[0].b)
++	var minb := 1.0
++	for r in rec:
++		minb = minf(minb, r.b)
++		var d := 0
++		if r.b < prev - 0.0001:
++			d = -1
++		elif r.b > prev + 0.0001:
++			d = 1
++		if d != 0 and d != last:
++			flips += 1
++			last = d
++		prev = r.b
++	rows_low += 1
++	if minb < 0.999:
++		retract_rows_low += 1
++	print("GEARLOW wander hover clear=4.0 speed 18..32..18 | min_b=%.2f direction changes %d %s" % [minb, flips, "RETRACTED-LOW" if minb < 0.999 else ""])
++	rec.clear()
++
++
++## released at 1.5 m clearance, sinking sink m/s, speed sp, no posing, no input: what the hull does on its own
++func _crash(sp: float, sink: float, cm := 1.5, ticks := 150) -> void:
++	clear_m = cm
++	speed = sp
++	pitch_deg = 0.0
++	_place()
++	posing = true   # 30 posed ticks first, so the teleport into the row is not read as an approach speed (HAWKFIX measures the real move)
++	await _f(30)
++	posing = false
++	c.velocity = Vector3(-sp, -sink, 0.0)
++	var cr0 := int(c.get("crashes"))
++	_reset_gear()
++	rec.clear()
++	recording = true
++	await _f(1)
++	await _f(ticks)
++	recording = false
++	var states := {}
++	for r in rec:
++		states[r.crash] = int(states.get(r.crash, 0)) + 1
++	var minb := 1.0
++	for r in rec:
++		minb = minf(minb, r.b)
++	var AD = load("res://fps/v66/crash/airdmg.gd") if ResourceLoader.exists("res://fps/v66/crash/airdmg.gd") else null
++	print("GEARLOW crash release %s speed=%.0f sink=%.0f at %.1f m | crash_state ticks %s hits %d last closing %.1f hull_hp %.0f airdmg %s min_b %.2f true_clear_min %.2f" % [("FLIGHT" if bool(c.plane_mode()) else "HOVER"), sp, sink, cm, str(states), int(c.get("crashes")) - cr0, float(c.get("crash_closing")), float(c.get("hull_hp")), (str(AD.state(c)) + " " + str(AD.st(c).hp) + "/" + str(AD.st(c).max)) if AD != null else "-", minb, (rec.map(func(r): return r.tc) as Array).min()])
++	rec.clear()
++
++
++func _run() -> void:
++	T = load("res://sim/v66/desert/terrain.gd")
++	for i in 300:
++		await physics_frame
++	for a in game.aircraft:
++		if String(a.get("actor_id")) == "vulture":
++			c = a
++	if c == null:
++		print("GEARLOW: FAIL no vulture")
++		quit(1)
++		return
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	await _f(30)
++	var SD = load("res://fps/v59/seatdoor/door.gd")
++	var res = SD.enter(game, game.player, c, "driver", {"enforce_reach": false}) if SD.on() else {"ok": game.possession.enter(c, false)}
++	print("GEARLOW seat result ", res, " craft pm ", c.process_mode)
++	var ok = res.ok
++	await _f(10)
++	print("GEARLOW seated %s gear points %s model %s" % [str(bool(ok)) + " occupied " + str(c.get("occupied")), str(c.gear), str(c.get("model"))])
++	for p in c.gear:
++		gear_lo = minf(gear_lo, (p as Vector3).y)
++	vs = c.get_node_or_null("VehSweepClips")
++	if vs == null:
++		vs = load("res://fps/v66/vehsweep/clips.gd").new()
++		vs.name = "VehSweepClips"
++		vs.craft = c
++		c.add_child(vs)
++		print("GEARLOW no VehSweepClips (no E2 glb in the cloud): built one for the gear channel only")
++	for e in vs.chans:
++		if String(e.kind) == "gear":
++			ch = e
++	if ch.is_empty():
++		var ap := AnimationPlayer.new()
++		var lib := AnimationLibrary.new()
++		var an := Animation.new()
++		an.length = 1.0
++		lib.add_animation("g", an)
++		ap.add_animation_library("", lib)
++		vs.add_child(ap)
++		ch = {"kind": "gear", "ap": ap, "clip": "g", "len": 1.0, "v": -99.0}
++		vs.chans.append(ch)
++		print("GEARLOW gear channel: stand-in clip (the channel's decision code is the game's)")
++	print("GEARLOW can_process %s craft pm %s vs pm %s" % [str(vs.can_process()), str(c.process_mode), str(vs.process_mode)])
++	print("GEARLOW clips node processing %s chans %s" % [str(vs.is_physics_processing()), str(vs.chans.map(func(e): return String(e.kind)))])
++	var tun: Dictionary = c.dropmode_v65.hover_t if c.get("dropmode_v65") != null else {}
++	print("GEARLOW hover_t hoverMaximum %s hoverBoostMaximum %s gear_lo %.2f gearlow on %s gearfast %s" % [str(tun.get("hoverMaximum")), str(tun.get("hoverBoostMaximum")), gear_lo, str(load("res://fps/v70/gearlow/gearlow.gd").on()), str(load("res://fps/v67/s4fix/s4fix.gd").flag("gearfast_v67"))])
++	var b: Vector3 = c.global_position
++	start = Vector3(b.x + 500.0, 0, b.z)
++	var quick := OS.get_environment("GEARLOW_QUICK") != ""
++	if OS.get_environment("GEARLOW_ONLYCRASH") != "":
++		_set_mode("flight")
++		await _f(5)
++		await _crash(40.0, 0.0, 5.0, 300)
++		await _crash(60.0, 0.0, 3.0, 300)
++		_set_mode("hover")
++		await _f(5)
++		await _crash(30.0, 3.0)
++		print("GEARLOW: DONE (crash rows only)")
++		quit(0)
++		return
++	var ticks := 150
++	_set_mode("hover")
++	await _f(5)
++	var hsp := [10.0, 24.0, 26.0, 30.0] if quick else [10.0, 20.0, 24.0, 26.0, 30.0]
++	var cls := [2.0, 5.0, 8.0, 14.0] if quick else [2.0, 5.0, 8.0, 12.0, 20.0]
++	for sp in hsp:
++		for cm in cls:
++			for pd in ([0.0] if quick else [0.0, -10.0]):
++				await _row("hover", sp, cm, pd, ticks)
++	await _wander()
++	_set_mode("flight")
++	await _f(5)
++	for sp in [40.0, 80.0]:
++		for cm in cls:
++			await _row("flight", sp, cm, 0.0, ticks)
++	_set_mode("hover")
++	await _f(5)
++	await _crash(8.0, 3.0)
++	await _crash(30.0, 3.0)
++	await _crash(25.0, 12.0)
++	var pass_ok := retract_rows_low == 0
++	print("GEARLOW low rows (clearance < 10 m) %d, retracted in %d; held %s" % [rows_low, retract_rows_low, str(load("res://fps/v70/gearlow/gearlow.gd").stats)])
++	print("GEARLOW: %s" % ("PASS" if pass_ok else "FAIL"))
++	quit(0 if pass_ok else 2)

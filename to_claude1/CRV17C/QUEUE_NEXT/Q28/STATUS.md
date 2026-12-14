@@ -6,3 +6,5 @@
 2026-12-14 16:01Z Q28 n49 CLOSED-already-landed (engoff_v70 + engoffsand_v70 ON on fec5a422, g19fix_10; PC Ctrl-ring row owed) ; n47 claimed
 2026-12-14 16:03Z Q28 n47 CLOSED-already-landed (padseam_v70 ON, MON_5; n54/n59/n71 also landed there); n50 claimed (dbmissilefx_v70)
 2026-12-14 16:09Z Q28 n50 DONE (dbmissilefx_v70 ON: vulguns missiles get vehsweep exhaust/light/puff trail + path streak, trail fades after hit; gauge 5/5, red off FAIL 4, boot_world identical; PLAY_SAFE set "REACH_DBMISSILEFX_V70=off") -> Q28/n50/
+2026-12-14 16:15Z Q28 n48 DONE (sootshare2_v70 ON: wreck soot shares hulldmg copies by root+snapped darken; stand-in gauge copies [66,4,4] vs off [244,244,244], _soot 6.2/1.7 vs ~14 ms; boot_world identical; PC CRASHPROF row owed; PLAY_SAFE set "REACH_SOOTSHARE2_V70=off") -> Q28/n48/
+2026-12-14 16:18Z Q28 n48 v2: sootshare2_v70 WITHDRAWN, folded into sootshare_v70 (lineage.gd; red = existing REACH_SOOTSHARE_V70=off); diff SOOTSHARE_LINEAGE_on_fec5a422.diff; ground roll: _crush loop 0.75 ms/200 soldiers (not the cost), PC row CRASH-ROLL-SPLIT Tue 15 Dec

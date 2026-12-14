@@ -1,0 +1,266 @@
+diff --git a/fps/v66/crash/hulldmg.gd b/fps/v66/crash/hulldmg.gd
+index bbcd1ad9..a1bb0e9c 100644
+--- a/fps/v66/crash/hulldmg.gd
++++ b/fps/v66/crash/hulldmg.gd
+@@ -347,6 +347,7 @@ static func _darken(m: MeshInstance3D, saved: Dictionary, kx: float) -> void:
+ 			continue
+ 		var dup := (src as BaseMaterial3D).duplicate() as BaseMaterial3D
+ 		dup.albedo_color = Color(dup.albedo_color.r * kx, dup.albedo_color.g * kx, dup.albedo_color.b * kx, dup.albedo_color.a)
++		load("res://fps/v70/sootshare/lineage.gd").tag(src, dup, kx)   # V70 SOOTSHARE (sootshare_v70 lineage, G19 n48): the copy remembers its root + darken, so wreck soot can share (off: no tag)
+ 		m.set_surface_override_material(i, dup)
+ 		(saved.mat as Array).append([i, prev])
+ 
+diff --git a/fps/v66/crash/mgr.gd b/fps/v66/crash/mgr.gd
+index 164b51e3..ff1f00fd 100644
+--- a/fps/v66/crash/mgr.gd
++++ b/fps/v66/crash/mgr.gd
+@@ -9,6 +9,7 @@
+ ## Views (Rule 10): the first-person game. The ground commander view of the sand map does not exist yet (gap row G-CRASH-3).
+ extends Node
+ 
++const SootLineageV70 := preload("res://fps/v70/sootshare/lineage.gd")   # V70 SOOTSHARE lineage (sootshare_v70, G19 n48)
+ const L := preload("res://fps/v66/crash/loader.gd")
+ const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
+ const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")
+@@ -830,7 +831,8 @@ func _ground_gap(w: Node3D, from_above := 0.0) -> float:
+ ## SOOTSHARE_V70 (CRV17B item 11, sootshare_v70 in data/v70/crv17b_c2.json, env REACH_SOOTSHARE_V70=off = red): every wreck of a type used to copy
+ ## all its materials again (244 for one Cicada, ~19 ms cloud). On: one sooted copy per (source material, k) for the whole run, shared by every
+ ## wreck. Safe to share: nothing edits a soot copy afterwards (_fade_prep makes its own alpha copy per wreck before the fade touches it).
+-## Capped at SOOT_CAP entries (cleared when full: a long run with per-craft hull materials cannot grow it without end). Off: a fresh cache per wreck.
++## G19 n48 (fps/v70/sootshare/lineage.gd): on a real wreck most surfaces are hulldmg's per-craft copies, so the plain key never hit (+244 per Cicada);
++## those copies key by (root material, snapped darken, k). Capped at SOOT_CAP entries (cleared when full: a long run with per-craft hull materials cannot grow it without end). Off: a fresh cache per wreck.
+ static var _soot_shared := {}
+ const SOOT_CAP := 4096
+ static var soot_made := 0   ## sensor: soot copies made this run
+@@ -851,10 +853,15 @@ func _soot(n: Node, k: float) -> void:
+ 			if not (src is BaseMaterial3D):
+ 				continue
+ 			var key = ("%d|%.4f" % [src.get_instance_id(), k]) if share else src.get_instance_id()   # SOOTSHARE_V70: k is part of the key (crashed / burnt darken differ)
++			var sl: Array = SootLineageV70.key(src, k) if share else []   # V70 SOOTSHARE lineage (sootshare_v70, G19 n48): a hulldmg copy keys by its root + snapped darken (off: [])
++			if not sl.is_empty():
++				key = sl[0]
+ 			var dup: BaseMaterial3D = cache.get(key)
+ 			if dup == null:
+ 				soot_made += 1
+-				dup = (src as BaseMaterial3D).duplicate() as BaseMaterial3D
++				dup = ((sl[1] if not sl.is_empty() else src) as BaseMaterial3D).duplicate() as BaseMaterial3D
++				if not sl.is_empty():   # V70 SOOTSHARE lineage: the hulldmg darken, snapped, on the root's copy
++					dup.albedo_color = Color(dup.albedo_color.r * float(sl[2]), dup.albedo_color.g * float(sl[2]), dup.albedo_color.b * float(sl[2]), dup.albedo_color.a)
+ 				dup.albedo_color = Color(dup.albedo_color.r * k, dup.albedo_color.g * k * 0.97, dup.albedo_color.b * k * 0.93, dup.albedo_color.a)
+ 				dup.roughness = minf(1.0, dup.roughness + 0.25)
+ 				if dup.emission_enabled:
+diff --git a/fps/v70/sootshare/lineage.gd b/fps/v70/sootshare/lineage.gd
+new file mode 100644
+index 00000000..8c8fdce4
+--- /dev/null
++++ b/fps/v70/sootshare/lineage.gd
+@@ -0,0 +1,50 @@
++## V70 SOOTSHARE lineage (part of sootshare_v70, CRV17B item 11; Costa's G19 note n48: a hitch at the first enemy ship explosion). Fiction: a video game.
++## Cause (PC g19fix_02 F, measured windowed): the extra ms are CPU in the physics step, not a draw or shader compile. The base guns kill the Cicada,
++## crash/mgr.gd on_destroyed -> _to_wreck -> _soot runs in that step: 11.7-18.4 ms of _soot per wreck, 244 new soot material copies EVERY wreck
++## (soot_made 0 -> 244 -> 488 -> 732) with sootshare_v70 ON. Its cache keys by the source material's instance id, and the wreck's hull surfaces carry
++## the craft's own per-surface copies made by fps/v66/crash/hulldmg.gd _darken (each crumpled part: a duplicate with albedo x kx, dup of dup as it
++## takes more damage), copied onto the wreck by apply_to_model. Every craft brings fresh copies, so the cache never hit on a real wreck.
++## Part of the same switch (one switch, one cache): _darken tags its copy with its lineage (the first material it came from + the total darken
++## factor); _soot keys such a material by (root, factor snapped to snap_step, k) and builds the soot copy from the root, so wrecks share.
++## The look: a crumpled part's soot shade can differ from the old one by at most snap_step/2 of its colour (0.025 x a 0.55 soot: invisible).
++## Surfaces hulldmg did not copy keep the plain (source, k) key. Env REACH_SOOTSHARE_V70=off (PLAY_SAFE line already there) = no tag, no cache.
++extends RefCounted
++
++const META := "sootshare_root"
++const SNAP_STEP := 0.05   ## darken factor snap (colour error <= SNAP_STEP / 2 x soot k)
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var stats := {"tagged": 0, "keyed": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	return load("res://fps/v70/c2b/flags.gd").on("sootshare_v70")
++
++
++## hulldmg _darken: dup = src.duplicate() with albedo x kx. Tag dup with [root material, total factor].
++static func tag(src: Material, dup: Material, kx: float) -> void:
++	if not on() or src == null or dup == null:
++		return
++	var root: Material = src
++	var mult := kx
++	if src.has_meta(META):
++		var r: Array = src.get_meta(META)
++		root = r[0]
++		mult = float(r[1]) * kx
++	dup.set_meta(META, [root, mult])
++	stats.tagged = int(stats.tagged) + 1
++
++
++## mgr _soot: [key, base material to copy, albedo factor before k] for a tagged hulldmg copy; [] = keep the old key.
++static func key(src: Material, k: float) -> Array:
++	if not on() or src == null or not src.has_meta(META):
++		return []
++	var r: Array = src.get_meta(META)
++	var root = r[0]
++	if not (root is BaseMaterial3D) or not is_instance_valid(root):
++		return []
++	var step := SNAP_STEP
++	var q := snappedf(float(r[1]), step)
++	stats.keyed = int(stats.keyed) + 1
++	return ["sl|%d|%.3f|%.4f" % [(root as Object).get_instance_id(), q, k], root, q]
+diff --git a/tests/v70crushbench/cb.gd b/tests/v70crushbench/cb.gd
+new file mode 100644
+index 00000000..7a499dba
+--- /dev/null
++++ b/tests/v70crushbench/cb.gd
+@@ -0,0 +1,46 @@
++## Micro bench: crash/mgr.gd _crush with N stand-in soldiers far from the hull (none crushed). Test code only. Fiction: a video game.
++extends SceneTree
++var done := false
++func _process(_dt: float) -> bool:
++	if done:
++		return false
++	done = true
++	var gs := GDScript.new()
++	gs.source_code = "extends Node3D\nvar soldiers = null\nvar player = null\nvar possession = null\nvar vitals = null\nvar rover = null\n"
++	gs.reload()
++	var ss := GDScript.new()
++	ss.source_code = "extends RefCounted\nvar soldiers: Array = []\n"
++	ss.reload()
++	var sd := GDScript.new()
++	sd.source_code = "extends Node3D\nvar alive := true\nvar hits := 0\nfunc take_damage(a, b, c, d, e):\n\thits += 1\n"
++	sd.reload()
++	var game := Node3D.new()
++	game.set_script(gs)
++	root.add_child(game)
++	game.soldiers = ss.new()
++	var n := int(OS.get_environment("CB_N")) if OS.get_environment("CB_N") != "" else 200
++	for i in n:
++		var s := Node3D.new()
++		s.set_script(sd)
++		game.add_child(s)
++		s.global_position = Vector3(50.0 + float(i % 20) * 7.0, 0.0, 50.0 + float(i / 20) * 7.0)
++		game.soldiers.soldiers.append(s)
++	var c := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(10, 4, 20)
++	cs.shape = bx
++	c.add_child(cs)
++	game.add_child(c)
++	var mgr = load("res://fps/v66/crash/mgr.gd").new()
++	mgr.game = game
++	for w in 5:
++		mgr._crush(c)
++	var t0 := Time.get_ticks_usec()
++	var reps := 50
++	for r in reps:
++		mgr._crush(c)
++	var us := float(Time.get_ticks_usec() - t0) / reps
++	print("CRUSHBENCH soldiers %d: _crush %.1f us per call" % [n, us])
++	quit(0)
++	return false
+diff --git a/tests/v70sootshare/g_sootlineage.gd b/tests/v70sootshare/g_sootlineage.gd
+new file mode 100644
+index 00000000..4587d27f
+--- /dev/null
++++ b/tests/v70sootshare/g_sootlineage.gd
+@@ -0,0 +1,101 @@
++## V70 SOOTSHARE lineage gauge (sootshare_v70 lineage key, Costa's G19 note n48: hitch at the first enemy ship explosion). Fiction: a video game. Test code only.
++## Stand-in Cicada (the real glb is not in the cloud tree): 244 hull surfaces sharing 5 materials (the R5 lod20k has 5), each crumpled 1-3 times
++## through the REAL fps/v66/crash/hulldmg.gd _darken (seeded random kx 0.6-0.95, dup of dup like a craft taking hits). Its overrides are copied onto
++## a fresh model sharing the same 5 materials (what HullDmg.apply_to_model does), and the REAL crash/mgr.gd _soot sooters it (k 0.55). Three crafts.
++##   SL-SHARE  wrecks 2 and 3 make few new soot copies (<= share_max each), not one per surface (off: 244 every wreck, as the PC measured)
++##   SL-LOOK   every surface's soot colour is within look_max of the old exact formula (the snap only)
++##   SL-PLAIN  a surface copy that hulldmg did not make keeps the old per-material key (its own copy)
++##   SL-TIME   _soot ms on wrecks 2-3 vs wreck 1 (printed; cloud CPU, not a gate)
++##   SL-WIRE   hook lines in hulldmg.gd (1) and mgr.gd (key + build)
++## Red: REACH_SOOTSHARE_V70=off (SHARE fails: +244 per wreck).
++## Run: godot --headless --path . -s res://tests/v70sootshare/g_sootlineage.gd
++extends SceneTree
++
++const HD := preload("res://fps/v66/crash/hulldmg.gd")
++const N := 244
++var fails := 0
++var done := false
++
++
++func _row(name: String, ok: bool, note: String) -> void:
++	print("[%s] %s %s" % ["PASS" if ok else "FAIL", name, note])
++	if not ok:
++		fails += 1
++
++
++func _model(roots: Array) -> Node3D:
++	var n := Node3D.new()
++	var bm := BoxMesh.new()
++	for i in N:
++		var mi := MeshInstance3D.new()
++		mi.name = "P%03d" % i
++		mi.mesh = bm
++		mi.set_surface_override_material(0, roots[i % roots.size()])
++		n.add_child(mi)
++	return n
++
++
++func _process(_dt: float) -> bool:
++	if done:
++		return false
++	done = true
++	var roots: Array = []
++	for j in 5:
++		var m := StandardMaterial3D.new()
++		m.albedo_color = Color(0.3 + 0.12 * j, 0.5, 0.7 - 0.1 * j)
++		roots.append(m)
++	var mgr = load("res://fps/v66/crash/mgr.gd").new()
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 4848
++	var made: Array = []
++	var ms: Array = []
++	var worst := 0.0
++	var plain_ok := true
++	for craft_i in 3:
++		var craft := _model(roots)
++		var exact := {}
++		for mi in craft.get_children():
++			var hits := rng.randi_range(1, 3)
++			var f := 1.0
++			for h in hits:
++				var kx := rng.randf_range(0.6, 0.95)
++				HD._darken(mi, {"mat": []}, kx)
++				f *= kx
++			exact[mi.name] = f
++		var plain_mi: MeshInstance3D = craft.get_child(0)
++		if craft_i == 2:   # a copy hulldmg did not make (another system's own tint)
++			var pd := (roots[0] as StandardMaterial3D).duplicate() as StandardMaterial3D
++			plain_mi.set_surface_override_material(0, pd)
++		var wreck := _model(roots)
++		for mi in craft.get_children():
++			var om: Material = (mi as MeshInstance3D).get_surface_override_material(0)
++			(wreck.get_node(NodePath(mi.name)) as MeshInstance3D).set_surface_override_material(0, om)
++		var before: int = mgr.soot_made
++		var t0 := Time.get_ticks_usec()
++		mgr._soot(wreck, 0.55)
++		ms.append((Time.get_ticks_usec() - t0) / 1000.0)
++		made.append(int(mgr.soot_made) - before)
++		for mi in wreck.get_children():
++			var r: StandardMaterial3D = roots[int(String(mi.name).substr(1)) % 5]
++			var got: Color = ((mi as MeshInstance3D).get_surface_override_material(0) as BaseMaterial3D).albedo_color
++			var f: float = exact[mi.name]
++			if craft_i == 2 and mi.name == plain_mi.name:
++				f = 1.0
++				var pm: Material = (mi as MeshInstance3D).get_surface_override_material(0)
++				plain_ok = pm != null and not pm.has_meta("sootshare_root") and absf(got.r - r.albedo_color.r * 0.55) < 0.0005
++			var want := Color(r.albedo_color.r * f * 0.55, r.albedo_color.g * f * 0.55 * 0.97, r.albedo_color.b * f * 0.55 * 0.93)
++			worst = maxf(worst, maxf(absf(got.r - want.r), maxf(absf(got.g - want.g), absf(got.b - want.b))))
++		craft.free()
++		wreck.free()
++	var share_max := 60
++	_row("SL-SHARE", made[1] <= share_max and made[2] <= share_max, "soot copies per wreck %s (old key: %d each)" % [str(made), N])
++	_row("SL-LOOK", worst <= 0.02, "max colour difference vs the old exact soot %.4f" % worst)
++	_row("SL-PLAIN", plain_ok, "untagged copy keeps its own soot copy")
++	print("[INFO] SL-TIME _soot ms per wreck %s" % str(ms))
++	var hd := FileAccess.get_file_as_string("res://fps/v66/crash/hulldmg.gd").count("sootshare/lineage.gd")
++	var mg := FileAccess.get_file_as_string("res://fps/v66/crash/mgr.gd").count("SootLineageV70")
++	_row("SL-WIRE", hd == 1 and mg >= 2, "hulldmg %d, mgr %d" % [hd, mg])
++	print("SOOTLINEAGE: %s (%d fail rows)" % ["PASS" if fails == 0 else "FAIL", fails])
++	mgr.free()
++	quit(0 if fails == 0 else 1)
++	return false

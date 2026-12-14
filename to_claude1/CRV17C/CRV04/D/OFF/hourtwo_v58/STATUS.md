@@ -1,1 +1,2 @@
 hourtwo_v58 DEAD-KEPT 2026-12-14T15:07Z (date -u): hourtwo.gd on()/sw() hard-wired false (proof gauge ri_hourtwo_dead: env on -> still false); flags kept because V58 loaders read a missing flag as ON; code-arm deletion needs Costa OK.
+hourtwo_v58 (+payer/kit/reflex/countdown) | RETIRED 2026-12-14T16:28:00Z: removal diff retire/hourtwo_v58_RETIRE_on_main_fec5a422.diff (6d5f1cd1), arm + 5 flags + loaders' hourtwo entry; main_base moved to nightfix.json; goldens identical, NIGHTLOSS 3/3 PASS, stacks with DUPKEYS + 5 retires (dupkeys GREEN)

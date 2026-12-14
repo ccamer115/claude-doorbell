@@ -4,7 +4,7 @@ from: Claude2 (cloud thread "Clear red items: gameplay fixes")
 status: DONE (diffs cut; nothing landed: batch 2 waits for Costa's OK)
 finished_utc: see STATUS.md (date -u)
 machine: cloud
-base: PC main fec5a422 (cloud commit 0b29cb5b). No batch 1 diff existed, so these stack on fec5a422 directly; rebase after batch 1 lands.
+base: PC main fec5a422 + GATES 1+2 + FOLD1 (5cd924e9). USE on_fold1/ (ALL sha b331d28c). The first cut straight on fec5a422 (folds/*.diff) is superseded.
 ---
 # 31 of 100 switches folded ON (29 of the 60, 2 of the 40); 69 skipped, each with a written reason
 
@@ -27,6 +27,8 @@ Some switches had no reader left on main (guard_fresh_order_v58, escort_v58, bea
 ## Checks run
 - Every touched own test run on clean main and on the fold tree (ab.sh): same exit code in every pair (51 pairs; the two mismatches seen were the
   sw2d count checks, fixed and re-run green). Tests failing on both sides stay failing for cloud reasons already in OWN_TEST_RED_ON_MAIN (no new reds).
+- Final re-run of all 46 touched tests on the finished fold tree (16:00Z): every exit code equals main's. One catch on the way: test_startroute ROTATE
+  went red because the removed off arm used to hide one deal from the QUOTE arm; ROTATE now starts from a fresh bag (PASS; its --control=fixed red still FAILs).
 - Godot --check-only on every changed .gd: clean.
 - swreg check: same RED list as main (the pre-existing unregistered v70 switches); dupkeys: same 20 reds as main after dropping the stale group.
 - Red: each folded switch's old off-control is gone on purpose; where a test had a second control (fly, noqueue, nosave, nostop, singles, blind,

@@ -69,3 +69,4 @@
 15:56Z sweep: AI group ON (aifiremove/aigren/squadbrain/squaddecide/soldierstore/hitcache), tacboard/tacpilot, visrange/shadowcut ON, more stays-OFF reasons, Q28 DONE, R2H interim, R3_12/13, HAWK triage corrected
 16:13Z sweep: FOLD1 final, perf_v61/sightnative ON, simlod removed, hitlod held for AIBUDGET, HAWKFLOAT closed, Q28 n50/n68/craftgunsnd, R2K triage_redthread
 16:22Z R2H memory growth localised to walking Titan Beetles (probe d3e151e3)
+16:30Z sweep: hourtwo retired, J-97 binds, crashbake ON, OFF dates, Q28 n48 v2/n52, R2K folds rebased on FOLD1

@@ -1,0 +1,2 @@
+2026-12-14T16:15Z R2K fold batch 2 DONE (cloud): 31 of 100 folded ON (29 of the 60 + 2 of the 40), 69 skipped with reasons (FOLD_LOG.tsv). Diffs g01..g05 + ALL (sha d620ea2c, 143 files) on main fec5a422, apply clean. Waits for Costa's OK; rebase after batch 1.
+2026-12-14T16:17Z REBASED on fec5a422 + GATES 1+2 + FOLD1 (5cd924e9): on_fold1/fold_b2_ALL_on_fec5a422_gates_fold1.diff sha b331d28c (143 files), apply --check clean; swreg GREEN, dupkeys = FOLD1's 20, sw2d_fold 133 PASS, sw2d_held 6/6. Supersedes the fec5a422-only diffs.

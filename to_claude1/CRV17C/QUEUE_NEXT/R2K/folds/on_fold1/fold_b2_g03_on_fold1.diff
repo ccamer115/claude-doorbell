@@ -1,0 +1,611 @@
+diff --git a/client/bench/arena/placer.gd b/client/bench/arena/placer.gd
+index 3ce3bd76..5f7e0274 100644
+--- a/client/bench/arena/placer.gd
++++ b/client/bench/arena/placer.gd
+@@ -299,7 +299,7 @@ func _input(event: InputEvent) -> void:
+ func _left_press(mb: InputEventMouseButton) -> void:
+ 	if not _on_field(mb.position):
+ 		return
+-	if BenchV54.rotate_all_on() and (_armed.is_empty() or UiV55.on("rotate_handle_v55")) and mode == "idle" and not _handle().is_empty() \
++	if BenchV54.rotate_all_on() and mode == "idle" and not _handle().is_empty() \
+ 			and mb.position.distance_to(Vector2(_handle()["at"])) <= maxf(BenchV54.handle_px() + 4.0, 12.0):   # V55 FIXES (item 9): `or UiV55...` above (V54: a press on the handle with a row armed stamped a copy instead of turning)
+ 		_begin_rotate(mb)   # V54 BENCH (G28): the rotate handle is held
+ 		get_viewport().set_input_as_handled()
+@@ -856,7 +856,7 @@ func _draw_ghost(entry: Dictionary, at: Vector2, _rot: float) -> void:
+ func armed_ghost_visible() -> bool:
+ 	if _armed.is_empty() or not _on_field(_cursor):
+ 		return false
+-	if UiV55.on("rotate_handle_v55") and over_handle_v55(_cursor):
++	if over_handle_v55(_cursor):
+ 		return false   # V55 FIXES (item 9): the pointer is on the rotate handle: a press turns, it does not stamp, so no stamp preview there
+ 	if not BenchV54.ghost_fix_on():
+ 		return true
+diff --git a/client/hud/ui_v52/loader.gd b/client/hud/ui_v52/loader.gd
+index 0810d3c9..ccf58524 100644
+--- a/client/hud/ui_v52/loader.gd
++++ b/client/hud/ui_v52/loader.gd
+@@ -7,7 +7,6 @@ extends RefCounted
+ ## One file, one switch per item (D-V52-01), each ON in the file where Costa ruled it, each OFF = V51 exactly:
+ ##   esc_menu_v52         REACH_ESC_MENU_V52          Esc in a real game: Resume, Settings, Save, Exit to main menu, Exit game (R-P51-7, G24)
+ ##   hull_number_v52      REACH_HULL_NUMBER_V52       the ship info box reads hull as "2,450 / 3,000" (R-P51-11, G25)
+-##   focus_flash_v52      REACH_FOCUS_FLASH_V52       a focus order flashes three arcs for 3 s, then no ring (R-V52K-6)
+ ##   over_command_pause_v52  REACH_OVER_COMMAND_PAUSE_V52  X7's over-command countdown pauses with the game (R-WOC-1)
+ ##   fleet_flag_hover_v52 REACH_FLEET_FLAG_HOVER_V52  a fleet-flag hover in the System View draws its card (R-WOC-1)
+ ##   bench_clean_v52      REACH_BENCH_CLEAN_V52       bench headers say what they are; no over-command prompt on a bench; the log counts the Lucrehulk (V51 headaches)
+@@ -16,7 +15,7 @@ extends RefCounted
+ ## nothing in sim/ reads this file. Node-free, never `class_name`.
+ 
+ const PATH := "res://data/ui/ui_v52.json"
+-const FLAGS := ["esc_menu_v52", "hull_number_v52", "focus_flash_v52", "over_command_pause_v52", "fleet_flag_hover_v52",
++const FLAGS := ["esc_menu_v52", "hull_number_v52", "over_command_pause_v52", "fleet_flag_hover_v52",
+ 	"bench_clean_v52", "order_icons_v52"]
+ 
+ static var _doc: Dictionary = {}
+diff --git a/client/hud/ui_v55/loader.gd b/client/hud/ui_v55/loader.gd
+index 6c9d9767..785a506d 100644
+--- a/client/hud/ui_v55/loader.gd
++++ b/client/hud/ui_v55/loader.gd
+@@ -7,14 +7,13 @@ extends RefCounted
+ ##
+ ## One file, one switch per item (D-V55-01), each ON in the file where Costa ruled it, each OFF = V54 exactly:
+ ##   esc_galaxy_v55      REACH_ESC_GALAXY_V55      Esc opens the menu on the galaxy map after a load / restart (item 3)
+-##   rotate_handle_v55   REACH_ROTATE_HANDLE_V55   the bench's rotate handle stays on the selected structure and can be grabbed (item 9)
+ ##   silhouette_v55    REACH_SILHOUETTE_V55    nothing is drawn outside an Epoch's hull on the bench (item 10)
+ ##   tests_menu_v55      REACH_TESTS_MENU_V55      the Tests list is data/ui/tests_menu_v55.json (read by front_door/loader.gd)
+ ## `force_v54()` puts every V54 behaviour back (OLDMODEL EXEMPT: client only); `reset()` clears it. Presentation only:
+ ## nothing in sim/ reads this file. Node-free, never `class_name`.
+ 
+ const PATH := "res://data/ui/ui_v55.json"
+-const FLAGS := ["esc_galaxy_v55", "rotate_handle_v55", "silhouette_v55", "tests_menu_v55"]
++const FLAGS := ["esc_galaxy_v55", "silhouette_v55", "tests_menu_v55"]
+ 
+ static var _doc: Dictionary = {}
+ static var _forced_v54: bool = false
+diff --git a/client/render/focus_flash.gd b/client/render/focus_flash.gd
+index 2e1dab5f..b481557c 100644
+--- a/client/render/focus_flash.gd
++++ b/client/render/focus_flash.gd
+@@ -15,11 +15,10 @@ extends RefCounted
+ ## `focus_target` with the one it saw last frame. A ship whose focus_target became a (different) live target has just
+ ## been ordered; every ship newly on the same target in the same frame is ONE order, so one flash. The first call only
+ ## learns what already stands (a scene that opens with standing orders does not flash them).
+-## Switch focus_flash_v52 (data/ui/ui_v52.json; REACH_FOCUS_FLASH_V52). OFF = V51's lasting ring and badge.
++## Always on (folded; V51's lasting ring and badge are gone).
+ ## Presentation randomness: none. The clock is the view's presentation clock (it stands still while the view is paused).
+ 
+ const UiV52 := preload("res://client/hud/ui_v52/loader.gd")
+-const FLAG := "focus_flash_v52"
+ 
+ ## A gauge's clock (seconds); < 0 = the view's own. Never set in the game.
+ static var clock_override: float = -1.0
+@@ -32,7 +31,7 @@ var last_new: Array = []      ## the target names noticed by the last update (ga
+ 
+ 
+ static func on() -> bool:
+-	return UiV52.on(FLAG)
++	return true
+ 
+ 
+ static func flash_count() -> int:
+diff --git a/client/system/orders_v55_client.gd b/client/system/orders_v55_client.gd
+index b6fed5bd..f4891f79 100644
+--- a/client/system/orders_v55_client.gd
++++ b/client/system/orders_v55_client.gd
+@@ -11,7 +11,7 @@ extends RefCounted
+ ## THE QUEUE (item 5). Shift + right-click posts `q_append` (the waypoint; `fly` = Alt was held on that click); the SIM decides jump or fly
+ ## for each leg by its own length when the leg starts (sim/operational/orders_v55/queue.gd). A plain right-click is a plain order, which
+ ## replaces the queue. The legs are drawn here as lines from the group to each waypoint.
+-## Switches: rclick_jump_v55, shift_queue_v55, guard_screen_v55 (data/orders/orders_v55.json).
++## Switches: shift_queue_v55, guard_screen_v55 (the far right-click jump is always on) (data/orders/orders_v55.json).
+ 
+ const Data := preload("res://sim/operational/orders_v55/loader.gd")
+ const JumpDriveX27 := preload("res://sim/operational/movement/jump_drive.gd")
+diff --git a/data/orders/orders_v55.json b/data/orders/orders_v55.json
+index 693560d8..17d4e54e 100644
+--- a/data/orders/orders_v55.json
++++ b/data/orders/orders_v55.json
+@@ -1,7 +1,6 @@
+ {
+   "_note": "V55 L2 ORDERS (S-2026-10-30-V55; Costa 30 Oct, scope items 4 and 5, R-T14-26; guesses G6-G8). Everything here is fiction (a video game). THE ONLY FILE sim/operational/orders_v55/loader.gd reads. Each switch OFF = V54 exactly (the file's v54 block). Env overrides, one process each: REACH_RCLICK_JUMP_V55, REACH_SHIFT_QUEUE_V55, REACH_GUARD_SCREEN_V55 = on|off.",
+   "flags": {
+-    "rclick_jump_v55": true,
+     "shift_queue_v55": true,
+     "guard_screen_v55": true
+   },
+@@ -11,7 +10,6 @@
+     "guard_screen_v55": "R-T14-26 (G8): GUARD (click a friendly: a PD ship stays inside its PD reach of it) and SCREEN (PD ships spread across the fleet's front toward the nearest threat) are two orders on any ship with a PD gun, from two ship-panel buttons and two hotkeys. Neither is better at it than the other. OFF = V54: no such orders."
+   },
+   "v54": {
+-    "rclick_jump_v55": false,
+     "shift_queue_v55": false,
+     "guard_screen_v55": false
+   },
+diff --git a/data/ui/ui_v52.json b/data/ui/ui_v52.json
+index 0e9d805f..4c5e262d 100644
+--- a/data/ui/ui_v52.json
++++ b/data/ui/ui_v52.json
+@@ -3,7 +3,6 @@
+ 	"flags": {
+ 		"esc_menu_v52": true,
+ 		"hull_number_v52": true,
+-		"focus_flash_v52": true,
+ 		"over_command_pause_v52": true,
+ 		"fleet_flag_hover_v52": true,
+ 		"bench_clean_v52": true,
+@@ -12,7 +11,6 @@
+ 	"v51": {
+ 		"esc_menu_v52": false,
+ 		"hull_number_v52": false,
+-		"focus_flash_v52": false,
+ 		"over_command_pause_v52": false,
+ 		"fleet_flag_hover_v52": false,
+ 		"bench_clean_v52": false,
+@@ -21,7 +19,6 @@
+ 	"_flag_doc": {
+ 		"esc_menu_v52": "Esc in a real game: Resume, Settings, Save, Exit to main menu, Exit game; both exits ask 'Save first?' (Save / Don't save / Cancel). In a Tests child the one exit quits straight to the menu. OFF = V51's menu (EXIT GAME, RESTART, SAVE, LOAD, SETTINGS).",
+ 		"hull_number_v52": "The ship info box shows hull as the actual number ('2,450 / 3,000'); shields stay a percentage. OFF = V51 (a percentage).",
+-		"focus_flash_v52": "A focus order draws three arcs with inward arrows around the target, flashing three times over three seconds, then nothing. OFF = V51's lasting ring and badge.",
+ 		"over_command_pause_v52": "X7's over-command countdown stops while the game is paused. OFF = V51 (it ran on).",
+ 		"fleet_flag_hover_v52": "Hovering a fleet flag in the System View draws its card. OFF = V51 (no card on hover).",
+ 		"bench_clean_v52": "Bench headers read 'BENCH' + the scenario, not 'V50 BENCH'; no over-command prompt on a bench; the battle log counts the Lucrehulk as lost. OFF = V51.",
+diff --git a/data/ui/ui_v55.json b/data/ui/ui_v55.json
+index 5ef61743..874e9d43 100644
+--- a/data/ui/ui_v55.json
++++ b/data/ui/ui_v55.json
+@@ -2,19 +2,16 @@
+ 	"_doc": "V55 lane FIXES (S-2026-10-30-V55, L9): the V55 UI switches. Read only by client/hud/ui_v55/loader.gd. Every flag has its own switch (D-V55-01); OFF = V54 exactly; each has an env override REACH_<FLAG UPPER>=on|off for one process.",
+ 	"flags": {
+ 		"esc_galaxy_v55": true,
+-		"rotate_handle_v55": true,
+ 		"silhouette_v55": true,
+ 		"tests_menu_v55": true
+ 	},
+ 	"v54": {
+ 		"esc_galaxy_v55": false,
+-		"rotate_handle_v55": false,
+ 		"silhouette_v55": false,
+ 		"tests_menu_v55": false
+ 	},
+ 	"_flag_doc": {
+ 		"esc_galaxy_v55": "Item 3 (Costa, 30 Oct: Esc on the galaxy map does nothing once you have loaded the save). CAUSE: the Esc menu's layer is added to the root AFTER the app so that its _input runs before every node of the app's (esc_menu.gd header). Any restart of the app (Load, New game, Restart, Exit to main menu then Start: reload_current_scene) puts the NEW app after that layer, so the galaxy map's _input now ran first, opened the menu on the empty selection, and the menu's own _input then saw the SAME Esc with the menu open and closed it again within the one key event. The system view was spared (its Esc is an _unhandled_input, which runs after every _input). V55: after any re-bind the menu's layer is moved back to the end of the root (install). OFF = V54 (the layer stays where it was).",
+-		"rotate_handle_v55": "Item 9 (Costa, 30 Oct: the bench's rotate handle followed the cursor and could not be clicked). CAUSE: a palette row stays armed as a stamp tool after every drop, and V54's press test had `_armed.is_empty()`, so with a row armed a press on the handle stamped a copy instead of turning (and every stamp put a new handle at the pointer). V55: the handle takes the press first, no stamp preview over it. OFF = V54's handle.",
+ 		"silhouette_v55": "Item 10 (Costa, 30 Oct: dark silhouettes beside the Epochs on the bench). CAUSE: the shield canopy bridge keeps one node per hull uid and kept it when a delete renumbered the bench board, so an Epoch inherited the deleted Paris's contour (a small dark hull-shaped canopy on it). V55: a node made for another hull is replaced. OFF = V54's bridge.",
+ 		"tests_menu_v55": "R-P50-11: the main menu's TESTS list is data/ui/tests_menu_v55.json (V54's rows, judges re-read for V55, plus the V55 lanes' rows pasted at the fold by tools/v55_paste_tests_rows.py). OFF = V54's list."
+ 	}
+diff --git a/data/v65/dropmode/modes.json b/data/v65/dropmode/modes.json
+index 80a0dfe3..b9cded23 100644
+--- a/data/v65/dropmode/modes.json
++++ b/data/v65/dropmode/modes.json
+@@ -2,7 +2,6 @@
+  "_note": "V65 DROPMODE (S-2026-11-25-V65): dropship HOVER and FLIGHT modes. Read only by fps/v65/dropmode/loader.gd. Fiction: a video game. Every number here is Claude's GUESS (Costa away; unratified, mirrored in TUNING.md at fold). Mode blocks use FLYFEEL's profile schema (response_s, roll_dps, turn_dps, sweet_throttle, top_ms, boost_ms, accel_ms2, slide_s, overshoot, strafe_ms, climb_ms, toughness); 'extra' holds DROPMODE-only feel numbers. sweet_throttle, overshoot and toughness are carried for the schema and not read by the dropship controller yet.",
+  "flags": {
+   "dropmode_v65": true,
+-  "dropmode_npc_v65": true,
+   "_dropmode_npc_v65_doc": "ON (fix round 2, S-2026-11-25-V65): FLIGHT en route INCLUDING the r7 interior air route (wave.gd marks it), HOVER for the queue, the final approach to the slot, the landing and the unload. Round 1 (the route counted as HOVER) failed R7TRACK (6 Spirits touched the hull: the 6-7 m/s2 hover accel overshot the route turns); now R7TRACK PASS, R7SEP PASS, doors-open times within 1.1 s of off. Off = V64 to the bit."
+  },
+  "values": {
+diff --git a/data/v67/s4fix.json b/data/v67/s4fix.json
+index a33d581d..b3b51773 100644
+--- a/data/v67/s4fix.json
++++ b/data/v67/s4fix.json
+@@ -1,7 +1,6 @@
+ {
+   "_doc": "V67S4e tracker fixes (Costa's spend-today queue 14:15Z via Claude1; Claude2 L0). Read only by fps/v67/s4fix/s4fix.gd. Env REACH_<FLAG upper case>=on|off wins; OFF in this file (ON in the S4e bats) = V67S4c exactly. Fiction: a video game.",
+   "flags": {
+-    "tacpoi_v67": true,
+     "_tacpoi_v67_doc": "#120 tacmap3d.gd:1034 'Nonexistent float constructor': three POIs in desert_map.json (relay_echo, crash_site, ravine_cache) have y null; the hover text called float(null). On: a null y reads the ground height at the POI. Off: the V67S4c error.",
+     "tankvol_v67": true,
+     "_tankvol_v67_doc": "#112 tank shot volume follows target distance (regression from J-100 tankreport_v66: the impact cue is heard from where the shell lands, so your own shot at a far target is quieter). On: a shot fired within 40 m of the listener (your own tank) keeps the shooter's gain for its impact cue; other tanks' shots keep J-100's landing rule. Off: V67S4c. Diagnosis from the code (not listened to).",
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index df2f8564..1c608d43 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -2272,15 +2272,6 @@
+     "data/v67/dropin.json"
+    ]
+   },
+-  "dropmode_npc_v65": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 65,
+-   "default": true,
+-   "expires": 68,
+-   "files": [
+-    "data/v65/dropmode/modes.json"
+-   ]
+-  },
+   "dropmode_v65": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 65,
+@@ -3127,15 +3118,6 @@
+     "data/v70/g19fix.json"
+    ]
+   },
+-  "focus_flash_v52": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 52,
+-   "default": true,
+-   "expires": 55,
+-   "files": [
+-    "data/ui/ui_v52.json"
+-   ]
+-  },
+   "focus_spread_v52": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 52,
+@@ -5639,15 +5621,6 @@
+     "data/combat/weapons_v54.json"
+    ]
+   },
+-  "rclick_jump_v55": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 55,
+-   "default": true,
+-   "expires": 58,
+-   "files": [
+-    "data/orders/orders_v55.json"
+-   ]
+-  },
+   "react_v571": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 57,
+@@ -5972,15 +5945,6 @@
+     "data/v66/gunlook.json"
+    ]
+   },
+-  "rotate_handle_v55": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 55,
+-   "default": true,
+-   "expires": 58,
+-   "files": [
+-    "data/ui/ui_v55.json"
+-   ]
+-  },
+   "rotorspool_v68": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 68,
+@@ -7394,15 +7358,6 @@
+     "data/v68/pt66.json"
+    ]
+   },
+-  "tacpoi_v67": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 67,
+-   "default": true,
+-   "expires": 70,
+-   "files": [
+-    "data/v67/s4fix.json"
+-   ]
+-  },
+   "tacsort_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+diff --git a/fps/v67/s4fix/s4fix.gd b/fps/v67/s4fix/s4fix.gd
+index 4e518579..d9d4d3fb 100644
+--- a/fps/v67/s4fix/s4fix.gd
++++ b/fps/v67/s4fix/s4fix.gd
+@@ -34,7 +34,7 @@ static func _data() -> Dictionary:
+ 
+ 
+ static func force_v66() -> void:
+-	for k in ["tacpoi_v67", "tankvol_v67", "bullrange_v67", "tacbox_v67", "hoverdrop_v67", "gearfast_v67", "tacmodels_v67", "onereticle_v67", "doorturn_v67", "enginehold_v67", "splashup_v67", "zkeep_v67", "zkeep2_v67"]:
++	for k in ["tankvol_v67", "bullrange_v67", "tacbox_v67", "hoverdrop_v67", "gearfast_v67", "tacmodels_v67", "onereticle_v67", "doorturn_v67", "enginehold_v67", "splashup_v67", "zkeep_v67", "zkeep2_v67"]:
+ 		_flags[k] = false
+ 
+ 
+@@ -43,10 +43,10 @@ static func reset() -> void:
+ 	_d = {}
+ 
+ 
+-## #120: a POI's height for the tacmap hover text (tacpoi_v67: a null y -> the ground there; off: float(y) as V67S4c, which errors on null)
++## #120: a POI's height for the tacmap hover text (a null y -> the ground there; tacpoi_v67 folded on)
+ static func poi_y(p: Dictionary, ground: float) -> float:
+ 	var y = p.get("y", 0.0)
+-	if flag("tacpoi_v67") and y == null:
++	if y == null:
+ 		return ground
+ 	return float(y)
+ 
+diff --git a/sim/operational/orders_v55/loader.gd b/sim/operational/orders_v55/loader.gd
+index 53b148fa..07bb758b 100644
+--- a/sim/operational/orders_v55/loader.gd
++++ b/sim/operational/orders_v55/loader.gd
+@@ -3,16 +3,15 @@ extends RefCounted
+ 
+ ## V55 L2 ORDERS (S-2026-10-30-V55; Costa 30 Oct, scope items 4 and 5, R-T14-26) -- THE ONLY READER OF data/orders/orders_v55.json. By preload.
+ ## Everything here is fiction (a video game: ships and jumps are numbers in a simulation).
++## Always on (folded): a far right-click posts the J jump order; Alt flies; a refused jump flies and says why.
+ ## Play defaults are fixed below. Forcing every flag off restores V54 exactly:
+-##   rclick_jump_v55      a far right-click posts the J jump order; Alt flies; a refused jump flies and says why
+ ##   shift_queue_v55      Shift + right-click queues waypoints (the order queue is sim state, saved with the game)
+ ##   guard_screen_v55    the guard and screen orders on PD ships
+ ## force_v54() is OLDMODEL's put-back; force_one(flag, v) is for gauges.
+ const PATH := "res://data/orders/orders_v55.json"
+-const RCLICK := "rclick_jump_v55"
+ const QUEUE := "shift_queue_v55"
+ const GUARD := "guard_screen_v55"
+-const PLAY_FLAGS := {"rclick_jump_v55": true, "shift_queue_v55": true, "guard_screen_v55": true}
++const PLAY_FLAGS := {"shift_queue_v55": true, "guard_screen_v55": true}
+ 
+ static var _doc: Dictionary = {}
+ static var _read: bool = false
+@@ -44,7 +43,7 @@ static func _flag(k: String) -> bool:
+ 
+ 
+ static func rclick_on() -> bool:
+-	return _flag(RCLICK)
++	return true
+ 
+ 
+ static func queue_on() -> bool:
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index 5c45a33f..4bf51b41 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -104,7 +104,7 @@ const PUTBACK := [
+ 	{"keys": ["jump_hold_v55", "route_jump_v55", "craft_reach_v55", "jump_area_v55", "trip_estimate_v55"], "reader": "res://sim/operational/movement/travel_v55/loader.gd", "back": "force_v54", "reset": "reset"},
+ 	# V55 lane ORDERS (S-2026-10-30-V55, L2): the right-click jump, the Shift queue, guard and screen; data/orders/orders_v55.json `v54` block. No golden fixture posts a right-click, a q_append, a guard or a screen order,
+ 	# but a battle replay CAN see them (the order log carries the kinds), so the row is the way back.
+-	{"keys": ["rclick_jump_v55", "shift_queue_v55", "guard_screen_v55"], "reader": "res://sim/operational/orders_v55/loader.gd", "back": "force_v54", "reset": "reset"},
++	{"keys": ["shift_queue_v55", "guard_screen_v55"], "reader": "res://sim/operational/orders_v55/loader.gd", "back": "force_v54", "reset": "reset"},
+ 	# V55_1 lane FLEETINFO (S-2026-10-31-V551, L11): over command takes the admiral's buffs (a fleet over its cap), PD ships guard their fleet's biggest ship by default, the Always show health bars row;
+ 	# data/orders/fleetinfo_v551.json `v55` block. A battle replay CAN see the first two (the hulls' x7_rank, the guard_screen_v55 records), so the row is the way back.
+ 	{"keys": ["over_command_v551", "guard_default_v551", "health_bars_setting_v551", "guard_spread_v551"], "reader": "res://sim/operational/fleetinfo_v551/loader.gd", "back": "force_v55", "reset": "reset"},
+@@ -313,7 +313,7 @@ const PUTBACK := [
+ 	{"keys": ["survdrop_v67"], "reader": "res://fps/v67/survdrop/survdrop.gd", "back": "force_v66", "reset": "reset"},
+ 	# V67S4e SURVPAD (data/v67/survpad.json, Costa 14:06Z; OFF in the file, ON in the S4e bats): put back = the V67S4c craft rows, the hangar pads at y 0, 0 start points
+ 	{"keys": ["survclear_v67", "survpad_v67", "survcredits_v67"], "reader": "res://fps/v67/survpad/survpad.gd", "back": "force_v66", "reset": "reset"},
+-	{"keys": ["tacpoi_v67", "tankvol_v67", "bullrange_v67", "tacbox_v67", "hoverdrop_v67", "gearfast_v67", "tacmodels_v67", "onereticle_v67", "doorturn_v67", "enginehold_v67", "splashup_v67", "zkeep_v67", "zkeep2_v67"], "reader": "res://fps/v67/s4fix/s4fix.gd", "back": "force_v66", "reset": "reset"},   ## V67S4e tracker fixes (data/v67/s4fix.json; Claude2 5 Dec): off = V67S4c
++	{"keys": ["tankvol_v67", "bullrange_v67", "tacbox_v67", "hoverdrop_v67", "gearfast_v67", "tacmodels_v67", "onereticle_v67", "doorturn_v67", "enginehold_v67", "splashup_v67", "zkeep_v67", "zkeep2_v67"], "reader": "res://fps/v67/s4fix/s4fix.gd", "back": "force_v66", "reset": "reset"},   ## V67S4e tracker fixes (data/v67/s4fix.json; Claude2 5 Dec): off = V67S4c
+ 	# V67S4b FLIGHT (data/v67/flightctl.json; both OFF in the file; flightctl ON in every S4b bat, bombardlag stays OFF): put back = V67S3 controls and the old open-air test
+ 	{"keys": ["flightctl_v67", "bombardlag_v67"], "reader": "res://fps/v67/flightctl/flightctl.gd", "back": "force_v66", "reset": "reset"},
+ 	{"keys": ["beetleguns_v67", "beamlock_v67"], "reader": "res://fps/v67/beetleguns/beetleguns.gd", "back": "force_v66", "reset": "reset"},
+@@ -411,9 +411,9 @@ const EXEMPT := [
+ 	{"keys": ["keys_v551", "one_voice_v551", "one_clock_v551", "esc_ladder_v551"],
+ 		"why": "V55_1 L5 KEYS (data/ui/keys_v551.json, read by client/hud/keys_v551/loader.gd): the key table both views read, Feedback.say's words, place and time, the campaign clock as the one clock (a watched board follows economy.speed) and the Esc ladder. Input and presentation only: nothing in sim/ reads the file, no battle replay can see it (off = V55's key handlers, toasts, two clocks and ladders exactly: REACH_KEYS_V551 / REACH_ONE_VOICE_V551 / REACH_ONE_CLOCK_V551 / REACH_ESC_LADDER_V551=off; KEYMAP, ONEVOICE, ONECLOCK and ESCLADDER's controls). The ten hashes run once with them ON: nothing moves"},
+ 	# V55 lane FIXES (S-2026-10-30-V55, L9; items 3, 9, 10): Esc on the galaxy map, the bench's rotate handle, the Epoch silhouettes, the V55 Tests list
+-	{"keys": ["esc_galaxy_v55", "rotate_handle_v55", "silhouette_v55", "tests_menu_v55"],
++	{"keys": ["esc_galaxy_v55", "silhouette_v55", "tests_menu_v55"],
+ 		"why": "V55 L9 FIXES (data/ui/ui_v55.json, data/ui/tests_menu_v55.json): the Esc menu's layer going back to the end of the root after an app restart (client/hud/esc_menu.gd), the bench's rotate handle taking a press while a row is armed (client/bench/arena/placer.gd), the shield canopy bridge replacing a node made for another hull (client/shields/x14_bridge.gd) and the V55 Tests list are client presentation and input, read by client/hud/ui_v55/loader.gd and client/front_door/loader.gd; nothing in sim/ reads them, so no replay can see them (off = V54: UiV55.force_v54() and Tests.force_v54(); ESCGALAXY's OFF arm, ROTHANDLE's and NOSILHOUETTE's v54 controls and TESTSV55's OFF arm prove the off paths)"},
+-	{"keys": ["tests_menu_v52", "esc_menu_v52", "hull_number_v52", "focus_flash_v52", "over_command_pause_v52", "fleet_flag_hover_v52", "bench_clean_v52", "order_icons_v52"],
++	{"keys": ["tests_menu_v52", "esc_menu_v52", "hull_number_v52", "over_command_pause_v52", "fleet_flag_hover_v52", "bench_clean_v52", "order_icons_v52"],
+ 		"why": "V52 L8 UI (data/ui/tests_menu_v52.json, data/ui/ui_v52.json): the grouped Tests cards, the Esc menu rows, the ship box's hull number, the focus order's flash, the over-command clock, the fleet-flag hover card, the bench headers/log and the order icons are client presentation, read by client/front_door/tests_menu.gd and client/hud/ui_v52/loader.gd; nothing in sim/ reads them, so no replay can see them (off = V51: Tests.force_v51() and UiV52.force_v51(); TESTSGROUPS' OFF arm, ESCROUTE's ROWS arm, HULLNUM's OFF arm, FOCUSFLASH's control and UIFIXES' control prove the off paths)"},
+ 	# V53 lane SANDBOX (L1) also wrote a row for balance_bench_x28 / defence_pivot_x28i2 / defence_orders_x28i2; the lead kept D-V53-11's rows above (one row per key).
+ 	{"keys": ["arc_groups_v53", "dev_view_v53", "space_pause_v53", "no_keep_v53"],
+@@ -847,9 +847,6 @@ const EXEMPT := [
+ 	# V65 DROPMODE (S-2026-11-25-V65): the dropship HOVER / FLIGHT modes.
+ 	{"keys": ["dropmode_v65"],
+ 		"why": "V65 DROPMODE (data/v65/dropmode/modes.json, read by fps/v65/dropmode/loader.gd): the player's dropship HOVER / FLIGHT modes, the Z toggle and the wing / engine tilt (hooks in fps/actors/dropship/controller.gd, fps/systems/input_router.gd, fps/ui/hud.gd); first-person only, no reader in sim/ or client/ (off = V64: REACH_DROPMODE_V65=off, gauged by DROPMODE-OFF)"},
+-	# dropmode_npc_v65 SHIPS ON and sim/ reads it (sim/v65/dropmode/loader.gd; sim/merge021/flight3d.gd vtol_step caps a Spirit wave dropship's speed and acceleration; sim/merge02/wave.gd marks the r7 interior route en route). Handled like r7wave_v63 / r7wave_v65 above, an EXEMPT row, not a PUTBACK: both readers run only for a Spirit wave on the board (the merge02_wave command and the director), which no fixture OLDMODEL replays issues, so the V35/V36 replays never reach the code. A PUTBACK would need a force_/reset pair in the sim loader to change nothing. What measures it instead: the ten golden hashes with the switch ON (V65 fold, bash tools/v64_hashes.sh v65fold_dm shared: 6/6 fixtures, live, traffic, fleets, econ equal golden) and the lane's own gauges (DROPMODE-NPCWAVE, its ignore control, DROPMODE-OFF).
+-	{"keys": ["dropmode_npc_v65"],
+-		"why": "V65 DROPMODE NPC (data/v65/dropmode/modes.json flags): the sim-flown Spirit wave dropships fly the HOVER / FLIGHT profiles (sim/v65/dropmode/loader.gd, hooks in sim/merge021/flight3d.gd and sim/merge02/wave.gd). SIM-READ, ships ON: exempt only because the wave director is not run by any fixture OLDMODEL replays (no merge02_wave command), the same ground as r7wave_v63; golden hashes unmoved with it on (off = V64: REACH_DROPMODE_NPC_V65=off, gauged by DROPMODE-NPCWAVE and its ignore control)"},
+ ]
+ 
+ var checks := 0
+diff --git a/tests/test_sw2d_fold.gd b/tests/test_sw2d_fold.gd
+index d7a44240..3c5878dc 100644
+--- a/tests/test_sw2d_fold.gd
++++ b/tests/test_sw2d_fold.gd
+@@ -23,7 +23,7 @@ func _initialize() -> void:
+ 		"sabre_m02", "shots_m02", "sof_canon_m02", "sof_r7_v61",
+ 		"soldiers_m02", "soldierwarm_v572", "wave_m02", "bansheewave_v59",
+ 		"escorthull_v59", "arrival_orders_v59", "escort_ward_v59", "member_join_v59",
+-		"dropmode_npc_v65", "dropmode_v65", "hierophant_bays_v53", "ors_shield_v53",
++		"dropmode_v65", "hierophant_bays_v53", "ors_shield_v53",
+ 		"outpost_mounts_v53", "defence_orders_x28i2", "defence_pivot_x28i2", "guard_default_v551",
+ 		"guard_spread_v551", "health_bars_setting_v551", "over_command_v551", "coarse_pace_v56",
+ 		"fleet_pace_v56", "guard_close_v56", "guard_spread_v56", "guard_standing_v56",
+@@ -34,7 +34,7 @@ func _initialize() -> void:
+ 		"hull_collision_v52", "watched_trip_v53", "adopt_on_order_v54", "anchor_follow_v54",
+ 		"converge_v54", "face_first_v54", "trip_open_v54",
+ 		"craft_reach_v55", "jump_area_v55", "jump_hold_v55", "route_jump_v55",
+-		"trip_estimate_v55", "guard_screen_v55", "rclick_jump_v55", "shift_queue_v55",
++		"trip_estimate_v55", "guard_screen_v55", "shift_queue_v55",
+ 		"plan_budget_v54", "bench_threaded_v53", "coarse_types_v551", "unwatched_orders_v551",
+ 		"no_tracer_v54", "fleet_marker_select_v49", "galaxy_pan_v49", "route_on_click_v49",
+ 		"shake_v49", "ship_panel_v49", "ui_scale_v49", "belt_box_v50",
+@@ -97,7 +97,6 @@ func _initialize() -> void:
+ 	_check("escort_ward_v59", reader.flag("escort_ward_v59"), true)
+ 	_check("member_join_v59", reader.flag("member_join_v59"), true)
+ 	reader = load("res://sim/v65/dropmode/loader.gd")
+-	_check("dropmode_npc_v65", reader.flag("dropmode_npc_v65"), true)
+ 	_check("dropmode_v65", reader.flag("dropmode_v65"), true)
+ 	reader = load("res://sim/operational/combat/binds_v53/loader.gd")
+ 	_check("hierophant_bays_v53", reader.doc()["flags"]["hierophant_bays_v53"], true)
+@@ -157,7 +156,6 @@ func _initialize() -> void:
+ 	_check("trip_estimate_v55", reader.doc()["flags"]["trip_estimate_v55"], true)
+ 	reader = load("res://sim/operational/orders_v55/loader.gd")
+ 	_check("guard_screen_v55", reader.doc()["flags"]["guard_screen_v55"], true)
+-	_check("rclick_jump_v55", reader.doc()["flags"]["rclick_jump_v55"], true)
+ 	_check("shift_queue_v55", reader.doc()["flags"]["shift_queue_v55"], true)
+ 	reader = load("res://sim/operational/pathing/budget_v54/loader.gd")
+ 	_check("plan_budget_v54", reader.doc()["flags"]["plan_budget_v54"], true)
+@@ -240,4 +238,4 @@ func _initialize() -> void:
+ 	reader.reset()
+ 	_check("reset", reader.watched_on(), true)
+ 	print("SW2D checked=", checked, " failed=", failed)
+-	quit(1 if failed or checked != 139 else 0)   # 143 -> 142: weave_v58 (CRV04 FOLD1); -> 139: R2K batch 2 group 2
++	quit(1 if failed or checked != 137 else 0)   # 143 -> 142: weave_v58 (CRV04 FOLD1); -> 137: R2K batch 2 groups 2-3
+diff --git a/tests/v52/test_focusflash.gd b/tests/v52/test_focusflash.gd
+index e1cb1c8a..3f1a3130 100644
+--- a/tests/v52/test_focusflash.gd
++++ b/tests/v52/test_focusflash.gd
+@@ -5,7 +5,7 @@ extends SceneTree
+ ## target together are ONE flash; a ship's own automatic pick (its `target`, not an order) is not one.
+ ## Everything here is fiction (a video game). The real view: client/main.tscn on `venator`, non-threaded, as ORDERCLICK.
+ ##
+-##   godot --headless --path . --script res://tests/v52/test_focusflash.gd [-- --control=ring]
++##   godot --headless --path . --script res://tests/v52/test_focusflash.gd
+ ##
+ ##   SHAPE    the flash curve: three separate peaks across 3 s, dark between them, nothing at 3.0 s and after.
+ ##   PLAYER   the player's right-click focus (two Venators on the Lucrehulk): the view notices ONE order, the target draws
+@@ -16,7 +16,6 @@ extends SceneTree
+ ##            apply_order "focus" on a few ships): one new flash, three arcs; and a binding one draws too.
+ ##   AUTO     a ship's own automatic pick (its `target` changes, its `focus_target` does not) and a focus CLEARED: neither
+ ##            starts a flash.
+-## Control `--control=ring`: V51's lasting ring and badge (focus_flash_v52 off) -> PLAYER and AFTER red.
+ 
+ const FocusFlash := preload("res://client/render/focus_flash.gd")
+ const UiV52 := preload("res://client/hud/ui_v52/loader.gd")
+@@ -48,8 +47,6 @@ func _initialize() -> void:
+ 			control = String(a).trim_prefix("--control=")
+ 	print("--- tests/v52 -- FOCUSFLASH: the focus order's three-arc acknowledgement (R-V52K-6)%s ---" % (("  [CONTROL %s]" % control) if control != "" else ""))
+ 	UiV52.reset()
+-	if control == "ring":
+-		UiV52.force("focus_flash_v52", false)
+ 	FocusFlash.clock_override = base
+ 	main_node = load("res://client/main.tscn").instantiate()
+ 	main_node.scenario = "venator"
+diff --git a/tests/v55/test_rclickjump.gd b/tests/v55/test_rclickjump.gd
+index 23b46a5e..c7c0ca18 100644
+--- a/tests/v55/test_rclickjump.gd
++++ b/tests/v55/test_rclickjump.gd
+@@ -12,8 +12,7 @@ extends SceneTree
+ ##            own wording, the J key's: "... is not ready ...")
+ ##   MULTI    two ships selected, one far click: both charge the SAME jump (one group), neither holds a flight plan
+ ## CONTROLS  --control=fly   V54's always-fly (OrdersV55C.control_always_fly): FAR and MULTI red
+-##           --control=v54   rclick_jump_v55 off (the put-back): FAR and MULTI red
+-##   godot --headless --path . --script res://tests/v55/test_rclickjump.gd [-- --control=fly | --control=v54]
++##   godot --headless --path . --script res://tests/v55/test_rclickjump.gd [-- --control=fly]
+ ## Verdict: "RCLICKJUMP: all N passed" / "RCLICKJUMP: k FAILED (...)".
+ 
+ const Lib := preload("res://tests/v55/orders_lib.gd")
+@@ -41,7 +40,7 @@ func _initialize() -> void:
+ 	for a in OS.get_cmdline_user_args():
+ 		if String(a).begins_with("--control="):
+ 			control = String(a).substr(10)
+-	if control not in ["", "fly", "v54"]:
++	if control not in ["", "fly"]:
+ 		print("RCLICKJUMP: unknown control '%s'" % control)
+ 		quit(2)
+ 		return
+@@ -49,8 +48,6 @@ func _initialize() -> void:
+ 	Data.reset()
+ 	MJ.reset()
+ 	MJ.force(true)
+-	if control == "v54":
+-		Data.force_v54()
+ 	OrdersC.control_always_fly = control == "fly"
+ 	main_node = load("res://client/main.tscn").instantiate()
+ 	main_node.scenario = "main"
+diff --git a/tests/v55/test_rothandle.gd b/tests/v55/test_rothandle.gd
+index 2ba9abde..98dff3f6 100644
+--- a/tests/v55/test_rothandle.gd
++++ b/tests/v55/test_rothandle.gd
+@@ -7,7 +7,7 @@ extends "res://tests/v54/bench_base.gd"
+ ## handle at the pointer: the handle "followed" him. V55: the handle takes the press first (and no stamp preview draws over it).
+ ## Everything here is fiction (a video game).
+ ##
+-##   godot --headless --path . --script res://tests/v55/test_rothandle.gd [-- --control=v54]
++##   godot --headless --path . --script res://tests/v55/test_rothandle.gd
+ ##
+ ## ARMS (real mouse events through the viewport; a placed Covenant outpost, which turns)
+ ##   STAY     with the structure selected, the pointer moved to five other points: the handle's screen position does not change
+@@ -17,7 +17,6 @@ extends "res://tests/v54/bench_base.gd"
+ ##   FOLLOW   with a row armed, stamp, move the pointer away: the handle stays on the stamped structure (not at the pointer)
+ ##   STAMP    with a row armed a click on empty field still stamps (the tool is not broken by the fix)
+ ##   GHOST    with a row armed, the stamp preview is not drawn while the pointer is on the handle, and is drawn on other field points
+-## Control `--control=v54` (the switch off, V54's press): ARMED, GHOST red (the press stamps a copy; no turn).
+ 
+ const UiV55 := preload("res://client/hud/ui_v55/loader.gd")
+ 
+@@ -51,8 +50,6 @@ func _drag_handle(pl, quarter: float = PI * 0.5) -> void:
+ 
+ 
+ func _arms() -> void:
+-	if control == "v54":
+-		UiV55.force_v54()
+ 	await _open_bench(false)
+ 	var pl = _placer()
+ 	var c := _field_centre()
+diff --git a/tests/v65/dropmode/test_npc_wave.gd b/tests/v65/dropmode/test_npc_wave.gd
+index 1a46a64d..6fd5e0aa 100644
+--- a/tests/v65/dropmode/test_npc_wave.gd
++++ b/tests/v65/dropmode/test_npc_wave.gd
+@@ -8,9 +8,8 @@ extends SceneTree
+ ##   NPC-FLIGHT  en route (a FLIGHT state) it flies at least 1.5 x its hover top (it really is in forward flight)
+ ##   NPC-SMOOTH  no speed change over (flight accel + vertical accel + 1) m/s^2 in one tick anywhere (the mode never snaps a velocity)
+ ##   NPC-LANDS   at least 2 dropships reach the pad with the doors open (legacy open / unloaded) inside the run: the wave still delivers
+-## Red control: --control=ignore (dropmode_npc_v65 off: the NPCs ignore the mode) must turn NPC-HOVER red.
+ ## Prints NOTE lines with the time of the first landing and the HOVER-state speeds, and `DROPMODE-NPCWAVE: PASS|FAIL`.
+-##   godot --headless --script res://tests/v65/dropmode/test_npc_wave.gd -- [--secs=300] [--control=ignore]
++##   godot --headless --script res://tests/v65/dropmode/test_npc_wave.gd -- [--secs=300]
+ 
+ const Lib := preload("res://tests/merge02/wave_lib.gd")
+ const DM := preload("res://sim/v65/dropmode/loader.gd")
+@@ -30,10 +29,6 @@ func _initialize() -> void:
+ 			secs = float(s.trim_prefix("--secs="))
+ 		elif s.begins_with("--control="):
+ 			control = s.trim_prefix("--control=")
+-	if control == "ignore":
+-		DM.override["dropmode_npc_v65"] = false
+-	elif OS.get_environment("REACH_DROPMODE_NPC_V65") == "":
+-		DM.override["dropmode_npc_v65"] = true   # the gauge measures the NPC mode itself (the switch ships OFF: R7TRACK)
+ 	_run.call_deferred()
+ 
+ 
+@@ -114,7 +109,7 @@ func _run() -> void:
+ 				R["hover_over"] = maxf(float(R["hover_over"]), spd - top)
+ 	Lib.run(sim, secs, cb)
+ 	var fa := float(_prof("spirit", "flight").get("accel_ms2", 12.0)) + 6.0 + 1.0
+-	print("NOTE switch dropmode_npc_v65 %s; dropships %d; into the bay (uid: s) %s; on the pad, doors open (uid: s) %s" % [str(true), spirits.size(), str(R["inbay"]), str(R["landed"])])
++	print("NOTE dropmode NPC (folded on) %s; dropships %d; into the bay (uid: s) %s; on the pad, doors open (uid: s) %s" % [str(true), spirits.size(), str(R["inbay"]), str(R["landed"])])
+ 	print("NOTE fastest per HOVER state (m/s): %s; en route fastest %s" % [str(R["hover_states"]), str(R["flight_max"])])
+ 	_check("NPC-HOVER", int(R["hover_n"]) > 600 and float(R["hover_over"]) <= 0.5 and float(R.get("hover_acc_over", 0.0)) <= 0.5, "%d settled HOVER samples; most over the hover top %.2f m/s (<= 0.5); hardest horizontal push while hovering %.1f m/s^2 at %s, most over its own craft's hover accel %.2f (<= 0.5)" % [R["hover_n"], R["hover_over"], R["hover_acc"], R["hover_acc_at"], float(R.get("hover_acc_over", 0.0))])
+ 	var fl_ok := true
+diff --git a/tests/v67s4_fix/probe_s4fix.gd b/tests/v67s4_fix/probe_s4fix.gd
+index f0bca8b4..384fe6ed 100644
+--- a/tests/v67s4_fix/probe_s4fix.gd
++++ b/tests/v67s4_fix/probe_s4fix.gd
+@@ -1,15 +1,13 @@
+ extends SceneTree
+ ## V67S4e tracker fixes gate (Claude2 L0, 5 Dec 2026). Fiction: a video game. Test code only.
+-## The run's arm (REACH_TACPOI_V67) is applied to every fix here (one ON run, one red run).
++## Red run: REACH_TANKVOL_V67=off (tacpoi_v67 is folded on).
+ ##   S4FIX-TANKVOL #112: your own shot (fired 12 m from the listener) gets the same impact gain for a target at 50 m and at 800 m. Red: off -> J-100's landing gain differs.
+-##   S4FIX-TACPOI  #120: every desert POI's tacmap hover height is a number (the three null-y POIs read the ground). Red: REACH_TACPOI_V67=off -> float(null) errors.
++##   S4FIX-TACPOI  #120: every desert POI's tacmap hover height is a number (the three null-y POIs read the ground). (folded on; no off arm left).
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const S4Fix := preload("res://fps/v67/s4fix/s4fix.gd")
+ 
+ 
+ func _initialize() -> void:
+-	if OS.get_environment("REACH_TACPOI_V67") != "" and OS.get_environment("REACH_TANKVOL_V67") == "":
+-		OS.set_environment("REACH_TANKVOL_V67", OS.get_environment("REACH_TACPOI_V67"))
+ 	var TR = load("res://fps/v66/tankreport/loader.gd")
+ 	var gs := []
+ 	for land in [50.0, 800.0]:
+@@ -29,5 +27,5 @@ func _initialize() -> void:
+ 		else:
+ 			print("S4FIX poi %s y %.1f" % [nm, y])
+ 	var ok := nulls > 0 and bad == 0 and tv_ok
+-	print("S4FIX-TACPOI: %s  %d POIs, %d with y null, %d without a height (switch %s)" % ["PASS" if ok else "FAIL", Terrain.pois().size(), nulls, bad, S4Fix.flag("tacpoi_v67")])
++	print("S4FIX-TACPOI: %s  %d POIs, %d with y null, %d without a height" % ["PASS" if ok else "FAIL", Terrain.pois().size(), nulls, bad])
+ 	quit(0 if ok else 1)
+diff --git a/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat b/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
+index cc69aed3..114a113b 100644
+--- a/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++++ b/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
+@@ -159,7 +159,6 @@ set "REACH_SURVCLEAR_V67=on"
+ set "REACH_SURVPAD_V67=on"
+ set "REACH_SURVCREDITS_V67=on"
+ set "REACH_BOMBERRUNS_V67=on"
+-set "REACH_TACPOI_V67=on"
+ set "REACH_TANKVOL_V67=on"
+ set "REACH_BULLRANGE_V67=on"
+ set "REACH_HOVERDROP_V67=on"
+diff --git a/tools/v70/batenv/play_env.json b/tools/v70/batenv/play_env.json
+index 4133b426..afe9479c 100644
+--- a/tools/v70/batenv/play_env.json
++++ b/tools/v70/batenv/play_env.json
+@@ -625,10 +625,6 @@
+    "REACH_BOMBERRUNS_V67",
+    "on"
+   ],
+-  [
+-   "REACH_TACPOI_V67",
+-   "on"
+-  ],
+   [
+    "REACH_TANKVOL_V67",
+    "on"

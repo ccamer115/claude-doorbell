@@ -1,0 +1,1 @@
+2026-12-14 16:20Z Q28 n52 DONE (gear_fast #104 stowed Trebuchet gear at any height >25 m/s or FLIGHT; gearlow_v70: no auto-retract under 10 m clearance; gauge 0/37 on, 18/37 red off; crash = hull contact, PC row owed) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/n52/
