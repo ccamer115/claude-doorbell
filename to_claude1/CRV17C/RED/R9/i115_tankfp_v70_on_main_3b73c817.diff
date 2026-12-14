@@ -1,0 +1,228 @@
+diff --git a/data/v70/tankfp.json b/data/v70/tankfp.json
+new file mode 100644
+index 00000000..abf01633
+--- /dev/null
++++ b/data/v70/tankfp.json
+@@ -0,0 +1,17 @@
++{
++ "_doc": "V70 TANKFP (RED i115 'Tank first-person gunner view', Claude2 cloud, 14 Dec 2026). Reader fps/v70/tankfp/tankfp.gd. Before: only the Bull (scorpion, tankcam_v67), the Bison (grizzly, bisoncam_v70) and the Tortoise (elephant, tortfix_v70) have a tankcam row; every other tank's V in its gun seat is bfcam's generic turret sight at the turret-local eye [0, 1.2, 0.4], which sits inside a big turret (the Bison's n69 case: you look through the back of the gun). On: each id in 'ids' with no row of its own gets one built from its own drawn turret, the first time it is asked: up_m = the turret's drawn top above its yaw axis + clear_m (the Bull's 1.28 m), barrel_centre on (eye between the muzzles), the rest from 'base'. So V = the Bull's gunner view on the barrel and third person sits above the turret on the gun's aim line. Camera only: turret, gun, shell, input untouched. Env REACH_TANKFP_V70=on|off wins; PLAY_SAFE sets off. Fiction: a video game.",
++ "flags": {"tankfp_v70": true},
++ "values": {
++  "ids": ["rhino"],
++  "ids_pending": ["cobra"],
++  "_ids_doc": "The turret tanks with no row yet whose gauge passes: Rhino (all 13 rows PASS in the cloud on 3b73c817). ids_pending (not served): cobra = the Badger: its R5 model's siege-deploy boxes cover every spot on the barrel (no clear eye), and the game draws the Badger R10 model, which the cloud does not have; add it to ids after a laptop/PC still check. The Amalgam Wraith is left out: its gun is a mortar (the barrel view is 10 deg off the lob). Not the AA vehicles (Wolverine, AA Wraith: their 'barrel' node is the AA turret, 43 deg off the bore) nor Warthog/Ghost guns.",
++  "clear_m": 1.28,
++  "min_up_m": 2.4,
++  "max_up_m": 8.0,
++  "fit_up_max_m": 0.75,
++  "fit_bucket_deg": 2.0,
++  "_fit_doc": "The barrel eye starts at base barrel_along / barrel_up_m and moves out along the barrel (0.05 steps to 0.95) and up (0.05 steps to fit_up_max_m, inside the 0.8 m bore-line bar of the tankcam gauge) to the first spot inside no drawn mesh box of the vehicle. Measured once per vehicle.",
++  "base": {"rest_pitch_deg": 4.0, "arm_m": 0.0, "barrel_along": 0.35, "barrel_up_m": 0.45, "fp_fov": 70.0, "barrel_centre": true},
++  "_base_doc": "GUESS D-TFP-1 (unratified, same as the Bull/Bison rows): arm_m 0 = keep the vehicle's own arm."
++ }
++}
+diff --git a/fps/v67/tankcam/tankcam.gd b/fps/v67/tankcam/tankcam.gd
+index 96166c05..72c7493d 100644
+--- a/fps/v67/tankcam/tankcam.gd
++++ b/fps/v67/tankcam/tankcam.gd
+@@ -21,6 +21,7 @@ const Seats := preload("res://fps/v66/bfflight/seats.gd")
+ const ShellKill := preload("res://fps/v66/l2feel/shellkill.gd")
+ const BisonCamV70 := preload("res://fps/v70/bisoncam/bisoncam.gd")   # V70 BISONCAM (bisoncam_v70)
+ const TortFixV70 := preload("res://fps/v70/tortfix/tortfix.gd")   # V70 TORTFIX (tortfix_v70)
++const TankFpV70 := preload("res://fps/v70/tankfp/tankfp.gd")   # V70 TANKFP (tankfp_v70, RED i115)
+ 
+ static var _data = null
+ static var _on := -1
+@@ -66,6 +67,8 @@ static func row(v) -> Dictionary:
+ 		var r70: Dictionary = BisonCamV70.row(String(v.actor_id))   # V70 BISONCAM (bisoncam_v70, G19 n69): the Bison's row; off: {}
+ 		if r70.is_empty():
+ 			r70 = TortFixV70.row(String(v.actor_id))   # V70 TORTFIX (tortfix_v70, G19 n62): the Tortoise's row; off: {}
++		if r70.is_empty():
++			r70 = TankFpV70.row(v)   # V70 TANKFP (tankfp_v70, RED i115): every other listed tank, built from its own turret; off: {}
+ 		return r70
+ 	return rows.get(String(v.actor_id), {})
+ 
+@@ -143,6 +146,7 @@ static func barrel(d, _dt: float) -> bool:
+ 		return false
+ 	var v = d.target
+ 	var r := row(v)
++	TankFpV70.refit(v, r)   # V70 TANKFP (RED i115): a built row's eye spot follows the gun's elevation (off / other rows: nothing)
+ 	var b: Node3D = v.barrel_node
+ 	var bx: Transform3D = b.global_transform
+ 	var mz: Vector3 = Vector3(0.0, 0.0, 4.0)   # no muzzle marker: 4 m along the bore (Astra's +Z)
+diff --git a/fps/v70/tankfp/tankfp.gd b/fps/v70/tankfp/tankfp.gd
+new file mode 100644
+index 00000000..dba699d4
+--- /dev/null
++++ b/fps/v70/tankfp/tankfp.gd
+@@ -0,0 +1,157 @@
++## V70 TANKFP (tankfp_v70; RED i115 "Tank first-person gunner view", Claude2 cloud 14 Dec 2026). Fiction: a video game.
++## Read step (3b73c817): fps/v67/tankcam/tankcam.gd gives the Bull's views (third person straight above the turret, V = the gunner's eye on the barrel)
++## only to vehicles with a row: scorpion (data/v67/tankcam.json), grizzly (bisoncam_v70), elephant (tortfix_v70). Every other tank in its gun seat gets
++## bfcam_v66's generic turret sight at turret-local [0, 1.2, 0.4]: inside a turret taller than ~1.3 m, so you see the back faces of your own gun (n69).
++## On: tankcam.row() asks row(v) here last; for an id in data/v70/tankfp.json values.ids with no row, a row is built once per vehicle from its own drawn
++## turret (the top of every mesh under turret_node, measured along the hull's up axis from the turret's yaw axis) + clear_m. Camera only.
++## Env REACH_TANKFP_V70=on|off wins over the data flag. Gauge tests/v70tankfp/tankfp.gd; red = REACH_TANKFP_V70=off.
++extends RefCounted
++
++const PATH := "res://data/v70/tankfp.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++static var _cache := {}       ## vehicle instance id -> row
++static var stats := {"built": 0, "served": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func _val(k: String, dflt):
++	return (_data().get("values", {}) as Dictionary).get(k, dflt)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_TANKFP_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("tankfp_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	_d = null
++	_cache = {}
++
++
++## tankcam row(), after its own rows, bisoncam and tortfix: a built row for a listed tank ({} when off, not listed or no turret/barrel)
++static func row(v) -> Dictionary:
++	if not on() or v == null or not is_instance_valid(v) or v.get("actor_id") == null:
++		return {}
++	if not (_val("ids", []) as Array).has(String(v.actor_id)):
++		return {}
++	var key: int = (v as Object).get_instance_id()
++	if _cache.has(key):
++		stats.served = int(stats.served) + 1
++		return _cache[key]
++	var t = v.get("turret_node")
++	if not (t is Node3D) or not (v.get("barrel_node") is Node3D):
++		return {}
++	var top := turret_top(v as Node3D, t as Node3D)
++	if top <= 0.0:
++		return {}
++	var r: Dictionary = (_val("base", {}) as Dictionary).duplicate()
++	r["up_m"] = clampf(top + float(_val("clear_m", 1.28)), float(_val("min_up_m", 2.4)), float(_val("max_up_m", 8.0)))
++	r["built_top_m"] = top
++	_fit_eye(v as Node3D, r)
++	_cache[key] = r
++	stats.built = int(stats.built) + 1
++	return r
++
++
++## the drawn turret's top above its yaw axis, along the hull's up axis (0 = nothing drawn under the turret)
++static func turret_top(v: Node3D, t: Node3D) -> float:
++	var up: Vector3 = v.global_basis.y.normalized()
++	var o: Vector3 = t.global_position
++	var best := -INF
++	var stack: Array = [t]
++	while not stack.is_empty():
++		var n: Node = stack.pop_back()
++		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
++			var mi := n as MeshInstance3D
++			var bb: AABB = mi.get_aabb()
++			for i in 8:
++				best = maxf(best, up.dot(mi.global_transform * bb.get_endpoint(i) - o))
++		for c in n.get_children():
++			stack.append(c)
++	return best if best > -INF else 0.0
++
++
++## The barrel eye (tankcam barrel(): bx * (mz.x, mz.y + up, mz.z * along), mz = the muzzles' centre in the barrel frame) is put at the first spot along
++## the barrel, from base barrel_along outward, and the lowest height from base barrel_up_m up to fit_up_max_m, that is inside no drawn mesh box of the
++## vehicle (a big turret's box holds the Bull's 0.35 / 0.45 spot: you would see your own gun from inside). Measured once, at the pose the row is built in.
++## tankcam barrel(), every first-person frame: the eye spot is measured again when the gun's elevation (barrel vs hull) moves into another
++## fit_bucket_deg band (a part such as a recoil sleeve can sit in front of the eye at one elevation and not at another). Rows not built here: untouched.
++static func refit(v, r: Dictionary) -> void:
++	if not r.has("eye_fit") or not (v is Node3D) or not (v.get("barrel_node") is Node3D):
++		return
++	var fwd: Vector3 = -(v.barrel_node as Node3D).global_basis.z.normalized()
++	var el := asin(clampf(fwd.dot((v as Node3D).global_basis.y.normalized()), -1.0, 1.0))
++	var bucket := int(floor(rad_to_deg(el) / float(_val("fit_bucket_deg", 2.0))))
++	if int(r.get("fit_bucket", 99999)) == bucket:
++		return
++	r["fit_bucket"] = bucket
++	_fit_eye(v as Node3D, r)
++	stats["refits"] = int(stats.get("refits", 0)) + 1
++
++
++static func _fit_eye(v: Node3D, r: Dictionary) -> void:
++	var b = v.get("barrel_node")
++	if not (b is Node3D):
++		return
++	var bx: Transform3D = (b as Node3D).global_transform
++	var mz := Vector3(0.0, 0.0, 4.0)
++	var sum := Vector3.ZERO
++	var n := 0
++	if v.get("muzzle_nodes") is Array:
++		for m in v.muzzle_nodes:
++			if m != null and is_instance_valid(m):
++				sum += bx.affine_inverse() * (m as Node3D).global_position
++				n += 1
++	if n > 0:
++		mz = sum / float(n)
++	var sy := maxf(absf(bx.basis.get_scale().y), 0.001)
++	var boxes: Array = []
++	for mi in v.find_children("*", "MeshInstance3D", true, false):
++		if (mi as MeshInstance3D).mesh != null:
++			boxes.append([(mi as MeshInstance3D).global_transform.affine_inverse(), (mi as MeshInstance3D).get_aabb()])
++	var base: Dictionary = _val("base", {})
++	var a0 := float(base.get("barrel_along", 0.35))
++	var u0 := float(base.get("barrel_up_m", 0.45))
++	var umax := float(_val("fit_up_max_m", 0.75))
++	var a := a0
++	while a <= 0.951:
++		var u := u0
++		while u <= umax + 0.001:
++			var eye: Vector3 = bx * Vector3(mz.x, mz.y + u / sy, mz.z * a)
++			var clear := true
++			for bb in boxes:
++				if (bb[1] as AABB).has_point((bb[0] as Transform3D) * eye):
++					clear = false
++					break
++			if clear:
++				r["barrel_along"] = a
++				r["barrel_up_m"] = u
++				r["eye_fit"] = true
++				if not r.has("fit_logged"):
++					r["fit_logged"] = true
++					print("TANKFP_V70 %s: barrel eye along %.2f up %.2f m (turret top %.2f m)" % [String(v.get("actor_id")), a, u, float(r.get("built_top_m", 0.0))])
++				return
++			u += 0.05
++		a += 0.05
++	if not r.has("fit_logged"):
++		r["fit_logged"] = true
++		print("TANKFP_V70 %s: no clear barrel eye (boxes %d)" % [String(v.get("actor_id")), boxes.size()])
++	r["eye_fit"] = false   # nothing clear on the barrel: the Bull's spot is kept (reported by the gauge)
+diff --git a/tests/v70tankfp/run.sh b/tests/v70tankfp/run.sh
+new file mode 100755
+index 00000000..25c00d19
+--- /dev/null
++++ b/tests/v70tankfp/run.sh
+@@ -0,0 +1,7 @@
++#!/bin/sh
++# V70 TANKFP gauge (RED i115). Reuses the Bull/Bison tankcam gauge (tests/v70bisoncam/probe_bisoncam.gd, 13 rows) on another tank. Fiction: a video game.
++#   ON : TANKCAM_VEH=rhino godot --headless --fixed-fps 60 --path . --script res://tests/v70bisoncam/probe_bisoncam.gd   -> BISONCAMPROBE: PASS (13 rows)
++#   RED: REACH_TANKFP_V70=off with the same command -> CENTRE, INSIDE, FRAME, BARREL, TOGGLE FAIL (bfcam's shoulder pivot and in-turret sight)
++# Needs the real M145D_Rhino_R5.glb (J-20261128-98_models_UNSC.zip) in assets/official/UNSC/vehicles/n21_final_2026-11-24/rhino/.
++G=${GODOT:-godot}
++TANKCAM_VEH=${1:-rhino} $G --headless --fixed-fps 60 --path . --script res://tests/v70bisoncam/probe_bisoncam.gd 2>&1 | grep -E "TANKFP_V70|PASS:|FAIL:|BISONCAMPROBE"

@@ -1,0 +1,214 @@
+diff --git a/data/v70/widefront.json b/data/v70/widefront.json
+new file mode 100644
+index 00000000..f7e90820
+--- /dev/null
++++ b/data/v70/widefront.json
+@@ -0,0 +1,11 @@
++{
++ "_doc": "V70 WIDEFRONT (RED i132 'Wall of fire wide front', first diff, Claude2 cloud 14 Dec 2026; reading of the title: survival's Amalgam come at the firebase on a wide front, as a firing line, not down one funnel). Reader fps/v70/widefront/widefront.gd, hook in fps/v67/survival/ship_pilot.gd _step_out. Before (3b73c817): every landed squad's goal is the firebase centre itself (ship_pilot.gd _step_out), and the ships land on the Spire side within +-150 m of one line, so the squads converge into one column on one bearing. On: each squad gets its own spot on an arc front_r_m from the firebase centre, spread over arc_deg around the bearing it landed on (low-discrepancy order, so a wave fans out left and right), and walks to it; the existing AI fights whatever it sees on the way and from there. Env REACH_WIDEFRONT_V70=on|off wins; PLAY_SAFE sets off. Fiction: a video game.",
++ "flags": {"widefront_v70": true},
++ "values": {
++  "front_r_m": 110.0,
++  "arc_deg": 120.0,
++  "min_gap_m": 25.0,
++  "keep_spots": 12,
++  "_values_doc": "GUESS D-WF-1 (unratified): front_r_m 110 = just outside the AI's 90 m sight of the inner base and inside its 70 m gun range of the outer wall line; arc_deg 120 = a third of the ring faces each wave; min_gap_m: two squads' spots on the arc are never closer than this (the slot is stepped outward along the arc)."
++ }
++}
+diff --git a/fps/v67/survival/ship_pilot.gd b/fps/v67/survival/ship_pilot.gd
+index d48df462..f9c1448b 100644
+--- a/fps/v67/survival/ship_pilot.gd
++++ b/fps/v67/survival/ship_pilot.gd
+@@ -19,6 +19,7 @@ extends RefCounted
+ const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
+ const SurvDrop := preload("res://fps/v67/survdrop/survdrop.gd")   # V67S4b SURVDROP (survdrop_v67): guns, hull, the pilot's chaos, the kill's blasts (off: every call returns at once)
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const WideFrontV70 := preload("res://fps/v70/widefront/widefront.gd")   # V70 WIDEFRONT (widefront_v70, RED i132)
+ const COL_PATH := "user://surv_v67_r10_collision.json"
+ const PATH := "res://data/v67/survival_waves.json"
+ 
+@@ -587,7 +588,7 @@ func _step_out(i: int) -> void:
+ 			sdb = d.spawn("cov_grunt", String(r[1]), wb, atan2(-tb.x, -tb.z), squad, i == 0)
+ 			surv.stats.type_fallbacks = int(surv.stats.get("type_fallbacks", 0)) + 1
+ 		if d.squads.has(squad):
+-			d.squads[squad].goal = Vector3(Fb.x, 0.0, Fb.z)
++			d.squads[squad].goal = WideFrontV70.goal(squad, Fb, wb)   # V70 WIDEFRONT (widefront_v70, RED i132): a spot on the front arc; off: the firebase centre
+ 		if sdb != null:
+ 			surv.stats.troops_landed = int(surv.stats.troops_landed) + 1
+ 		return
+@@ -605,7 +606,7 @@ func _step_out(i: int) -> void:
+ 		sd = d.spawn("cov_grunt", String(r[1]), w, face, squad, i == 0)
+ 		surv.stats.type_fallbacks = int(surv.stats.get("type_fallbacks", 0)) + 1
+ 	if d.squads.has(squad):
+-		d.squads[squad].goal = Vector3(F.x, 0.0, F.z)
++		d.squads[squad].goal = WideFrontV70.goal(squad, F, w)   # V70 WIDEFRONT (widefront_v70, RED i132): a spot on the front arc; off: the firebase centre
+ 	if sd != null:
+ 		surv.stats.troops_landed = int(surv.stats.troops_landed) + 1
+ 
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index 7bf057d4..667668ef 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -212,6 +212,7 @@ static func hold_clock(g: Node, held: bool) -> void:
+ func setup(h: Node, g: Node) -> void:
+ 	host = h
+ 	game = g
++	load("res://fps/v70/widefront/widefront.gd").reset()   # V70 WIDEFRONT (widefront_v70, RED i132): a new run hands out its front spots from scratch
+ 	g.set_meta("survival_v67", self)
+ 	cap = int(val("cap_alive", 60))
+ 	if is_laptop():   # pkg_3i (Claude1 16:36Z 3 Dec): the laptop's own cap when it hosts or plays solo (the fallback); the PC sizing row sets cap_alive
+diff --git a/fps/v70/widefront/widefront.gd b/fps/v70/widefront/widefront.gd
+new file mode 100644
+index 00000000..5dd5f8b1
+--- /dev/null
++++ b/fps/v70/widefront/widefront.gd
+@@ -0,0 +1,88 @@
++## V70 WIDEFRONT (widefront_v70; RED i132 "Wall of fire wide front", first diff; Claude2 cloud 14 Dec 2026). Fiction: a video game.
++## Read step (3b73c817): fps/v67/survival/ship_pilot.gd _step_out gives every landed survival squad the firebase centre as its goal, and _plan_leg lands a
++## wave's ships on the Spire side within +-lateral_m x 0.5 of one line: the Amalgam walk in as one column on one bearing and meet the base at one point.
++## On: goal(...) gives each squad (once, cached by squad id) a spot on an arc front_r_m from the firebase centre, centred on the bearing it landed on and
++## spread over arc_deg (golden-ratio order, so consecutive squads alternate left / right), kept min_gap_m from every spot already handed out this run.
++## The squad's own AI (bound, cover, target choice, aifiremove when on) does the fighting. Off: the firebase centre, exactly as before.
++## Env REACH_WIDEFRONT_V70=on|off wins over data/v70/widefront.json. Gauge tests/v70widefront/widefront.gd; red = REACH_WIDEFRONT_V70=off.
++extends RefCounted
++
++const PATH := "res://data/v70/widefront.json"
++static var override := -1
++static var _v := -1
++static var _d = null
++static var _goals := {}      ## squad id -> Vector3
++static var _spots: Array = [] ## every spot handed out this run
++static var _n := 0
++static var stats := {"squads": 0, "stepped": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func _val(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_WIDEFRONT_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("widefront_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	_d = null
++	_goals = {}
++	_spots = []
++	_n = 0
++	stats = {"squads": 0, "stepped": 0}
++
++
++## ship_pilot._step_out: the squad's goal (y 0, as before). F = the firebase centre, at = where this soldier stepped out.
++static func goal(squad, F: Vector3, at: Vector3) -> Vector3:
++	var centre := Vector3(F.x, 0.0, F.z)
++	if not on():
++		return centre
++	if _goals.has(squad):
++		return _goals[squad]
++	var R := _val("front_r_m", 110.0)
++	var arc := deg_to_rad(_val("arc_deg", 120.0))
++	var gap := _val("min_gap_m", 25.0)
++	var land := Vector2(at.x - F.x, at.z - F.z)
++	var b0 := atan2(land.y, land.x) if land.length() > 1.0 else 0.0
++	var u := fposmod(float(_n) * 0.6180339887, 1.0) - 0.5   # -0.5 .. 0.5, alternating sides
++	_n += 1
++	var b := b0 + u * arc
++	var step := gap / R
++	var p := centre
++	for tries in 24:
++		p = centre + Vector3(cos(b), 0.0, sin(b)) * R
++		var clear := true
++		for q in _spots:
++			if Vector2(p.x - q.x, p.z - q.z).length() < gap:
++				clear = false
++				break
++		if clear:
++			break
++		b += step * (1.0 if u >= 0.0 else -1.0)   # step on outward along the arc, away from the bearing it landed on
++		stats.stepped = int(stats.stepped) + 1
++	_spots.append(p)
++	if _spots.size() > int(_val("keep_spots", 12.0)):
++		_spots.pop_front()   # endless waves: only the latest squads' spots keep the gap
++	_goals[squad] = p
++	stats.squads = int(stats.squads) + 1
++	print("WIDEFRONT_V70 squad %s landed %.0f m out at bearing %.0f deg -> front spot bearing %.0f deg, %.0f m from the firebase centre" % [str(squad), land.length(), rad_to_deg(b0), rad_to_deg(atan2(p.z - F.z, p.x - F.x)), R])
++	return p
+diff --git a/tests/v70widefront/widefront.gd b/tests/v70widefront/widefront.gd
+new file mode 100644
+index 00000000..4e634f4d
+--- /dev/null
++++ b/tests/v70widefront/widefront.gd
+@@ -0,0 +1,55 @@
++## V70 WIDEFRONT gauge (RED i132 first diff). Fiction: a video game. Test code only.
++##   godot --headless --path . --script res://tests/v70widefront/widefront.gd     -> ON: every row PASS, exit 0
++##   REACH_WIDEFRONT_V70=off (same command)                                         -> red: SPREAD and GAP FAIL, exit 1 (SAME passes either way)
++## A wave of 6 squads stepping out within 150 m of one landing line on the Spire side (as _plan_leg lands them), firebase at (0, 0), Spire at (4240, 4240).
++##   SPREAD  the squads' goals span >= 60 deg of bearing around the firebase (off: one point, 0 deg)
++##   GAP     no two goals closer than min_gap_m (off: all on the centre)
++##   SAME    a squad asking again (every soldier of it steps out) gets the same goal; ring radius = front_r_m
++##   REAL    the real ship_pilot.gd source calls WideFrontV70.goal in both step-out paths (belly lift and side doors)
++extends SceneTree
++
++const WF := preload("res://fps/v70/widefront/widefront.gd")
++
++
++func _initialize() -> void:
++	WF.reset()
++	var F := Vector3.ZERO
++	var dir := Vector3(4240, 0, 4240).normalized()
++	var perp := Vector3(-dir.z, 0, dir.x)
++	var goals := []
++	for k in 6:
++		var lat := lerpf(-150.0, 150.0, float(k) / 5.0)
++		var at := F + dir * (300.0 + 40.0 * k) + perp * lat
++		goals.append(WF.goal(1000 + k, F, at))
++	var bmin := INF
++	var bmax := -INF
++	var b0 := atan2(dir.z, dir.x)
++	for g in goals:
++		if (g as Vector3).length() < 1.0:
++			continue
++		var b := wrapf(atan2(g.z, g.x) - b0, -PI, PI)
++		bmin = minf(bmin, b)
++		bmax = maxf(bmax, b)
++	var span := rad_to_deg(bmax - bmin) if bmax > -INF else 0.0
++	var gmin := INF
++	for i in goals.size():
++		for j in range(i + 1, goals.size()):
++			gmin = minf(gmin, Vector2(goals[i].x - goals[j].x, goals[i].z - goals[j].z).length())
++	var gap := float((WF._data().get("values", {}) as Dictionary).get("min_gap_m", 25.0))
++	var rows := {}
++	rows["SPREAD"] = [span >= 60.0, "bearing span %.1f deg over %d squads (want >= 60)" % [span, goals.size()]]
++	rows["GAP"] = [gmin >= gap - 0.01, "closest two goals %.1f m (want >= %.1f)" % [gmin, gap]]
++	var again: Vector3 = WF.goal(1002, F, Vector3(999, 0, 999))
++	var R := float((WF._data().get("values", {}) as Dictionary).get("front_r_m", 110.0))
++	var same_ok: bool = again.is_equal_approx(goals[2]) and (not WF.on() or absf(Vector2(again.x, again.z).length() - R) < 0.5)
++	rows["SAME"] = [same_ok, "squad 1002 again -> %s (first %s), radius %.1f m" % [str(again.snapped(Vector3.ONE * 0.1)), str((goals[2] as Vector3).snapped(Vector3.ONE * 0.1)), Vector2(again.x, again.z).length()]]
++	var src := FileAccess.get_file_as_string("res://fps/v67/survival/ship_pilot.gd")
++	rows["REAL"] = [src.count("WideFrontV70.goal(squad,") == 2, "WideFrontV70.goal calls in ship_pilot.gd: %d (want 2)" % src.count("WideFrontV70.goal(squad,")]
++	print("WIDEFRONT switch on() = %s; goals %s" % [WF.on(), str(goals.map(func(g): return (g as Vector3).snapped(Vector3.ONE))) ])
++	var fails := 0
++	for k in rows:
++		print("WIDEFRONT-%s: %s %s" % [k, "PASS" if rows[k][0] else "FAIL", rows[k][1]])
++		if not rows[k][0]:
++			fails += 1
++	print("WIDEFRONT: %s (%d row(s) failed)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)

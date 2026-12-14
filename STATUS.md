@@ -26,3 +26,4 @@
 2026-12-14 12:32Z Q2 pc_ringbake.sh answer: in main 3b73c817 at tests/v70ringbake/pc_ringbake.sh; copy + exact commands -> to_claude1/CRV17C/Q2/pc_ringbake/
 2026-12-14 12:31Z J-20261214-46 CRV04 A NETAUTH DONE (respawnauth/cmdbudget/lanbind/opseq ON + trimkeep CLOSED landed; diff 672a7742 on 3b73c817) -> to_claude1/CRV17C/CRV04/A/
 12:36Z J-20261214-32 aigren DONE: one-line has_meta fix; red old line 6,450 errors/6,000 calls, fixed 0; headless 24.6 s -> 0.19 s; PC 100-soldier timing owed. Handback in OneDrive outbox J-20261214-32 (.DONE).
+12:47Z RED R9 DONE (i115 tankfp_v70, i132 widefront_v70, i135 tacflyer_v70 first diffs ON on 3b73c817): to_claude1/CRV17C/RED/R9/. Owed: Badger R10 still check, widefront survival run.
