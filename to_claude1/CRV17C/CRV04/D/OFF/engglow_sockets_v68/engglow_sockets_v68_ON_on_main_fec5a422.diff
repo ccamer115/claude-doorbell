@@ -1,0 +1,80 @@
+diff --git a/data/v68/engglow.json b/data/v68/engglow.json
+index e6d2f6ab..2fde1f8f 100644
+--- a/data/v68/engglow.json
++++ b/data/v68/engglow.json
+@@ -1,7 +1,7 @@
+ {
+-  "_doc": "ENGGLOW (engglow_sockets_v68, Claude2 7 Dec 2026; Claude1 03:59Z, Costa's 'engine effects are off'): every craft's engine glow rides the model's own FX_THRUST nozzle node (it leans, is drawn interpolated and tilts with the model), not a rest-pose point on the body. Read only by fps/v68/engglow/engglow.gd. OFF = the glows as before. Env REACH_ENGGLOW_SOCKETS_V68=on|off wins.",
++  "_doc": "ENGGLOW (engglow_sockets_v68, Claude2 7 Dec 2026; Claude1 03:59Z, Costa's 'engine effects are off'): every craft's engine glow rides the model's own FX_THRUST nozzle node (it leans, is drawn interpolated and tilts with the model), not a rest-pose point on the body. Read only by fps/v68/engglow/engglow.gd. ON in data 14 Dec (OFF backlog, Costa APPROVE 7 Dec 22:11Z: \"It can go ON in V68 once the fold gauge passes\"; laptop gauge 7 Dec ON 8/8 PASS, OFF red FAIL on 4 craft); PLAY_SAFE REACH_ENGGLOW_SOCKETS_V68=off. OFF = the glows as before. Env REACH_ENGGLOW_SOCKETS_V68=on|off wins.",
+   "flags": {
+-    "engglow_sockets_v68": false
++    "engglow_sockets_v68": true
+   },
+   "values": {
+     "match_m": 0.75,
+diff --git a/tests/v68engglowon/craft_stub.gd b/tests/v68engglowon/craft_stub.gd
+new file mode 100644
+index 00000000..871e594b
+--- /dev/null
++++ b/tests/v68engglowon/craft_stub.gd
+@@ -0,0 +1,2 @@
++extends Node3D
++var model: Node3D = null
+diff --git a/tests/v68engglowon/g_engglowon.gd b/tests/v68engglowon/g_engglowon.gd
+new file mode 100644
+index 00000000..dd1a5f8a
+--- /dev/null
++++ b/tests/v68engglowon/g_engglowon.gd
+@@ -0,0 +1,52 @@
++## ENGGLOW ON (cloud unit gauge, 14 Dec, OFF backlog row engglow_sockets_v68): the switch reads ON from data, socket() picks the model's FX_THRUST node
++## nearest a glow's rest point (within values.match_m) and flow() keeps the glow's rest direction in the node's frame so it turns with the node.
++## The in-game offset/axis gauge (tests/engglow/gauge.gd, real craft models) is laptop/PC only: cloud models are placeholder boxes with no FX_THRUST nodes.
++## Red: REACH_ENGGLOW_SOCKETS_V68=off -> FLAG FAIL. Fiction: a video game.
++extends SceneTree
++const EG := preload("res://fps/v68/engglow/engglow.gd")
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	await process_frame
++	var fails := 0
++	EG.reset()
++	var on := EG.on()
++	print("ENGGLOWON FLAG on=%s -> %s" % [on, "PASS" if on else "FAIL"])
++	if not on:
++		fails += 1
++	var craft := Node3D.new()
++	craft.set_script(load("res://tests/v68engglowon/craft_stub.gd"))
++	root.add_child(craft)
++	var model := Node3D.new()
++	model.name = "Model"
++	craft.add_child(model)
++	craft.set("model", model)
++	var noz := Node3D.new()
++	noz.name = "FX_THRUST_L"
++	noz.position = Vector3(-1.2, 0.4, 5.0)
++	model.add_child(noz)
++	var far := Node3D.new()
++	far.name = "FX_THRUST_R"
++	far.position = Vector3(1.2, 0.4, 5.0)
++	model.add_child(far)
++	var s: Node3D = EG.socket(craft, Vector3(-1.0, 0.4, 5.1))
++	var ok_sock := s == noz
++	print("ENGGLOWON SOCKET nearest=%s -> %s" % [s.name if s != null else "null", "PASS" if ok_sock else "FAIL"])
++	var none: Node3D = EG.socket(craft, Vector3(0, 3, 0))
++	var ok_none := none == null
++	print("ENGGLOWON NOSOCKET far rest point -> %s" % ("PASS" if ok_none else "FAIL"))
++	var fl := EG.flow(noz, Vector3(0, 0, 1))
++	noz.rotate_x(deg_to_rad(30.0))   # the nozzle leans (vehsweep tilt): the glow must turn with it
++	var now: Vector3 = noz.global_basis.orthonormalized() * fl
++	var ang := rad_to_deg(now.angle_to(Vector3(0, 0, 1)))
++	var ok_turn := absf(ang - 30.0) < 0.5
++	print("ENGGLOWON TURN glow turned %.2f deg with a 30 deg nozzle lean -> %s" % [ang, "PASS" if ok_turn else "FAIL"])
++	for b in [ok_sock, ok_none, ok_turn]:
++		if not b:
++			fails += 1
++	print("ENGGLOWON RESULT %s (%d fail)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)

@@ -1,0 +1,165 @@
+diff --git a/data/v65/vfx2/vfx2.json b/data/v65/vfx2/vfx2.json
+index f17f73f6..21ce3905 100644
+--- a/data/v65/vfx2/vfx2.json
++++ b/data/v65/vfx2/vfx2.json
+@@ -2,10 +2,10 @@
+  "_comment": "V65 lane VFX2 (S-2026-11-25-V65; Costa 25 Nov 10:50 UTC: 'Vehicle effects round 3 are good.' WFX-01 Phase 2 Stage 2). Read ONLY by fps/v65/vfx2/loader.gd. Env REACH_VFX2_V65=on|off overrides. OFF = V64 exactly. Everything here is fiction (a video game): shots are sprites, sounds and hit points. UNRATIFIED numbers are marked guess.",
+  "flags": {
+   "vfx2_v65": true,
+-  "boltspeed_j80": false,
+-  "boltspeed_r2": false,
+-  "lightbolt_j80": false,
+-  "firerate_r2": false,
++  "boltspeed_j80": true,
++  "boltspeed_r2": true,
++  "lightbolt_j80": true,
++  "firerate_r2": true,
+   "fuelrod_r3": true
+  },
+  "values": {
+diff --git a/fps/v65/vfx2/host.gd b/fps/v65/vfx2/host.gd
+index d34cb31a..1e060d1c 100644
+--- a/fps/v65/vfx2/host.gd
++++ b/fps/v65/vfx2/host.gd
+@@ -355,6 +355,7 @@ func _tick_cov() -> void:
+ 			if not s.hit and age >= fl:
+ 				continue   # a shot that ends in the air is drawn in flight only (no impact)
+ 			var before := int(fx.get("used"))
++			fx.set("keep_lead", bool(s.get("keep_lead", false)))   # J-80: a Titan Beetle bolt is drawn as before boltspeed_j80 (beetleguns sets it); other shots false
+ 			fx.sample_shot(s.origin, s.end, age, fl, s.slot, clock, s.contact, s.normal, s.ground)
+ 			var used := int(fx.get("used")) - before
+ 			if age < 0.12:
+diff --git a/fps/v67/beetleguns/beetleguns.gd b/fps/v67/beetleguns/beetleguns.gd
+index fd2b04d5..bae0d09a 100644
+--- a/fps/v67/beetleguns/beetleguns.gd
++++ b/fps/v67/beetleguns/beetleguns.gd
+@@ -292,6 +292,8 @@ static func _bolt(v, mn: Node3D, gc: Dictionary, kind: String) -> void:
+ 	if id != "" and Host.on() and Host.package_scene(id) != "":
+ 		var hd: Dictionary = Host.host(v).cov_shot(id, o, fwd, end, n, flight, hit, n.y > 0.7, true)
+ 		drawn = not hd.is_empty()
++		if drawn:
++			hd["keep_lead"] = true   # J-80 (14 Dec, Costa: "as long as the titan beetles don't change"): the package keeps drawing this bolt as before (its 38 % lead), whatever the J-80 vehicle-speed switch says
+ 	if not drawn:
+ 		v._bolt(o, end, String(gc.get("color", "b36bff")))
+ 		var g = v.get("game")
+diff --git a/tests/j80/g_j80_soldiers.gd b/tests/j80/g_j80_soldiers.gd
+new file mode 100644
+index 00000000..fd42e84f
+--- /dev/null
++++ b/tests/j80/g_j80_soldiers.gd
+@@ -0,0 +1,73 @@
++## J-80 gauge (14 Dec 2026, Costa 15:11-15:13Z: "Yeah let's try the change" / "As long as the titan beetles don't change I am good";
++## Claude1 15:24Z: all four switches ON, only the Titan Beetle excluded). No game boot. Fiction: a video game.
++##   godot --headless --path . -s res://tests/j80/g_j80_soldiers.gd [-- --arm=data|allon]
++## arm data (default): the shipped data, all four ON: foot plasma rifle 120 / pistol 100 m/s (game 55 / 50), damage and rate unchanged;
++##   craft: bolts take craft velocity + 250 m/s, Ghost bolt a real 100 m/s projectile, Ghost/Moth/Seraph/space Banshee fire x0.7.
++## arm allon: env forces all four on (same as data now; kept so the run is independent of the file).
++## BEETLE rows (every arm): the Titan Beetle ('scarab') main / secondary bolt speed, damage and rate read exactly the data/v67/beetleguns.json
++## numbers; no J-80 rate scale or light-bolt path takes it; beetleguns.gd has no J-80 hook.
++## REDs: REACH_BOLTSPEED_R2=off -> INF rows FAIL; REACH_FIRERATE_R2=off -> CRAFT-ON + CRAFT-RATE FAIL; REACH_BOLTSPEED_J80=off / REACH_LIGHTBOLT_J80=off -> CRAFT-ON FAIL. Final line J80SOLDIERS: PASS|FAIL (n).
++extends SceneTree
++
++var fails := 0
++
++func _say(name: String, ok: bool, msg: String) -> void:
++	print("%s: %s (%s)" % [name, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++func _init() -> void:
++	var arm := "data"
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--arm="):
++			arm = a.trim_prefix("--arm=")
++	if arm == "allon":
++		for k in ["BOLTSPEED_J80", "BOLTSPEED_R2", "LIGHTBOLT_J80", "FIRERATE_R2"]:
++			OS.set_environment("REACH_" + k, "on")
++	var L = load("res://fps/v65/vfx2/loader.gd")
++	var BS = load("res://fps/v65/vfx2/boltspeed.gd")
++	var LB = load("res://fps/v65/vfx2/lightbolt.gd")
++	print("J80SOLDIERS arm %s: boltspeed_j80=%s boltspeed_r2=%s lightbolt_j80=%s firerate_r2=%s" % [arm, L.flag("boltspeed_j80"), L.flag("boltspeed_r2"), L.flag("lightbolt_j80"), L.flag("firerate_r2")])
++	# soldiers: the foot guns' speed (fps/merge02/weapon.gd _one_shot reads BS.infantry_mps)
++	var guns: Dictionary = (JSON.parse_string(FileAccess.get_file_as_string("res://data/merge02/soldiers.json")) as Dictionary).get("guns", {})
++	var want := {"plasma_rifle": 120.0, "plasma_pistol": 100.0}
++	for g in want:
++		var was := float((guns.get(g, {}) as Dictionary).get("speed_mps", 0.0))
++		var now := float(BS.infantry_mps(g, was))
++		_say("INF-" + g.to_upper(), is_equal_approx(now, want[g]), "%s bolt %.0f m/s (was %.0f, want %.0f); damage %s and rate %s come from the data row, not J-80" % [g, now, was, want[g], str(guns[g].get("damage")), str(guns[g].get("rate"))])
++	var other := float(BS.infantry_mps("assault_rifle", 400.0))
++	_say("INF-OTHERS", is_equal_approx(other, 400.0), "a gun not listed keeps its own speed (%.0f)" % other)
++	# craft (Claude1 15:24Z correction: Costa wants all four ON, only the Titan Beetle excluded)
++	_say("CRAFT-ON", BS.on() and LB.on() and L.flag("firerate_r2"), "vehicle-speed model %s, light bolt %s, fire-rate scale %s (all must be on)" % [BS.on(), LB.on(), L.flag("firerate_r2")])
++	var sc := []
++	for id in ["ghost", "banshee", "space_banshee", "seraph"]:
++		sc.append(float(BS.rate_scale(id)))
++	_say("CRAFT-RATE", sc == [0.7, 0.7, 0.7, 0.7], "ghost/banshee(Moth)/space_banshee/seraph(Dragonfly) rate scale %s (want 0.7 each)" % str(sc))
++	_say("CRAFT-SPEED", is_equal_approx(float(BS.muzzle_mps()), 250.0) and is_equal_approx(float(BS.light_mps()), 100.0), "craft muzzle %.0f m/s on top of craft velocity (want 250), Ghost light bolt %.0f m/s (want 100)" % [BS.muzzle_mps(), BS.light_mps()])
++	# Titan Beetle
++	var B = load("res://fps/v67/beetleguns/beetleguns.gd")
++	var rows := []
++	for k in ["main", "secondary"]:
++		var v: Dictionary = B.val(k)
++		rows.append("%s %s m/s, rate %s, dmg %s/%s/%s" % [k, str(v.get("bolt_mps")), str(v.get("rate")), str(v.get("dmg_vehicle")), str(v.get("dmg_soldier")), str(v.get("dmg_player"))])
++	## Expected = beetleguns.val() on PC main fec5a422 with every J-80 switch OFF (measured 14 Dec, cloud; beetleslow/beetlefix scaling included).
++	var want_b := ["main 30.0 m/s, rate 0.9, dmg 63.0/49.0/24.5", "secondary 37.5 m/s, rate 5.0, dmg 28.0/12.6/4.2"]
++	_say("BEETLE-NUMBERS", rows == want_b, "; ".join(rows) + " (want " + "; ".join(want_b) + ")")
++	var scarab_rate := float(BS.rate_scale("scarab"))
++	var takes := bool(LB.crew_takes("scarab", {"kind": "hitscan"}))
++	_say("BEETLE-NOHOOK", is_equal_approx(scarab_rate, 1.0) and not takes, "rate scale for 'scarab' %.2f (want 1.0), light-bolt path takes it %s (want false)" % [scarab_rate, takes])
++	var src := FileAccess.get_file_as_string("res://fps/v67/beetleguns/beetleguns.gd")
++	var hooked := src.contains("boltspeed") or src.contains("lightbolt") or src.contains("infantry_mps")
++	_say("BEETLE-SOURCE", not hooked, "beetleguns.gd J-80 speed/rate references: %s (want none)" % hooked)
++	## BEETLE-DRAW: the two packages the Beetle fires through (banshee_twin_plasma main, ghost_twin_bolts secondary) keep the pre-J-80 bolt lead
++	## for a shot the host marks keep_lead (beetleguns sets it on every Beetle shot; host.gd hands it to the package before sample_shot).
++	var draw_ok := src.contains('hd["keep_lead"] = true') and FileAccess.get_file_as_string("res://fps/v65/vfx2/host.gd").contains('fx.set("keep_lead"')
++	for pk in ["banshee_twin_plasma", "ghost_twin_bolts"]:
++		var e := FileAccess.get_file_as_string("res://wfx01/%s/effect.gd" % pk)
++		draw_ok = draw_ok and e.contains("var keep_lead := false") and e.contains("u if (BoltSpeed.on() and not keep_lead) else")
++		var inst = load("res://wfx01/%s/effect.gd" % pk).new()
++		draw_ok = draw_ok and inst.get("keep_lead") == false
++		inst.free()
++	_say("BEETLE-DRAW", draw_ok, "Beetle bolts keep their pre-J-80 drawing (keep_lead wired beetleguns -> host -> both packages): %s" % draw_ok)
++	print("J80SOLDIERS: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
++	quit(0 if fails == 0 else 1)
+diff --git a/wfx01/banshee_twin_plasma/effect.gd b/wfx01/banshee_twin_plasma/effect.gd
+index 536faa15..da1b1022 100644
+--- a/wfx01/banshee_twin_plasma/effect.gd
++++ b/wfx01/banshee_twin_plasma/effect.gd
+@@ -45,6 +45,7 @@ var voices := []
+ const Fable = preload("res://wfx01/streak/fable_bolt.gd")   # J-20261128-80 (rebased 6 Dec): the plasma bolt look; data values.plasmabolt "vivid" = this package as before, "r3" = wfx01/streak/plasma_r3.gd
+ const BoltSpeed = preload("res://fps/v65/vfx2/boltspeed.gd")   # J-80: bolt velocity = vehicle velocity + muzzle speed (flags.boltspeed_j80)
+ var fable
++var keep_lead := false   # J-80 (14 Dec): set by the host per shot; true = a Titan Beetle bolt, drawn as before boltspeed_j80
+ var g_c := Vector3.ZERO   # J-80: the ground plane under this shot (its contact point and normal)
+ var g_n := Vector3.ZERO
+ 
+@@ -396,7 +397,7 @@ func candidate_event(from:Vector3,to:Vector3,age:float,T:float,idx:int,t:float):
+ 					var b=p-tangent*.41*bulb+Vector3(cos(ang+.47),sin(ang+.47),-.3)*bulb*.72
+ 					segment(a,b,.035*bulb,plain(Color("#dddaff")))
+ 		else:
+-			var tip=from.lerp(to,u if BoltSpeed.on() else clampf(u+.38,.25,1.))   # J-80: under the vehicle-speed model the bolt is drawn where it really is
++			var tip=from.lerp(to,u if (BoltSpeed.on() and not keep_lead) else clampf(u+.38,.25,1.))   # J-80: under the vehicle-speed model the bolt is drawn where it really is
+ 			var length=minf(from.distance_to(tip),6.5 if air else 5.)
+ 			if fable != null:
+ 				if age<T or Fable.control()=="linger":   # J-80: from the contact frame on, no bolt mesh (only the impact); "linger" is the gauge's red control
+diff --git a/wfx01/ghost_twin_bolts/effect.gd b/wfx01/ghost_twin_bolts/effect.gd
+index 31ba1c99..183e4e8a 100644
+--- a/wfx01/ghost_twin_bolts/effect.gd
++++ b/wfx01/ghost_twin_bolts/effect.gd
+@@ -45,6 +45,7 @@ var voices := []
+ const Fable = preload("res://wfx01/streak/fable_bolt.gd")   # J-20261128-80 (rebased 6 Dec): the plasma bolt look; data values.plasmabolt "vivid" = this package as before, "r3" = wfx01/streak/plasma_r3.gd
+ const BoltSpeed = preload("res://fps/v65/vfx2/boltspeed.gd")   # J-80: bolt velocity = vehicle velocity + muzzle speed (flags.boltspeed_j80)
+ var fable
++var keep_lead := false   # J-80 (14 Dec): set by the host per shot; true = a Titan Beetle bolt, drawn as before boltspeed_j80
+ var g_c := Vector3.ZERO   # J-80: the ground plane under this shot (its contact point and normal)
+ var g_n := Vector3.ZERO
+ 
+@@ -396,7 +397,7 @@ func candidate_event(from:Vector3,to:Vector3,age:float,T:float,idx:int,t:float):
+ 					var b=p-tangent*.41*bulb+Vector3(cos(ang+.47),sin(ang+.47),-.3)*bulb*.72
+ 					segment(a,b,.035*bulb,plain(Color("#dddaff")))
+ 		else:
+-			var tip=from.lerp(to,u if BoltSpeed.on() else clampf(u+.38,.25,1.))   # J-80: under the vehicle-speed model the bolt is drawn where it really is
++			var tip=from.lerp(to,u if (BoltSpeed.on() and not keep_lead) else clampf(u+.38,.25,1.))   # J-80: under the vehicle-speed model the bolt is drawn where it really is
+ 			var length=minf(from.distance_to(tip),6.5 if air else 5.)
+ 			if fable != null:
+ 				if age<T or Fable.control()=="linger":   # J-80: from the contact frame on, no bolt mesh (only the impact); "linger" is the gauge's red control

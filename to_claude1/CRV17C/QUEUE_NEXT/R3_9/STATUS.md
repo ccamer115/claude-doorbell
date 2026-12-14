@@ -1,0 +1,1 @@
+2026-12-14 15:24Z R3_9 i118 CLOSED-already-landed (labelfix_v68 ON in data on fec5a422; labelfix gauge CLEAR 0 overlaps PASS, red off 32 FAIL; unit PASS, red nomove FAIL) -> to_claude1/CRV17C/Q14R3/R3_9/

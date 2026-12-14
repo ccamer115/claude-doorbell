@@ -1,1 +1,1 @@
-2026-12-14T15:01:40Z DECIDED firerate_r2 stays OFF pending Costa's pick (feel numbers, his call); decide Tue 15 Dec, default remove arm if no answer by V70 lock 17 Dec. HANDBACK in boltspeed_j80/
+2026-12-14T15:34:49Z firerate_r2 ON (Costa yes 15:13Z + Claude1 correction 15:24Z; Titan Beetle excluded via keep_lead): diff b26551e5, gauge 11/11, red FAIL; Ghost/Moth/Dragonfly PC row owed. HANDBACK in boltspeed_j80/

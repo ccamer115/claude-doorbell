@@ -1,0 +1,1 @@
+engglow_sockets_v68 | ON: data diff + cloud unit gauge 4/4, red FLAG FAIL, goldens identical; Costa APPROVE 7 Dec; laptop in-game row owed; PLAY_SAFE REACH_ENGGLOW_SOCKETS_V68=off | 2026-12-14T15:35:11Z

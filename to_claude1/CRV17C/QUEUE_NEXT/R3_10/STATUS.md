@@ -1,0 +1,1 @@
+2026-12-14 15:24Z R3_10 i101 CLOSED-not-reproduced (fec5a422 + test-only d101w gauge: MENUCLOSE PASS A-E at 75 m and 2560 m; red menustick patch FAIL A/C/D; no game change) -> to_claude1/CRV17C/Q14R3/R3_10/

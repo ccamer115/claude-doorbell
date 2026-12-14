@@ -1,0 +1,1 @@
+2026-12-14 15:24Z R3_11 i109+i86 DONE (i109: enginehold_v67 still false on fec5a422, R4 diff applies clean, gauge ON PASS 1 jump / off FAIL 3; hoverbob ON PASS / off FAIL 25.2+11.2 m; i86 CLOSED-already-landed tiltinterp ON: drawn p95 0.25 cm vs red 108 cm FAIL) -> to_claude1/CRV17C/Q14R3/R3_11/

@@ -1,1 +1,1 @@
-2026-12-14T15:08:43Z bfinterp_v66: STAYS OFF (superseded by manualinterp_v66 ON; measured +2.0 ms/frame engine-wide); retire proposed, waits for a ruling
+bfinterp_v66 | RETIRED: removal diff retire/bfinterp_v66_RETIRE_on_main_fec5a422.diff (484a989d), goldens identical, check_row_pairs MANUALINTERP/BFINTERP exclusion to drop on PC | 2026-12-14T15:30:58Z
