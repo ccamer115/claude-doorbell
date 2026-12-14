@@ -1,0 +1,572 @@
+diff --git a/client/front_door/quotes.gd b/client/front_door/quotes.gd
+index b6e15cb3..7dd6216a 100644
+--- a/client/front_door/quotes.gd
++++ b/client/front_door/quotes.gd
+@@ -81,6 +81,8 @@ static func _load_bags() -> void:
+ 	if cfg.load(SAVE_PATH) != OK:
+ 		return
+ 	for fac in cfg.get_sections():
++		if fac == "meta":   # CRV04 C1 (cfgmigrate_v70): safe_cfg's version stamp, not a faction
++			continue
+ 		var bag = cfg.get_value(fac, "bag", [])
+ 		if bag is Array:
+ 			_bags[fac] = Array(bag)
+diff --git a/data/v70/cfgmigrate.json b/data/v70/cfgmigrate.json
+new file mode 100644
+index 00000000..016c8492
+--- /dev/null
++++ b/data/v70/cfgmigrate.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "CRV04 C1 (cfgmigrate_v70; Gemini area 12 '.cfg lacks migration'). On: every .cfg written through fps/systems/safe_cfg.gd carries [meta] cfg_version; save() runs the upgrade steps (safe_cfg.gd STEPS) from the file's version to the current one, and refuses to overwrite a file stamped by a NEWER build (left read-only, warning logged once). Off: no [meta], no check (the old write). Env REACH_CFGMIGRATE_V70=on|off wins; =off is the red and the PLAY_SAFE value. Reader fps/v70/savesafe/sw.gd. Fiction: a video game.",
++ "flags": {
++  "cfgmigrate_v70": true
++ }
++}
+diff --git a/data/v70/heldatomic.json b/data/v70/heldatomic.json
+new file mode 100644
+index 00000000..a2571df0
+--- /dev/null
++++ b/data/v70/heldatomic.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "CRV04 C2 (heldatomic_v70; Gemini, heldtoken.gd:44-46 and the builder's map files written in place). On: the net token file and builder maps/prefabs are written through safe_cfg.save_text (tmp + rename), so a kill mid-write leaves the last good file. Off: FileAccess WRITE straight onto the file (the old write). Env REACH_HELDATOMIC_V70=on|off wins; =off is the red and the PLAY_SAFE value. Reader fps/v70/savesafe/sw.gd. Fiction: a video game.",
++ "flags": {
++  "heldatomic_v70": true
++ }
++}
+diff --git a/data/v70/payloadmig.json b/data/v70/payloadmig.json
+new file mode 100644
+index 00000000..5e3d30b2
+--- /dev/null
++++ b/data/v70/payloadmig.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "CRV04 C4 (payloadmig_v70; Astra, onesave/payload.gd:96 refuses any other version). On: an on-foot section of an OLDER version is upgraded through payload.gd MIGRATE steps before it is read; a newer one is still refused. Today the payload is version 1 since V59 (data/v59/onesave.json), so no real older section exists: the table is empty and the gauge proves the path with a test step. Off: any other version refused (the old rule). Env REACH_PAYLOADMIG_V70=on|off wins; =off is the red and the PLAY_SAFE value. Reader fps/v70/savesafe/sw.gd. Fiction: a video game.",
++ "flags": {
++  "payloadmig_v70": true
++ }
++}
+diff --git a/data/v70/shastamp.json b/data/v70/shastamp.json
+new file mode 100644
+index 00000000..10ed6ca0
+--- /dev/null
++++ b/data/v70/shastamp.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "CRV04 C3 (shastamp_v70; Astra area 12, saveblobsha.gd:44 'a missing checksum passes silently'). On: a save with no blob_sha still loads, but the load logs it once (SAVE no check sum ...) and the next write stamps it (saveblobsha_v70 already writes blob_sha on every save). Off: silent, as before. Env REACH_SHASTAMP_V70=on|off wins; =off is the red and the PLAY_SAFE value. Reader fps/v70/savesafe/sw.gd. Fiction: a video game.",
++ "flags": {
++  "shastamp_v70": true
++ }
++}
+diff --git a/fps/builder/map.gd b/fps/builder/map.gd
+index 2fb86fda..08b84eea 100644
+--- a/fps/builder/map.gd
++++ b/fps/builder/map.gd
+@@ -304,11 +304,8 @@ func save(n: String = "") -> String:
+ 	if n != "":
+ 		map_name = n
+ 	DirAccess.make_dir_recursive_absolute(maps_dir())
+-	var f := FileAccess.open(path_for(map_name), FileAccess.WRITE)
+-	if f == null:
++	if load("res://fps/systems/safe_cfg.gd").save_text(JSON.stringify(to_dict(), " "), path_for(map_name)) != OK:   # CRV04 C2 (heldatomic_v70): tmp + rename
+ 		return ""
+-	f.store_string(JSON.stringify(to_dict(), " "))
+-	f.close()
+ 	return path_for(map_name)
+ 
+ 
+@@ -501,11 +498,8 @@ static func prefab_path(n: String) -> String:
+ static func save_prefab(pf: Dictionary) -> String:
+ 	DirAccess.make_dir_recursive_absolute(prefabs_dir())
+ 	var path := prefab_path(String(pf.get("name", "prefab")))
+-	var f := FileAccess.open(path, FileAccess.WRITE)
+-	if f == null:
++	if load("res://fps/systems/safe_cfg.gd").save_text(JSON.stringify(pf, " "), path) != OK:   # CRV04 C2 (heldatomic_v70): tmp + rename
+ 		return ""
+-	f.store_string(JSON.stringify(pf, " "))
+-	f.close()
+ 	return path
+ 
+ 
+diff --git a/fps/systems/safe_cfg.gd b/fps/systems/safe_cfg.gd
+index 9d188ca8..29fc9a0d 100644
+--- a/fps/systems/safe_cfg.gd
++++ b/fps/systems/safe_cfg.gd
+@@ -2,21 +2,114 @@
+ ## Writes <path>.tmp, then renames it over <path> (MoveFileEx replace on Windows).
+ ## RV-4 (outside review, Astra): on any failure the last good <path> is left untouched and the error is returned (it used to fall back to an
+ ## in-place save, the one write that can leave a half-written file). The .tmp is kept when only the rename failed, for a manual restore.
++## CRV04 C1 (cfgmigrate_v70): every file written here carries [meta] cfg_version. save() upgrades an older (or unstamped = 0) file through
++## STEPS before it writes, and never overwrites a file a NEWER build stamped (it stays read-only for this build; one warning per path).
++## CRV04 C2 (heldatomic_v70): save_text() is the same tmp + rename write for plain text files (net token, builder maps and prefabs).
++## CRV04 C5: test_crash_at ("tmp_half" | "before_rename") stops a write at that step, as a kill would (tests/v70savesafe only).
+ ## Fiction: a video game.
+ extends RefCounted
+ 
++const SW := preload("res://fps/v70/savesafe/sw.gd")
++const META := "meta"
++const VKEY := "cfg_version"
++const CURRENT := 1
++## Upgrade steps: STEPS[v] names the function that turns a version-v file into version v + 1 (in place). Version 0 = written before CRV04
++## (no [meta]): its keys are the current keys, so the step only stamps. A future key rename goes here as a new step, with CURRENT raised.
++const STEPS := {0: "_v0_to_v1"}
++
++static var test_crash_at := ""
++static var _warned := {}
++
++
++static func version_of(c: ConfigFile) -> int:
++	return int(c.get_value(META, VKEY, 0))
++
++
++## The version stamped in the file at `path` on disk (0 = unstamped or missing).
++static func disk_version(path: String) -> int:
++	if not FileAccess.file_exists(path):
++		return 0
++	var d := ConfigFile.new()
++	if d.load(path) != OK:
++		return 0
++	return version_of(d)
++
++
++## true when this build must not write `path` (a newer build stamped it).
++static func read_only(path: String) -> bool:
++	return SW.on("cfgmigrate") and disk_version(path) > CURRENT
++
++
++## Runs every step from the ConfigFile's version up to CURRENT, then stamps it. Returns the version it started from.
++static func migrate(c: ConfigFile) -> int:
++	var v0 := version_of(c)
++	var v := v0
++	while v < CURRENT:
++		var step := String(STEPS.get(v, ""))
++		if step != "":
++			Callable(load("res://fps/systems/safe_cfg.gd"), step).call(c)
++		v += 1
++	c.set_value(META, VKEY, CURRENT)
++	return v0
++
++
++static func _v0_to_v1(_c: ConfigFile) -> void:
++	pass   # the key names have not changed since the files began: stamping is all v0 -> v1 needs
++
+ 
+ static func save(c: ConfigFile, path: String) -> Error:
++	if SW.on("cfgmigrate"):
++		var dv := disk_version(path)
++		if dv > CURRENT or version_of(c) > CURRENT:
++			if not _warned.has(path):
++				_warned[path] = true
++				push_warning("safe_cfg: %s was written by a newer build (settings version %d, this build reads %d); it is left as it is (read-only here)" % [path, maxi(dv, version_of(c)), CURRENT])
++			return ERR_FILE_NO_PERMISSION
++		migrate(c)
++	return _replace(path, func(p: String) -> Error: return c.save(p), c.encode_to_text() if test_crash_at != "" else "")
++
++
++## Plain text through the same tmp + rename (heldatomic_v70). Off: the old in-place write.
++static func save_text(text: String, path: String) -> Error:
++	if not SW.on("heldatomic"):
++		var f := FileAccess.open(path, FileAccess.WRITE)
++		if f == null:
++			return FileAccess.get_open_error()
++		if test_crash_at == "tmp_half":   # the kill lands half-way through the old in-place write
++			f.store_string(text.substr(0, text.length() / 2))
++			f.close()
++			return ERR_BUSY
++		f.store_string(text)
++		f.close()
++		return OK
++	return _replace(path, func(p: String) -> Error:
++		var f := FileAccess.open(p, FileAccess.WRITE)
++		if f == null:
++			return FileAccess.get_open_error()
++		f.store_string(text)
++		f.close()
++		return OK, text)
++
++
++static func _replace(path: String, write_to: Callable, text: String) -> Error:
+ 	var tmp := path + ".tmp"
+-	var err := c.save(tmp)
++	if test_crash_at == "tmp_half":   # a kill half-way through the tmp write: a torn .tmp, the real file untouched
++		var h := FileAccess.open(tmp, FileAccess.WRITE)
++		if h != null:
++			h.store_string(text.substr(0, text.length() / 2))
++			h.close()
++		return ERR_BUSY
++	var err: Error = write_to.call(tmp)
+ 	if err != OK:
+ 		push_warning("safe_cfg: could not write %s (error %d); %s left as it was" % [tmp, err, path])
+ 		return err
++	if test_crash_at == "before_rename":   # a kill after the tmp is whole but before the rename
++		return ERR_BUSY
+ 	var abs_tmp := ProjectSettings.globalize_path(tmp)
+ 	var abs_dst := ProjectSettings.globalize_path(path)
+ 	if DirAccess.rename_absolute(abs_tmp, abs_dst) == OK:
+ 		return OK
+ 	if not FileAccess.file_exists(path):   # Godot's Windows rename removes the target first: if it is already gone there is nothing left to protect
+-		return c.save(path)
++		return write_to.call(path)
+ 	push_warning("safe_cfg: could not replace %s with %s; the old file is kept" % [abs_dst, abs_tmp])
+ 	return ERR_CANT_CREATE
+diff --git a/fps/v59/onesave/payload.gd b/fps/v59/onesave/payload.gd
+index 22703dc9..31f6d0ed 100644
+--- a/fps/v59/onesave/payload.gd
++++ b/fps/v59/onesave/payload.gd
+@@ -93,8 +93,11 @@ static func decode(sec) -> Dictionary:
+ 	if not (sec is Dictionary):
+ 		return {"ok": false, "state": {}, "why": "the on-foot part of this save is damaged (not a section)"}
+ 	var d: Dictionary = sec
+-	if int(d.get("v", -1)) != int(OneSave.value("version", 1)):
+-		return {"ok": false, "state": {}, "why": "the on-foot part of this save is version %s; this build reads %d" % [str(d.get("v", "?")), int(OneSave.value("version", 1))]}
++	var want := int(OneSave.value("version", 1))
++	var got := int(d.get("v", -1))
++	var mig: bool = got != want and got >= 0 and got < want and load("res://fps/v70/savesafe/sw.gd").on("payloadmig")   # CRV04 C4 (payloadmig_v70): an older section is upgraded, not refused
++	if got != want and not mig:
++		return {"ok": false, "state": {}, "why": "the on-foot part of this save is version %s; this build reads %d" % [str(d.get("v", "?")), want]}
+ 	var b64 := String(d.get("b64", ""))
+ 	if b64 == "" or b64.sha256_text() != String(d.get("sha", "")):
+ 		return {"ok": false, "state": {}, "why": "the on-foot part of this save is damaged (its check sum does not match)"}
+@@ -102,9 +105,31 @@ static func decode(sec) -> Dictionary:
+ 	var st = bytes_to_var(raw) if raw.size() > 0 else null
+ 	if not (st is Dictionary):
+ 		return {"ok": false, "state": {}, "why": "the on-foot part of this save is damaged (it did not decode)"}
++	if mig:
++		st = upgrade(st, got, want)
++		if st == null:
++			return {"ok": false, "state": {}, "why": "the on-foot part of this save is version %d; this build has no upgrade from it to %d" % [got, want]}
+ 	return {"ok": true, "state": st, "why": ""}
+ 
+ 
++## CRV04 C4 (payloadmig_v70): MIGRATE[v] = Callable(state: Dictionary) -> Dictionary turning a version-v on-foot state into version v + 1.
++## The payload has been version 1 since V59 (data/v59/onesave.json "version": 1), so no real older section exists yet and the table is empty;
++## the next change to collect() raises the version and adds its step here. Gauges put a test step in. null = a missing step (refused).
++static var MIGRATE := {}
++
++
++static func upgrade(st: Dictionary, from_v: int, to_v: int) -> Variant:
++	var cur: Dictionary = st
++	for v in range(from_v, to_v):
++		if not MIGRATE.has(v):
++			return null
++		var nx = (MIGRATE[v] as Callable).call(cur)
++		if not (nx is Dictionary):
++			return null
++		cur = nx
++	return cur
++
++
+ ## A load's first question, asked on the file's header before anything changes: "" = go on (no section, or a good one), else the refusal.
+ static func check(header: Dictionary) -> String:
+ 	if not OneSave.on() or control_no_check:
+diff --git a/fps/v70/heldtoken/heldtoken.gd b/fps/v70/heldtoken/heldtoken.gd
+index ad91c9e7..3cec4f13 100644
+--- a/fps/v70/heldtoken/heldtoken.gd
++++ b/fps/v70/heldtoken/heldtoken.gd
+@@ -41,9 +41,7 @@ static func my_token() -> String:
+ 			_tok = t
+ 			return _tok
+ 	_tok = Crypto.new().generate_random_bytes(8).hex_encode()
+-	var f := FileAccess.open(TOKEN_FILE, FileAccess.WRITE)
+-	if f != null:
+-		f.store_string(_tok)
++	load("res://fps/systems/safe_cfg.gd").save_text(_tok, TOKEN_FILE)   # CRV04 C2 (heldatomic_v70): tmp + rename (off: the old in-place write)
+ 	return _tok
+ 
+ 
+diff --git a/fps/v70/saveblobsha/saveblobsha.gd b/fps/v70/saveblobsha/saveblobsha.gd
+index 217c577a..f80877c4 100644
+--- a/fps/v70/saveblobsha/saveblobsha.gd
++++ b/fps/v70/saveblobsha/saveblobsha.gd
+@@ -41,8 +41,29 @@ static func sha(blob: PackedByteArray) -> String:
+ 
+ ## "" = go on; else the refusal.
+ static func check(header: Dictionary, blob: PackedByteArray) -> String:
+-	if not on() or not header.has("blob_sha"):
++	if not header.has("blob_sha"):
++		_note_missing()   # CRV04 C3 (shastamp_v70): loads as before, but not silently
++		return ""
++	if not on():
+ 		return ""
+ 	if sha(blob) != String(header["blob_sha"]):
+ 		return "This save is damaged (its check sum does not match); the previous save (save.1.json) is kept beside it"
+ 	return ""
++
++
++## CRV04 C3 (shastamp_v70; Astra area 12 "a missing check sum passes silently"). On: a save with no blob_sha (written before E9, or with
++## saveblobsha off) still loads, but the load says so once per process, and the next write stamps it (save_file.gd writes blob_sha when
++## saveblobsha_v70 OR shastamp_v70 is on), so it cannot stay missing. Off: silent, as before. missing_noted counts the notes (gauges).
++static var missing_noted := 0
++
++
++static func _note_missing() -> void:
++	if not load("res://fps/v70/savesafe/sw.gd").on("shastamp"):
++		return
++	missing_noted += 1
++	if missing_noted == 1:
++		push_warning("SAVE no check sum: this save was written before check sums; it loads as it is and the next save stamps one")
++
++
++static func stamp_on() -> bool:
++	return on() or load("res://fps/v70/savesafe/sw.gd").on("shastamp")
+diff --git a/fps/v70/savesafe/sw.gd b/fps/v70/savesafe/sw.gd
+new file mode 100644
+index 00000000..df8a175f
+--- /dev/null
++++ b/fps/v70/savesafe/sw.gd
+@@ -0,0 +1,28 @@
++## CRV04 C SAVES (14 Dec 2026): one reader for the four save-safety switches (cfgmigrate_v70, heldatomic_v70, shastamp_v70, payloadmig_v70).
++## Each switch: env REACH_<NAME>_V70=on|off wins (=off is its red and its PLAY_SAFE value), else data/v70/<name>.json flags.<name>_v70.
++## Read once per process. Fiction: a video game.
++extends RefCounted
++
++static var override := {}   ## gauges: {"cfgmigrate": 1|0}; absent = env, then data
++static var _v := {}
++
++
++static func on(name: String) -> bool:
++	if override.has(name):
++		return int(override[name]) == 1
++	if not _v.has(name):
++		var env := OS.get_environment("REACH_%s_V70" % name.to_upper()).strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v[name] = 1
++		elif env in ["off", "0", "false"]:
++			_v[name] = 0
++		else:
++			var p := "res://data/v70/%s.json" % name
++			var d = JSON.parse_string(FileAccess.get_file_as_string(p)) if FileAccess.file_exists(p) else null
++			_v[name] = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get(name + "_v70", false)) else 0
++	return int(_v[name]) == 1
++
++
++static func reset() -> void:
++	override = {}
++	_v = {}
+diff --git a/sim/save/save_file.gd b/sim/save/save_file.gd
+index f26d823d..7067e6db 100644
+--- a/sim/save/save_file.gd
++++ b/sim/save/save_file.gd
+@@ -117,7 +117,7 @@ static func write(root: Object, meta: Dictionary, name: String = "") -> Dictiona
+ 	}
+ 	if raw_len != blob.size() or String(meta.get("kind", "battle")) == "galaxy":
+ 		env["blob_z"] = raw_len
+-	if SaveBlobShaV70.on():   # CRV17C E9 (saveblobsha_v70): after blob_b64, so the meta prefix is unchanged (off: no key)
++	if SaveBlobShaV70.stamp_on():   # CRV04 C3 shastamp_v70 also stamps; CRV17C E9 (saveblobsha_v70): after blob_b64, so the meta prefix is unchanged (off: no key)
+ 		env["blob_sha"] = SaveBlobShaV70.sha(blob)
+ 	if SaveData.history_on():   # V53 SAVES: an autosave mark holds its own capture as the next in-memory snapshot (no second walk); a player save bundles the older one and the orders since it (autosaves carry none, SAVES-G3)
+ 		if String(meta.get("by", "")) == "autosave":
+diff --git a/tests/v70saveblobsha/saveblobsha.gd b/tests/v70saveblobsha/saveblobsha.gd
+index bb0ddcb6..b527f432 100644
+--- a/tests/v70saveblobsha/saveblobsha.gd
++++ b/tests/v70saveblobsha/saveblobsha.gd
+@@ -42,7 +42,7 @@ func _run() -> void:
+ 	var has_sha := env.has("blob_sha")
+ 	var meta_ok := not SF.read_meta_prefix(path).is_empty()
+ 	var good: Dictionary = SF.load_root(path, Node.new())
+-	var good_ok: bool = bool(good.ok) and meta_ok and (has_sha == S.on())
++	var good_ok: bool = bool(good.ok) and meta_ok and (has_sha == S.stamp_on())   # CRV04 C3: shastamp_v70 also stamps (off: no key)
+ 	print("SAVEBLOBSHA GOOD: write ok %s, blob_sha written %s, meta prefix reads %s, load ok %s ('%s') -> %s" % [str(w.ok), str(has_sha), str(meta_ok), str(good.ok), String(good.error), "PASS" if good_ok else "FAIL"])
+ 	# DAMAGE: one base64 character of the blob changed (still valid base64)
+ 	var b64: String = env.blob_b64
+diff --git a/tests/v70savesafe/g_savesafe.gd b/tests/v70savesafe/g_savesafe.gd
+new file mode 100644
+index 00000000..a4eb4013
+--- /dev/null
++++ b/tests/v70savesafe/g_savesafe.gd
+@@ -0,0 +1,194 @@
++## CRV04 C SAVES gauge (14 Dec 2026). Headless: godot --headless --path . -s res://tests/v70savesafe/g_savesafe.gd [-- --red=<arm>]
++## Each arm reads its switch as the game does (env, then data). Reds: env REACH_<NAME>_V70=off must FAIL that arm:
++##   C1 cfgmigrate  an old-format fps_settings.cfg (no [meta], the shape every build up to G19 da2ae5e8 wrote) goes through the real
++##                  settingsmerge.base + safe_cfg.save: every key kept, [meta] cfg_version 1 stamped; a file stamped by a newer build (99) is
++##                  refused (ERR_FILE_NO_PERMISSION), left byte-identical, warning recorded once.
++##   C2 heldatomic  the net token file and a builder map are written through safe_cfg.save_text; a kill half-way (test_crash_at tmp_half)
++##                  leaves the last good file byte-identical (off: the in-place write tears it). Static: heldtoken.gd + map.gd call save_text.
++##   C3 shastamp    the real save_file.write/load_root: a save with its blob_sha removed loads, is noted once, and a fresh write stamps blob_sha
++##                  even with saveblobsha_v70 forced off; a damaged blob (with sha) is refused.
++##   C4 payloadmig  an on-foot section re-encoded as version 0 (a test MIGRATE[0] step, since the payload has been v1 since V59) loads with
++##                  the same position and loadout; a version 2 section is still refused.
++##   C5 (test only) a kill at each step of the tmp + rename write (half .tmp, whole .tmp before rename, after rename) for a ConfigFile and a text
++##                  file: the next read is a whole good file (old or new), never a torn one. --red=c5 = the old in-place ConfigFile write.
++## Fiction: a video game.
++extends SceneTree
++
++const SC := preload("res://fps/systems/safe_cfg.gd")
++const SW := preload("res://fps/v70/savesafe/sw.gd")
++const DIR := "user://gauge_savesafe_v70"
++var bad := 0
++var red_arm := ""
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--red="):
++			red_arm = a.substr(6)
++	_run.call_deferred()
++
++
++func _ok(tag: String, ok: bool, msg: String) -> void:
++	print("SAVESAFE %s %s -> %s" % [tag, msg, "PASS" if ok else "FAIL"])
++	if not ok:
++		bad += 1
++
++
++func _w(p: String, t: String) -> void:
++	var f := FileAccess.open(p, FileAccess.WRITE)
++	f.store_string(t)
++	f.close()
++
++
++func _r(p: String) -> String:
++	return FileAccess.get_file_as_string(p) if FileAccess.file_exists(p) else "<missing>"
++
++
++func _clean() -> void:
++	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(DIR))
++	for f in DirAccess.get_files_at(DIR):
++		DirAccess.remove_absolute(ProjectSettings.globalize_path(DIR.path_join(f)))
++
++
++const OLD_CFG := "[controls]\n\nmouse_sens=0.0035\ninvert_y=false\n\n[effects]\n\nshake=0.8\n\n[audio]\n\nmaster=0.9\n\n[feel]\n\nhud_style=\"new\"\n\n[feel2]\n\nh2_ammo=\"now\"\n"
++
++
++func _c1() -> void:
++	var p := DIR.path_join("fps_settings.cfg")
++	_w(p, OLD_CFG)
++	var c: ConfigFile = load("res://fps/v70/settingsmerge/settingsmerge.gd").base(p)
++	c.set_value("controls", "mouse_sens", 0.004)
++	var e := SC.save(c, p)
++	var d := ConfigFile.new()
++	d.load(p)
++	var kept: bool = d.get_value("feel", "hud_style", "") == "new" and d.get_value("feel2", "h2_ammo", "") == "now" and is_equal_approx(float(d.get_value("audio", "master", 0)), 0.9) and is_equal_approx(float(d.get_value("controls", "mouse_sens", 0)), 0.004)
++	var ver := int(d.get_value("meta", "cfg_version", 0))
++	_ok("C1-OLD", e == OK and kept and ver == 1, "old-format file saved: err %d, every key kept %s, cfg_version %d (want 1)" % [e, str(kept), ver])
++	var fp := DIR.path_join("future.cfg")
++	var future := "[meta]\n\ncfg_version=99\n\n[controls]\n\nmouse_sens=0.002\nnew_key=7\n"
++	_w(fp, future)
++	var c2 := ConfigFile.new()
++	c2.load(fp)
++	c2.set_value("controls", "mouse_sens", 0.009)
++	var e2 := SC.save(c2, fp)
++	var same := _r(fp) == future
++	_ok("C1-FUTURE", e2 == ERR_FILE_NO_PERMISSION and same and SC._warned.has(fp) and SC.read_only(fp), "file from a newer build (v99): err %d (want %d), left byte-identical %s, warned %s, read_only %s" % [e2, ERR_FILE_NO_PERMISSION, str(same), str(SC._warned.has(fp)), str(SC.read_only(fp))])
++
++
++func _c2() -> void:
++	var src_ok := _r("res://fps/v70/heldtoken/heldtoken.gd").contains("save_text(_tok, TOKEN_FILE)") and _r("res://fps/builder/map.gd").count("save_text(") == 2
++	_ok("C2-WIRED", src_ok, "heldtoken.gd my_token and map.gd save/save_prefab write through safe_cfg.save_text")
++	for pair in [["net_token_v70.txt", "0123456789abcdef", "fedcba9876543210"], ["map_gauge.json", JSON.stringify({"name": "gauge", "props": range(400)}, " "), JSON.stringify({"name": "gauge2", "props": range(500)}, " ")]]:
++		var p := DIR.path_join(String(pair[0]))
++		SC.test_crash_at = ""
++		var e0 := SC.save_text(String(pair[1]), p)
++		SC.test_crash_at = "tmp_half"
++		SC.save_text(String(pair[2]), p)
++		SC.test_crash_at = ""
++		var after := _r(p)
++		_ok("C2-KILL", e0 == OK and after == String(pair[1]), "%s: killed half-way through a rewrite, the file still reads the last good copy %s (%d bytes, want %d)" % [pair[0], str(after == String(pair[1])), after.length(), String(pair[1]).length()])
++		var e1 := SC.save_text(String(pair[2]), p)
++		_ok("C2-WRITE", e1 == OK and _r(p) == String(pair[2]), "%s: an uninterrupted rewrite lands whole" % pair[0])
++
++
++func _c3() -> void:
++	var SF = load("res://sim/save/save_file.gd")
++	var SD = load("res://sim/save/loader.gd")
++	var S = load("res://fps/v70/saveblobsha/saveblobsha.gd")
++	OS.set_environment("REACH_SAVE_HISTORY_V53", "off")
++	SD.dir_override = DIR
++	S.reset()
++	var src := Node.new()
++	src.name = "GaugeRoot"
++	src.set_meta("score", 77)
++	var w: Dictionary = SF.write(src, {"kind": "battle", "scenario": "gauge", "seed": 3, "time": 4.0})
++	var path := String(w.get("path", ""))
++	var env: Dictionary = JSON.parse_string(_r(path))
++	var env_old := env.duplicate()
++	env_old.erase("blob_sha")
++	var po := DIR.path_join("old_nosha.json")
++	_w(po, JSON.stringify(env_old, "", false))
++	var n0: int = S.missing_noted
++	var ld: Dictionary = SF.load_root(po, Node.new())
++	_ok("C3-OLD", bool(ld.ok) and S.missing_noted == n0 + 1, "a save with no check sum loads %s and is noted (notes %d -> %d)" % [str(ld.ok), n0, S.missing_noted])
++	S.override = 0   # saveblobsha_v70 forced off: shastamp alone must still stamp the next write
++	var w2: Dictionary = SF.write(src, {"kind": "battle", "scenario": "gauge2", "seed": 3, "time": 5.0})
++	var env2: Dictionary = JSON.parse_string(_r(String(w2.get("path", ""))))
++	_ok("C3-STAMP", env2.has("blob_sha"), "next write (saveblobsha off) stamps blob_sha: %s" % str(env2.has("blob_sha")))
++	S.override = -1
++	S._v = -1
++	var b64: String = env.blob_b64
++	var k := b64.length() / 2
++	var env3 := env.duplicate()
++	env3.blob_b64 = b64.substr(0, k) + ("B" if b64.substr(k, 1) != "B" else "C") + b64.substr(k + 1)
++	var pd := DIR.path_join("damaged.json")
++	_w(pd, JSON.stringify(env3, "", false))
++	var dm: Dictionary = SF.load_root(pd, Node.new())
++	_ok("C3-DAMAGE", not bool(dm.ok), "a damaged blob with a check sum is refused ('%s')" % String(dm.error))
++	SD.dir_override = ""
++
++
++func _c4() -> void:
++	var P = load("res://fps/v59/onesave/payload.gd")
++	var st := {"pos": Vector3(12.5, 3.0, -40.25), "yaw": 1.25, "loadout": ["br", "ar", "frag"], "hp": 80.0}
++	var sec: Dictionary = P.encode(st)
++	var cur := int(sec.v)
++	var r1: Dictionary = P.decode(sec)
++	_ok("C4-CURRENT", bool(r1.ok) and r1.state == st, "a current (v%d) section reads back the same" % cur)
++	var b0 := Marshalls.raw_to_base64(var_to_bytes(st))
++	var old := {"v": cur - 1, "b64": b0, "sha": b0.sha256_text()}
++	P.MIGRATE[cur - 1] = func(s: Dictionary) -> Dictionary:
++		var o := s.duplicate(true)
++		o["migrated_from"] = cur - 1
++		return o
++	var r0: Dictionary = P.decode(old)
++	var same: bool = bool(r0.ok) and (r0.state as Dictionary).get("pos") == st.pos and (r0.state as Dictionary).get("loadout") == st.loadout and (r0.state as Dictionary).get("migrated_from", -9) == cur - 1
++	_ok("C4-OLDER", same, "a v%d section loads through the upgrade step with the same position and loadout (ok %s, '%s')" % [cur - 1, str(r0.ok), String(r0.why)])
++	P.MIGRATE.clear()
++	var r2: Dictionary = P.decode({"v": cur + 1, "b64": b0, "sha": b0.sha256_text()})
++	_ok("C4-NEWER", not bool(r2.ok), "a newer (v%d) section is still refused ('%s')" % [cur + 1, String(r2.why)])
++
++
++func _c5() -> void:
++	var p := DIR.path_join("c5.cfg")
++	var tp := DIR.path_join("c5.txt")
++	for step in ["tmp_half", "before_rename", "after_rename"]:
++		_w(p, "[a]\n\nx=1\n")
++		_w(tp, "OLD-GOOD")
++		DirAccess.remove_absolute(ProjectSettings.globalize_path(p + ".tmp"))
++		var c := ConfigFile.new()
++		c.set_value("a", "x", 2)
++		c.set_value("b", "big", range(300))
++		SC.test_crash_at = "" if step == "after_rename" else step
++		if red_arm == "c5":   # the old in-place write: a kill half-way tears the real file
++			if step == "tmp_half":
++				var f := FileAccess.open(p, FileAccess.WRITE)
++				var t := c.encode_to_text()
++				f.store_string(t.substr(0, t.length() / 2))
++				f.close()
++			else:
++				c.save(p)
++		else:
++			SC.save(c, p)
++		SC.save_text("NEW-GOOD-" + "x".repeat(200), tp)
++		SC.test_crash_at = ""
++		var d := ConfigFile.new()
++		var le := d.load(p)
++		var x := int(d.get_value("a", "x", -1))
++		var whole: bool = le == OK and (x == 1 or (x == 2 and (d.get_value("b", "big", []) as Array).size() == 300))
++		var tx := _r(tp)
++		var twhole := tx == "OLD-GOOD" or tx == "NEW-GOOD-" + "x".repeat(200)
++		_ok("C5-" + step, whole and twhole, "kill at %s: next boot reads cfg load %d x=%d (whole %s), text whole %s" % [step, le, x, str(whole), str(twhole)])
++
++
++func _run() -> void:
++	_clean()
++	print("SAVESAFE gauge: cfgmigrate %s heldatomic %s shastamp %s payloadmig %s red_arm '%s'" % [SW.on("cfgmigrate"), SW.on("heldatomic"), SW.on("shastamp"), SW.on("payloadmig"), red_arm])
++	_c1()
++	_c2()
++	_c3()
++	_c4()
++	_c5()
++	_clean()
++	print("SAVESAFE RESULT %s (%d bad)" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)
