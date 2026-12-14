@@ -88,3 +88,4 @@
 18:56Z PC_RED item 6: Badger R10 glbs (5, 9.2 MB, sha verified) -> to_claude1/CRV17C/library/BADGER_R10/models/; badger_r9_v68 HANDBACK updated with path+sha
 19:05Z sweep: PC2 aarexit_v70, PC3 REALFALL rig fix, U3 netauth (10 switches), U4 c12safe, U5 longfn, U5_DEADCODE, U8 sessfresh, U9 brainfixlag, U10 fold batch 4 (needs Costa OK) -> to_claude1/CRV17C/Q14R5/
 19:23Z sweep: PC_RED item 4 SIGHTGATE + reach_sight 1.2 win64 DLLs (Q14/PCRED4), sightnative_v68 status, T8 err sweep 2, R3REVIEW, U3/U8/U10 updates, R2K -> to_claude1/CRV17C/
+19:41Z sweep: V3B OFF burn-down 15 rows on cdd5b0f4, PC2/U4/U8 rebased on cdd5b0f4 (+pointsfresh), U1 spawnslide, T9 test honesty, V9 options -> to_claude1/CRV17C/

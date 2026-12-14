@@ -1,0 +1,5 @@
+# Approved-sounds redo rebased ON cdd5b0f4 (PC red item 7), 19:29Z date -u
+Diff: sndapproved_redo_on_cdd5b0f4.diff (sha 260718a1, 12 files, git apply --check clean on cdd5b0f4). Same content as ../sndapproved_redo_on_stack.diff; 3 files hand-merged against cdd5b0f4: basegunsnd.json + craftgunsnd.json (PC's HELD-OFF comment replaced by the redo note, flags back ON), exledger.py (keeps PC's GAUGE-SKIP source + adds SNDGATE).
+Gate over the whole cdd5b0f4 tree with the diff: V70SNDGATE PASS (66 approved plays, 4 known ruling-B placeholders, 0 unapproved). Red = cdd5b0f4 without the diff: FAIL, 3 unapproved 'hit' sites (combat.gd:596/617, fortweap.gd:230 via world.json combat_sounds.hit = snd04 rip). exledger check GREEN 510/0, selftest PASS.
+Gauges on cdd5b0f4+diff (run_gauge.sh runs ON and red): BASEGUNSND-GAUGE PASS (red FAIL 3 rows), CRAFTGUNSND-GAUGE PASS (red FAIL 5 rows). Lines: gauge_lines.txt, logs/.
+PLAY_SAFE: set REACH_BASEGUNSND_V70=off / set REACH_CRAFTGUNSND_V70=off. PC listen row owed (redo/HANDBACK.md).

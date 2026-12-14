@@ -1,1 +1,2 @@
 2026-12-14 19:01:09Z PC2 DONE: aarexit_v70 ON (PLAY_SAFE set "REACH_AAREXIT_V70=off"); gauge PASS 5/5, red FAIL 2; probe AAR-CLOSE v3 (red AAR_CLOSE_RED=trapped); diffs with_close_v2 68549ec7, without_close_v2 39790a01; PC row owed.
+2026-12-14 19:34:13Z PC2 REBASED on real cdd5b0f4 (cloud tree from MAIN_fec5a422_to_cdd5b0f4.diff): cdd5b0f4 has close_v2; aarexit_v70_on_cdd5b0f4_REBASED.diff (fe3b8158) applies; gauge PASS 5/5, red FAIL 2; swreg GREEN. Use REBASED (= with_close_v2 content + 2 .uid files).

@@ -1,0 +1,281 @@
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index a5aa724b..b393e3d2 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -828,6 +828,7 @@ func _host_tick(dt: float) -> void:
+ 	if w == null or w.remotes.is_empty():
+ 		return
+ 	_host_uplink(dt)   # Step 6f-5 (RG5-10b)
++	load("res://fps/v70/survpick/survpick.gd").host_tick(self, w.remotes)   # V70 SURVPICK (survpick_v70): the host's difficulty name to each joiner, on change and every 5 s (off: nothing)
+ 	load("res://fps/v70/killcredit/killcredit.gd").host_tick(self, w.remotes, dt)   # CRV17C killcredit_v70 SYNC: each joiner's earned points go to it (off: nothing)
+ 	for slot in gun_seat.keys():   # a joiner who left frees its chair
+ 		if not w.remotes.has(int(gun_seat[slot])):
+@@ -947,6 +948,10 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 		if load("res://fps/v67/net/loader.gd").is_client():
+ 			load("res://fps/v70/killfeednet/killfeednet.gd").join_rx(r)
+ 		return
++	if op == 22:   # V70 SURVPICK (survpick_v70) OP_DIFF h->c reliable: the host's survival difficulty name (the joiner's end screen); off: ignored
++		if load("res://fps/v67/net/loader.gd").is_client():
++			load("res://fps/v70/survpick/survpick.gd").join_rx(r)
++		return
+ 	if op == 12:   # LANVEH (Step 5.3) OP_REQSPAWN h->c reliable: a pad vehicle the host made (name, item, transform, buyer): the joiner makes its copy
+ 		load("res://fps/v69/lanveh/lanveh.gd").join_spawn(self, r)
+ 		return
+diff --git a/fps/v70/survpick/survpick.gd b/fps/v70/survpick/survpick.gd
+index 8316efc7..06f6e2c2 100644
+--- a/fps/v70/survpick/survpick.gd
++++ b/fps/v70/survpick/survpick.gd
+@@ -5,6 +5,9 @@
+ ## rebuilds the director's wave plan. Only before the run clock starts (the lobby is up); after that a pick is refused. The AI tier
+ ## (aidiff_v70) follows survival's pick by itself. The list shows the names values.difficulty holds (legend needs survlegend_v70).
+ ## Joiners see no picker (the host runs the director). Solo play has no lobby: the launch setting stays the way there.
++## SYNC (R3 review note 19:17Z): a joiner's surv.difficulty was its own launch setting, so its end screen could name the wrong difficulty.
++## The host sends its difficulty name to each joiner (survnet T_SURV op 22 OP_DIFF, reliable, on a change and every 5 s: a joiner still loading drops it) and the
++## joiner's mirror takes it (display only: a joiner runs no director).
+ ## Env REACH_SURVPICK_V70=on|off wins, then data/v70/survpick.json; PLAY_SAFE sets off (off: no picker, the lobby as before).
+ ## Gauge tests/v70survpick/g_survpick.gd.
+ extends RefCounted
+@@ -12,8 +15,13 @@ extends RefCounted
+ const PATH := "res://data/v70/survpick.json"
+ const SURV := "res://fps/v67/survival/surv.gd"
+ const ORDER := ["standard", "hard", "legend"]
++const T_SURV := 37
++const OP_DIFF := 22         ## survnet h->c reliable: utf8 difficulty name (20 killcredit OP_EARN, 21 killfeednet, 12-14 LANVEH / 6f)
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+ static var _v := -1
++const RESEND_MS := 5000     ## sent again every 5 s (a joiner still loading drops survival packets until its mirror is built)
++static var _sent := {}      ## peer id -> [the name last sent, ms]
++static var stats := {"diff_sent": 0, "diff_rx": 0}
+ 
+ 
+ static func on() -> bool:
+@@ -99,6 +107,42 @@ static func add_to_lobby(lobby: CanvasLayer, row: HBoxContainer) -> OptionButton
+ 	return ob
+ 
+ 
++## survnet _host_tick: the host's difficulty to each joiner, on a change (a lobby pick before Start) and every RESEND_MS
++static func host_tick(sn: Node, remotes) -> void:
++	if not on():
++		return
++	var name := String(load(SURV).difficulty)
++	var now := Time.get_ticks_msec()
++	for pid in remotes:
++		var last = _sent.get(int(pid))
++		if last is Array and String(last[0]) == name and now - int(last[1]) < RESEND_MS:
++			continue
++		_sent[int(pid)] = [name, now]
++		sn._send(int(pid), packet(name), true)
++		stats.diff_sent = int(stats.diff_sent) + 1
++
++
++static func packet(name: String) -> StreamPeerBuffer:
++	var b := StreamPeerBuffer.new()
++	b.put_u8(T_SURV)
++	b.put_u8(OP_DIFF)
++	b.put_utf8_string(name.left(16))
++	return b
++
++
++## survnet _on_packet (client): the host's difficulty becomes this mirror's (only a name the menu knows; anything else changes nothing)
++static func join_rx(r) -> void:
++	if not on():
++		return
++	var name: String = String(r.utf8()).to_lower()
++	if not r.ok or not (name in ORDER):
++		return
++	load(SURV).difficulty = name
++	stats.diff_rx = int(stats.diff_rx) + 1
++
++
+ static func reset() -> void:
+ 	override = -1
+ 	_v = -1
++	_sent = {}
++	stats = {"diff_sent": 0, "diff_rx": 0}
+diff --git a/tests/v70survpick/diff_pair.gd b/tests/v70survpick/diff_pair.gd
+new file mode 100644
+index 00000000..31ef5245
+--- /dev/null
++++ b/tests/v70survpick/diff_pair.gd
+@@ -0,0 +1,76 @@
++extends SceneTree
++## V70 SURVPICK pair row (survpick_v70 SYNC, R3 review 19:17Z): two real instances over ENet on 127.0.0.1 on the desert survival row. The host
++## runs Legend (REACH_SURVIVAL_DIFFICULTY=legend), the joiner is launched on Standard. PAIR-DIFF joiner: within PAIR_WAIT_S of Start its
++## survival difficulty is the host's (survnet op 22) and its end-screen label reads "(Legend)". Red: the host with REACH_SURVPICK_V70=off sends
++## nothing, the joiner stays Standard: the row FAILS. Launch: tests/v70survpick/diff_pair.sh <label> [red]. Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const K := preload("res://tests/v67net/keys.gd")
++
++var demo: Node3D
++
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(1200.0).timeout.connect(func(): print("PAIRDIFF watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 600000:
++		await K.frames(self, 10)
++	var Surv = load("res://fps/v67/survival/surv.gd")
++	print("PAIRDIFF %s loaded after %.1f s, own difficulty %s" % [L.mode(), (Time.get_ticks_msec() - tl) / 1000.0, Surv.difficulty])
++	var s = B.session
++	if s == null:
++		print("PAIR-DIFF %s FAIL: net is off" % L.mode())
++		quit(1)
++		return
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if L.is_host():
++		var th := Time.get_ticks_msec()
++		while s.roster.size() < 2 and Time.get_ticks_msec() - th < 600000:
++			await _secs(1.0)
++		s.start_game()
++		print("PAIRDIFF host started, difficulty %s" % Surv.difficulty)
++		await _secs(float(OS.get_environment("PAIR_WAIT_S")) + 20.0 if OS.get_environment("PAIR_WAIT_S") != "" else 80.0)
++		print("PAIRDIFF host done (sent %d)" % int(load("res://fps/v70/survpick/survpick.gd").stats.diff_sent))
++		quit(0)
++		return
++	var tj := Time.get_ticks_msec()
++	while not s.is_started and Time.get_ticks_msec() - tj < 600000:
++		await _secs(1.0)
++	var want := OS.get_environment("PAIR_WANT") if OS.get_environment("PAIR_WANT") != "" else "legend"
++	var wait := float(OS.get_environment("PAIR_WAIT_S")) if OS.get_environment("PAIR_WAIT_S") != "" else 60.0
++	var t0 := Time.get_ticks_msec()
++	while String(Surv.difficulty) != want and Time.get_ticks_msec() - t0 < int(wait * 1000.0):
++		await _secs(0.5)
++	var sv = demo.find_child("SurvivalV67", true, false)
++	var shown := String(sv.summary().get("difficulty", "?")).capitalize() if sv != null else "?"
++	var ok := String(Surv.difficulty) == want and shown == want.capitalize()
++	print("PAIR-DIFF joiner %s  difficulty %s after %.1f s (rx %d), end-screen label '(%s)', want %s" % ["PASS" if ok else "FAIL", Surv.difficulty,
++		(Time.get_ticks_msec() - t0) / 1000.0, int(load("res://fps/v70/survpick/survpick.gd").stats.diff_rx), shown, want])
++	quit(0 if ok else 1)
+diff --git a/tests/v70survpick/diff_pair.sh b/tests/v70survpick/diff_pair.sh
+new file mode 100755
+index 00000000..bcb9999e
+--- /dev/null
++++ b/tests/v70survpick/diff_pair.sh
+@@ -0,0 +1,23 @@
++#!/usr/bin/env bash
++# diff_pair.sh <label> [red]: host on Legend + joiner on Standard over 127.0.0.1 (survival join bat env), both headless. GODOT=path.
++# PAIR-DIFF in logs/<label>_join.txt; exit = the joiner's. red: the host runs REACH_SURVPICK_V70=off (the joiner must FAIL). Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; red="${2:-}"
++G="${GODOT:?GODOT=path}"; mkdir -p logs
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++port=$((27000 + RANDOM % 1000)); sd=$(mktemp -d)
++unset REACH_NET_NAME_V67 REACH_NET_CODE_V67
++( export REACH_NET_V67=host REACH_NET_PORT_V67=$port REACH_NET_NAME_V67=Host REACH_NOGRAB=1 REACH_SURVIVAL_DIFFICULTY=legend REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs
++  [ "$red" = red ] && export REACH_SURVPICK_V70=off
++  timeout 1300 "$G" --headless --path . --script res://tests/v70survpick/diff_pair.gd > logs/${label}_host.txt 2>&1 ) &
++hp=$!
++sleep 20
++( export REACH_NET_V67=join REACH_NET_PORT_V67=$port REACH_NET_CODE_V67=127.0.0.1:$port REACH_NET_NAME_V67=Joiner REACH_NOGRAB=1 REACH_SURVIVAL_DIFFICULTY=standard REACH_SETTINGS_DIR=$sd/j REACH_SAVES_ROOT_V53=$sd/js
++  timeout 1300 "$G" --headless --path . --script res://tests/v70survpick/diff_pair.gd > logs/${label}_join.txt 2>&1 )
++rc=$?
++wait $hp
++grep -a -E "^PAIR|PAIRDIFF" logs/${label}_host.txt logs/${label}_join.txt
++exit $rc
+diff --git a/tests/v70survpick/g_survpick.gd b/tests/v70survpick/g_survpick.gd
+index bb1fe674..0e61eec5 100644
+--- a/tests/v70survpick/g_survpick.gd
++++ b/tests/v70survpick/g_survpick.gd
+@@ -4,7 +4,10 @@
+ ## Rows: SP1 the host lobby has the picker with exactly Standard, Hard, Legend | SP2 Legend: survival difficulty legend, Legend's first wave
+ ## (3 Highborn + 2 Hedgers), aidiff tier legend | SP3 Hard: Hard's first wave (4 Highborn) | SP4 back to Standard = the plan as booted |
+ ## SP5 once the run clock started a pick is refused and the picker snaps back | SP6 joiner lobby: no picker; host after Start: hidden.
+-## Red: REACH_SURVPICK_V70=off (no picker: SP1 fails, exit 1).
++## SP7 joiner end screen (R3 review 19:17Z): the host's pick goes out on the wire (survnet T_SURV op 22, survpick.host_tick) and, read back
++## through survnet's own packet start (seek 1, SafeBuf, op) into survpick.join_rx, turns a joiner left on Standard into Legend: summary()
++## difficulty and the end screen's "Time survived" label say Legend; a resend comes after RESEND_MS and a stray name changes nothing.
++## Red: REACH_SURVPICK_V70=off (no picker, nothing sent: SP1 and SP7 fail, exit 1).
+ extends SceneTree
+ 
+ const SURV := "res://fps/v67/survival/surv.gd"
+@@ -108,6 +111,7 @@ func _run() -> void:
+ 	_row("SP1", ob != null and names == ["Difficulty: Standard", "Difficulty: Hard", "Difficulty: Legend"] and ob.visible and ob.get_parent() == lob.start_btn.get_parent(),
+ 		"host lobby picker %s beside Start" % (str(names) if ob != null else "MISSING"))
+ 	if ob == null:
++		_sync_row(sv)
+ 		_end()
+ 		return
+ 	ob.select(2)
+@@ -139,9 +143,51 @@ func _run() -> void:
+ 	root.add_child(lob2)
+ 	var join_ok: bool = lob2.survpick == null or not lob2.survpick.visible
+ 	_row("SP6", host_hidden and join_ok, "host picker hidden after Start %s, joiner picker hidden %s" % [host_hidden, join_ok])
++	_sync_row(sv)
+ 	_end()
+ 
+ 
++class WireSn extends Node:
++	var out: Array = []   ## [peer, bytes, reliable]
++
++	func _send(to: int, b: StreamPeerBuffer, reliable: bool) -> void:
++		out.append([to, b.data_array, reliable])
++
++
++## SP7: host on Legend -> wire -> a joiner on Standard reads Legend on its end screen
++func _sync_row(sv) -> void:
++	var Surv = load(SURV)
++	var Pick = load("res://fps/v70/survpick/survpick.gd")
++	Surv.difficulty = "legend"   # the host's pick (the lobby rows above drive the real pick; here only the name matters)
++	var sn := WireSn.new()
++	root.add_child(sn)
++	Pick.host_tick(sn, {2: {}, 3: {}})
++	var first := sn.out.size()
++	Pick.host_tick(sn, {2: {}, 3: {}})   # same name, inside RESEND_MS: nothing new
++	var again := sn.out.size() - first
++	Surv.difficulty = "standard"         # the joiner's own launch setting
++	var rx := 0
++	for o in sn.out:
++		var b := StreamPeerBuffer.new()
++		b.data_array = o[1]
++		if b.get_u8() != 37:
++			continue
++		b.seek(1)
++		var r = load("res://fps/v67/net/safe_buf.gd").new(b)
++		if r.u8() == 22 and bool(o[2]):
++			Pick.join_rx(r)
++			rx += 1
++	var shown := String(sv.summary().get("difficulty", "?")).capitalize()
++	var label := "Time survived  %s    (%s)" % [Surv.mmss(0.0), shown]
++	var stray: StreamPeerBuffer = Pick.packet("insane")
++	stray.seek(2)
++	Pick.join_rx(load("res://fps/v67/net/safe_buf.gd").new(stray))
++	var stray_ok := String(Surv.difficulty) == "legend"
++	_row("SP7", first == 2 and again == 0 and rx == 2 and shown == "Legend" and stray_ok,
++		"host Legend -> %d reliable op-22 packets (%d repeats inside 5 s) -> joiner on Standard shows '%s'; stray name ignored %s" % [first, again, label, stray_ok])
++	Surv.difficulty = "standard"
++
++
+ func _end() -> void:
+ 	print("SURVPICK SUMMARY %s (%d fails %s)" % ["PASS" if fails.is_empty() else "FAIL", fails.size(), str(fails)])
+ 	quit(0 if fails.is_empty() else 1)

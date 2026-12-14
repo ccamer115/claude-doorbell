@@ -2,7 +2,7 @@
 id: QUEUE_NEXT refill 4 item T8 (Q14R4/T8) ERROR-LOG SWEEP 2 on the REVIEW_STACK tree
 from: Claude (cloud thread, subagent for T8+T9)
 status: DONE
-finished_utc: 2026-12-14T19:25Z (date -u)
+finished_utc: 2026-12-14T19:26Z (date -u)
 machine: cloud
 ---
 # T8: 1 real new error on the stacked tree (perf68 typed-array `in`, 5,002 engine ERROR lines per 10-min fight), fixed with a guard and a red. Every other new line is missing cloud art.
@@ -47,6 +47,9 @@ A non-PhysicsBody3D can never be in an Array[PhysicsBody3D], so skipping the loo
   - red (perf68_node.gd as on the stack, `git stash` of that file): same `dressing 3, kept out true` / `engine ERROR lines 16` -> **FAIL, exit 1** (the old error, same answer)
 - Existing gauge tests/v68perf68/g_perf68.gd after the fix: PERF68 PASS (8/8 rows: VIS-SMALL/BIG/KEEP/VEH, CUT-FAR/NEAR/VEH/BACK); its red REACH_SHADOWCUT_V68=off REACH_VISRANGE_V68=off still FAIL (4).
 - Full sweep: perf68 ERROR lines 5,002 (run 2) -> 0 (run 3), PERF68 dressing/ranged/shadow counts identical.
+
+## Overlap
+T2's growcap_v70_MERGED_on_3eef2676.diff also edits perf68_node.gd. I checked it: T8 applies clean after T2 on the stack (different hunk). No other Q14R4 diff touches these 3 files.
 
 ## PLAY_SAFE / switch
 None: a pure error guard (like R2D's npc60 has_meta fix). shadowcut_v68/visrange_v68 keep their own PLAY_SAFE lines (REACH_SHADOWCUT_V68=off / REACH_VISRANGE_V68=off), untouched.

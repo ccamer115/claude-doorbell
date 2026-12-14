@@ -1,4 +1,4 @@
-# POINTSFRESH (pointsfresh_v70) - HELD, do not stack until Costa rules "carry points over vs reset each game"
+# POINTSFRESH (pointsfresh_v70) - RELEASED: Costa ruled reset each game (19:25Z, V5). Land the cdd5b0f4 version in ../rebase_cdd5b0f4/, not this fec5a422 one.
 Mon Dec 14 19:17:33 UTC 2026
 Ready if Costa picks RESET. If he picks CARRY, drop this folder (nothing else depends on it).
 

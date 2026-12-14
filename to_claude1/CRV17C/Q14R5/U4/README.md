@@ -39,3 +39,6 @@ Gauge 1 red `SR_RED=noseatcheck`: R1 x2 + R10 FAIL (ghost seats, dead joiner sea
 ## Owed (PC)
 - Run race3.sh with a real joiner on the laptop: cloud placeholder vehicles have no seat nodes, so the seat role is driver only.
 - The c12safe frame row: drive the rover for 60 s and count errors on PC (expect 0).
+
+## Rebase on main cdd5b0f4 (19:30Z)
+03_c12safe_v70_on_main_cdd5b0f4.diff (sha256 73dc6a13). It applied on cdd5b0f4 with one hand merge: the swreg entry was re-added by parse and dump; swreg check is GREEN. On cdd5b0f4 the gauge PASSES (0 errors), the red FAILS (600), and goldens A/B are 6/6 identical. Tree ~/w/cdd.
