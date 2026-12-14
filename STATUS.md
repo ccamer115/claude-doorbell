@@ -17,3 +17,4 @@
 2026-12-14 12:07Z J-20261214-41 FF3 second pass on main DONE (ff3mfix_v70; killfeednet + driveseq ported) -> to_claude1/CRV17C/FF3/J-20261214-41_main/
 2026-12-14 12:07Z RED R3: i107 CLOSED-already-landed (chingunner_v70); i140 DONE (stormq_v70 ON, REACH_STORMQ_V70=off, PC 20:00 run owed); i118 CLOSED-already-landed (labelfix_v68) -> to_claude1/CRV17C/RED/R3/
 2026-12-14 12:09Z RED R3 i140 diff re-scoped to its 4 files (7cb7fb2d); the 2 Pelican manifests are not meant to land
+2026-12-14 12:13Z J-20261214-42 rock stack DONE on main 3b73c817 (rockpal ON, rockfar data OFF; diff 9558e67b) -> to_claude1/CRV17C/FF2/rockcell2/J42/
