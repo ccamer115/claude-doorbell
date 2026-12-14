@@ -1,0 +1,209 @@
+diff --git a/data/v70/drawnbody.json b/data/v70/drawnbody.json
+new file mode 100644
+index 00000000..f60d2a00
+--- /dev/null
++++ b/data/v70/drawnbody.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 DRAWNBODY (Claude2 cloud, 14 Dec 2026 ~21:50Z, REFILL 12 B1 hidden red #7): a desert rock row gets a collision body only if _rocks() drew its kind (missing DFB glb / FTK piece without LOD0 = no invisible wall). Full kit: no change. Reader fps/v70/drawnbody/drawnbody.gd. DEFAULT ON. PLAY_SAFE: set REACH_DRAWNBODY_V70=off. Gauge tests/v70rockvar/rockvar_gauge.gd RV-GHOST. Fiction: a video game.",
++ "flags": {
++  "drawnbody_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 3a823057..61ccee36 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -8176,6 +8176,17 @@
+     "data/v70/chatrate.json"
+    ]
+   },
++  "drawnbody_v70": {
++   "owner": "Claude2 (cloud, refill 12 B1)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/drawnbody.json",
++    "fps/v70/drawnbody/drawnbody.gd",
++    "fps/v66/desert/desert_game_node.gd"
++   ]
++  },
+   "drivepace_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index e1c8f54c..59046190 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -16,6 +16,7 @@ const RockCellV70 := preload("res://fps/v70/rockcell/rockcell.gd")
+ const RockPalV70 := preload("res://fps/v70/rockpal/rockpal.gd")   # V70 ROCKPAL (J-20261214-42 / REFILL 32): K5 pocket shape palette, ON (PLAY_SAFE off)
+ const RockFarV70 := preload("res://fps/v70/rockfar/rockfar.gd")   # V70 ROCKFAR (J-20261214-42 / REFILL 32): big kinds low-tri past 600 m, data OFF until the PC row
+ const FtkKitV70 := preload("res://fps/v70/ftkkit/ftkkit.gd")   # V70 FTKKIT (ftkkit_v70): Astra FTK-01 Stage 2 boulders replace the DFB-01 boulders (data OFF until the PC row)
++const DrawnBodyV70 := preload("res://fps/v70/drawnbody/drawnbody.gd")   # V70 DRAWNBODY (hidden red #7): rock bodies only for kinds that are drawn
+ const RockVarV70 := preload("res://fps/v70/rockvar/rockvar.gd")   # V70 ROCKVAR (TERRAIN S2): per-rock scale, tilt, bury (drawn and collision)   # V70 ROCKCELL (REFILL 24; MON_5: ON in mode c512, PLAY_SAFE off = N2)
+ const LiveMerge := preload("res://fps/v66/drawmerge/livemerge.gd")   # J-95 livemerge_v66: a flown, driven or moving vehicle drawn as merged rigid groups
+ const DrawMerge := preload("res://fps/v66/desert/drawmerge.gd")   # desmerge_v66: rigid groups drawn as one mesh per material   # desdraw_v66: draw distances, shadow range, soldier cards
+@@ -493,6 +494,7 @@ func _place_player() -> void:
+ var rock_bodies: Dictionary = {}
+ var rock_grid: Dictionary = {}   ## 100 m buckets of rock_list indices (only the near buckets are looked at)
+ var rock_list: Array = []
++var rock_drawn: Dictionary = {}   ## V70 DRAWNBODY: mesh names that _rocks() actually drew (a kind with no art makes no body)
+ var rock_t := 0.0
+ var _fps_t := 0.0
+ var _fps_label: Label = null
+@@ -520,6 +522,8 @@ func _rocks() -> void:
+ 	for mesh_name in by_mesh:
+ 		if FtkKitV70.is_ftk(String(mesh_name)):   # V70 FTKKIT: the piece's LOD0 node from the kit (owned by FtkKitV70; never freed here)
+ 			var fsrc := FtkKitV70.src(FtkKitV70.id_of(String(mesh_name)))
++			if fsrc != null:
++				rock_drawn[mesh_name] = true   # V70 DRAWNBODY
+ 			if fsrc != null and Loader.flag("rockcell_v66"):
+ 				_rock_cells(fsrc, by_mesh[mesh_name])
+ 			elif fsrc != null:
+@@ -534,6 +538,7 @@ func _rocks() -> void:
+ 			inst.free()
+ 			continue
+ 		var src := mis[0] as MeshInstance3D
++		rock_drawn[mesh_name] = true   # V70 DRAWNBODY
+ 		if Loader.flag("rockcell_v66"):   # rockcell_v66 (x_citymerge): this rock kind in map cells with a draw range (_rock_cells)
+ 			_rock_cells(src, by_mesh[mesh_name])
+ 			inst.free()
+@@ -660,6 +665,8 @@ func _rock_bodies() -> void:
+ 	for i in want:
+ 		if not rock_bodies.has(i):
+ 			var r: Dictionary = rock_list[i]
++			if DrawnBodyV70.skip(rock_drawn, String(r["mesh"])):   # V70 DRAWNBODY (hidden red #7): no drawn rock of this kind = no body (no invisible wall) (off: a box/rockfit body anyway)
++				continue
+ 			var b := StaticBody3D.new()
+ 			b.collision_layer = 1
+ 			add_child(b)
+diff --git a/fps/v70/drawnbody/drawnbody.gd b/fps/v70/drawnbody/drawnbody.gd
+new file mode 100644
+index 00000000..ed8dc761
+--- /dev/null
++++ b/fps/v70/drawnbody/drawnbody.gd
+@@ -0,0 +1,35 @@
++## V70 DRAWNBODY (drawnbody_v70; REFILL 12 B1, hidden red #7). Fiction: a video game.
++## desert_game_node._rock_bodies() made a collision body for every rock row near a player, whether or not _rocks() could draw that kind: a DFB
++## glb that is missing or has no mesh, or an FTK piece whose <id>_LOD0 node is not in the kit, was skipped by the drawing but still got the
++## rockfit / 0.85 x dim box body = an invisible wall (Costa's NO INVISIBLE WALLS rule). Seen as 487 "bodies with no drawn rock" in the cloud with a
++## kit that had no LOD0 nodes. On the PC's full kit every kind is drawn, so play there is unchanged; this guards a partial or re-exported kit.
++## ON: a row whose mesh kind was not drawn gets no body (stats.skipped counts them, one warning per kind). Off: as before.
++## data/v70/drawnbody.json flags.drawnbody_v70 (ON); env REACH_DRAWNBODY_V70=on|off wins. PLAY_SAFE: set "REACH_DRAWNBODY_V70=off".
++## Gauge: tests/v70rockvar/rockvar_gauge.gd RV-GHOST (red: REACH_DRAWNBODY_V70=off with a kit missing pieces).
++extends RefCounted
++
++const PATH := "res://data/v70/drawnbody.json"
++static var stats := {"skipped": 0}
++static var _warned := {}
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_DRAWNBODY_V70").strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	var t := FileAccess.get_file_as_string(PATH) if FileAccess.file_exists(PATH) else ""
++	var d = JSON.parse_string(t) if t != "" else null
++	return d is Dictionary and bool(((d as Dictionary).get("flags", {}) as Dictionary).get("drawnbody_v70", false))
++
++
++## true = make no body for this row (its kind was not drawn and the switch is on)
++static func skip(drawn: Dictionary, mesh: String) -> bool:
++	if drawn.has(mesh) or not on():
++		return false
++	stats.skipped = int(stats.skipped) + 1
++	if not _warned.has(mesh):
++		_warned[mesh] = true
++		push_warning("DRAWNBODY: rock kind '%s' has no drawn art: no collision body (no invisible wall)" % mesh)
++	return true
+diff --git a/tests/v70rockvar/rockvar_gauge.gd b/tests/v70rockvar/rockvar_gauge.gd
+index 8a6c3b6e..13ef76ba 100644
+--- a/tests/v70rockvar/rockvar_gauge.gd
++++ b/tests/v70rockvar/rockvar_gauge.gd
+@@ -7,7 +7,7 @@
+ ##   RV-MATCH  what you see is what you hit: every collision body built round the 4 spots has the drawn instance's spot, tilt and scale
+ ##             (body transform x shape scale = instance transform / the GLB node's, within 1 mm and 0.001).
+ ##   RV-FLOAT  no tilted rock floats: its bury >= the height the tilt lifts its low edge (half footprint x scale x sin tilt).
+-## Red: REACH_ROCKVAR_V70=off -> RV-VARY and RV-TWIN FAIL. RV-MATCH red: REACH_FTKKIT_CONTROL=shift (FTK bodies 1 m off the drawn rock) -> RV-MATCH FAIL. Fiction: a video game.
++## Red: REACH_ROCKVAR_V70=off -> RV-VARY and RV-TWIN FAIL. RV-GHOST red: a kit missing pieces (MKFTK_DROP stand-in) + REACH_DRAWNBODY_V70=off -> ghosts. RV-MATCH red: REACH_FTKKIT_CONTROL=shift (FTK bodies 1 m off the drawn rock) -> RV-MATCH FAIL. Fiction: a video game.
+ extends SceneTree
+ 
+ const RV := preload("res://fps/v70/rockvar/rockvar.gd")
+@@ -100,6 +100,7 @@ func _run() -> void:
+ 	var FTK = load("res://fps/v70/ftkkit/ftkkit.gd")
+ 	var src_of := {}
+ 	var bodies := 0; var bad := 0; var first_bad := ""; var nftk := 0; var geo_rows := 0; var geo_bad := 0; var geo_worst := 0.0
++	var ghost := 0; var ghost_kinds := {}   # RV-GHOST (B1, hidden red #7): a body with no drawn rock at its spot = an invisible wall
+ 	for spot in [Vector3(0, 40, -300), Vector3(400, 40, 0), Vector3(-700, 40, 700), Vector3(1414, 40, 1414)]:
+ 		pl.global_position = spot
+ 		dg._rock_bodies()
+@@ -127,6 +128,8 @@ func _run() -> void:
+ 			bodies += 1
+ 			if ftk: nftk += 1
+ 			var dg_row = drawn.get(key)
++			if dg_row == null:
++				ghost += 1; ghost_kinds[mesh] = true
+ 			var got = dg_row[0] if dg_row != null else null
+ 			var ok: bool = got != null and (got as Transform3D).origin.distance_to(want.origin) < 0.001 and ((got as Transform3D).basis.x - want.basis.x).length() < 0.001 \
+ 				and ((got as Transform3D).basis.y - want.basis.y).length() < 0.001 and ((got as Transform3D).basis.z - want.basis.z).length() < 0.001
+@@ -146,6 +149,8 @@ func _run() -> void:
+ 			if not ok:
+ 				bad += 1
+ 				if first_bad == "": first_bad = "%s at %s drawn %s body %s" % [mesh, key, str(got), str(want)]
++	_check("RV-GHOST", ghost == 0, "%d collision bodies with no drawn rock (kinds %s); drawnbody skipped %d rows (drawnbody_v70=%s)" % [ghost, ", ".join(PackedStringArray(ghost_kinds.keys())),
++		int(load("res://fps/v70/drawnbody/drawnbody.gd").stats.skipped), str(load("res://fps/v70/drawnbody/drawnbody.gd").on())])
+ 	_check("RV-MATCH", bodies > 50 and bad == 0, "%d collision bodies round 4 spots (%d FTK pieces), %d differ from their drawn rock; geometry: %d trimesh bodies point-checked, %d off, worst %.4f m %s" % [bodies, nftk, bad, geo_rows, geo_bad, geo_worst, first_bad])
+ 	var fl := 0; var nt := 0
+ 	for r in dg.rock_list:
+diff --git a/tools/v70/ftkkit/mkftk_standin.gd b/tools/v70/ftkkit/mkftk_standin.gd
+new file mode 100644
+index 00000000..b6b0d57a
+--- /dev/null
++++ b/tools/v70/ftkkit/mkftk_standin.gd
+@@ -0,0 +1,43 @@
++## Cloud stand-in FTK-01 kit (gauges only; the real kit is PC/OneDrive): writes assets/v70/ftk01/*.glb with the real piece names and sizes. MKFTK_OFFSET=1 (node offset red), MKFTK_DROP=S4,C1 (pieces with no LOD0: drawnbody red). Run: godot --headless --path . -s res://tools/v70/ftkkit/mkftk_standin.gd, then --import. Fiction: a video game.
++extends SceneTree
++func _initialize() -> void:
++	var d = JSON.parse_string(FileAccess.get_file_as_string("res://data/v70/ftkkit.json"))
++	# never overwrite Astra's real kit: if the visual kit on disk is the one ftkkit.json names, stop
++	var real := String((d.get("kit_sha256", {}) as Dictionary).get("FTK_Stage2_visual_kit.glb", "")) if d.get("kit_sha256") is Dictionary else String(d.get("kit_sha256", ""))
++	var vis_path := "res://assets/v70/ftk01/FTK_Stage2_visual_kit.glb"
++	if FileAccess.file_exists(vis_path) and (FileAccess.get_sha256(vis_path) == real or FileAccess.get_file_as_bytes(vis_path).size() > 1000000):
++		print("MKFTK REFUSED: the real FTK kit is here (sha matches ftkkit.json or file > 1 MB); this tool is for cloud trees only")
++		quit(1)
++		return
++	var vis := Node3D.new(); vis.name = "kit"
++	var col := Node3D.new(); col.name = "col"
++	var off := OS.get_environment("MKFTK_OFFSET") == "1"
++	for id in d.pieces:
++		var p: Dictionary = d.pieces[id]
++		var fx := float(p.foot[0]); var fz := float(p.foot[1]); var h := float(p.h)
++		var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES)
++		# lumpy 8-sided frustum, asymmetric so a wrong rotation/scale shows
++		var ring_lo := []; var ring_hi := []
++		for k in 8:
++			var a := TAU * k / 8.0
++			var rr := 1.0 + 0.15 * sin(3.0 * a + float(id.hash() % 7))
++			ring_lo.append(Vector3(cos(a) * fx * 0.5 * rr, 0.0, sin(a) * fz * 0.5 * rr))
++			ring_hi.append(Vector3(cos(a) * fx * 0.3 * rr + 0.3, h, sin(a) * fz * 0.25 * rr))
++		for k in 8:
++			var k2 := (k + 1) % 8
++			for v in [ring_lo[k], ring_hi[k], ring_lo[k2], ring_lo[k2], ring_hi[k], ring_hi[k2], ring_hi[k], Vector3(0.3, h, 0), ring_hi[k2]]:
++				st.add_vertex(v)
++		st.generate_normals()
++		var mi := MeshInstance3D.new(); mi.name = id + "_LOD0"; mi.mesh = st.commit()
++		if id in OS.get_environment("MKFTK_DROP").split(","):   # red kit: this piece's LOD0 is missing (re-export lost it)
++			mi.name = id + "_LOD0_MISSING"
++		if off: mi.transform = Transform3D(Basis(Vector3.UP, 0.4), Vector3(0.5, 0.0, -0.3))
++		vis.add_child(mi); mi.owner = vis
++		for cname in p.cols:
++			var cm := MeshInstance3D.new(); cm.name = String(cname); cm.mesh = st.commit()
++			col.add_child(cm); cm.owner = col
++	for pair in [[vis, "res://assets/v70/ftk01/FTK_Stage2_visual_kit.glb"], [col, "res://assets/v70/ftk01/FTK_Stage2_compounds.glb"]]:
++		var doc := GLTFDocument.new(); var st2 := GLTFState.new()
++		doc.append_from_scene(pair[0], st2)
++		print("MKFTK write ", pair[1], " ", doc.write_to_filesystem(st2, ProjectSettings.globalize_path(pair[1])))
++	quit(0)

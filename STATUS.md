@@ -99,3 +99,4 @@
 21:09Z sweep: v3 STACK_ORDER+SHA256 refresh (diff unchanged d00250ba), X3, X4, Y6, Y8, Y9, Z3, R3_15 -> to_claude1/CRV17C/
 21:13Z LAPTOP_RUNS_DELETIONLIST (rule 14, nothing deleted) -> to_claude1/CRV17C/
 21:27Z sweep: Z1 riderlos, A2 squadreturn, A3/Y10 review, A4 gauge coverage, A6 lenfuzz, A8 bakclean+recutc, Y7 fuzz -> to_claude1/CRV17C/
+21:43Z sweep: B1 drawnbody, B4 desfarcache red, B6 OFF rows 97-111, B8 squadbrain A/B, B9 ship checklist -> to_claude1/CRV17C/

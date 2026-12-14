@@ -1,0 +1,98 @@
+diff --git a/tests/v70desfarcache/g_desfarcache.gd b/tests/v70desfarcache/g_desfarcache.gd
+new file mode 100644
+index 00000000..79f317dd
+--- /dev/null
++++ b/tests/v70desfarcache/g_desfarcache.gd
+@@ -0,0 +1,92 @@
++## V70 DESFARCACHE unit gauge (refill 12 B4, Claude2 14 Dec 2026): desfar.steps_cached must give every soldier the same answer as
++## steps_live (desfarcache_v66 ON) with the player-distance branch really exercised. Headless, no desert, no art: a stand-in director
++## (nav.desert_v66 = true, game.player) and 12 soldiers placed 20-1,200 m from the player, over 60 ticks.
++##   godot --headless --path . -s res://tests/v70desfarcache/g_desfarcache.gd [-- red]
++## Rows: DFC-WIRED (steps() takes the cached path: the switch is on), DFC-SAME (0 differ), DFC-FAR (some soldiers in the far rate, some near: both branches run), DFC-BAND (soldiers inside 75-300 m are
++##       checked: the band the old played-desert red needed and the headless run never had).
++## Red (-- red, or env REACH_DESFARCACHE_CONTROL=skew): the cached far distance is a quarter of the real one, so the 75-300 m soldiers get
++##       the far rate from the cache only: DFC-SAME FAILS (exit 1). Switch red: REACH_DESFARCACHE_V66=off -> DFC-WIRED FAILS.
++##       ON: exit 0 only when every row passes.
++## Why: tests/v66desert/desfar_same.gd's skew red is blind headless (no player in 75-300 m). This one needs no played map. Fiction: a video game.
++extends SceneTree
++
++const DF := preload("res://fps/v66/desert/desfar.gd")
++const DIST := [20.0, 60.0, 80.0, 120.0, 180.0, 240.0, 290.0, 310.0, 450.0, 700.0, 950.0, 1200.0]
++
++var bad := 0
++
++
++func _row(name: String, ok: bool, msg: String) -> void:
++	print("DFC %-9s %s %s" % [name, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		bad += 1
++
++
++func _obj(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _init() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var red := OS.get_environment("REACH_DESFARCACHE_CONTROL").to_lower() == "skew"
++	for a in OS.get_cmdline_user_args():
++		if a == "red":
++			red = true
++	DF.control_fc = "skew" if red else ""
++	var d := Node.new()
++	d.set_script(_obj("extends Node\nvar nav = {\"desert_v66\": true}\nvar game = null\n"))
++	var game := Node.new()
++	game.set_script(_obj("extends Node\nvar player = null\n"))
++	var player := Node3D.new()
++	root.add_child(d)
++	root.add_child(game)
++	root.add_child(player)
++	player.global_position = Vector3(100, 0, -40)
++	game.player = player
++	d.game = game
++	var sol_s := _obj("extends Node3D\nvar id := 0\nvar alive := true\n")
++	var sols: Array = []
++	for i in DIST.size():
++		var s := Node3D.new()
++		s.set_script(sol_s)
++		s.id = i * 7 + 3
++		root.add_child(s)
++		var ang := float(i) * 0.9
++		s.global_position = player.global_position + Vector3(cos(ang), 0, sin(ang)) * float(DIST[i])
++		sols.append(s)
++	var n := 0
++	var differ := 0
++	var far := 0
++	var near := 0
++	var band := 0
++	for t in range(1000, 1060):
++		DF._fc_key = ""
++		for s in sols:
++			var live: int = DF.steps_live(d, s, t)
++			var cached: int = DF.steps_cached(d, s, t)
++			n += 1
++			if live != cached:
++				differ += 1
++			if live > 2:
++				far += 1
++			elif live == 2:
++				near += 1
++			var dist := (s.global_position as Vector3).distance_to(player.global_position)
++			if dist >= 75.0 and dist <= 300.0:
++				band += 1
++	print("DFC setup: %d soldiers, %d checks, mode %d (2 = desert with a player), red %s" % [sols.size(), n, DF._fc_mode, str(red)])
++	_row("DFC-SAME", differ == 0, "%d of %d answers differ (cached vs live)" % [differ, n])
++	_row("DFC-FAR", far > 0 and near > 0 and DF._fc_mode == 2, "far-rate steps %d, near-rate steps %d" % [far, near])
++	DF._fc_on = -1
++	DF._fc_key = ""
++	DF.steps(d, sols[0], 2000)
++	_row("DFC-WIRED", DF._fc_on == 1, "steps() takes the cached path: %s (desfarcache_v66 from data/env)" % str(DF._fc_on == 1))
++	_row("DFC-BAND", band > 0, "%d checks on soldiers 75-300 m from the player" % band)
++	print("DFC %s bad=%d red=%s" % ["PASS" if bad == 0 else "FAIL", bad, str(red)])
++	quit(0 if bad == 0 else 1)
