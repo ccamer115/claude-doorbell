@@ -1,0 +1,188 @@
+diff --git a/tests/v70leaks/lk.gd b/tests/v70leaks/lk.gd
+new file mode 100644
+index 00000000..e7df4464
+--- /dev/null
++++ b/tests/v70leaks/lk.gd
+@@ -0,0 +1,164 @@
++extends SceneTree
++## V70 LEAKS census (CRV17C Q14R4 T5, Claude2 cloud, 14 Dec 2026). Test code only. Fiction: a video game.
++## Loads the desert survival as a LAN host (like tests/v70hostbench/hb.gd), starts the match and runs it for LK_S game seconds
++## (run with --fixed-fps 60: game time, as fast as the CPU goes). Every LK_EVERY game seconds it prints one "LK SAMPLE" line:
++## nodes, orphan nodes, objects, resources, live tweens, and a census of every signal connection in the tree (by emitter class.signal),
++## including connections whose callable is no longer valid (a lambda or method whose object was freed). At the end "LK GROW" lists
++## the census keys that grew between the first and last sample, and "LK SUM" the totals. Leak = a key that grows wave after wave.
++## VERDICT (exit 0 PASS / 1 FAIL), judged on the second half of the run (after the load and the first launches settle):
++##   LK-DANGLE every sample: 0 connections whose callable is invalid
++##   LK-CONN   no census key grows by more than LK_KEY_MAX (default 10) between the half-time sample and the last one
++##   LK-ORPHAN orphan nodes grow by at most 5 over the second half;  LK-TWEEN live tweens never above 64
++## Red: LK_RED=plant plants a leak every sample (25 lambdas on root.size_changed that are never disconnected + 10 orphan nodes) -> FAIL.
++## Cloud limit: no soldier nav bake, so landed troops do not live (alive_cov 0); ships, crashes, effects, HUD and net host do run.
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++var _first := {}
++var _last := {}
++var _rows: Array = []   ## [t, out, orphans, tweens, invalid]
++var _planted: Array = []
++var _detail := {}   ## LK_DETAIL="key,key": also count each target object.method of these keys
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(5000.0).timeout.connect(func(): print("LK SUM watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _census(n: Node, out: Dictionary) -> void:
++	for s in n.get_signal_list():
++		var sn := String(s.name)
++		var cl := n.get_signal_connection_list(sn)
++		if cl.is_empty():
++			continue
++		var key := "%s.%s" % [n.get_class() if n.get_script() == null else String(n.get_script().resource_path.get_file()), sn]
++		out[key] = int(out.get(key, 0)) + cl.size()
++		for c in cl:
++			var cb: Callable = c.callable
++			if not cb.is_valid():
++				out["INVALID " + key] = int(out.get("INVALID " + key, 0)) + 1
++			elif _detail.has(key):
++				var o = cb.get_object()
++				var tk := "  -> %s %s.%s" % [key, ("null" if o == null else (o.get_class() if o.get_script() == null else String(o.get_script().resource_path.get_file()))), String(cb.get_method())]
++				out[tk] = int(out.get(tk, 0)) + 1
++	for ch in n.get_children(true):
++		_census(ch, out)
++
++func _tree_sigs(out: Dictionary) -> void:
++	for sn in ["node_added", "node_removed", "process_frame", "physics_frame", "tree_changed", "node_configuration_warning_changed"]:
++		var cl := get_signal_connection_list(sn)
++		out["SceneTree." + sn] = cl.size()
++		for c in cl:
++			if not (c.callable as Callable).is_valid():
++				out["INVALID SceneTree." + sn] = int(out.get("INVALID SceneTree." + sn, 0)) + 1
++
++func _sample(t: float) -> Dictionary:
++	var out := {}
++	_census(root, out)
++	_tree_sigs(out)
++	var conns := 0
++	var bad := 0
++	for k in out:
++		if String(k).begins_with("INVALID "):
++			bad += int(out[k])
++		else:
++			conns += int(out[k])
++	var sv = load("res://fps/v67/survival/surv.gd").get_for(demo) if ResourceLoader.exists("res://fps/v67/survival/surv.gd") else null
++	var wave = ("clock %.0f launches %d alive_cov %d lost %s" % [float(sv.clock), int(sv.stats.launches), int(sv.alive_cov), str(sv.lost)]) if sv != null else "no survival"
++	if OS.get_environment("LK_RED") == "plant":   # red control: a real leak, planted
++		for i in 25:
++			root.size_changed.connect(func(): pass)
++		for i in 10:
++			_planted.append(Node.new())
++	_rows.append([t, out, int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)), get_processed_tweens().size(), bad])
++	print("LK SAMPLE t %.0f [%s] nodes %d orphans %d objects %d resources %d tweens %d conns %d invalid %d" % [t, str(wave),
++		int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
++		int(Performance.get_monitor(Performance.OBJECT_COUNT)), int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
++		get_processed_tweens().size(), conns, bad])
++	return out
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 900000:
++		await process_frame
++	_unpause()
++	demo.qa_mode = true
++	if B.session != null and B.session.has_method("start_game"):
++		B.session.start_game()
++	for k in OS.get_environment("LK_DETAIL").split(",", false):
++		_detail[k.strip_edges()] = true
++	var dur := float(OS.get_environment("LK_S")) if OS.get_environment("LK_S") != "" else 900.0
++	var every := float(OS.get_environment("LK_EVERY")) if OS.get_environment("LK_EVERY") != "" else 60.0
++	var f0 := Engine.get_physics_frames()
++	var next := 0.0
++	while true:
++		await physics_frame
++		_unpause()
++		var t := float(Engine.get_physics_frames() - f0) / 60.0
++		if t >= next:
++			var s := _sample(t)
++			if _first.is_empty():
++				_first = s
++			_last = s
++			next += every
++		if t >= dur:
++			break
++	var grow := []
++	for k in _last:
++		var d := int(_last[k]) - int(_first.get(k, 0))
++		if d > 0:
++			grow.append([d, k])
++	grow.sort_custom(func(a, b): return a[0] > b[0])
++	for g in grow.slice(0, 25):
++		print("LK GROW +%d %s (first %d, last %d)" % [g[0], g[1], int(_first.get(g[1], 0)), int(_last[g[1]])])
++	if OS.get_environment("LK_DUMP") == "1":   # who listens to the window's size_changed (Controls placed right under a CanvasLayer / the root)
++		for c in root.get_signal_connection_list("size_changed"):
++			var o = (c.callable as Callable).get_object()
++			print("LK DUMP size_changed -> %s %s" % [str(o.get_path()) if o is Node and o.is_inside_tree() else str(o), String((c.callable as Callable).get_method())])
++	var fails := 0
++	var half: Array = _rows[_rows.size() >> 1]
++	var end: Array = _rows[-1]
++	var key_max := int(OS.get_environment("LK_KEY_MAX")) if OS.get_environment("LK_KEY_MAX") != "" else 10
++	var dangle := 0
++	var tw_max := 0
++	for r in _rows:
++		dangle = maxi(dangle, int(r[4]))
++		tw_max = maxi(tw_max, int(r[3]))
++	var worst := ["", 0]
++	for k in end[1]:
++		if String(k).begins_with("  ->"):
++			continue
++		var d := int(end[1][k]) - int((half[1] as Dictionary).get(k, 0))
++		if d > int(worst[1]):
++			worst = [k, d]
++	var rows := [["LK-DANGLE", dangle == 0, "most invalid callables in one sample %d" % dangle],
++		["LK-CONN", int(worst[1]) <= key_max, "biggest key growth t %.0f -> %.0f: %s +%d (max %d)" % [half[0], end[0], worst[0], worst[1], key_max]],
++		["LK-ORPHAN", int(end[2]) - int(half[2]) <= 5, "orphan nodes %d -> %d" % [half[2], end[2]]],
++		["LK-TWEEN", tw_max <= 64, "most live tweens %d" % tw_max]]
++	for r in rows:
++		print("LK ROW %s %s (%s)" % [r[0], "PASS" if r[1] else "FAIL", r[2]])
++		if not r[1]:
++			fails += 1
++	for n in _planted:
++		n.free()
++	print("LK SUM done %.0f s: %s (%d fail rows)" % [dur, "PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70leaks/lk.sh b/tests/v70leaks/lk.sh
+new file mode 100755
+index 00000000..44a08abb
+--- /dev/null
++++ b/tests/v70leaks/lk.sh
+@@ -0,0 +1,12 @@
++#!/bin/bash
++# lk.sh <tag> [ENV=val ...]   (LK_S game seconds, LK_EVERY sample step; exit = lk.gd verdict; red: LK_RED=plant must exit 1): one LEAKS census run (tests/v70leaks/lk.gd) with the LAN survival bat env. GODOT=path.
++cd "$(dirname "$0")/../.."
++tag=$1; shift
++while IFS= read -r line; do line="${line%$'\r'}"; [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"; done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++export REACH_STRIKE_V69=on REACH_NOGRAB=1 REACH_NET_PORT_V67=$((26000 + RANDOM % 1000)) REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++for kv in "$@"; do export "$kv"; done
++sd=$(mktemp -d); export REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs
++mkdir -p logs/lk
++timeout 4800 "${GODOT:?GODOT=path}" --headless --fixed-fps 60 --path . --script res://tests/v70leaks/lk.gd > logs/lk/$tag.full.log 2>&1; rc=$?
++grep -a "^LK" logs/lk/$tag.full.log > logs/lk/$tag.txt; cat logs/lk/$tag.txt
++exit $rc

@@ -80,3 +80,4 @@
 17:36Z STACK_ORDER self-check: pushed missing R2J, 4 OFF retire diffs, REVIEW_STACK net_fix/prereview_fix/vff_fix/ff3_exitcode/integration
 17:39Z sweep: skyskip_v70 ON, R2K fold batch 3 (not landed), in_system_jumps/orbital_slots held diffs
 17:43Z aaridge_v68 AAR-CLOSE decision (expected) + close_v2 probe fix
+17:56Z sweep: Q14R4 T1 self-review (3 fix diffs), T5 no leak, T2 in progress, T10 OFF rows, FALLGUARD fallguard_v70 ON

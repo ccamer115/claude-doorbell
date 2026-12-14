@@ -1,0 +1,209 @@
+diff --git a/data/v70/fallguard.json b/data/v70/fallguard.json
+new file mode 100644
+index 00000000..dd6c2b41
+--- /dev/null
++++ b/data/v70/fallguard.json
+@@ -0,0 +1,5 @@
++{
++ "_comment": "V70 FALLGUARD (Beetle thread finding, 14 Dec): a ground vehicle is sent back to its spawn only when it is more than below_ground_m under the desert ground at its x, z (it fell through), not when it is 45 m under its hangar spawn height (0.39 % of the Rim lies below -44.9 m, all over 1 km from the firebase: vehicles driven there were teleported home). Off the ground grid or with no desert ground: the old 45 m spawn line. Reader fps/v70/fallguard/fallguard.gd (vehicle_v58._guard, warthog_var_v58.tick). Default ON; PLAY_SAFE.bat: REACH_FALLGUARD_V70=off. Env wins. Gauge tests/v70fallguard/g_fallguard.gd. Fiction: a video game.",
++ "flags": {"fallguard_v70": true},
++ "values": {"below_ground_m": 10.0}
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 72fc6dc8..3d892660 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -8965,6 +8965,15 @@
+     "data/v70/hawkfloat.json"
+    ]
+   },
++  "fallguard_v70": {
++   "owner": "Claude2 (CRV17C Beetle finding, Hawkmoth thread)",
++   "born": 70,
++   "default": true,
++   "expires": 72,
++   "files": [
++    "data/v70/fallguard.json"
++   ]
++  },
+   "aidiff_v70": {
+    "owner": "Claude2 (CRV17C Q13)",
+    "born": 70,
+diff --git a/fps/v58/reqvar/warthog_var_v58.gd b/fps/v58/reqvar/warthog_var_v58.gd
+index baaba9c2..799ac622 100644
+--- a/fps/v58/reqvar/warthog_var_v58.gd
++++ b/fps/v58/reqvar/warthog_var_v58.gd
+@@ -78,7 +78,7 @@ func pause_voices(value: bool) -> void:
+ 
+ 
+ func tick(dt: float, cmd: Dictionary) -> void:
+-	if not global_transform.is_finite() or position.y < spawn_pose.origin.y - 45.0:   # out of the world: back to the pad (the rover's own reset path does the rest)
++	if preload("res://fps/v70/fallguard/fallguard.gd").out_of_world(global_transform, global_position, position.y, spawn_pose.origin.y):   # out of the world: back to the pad (the rover's own reset path does the rest). V70 FALLGUARD (fallguard_v70): over the desert ground, out = 10 m under the ground (off: 45 m under the spawn height)
+ 		pending_pose = spawn_pose
+ 		reset_pending = true
+ 		invalid_recoveries += 1
+diff --git a/fps/v58/vehicle_v58.gd b/fps/v58/vehicle_v58.gd
+index ee91945d..d52ba41e 100644
+--- a/fps/v58/vehicle_v58.gd
++++ b/fps/v58/vehicle_v58.gd
+@@ -634,7 +634,7 @@ func _hold_static() -> void:
+ 
+ ## Out of the world or non-finite: back to the spawn (the rover's own reset path inside _integrate_forces does the rest).
+ func _guard() -> void:
+-	if not global_transform.is_finite() or position.y < spawn_pose.origin.y - 45.0:
++	if preload("res://fps/v70/fallguard/fallguard.gd").out_of_world(global_transform, global_position, position.y, spawn_pose.origin.y):   # V70 FALLGUARD (fallguard_v70): over the desert ground, out = 10 m under the ground at its x, z (off: 45 m under the spawn height)
+ 		pending_pose = spawn_pose
+ 		reset_pending = true
+ 		invalid_recoveries += 1
+diff --git a/fps/v70/fallguard/fallguard.gd b/fps/v70/fallguard/fallguard.gd
+new file mode 100644
+index 00000000..8339e381
+--- /dev/null
++++ b/fps/v70/fallguard/fallguard.gd
+@@ -0,0 +1,56 @@
++## V70 FALLGUARD (fallguard_v70; Beetle thread finding, 14 Dec): a ground vehicle's "fell out of the world" guard measured from the ground
++## under it, not from its hangar spawn height. Fiction: a video game.
++## Cause: vehicle_v58._guard and warthog_var_v58.tick send a vehicle back to its spawn when it is 45 m below the SPAWN's height (an
++## absolute line). On the Rim, 0.39 % of the map lies below -44.9 m (all of it over 1 km from the firebase), so a vehicle driven
++## there is teleported home.
++## On: when the desert ground is loaded and the vehicle is over it (sim/v66/desert/terrain.gd), it is reset only when it is more than
++## values.below_ground_m (10 m) under the ground height at its x, z (= it fell through). Off the ground grid, or with no desert ground
++## (hangar maps), the old 45 m spawn line holds. A non-finite transform is reset either way.
++## Env REACH_FALLGUARD_V70=on|off wins, then data/v70/fallguard.json; PLAY_SAFE sets off. Gauge tests/v70fallguard/g_fallguard.gd.
++extends RefCounted
++
++const PATH := "res://data/v70/fallguard.json"
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const OLD_LINE_M := 45.0   ## the old guard: this far under the spawn height
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++static var stats := {"ground": 0, "spawn_line": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var t := FileAccess.get_file_as_string(PATH)
++		var j = JSON.parse_string(t) if t != "" else null
++		_d = j if j is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_FALLGUARD_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("fallguard_v70", false)) else 0
++	return _v == 1
++
++
++static func below_ground_m() -> float:
++	return float((_data().get("values", {}) as Dictionary).get("below_ground_m", 10.0))
++
++
++## true = out of the world: send it back. `world_pos` = the vehicle's global position, `local_y` = position.y (what the old line read),
++## `spawn_y` = spawn_pose.origin.y.
++static func out_of_world(xf: Transform3D, world_pos: Vector3, local_y: float, spawn_y: float) -> bool:
++	if not xf.is_finite():
++		return true
++	if on() and Terrain.n > 0 and Terrain.inside(world_pos.x, world_pos.z):
++		stats.ground = int(stats.ground) + 1
++		return world_pos.y < Terrain.height_at(world_pos.x, world_pos.z) - below_ground_m()
++	stats.spawn_line = int(stats.spawn_line) + 1
++	return local_y < spawn_y - OLD_LINE_M
+diff --git a/tests/v70fallguard/g_fallguard.gd b/tests/v70fallguard/g_fallguard.gd
+new file mode 100644
+index 00000000..81d2b7fb
+--- /dev/null
++++ b/tests/v70fallguard/g_fallguard.gd
+@@ -0,0 +1,84 @@
++extends SceneTree
++## V70 FALLGUARD gauge (Claude2 cloud, 14 Dec 2026). Test code only. Fiction: a video game.
++## The REAL vehicle_v58._guard() and warthog_var_v58.tick's guard line (through FallGuardV70.out_of_world) on a real vehicle_v58 node
++## (spawn at the hangar floor, y 0.06), over a stand-in desert ground loaded into sim/v66/desert/terrain.gd: flat at 0 m with a 60 m deep
++## low spot (the Rim's low ground is down to about -60 m; the cloud's Rim height file is a flat placeholder).
++## Rows: FG-LOW parked on the low ground (-60 m) is NOT reset; FG-UNDER 15 m under that low ground IS reset; FG-FLATUNDER 12 m under flat
++## ground IS reset (fell through); FG-PARKED on flat ground is not; FG-NOMAP with no desert ground loaded the old 45 m spawn line holds
++## (-40 kept, -50 reset); FG-NAN a non-finite transform is reset; FG-WIRE both game guards call FallGuardV70.
++## Red: REACH_FALLGUARD_V70=off -> FG-LOW and FG-FLATUNDER FAIL (the old absolute line). Exit 0 PASS / 1 FAIL.
++const FG := preload("res://fps/v70/fallguard/fallguard.gd")
++const T := preload("res://sim/v66/desert/terrain.gd")
++var fails := 0
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _check(name: String, ok: bool, msg: String) -> void:
++	print("FALLGUARD row %s: %s (%s)" % [name, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++func _ground(pit: bool) -> void:
++	# 128 m stand-in ground: n 65 nodes, 2 m step; heights stored as u16 codes = (h - offset) / code_m
++	T.loaded = true
++	T.n = 65 if pit else 0
++	T.step = 2.0
++	T.half = 64.0
++	T.offset_m = -100.0
++	T.code_m = 0.01
++	T.stamps = {}
++	var b := PackedByteArray()
++	b.resize(65 * 65 * 2)
++	for r in 65:
++		for c in 65:
++			var x := -64.0 + c * 2.0
++			var z := -64.0 + r * 2.0
++			var h := -60.0 if Vector2(x - 30.0, z - 30.0).length() < 20.0 else 0.0   # the low spot: 20 m round at (30, 30)
++			b.encode_u16((r * 65 + c) * 2, int(round((h + 100.0) / 0.01)))
++	T.codes = b
++
++
++func _reset_at(v, p: Vector3, nan := false) -> bool:
++	v.reset_pending = false
++	v.transform = Transform3D(Basis(), p)
++	if nan:
++		v.transform = Transform3D(Basis(), Vector3(NAN, 0, 0))
++	v._guard()
++	return bool(v.reset_pending)
++
++
++func _run() -> void:
++	var v = load("res://fps/v58/vehicle_v58.gd").new()
++	v.process_mode = Node.PROCESS_MODE_DISABLED
++	v.freeze = true
++	root.add_child(v)
++	v.spawn_pose = Transform3D(Basis(), Vector3(0, 0.06, 0))
++	_ground(true)
++	print("FALLGUARD switch %s, ground at the low spot %.1f m, flat %.1f m, below_ground_m %.1f" % [str(FG.on()), T.height_at(30, 30), T.height_at(-30, -30), FG.below_ground_m()])
++	var r1 := _reset_at(v, Vector3(30, -59.9, 30))
++	_check("FG-LOW", not r1, "parked on the -60 m low ground (59.96 m under the spawn): reset %s" % str(r1))
++	var r2 := _reset_at(v, Vector3(30, -75.0, 30))
++	_check("FG-UNDER", r2, "15 m under the low ground: reset %s" % str(r2))
++	var r3 := _reset_at(v, Vector3(-30, -12.0, -30))
++	_check("FG-FLATUNDER", r3, "12 m under flat ground: reset %s" % str(r3))
++	var r4 := _reset_at(v, Vector3(-30, 0.1, -30))
++	_check("FG-PARKED", not r4, "on flat ground: reset %s" % str(r4))
++	_ground(false)
++	var r5 := _reset_at(v, Vector3(0, -40.0, 0))
++	var r6 := _reset_at(v, Vector3(0, -50.0, 0))
++	_check("FG-NOMAP", not r5 and r6, "no desert ground: -40 m reset %s, -50 m reset %s (old 45 m spawn line)" % [str(r5), str(r6)])
++	var r7 := _reset_at(v, Vector3.ZERO, true)
++	_check("FG-NAN", r7, "non-finite transform: reset %s" % str(r7))
++	var wire := 0
++	for p in ["res://fps/v58/vehicle_v58.gd", "res://fps/v58/reqvar/warthog_var_v58.gd"]:
++		if FileAccess.get_file_as_string(p).contains("fallguard.gd\").out_of_world(global_transform, global_position, position.y, spawn_pose.origin.y)"):
++			wire += 1
++	_check("FG-WIRE", wire == 2, "game guards calling FallGuardV70: %d of 2" % wire)
++	print("FALLGUARD stats ", FG.stats)
++	print("FALLGUARD: %s (%d fail rows)" % ["PASS" if fails == 0 else "FAIL", fails])
++	v.queue_free()
++	quit(0 if fails == 0 else 1)

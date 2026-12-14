@@ -1,0 +1,1 @@
+2026-12-14 17:40:27Z T2 growcap_v70 IN PROGRESS: 12 caps written, gauge PASS / red FAIL, growscan gate GREEN / red RED; goldens + 10-min pair A/B running (cloud thread Find and cap unbounded memory growth)

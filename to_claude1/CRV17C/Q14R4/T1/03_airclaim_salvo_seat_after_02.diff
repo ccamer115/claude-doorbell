@@ -1,0 +1,72 @@
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 1e4c1cee..692cc737 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -10184,6 +10184,15 @@
+    ],
+    "note": "red arm (never set in the game); retire once its comparison has a written result and its switch is folded"
+   },
++  "REACH_AIRCLAIM_CONTROL": {
++   "owner": "Claude2 (T1 self-review of REVIEW_STACK, 14 Dec: airclaim salvo seat fix)",
++   "born": 70,
++   "expires": 71,
++   "files": [
++    "fps/v70/airclaim/airclaim.gd"
++   ],
++   "note": "red arm (never set in the game): salvoseat = the old salvo seat rule (any bound salvo for the driver); tests/v70seatrole/g_seatrole.gd A1/L5 must FAIL with it"
++  },
+   "REACH_TURNHOLD_CONTROL": {
+    "owner": "Claude2 (CRV04 D OFF turnhold_post_holders_v63, Claude1 ruling)",
+    "born": 61,
+diff --git a/fps/v70/airclaim/airclaim.gd b/fps/v70/airclaim/airclaim.gd
+index f4c08ed7..2868e252 100644
+--- a/fps/v70/airclaim/airclaim.gd
++++ b/fps/v70/airclaim/airclaim.gd
+@@ -94,7 +94,7 @@ static func heavy_gun(v, role: String) -> Dictionary:
+ 		var w: Dictionary = hog.get("weapon")
+ 		raw = maxf(raw, float(w.get("damage", 120.0)))
+ 		rate = maxf(rate, float(w.get("rate", 0.0)))
+-	if ResourceLoader.exists("res://fps/v66/gunlook/salvo.gd") and SG.fires(role, "pilot"):   # J-97 a bound rocket salvo (none bound today)
++	if ResourceLoader.exists("res://fps/v66/gunlook/salvo.gd") and _salvo_seat(v, role):   # J-97 a bound rocket salvo (bound 14 Dec 16:38Z: warthog_rocket, wolverine)
+ 		var p: Dictionary = load("res://fps/v66/gunlook/salvo.gd").profile(v)
+ 		if not p.is_empty():
+ 			raw = maxf(raw, float(p.get("damage", 160.0)))
+@@ -109,6 +109,17 @@ static func heavy_gun(v, role: String) -> Dictionary:
+ 	return {"raw": raw, "rate": rate}
+ 
+ 
++## J-97 salvo (T1 self-review, 14 Dec): who can fire a bound salvo. salvo.gd runs only from vehicle_v58's armed-seat block (it needs the vehicle's
++## _ray, salvo.gd line 10), and that block is the driver's (when the driver fires) or the gunner's. A rover (the Rocket Warthog is the rover controller)
++## never calls it, so its salvo bind cannot fire and must not raise the seat's heavy gun (that let a lone Warthog DRIVER claim heavy rocket damage
++## on a craft: seatrole gauge A1). Off (salvoseat control = the stack as delivered): the old rule, any bound salvo for the "pilot" (driver) seat.
++static func _salvo_seat(v, role: String) -> bool:
++	var SG = load("res://fps/v70/seatgun/seatgun.gd")
++	if OS.get_environment("REACH_AIRCLAIM_CONTROL") == "salvoseat":
++		return SG.fires(role, "pilot")
++	return v != null and is_instance_valid(v) and v.has_method("_ray") and SG.fires(role, "shell")
++
++
+ ## survnet._host_airhit, after E2's class cap. Returns {"cls", "cap", "why"} (why != "" = refuse). sn = the survnet node (its _rate buckets).
+ static func check(sn, vn, from: int, craft, raw: float, cls: String, cap: float) -> Dictionary:
+ 	stats.checked = int(stats.checked) + 1
+diff --git a/tests/v70seatrole/g_seatrole.gd b/tests/v70seatrole/g_seatrole.gd
+index a0bcbd11..ffb4c948 100644
+--- a/tests/v70seatrole/g_seatrole.gd
++++ b/tests/v70seatrole/g_seatrole.gd
+@@ -94,5 +94,16 @@ func _init() -> void:
+ 	chk("L4 Scorpion passenger told", t5, "passenger")
+ 	var c5: Dictionary = AC.check(null, vn, peer, craft, 150.0, "heavy", 1000.0)
+ 	chk("A5 the passenger claims the tank shell: paid as small", c5.cls, "small")
++	# --- 5. T1 self-review (14 Dec): J-97 salvo binds (16:38Z). salvo.gd fires only from vehicle_v58's armed seat (it needs v._ray): the Wolverine's
++	# gunner may claim its salvo's heavy rockets; the Rocket Warthog (a rover: no _ray, its salvo bind never fires) adds nothing, so A1 holds.
++	var wolv = mk("extends Node3D\nvar role := \"gunner\"\nvar rounds_cfg := {}\nvar actor_id := \"wolverine\"\nfunc _ray(a, b):\n\treturn {}\n")
++	wolv.name = "wolverine"
++	get_root().add_child(wolv)
++	vn.list.append(wolv)
++	vn.seats.erase(1)
++	vn.seats[2] = {"peer": peer, "role": "gunner", "rq": 3}
++	var c6: Dictionary = AC.check(null, vn, peer, craft, 150.0, "heavy", 1000.0)
++	chk("L5 Wolverine gunner's bound salvo on a craft: heavy", c6.cls, "heavy")
++	vn.seats.erase(2)
+ 	print("SEATROLE %s bad=%d rows=%d mode=%s" % ["PASS" if bad == 0 else "FAIL", bad, rows, "red" if red else "on"])
+ 	quit(0 if bad == 0 else 1)   # PREREVIEW 3: verdict = exit code

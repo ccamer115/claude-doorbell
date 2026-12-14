@@ -1,0 +1,137 @@
+diff --git a/data/movement/travel_v53.json b/data/movement/travel_v53.json
+index 80e253ea..0c47fa63 100644
+--- a/data/movement/travel_v53.json
++++ b/data/movement/travel_v53.json
+@@ -2,18 +2,15 @@
+   "_note": "V53 L4 TRAVEL (S-2026-10-28-V53; R-P52-6, R-T10-5, R-T10-10). Everything here is fiction (a video game: ships and jumps are sprites and numbers in a simulation). THE ONLY FILE sim/operational/movement/travel_v53/loader.gd reads. Three switches, each OFF = V52 exactly: watched_trip_v53 (opening the system view no longer suspends a fleet's trip: the cause of the turn-back bug), face_first_v53 (a group waits for its slowest hull to face the jump, micro-jump and hyperlane alike) and attack_jump_v53 (an attack order micro-jumps toward its target when that is clearly faster). At the 4 h stop (V53 TRAVEL) face_first_v53 and attack_jump_v53 are OFF in this file with a gap row each (docs/notes/v53/travel/NOTES_TRAVEL.md): the watched micro-jump trip stalls on the facing wait in the MJTRIP harness path, and ATTACKJUMP FULL stayed red; flip the word to turn either on. Env overrides, one process each: REACH_WATCHED_TRIP_V53, REACH_FACE_FIRST_V53, REACH_ATTACK_JUMP_V53 = on|off.",
+   "flags": {
+     "watched_trip_v53": true,
+-    "face_first_v53": false,
+-    "attack_jump_v53": false
++    "face_first_v53": false
+   },
+   "_flag_doc": {
+     "watched_trip_v53": "V53 L4 (R-P52-6): X6Link.begin_resident no longer cancels the plan of a fleet that is travelling when the system view opens. V52 held every plan in the opened system (mover._hold) and took it up again at the zoom out, so a fleet already in its micro-jump landed at the door with no plan behind it, nothing took the hyperlane, and the hulls drifted back to where they had been; the zoom out made it jump. OFF = V52.",
+-    "face_first_v53": "V53 L4 (R-T10-5, G13): the micro-jump group waits (up to timing.face_wait_max_s after the charge) for every hull to face the bearing within geometry.face_tolerance_deg; a hull still not facing then jumps anyway and a line names it. The door spool before a hyperlane waits the same way for the plan's heading. OFF = V52 (micro_jump_x27.json's face_wait_max_s 0: the group never waits).",
+-    "attack_jump_v53": "V53 L4 (R-T10-10, G15, G16): an Attack order from the player's door compares flying to engagement range with micro-jumping toward the target and flying the rest; it jumps when the jump is at least attack.min_gain_fraction faster, landing where the fleet's shields (the slowest regen) are full again before the enemy's longest gun reaches it. OFF = V52."
++    "face_first_v53": "V53 L4 (R-T10-5, G13): the micro-jump group waits (up to timing.face_wait_max_s after the charge) for every hull to face the bearing within geometry.face_tolerance_deg; a hull still not facing then jumps anyway and a line names it. The door spool before a hyperlane waits the same way for the plan's heading. OFF = V52 (micro_jump_x27.json's face_wait_max_s 0: the group never waits)."
+   },
+   "v52": {
+     "watched_trip_v53": false,
+-    "face_first_v53": false,
+-    "attack_jump_v53": false
++    "face_first_v53": false
+   },
+   "face": {
+     "face_wait_max_s": 120.0,
+@@ -27,5 +24,6 @@
+     "enemy_cluster_u": 60000.0,
+     "land_margin_u": 2000.0,
+     "_guess": "GUESS G15 (V53 L4, UNRATIFIED): jump when the jump plan takes at most (1 - min_gain_fraction) of the flying time. min_fly_s: never bother for a trip under this many seconds of flight (a guess). enemy_cluster_u: the hostile hulls within this distance of the target count for 'the enemy's longest gun' and its closing speed (a guess; G16). land_margin_u: extra standoff added to the shield-back distance (a guess). G16 itself: shields back = full from zero at the hull's normal regen, the slowest hull of the fleet sets it, before the enemy's longest gun reaches the fleet at the closing speed of the fleet's pace plus the fastest enemy hull in the cluster."
+-  }
++  },
++  "_attack_jump_v53_removed": "V70 T10 (14 Dec 2026): the attack_jump_v53 flag is removed. Its behaviour ships ON through attack_jump_v54, folded in R2K batch 2: travel_v53/loader.gd attack_on() returns true. So the V53 flag had no reader left."
+ }
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c2c6f148..70865a2f 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -308,15 +308,6 @@
+     "data/v58/world.json"
+    ]
+   },
+-  "attack_jump_v53": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 53,
+-   "default": false,
+-   "expires": 56,
+-   "files": [
+-    "data/movement/travel_v53.json"
+-   ]
+-  },
+   "attack_land_v54": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 54,
+diff --git a/sim/operational/movement/travel_v53/loader.gd b/sim/operational/movement/travel_v53/loader.gd
+index 00f847e9..f8e444f1 100644
+--- a/sim/operational/movement/travel_v53/loader.gd
++++ b/sim/operational/movement/travel_v53/loader.gd
+@@ -6,14 +6,13 @@ extends RefCounted
+ ## Play defaults are fixed below. Forcing every flag off restores V52 exactly:
+ ##   watched_trip_v53      opening the system view does not cancel a fleet's trip (the turn-back bug)
+ ##   face_first_v53          a group waits for its slowest hull to face the jump (micro-jump and hyperlane)
+-##   attack_jump_v53        an Attack order micro-jumps toward its target when that is clearly faster
++##   (attack_jump_v53 removed in V70 T10: the attack micro-jump is always on, see attack_on())
+ ## Every hook reads its switch and returns before any arithmetic. force_one(flag, v) is for gauges; force_v52() is OLDMODEL's put-back.
+ const TravelV54 := preload("res://sim/operational/movement/travel_v54/loader.gd")   ## V54 TRAVEL (L5)
+ const PATH := "res://data/movement/travel_v53.json"
+ const WATCHED := "watched_trip_v53"
+ const FACE := "face_first_v53"
+-const ATTACK := "attack_jump_v53"
+-const PLAY_FLAGS := {"watched_trip_v53": true, "face_first_v53": false, "attack_jump_v53": false}
++const PLAY_FLAGS := {"watched_trip_v53": true, "face_first_v53": false}   # V70 T10: attack_jump_v53 removed (attack_on() is always true since the attack_jump_v54 fold)
+ 
+ static var _doc: Dictionary = {}
+ static var _read: bool = false
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index 038940ba..ea1ee415 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -95,7 +95,7 @@ const PUTBACK := [
+ 	{"keys": ["junk_slots_v52", "wreck_zoom_v52"], "reader": "res://sim/operational/salvage/loader.gd", "back": "force_v51_back", "reset": "reset"},
+ 	# V53 lane TRAVEL (S-2026-10-28-V53, L4): the turn-back bug, facing first and attack jumps, data/movement/travel_v53.json `v52` block. A battle replay
+ 	# CAN see two of them (face_first_v53 turns a charging hull and waits; attack_jump_v53 starts a jump from a focus order), so the row is the way back.
+-	{"keys": ["watched_trip_v53", "face_first_v53", "attack_jump_v53"], "reader": "res://sim/operational/movement/travel_v53/loader.gd", "back": "force_v52", "reset": "reset"},
++	{"keys": ["watched_trip_v53", "face_first_v53"], "reader": "res://sim/operational/movement/travel_v53/loader.gd", "back": "force_v52", "reset": "reset"},
+ 	# V54 lane TRAVEL (S-2026-10-29-V54, L5): adopt-on-order, the stopped-clock trip, converge, face first / attack jump ON, the admiral's anchor; data/movement/travel_v54.json `v53` block.
+ 	# A battle replay can see converge_v54 (a micro-jump of separate hulls), face_first_v54 (V53's loader asks it too) and anchor_follow_v54 (a jump moves the admiral's anchor), so the row is here.
+ 	{"keys": ["adopt_on_order_v54", "trip_open_v54", "converge_v54", "face_first_v54", "anchor_follow_v54", "attack_land_v54"], "reader": "res://sim/operational/movement/travel_v54/loader.gd", "back": "force_v53", "reset": "reset"},
+diff --git a/tests/test_sw2d_fold.gd b/tests/test_sw2d_fold.gd
+index f7f26964..e52f2453 100644
+--- a/tests/test_sw2d_fold.gd
++++ b/tests/test_sw2d_fold.gd
+@@ -54,7 +54,7 @@ func _initialize() -> void:
+ 	]:
+ 		OS.set_environment("REACH_" + String(key).to_upper(), "off")
+ 	for key in [
+-		"attack_jump_v53", "face_first_v53", "attack_land_v54", "beam_contact_v551",
++		"face_first_v53", "attack_land_v54", "beam_contact_v551",
+ 	]:
+ 		OS.set_environment("REACH_" + String(key).to_upper(), "on")
+ 	var reader: Script
+@@ -136,7 +136,6 @@ func _initialize() -> void:
+ 	_check("formation_slots_v52", reader.doc()["flags"]["formation_slots_v52"], true)
+ 	_check("hull_collision_v52", reader.doc()["flags"]["hull_collision_v52"], true)
+ 	reader = load("res://sim/operational/movement/travel_v53/loader.gd")
+-	_check("attack_jump_v53", reader.doc()["flags"]["attack_jump_v53"], false)
+ 	_check("face_first_v53", reader.doc()["flags"]["face_first_v53"], false)
+ 	_check("watched_trip_v53", reader.doc()["flags"]["watched_trip_v53"], true)
+ 	reader = load("res://sim/operational/movement/travel_v54/loader.gd")
+@@ -233,4 +232,4 @@ func _initialize() -> void:
+ 	reader.reset()
+ 	_check("reset", reader.watched_on(), true)
+ 	print("SW2D checked=", checked, " failed=", failed)
+-	quit(1 if failed or checked != 133 else 0)   # 143 -> 142: weave_v58 (CRV04 FOLD1); -> 133: R2K batch 2 groups 2-5
++	quit(1 if failed or checked != 132 else 0)   # 143 -> 142: weave_v58 (CRV04 FOLD1); -> 133: R2K batch 2 groups 2-5; -> 132: attack_jump_v53 removed (T10)
+diff --git a/tests/v53/test_attackjump.gd b/tests/v53/test_attackjump.gd
+index 1c7d9d52..b706a630 100644
+--- a/tests/v53/test_attackjump.gd
++++ b/tests/v53/test_attackjump.gd
+@@ -47,7 +47,7 @@ func _initialize() -> void:
+ 		return
+ 	print("--- tests/v53 -- ATTACKJUMP: a long attack order jumps and lands at the shield stand-off%s ---" % ("" if control == "" else "  [SELF-TEST: %s]" % control))
+ 	Travel.reset()
+-	Travel.force_one(Travel.ATTACK, true)   # attack_jump_v53 is OFF in the shipped file (gap row, NOTES_TRAVEL.md); this gauge turns it on for its own process
++	# V70 T10: no force needed: the attack micro-jump is always on (attack_jump_v54 folded, attack_jump_v53 flag removed)
+ 	Data.reset()
+ 	Data.force(true)
+ 	Travel.control_attack_never = control == "nojump"
+@@ -165,7 +165,7 @@ func _long() -> void:
+ 		if _centre(hulls).distance_to(foe.pos) <= enemy_reach:
+ 			inside_at = t2
+ 	# FULL is PRINTED, not judged (V53 TRAVEL, open finding G-V53-TRAVEL-3): in this bench the pools did not read full within the refill time + 40 s (cause not found
+-	# before the 4 h stop); LAND above is the judged arm for the shield stand-off. attack_jump_v53 ships OFF until FULL is explained.
++	# before the 4 h stop); LAND above is the judged arm for the shield stand-off. (V70 T10: attack_jump_v53 removed; the jump ships ON via the attack_jump_v54 fold).
+ 	print("  FULL (printed): pools full %.1f s after the landing (refill %.1f s); the fleet was inside the enemy's reach %s" % [full_at, t_reg, ("never" if inside_at < 0.0 else "%.1f s after the landing" % inside_at)])
+ 
+ 

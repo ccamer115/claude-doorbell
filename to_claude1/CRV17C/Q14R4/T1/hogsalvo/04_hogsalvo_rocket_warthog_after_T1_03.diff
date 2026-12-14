@@ -1,0 +1,217 @@
+diff --git a/fps/v58/hog_v58.gd b/fps/v58/hog_v58.gd
+index 2402c56f..452b0556 100644
+--- a/fps/v58/hog_v58.gd
++++ b/fps/v58/hog_v58.gd
+@@ -14,6 +14,7 @@ const SeatV58 := preload("res://fps/v58/seat_v58.gd")   # V58 VEHEXIT: ai_drives
+ const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")   # V58 VEHDMG: a round on a vehicle wears its hit points
+ const WfxVoices := preload("res://fps/v64/wfx/voices.gd")   # V64 WFX (sndtail_v64)
+ const WfxImpact := preload("res://fps/v64/wfx/impact3d.gd")   # V64 WFX (impact3d_v64)
++const GunLookJ97 := preload("res://fps/v66/gunlook/gunlook.gd")   # J-97 FX on the Warthog variants (salvo_v66 + salvofire_v70: the Rocket Warthog's bound salvo; rotary_v66 likewise)
+ ## V58 REQVAR: a Warthog VARIANT (the rover controller with variant_v58 set, fps/v58/reqvar/warthog_var_v58.gd) uses this same node. It does not build the code chaingun, steering wheel or
+ ## shocks: it ADOPTS what Astra's model carries (TURRET yaw / BARREL pitch / MUZZLE, STEERING_WHEEL / STEERING_SPIN, SEAT_* nodes), so the seats, the slew, the crew's aim and the
+ ## exit are the same code the Warthog's are. Its gun is the variant's own weapon row (data/v58/reqvar.json): a Gauss round (one heavy hitscan) or a rocket (a ray, then a burst).
+@@ -67,6 +68,11 @@ var bursts := 0                             # V58 REQVAR: sensor: rocket bursts
+ var splash_victims := 0                     # V58 REQVAR: sensor: bodies a burst hurt
+ var last_burst := Vector3.ZERO              # V58 REQVAR: sensor: where the last burst was
+ var last_hit := ""                          # V58 REQVAR: sensor: what the last round met
++# J-97 FX (gunlook.gd's vehicle side; T1 self-review 14 Dec: the variant's gun lives HERE, not on a vehicle_v58 body, so the bind needs these):
++var actor_id := ""                          # the variant row's id ("warthog_rocket"); "" for the standing Warthog (never bound)
++var astra: Node3D                           # the variant's model (bound muzzle names are looked up in it)
++var muzzle_nodes: Array = []                # fallback launch points: the weapon's own MUZZLE
++var display_name := ""                      # the variant's display name (kill feed / sound rows)
+ 
+ 
+ static func seats_on() -> bool:
+@@ -124,6 +130,10 @@ func _adopt_variant() -> void:
+ 			variant_error = "the model has no TURRET / BARREL / MUZZLE chain"
+ 		else:
+ 			gun_pivot = _model_pos(turret)
++			actor_id = String(variant.get("id", ""))   # J-97 FX: the bind key (data/v66/gunlook.json binds by vehicle id)
++			astra = m
++			muzzle_nodes = [muzzle]
++			display_name = String(variant.get("display", "Warthog"))
+ 	wheel_node = m.find_child("STEERING_WHEEL", true, false) as Node3D
+ 	if wheel_node == null:   # the importer may suffix or rename the empty: take the first node whose name starts with it
+ 		for ch in m.find_children("STEERING_WHEEL*", "Node3D", true, false):
+@@ -362,12 +372,15 @@ func _tick_turret(dt: float, cmd: Dictionary) -> void:
+ 	heat = maxf(0.0, heat - dt * (0.18 if not want_fire else 0.0))
+ 	if overheated and heat < 0.45:
+ 		overheated = false
+-	if want_fire and spin >= SPIN_READY and fire_cd <= 0.0:
++	# J-97 FX: a bound salvo launcher (or rotary gun) owns LMB from the gunner's seat; false with the switches off (PLAY_SAFE) or no bind = the variant's own gun as before
++	var gunlook_j97: bool = gunner and not overheated and GunLookJ97.fire_tick(self, cmd)
++	if want_fire and spin >= SPIN_READY and fire_cd <= 0.0 and not gunlook_j97:
+ 		fire_cd = 1.0 / (float(weapon.get("rate", FIRE_RATE)) if not variant.is_empty() else FIRE_RATE)
+ 		_fire()
+ 	turret.rotation.y = turret_yaw
+ 	pitch_node.rotation.x = turret_pitch
+ 	pitch_node.position.z = kick * 0.07
++	GunLookJ97.step(self, dt)   # J-97 FX: the ripple, reloads, rockets in flight (a no-op for a hog that never fired a bound gun)
+ 
+ 
+ ## The turret follows the point the camera's centre line meets (the crosshair), slew-limited.
+@@ -554,11 +567,11 @@ func _blast_tick(dt: float) -> void:
+ 		mat.albedo_color.a = 0.5 * (1.0 - k)
+ 
+ 
+-func _play_shot(where: Vector3) -> void:
++func _play_shot(where: Vector3, sound := "") -> void:   # `sound`: J-97 FX's salvo passes its own launch sound (vehicle_v58's signature); "" = the gun's own
+ 	sound_plays += 1
+ 	if voices.is_empty():
+ 		return
+-	var path := String(weapon.get("sound", V58.value("animveh", "chaingun_sound", "res://assets/audio/snd04/snd04_unsc_autocannon_C.wav"))) if not variant.is_empty() else String(V58.value("animveh", "chaingun_sound", "res://assets/audio/snd04/snd04_unsc_autocannon_C.wav"))
++	var path := sound if sound != "" else String(weapon.get("sound", V58.value("animveh", "chaingun_sound", "res://assets/audio/snd04/snd04_unsc_autocannon_C.wav"))) if not variant.is_empty() else String(V58.value("animveh", "chaingun_sound", "res://assets/audio/snd04/snd04_unsc_autocannon_C.wav"))
+ 	var st = load(path)
+ 	if st == null:
+ 		return
+diff --git a/tests/v70hogsalvo/g_hogsalvo.gd b/tests/v70hogsalvo/g_hogsalvo.gd
+new file mode 100644
+index 00000000..d417ad48
+--- /dev/null
++++ b/tests/v70hogsalvo/g_hogsalvo.gd
+@@ -0,0 +1,118 @@
++## T1 follow-up (CRV17C/Q14R4/T1 REVIEW_25 row 4): the Rocket Warthog's J-97 salvo bind (data/v66/gunlook.json salvo.warthog_rocket = salvo_6_heavy,
++## Costa's FULL binds 16:38Z) runs on the hog's REAL gun path. The Rocket Warthog is a Warthog variant: its gun is fps/v58/hog_v58.gd's, not a
++## vehicle_v58 body's, so the bind only runs because hog_v58 now calls GunLookJ97.fire_tick/step. Fiction: a video game.
++##   godot --headless --path . --script res://tests/v70hogsalvo/g_hogsalvo.gd [-- --arm=on|off] [--control=unbind]
++## arm on (salvo_v66 + salvofire_v70 ON as in data):
++##   HS-1 BIND    the real variant row (Factory.variant_row("warthog_rocket")) adopted by the real HogV58 gives actor_id warthog_rocket and a salvo profile
++##   HS-2 OWNS    the gunner holding LMB 2 s: >= 4 rockets launched by the salvo, and the variant's own rocket gun did not fire (last_hit stays "")
++##   HS-3 LANDS   the rockets come down: >= 1 blast on the floor within 8 s
++##   HS-4 DRIVER  the driver's seat holding LMB launches nothing (the bind is the gunner's)
++## arm off (env REACH_SALVOFIRE_V70=off, the PLAY_SAFE line): HS-OFF no rocket launched and the variant's own gun fires (last_hit set).
++## control unbind (actor_id cleared after adopt = the pre-fix hog that had no bind key): HS-1 and HS-2 FAIL (red).
++## The fixture: a stand-in rover body + model nodes (TURRET/BARREL/MUZZLE, MUZZLE_A1..B2, SEAT_*), a stub game with no fx/soldiers, a floor.
++extends SceneTree
++
++const HogV58 := preload("res://fps/v58/hog_v58.gd")
++const Factory := preload("res://fps/v58/reqvar/factory_v58.gd")
++const GL := preload("res://fps/v66/gunlook/loader.gd")
++const Salvo := preload("res://fps/v66/gunlook/salvo.gd")
++const RoverStub := preload("res://tests/v70hogsalvo/rover_stub.gd")
++const GameStub := preload("res://tests/v70hogsalvo/game_stub.gd")
++
++var fails := 0
++var arm := "on"
++var control := ""
++
++
++func _ok(name: String, cond: bool, msg: String) -> void:
++	print("  [%s] %s  %s" % ["PASS" if cond else "FAIL", name, msg])
++	if not cond:
++		fails += 1
++
++
++func _n(parent: Node, nm: String, at := Vector3.ZERO) -> Node3D:
++	var n := Node3D.new()
++	n.name = nm
++	n.position = at
++	parent.add_child(n)
++	return n
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--arm="):
++			arm = a.substr(6)
++		elif a.begins_with("--control="):
++			control = a.substr(10)
++	if arm == "off":
++		OS.set_environment("REACH_SALVOFIRE_V70", "off")
++	else:
++		OS.unset_environment("REACH_SALVOFIRE_V70")
++	GL.reset()
++	print("--- tests/v70hogsalvo: Rocket Warthog salvo on the hog's real gun path (arm %s%s) ---" % [arm, (", control " + control) if control != "" else ""])
++	var world := Node3D.new()
++	root.add_child(world)
++	var floor_body := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var box := BoxShape3D.new()
++	box.size = Vector3(2000, 1, 2000)
++	cs.shape = box
++	floor_body.add_child(cs)
++	floor_body.position = Vector3(0, -0.5, 0)
++	world.add_child(floor_body)
++	var game: Node3D = GameStub.new()   # stub game: no fx, rifle, soldiers (salvo and hog check each for null)
++	game.name = "GameStub"
++	world.add_child(game)
++	var row: Dictionary = Factory.variant_row("warthog_rocket")
++	_ok("HS-0 ROW", not row.is_empty() and String((row.get("weapon", {}) as Dictionary).get("kind", "")) == "rocket", "data/v58/reqvar.json variant warthog_rocket: weapon %s" % str((row.get("weapon", {}) as Dictionary).get("name", "?")))
++	var rover: VehicleBody3D = RoverStub.new()
++	rover.position = Vector3(0, 1.0, 0)
++	world.add_child(rover)
++	var m := _n(rover, "Model")
++	var tur := _n(m, "TURRET", Vector3(0, 1.6, 0.8))
++	var bar := _n(tur, "BARREL", Vector3(0, 0.3, 0))
++	_n(bar, "MUZZLE", Vector3(0, 0, -1.0))
++	var k := 0
++	for nm in ["MUZZLE_A1", "MUZZLE_A2", "MUZZLE_B1", "MUZZLE_B2"]:
++		_n(bar, nm, Vector3(-0.3 + 0.2 * k, 0, -1.0))
++		k += 1
++	for s in ["SEAT_DRIVER", "SEAT_PASSENGER", "SEAT_GUNNER"]:
++		_n(m, s, Vector3(0, 1, 0))
++	rover.model = m
++	rover.variant_v58 = row
++	var hog = HogV58.new()
++	rover.add_child(hog)
++	hog.setup(rover, game)
++	if control == "unbind":
++		hog.actor_id = ""   # red: the hog with no bind key (the path before the fix)
++	_ok("HS-1 BIND", str(hog.get("actor_id")) == "warthog_rocket" and not Salvo.profile(hog).is_empty() and String(hog.variant_error) == "",
++		"actor_id '%s', salvo profile %s, variant_error '%s'" % [str(hog.get("actor_id")), str(Salvo.profile(hog).get("tubes", "none")), String(hog.variant_error)])
++	rover.occupied = true
++	# HS-4 first: the driver's seat
++	hog.role = "driver"
++	var l0 := int(Salvo.stats.launched)
++	for i in 120:
++		hog._tick_turret(1.0 / 60.0, {"fire": true})
++		await physics_frame
++	if arm == "on":
++		_ok("HS-4 DRIVER", int(Salvo.stats.launched) == l0, "driver held LMB 2 s: %d rockets" % (int(Salvo.stats.launched) - l0))
++	hog.role = "gunner"
++	hog.last_hit = ""
++	l0 = int(Salvo.stats.launched)
++	var b0 := int(Salvo.stats.blasts)
++	for i in 120:
++		hog._tick_turret(1.0 / 60.0, {"fire": true})
++		await physics_frame
++	var fired := int(Salvo.stats.launched) - l0
++	for i in 360:
++		hog._tick_turret(1.0 / 60.0, {"fire": false})
++		await physics_frame
++	var blasts := int(Salvo.stats.blasts) - b0
++	if arm == "on":
++		_ok("HS-2 OWNS", fired >= 4 and hog.last_hit == "", "gunner held LMB 2 s: %d rockets launched by the salvo; own gun last_hit '%s' (want empty)" % [fired, hog.last_hit])
++		_ok("HS-3 LANDS", blasts >= 1, "%d blasts within 8 s" % blasts)
++	else:
++		_ok("HS-OFF", fired == 0 and hog.last_hit != "", "salvofire off: %d rockets (want 0); own gun last_hit '%s' (want set)" % [fired, hog.last_hit])
++	OS.unset_environment("REACH_SALVOFIRE_V70")
++	print("HOGSALVO %s: %s" % [arm, "PASS" if fails == 0 else "FAIL (%d)" % fails])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70hogsalvo/game_stub.gd b/tests/v70hogsalvo/game_stub.gd
+new file mode 100644
+index 00000000..f43bfdae
+--- /dev/null
++++ b/tests/v70hogsalvo/game_stub.gd
+@@ -0,0 +1,7 @@
++## T1 follow-up gauge fixture: the game fields hog_v58.gd and salvo.gd read (each checked for null there). Fiction: a video game.
++extends Node3D
++
++var rifle = null
++var soldiers = null
++var fx = null
++var audio = null
+diff --git a/tests/v70hogsalvo/rover_stub.gd b/tests/v70hogsalvo/rover_stub.gd
+new file mode 100644
+index 00000000..403c93d4
+--- /dev/null
++++ b/tests/v70hogsalvo/rover_stub.gd
+@@ -0,0 +1,8 @@
++## T1 follow-up gauge fixture: the rover side hog_v58.gd reads (occupied, model, display_name, variant_v58). Fiction: a video game.
++## The fixture is the BODY only; the hog, its variant row (data/v58/reqvar.json warthog_rocket), the bind table and the salvo code are the game's own.
++extends VehicleBody3D
++
++var occupied := false
++var model: Node3D
++var display_name := "Warthog"
++var variant_v58: Dictionary = {}
