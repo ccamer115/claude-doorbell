@@ -1,0 +1,1 @@
+Q8 rebase EE1_ALL+ff1fix+seatrole on 3b73c817 | DONE: 5 scoped diffs apply in order on fresh 3b73c817; 3 rebase regressions fixed (hitbudget rifle-path only, 2 gauge isolations); 10 gauges pass, reds fail; PLAY_SAFE 16 lines; PC rows: LAN pair, seat-swap row, mixed build | 13:04Z
