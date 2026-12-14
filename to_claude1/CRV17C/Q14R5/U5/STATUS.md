@@ -1,0 +1,1 @@
+U5 DONE 2026-12-14T18:59Z. Diff u5_longfn_magic_on_REVIEW_STACK_fec5a422.diff sha256 27caa629ae2813ad2e099170a51145dcd878f2c868fddb9fd7142587c58578ab. Goldens 6/6 identical, gate u5scan GREEN/red RED, module gauges same A/B. Sent to the stack thread.

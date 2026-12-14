@@ -1,0 +1,817 @@
+diff --git a/fps/v70/aigren/aigren.gd b/fps/v70/aigren/aigren.gd
+index a919e725..2c7efe81 100644
+--- a/fps/v70/aigren/aigren.gd
++++ b/fps/v70/aigren/aigren.gd
+@@ -8,6 +8,9 @@ extends RefCounted
+ 
+ const PATH := "res://data/v70/aigren.json"
+ const FoeFire := preload("res://fps/v58/foefire_v58.gd")
++# U5 named constants (values unchanged):
++const HAND_FWD_M := 0.3       ## a grenade leaves this far in front of the eye
++const STALE_WINDUP_S := 0.5   ## a wind-up not released within this many seconds of its time is dropped (no throw)
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+ static var _v := -1
+ static var _vals := {}
+@@ -78,21 +81,31 @@ static func try_throw(b, tgt, now: float) -> bool:
+ 		if now < float(wu[0]):
+ 			return true   # the wind-up (the tell)
+ 		b.remove_meta("aigren_wu")
+-		if now > float(wu[0]) + 0.5:
++		if now > float(wu[0]) + STALE_WINDUP_S:
+ 			return false   # a stale wind-up (the brain stopped aiming at this target): dropped, no throw
+-		var g: Dictionary = FoeFire._gcfg()
+-		var origin: Vector3 = s.eye_pos() + s.forward() * 0.3
+-		var vel = FoeFire.solve_arc(origin, wu[1], float(g.get("speed_mps", 14.0)), float((FoeFire.V58.value("arms", "throw", {}) as Dictionary).get("gravity", 9.8)))
+-		if vel == null:
+-			return false
+-		b.gren_left -= 1
+-		b.gren_hold_until = now + float(g.get("throw_s", 0.45))
+-		FoeFire._spawn(d, s, origin, vel)
+-		d.emit(s.id, "grenade", {"type": "plasma", "origin": origin, "aim": wu[1], "target": int(tgt.id) if tgt.get("id") != null else -1, "dist": origin.distance_to(wu[1]), "infantry_v70": true})
+-		stats.thrown = int(stats.thrown) + 1
+-		return true
++		return _release(b, s, d, tgt, wu, now)
+ 	if now < float(b.gren_hold_until):
+ 		return true
++	return _start_windup(b, s, d, tgt, now)
++
++
++## try_throw step: the wind-up is over, throw at its aim (U5 split; same steps, same order). true = thrown.
++static func _release(b, s: Node, d: Node, tgt, wu, now: float) -> bool:
++	var g: Dictionary = FoeFire._gcfg()
++	var origin: Vector3 = s.eye_pos() + s.forward() * HAND_FWD_M
++	var vel = FoeFire.solve_arc(origin, wu[1], float(g.get("speed_mps", 14.0)), float((FoeFire.V58.value("arms", "throw", {}) as Dictionary).get("gravity", 9.8)))
++	if vel == null:
++		return false
++	b.gren_left -= 1
++	b.gren_hold_until = now + float(g.get("throw_s", 0.45))
++	FoeFire._spawn(d, s, origin, vel)
++	d.emit(s.id, "grenade", {"type": "plasma", "origin": origin, "aim": wu[1], "target": int(tgt.id) if tgt.get("id") != null else -1, "dist": origin.distance_to(wu[1]), "infantry_v70": true})
++	stats.thrown = int(stats.thrown) + 1
++	return true
++
++
++## try_throw step: no wind-up running; maybe start one (U5 split; same checks, same order). true = wind-up started.
++static func _start_windup(b, s: Node, d: Node, tgt, now: float) -> bool:
+ 	var g2: Dictionary = FoeFire._gcfg()
+ 	if not (g2.get("throwers", []) as Array).has(String(s.type_id)):
+ 		return false
+@@ -113,7 +126,7 @@ static func try_throw(b, tgt, now: float) -> bool:
+ 	if not b.beliefs.has(b.target_id):
+ 		return false   # no believed spot to aim at
+ 	var aim: Vector3 = b.target_belief_pos()
+-	var origin2: Vector3 = s.eye_pos() + s.forward() * 0.3
++	var origin2: Vector3 = s.eye_pos() + s.forward() * HAND_FWD_M
+ 	var dist: float = Vector2(aim.x - origin2.x, aim.z - origin2.z).length()
+ 	if dist < float(g2.get("min_m", 6.0)) or dist > float(g2.get("max_m", 24.0)):
+ 		return false
+diff --git a/fps/v70/bastion/helm.gd b/fps/v70/bastion/helm.gd
+index 418130fb..a4dbe934 100644
+--- a/fps/v70/bastion/helm.gd
++++ b/fps/v70/bastion/helm.gd
+@@ -17,6 +17,17 @@ extends StaticBody3D
+ const B := preload("res://fps/v70/bastion/bastion.gd")
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const META := "bastion_helm_v70"
++# U5 named constants (values unchanged):
++const CAM_FAR_M := 6000.0         ## the helm camera sees the whole firebase from the chase view
++const PROMPT_PRIO := 22           ## the "take the helm" prompt's priority among E prompts
++const SENS_DEFAULT := 0.002       ## mouse sensitivity when the game has none set
++const AIM_PITCH_MIN := -0.35      ## helm aim pitch limits (rad)
++const AIM_PITCH_MAX := 0.8
++const GUN_EL_MIN_DEG := -5.0      ## main gun elevation limits
++const GUN_EL_MAX_DEG := 15.0
++const SWEEP_TALL_M := 30.0        ## height of the box swept ahead of the tracks
++const CHASE_CENTRE_UP_M := 18.0   ## the chase camera orbits this far above the hull origin
++const CHASE_LOOK_AHEAD_M := 60.0  ## and looks this far past the centre
+ 
+ static var stats := {"made": 0, "boarded": 0, "blocked": 0, "shots": 0, "no_guns": 0, "drive_ms_max": 0.0}
+ 
+@@ -83,7 +94,7 @@ func _build() -> void:
+ 	add_child(seat_anchor)
+ 	cam = Camera3D.new()
+ 	cam.name = "HelmEye"
+-	cam.far = 6000.0
++	cam.far = CAM_FAR_M
+ 	add_child(cam)
+ 	_yaw = host.global_rotation.y
+ 	var UseList = load("res://fps/v59/seatdoor/use_list.gd")
+@@ -99,7 +110,7 @@ static func use_entries(gm) -> Array:
+ 		if not is_instance_valid(h) or h.occupied:
+ 			continue
+ 		if (gm.player.global_position as Vector3).distance_to(h.to_global(h.board_anchor)) < reach:
+-			return [{"id": "bastion_helm", "prio": 22, "kind": "tap", "prompt": "E · Take the Bastion's helm", "act": func(): return h.board_player()}]
++			return [{"id": "bastion_helm", "prio": PROMPT_PRIO, "kind": "tap", "prompt": "E · Take the Bastion's helm", "act": func(): return h.board_player()}]
+ 	return []
+ 
+ 
+@@ -147,9 +158,9 @@ func _unhandled_input(event: InputEvent) -> void:
+ 	if game == null or game.possession.seat != self:
+ 		return
+ 	if event is InputEventMouseMotion:
+-		var sens: float = float(game.get("sensitivity")) if game.get("sensitivity") != null else 0.002
++		var sens: float = float(game.get("sensitivity")) if game.get("sensitivity") != null else SENS_DEFAULT
+ 		aim_yaw = wrapf(aim_yaw - (event as InputEventMouseMotion).relative.x * sens, -PI, PI)
+-		aim_pitch = clampf(aim_pitch - (event as InputEventMouseMotion).relative.y * sens * (-1.0 if bool(game.get("invert")) else 1.0), -0.35, 0.8)
++		aim_pitch = clampf(aim_pitch - (event as InputEventMouseMotion).relative.y * sens * (-1.0 if bool(game.get("invert")) else 1.0), AIM_PITCH_MIN, AIM_PITCH_MAX)
+ 	elif load("res://fps/v58/aim_keys.gd").is_cam_toggle(event):
+ 		first_person = not first_person
+ 		get_viewport().set_input_as_handled()
+@@ -253,7 +264,7 @@ func _blocked(X0: Transform3D, step: Vector3, yaw: float) -> bool:
+ 	var dirn := signf(speed)
+ 	var fwd := Vector3(sin(yaw), 0.0, cos(yaw))
+ 	var box := BoxShape3D.new()
+-	var tall := 30.0
++	var tall := SWEEP_TALL_M
+ 	box.size = Vector3(float(hh[0]) * 2.0 + 2.0, tall, 1.0)
+ 	var front := X0.origin + fwd * dirn * float(B.val("sweep_ahead_m", 45.5)) + step
+ 	front.y = Terrain.height_at(front.x, front.z)   # the box's foot is step_m above the sand where it stands (a dune ahead is climbed, not hit)
+@@ -297,7 +308,7 @@ func _gun(dt: float, cmd: Dictionary, seated: bool) -> void:
+ 	var c: Dictionary = B.val("gun", {})
+ 	var tb: Node3D = (host.get("bodies") as Dictionary).get("TURRET_MAIN")
+ 	var yaw_now: float = float((host.get("value") as Dictionary).get("TURRET_MAIN", 0.0))
+-	var el := clampf(aim_pitch, deg_to_rad(-5.0), deg_to_rad(15.0))
++	var el := clampf(aim_pitch, deg_to_rad(GUN_EL_MIN_DEG), deg_to_rad(GUN_EL_MAX_DEG))
+ 	var dir: Vector3 = host.global_basis.orthonormalized() * (Basis(Vector3.UP, yaw_now) * Basis(Vector3.RIGHT, -el)).z
+ 	for mz in B.val("muzzles", [[1.35, 22.25, 32.0]]):
+ 		var o: Vector3 = (tb.global_transform if tb != null else host.global_transform) * B.v3(mz)
+@@ -317,9 +328,9 @@ func _camera() -> void:
+ 		var flat := Vector3(look.x, 0.0, look.z).normalized()
+ 		if flat.length_squared() < 0.5:
+ 			flat = host.global_basis.z
+-		var centre: Vector3 = host.global_position + Vector3.UP * 18.0
++		var centre: Vector3 = host.global_position + Vector3.UP * CHASE_CENTRE_UP_M
+ 		var eye: Vector3 = centre - flat * float(B.val("chase_back_m", 120.0)) + Vector3.UP * float(B.val("chase_up_m", 48.0))
+-		cam.global_transform = Transform3D(Basis.looking_at((centre + flat * 60.0) - eye, Vector3.UP), eye)
++		cam.global_transform = Transform3D(Basis.looking_at((centre + flat * CHASE_LOOK_AHEAD_M) - eye, Vector3.UP), eye)
+ 	if not cam.current:
+ 		cam.make_current()
+ 
+diff --git a/fps/v70/joinhit/joinhit.gd b/fps/v70/joinhit/joinhit.gd
+index cfaa90c3..95fb282a 100644
+--- a/fps/v70/joinhit/joinhit.gd
++++ b/fps/v70/joinhit/joinhit.gd
+@@ -5,6 +5,13 @@
+ ## played on the joiner's screen only. Off: the old rifle-round path, to the bit. Fiction: a video game.
+ extends RefCounted
+ 
++# U5 named constants (values unchanged), used by check():
++const CHEST_UP_M := 1.1      ## a soldier's chest: this far above his position (as soldier.chest_pos)
++const END_SLACK_M := 1.0     ## a burst's end point may miss the chest by the victim tolerance + this
++const HIT_SLACK_M := 1.3     ## a round's end point may miss the chest by hit_tol_m + this
++const DMG_SLACK := 0.05      ## float slack on the damage cap
++const BURST_SNAP_M := 0.1    ## claims whose burst points snap to the same 0.1 m grid are one burst
++
+ const PATH := "res://data/v70/joinhit.json"
+ const NAME := "joinhit_v70"
+ static var _d = null
+@@ -66,7 +73,7 @@ static func note_splash(at: Vector3) -> void:
+ static func splash_claim(victim) -> Dictionary:
+ 	if not splash_on() or _note.is_empty() or String(_note.gun) != SPLASH or int(_note.frame) != Engine.get_process_frames():
+ 		return {}
+-	var chest: Vector3 = victim.chest_pos() if victim != null and is_instance_valid(victim) and victim.has_method("chest_pos") else (victim as Node3D).global_position + Vector3.UP * 1.1
++	var chest: Vector3 = victim.chest_pos() if victim != null and is_instance_valid(victim) and victim.has_method("chest_pos") else (victim as Node3D).global_position + Vector3.UP * CHEST_UP_M
+ 	count("sent_" + SPLASH)
+ 	return {"gun": SPLASH, "shot": {"origin": _note.origin, "end": chest}}
+ 
+@@ -117,7 +124,7 @@ static func shot(gun: String, victim, old: Dictionary) -> Dictionary:
+ 		return old
+ 	var end: Vector3 = _note.at
+ 	if int(k.get("blast", 0)) == 1:
+-		end = victim.chest_pos() if victim != null and is_instance_valid(victim) and victim.has_method("chest_pos") else (victim as Node3D).global_position + Vector3.UP * 1.1
++		end = victim.chest_pos() if victim != null and is_instance_valid(victim) and victim.has_method("chest_pos") else (victim as Node3D).global_position + Vector3.UP * CHEST_UP_M
+ 	count("sent_" + String(k._id))
+ 	return {"origin": _note.origin, "end": end}
+ 
+@@ -167,7 +174,7 @@ static func craft_seat_ok(s: Dictionary) -> bool:
+ 
+ ## world._host_hit: "" = good; else why it is refused. me / tg = the shooter body's and the target's host positions at the claim's time,
+ ## seat = the joiner's seat ({} = on foot; passed in by the gauge, null = read from vehnet in the game), now = host ms.
+-static func check(c: Dictionary, me: Vector3, tg: Vector3, seat, now: int) -> String:
++static func check(c: Dictionary, me: Vector3, tg: Vector3, seat, now: int) -> String:   # U5: split into seat / victim / rate steps, same checks in the same order
+ 	var k := kind_of(String(c.gun))
+ 	var o: Vector3 = c.o
+ 	var e: Vector3 = c.e
+@@ -175,14 +182,29 @@ static func check(c: Dictionary, me: Vector3, tg: Vector3, seat, now: int) -> St
+ 	var dmg := float(c.dmg)
+ 	if not o.is_finite() or not e.is_finite():
+ 		return "jh bad point"
++	var sr := _check_seat(k, o, me, seat, from)
++	if String(sr.err) != "":
++		return String(sr.err)
++	var where: Vector3 = sr.where
++	var reach_from: Vector3 = e if String(k.get("seat", "")) == "pilot" else where   # a craft round: its flight o -> e; a burst: from the thrower / the gun
++	if o.distance_to(reach_from) > float(k.get("reach_m", 70.0)):
++		return "jh out of reach"
++	var vr := _check_victim(k, o, e, tg, dmg)
++	if String(vr.err) != "":
++		return String(vr.err)
++	return _check_rate(c, k, o, from, now)
++
++
++## check() step 1: the shooter's seat fits the gun kind. {err: "" or why, where: the point the round or burst must come from}
++static func _check_seat(k: Dictionary, o: Vector3, me: Vector3, seat, from: int) -> Dictionary:
+ 	var s: Dictionary = seat if seat is Dictionary else _seat(from)
+ 	var where: Vector3 = me
+ 	var v = s.get("v")
+ 	if String(k.get("seat", "")) == "shell":
+ 		if s.is_empty() or not is_instance_valid(v):
+-			return "jh no shell gun (on foot)"
++			return {"err": "jh no shell gun (on foot)"}
+ 		if shell_raw(v, String(s.get("role", ""))) <= 0.0:
+-			return "jh no shell gun in that seat"
++			return {"err": "jh no shell gun in that seat"}
+ 		where = (v as Node3D).global_position
+ 	elif String(k.get("seat", "")) == "pilot":
+ 		if s.is_empty() or not is_instance_valid(v) or not craft_seat_ok(s):   # J-20261214-41 ff3mfix_v70: rounds in the air after leaving the pilot seat (off: {} = refused as before)
+@@ -191,46 +213,53 @@ static func check(c: Dictionary, me: Vector3, tg: Vector3, seat, now: int) -> St
+ 				s = rp
+ 				v = rp.v
+ 		if s.is_empty() or not is_instance_valid(v) or not load("res://fps/v66/crash/airdmg.gd").is_craft(v) or not craft_seat_ok(s):   # MON_2: + the gunner chairs (door guns, chin gun), as FF3
+-			return "jh not flying a craft"
++			return {"err": "jh not flying a craft"}
+ 		where = (v as Node3D).global_position
+ 		var vel = v.get("velocity")
+ 		var lead := float(k.get("craft_lead_s", 0.75)) * ((vel as Vector3).length() if vel is Vector3 else 0.0)
+ 		if o.distance_to(where) > float(k.get("craft_tol_m", 25.0)) + lead:
+-			return "jh not from the craft"
++			return {"err": "jh not from the craft"}
+ 	elif String(k.get("seat", "")) == "gun":   # SPLASHHIT: a burst from the gun of the vehicle or craft he drives or guns
+ 		if s.is_empty() or not is_instance_valid(v):
+-			return "jh no vehicle gun (on foot)"
++			return {"err": "jh no vehicle gun (on foot)"}
+ 		var role := String(s.get("role", ""))
+ 		if not (role in ["driver", "gunner"] or role.begins_with(String(val("gunner_chair_prefix", "troop_gunner")))):
+-			return "jh no gun in that seat"
++			return {"err": "jh no gun in that seat"}
+ 		where = (v as Node3D).global_position
+ 	elif not s.is_empty():
+-		return "jh a grenade from a seat"
+-	var reach_from: Vector3 = e if String(k.get("seat", "")) == "pilot" else where   # a craft round: its flight o -> e; a burst: from the thrower / the gun
+-	if o.distance_to(reach_from) > float(k.get("reach_m", 70.0)):
+-		return "jh out of reach"
++		return {"err": "jh a grenade from a seat"}
++	return {"err": "", "where": where}
++
++
++## check() step 2: the victim is where the round or burst says, and the damage is under the kind's cap. {err: "" or why}
++static func _check_victim(k: Dictionary, o: Vector3, e: Vector3, tg: Vector3, dmg: float) -> Dictionary:
+ 	var tol := float(val("victim_tol_m", 1.5))
+-	var chest := tg + Vector3.UP * 1.1
++	var chest := tg + Vector3.UP * CHEST_UP_M
+ 	var cap := float(k.get("dmg_max", 150.0))
+ 	if int(k.get("blast", 0)) == 1:
+ 		var d := o.distance_to(chest)
+ 		if d > float(k.get("radius_m", 7.0)) + tol:
+-			return "jh victim outside the burst"
+-		if e.distance_to(chest) > tol + 1.0:
+-			return "jh end is not the victim"
++			return {"err": "jh victim outside the burst"}
++		if e.distance_to(chest) > tol + END_SLACK_M:
++			return {"err": "jh end is not the victim"}
+ 		var inner := float(k.get("inner_m", 0.0))
+ 		var stick := float(k.get("stick_m", 0.0))
+ 		if d > inner + tol and d > stick:
+ 			cap = float(k.get("splash_max", cap))
+ 	else:
+-		if e.distance_to(chest) > float(k.get("hit_tol_m", 1.5)) + 1.3:
+-			return "jh target not there"
+-	if dmg > cap + 0.05:
+-		return "jh damage over the %s cap %.0f" % [String(k._id), cap]
+-	# rate: blasts by burst (claims sharing a burst point within same_burst_ms are one burst, victims_max at most), craft rounds one each
++		if e.distance_to(chest) > float(k.get("hit_tol_m", 1.5)) + HIT_SLACK_M:
++			return {"err": "jh target not there"}
++	if dmg > cap + DMG_SLACK:
++		return {"err": "jh damage over the %s cap %.0f" % [String(k._id), cap]}
++	return {"err": ""}
++
++
++## check() step 3: rate. Blasts by burst (claims sharing a burst point within same_burst_ms are one burst, victims_max at most), craft rounds one each.
++## "" = accepted (and counted), else why it is refused.
++static func _check_rate(c: Dictionary, k: Dictionary, o: Vector3, from: int, now: int) -> String:
+ 	var bk := "%d|%s" % [from, String(k._id)]
+ 	if int(k.get("blast", 0)) == 1:
+-		var key := str(o.snapped(Vector3.ONE * 0.1))
++		var key := str(o.snapped(Vector3.ONE * BURST_SNAP_M))
+ 		var ob = _burst.get(bk)
+ 		if ob is Dictionary and String(ob.key) == key and now - int(ob.ms) <= int(val("same_burst_ms", 600)):
+ 			if int((ob.hit as Dictionary).get(int(c.nid), 0)) >= int(k.get("per_victim", 1)):   # SPLASHHIT: per_victim = rounds one soldier may take from one burst (splash_round 10 = the Warthog's soldier_hits 9-10; kinds without it: 1)
+@@ -252,7 +281,6 @@ static func check(c: Dictionary, me: Vector3, tg: Vector3, seat, now: int) -> St
+ 	count("ok_" + String(k._id))
+ 	return ""
+ 
+-
+ static func cap_of(c: Dictionary) -> float:
+ 	return float(kind_of(String(c.gun)).get("dmg_max", 150.0))
+ 
+diff --git a/fps/v70/killfeednet/killfeednet.gd b/fps/v70/killfeednet/killfeednet.gd
+index afe0682e..83e107e9 100644
+--- a/fps/v70/killfeednet/killfeednet.gd
++++ b/fps/v70/killfeednet/killfeednet.gd
+@@ -11,6 +11,14 @@ extends RefCounted
+ const PATH := "res://data/v70/killfeednet.json"
+ const OP_KILLFEED := 21   ## survnet h->c reliable (20 = killcredit OP_EARN; 13/14 = 6f UPLINK/STRIKE)
+ const NOT_PLAYER := 65535
++# U5 named constants (values unchanged):
++const JOINER_ID_BASE := -2000   ## Step 6f-3: a LAN joiner's killer id = JOINER_ID_BASE - net id
++const HOST_PLAYER_ID := -1000   ## the host's own player as killer id (feel_bus)
++const NAME_SEND := 48           ## characters of a name sent (host)
++const TEAM_SEND := 16           ## characters of a team sent (host)
++const NAME_READ := 64           ## the joiner reads at most this many bytes of a name
++const TEAM_READ := 32           ## the joiner reads at most this many bytes of a team
++const LINES_KEPT := 16          ## feed lines kept for gauges
+ 
+ static var _on := -1
+ static var stats := {"named": 0, "tx": 0, "rx": 0, "rx_mine": 0}
+@@ -38,9 +46,9 @@ static func _world():
+ 
+ ## host: [name, team] for a LAN joiner's killer id (-2000 - net id), [] otherwise (or off)
+ static func joiner_killer(killer_id: int) -> Array:
+-	if not on() or killer_id > -2000:
++	if not on() or killer_id > JOINER_ID_BASE:
+ 		return []
+-	var nid := -2000 - killer_id
++	var nid := JOINER_ID_BASE - killer_id
+ 	var w = _world()
+ 	if w != null and is_instance_valid(w):
+ 		for pid in (w.remotes as Dictionary):
+@@ -61,18 +69,18 @@ static func host_line(a: String, at: String, b: String, bt: String, killer_id: i
+ 		return
+ 	var kn := NOT_PLAYER
+ 	var an := a
+-	if killer_id == -1000:
++	if killer_id == HOST_PLAYER_ID:
+ 		kn = 0
+ 		var s = sn.get("session")
+ 		an = String(s.get("my_name")) if s != null and String(s.get("my_name")) != "" else "Host"
+-	elif killer_id <= -2000:
+-		kn = clampi(-2000 - killer_id, 0, NOT_PLAYER - 1)
++	elif killer_id <= JOINER_ID_BASE:
++		kn = clampi(JOINER_ID_BASE - killer_id, 0, NOT_PLAYER - 1)
+ 	var buf: StreamPeerBuffer = sn._buf(OP_KILLFEED)
+ 	buf.put_u16(kn)
+-	buf.put_utf8_string(an.left(48))
+-	buf.put_utf8_string(at.left(16))
+-	buf.put_utf8_string(b.left(48))
+-	buf.put_utf8_string(bt.left(16))
++	buf.put_utf8_string(an.left(NAME_SEND))
++	buf.put_utf8_string(at.left(TEAM_SEND))
++	buf.put_utf8_string(b.left(NAME_SEND))
++	buf.put_utf8_string(bt.left(TEAM_SEND))
+ 	sn._to_all(buf, true)
+ 	stats.tx = int(stats.tx) + 1
+ 
+@@ -80,10 +88,10 @@ static func host_line(a: String, at: String, b: String, bt: String, killer_id: i
+ ## joiner: survnet _on_packet op 21. r is a SafeBuf.
+ static func join_rx(r) -> void:
+ 	var kn: int = r.u16()
+-	var a: String = r.utf8(64)
+-	var at: String = r.utf8(32)
+-	var b: String = r.utf8(64)
+-	var bt: String = r.utf8(32)
++	var a: String = r.utf8(NAME_READ)
++	var at: String = r.utf8(TEAM_READ)
++	var b: String = r.utf8(NAME_READ)
++	var bt: String = r.utf8(TEAM_READ)
+ 	if not r.ok or not on():
+ 		return
+ 	stats.rx = int(stats.rx) + 1
+@@ -99,13 +107,13 @@ static func add_local(a: String, at: String, b: String, bt: String) -> void:
+ 	if not on():
+ 		return
+ 	lines.append([a, at, b, bt])
+-	while lines.size() > 16:
++	while lines.size() > LINES_KEPT:
+ 		lines.pop_front()
+ 
+ 
+ static func add(a: String, at: String, b: String, bt: String) -> void:
+ 	lines.append([a, at, b, bt])
+-	while lines.size() > 16:
++	while lines.size() > LINES_KEPT:
+ 		lines.pop_front()
+ 	var FB = load("res://fps/v64/feel/feel_bus.gd")
+ 	if FB.live() and FB.d.get("hud") != null:
+diff --git a/fps/v70/mon5/stormvol.gd b/fps/v70/mon5/stormvol.gd
+index 1f8b9993..7e83a1c5 100644
+--- a/fps/v70/mon5/stormvol.gd
++++ b/fps/v70/mon5/stormvol.gd
+@@ -16,6 +16,18 @@ extends RefCounted
+ 
+ const M5 := preload("res://fps/v70/mon5/mon5.gd")
+ const SLAB_SHADER := "res://fps/v70/mon5/storm_slab.gdshader"
++# U5 named constants (values unchanged): slab look in a calm vs a storm
++const CULL_MARGIN_M := 64.0       ## slabs move in the shader: keep them drawn this far past their box
++const CALM_FEATURE_K := 1.6       ## calm: bigger, softer features
++const CORE_DARK_CALM := 0.75
++const CORE_DARK_STORM := 0.28
++const ALPHA_GAIN_CALM := 0.45
++const ALPHA_GAIN_STORM := 1.0
++const STRIKE_GAIN_CALM := 0.25
++const STRIKE_GAIN_STORM := 0.7
++const WALL_FADE_IN_M := 250.0     ## wall fade ramps in over the first 250 m of wall depth,
++const WALL_NEAR_M := 40.0         ## and from 40 m (none) to 300 m (full) from the camera
++const WALL_FAR_M := 300.0
+ 
+ 
+ static func on() -> bool:
+@@ -38,7 +50,7 @@ static func build(view: Node3D) -> void:
+ 			mi.material_override = sm
+ 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+ 			mi.visible = false
+-			mi.extra_cull_margin = 64.0
++			mi.extra_cull_margin = CULL_MARGIN_M
+ 			mi.name = "StormSlab%s%d" % ["A" if fam == 0 else "B", k]
+ 			view.add_child(mi)
+ 			view.sheets.append(mi)
+@@ -77,10 +89,10 @@ static func place(view: Node3D, cp: Vector3, vis: float, dust: Color) -> void:
+ 		sm.set_shader_parameter("opacity", vis * (0.35 + 0.65 * view.gust) * share * far_k)
+ 		sm.set_shader_parameter("dust_col", dust)
+ 		sm.set_shader_parameter("drift", view.drift)
+-		sm.set_shader_parameter("feature_m", float(load("res://sim/v66/desert/loader.gd").value("desstorm_feature_m", 70.0)) * (1.6 if view.calm else 1.0))
+-		sm.set_shader_parameter("core_dark", 0.75 if view.calm else 0.28)
+-		sm.set_shader_parameter("alpha_gain", 0.45 if view.calm else 1.0)
+-		sm.set_shader_parameter("strike_gain", 0.25 if view.calm else 0.7)
++		sm.set_shader_parameter("feature_m", float(load("res://sim/v66/desert/loader.gd").value("desstorm_feature_m", 70.0)) * (CALM_FEATURE_K if view.calm else 1.0))
++		sm.set_shader_parameter("core_dark", CORE_DARK_CALM if view.calm else CORE_DARK_STORM)
++		sm.set_shader_parameter("alpha_gain", ALPHA_GAIN_CALM if view.calm else ALPHA_GAIN_STORM)
++		sm.set_shader_parameter("strike_gain", STRIKE_GAIN_CALM if view.calm else STRIKE_GAIN_STORM)
+ 		sm.set_shader_parameter("ground_y", gy)
+ 
+ 
+@@ -97,7 +109,7 @@ static func wall_apex(view: Node3D, cp: Vector3, w3: Vector3, wd: float, face: f
+ 	apex.y = anchor.y
+ 	view.wall_mat.set_shader_parameter("along_off", (cxz - axz).dot(wall_basis.x))
+ 	var dist := absf((cxz - apex).dot(w3))
+-	view.wall_mat.set_shader_parameter("fade", smoothstep(0.0, 250.0, wd) * smoothstep(40.0, 300.0, dist))
++	view.wall_mat.set_shader_parameter("fade", smoothstep(0.0, WALL_FADE_IN_M, wd) * smoothstep(WALL_NEAR_M, WALL_FAR_M, dist))
+ 	return apex
+ 
+ 
+diff --git a/fps/v70/stormwarm/stormwarm.gd b/fps/v70/stormwarm/stormwarm.gd
+index 63b1af05..0bcdc536 100644
+--- a/fps/v70/stormwarm/stormwarm.gd
++++ b/fps/v70/stormwarm/stormwarm.gd
+@@ -13,6 +13,16 @@ extends Node3D
+ const Flags := preload("res://fps/v70/c2b/flags.gd")
+ const PER_FRAME := 6
+ const HOLD_FRAMES := 3
++# U5 named constants (values unchanged):
++const WAIT_CAP_FRAMES := 3600    ## frames to wait for DesWarm before drawing anyway (a cap so the warm-up always runs)
++const NO_CULL_MARGIN := 16384.0  ## the warm copies sit 2 m in front of the camera: never culled by their own small boxes
++const LABEL_PIXEL_M := 0.002     ## the warm Label3D's pixel size
++const CARD_SIZE_M := 0.25        ## each warm sprite / mesh copy is scaled to this size (m)
++const SLOT_STEP_M := 0.12        ## copies sit on a 3 x 2 grid this far apart ...
++const SLOT_LIFT_M := 0.06        ## ... centred this far down ...
++const SLOT_DEPTH_M := -2.0       ## ... and this far in front of the camera
++const LIGHT_RANGE_M := 30.0      ## the warm-up omni light's range
++const LIGHT_ENERGY := 0.02       ## the warm-up omni light's energy (kept low)
+ 
+ var storm: Node = null
+ var state := 0            ## 0 wait for the camera and DesWarm, 1 drawing, 2 done
+@@ -49,7 +59,7 @@ func _process(_dt: float) -> void:
+ 			return
+ 		var host: Node = storm.get_parent()
+ 		var dw = host.get_node_or_null("DesWarm") if host != null else null
+-		if waited < 3600:   # after DesWarm, which runs behind the load screen (its no-light pass and ours never share a frame); a cap so it always runs
++		if waited < WAIT_CAP_FRAMES:   # after DesWarm, which runs behind the load screen (its no-light pass and ours never share a frame); a cap so it always runs
+ 			if dw == null and PerfLoadV70.ld("res://fps/v66/desert/deswarm.gd").on():   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 				return   # not created yet (the storm is built before the load screen goes up)
+ 			if dw != null and not bool(dw.get("done")):
+@@ -90,8 +100,8 @@ func _begin(cam: Camera3D) -> void:
+ 	var om := OmniLight3D.new()   # like the strike's flash: an omni, no shadow (shadowed lights take extra passes, a different key)
+ 	om.name = "StormWarmOmni"
+ 	om.shadow_enabled = false
+-	om.omni_range = 30.0
+-	om.light_energy = 0.02
++	om.omni_range = LIGHT_RANGE_M
++	om.light_energy = LIGHT_ENERGY
+ 	om.position = Vector3(0.0, 0.3, -1.0)
+ 	rig.add_child(om)
+ 	var seen := {}
+@@ -242,77 +252,87 @@ static func prog_key(m: Material) -> String:
+ 	return k
+ 
+ 
+-func _spawn(q: Dictionary, slot: int) -> Node3D:
++func _spawn(q: Dictionary, slot: int) -> Node3D:   # U5: split into one builder per kind (label / sprite / mesh), same steps in the same order
+ 	if rig == null or not is_instance_valid(rig):
+ 		return null
+-	var off := Vector3((slot % 3 - 1) * 0.12, (slot / 3 % 2) * 0.12 - 0.06, -2.0)
+-	var node: Node3D = null
++	var off := Vector3((slot % 3 - 1) * SLOT_STEP_M, (slot / 3 % 2) * SLOT_STEP_M - SLOT_LIFT_M, SLOT_DEPTH_M)
+ 	match String(q.kind):
+ 		"label":
+-			var src := q.src as Label3D
+-			if src == null or not is_instance_valid(src):
+-				return null
+-			var l := Label3D.new()
+-			l.text = "W"
+-			l.billboard = src.billboard
+-			l.shaded = src.shaded
+-			l.double_sided = src.double_sided
+-			l.no_depth_test = src.no_depth_test
+-			l.fixed_size = src.fixed_size
+-			l.alpha_cut = src.alpha_cut
+-			l.texture_filter = src.texture_filter
+-			l.pixel_size = 0.002
+-			l.extra_cull_margin = 16384.0
+-			node = l
+-			rig.add_child(l)
+-			l.position = off
++			return _spawn_label(q, off)
+ 		"sprite":
+-			var sp0 := q.src as Sprite3D
+-			if sp0 == null or not is_instance_valid(sp0):
+-				return null
+-			var sp := Sprite3D.new()
+-			sp.texture = sp0.texture
+-			sp.billboard = sp0.billboard
+-			sp.shaded = sp0.shaded
+-			sp.double_sided = sp0.double_sided
+-			sp.no_depth_test = sp0.no_depth_test
+-			sp.fixed_size = sp0.fixed_size
+-			sp.alpha_cut = sp0.alpha_cut
+-			sp.texture_filter = sp0.texture_filter
+-			sp.transparent = sp0.transparent
+-			var tsz := sp.texture.get_size()
+-			sp.pixel_size = 0.25 / maxf(1.0, maxf(tsz.x, tsz.y))
+-			sp.extra_cull_margin = 16384.0
+-			node = sp
+-			rig.add_child(sp)
+-			sp.position = off
++			return _spawn_sprite(q, off)
+ 		_:
+-			var mesh: Mesh = q.mesh
+-			var gi: GeometryInstance3D
+-			if String(q.kind) == "multi":
+-				var mm := MultiMesh.new()
+-				mm.transform_format = MultiMesh.TRANSFORM_3D
+-				mm.mesh = mesh
+-				mm.instance_count = 1
+-				mm.set_instance_transform(0, Transform3D.IDENTITY)
+-				var mmi := MultiMeshInstance3D.new()
+-				mmi.multimesh = mm
+-				if (q.mats as Array).size() == 1 and q.mats[0] != null:
+-					mmi.material_override = q.mats[0]
+-				gi = mmi
+-			else:
+-				var mi := MeshInstance3D.new()
+-				mi.mesh = mesh
+-				for si in (q.mats as Array).size():
+-					if q.mats[si] != null and si < mesh.get_surface_count():
+-						mi.set_surface_override_material(si, q.mats[si])
+-				gi = mi
+-			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+-			gi.extra_cull_margin = 16384.0
+-			rig.add_child(gi)
+-			var aabb: AABB = mesh.get_aabb()
+-			var sz := maxf(0.001, maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z)))
+-			gi.transform = Transform3D(Basis.from_scale(Vector3.ONE * (0.25 / sz)), off) * Transform3D(Basis.IDENTITY, -aabb.get_center())
+-			node = gi
+-	return node
++			return _spawn_mesh(q, off)
++
++
++func _spawn_label(q: Dictionary, off: Vector3) -> Node3D:
++	var src := q.src as Label3D
++	if src == null or not is_instance_valid(src):
++		return null
++	var l := Label3D.new()
++	l.text = "W"
++	l.billboard = src.billboard
++	l.shaded = src.shaded
++	l.double_sided = src.double_sided
++	l.no_depth_test = src.no_depth_test
++	l.fixed_size = src.fixed_size
++	l.alpha_cut = src.alpha_cut
++	l.texture_filter = src.texture_filter
++	l.pixel_size = LABEL_PIXEL_M
++	l.extra_cull_margin = NO_CULL_MARGIN
++	rig.add_child(l)
++	l.position = off
++	return l
++
++
++func _spawn_sprite(q: Dictionary, off: Vector3) -> Node3D:
++	var sp0 := q.src as Sprite3D
++	if sp0 == null or not is_instance_valid(sp0):
++		return null
++	var sp := Sprite3D.new()
++	sp.texture = sp0.texture
++	sp.billboard = sp0.billboard
++	sp.shaded = sp0.shaded
++	sp.double_sided = sp0.double_sided
++	sp.no_depth_test = sp0.no_depth_test
++	sp.fixed_size = sp0.fixed_size
++	sp.alpha_cut = sp0.alpha_cut
++	sp.texture_filter = sp0.texture_filter
++	sp.transparent = sp0.transparent
++	var tsz := sp.texture.get_size()
++	sp.pixel_size = CARD_SIZE_M / maxf(1.0, maxf(tsz.x, tsz.y))
++	sp.extra_cull_margin = NO_CULL_MARGIN
++	rig.add_child(sp)
++	sp.position = off
++	return sp
++
++
++func _spawn_mesh(q: Dictionary, off: Vector3) -> Node3D:
++	var mesh: Mesh = q.mesh
++	var gi: GeometryInstance3D
++	if String(q.kind) == "multi":
++		var mm := MultiMesh.new()
++		mm.transform_format = MultiMesh.TRANSFORM_3D
++		mm.mesh = mesh
++		mm.instance_count = 1
++		mm.set_instance_transform(0, Transform3D.IDENTITY)
++		var mmi := MultiMeshInstance3D.new()
++		mmi.multimesh = mm
++		if (q.mats as Array).size() == 1 and q.mats[0] != null:
++			mmi.material_override = q.mats[0]
++		gi = mmi
++	else:
++		var mi := MeshInstance3D.new()
++		mi.mesh = mesh
++		for si in (q.mats as Array).size():
++			if q.mats[si] != null and si < mesh.get_surface_count():
++				mi.set_surface_override_material(si, q.mats[si])
++		gi = mi
++	gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	gi.extra_cull_margin = NO_CULL_MARGIN
++	rig.add_child(gi)
++	var aabb: AABB = mesh.get_aabb()
++	var sz := maxf(0.001, maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z)))
++	gi.transform = Transform3D(Basis.from_scale(Vector3.ONE * (CARD_SIZE_M / sz)), off) * Transform3D(Basis.IDENTITY, -aabb.get_center())
++	return gi
+ const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v70/trebmissile/trebmissile.gd b/fps/v70/trebmissile/trebmissile.gd
+index a88bd558..134ef687 100644
+--- a/fps/v70/trebmissile/trebmissile.gd
++++ b/fps/v70/trebmissile/trebmissile.gd
+@@ -17,6 +17,11 @@ extends RefCounted
+ const PATH := "res://data/v70/trebmissile.json"
+ const DBM := preload("res://fps/v70/dbmissilefx/dbmissilefx.gd")
+ const CFX := "res://fps/v67/survdrop/cfx01/blast.gd"
++# U5 named constants (values unchanged):
++const FAN_SLOTS := 6              ## a salvo's rounds spread over 6 apex slots (k = slot / 5: 0..1)
++const MIN_FLIGHT_S := 0.05        ## shortest flight time
++const UP_GUARD_DOT := 0.97        ## a near-vertical flight uses RIGHT as the up hint
++const BLAST_SEED_BASE := 51       ## CFX blast seeds start here (each blast its own look)
+ const SND_LAUNCH := "res://assets/audio/shot_missile.wav"   ## approvedsnd map key -> lib:SNS24-0088 (approved)
+ const SND_IMPACT := "res://assets/audio/hull_destroyed.wav"  ## approvedsnd map key -> lib:SNS24-0146 (approved)
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -89,11 +94,11 @@ static func arc(s: Dictionary, rec: Dictionary) -> void:
+ 	var b: Vector3 = rec.to
+ 	var d := a.distance_to(b)
+ 	var j := n("apex_jitter", 0.2)
+-	var seed_k := float(int(s.get("tm_k", 0)) % 6) / 5.0   # the salvo's rounds fan: each its own apex
++	var seed_k := float(int(s.get("tm_k", 0)) % FAN_SLOTS) / float(FAN_SLOTS - 1)   # the salvo's rounds fan: each its own apex
+ 	var apex := clampf(d * n("apex_k", 0.16), n("apex_min_m", 8.0), n("apex_max_m", 140.0)) * (1.0 - j + 2.0 * j * seed_k)
+ 	var arc_len := sqrt(d * d + 16.0 / 3.0 * apex * apex)   # close to the parabola's length for these apex ratios
+ 	rec["arc"] = apex
+-	rec["T"] = maxf(arc_len / maxf(n("arc_speed_mps", 170.0), 1.0), 0.05)
++	rec["T"] = maxf(arc_len / maxf(n("arc_speed_mps", 170.0), 1.0), MIN_FLIGHT_S)
+ 	rec["tm"] = true
+ 	stats.arcs = int(stats.arcs) + 1
+ 
+@@ -109,7 +114,7 @@ static func place(node: Node3D, r: Dictionary, k: float) -> void:
+ 		node.global_position = p
+ 		return
+ 	var dir := tang.normalized()
+-	var up := Vector3.RIGHT if absf(dir.dot(Vector3.UP)) > 0.97 else Vector3.UP
++	var up := Vector3.RIGHT if absf(dir.dot(Vector3.UP)) > UP_GUARD_DOT else Vector3.UP
+ 	node.global_transform = Transform3D(Basis.looking_at(dir, up), p)
+ 
+ 
+@@ -180,7 +185,7 @@ static func impact(craft: Node, r: Dictionary, at: Vector3) -> bool:
+ 		b.size_m = n("blast_size_m", 30.0)
+ 		b.fire_s = n("blast_fire_s", 2.5)
+ 		b.smoke_s = n("blast_smoke_s", 4.0)
+-		b.seed = int(stats.blasts) + 51
++		b.seed = int(stats.blasts) + BLAST_SEED_BASE
+ 		b.dir = Vector3.UP
+ 		host.add_child(b)
+ 		b.global_position = at
+diff --git a/tools/v70/u5scan/u5scan.py b/tools/v70/u5scan/u5scan.py
+new file mode 100644
+index 00000000..63c28124
+--- /dev/null
++++ b/tools/v70/u5scan/u5scan.py
+@@ -0,0 +1,117 @@
++#!/usr/bin/env python3
++"""U5 long-function / magic-number scan of fps/v70 (CRV17C Q14R5 U5, 14 Dec 2026). Fiction: a video game.
++
++  python3 -I tools/v70/u5scan/u5scan.py report [root]   top 15 longest functions + top 30 bare numbers (by file)
++  python3 -I tools/v70/u5scan/u5scan.py check  [root]   gate: the U5 splits stay split and the U5 named constants stay used
++
++Function length = non-blank, non-comment lines of the body. A "bare number" is a numeric literal in code that is not
++0/1/2/-1 and the like, not in a const line, a data default ("key", 70.0), an index or a shader string.
++check exits 0 (GREEN) or 1 (RED). Red control: run check on the tree before U5 (the long _spawn / check and the bare
++literals are back) and it is RED.
++"""
++import os, re, sys
++from collections import Counter
++
++FN = re.compile(r'^(static\s+)?func\s+(\w+)\s*\(')
++NUM = re.compile(r'(?<![\w.])(-?\d+\.\d+|\d+)(?![\w.])')
++SKIP = {'0', '1', '2', '0.0', '1.0', '0.5', '2.0', '-1', '-1.0', '10', '100', '3', '4', '1000', '1000.0', '60', '60.0',
++        '90', '180', '180.0', '90.0', '360', '255', '5', '0.1'}
++DEFAULT = re.compile(r'"[^"]*"\s*,\s*(\[[^()]*?\]|Vector3\([^()]*\)|-?[\d.]+)\s*\)')
++STR = re.compile(r'"([^"\\]|\\.)*"')
++
++# U5 splits: function -> most body lines allowed after the split
++SPLIT_MAX = {('fps/v70/stormwarm/stormwarm.gd', '_spawn'): 30, ('fps/v70/joinhit/joinhit.gd', 'check'): 30,
++             ('fps/v70/aigren/aigren.gd', 'try_throw'): 30}
++# U5 named constants: file -> [(const name, a bare-literal fragment that must not come back)]
++NAMED = {
++    'fps/v70/aigren/aigren.gd': [('HAND_FWD_M', 'forward() * 0.3'), ('STALE_WINDUP_S', 'wu[0]) + 0.5')],
++    'fps/v70/stormwarm/stormwarm.gd': [('WAIT_CAP_FRAMES', 'waited < 3600'), ('LIGHT_RANGE_M', 'omni_range = 30.0'), ('LIGHT_ENERGY', 'light_energy = 0.02')],
++    'fps/v70/joinhit/joinhit.gd': [('CHEST_UP_M', 'Vector3.UP * 1.1'), ('HIT_SLACK_M', '+ 1.3:'), ('DMG_SLACK', 'cap + 0.05'), ('BURST_SNAP_M', 'Vector3.ONE * 0.1')],
++    'fps/v70/killfeednet/killfeednet.gd': [('JOINER_ID_BASE', '-2000 - killer_id'), ('NAME_SEND', '.left(48)'), ('NAME_READ', 'utf8(64)'), ('LINES_KEPT', 'size() > 16')],
++    'fps/v70/bastion/helm.gd': [('CAM_FAR_M', 'far = 6000.0'), ('PROMPT_PRIO', '"prio": 22'), ('AIM_PITCH_MIN', '-0.35, 0.8'), ('GUN_EL_MIN_DEG', 'deg_to_rad(-5.0)'), ('CHASE_CENTRE_UP_M', 'UP * 18.0')],
++    'fps/v70/mon5/stormvol.gd': [('CULL_MARGIN_M', 'margin = 64.0'), ('CORE_DARK_CALM', '0.75 if view.calm'), ('WALL_FADE_IN_M', 'smoothstep(0.0, 250.0')],
++    'fps/v70/trebmissile/trebmissile.gd': [('FAN_SLOTS', '% 6)'), ('UP_GUARD_DOT', '> 0.97'), ('BLAST_SEED_BASE', '+ 51')],
++}
++
++
++def gd_files(root):
++    for dp, dn, fn in os.walk(os.path.join(root, 'fps', 'v70')):
++        dn.sort()
++        for f in sorted(fn):
++            if f.endswith('.gd'):
++                p = os.path.join(dp, f)
++                yield os.path.relpath(p, root).replace(os.sep, '/'), p
++
++
++def functions(root):
++    out = []
++    for rel, p in gd_files(root):
++        L = open(p, encoding='utf-8').read().split('\n')
++        starts = [i for i, l in enumerate(L) if FN.match(l)]
++        for k, i in enumerate(starts):
++            j = starts[k + 1] if k + 1 < len(starts) else len(L)
++            while j > i and (not L[j - 1].strip() or L[j - 1].startswith('#') or (L[j - 1] and not L[j - 1][0].isspace())):
++                j -= 1
++            body = [l for l in L[i + 1:j] if l.strip() and not l.strip().startswith('#')]
++            out.append((len(body), rel, i + 1, FN.match(L[i]).group(2)))
++    out.sort(key=lambda r: (-r[0], r[1], r[2]))
++    return out
++
++
++def numbers(root):
++    hits = []
++    for rel, p in gd_files(root):
++        inq = False
++        for i, l in enumerate(open(p, encoding='utf-8').read().split('\n')):
++            s = l.strip()
++            if l.count('"""') % 2 == 1:
++                inq = not inq
++                continue
++            if inq or not s or s.startswith(('#', 'const ', 'static var ', '@')) or (s.startswith('var ') and not l[0].isspace()):
++                continue
++            code = STR.sub('""', DEFAULT.sub('', l.split(' #')[0]))
++            code = re.sub(r'\[\s*\d+\s*\]', '[]', code)
++            for m in NUM.finditer(code):
++                if m.group(1) not in SKIP:
++                    hits.append((rel, i + 1, m.group(1), s[:120]))
++    return hits
++
++
++def report(root):
++    fs = functions(root)
++    print('functions %d, >=60 lines %d, >=40 lines %d' % (len(fs), sum(r[0] >= 60 for r in fs), sum(r[0] >= 40 for r in fs)))
++    for r in fs[:15]:
++        print('FN %3d %s:%d %s' % r)
++    hits = numbers(root)
++    by = Counter(h[0] for h in hits)
++    print('bare numbers %d in %d files' % (len(hits), len(by)))
++    for f, c in by.most_common(30):
++        print('NUM %3d %s' % (c, f))
++    return 0
++
++
++def check(root):
++    bad = []
++    lens = {(r[1], r[3]): r[0] for r in functions(root)}
++    for key, mx in SPLIT_MAX.items():
++        n = lens.get(key)
++        if n is None or n > mx:
++            bad.append('long again: %s %s = %s lines (max %d)' % (key[0], key[1], n, mx))
++    for rel, pairs in NAMED.items():
++        t = open(os.path.join(root, rel), encoding='utf-8').read()
++        for name, frag in pairs:
++            if not re.search(r'^const %s\b' % name, t, re.M):
++                bad.append('missing const %s in %s' % (name, rel))
++            code = '\n'.join(l.split(' #')[0] for l in t.split('\n') if not l.lstrip().startswith(('#', 'const ')))
++            if frag in code:
++                bad.append('bare literal back: %r in %s (use %s)' % (frag, rel, name))
++    for b in bad:
++        print('U5SCAN', b)
++    print('U5SCAN %s (%d problems)' % ('GREEN' if not bad else 'RED', len(bad)))
++    return 0 if not bad else 1
++
++
++if __name__ == '__main__':
++    mode = sys.argv[1] if len(sys.argv) > 1 else 'report'
++    root = sys.argv[2] if len(sys.argv) > 2 else '.'
++    sys.exit(report(root) if mode == 'report' else check(root))

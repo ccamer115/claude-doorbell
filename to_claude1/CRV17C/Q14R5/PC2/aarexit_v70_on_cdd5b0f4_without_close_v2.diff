@@ -1,0 +1,400 @@
+diff --git a/data/v70/aarexit.json b/data/v70/aarexit.json
+new file mode 100644
+index 00000000..2af9a3ce
+--- /dev/null
++++ b/data/v70/aarexit.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 AAREXIT (PC red item 2, AAR-CLOSE on cdd5b0f4; Claude2 cloud, 14 Dec 2026): a Millipede ride that ends short of its drop point (driver lost, no driver, stalled) settles every rider it set off with: dead = counted, still bound to the hull = let out (through the crew door when the crew row still seats him, else on foot at the hull's side: the trap this fixes), on foot = let out. unload_n = riders alive on foot. Reader fps/v70/aarexit/aarexit.gd, hooks fps/v68/aaridge/ride.gd. DEFAULT ON. PLAY_SAFE: set REACH_AAREXIT_V70=off. Gauge tests/v70aarexit/g_aarexit.gd (red: -- off). Fiction: a video game.",
++ "flags": {
++  "aarexit_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 2722c387..243a3ef4 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -2,6 +2,18 @@
+  "_note": "V70 SWREG (CRV04 D1): every switch, every *_CONTROL red arm and code kept on purpose, with owner, born, default and expiry (born + 3 versions). Gate: tools/v70/swreg/swreg.py check (a new switch or arm with no entry is RED; expired entries are listed on every cut). Fiction: a video game.",
+  "current": 70,
+  "switches": {
++  "aarexit_v70": {
++   "owner": "Claude2 (cloud thread Find and cap unbounded memory growth; PC red item 2 AAR-CLOSE)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/aarexit.json",
++    "fps/v70/aarexit/aarexit.gd",
++    "fps/v68/aaridge/ride.gd",
++    "tests/v68aaridge/probe_aaridge.gd"
++   ]
++  },
+   "aaridge_v68": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 68,
+diff --git a/fps/v68/aaridge/ride.gd b/fps/v68/aaridge/ride.gd
+index 58f700e2..58c64506 100644
+--- a/fps/v68/aaridge/ride.gd
++++ b/fps/v68/aaridge/ride.gd
+@@ -16,6 +16,7 @@ extends RefCounted
+ 
+ const A := preload("res://fps/v68/aaridge/aaridge.gd")
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const AarExitV70 := preload("res://fps/v70/aarexit/aarexit.gd")   # V70 AAREXIT (aarexit_v70): every rider of a ride that ends short is settled (out, dead or freed)
+ const ID := "shadow"
+ const TROOP_SEATS := ["troop_port_1", "troop_starboard_1", "troop_port_2", "troop_starboard_2", "troop_port_3", "troop_starboard_3", "troop_port_4", "troop_starboard_4"]
+ 
+@@ -209,6 +210,8 @@ static func tick(surv, dt: float) -> void:
+ 				if c2 == null or not (c2.seats as Dictionary).has("driver") or bool(c2.get("wreck", false)):
+ 					_unload(r, m, "lost_driver")
+ 					r.state = "done"
++					if AarExitV70.on():   # V70 AAREXIT: which way the riders went (the PC row reads it)
++						surv.say("SURVIVAL %s Millipede for %s lost its driver at %s (%.0f m from the firebase): %s" % [surv.mmss(surv.clock), String(r.squad), str(pv.global_position.round()), Vector2(pv.global_position.x, pv.global_position.z).length(), AarExitV70.line(r)])
+ 					continue
+ 				var left := Vector2(pv.global_position.x - (r.D as Vector3).x, pv.global_position.z - (r.D as Vector3).z).length()
+ 				if (r.get("prog_p", Vector3.INF) as Vector3).distance_to(pv.global_position) > float(v("stall_m", 6.0)):
+@@ -309,6 +312,7 @@ static func _drive(r: Dictionary, surv) -> void:
+ 	c["orders"] = [D]
+ 	r.D = D
+ 	r.start_d = off.length()
++	AarExitV70.note_riders(r, c)   # V70 AAREXIT: who set off (every seat but the driver's)
+ 	r.state = "driving"
+ 	r.t = 0.0
+ 	stats.boarded = int(stats.boarded) + (c.seats as Dictionary).size()
+@@ -333,6 +337,7 @@ static func _unload(r: Dictionary, m, reason: String) -> void:
+ 		if s != null and is_instance_valid(s) and s.has_meta("crew_job_v58"):
+ 			s.remove_meta("crew_job_v58")
+ 	(c.jobs as Dictionary).clear()
++	AarExitV70.settle(r, m, reason)   # V70 AAREXIT (aarexit_v70): a ride that ended short settles every rider it set off with (off: unload_n = the seats held now)
+ 
+ 
+ static func force_v66() -> void:
+diff --git a/fps/v70/aarexit/aarexit.gd b/fps/v70/aarexit/aarexit.gd
+new file mode 100644
+index 00000000..bafacb48
+--- /dev/null
++++ b/fps/v70/aarexit/aarexit.gd
+@@ -0,0 +1,107 @@
++## V70 AAREXIT (aarexit_v70; PC red item 2 on cdd5b0f4, Claude2 cloud, 14 Dec 2026). Fiction: a video game.
++## AAR-CLOSE stayed RED on the PC with close_v2: 3 drivers lost on the ride in, "0 riders let out". The riders' count came from ride._unload's
++## unload_n = the seats the crew row still held at that moment. Three routes empty those seats BEFORE ride.gd sees the lost driver, so the count read 0
++## whatever happened to the riders:
++##   - the hull is wrecked (VehDmg wreck route): SeatDoor.eject_all puts EVERYONE out (thrown) and drops the crew row (crew_v58.crews.erase), so the
++##     riders are already on foot when ride.gd sees "no driver";
++##   - the heavy gun's burst (baseguns._explode) kills the riders with the driver (soldiers in the radius, seated or not);
++##   - nobody boarded but the driver (riders still walking at board_wait_s were sent on foot by _drive).
++## And one route can really trap a rider: a body still bound to the Millipede (crew_ride_v58) whose crew row no longer seats it (the row was dropped
++## or its role erased without the door). Nothing then ever calls _unseat for it: it rides a dead hull for the rest of the match.
++## ON: ride._drive notes WHO rode off (every seat but the driver's); when a ride ends without arriving (lost_driver / no_driver / stalled) each of them is
++## settled: dead = counted dead; still bound to this Millipede = let out through the crew manager's own door when its row still seats him, else set on
++## foot at the hull's side exactly as SeatDoor.exit does for a ride whose crew row is gone (counted "freed": that is the bug this catches); alive on foot =
++## let out. unload_n becomes the riders alive on foot, and the fates are kept on the ride (unload_out / unload_dead / unload_freed) and printed.
++## An arriving ride is untouched (the driver stays, as before). Nothing else changes: a ride with every rider seated normally unloads exactly as before.
++## OFF (REACH_AAREXIT_V70=off) = ride.gd as before. Gauge tests/v70aarexit/g_aarexit.gd (red: -- off).
++extends RefCounted
++
++const PATH := "res://data/v70/aarexit.json"
++const CrewV58 := preload("res://fps/v58/crew_v58.gd")
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"settled": 0, "out": 0, "dead": 0, "freed": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_AAREXIT_V70").strip_edges().to_lower()
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("aarexit_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	for k in stats:
++		stats[k] = 0
++
++
++## ride._drive: the riders who set off (every seated body but the driver).
++static func note_riders(r: Dictionary, c: Dictionary) -> void:
++	if not on():
++		return
++	var list: Array = []
++	for role in (c.seats as Dictionary).keys():
++		if String(role) != "driver" and (c.seats as Dictionary)[role] != null:
++			list.append((c.seats as Dictionary)[role])
++	r["riders"] = list
++
++
++## ride._unload, last: a ride that ended short of its drop point settles every rider it set off with (never left bound to the hull).
++static func settle(r: Dictionary, m, reason: String) -> void:
++	if not on() or reason in ["arrive", "timeout"] or not r.has("riders"):
++		return
++	var pv = r.get("v")
++	var out := 0
++	var dead := 0
++	var freed := 0
++	for s in (r.riders as Array):
++		if s == null or not is_instance_valid(s) or not bool(s.get("alive")):
++			dead += 1
++			continue
++		if CrewV58.riding(s) and pv != null and CrewV58.ride_of(s).get("veh") == pv:
++			_let_out(s, pv, m, r.get("crew"), reason)
++			freed += 1
++		if not CrewV58.riding(s):
++			out += 1
++	r["unload_out"] = out
++	r["unload_dead"] = dead
++	r["unload_freed"] = freed
++	r["unload_n"] = out
++	stats.settled = int(stats.settled) + 1
++	stats.out = int(stats.out) + out
++	stats.dead = int(stats.dead) + dead
++	stats.freed = int(stats.freed) + freed
++
++
++## A rider still bound to the hull: out through the crew manager's door when the row still seats him, else on foot at the hull's side.
++static func _let_out(s, pv, m, c, reason: String) -> void:
++	if c != null and m != null:
++		for role in (c.seats as Dictionary).keys():
++			if (c.seats as Dictionary)[role] == s:
++				m._unseat(c, role, "aar_" + reason)
++				return
++	# no row seats him (SeatDoor.exit's own fallback for a ride whose crew row is gone): on foot again, shown, at the hull's side
++	(s as Object).remove_meta("crew_ride_v58")
++	load("res://fps/v67/crew76/crew76.gd").on_unseat(s)
++	if s.get("capsule") != null and s.capsule != null:
++		s.capsule.disabled = false
++	if pv is Node3D and is_instance_valid(pv) and (pv as Node3D).is_inside_tree() and s is Node3D and (s as Node3D).is_inside_tree():
++		var side: Vector3 = (pv as Node3D).global_position + (pv as Node3D).global_basis.x * 6.0
++		(s as Node3D).global_position = Vector3(side.x, (s as Node3D).global_position.y, side.z)
++	if s.get("brain") != null and s.brain != null and bool(s.get("alive")):
++		s.brain._set_state("IDLE")
++		s.brain.post = Vector3((s as Node3D).global_position.x, 0.0, (s as Node3D).global_position.z)
++
++
++## ride.tick: one line per ride that ended short (which route the riders took: the PC row reads it).
++static func line(r: Dictionary) -> String:
++	return "riders %d set off: %d out on foot, %d dead, %d freed from the hull (were still bound to it)" % [(r.get("riders", []) as Array).size(), int(r.get("unload_out", 0)), int(r.get("unload_dead", 0)), int(r.get("unload_freed", 0))]
+diff --git a/tests/v68aaridge/probe_aaridge.gd b/tests/v68aaridge/probe_aaridge.gd
+index e593a748..beb3b2d0 100644
+--- a/tests/v68aaridge/probe_aaridge.gd
++++ b/tests/v68aaridge/probe_aaridge.gd
+@@ -6,7 +6,11 @@ extends SceneTree
+ ##   AAR-LAND   every judged dropship (launched, and either landed its load or was downed) landed its load and was never downed: n of n
+ ##   AAR-RANGE  no judged ship's flown track came inside any air threat's range (closest gap >= 0 m, xz)
+ ##   AAR-RIDE   (REACH_AAR_RIDE_ROWS=on) every Millipede set down drove off with a driver, someone aboard
+-##   AAR-CLOSE  (REACH_AAR_RIDE_ROWS=on) at least one ride let its riders out within stop_m + 80 m of the firebase, and none stalled, timed out or lacked a driver (a driver shot on the way is the turrets working, not a fault)
++##   AAR-CLOSE  (REACH_AAR_RIDE_ROWS=on) v2 (14 Dec): every finished ride either let its riders out within stop_m + 80 m of the firebase or lost its driver
++##              INSIDE the firebase guns' reach (s4g turrets range_m + 50 m; Rule 21, the turrets are real), riders were let out, and none stalled, timed
++##              out, lacked a driver or lost it beyond every gun. Red: AAR_CLOSE_RED=far adds a driver lost 3 km out (must FAIL).
++##              v3 (aarexit_v70, PC red item 2): riders counted by who set off (out on foot / dead / freed from the hull), never by the seats left at unload;
++##              FAIL when a rider is still bound to a finished ride's hull. Red: AAR_CLOSE_RED=trapped adds such a ride (must FAIL).
+ ##   AAR-PLAN   every landing spot the picker chose sits past range + margin (beyond_m >= 0); prints how many are ridge-hidden
+ ## Also prints, not judged: each squad's landing-to-within-100 m-of-Command time and how many are alive at the end (Costa reads these).
+ ## RED: switch off (tonight's 0 landed, AA downs every Cicada) and REACH_AARIDGE_CONTROL=inrange: AAR-LAND / AAR-RANGE / AAR-PLAN fail.
+@@ -16,6 +20,7 @@ const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
+ const AAR := preload("res://fps/v68/aaridge/aaridge.gd")
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const Ride := preload("res://fps/v68/aaridge/ride.gd")
++const AarExitV70 := preload("res://fps/v70/aarexit/aarexit.gd")   # AAR-CLOSE v3: the riders fates (aarexit_v70)
+ var game
+ var done := false
+ var ships := {}      # idx -> {launched, landed, downed, min_gap, reason}
+@@ -87,6 +92,8 @@ func _finish(why: String) -> void:
+ 		var stop_m := float(Ride.v("stop_m", 200.0))
+ 		for r in Ride.rides:
+ 			print("AAR ride %s state %s reason %s aboard %s unloaded %s at %s" % [String(r.squad), String(r.state), String(r.get("unload_reason", "-")), str(r.get("aboard", 0)), str(r.get("unload_n", 0)), str((r.get("unload_at", Vector3.INF) as Vector3).round())])
++			if r.has("riders"):   # AAR-CLOSE v3 (aarexit_v70): where the riders who set off went
++				print("AAR ride %s fates: %d set off, %d out on foot, %d dead, %d freed from the hull" % [String(r.squad), (r.riders as Array).size(), int(r.get("unload_out", 0)), int(r.get("unload_dead", 0)), int(r.get("unload_freed", 0))])
+ 			if String(r.get("unload_reason", "")) == "":
+ 				continue
+ 			fin += 1
+@@ -99,15 +106,57 @@ func _finish(why: String) -> void:
+ 		print("AAR ride stats %s" % str(Ride.stats))
+ 		var ok_ride := int(Ride.stats.set_down) > 0 and int(Ride.stats.drove) == int(Ride.stats.set_down) and int(Ride.stats.boarded) > 0
+ 		var lost := 0
++		var lost_out := 0   # a driver lost OUTSIDE every firebase gun's reach: nothing of ours should hit him there (a fault)
+ 		var stalled := 0
+-		for r2 in Ride.rides:
++		var zone := 0.0     # AAR-CLOSE v2 (14 Dec, PC row: drivers shot): the farthest firebase gun reach (data/v67/s4g.json turrets range_m) + 50 m
++		var s4g = JSON.parse_string(FileAccess.get_file_as_string("res://data/v67/s4g.json"))
++		for tu in ((s4g.get("values", {}) as Dictionary).get("turrets", []) if s4g is Dictionary else []):
++			zone = maxf(zone, float(tu.get("range_m", 0.0)) + 50.0)
++		var rides2: Array = Ride.rides.duplicate()
++		if OS.get_environment("AAR_CLOSE_RED") == "far":   # red: a driver lost 3 km out, beyond every gun, must fail the row
++			rides2.append({"squad": "red_far", "state": "done", "unload_reason": "lost_driver", "unload_at": Vector3(3000.0, 0.0, 0.0), "unload_n": 4})
++		for r2 in rides2:
+ 			if String(r2.get("unload_reason", "")) == "lost_driver":
+ 				lost += 1
++				unl += int(r2.get("unload_n", 0))   # the riders get out where the driver fell and walk on with their squad
++				var la: Vector3 = r2.get("unload_at", Vector3.INF)
++				if not la.is_finite() or Vector2(la.x, la.z).length() > zone:
++					lost_out += 1
+ 			elif String(r2.get("unload_reason", "")) in ["stalled", "timeout", "no_driver"]:
+ 				stalled += 1
+-		var ok_close := arrived > 0 and stalled == 0 and near == arrived and unl > 0   # a ride ends at its drop point or with its driver shot (Rule 21: the turrets are real); a stall, a timeout or no driver is a fault
++		# a ride ends at its drop point, or with its driver shot INSIDE the firebase guns' reach (Rule 21: the turrets are real; the heavy turret prefers
++		# vehicles first, range 1,100 m, and the ride drives from ~1,570 m to 200 m); a stall, a timeout, no driver, or a driver lost beyond every gun is a fault
++		# AAR-CLOSE v3 (aarexit_v70, PC red item 2): v2 read "riders let out" from the seats the crew row still held when the lost driver was seen; a
++		# wreck (eject_all), the heavy gun's burst (riders killed with the driver) or a ride nobody but the driver boarded leave none there, so the PC's
++		# 3 lost drivers read "0 let out". v3 settles every rider who set off: the row fails when any is still bound to a finished ride's hull (trapped)
++		# or unaccounted; riders let out may be 0 only when every rider of a lost ride is dead (the burst got them with the driver: said in the line).
++		var set_off := 0
++		var r_out := 0
++		var r_dead := 0
++		var r_freed := 0
++		var trapped := 0
++		var rides3: Array = Ride.rides.duplicate()
++		if OS.get_environment("AAR_CLOSE_RED") == "trapped":   # red: a lost ride whose rider is still bound to the hull, must fail the row
++			var hull := Node3D.new()
++			var held := Node3D.new()
++			held.set_meta("crew_ride_v58", {"veh": hull, "role": "troop_port_1"})
++			rides3.append({"squad": "red_trapped", "state": "done", "unload_reason": "lost_driver", "v": hull, "riders": [held], "unload_out": 0, "unload_dead": 0, "unload_freed": 0})
++		for r3 in rides3:
++			if String(r3.get("unload_reason", "")) in ["", "arrive", "timeout"] or not r3.has("riders"):
++				continue
++			set_off += (r3.riders as Array).size()
++			r_out += int(r3.get("unload_out", 0))
++			r_dead += int(r3.get("unload_dead", 0))
++			r_freed += int(r3.get("unload_freed", 0))
++			for rd in (r3.riders as Array):
++				if rd != null and is_instance_valid(rd) and rd.has_meta("crew_ride_v58") and (rd.get_meta("crew_ride_v58") as Dictionary).get("veh") == r3.get("v"):
++					trapped += 1
++		var v3 := AarExitV70.on()
++		var ok_close := (arrived + lost) > 0 and stalled == 0 and lost_out == 0 and near == arrived and (unl > 0 if not v3 else (trapped == 0 and r_out + r_dead == set_off and (unl > 0 or (lost > 0 and set_off > 0 and r_out == 0 and r_dead == set_off))))
++		if v3:
++			print("AAR AAR-CLOSE v3 riders of rides that ended short: %d set off, %d out on foot, %d dead, %d freed from the hull, %d still trapped%s" % [set_off, r_out, r_dead, r_freed, trapped, " (every rider died with the driver: the burst, not a trap)" if set_off > 0 and r_out == 0 and r_dead == set_off else ""])
+ 		print("AAR row AAR-RIDE: %s (%d Millipedes set down, %d drove off with a driver, %d soldiers aboard; ride %s, control '%s')" % ["PASS" if ok_ride else "FAIL", int(Ride.stats.set_down), int(Ride.stats.drove), int(Ride.stats.boarded), str(Ride.on()), AAR.control()])
+-		print("AAR row AAR-CLOSE: %s (%d of %d finished rides arrived, %d of them within %.0f m of the firebase, %d riders let out there; %d drivers shot on the way, %d stalled / timed out / no driver)" % ["PASS" if ok_close else "FAIL", arrived, fin, near, stop_m + 80.0, unl, lost, stalled])
++		print("AAR row AAR-CLOSE: %s (%d of %d finished rides arrived, %d of them within %.0f m of the firebase, %d riders let out; %d drivers shot on the way, %d of them beyond every gun (%.0f m), %d stalled / timed out / no driver)" % ["PASS" if ok_close else "FAIL", arrived, fin, near, stop_m + 80.0, unl, lost, lost_out, zone, stalled])
+ 		ok = ok and ok_ride and ok_close
+ 	print("AAR: %s" % ("PASS" if ok else "FAIL"))
+ 	quit(0 if ok else 1)
+diff --git a/tests/v70aarexit/g_aarexit.gd b/tests/v70aarexit/g_aarexit.gd
+new file mode 100644
+index 00000000..006a555d
+--- /dev/null
++++ b/tests/v70aarexit/g_aarexit.gd
+@@ -0,0 +1,114 @@
++## V70 AAREXIT gauge (aarexit_v70, PC red item 2). Drives the REAL ride._unload (fps/v68/aaridge/ride.gd) and aarexit.settle on stand-in rides: a crew row
++## dictionary, a crew manager stand-in whose _unseat does what crew_v58._unseat does to the row and the body (erase the seat, drop crew_ride_v58), and
++## stand-in soldiers (alive, capsule, brain). One row per route that ends a ride short. Red: -- off (F2, F3 FAIL; F1, F4, F5 hold either way).
++## Run: godot --headless --path . -s tests/v70aarexit/g_aarexit.gd [-- off]. Fiction: a video game. Test code only.
++extends SceneTree
++
++const Ride := preload("res://fps/v68/aaridge/ride.gd")
++const AarExit := preload("res://fps/v70/aarexit/aarexit.gd")
++
++var fails := 0
++var rows := 0
++
++
++class Mgr extends RefCounted:
++	var calls: Array = []
++	func _unseat(c: Dictionary, role: String, reason: String) -> void:
++		var s = (c.seats as Dictionary).get(role)
++		(c.seats as Dictionary).erase(role)
++		calls.append([role, reason])
++		if s != null and is_instance_valid(s):
++			s.remove_meta("crew_ride_v58")
++
++
++class Body extends Node3D:
++	var alive := true
++	var capsule = null
++	var brain = null
++	var model = null
++
++
++func row(name: String, ok: bool, info: String) -> void:
++	rows += 1
++	if not ok:
++		fails += 1
++	print("AAREXIT %-78s %s  %s" % [name, "PASS" if ok else "FAIL", info])
++
++
++func _ride(n_riders: int) -> Dictionary:
++	var pv := Node3D.new()
++	root.add_child(pv)
++	var c := {"veh": pv, "seats": {}, "jobs": {}}
++	var drv := Body.new()
++	root.add_child(drv)
++	drv.set_meta("crew_ride_v58", {"veh": pv, "role": "driver"})
++	c.seats["driver"] = drv
++	for i in n_riders:
++		var b := Body.new()
++		root.add_child(b)
++		var role: String = Ride.TROOP_SEATS[i]
++		b.set_meta("crew_ride_v58", {"veh": pv, "role": role})
++		c.seats[role] = b
++	var r := {"squad": "g", "v": pv, "crew": c, "state": "driving"}
++	AarExit.note_riders(r, c)
++	return r
++
++
++func _bound(list: Array, pv) -> int:
++	var n := 0
++	for s in list:
++		if is_instance_valid(s) and s.has_meta("crew_ride_v58") and (s.get_meta("crew_ride_v58") as Dictionary).get("veh") == pv:
++			n += 1
++	return n
++
++
++func _initialize() -> void:
++	await process_frame   # the stand-in hulls and bodies sit in the tree (ride._unload reads global_position)
++	var off := OS.get_cmdline_user_args().has("off")
++	AarExit.override = 0 if off else 1
++	print("AAREXIT arm %s" % ("off" if off else "on"))
++
++	# F1 the driver shot, riders still seated (the plain route): all 3 out through the crew door, unload_n 3
++	var m := Mgr.new()
++	var r := _ride(3)
++	var all1: Array = (r.crew.seats as Dictionary).values().slice(1)
++	(r.crew.seats as Dictionary)["driver"].alive = false
++	(r.crew.seats as Dictionary).erase("driver")   # crew_v58.tick: the dead leave their seats
++	Ride._unload(r, m, "lost_driver")
++	row("F1 driver shot, 3 riders seated: all 3 out, unload_n 3", int(r.unload_n) == 3 and _bound(all1, r.v) == 0, "unload_n %d bound %d" % [int(r.unload_n), _bound(all1, r.v)])
++
++	# F2 the hull wrecked: eject_all put everyone out and dropped the row's seats before ride.gd saw the lost driver -> riders counted as out (v2 read 0)
++	m = Mgr.new()
++	r = _ride(3)
++	var all2: Array = (r.crew.seats as Dictionary).values().slice(1)
++	for role in (r.crew.seats as Dictionary).keys():
++		m._unseat(r.crew, role, "blast")
++	Ride._unload(r, m, "lost_driver")
++	row("F2 hull wrecked (eject_all first): 3 riders on foot counted as let out", int(r.unload_n) == 3 and int(r.get("unload_out", -1)) == 3 and _bound(all2, r.v) == 0, "unload_n %d out %d bound %d" % [int(r.unload_n), int(r.get("unload_out", -1)), _bound(all2, r.v)])
++
++	# F3 the trap: the crew row no longer seats them but they are still bound to the hull -> freed (on foot, shown), none left bound
++	m = Mgr.new()
++	r = _ride(3)
++	var all3: Array = (r.crew.seats as Dictionary).values().slice(1)
++	(r.crew.seats as Dictionary).clear()   # the row lost its seats without the door (crew_ride_v58 left on the bodies)
++	Ride._unload(r, m, "lost_driver")
++	var b3 := _bound(all3, r.v)
++	row("F3 riders bound to the hull with no seat in the row: freed, none left trapped", b3 == 0 and int(r.get("unload_freed", 0)) == 3 and int(r.unload_n) == 3, "still bound %d freed %d unload_n %d" % [b3, int(r.get("unload_freed", 0)), int(r.unload_n)])
++
++	# F4 the burst killed the riders with the driver: counted dead, none out, nothing freed
++	m = Mgr.new()
++	r = _ride(2)
++	for role in (r.crew.seats as Dictionary).keys():
++		(r.crew.seats as Dictionary)[role].alive = false
++		m._unseat(r.crew, role, "dead")
++	Ride._unload(r, m, "lost_driver")
++	row("F4 riders killed with the driver: 2 dead, 0 out, 0 freed (both arms let out 0)", int(r.unload_n) == 0 and (off or int(r.get("unload_dead", -1)) == 2), "unload_n %d dead %s" % [int(r.unload_n), str(r.get("unload_dead", "-"))])
++
++	# F5 an arriving ride is untouched: the driver stays seated, riders out, unload_n 3, settle not run
++	m = Mgr.new()
++	r = _ride(3)
++	Ride._unload(r, m, "arrive")
++	row("F5 arrive: driver stays seated, 3 riders out, unload_n 3, no settle", int(r.unload_n) == 3 and (r.crew.seats as Dictionary).has("driver") and not r.has("unload_out"), "unload_n %d driver %s settled %s" % [int(r.unload_n), str((r.crew.seats as Dictionary).has("driver")), str(r.has("unload_out"))])
++
++	print("AAREXIT RESULT %s (%d of %d rows passed) arm %s stats %s" % ["PASS" if fails == 0 else "FAIL", rows - fails, rows, "off" if off else "on", str(AarExit.stats)])
++	quit(0 if fails == 0 else 1)

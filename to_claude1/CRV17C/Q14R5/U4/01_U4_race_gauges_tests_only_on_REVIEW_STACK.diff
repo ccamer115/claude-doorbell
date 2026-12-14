@@ -1,0 +1,748 @@
+diff --git a/tests/v70u4race/race3.py b/tests/v70u4race/race3.py
+new file mode 100644
+index 00000000..937e9e25
+--- /dev/null
++++ b/tests/v70u4race/race3.py
+@@ -0,0 +1,51 @@
++"""CRV17C Q14R5 U4: judge race3.sh logs. Per cycle n (lines R3P H n=.., R3P A n=.., R3P B n=..): exactly one holder of the raced vehicle;
++the host's holder = the joiner that believes it sits (or the host); every other racer on foot; no joiner body parked (inactive) on the host
++unless it is the holder. Prints R3 <n> PASS|FAIL <why>; R3 SUM pass fail; exit 1 on any FAIL or fewer than 4 judged cycles."""
++import re, sys, os
++d = sys.argv[1]
++def rd(n):
++    p = os.path.join(d, n + ".txt")
++    return open(p, errors="replace").read().splitlines() if os.path.exists(p) else []
++H, A, Bl = rd("host"), rd("A"), rd("B")
++cyc = {}
++for l in H:
++    m = re.match(r"R3P H n=(\d+) i=(-?\d+) host_in=(\w+) holder=(\S*) parked=(\S*) other_seats=(\S*) riders=(\d+) occupied=(\S+)", l)
++    if m:
++        cyc.setdefault(int(m[1]), {})["H"] = m
++    m = re.match(r"R3P host go n=(\d+) i=(\d+) (enter (\w+)|sits out)", l)
++    if m:
++        cyc.setdefault(int(m[1]), {})["hgo"] = m[3]
++for tag, L in (("A", A), ("B", Bl)):
++    for l in L:
++        m = re.match(r"R3P %s n=(\d+) i=(-?\d+) me_in=(\w+)" % tag, l)
++        if m:
++            cyc.setdefault(int(m[1]), {})[tag] = m
++        m = re.match(r"R3P %s go n=(\d+) (i=(\d+) enter (\w+)|nothing near)" % tag, l)
++        if m:
++            cyc.setdefault(int(m[1]), {})[tag + "go"] = m[2]
++ok = bad = 0
++for n in sorted(cyc):
++    c = cyc[n]
++    if "H" not in c or "A" not in c or "B" not in c:
++        continue
++    h = c["H"]
++    a_in, b_in, h_in = c["A"][3].lower() == "true", c["B"][3].lower() == "true", h[3].lower() == "true"
++    believers = [x for x, v in (("RaceA", a_in), ("RaceB", b_in), ("host", h_in)) if v]
++    why = []
++    if len(believers) != 1:
++        why.append("%d machines believe they sit: %s" % (len(believers), believers))
++    holder = h[4]
++    if believers and holder != believers[0] and len(believers) == 1:
++        why.append("host says holder %s, %s believes" % (holder, believers[0]))
++    parked = [p for p in h[5].split(",") if p]
++    for p in parked:
++        if p != holder:
++            why.append("%s body parked on the host without the seat (ghost)" % p)
++    if int(c["A"][2]) != int(h[2]) or int(c["B"][2]) != int(h[2]):
++        why.append("a joiner raced another vehicle (A %s B %s host %s)" % (c["A"][2], c["B"][2], h[2]))
++    line = "R3 %d %s host:%s A:%s B:%s holder=%s%s" % (n, "FAIL" if why else "PASS", c.get("hgo"), c.get("Ago"), c.get("Bgo"), holder, (" | " + "; ".join(why)) if why else "")
++    print(line)
++    if why: bad += 1
++    else: ok += 1
++print("R3 SUM pass=%d fail=%d" % (ok, bad))
++sys.exit(1 if bad or ok + bad < 4 else 0)
+diff --git a/tests/v70u4race/race3.sh b/tests/v70u4race/race3.sh
+new file mode 100755
+index 00000000..ece0811a
+--- /dev/null
++++ b/tests/v70u4race/race3.sh
+@@ -0,0 +1,20 @@
++#!/usr/bin/env bash
++# CRV17C Q14R5 U4: seat race on real ENet: host + joiners A and B on 127.0.0.1 (survival LAN env from SURVIVAL_JOIN.bat). GODOT=path.
++# race3.sh [port] -> logs/race3/{host,A,B}.txt, then race3.py judges. Red: RC_RED=noseatcheck (vehnet gauge control: the host's seat check off).
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++port="${1:-24741}"; G="${GODOT:?GODOT=path}"; O=logs/race3${RC_TAG:+_$RC_TAG}; rm -rf $O; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++run() { local nm=$1; shift; ( export "$@"; exec timeout 1200 "$G" --headless --path . --script res://tests/v70u4race/ri_race3.gd ) 2>&1 | grep -a -E -A1 --line-buffered '^R3P|SCRIPT ERROR|VEHNET (host|join).*(claim|said no|freed|boarded)' >> "$O/$nm.txt" & }
++run host RC_ROLE=host RC_CYCLES=${RC_CYCLES:-6} REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host RC_RED=${RC_RED:-}
++for i in $(seq 1 900); do grep -q "R3P host loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++run A RC_ROLE=A REACH_SETTINGS_DIR=$sd/a REACH_SAVES_ROOT_V53=$sd/as REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port REACH_NET_NAME_V67=RaceA
++run B RC_ROLE=B REACH_SETTINGS_DIR=$sd/b REACH_SAVES_ROOT_V53=$sd/bs REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port REACH_NET_NAME_V67=RaceB
++for i in $(seq 1 1200); do grep -q "R3P host SUM\|R3P host watchdog" $O/host.txt 2>/dev/null && break; sleep 1; done
++sleep 8; pkill -f "ri_race3.gd" 2>/dev/null
++rm -rf "$sd"
++python3 tests/v70u4race/race3.py $O
+diff --git a/tests/v70u4race/ri_race3.gd b/tests/v70u4race/ri_race3.gd
+new file mode 100644
+index 00000000..6fee7796
+--- /dev/null
++++ b/tests/v70u4race/ri_race3.gd
+@@ -0,0 +1,200 @@
++extends SceneTree
++## CRV17C Q14R5 U4: the same seat race on REAL ENet (127.0.0.1): host + joiner A + joiner B (race3.sh). Test code only. Fiction: a video game.
++## Every 15 s of the host's clock (cycle n): at second -5 the host parks one ground vehicle 6 m in front of itself (the joiners stand 2.5-5 m to
++## its sides); at second 0 every process calls possession.enter on that vehicle in its first frame at or past the mark (the host sits out every
++## third cycle: A against B only); at +5 each prints what it believes (R3P lines); at +9 everyone stands up. race3.py judges each cycle:
++## exactly one holder, every machine agrees, the losers are on foot, no joiner body parked in a seat it does not hold.
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++var role := "host"
++
++func _initialize() -> void:
++	role = OS.get_environment("RC_ROLE")
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(float(OS.get_environment("RC_MAX_S")) if OS.get_environment("RC_MAX_S") != "" else 900.0).timeout.connect(func(): print("R3P %s watchdog" % role); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _hs() -> float:
++	var w = B.world
++	if w == null:
++		return -1.0
++	if role == "host":
++		return float(w.now_ms()) / 1000.0
++	var h: float = w.host_ms_now()
++	return h / 1000.0 if h == h and absf(h) < 1e12 else -1.0
++
++func _vn():
++	return load("res://fps/v67/vehnet/vehnet.gd").node
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 900000:
++		await process_frame
++	_unpause()
++	demo.qa_mode = true
++	if String(demo.possession.mode) != "ON_FOOT":
++		demo.possession.exit_vehicle()
++	print("R3P %s loaded" % role)
++	if role == "host":
++		await _host()
++	else:
++		await _join()
++
++func _ground(p: Vector3) -> Vector3:
++	var q := PhysicsRayQueryParameters3D.create(p + Vector3(0, 40, 0), p - Vector3(0, 60, 0))
++	q.collision_mask = 1
++	var hit: Dictionary = (demo.player as Node3D).get_world_3d().direct_space_state.intersect_ray(q)
++	return (hit.position as Vector3) + Vector3(0, 0.6, 0) if not hit.is_empty() else p
++
++func _host() -> void:
++	var s = B.session
++	while s.roster.size() < 3:
++		await _secs(1.0)
++		_unpause()
++	s.start_game()
++	var w = null
++	while true:
++		await _secs(1.0)
++		_unpause()
++		w = B.world
++		if w == null or w.remotes.size() < 2:
++			continue
++		var ok := true
++		for pid in w.remotes:
++			ok = ok and int(w.remotes[pid].get("net_id", 0)) > 0 and w.remotes[pid].get("body") != null and not bool(w.remotes[pid].get("frozen", false))
++		if ok:
++			break
++	if String(demo.possession.mode) != "ON_FOOT":
++		demo.possession.exit_vehicle()
++	var vn = _vn()
++	if OS.get_environment("RC_RED") != "":
++		load("res://fps/v67/vehnet/vehnet.gd").control = OS.get_environment("RC_RED")   # red: a vehnet gauge control (the host's seat check off)
++		print("R3P host RED control %s" % OS.get_environment("RC_RED"))
++	var vs := []
++	for v in vn.list:
++		if is_instance_valid(v) and not load("res://fps/v66/crash/airdmg.gd").is_craft(v) and not load("res://fps/v58/vehdmg_v58.gd").wrecked(v) and v.get("occupied") != true:
++			vs.append(v)
++		if vs.size() >= 2:
++			break
++	var n0 := int(_hs() / 15.0) + 3
++	var n_end := n0 + int(OS.get_environment("RC_CYCLES") if OS.get_environment("RC_CYCLES") != "" else "6")
++	print("R3P host all in at %.1f, cycles %d..%d, vehicles %s" % [_hs(), n0, n_end - 1, str(vs.map(func(v): return vn.list.find(v)))])
++	var done := {}
++	while int(_hs() / 15.0) < n_end:
++		await process_frame
++		_unpause()
++		var n := int((_hs() + 5.0) / 15.0)   # the cycle whose mark comes next
++		var sec := _hs() - 15.0 * n          # -5 .. +10
++		if n < n0 or n >= n_end:
++			continue
++		var v: Node3D = vs[n % vs.size()]
++		var i: int = vn.list.find(v)
++		if sec >= -5.0 and not done.has("park%d" % n):
++			done["park%d" % n] = true
++			for o in vs:
++				if o != v and o.get("occupied") != true:
++					(o as Node3D).global_position = _ground(demo.player.global_position + Vector3(40, 0, 40))
++			v.visible = true
++			var mid := Vector3.ZERO   # between the two joiner copies, 3 m to the side: both within the 12 m reach; the host (enforce_reach off) wherever it stands
++			for pid in w.remotes:
++				mid += (w.remotes[pid].body as Node3D).global_position * 0.5
++			v.global_position = _ground(mid + Vector3(3, 0, 3))
++			if v is RigidBody3D:
++				(v as RigidBody3D).linear_velocity = Vector3.ZERO
++				(v as RigidBody3D).angular_velocity = Vector3.ZERO
++			var ds := []
++			for pid in w.remotes:
++				ds.append("%s %.1f m" % [String(w.remotes[pid].name), (w.remotes[pid].body as Node3D).global_position.distance_to(v.global_position)])
++			print("R3P host park n=%d i=%d at %s, joiners %s" % [n, i, str(v.global_position.snapped(Vector3.ONE * 0.1)), ", ".join(ds)])
++		if sec >= 0.0 and not done.has("go%d" % n):
++			done["go%d" % n] = true
++			if n % 3 != 2:
++				var ok: bool = demo.possession.enter(v, false)
++				print("R3P host go n=%d i=%d enter %s at %.3f" % [n, i, str(ok), _hs()])
++			else:
++				print("R3P host go n=%d i=%d sits out" % [n, i])
++		if sec >= 5.0 and not done.has("look%d" % n):
++			done["look%d" % n] = true
++			var host_in: bool = String(demo.possession.mode) != "ON_FOOT" and demo.possession.seat == v
++			var holder := -1
++			if vn.seats.has(i):
++				holder = int(vn.seats[i].peer)
++			var names := {}
++			var parked := []
++			for pid in w.remotes:
++				names[pid] = String(w.remotes[pid].name)
++				if not bool(w.remotes[pid].body.get("active")):
++					parked.append(String(w.remotes[pid].name))
++			var other := []
++			for k in vn.seats:
++				if int(k) != i:
++					other.append("%d:%d" % [int(k), int(vn.seats[k].peer)])
++			print("R3P H n=%d i=%d host_in=%s holder=%s parked=%s other_seats=%s riders=%d occupied=%s" % [n, i, str(host_in), names.get(holder, "host" if host_in else "none"), ",".join(parked), ",".join(other), vn.riders.size(), str(v.get("occupied"))])
++		if sec >= 9.0 and not done.has("up%d" % n):
++			done["up%d" % n] = true
++			if String(demo.possession.mode) != "ON_FOOT":
++				demo.possession.exit_vehicle()
++	await _secs(4.0)
++	print("R3P host SUM end")
++	quit(0)
++
++func _join() -> void:
++	var w = null
++	var t0 := Time.get_ticks_msec()
++	while (w == null or int(w.get("c_latest")) <= 0 or _hs() < 0.0) and Time.get_ticks_msec() - t0 < 900000:
++		await _secs(1.0)
++		_unpause()
++		w = B.world
++	print("R3P %s in at host s %.1f" % [role, _hs()])
++	var vn = _vn()
++	var done := {}
++	var mine = null
++	while B.session.connected:
++		await process_frame
++		_unpause()
++		var n := int((_hs() + 5.0) / 15.0)
++		var sec := _hs() - 15.0 * n
++		if sec >= 0.0 and sec < 4.0 and not done.has("go%d" % n):
++			done["go%d" % n] = true
++			mine = null
++			var best := 12.0
++			for v in vn.list:
++				if is_instance_valid(v) and (v as Node3D).visible and not load("res://fps/v66/crash/airdmg.gd").is_craft(v):
++					var d: float = (v as Node3D).global_position.distance_to(demo.player.global_position)
++					if d < best:
++						best = d
++						mine = v
++			if mine != null and String(demo.possession.mode) == "ON_FOOT":
++				var ok: bool = demo.possession.enter(mine, false)
++				print("R3P %s go n=%d i=%d enter %s at %.3f (%.1f m)" % [role, n, vn.list.find(mine), str(ok), _hs(), best])
++			else:
++				print("R3P %s go n=%d nothing near (mode %s)" % [role, n, String(demo.possession.mode)])
++		if sec >= 5.0 and not done.has("look%d" % n) and done.has("go%d" % n):
++			done["look%d" % n] = true
++			var me_in: bool = mine != null and String(demo.possession.mode) != "ON_FOOT" and demo.possession.seat == mine
++			print("R3P %s n=%d i=%d me_in=%s my_seat=%d acked=%d own=%d msg=%s" % [role, n, vn.list.find(mine) if mine != null else -1, str(me_in), int(vn.my_seat), int(vn.seat_acked), int(vn.own), String(demo.possession.get("message"))])
++		if sec >= 9.0 and not done.has("up%d" % n):
++			done["up%d" % n] = true
++			if String(demo.possession.mode) != "ON_FOOT":
++				demo.possession.exit_vehicle()
++	print("R3P %s host gone" % role)
++	quit(0)
+diff --git a/tests/v70u4race/ri_seatrace.gd b/tests/v70u4race/ri_seatrace.gd
+new file mode 100644
+index 00000000..5194c43e
+--- /dev/null
++++ b/tests/v70u4race/ri_seatrace.gd
+@@ -0,0 +1,435 @@
++extends SceneTree
++## CRV17C Q14R5 U4 SEAT AND CLAIM RACES (Claude2 cloud, 14 Dec 2026). Test code only. Fiction: a video game.
++## A survival LAN host (run.sh exports SURVIVAL_JOIN.bat) with two scripted joiners (roster 2 "RaceA", 3 "RaceB", world._add_remote) and the host
++## player act in the SAME frame: seat claims are fed through the host's real vehnet._on_packet (T_VSEAT 30, kind byte 1 = a survnet gun chair),
++## the host's own claims through possession.enter. After each row the gauge counts owners: every vehicle seat, rider row and gun chair has at most
++## one owner, no peer holds more than one place, no place is held by a peer that was released (death / respawn / reset = vehnet.release_peer).
++## Prints SR <row> PASS|FAIL|SKIP <detail>; SR SUM pass=N fail=N skip=N.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++var rq := 1000
++var res := {"pass": 0, "fail": 0, "skip": 0}
++var _rv = null
++
++func _initialize() -> void:
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(900.0).timeout.connect(func(): print("SR SUM watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _frames(n: int) -> void:
++	for k in n:
++		await process_frame
++		_unpause()
++
++func _vn():
++	return load("res://fps/v67/vehnet/vehnet.gd").node
++
++func _sn():
++	return load("res://fps/v68/survnet/survnet.gd").node
++
++func _pkt(pid: int, i: int, op: int, role: String, kind := -1) -> void:
++	rq += 1
++	var b := StreamPeerBuffer.new()
++	b.put_u8(30)
++	b.put_u32(rq)
++	b.put_u16(i)
++	b.put_u8(op)
++	b.put_utf8_string(role)
++	var w = B.world
++	var at := Vector3.ZERO
++	if w != null and w.remotes.has(pid) and is_instance_valid(w.remotes[pid].body):
++		at = (w.remotes[pid].body as Node3D).global_position
++	b.put_float(at.x); b.put_float(at.y); b.put_float(at.z)
++	if kind >= 0:
++		b.put_u8(kind)
++	_vn()._on_packet(pid, 30, b)
++
++func _body(pid: int) -> Node3D:
++	return B.world.remotes[pid].body
++
++func _places() -> Dictionary:   # peer -> [places]; place -> [owners]
++	var vn = _vn()
++	var sn = _sn()
++	var by_peer := {}
++	var by_place := {}
++	for i in vn.seats:
++		_add(by_peer, by_place, int(vn.seats[i].peer), "veh%d" % int(i))
++	for k in vn.riders:
++		_add(by_peer, by_place, int(vn.riders[k].peer), "ride%d/%s" % [int(vn.riders[k].i), String(vn.riders[k].role)])
++	if sn != null:
++		for s in sn.gun_seat:
++			_add(by_peer, by_place, int(sn.gun_seat[s]), "chair%d" % int(s))
++	var pos = demo.get("possession")
++	if pos != null and String(pos.get("mode")) != "ON_FOOT" and pos.get("seat") != null:
++		var st = pos.seat
++		var c = demo.get("combat")
++		var si: int = (c.stations as Array).find(st) if c != null and c.get("stations") != null else -1
++		if si >= 0:
++			_add(by_peer, by_place, 1, "chair%d" % si)
++		elif vn.list.find(st) >= 0 and String((st as Object).get_meta(load("res://fps/v66/bfflight/doorseat.gd").META, "")) != "":
++			_add(by_peer, by_place, 1, "ride%d/%s" % [vn.list.find(st), String((st as Object).get_meta(load("res://fps/v66/bfflight/doorseat.gd").META))])
++		elif vn.list.find(st) >= 0:
++			_add(by_peer, by_place, 1, "veh%d" % vn.list.find(st))
++	return {"peer": by_peer, "place": by_place}
++
++func _add(bp: Dictionary, bpl: Dictionary, pid: int, place: String) -> void:
++	if not bp.has(pid):
++		bp[pid] = []
++	bp[pid].append(place)
++	if not bpl.has(place):
++		bpl[place] = []
++	bpl[place].append(pid)
++
++func _check(row: String, want_held: Dictionary, gone: Array = []) -> void:   # want_held: place -> must be held by exactly one (any) owner, or by this pid
++	var p := _places()
++	var bad := []
++	for pid in p.peer:
++		if (p.peer[pid] as Array).size() > 1:
++			bad.append("peer %d holds %s" % [pid, str(p.peer[pid])])
++		if int(pid) in gone:
++			bad.append("released peer %d still holds %s" % [pid, str(p.peer[pid])])
++	for pl in p.place:
++		if (p.place[pl] as Array).size() > 1:
++			bad.append("%s has %s" % [pl, str(p.place[pl])])
++	for pid in [2, 3]:   # a ghost: the host hid / stopped this joiner's body for a seat (yes sent) and no place has it
++		var bd = B.world.remotes[pid].body
++		if is_instance_valid(bd) and not bool(bd.get("active")) and not p.peer.has(pid):
++			bad.append("peer %d body parked in a seat it does not hold (ghost)" % pid)
++	for pl in want_held:
++		if not p.place.has(pl):
++			bad.append("%s lost (nobody holds it)" % pl)
++		elif int(want_held[pl]) > 0 and int(p.place[pl][0]) != int(want_held[pl]):
++			bad.append("%s held by %d not %d" % [pl, int(p.place[pl][0]), int(want_held[pl])])
++	_say(row, "PASS" if bad.is_empty() else "FAIL", str(p.peer) if bad.is_empty() else "; ".join(bad))
++
++func _say(row: String, v: String, d: String) -> void:
++	res[v.to_lower()] = int(res[v.to_lower()]) + 1
++	print("SR %s %s %s" % [row, v, d])
++
++func _reset() -> void:   # everyone stands up: joiners through op 0 for what they hold, the host through exit
++	var vn = _vn()
++	var sn = _sn()
++	for pid in [2, 3]:
++		vn.release_peer(pid, B.world.remotes[pid], "")
++		if sn != null:
++			for s in sn.gun_seat.keys():
++				if int(sn.gun_seat[s]) == pid:
++					_pkt(pid, int(s), 0, "gunner", 1)
++	var pos = demo.possession
++	if String(pos.mode) != "ON_FOOT":
++		pos.exit_vehicle()
++	await _frames(3)
++	for pid in [2, 3]:
++		B.world.remotes[pid].body.visible = true
++		if not bool(B.world.remotes[pid].body.get("active")):
++			B.world.remotes[pid].body.set_active(true)
++	if is_instance_valid(_rv):
++		load("res://fps/v66/bfflight/doorseat.gd").clear(_rv)
++
++func _near(v: Node3D) -> void:   # both joiner bodies and the host player 3 m off the thing
++	var p := v.global_position
++	_body(2).global_position = p + Vector3(3, 0.5, 0)
++	_body(3).global_position = p + Vector3(-3, 0.5, 0)
++	demo.player.global_position = p + Vector3(0, 0.5, 3)
++
++func _vehicles() -> Array:   # ground vehicles the vehnet list holds (shown and placed next to each other near the host)
++	var vn = _vn()
++	var out := []
++	var c := 0
++	for v in vn.list:
++		if not is_instance_valid(v) or vn._blocked_craft(v) or load("res://fps/v58/vehdmg_v58.gd").wrecked(v):
++			continue
++		if v.get("occupied") == true:
++			continue
++		out.append(v)
++		c += 1
++		if c >= 2:
++			break
++	return out
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 900000:
++		await process_frame
++	_unpause()
++	demo.qa_mode = true
++	B.session.start_game()
++	await _frames(30)
++	var w = B.world
++	while w == null:
++		await _frames(10)
++		w = B.world
++	for pid in [2, 3]:
++		B.session.roster[pid] = {"name": "Race%s" % ("A" if pid == 2 else "B")}
++		w._add_remote(pid)
++		w.remotes[pid].frozen = false
++	await _frames(30)
++	print("SR host at start: mode %s seat %s" % [String(demo.possession.mode), str(demo.possession.seat)])
++	if String(demo.possession.mode) != "ON_FOOT":
++		demo.possession.exit_vehicle()
++		await _frames(5)
++		print("SR host after exit: mode %s" % String(demo.possession.mode))
++	var vn = _vn()
++	var sn = _sn()
++	if OS.get_environment("SR_RED") != "":
++		load("res://fps/v67/vehnet/vehnet.gd").control = OS.get_environment("SR_RED")   # red: a vehnet gauge control (the host's seat check off)
++		print("SR RED control %s" % OS.get_environment("SR_RED"))
++	print("SR start: vehicles %d, survnet %s, chairs %d, oneseat %s, seatrace %s" % [vn.list.size(), str(sn != null),
++		(sn._guns().guns as Array).size() if sn != null and sn._guns() != null else -1,
++		str(load("res://fps/v70/oneseat/oneseat.gd").on()) if ResourceLoader.exists("res://fps/v70/oneseat/oneseat.gd") else "absent",
++		str(load("res://fps/v70/seatrace/seatrace.gd").on())])
++	var vs := _vehicles()
++	var base: Vector3 = demo.player.global_position
++	for k in vs.size():
++		var v: Node3D = vs[k]
++		v.visible = true
++		v.global_position = base + Vector3(30 + 12 * k, 0.5, 0)
++		if v is RigidBody3D:
++			(v as RigidBody3D).linear_velocity = Vector3.ZERO
++	await _frames(20)
++	# R1: three peers on one driver seat, the same frame, both orders
++	for order in [[2, 3, 1], [1, 3, 2]]:
++		if vs.is_empty():
++			_say("R1", "SKIP", "no vehicle")
++			break
++		var v = vs[0]
++		var i: int = vn.list.find(v)
++		_near(v)
++		await _frames(2)
++		var host_ok := false
++		for pid in order:
++			if pid == 1:
++				host_ok = demo.possession.enter(v, false)
++			else:
++				_pkt(pid, i, 1, "driver")
++		await _frames(2)
++		_check("R1_%s" % "".join(order.map(func(x): return str(x))), {"veh%d" % i: 0})
++		await _reset()
++	# R2: one peer claims two vehicles in the same frame
++	if vs.size() >= 2:
++		var i0: int = vn.list.find(vs[0])
++		var i1: int = vn.list.find(vs[1])
++		_body(2).global_position = (vs[0].global_position + vs[1].global_position) * 0.5 + Vector3(0, 0.5, 2)
++		await _frames(2)
++		_pkt(2, i0, 1, "driver"); _pkt(2, i1, 1, "driver")
++		await _frames(2)
++		_check("R2", {"veh%d" % i0: 2})
++		await _reset()
++	else:
++		_say("R2", "SKIP", "fewer than 2 vehicles")
++	# chairs
++	var chairs := (sn._guns().guns as Array).size() if sn != null and sn._guns() != null else 0
++	if chairs < 2 or vs.is_empty():
++		var cst = demo.get("combat")
++		var nst: int = (cst.stations as Array).size() if cst != null and cst.get("stations") != null else -1
++		_pkt(2, 0, 1, "gunner", 1); _pkt(3, 0, 1, "gunner", 1); _pkt(2, 1, 1, "gunner", 1)
++		await _frames(2)
++		var p := _places()
++		var held := false
++		for pid in [2, 3]:
++			held = held or p.peer.has(pid)
++		_say("R3", "FAIL" if held else "PASS", "gun-chair claims (kind 1) with no SurvBaseGuns (host stations %d, noguns %s): %s" % [nst, str(load("res://fps/v70/survremote/survremote.gd").noguns_on()), "HELD " + str(p.peer) if held else "all refused, nothing held"])
++		await _reset()
++		for r in ["R4", "R5", "R6", "R7", "R8"]:
++			_say(r, "SKIP", "gun chairs: none on this stack (chairs %d)" % chairs)
++	else:
++		var st0: Node3D = sn._station(0)
++		var st1: Node3D = sn._station(1)
++		var a0: Vector3 = st0.to_global(st0.board_anchor)
++		var a1: Vector3 = st1.to_global(st1.board_anchor)
++		var v = vs[0]
++		var i: int = vn.list.find(v)
++		# R3: chair race, joiners 2 and 3 and the host on chair 0 in one frame
++		_body(2).global_position = a0 + Vector3(1, 0.3, 0); _body(3).global_position = a0 + Vector3(-1, 0.3, 0); demo.player.global_position = a0 + Vector3(0, 0.3, 1)
++		await _frames(2)
++		_pkt(2, 0, 1, "gunner", 1); _pkt(3, 0, 1, "gunner", 1); demo.possession.enter(st0, false)
++		await _frames(2)
++		_check("R3", {"chair0": 2})
++		await _reset()
++		# R4: one peer claims chair 0 and chair 1 in one frame
++		_body(2).global_position = (a0 + a1) * 0.5 + Vector3(0, 0.3, 0)
++		var reach_ok: bool = a0.distance_to(a1) * 0.5 < 6.0
++		if not reach_ok:
++			_body(2).global_position = a0 + Vector3(1, 0.3, 0)
++		await _frames(2)
++		_pkt(2, 0, 1, "gunner", 1)
++		if not reach_ok:
++			_body(2).global_position = a1 + Vector3(1, 0.3, 0)   # the same frame: the body is moved between the two packets (a teleport = worst case)
++		_pkt(2, 1, 1, "gunner", 1)
++		await _frames(2)
++		_check("R4", {"chair0": 2})
++		await _reset()
++		# R5: one peer claims a chair and a vehicle seat in one frame (both orders)
++		for first_chair in [true, false]:
++			v.global_position = a0 + Vector3(6, 0.5, 0)
++			_body(2).global_position = a0 + Vector3(2, 0.3, 0)
++			await _frames(2)
++			if first_chair:
++				_pkt(2, 0, 1, "gunner", 1); _pkt(2, i, 1, "driver")
++			else:
++				_pkt(2, i, 1, "driver"); _pkt(2, 0, 1, "gunner", 1)
++			await _frames(2)
++			_check("R5_%s" % ("chairfirst" if first_chair else "seatfirst"), {("chair0" if first_chair else "veh%d" % i): 2})
++			await _reset()
++		# R6: a peer in a chair dies (vehnet.release_peer = respawnsync / reset / rejoin): no ghost chair
++		_body(2).global_position = a0 + Vector3(1, 0.3, 0)
++		await _frames(2)
++		_pkt(2, 0, 1, "gunner", 1)
++		await _frames(2)
++		vn.release_peer(2, w.remotes[2], "dead")
++		await _frames(2)
++		_check("R6", {}, [2])
++		# R7: then, the same frame, joiner 3 claims that chair while joiner 2's release is the one before it
++		_body(3).global_position = a0 + Vector3(-1, 0.3, 0)
++		await _frames(2)
++		_pkt(3, 0, 1, "gunner", 1)
++		await _frames(2)
++		_check("R7", {"chair0": 3})
++		await _reset()
++		# R8: release and claim in one frame: 2 leaves the vehicle seat (op 0) and 3 claims it, then 2 takes chair 1
++		v.global_position = a0 + Vector3(6, 0.5, 0)
++		_body(2).global_position = a0 + Vector3(2, 0.3, 0)
++		_body(3).global_position = a0 + Vector3(4, 0.3, 2)
++		await _frames(2)
++		_pkt(2, i, 1, "driver")
++		await _frames(2)
++		_body(2).global_position = a1 + Vector3(1, 0.3, 0)
++		_pkt(2, i, 0, "driver"); _pkt(3, i, 1, "driver"); _pkt(2, 1, 1, "gunner", 1)
++		await _frames(2)
++		_check("R8", {"veh%d" % i: 3, "chair1": 2})
++		await _reset()
++
++	# R9: respawn in the same frame: 2 drives veh0; the host frees 2 (respawnsync release), 3 claims veh0, 2's stale claim on veh1 arrives
++	if vs.size() >= 2:
++		var i0: int = vn.list.find(vs[0])
++		var i1: int = vn.list.find(vs[1])
++		_near(vs[0])
++		await _frames(2)
++		_pkt(2, i0, 1, "driver")
++		await _frames(2)
++		_body(2).global_position = (vs[0].global_position + vs[1].global_position) * 0.5 + Vector3(0, 0.5, 2)
++		vn.release_peer(2, w.remotes[2], "player respawn"); _pkt(3, i0, 1, "driver"); _pkt(2, i1, 1, "driver")
++		await _frames(2)
++		_check("R9", {"veh%d" % i0: 3, "veh%d" % i1: 2})
++		await _reset()
++	# R10: death then a claim sent before the joiner knew (in flight): the copy is at the respawn point 80 m off, the claim says "here"
++	if not vs.is_empty():
++		var i0: int = vn.list.find(vs[0])
++		_near(vs[0])
++		await _frames(2)
++		vn.release_peer(2, w.remotes[2], "player reset")
++		_body(2).global_position = vs[0].global_position + Vector3(80, 0.5, 0)
++		_pkt(2, i0, 1, "driver")
++		await _frames(2)
++		var p := _places()
++		_say("R10", "FAIL" if p.peer.has(2) else "PASS", "dead peer's in-flight claim %s" % ("accepted" if p.peer.has(2) else "refused"))
++		await _reset()
++	# R11: rider rows: 2 and 3 on the same troop row, and 3 then claims the driver seat of the same vehicle in that frame
++	var rv = null
++	var rrole := ""
++	var D = load("res://fps/v66/bfflight/doorseat.gd")
++	var seen := []
++	for v in vn.list:
++		if not is_instance_valid(v) or load("res://fps/v58/vehdmg_v58.gd").wrecked(v):
++			continue
++		var roles := []
++		if D.applies(v):
++			for row in D.rows(v):
++				roles.append(String(row.get("role", "")))
++		elif v.get("seats") is Array:
++			for st in v.seats:
++				if st is Dictionary and String(st.get("role", "")).begins_with("troop_"):
++					roles.append(String(st.role))
++		if roles.is_empty():
++			continue
++		seen.append("%s:%s:occ%s:blk%s:vis%s" % [vn._rid(v), roles[0], str(v.get("occupied")), str(vn._blocked_craft(v)), str((v as Node3D).visible)])
++		if rv == null and v.get("occupied") != true and String(v.get("flight_state")) != "flight":
++			(v as Node3D).visible = true
++			(v as Node3D).global_position = base + Vector3(0, 0.5, 40)
++			rv = v
++			rrole = roles[0]
++	print("SR troop-row vehicles: %s" % str(seen))
++	if rv != null:
++		var q := PhysicsRayQueryParameters3D.create(base + Vector3(0, 60, 40), base + Vector3(0, -60, 40))
++		var hit: Dictionary = (demo.player as Node3D).get_world_3d().direct_space_state.intersect_ray(q)
++		if not hit.is_empty():
++			(rv as Node3D).global_position = hit.position + Vector3(0, 0.2, 0)
++		if rv.get("flight_state") != null:
++			rv.set("flight_state", "parked")
++		if rv.get("landed") != null:
++			rv.set("landed", true)
++		if rv is RigidBody3D:
++			(rv as RigidBody3D).linear_velocity = Vector3.ZERO
++		await _frames(60)
++		if vn._blocked_craft(rv):   # cloud stand-in hull: no gear contacts; the test pins it parked (a parked craft at the pad is the real case)
++			if rv.get("gear") is Array:
++				rv.set("gear", [])
++			rv.set("flight_state", "parked")
++			rv.set("landed", true)
++			await _frames(2)
++		if vn._blocked_craft(rv) or not vn._real_row(rv, rrole):
++			print("SR R11 diag air %s fs %s landed %s space %s motion %s rs %s vis %s gear %s" % [load("res://fps/v66/crash/airdmg.gd").state(rv), str(rv.get("flight_state")), str(rv.get("landed")), str(rv.get("in_space")), str(vn._motion(rv)), str(rv.get("real_speed")), str(rv.visible), str(rv.get("gear"))])
++			print("SR R11 %s blocked %s real_row %s" % [vn._rid(rv), str(vn._blocked_craft(rv)), str(vn._real_row(rv, rrole))])
++	if rv == null:
++		_say("R11", "SKIP", "no vehicle with a troop row")
++	else:
++		var ri: int = vn.list.find(rv)
++		(rv as Node3D).visible = true
++		(rv as Node3D).global_position = base + Vector3(0, 0.5, 40)
++		_near(rv)
++		await _frames(2)
++		_pkt(2, ri, 1, rrole); _pkt(3, ri, 1, rrole); _pkt(3, ri, 1, "driver"); demo.possession.enter(rv, false)
++		await _frames(2)
++		_check("R11", {"ride%d/%s" % [ri, rrole]: 2})
++		print("SR R11 vehicle %s row %s host mode %s" % [vn._rid(rv), rrole, String(demo.possession.mode)])
++		await _reset()
++		# R12: a seat swap (seatrole op 3) and a leave and a claim in one frame: 2 drives, swaps to gunner, leaves; 3 claims
++		_near(rv)
++		await _frames(2)
++		_pkt(2, ri, 1, "driver")
++		await _frames(2)
++		_pkt(2, ri, 3, "gunner"); _pkt(2, ri, 0, "gunner"); _pkt(3, ri, 1, "driver")
++		await _frames(2)
++		_check("R12", {"veh%d" % ri: 3})
++		await _reset()
++		# R13: the host and joiner 2 take the same door row in one frame (both orders); then 3 takes the pilot's seat
++		_rv = rv
++		var D2 = load("res://fps/v66/bfflight/doorseat.gd")
++		var row: Dictionary = {}
++		for rw in D2.rows(rv):
++			if String(rw.get("role", "")) == rrole:
++				row = rw
++		print("SR R13 session connected %s" % str(B.session.connected))
++		for host_first in [true, false]:
++			_near(rv)
++			await _frames(2)
++			var hok := false
++			if host_first:
++				hok = D2.take(demo, rv, row); _pkt(2, ri, 1, rrole)
++			else:
++				_pkt(2, ri, 1, rrole); hok = D2.take(demo, rv, row)
++			_pkt(3, ri, 1, "driver")
++			await _frames(2)
++			var p := _places()
++			var host_row := String((rv as Object).get_meta(D2.META, "")) == rrole and String(demo.possession.mode) != "ON_FOOT"
++			var joiner_row: bool = vn.riders.has("%d|2" % ri)
++			var ok := not (host_row and joiner_row) and (host_row or joiner_row)
++			_say("R13_%s" % ("hostfirst" if host_first else "joinerfirst"), "PASS" if ok else "FAIL", "host on row %s (take %s), joiner 2 on row %s, places %s" % [str(host_row), str(hok), str(joiner_row), str(p.peer)])
++			await _reset()
++	print("SR SUM pass=%d fail=%d skip=%d" % [res.pass, res.fail, res.skip])
++	quit(0 if res.fail == 0 else 1)
+diff --git a/tests/v70u4race/run.sh b/tests/v70u4race/run.sh
+new file mode 100755
+index 00000000..416794e7
+--- /dev/null
++++ b/tests/v70u4race/run.sh
+@@ -0,0 +1,12 @@
++#!/usr/bin/env bash
++# CRV17C Q14R5 U4: seat and claim races (3 peers in one frame) on a survival LAN host. GODOT=path. ON: SR SUM fail=0. Red: REACH_ONESEAT_V70=off.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++G="${GODOT:?GODOT=path}"
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++sd=$(mktemp -d)
++export SR_RED=${SR_RED:-} REACH_NOGRAB=1 REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host REACH_NET_PORT_V67=${SR_PORT:-24731} REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs
++timeout 900 "$G" --headless --path . --script res://tests/v70u4race/ri_seatrace.gd 2>&1 | grep -a -E -A1 "^SR |SCRIPT ERROR|VEHNET host: .*claim|SURVNET host: .*(claim|freed)" | head -200
++rm -rf "$sd"

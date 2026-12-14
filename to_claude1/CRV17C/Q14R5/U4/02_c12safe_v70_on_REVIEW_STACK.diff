@@ -1,0 +1,118 @@
+diff --git a/data/v70/c12safe.json b/data/v70/c12safe.json
+new file mode 100644
+index 00000000..84d6335d
+--- /dev/null
++++ b/data/v70/c12safe.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 C12SAFE (CRV17C Q14R5 U4 side find): drbc12.is_c12 reads a craft's actor_id null-safe (the base rover has none: a SCRIPT ERROR every frame a player sat in it). Reader fps/v70/c12safe/c12safe.gd. Default ON; PLAY_SAFE.bat sets REACH_C12SAFE_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "c12safe_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 1e4c1cee..ac82ec34 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9164,6 +9164,15 @@
+    "files": [
+     "data/v70/sharecap.json"
+    ]
++  },
++  "c12safe_v70": {
++   "owner": "Claude2 (CRV17C Q14R5 U4)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/c12safe.json"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/v69/drbc12/drbc12.gd b/fps/v69/drbc12/drbc12.gd
+index 4f28867c..d46f4848 100644
+--- a/fps/v69/drbc12/drbc12.gd
++++ b/fps/v69/drbc12/drbc12.gd
+@@ -347,7 +347,7 @@ static func row() -> Dictionary:
+ 
+ ## This craft wears the C12 now.
+ static func is_c12(c) -> bool:
+-	if c == null or String(c.get("actor_id")) != "pelican":
++	if c == null or load("res://fps/v70/c12safe/c12safe.gd").actor_id(c) != "pelican":   # V70 C12SAFE (c12safe_v70): null-safe (the rover has no actor_id; off: String(null) threw per frame)
+ 		return false
+ 	var t = c.get("tuning")
+ 	return t is Dictionary and bool((t as Dictionary).get("drbc12_v69", false))
+diff --git a/fps/v70/c12safe/c12safe.gd b/fps/v70/c12safe/c12safe.gd
+new file mode 100644
+index 00000000..e0b6b90d
+--- /dev/null
++++ b/fps/v70/c12safe/c12safe.gd
+@@ -0,0 +1,25 @@
++## V70 C12SAFE (c12safe_v70, CRV17C Q14R5 U4 side find, Claude2 cloud 14 Dec): drbc12.is_c12 read String(c.get("actor_id")); the base rover
++## (fps/actors/rover/controller.gd) has no actor_id, so String(null) threw "Nonexistent 'String' constructor" (drbc12.gd:350) on every frame a
++## player sat in it (aim_v58 asks pit(seat) per frame): ~1,800 errors in a 3.5 min LAN race run, the caller read null as false (the intended
++## answer). On: str() (null-safe; same answer for every craft). Off = the old read. data/v70/c12safe.json flags.c12safe_v70 (default ON);
++## env REACH_C12SAFE_V70=on|off wins (=off = red / PLAY_SAFE). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/c12safe.json"
++static var _v := -1
++
++static func on() -> bool:
++	if _v < 0:
++		var env := OS.get_environment("REACH_C12SAFE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool(((d as Dictionary).get("flags", {}) as Dictionary).get("c12safe_v70", false)) else 0
++	return _v == 1
++
++## drbc12.is_c12's id read
++static func actor_id(c) -> String:
++	return str(c.get("actor_id")) if on() else String(c.get("actor_id"))
+diff --git a/tests/v70c12safe/ri_c12safe.gd b/tests/v70c12safe/ri_c12safe.gd
+new file mode 100644
+index 00000000..d3ebf042
+--- /dev/null
++++ b/tests/v70c12safe/ri_c12safe.gd
+@@ -0,0 +1,20 @@
++extends SceneTree
++## CRV17C Q14R5 U4 side find: c12safe_v70 gauge. Calls drbc12.is_c12 / pit on a base rover (no actor_id) 200 times, and is_c12 on a stand-in
++## C12 Pelican (actor_id pelican, tuning drbc12_v69 true) and a plain Pelican (tuning without it). Prints C12 answers; run.sh counts the
++## drbc12.gd script errors. Fiction: a video game.
++func _initialize() -> void:
++	var D = load("res://fps/v69/drbc12/drbc12.gd")
++	var rover = load("res://fps/actors/rover/controller.gd").new()
++	var any_true := false
++	for k in 200:
++		any_true = any_true or bool(D.is_c12(rover)) or bool(D.pit(rover))
++	var sc := GDScript.new()
++	sc.source_code = "extends Node\nvar actor_id := \"pelican\"\nvar tuning := {}\n"
++	sc.reload()
++	var c12 = sc.new()
++	c12.tuning = {"drbc12_v69": true}
++	var pel = sc.new()
++	pel.tuning = {}
++	print("C12 rover %s c12 %s pelican %s null %s on %s" % [str(any_true), str(D.is_c12(c12)), str(D.is_c12(pel)), str(D.is_c12(null)), str(load("res://fps/v70/c12safe/c12safe.gd").on())])
++	rover.free(); c12.free(); pel.free()
++	quit(0)
+diff --git a/tests/v70c12safe/run.sh b/tests/v70c12safe/run.sh
+new file mode 100755
+index 00000000..637f2998
+--- /dev/null
++++ b/tests/v70c12safe/run.sh
+@@ -0,0 +1,10 @@
++#!/usr/bin/env bash
++# c12safe_v70 gauge. GODOT=path. PASS = 0 drbc12.gd script errors and answers rover false / c12 true / pelican false / null false.
++# Red: REACH_C12SAFE_V70=off tests/v70c12safe/run.sh -> 200+ errors, FAIL.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++o=$(timeout 120 "${GODOT:?GODOT=path}" --headless --path . --script res://tests/v70c12safe/ri_c12safe.gd 2>&1)
++n=$(echo "$o" | grep -c "drbc12.gd:")
++a=$(echo "$o" | grep "^C12 ")
++echo "$a"; echo "drbc12 script errors: $n"
++if [ "$n" = 0 ] && echo "$a" | grep -q "rover false c12 true pelican false null false"; then echo "C12SAFE PASS"; else echo "C12SAFE FAIL"; exit 1; fi

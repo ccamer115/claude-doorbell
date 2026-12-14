@@ -1,0 +1,835 @@
+diff --git a/client/front_door/tests_menu.gd b/client/front_door/tests_menu.gd
+index 09f4aee3..78e91d9e 100644
+--- a/client/front_door/tests_menu.gd
++++ b/client/front_door/tests_menu.gd
+@@ -2,7 +2,7 @@ extends RefCounted
+ ## V51 L6 MENU (R-P50-11, S-2026-10-23-V51): the main menu's TESTS list, and the runner that opens one.
+ ## THE ONLY READER of data/ui/tests_menu_v51.json. Presentation only (nothing in sim/ reads it).
+ ##
+-## One switch, `tests_menu_v51` (ON in its file; REACH_TESTS_MENU_V51=on|off for one process). OFF = X23's four-button
++## `tests_menu_v51` folded ON (fold batch 4; force_v50() is the put-back). OFF = X23's four-button
+ ## menu (NEW GAME / LOAD / SETTINGS / QUIT) exactly; X23's own switch (front_door_x23) still gates the whole door.
+ ##
+ ## HOW A ROW RUNS (D-V51-MENU-02). A row is a launch line: user args (`--scenario=...`, `--faction=...`) and env
+@@ -38,8 +38,6 @@ extends RefCounted
+ const ExportPathsV58 := preload("res://sim/v58/export_paths.gd")   # V58 SPLIT (friend_paths_v58)
+ const Config := preload("res://client/front_door/loader.gd")   # R7: the one reader of the data file
+ const V58 := preload("res://fps/v58/loader.gd")   # V58 TESTSCARDS (testscards_v58): the cards switch
+-const FLAG := "tests_menu_v51"
+-const ENV := "REACH_TESTS_MENU_V51"
+ const CHILD_MARK := "--from-tests"
+ ## V52 L8 UI (R-P51-8, G23): the grouped picture-card list, data/ui/tests_menu_v52.json. Always on (folded, was switch
+ ## `tests_menu_v52`, fold batch 3); only V51's put-back (force_v51) still shows V51's flat list.
+@@ -179,15 +177,9 @@ static func card_line_plain(row: Dictionary) -> String:
+ 	return j.substr(0, LINE_MAX - 3).strip_edges() + "..."
+ 
+ 
++## tests_menu_v51 folded (fold batch 4): always on; force_v50() (OLDMODEL/gauge put-back) still turns it off.
+ static func on() -> bool:
+-	if _forced_off:
+-		return false
+-	var env := OS.get_environment(ENV).strip_edges().to_lower()
+-	if env in ["0", "false", "off", "no"]:
+-		return false
+-	if env in ["1", "true", "on", "yes"]:
+-		return true
+-	return bool((doc().get("flags", {}) as Dictionary).get(FLAG, false))
++	return not _forced_off
+ 
+ 
+ ## Every row, in file order (the gauge reads placeholders too).
+diff --git a/client/hud/fleet_panel.gd b/client/hud/fleet_panel.gd
+index 8d94f42b..bcfeefc3 100644
+--- a/client/hud/fleet_panel.gd
++++ b/client/hud/fleet_panel.gd
+@@ -618,7 +618,7 @@ func pop_row() -> Dictionary:
+ 	return {}
+ 
+ 
+-const UiV52Notice := preload("res://client/hud/ui_v52/loader.gd")   ## V52 lane UI: over_command_pause_v52
++const UiV52Notice := preload("res://client/hud/ui_v52/loader.gd")   ## V52 lane UI: over_command_pause_v52 (folded; force_v51 put-back only)
+ const FleetInfoV551 := preload("res://sim/operational/fleetinfo_v551/loader.gd")   ## V551 FLEETINFO (G16, Q14 C): the "Over command" line in the panel, and no pop-up
+ const OVER_LINE_H_V551 := 22.0   ## V551 FLEETINFO: the over-command line's row in the admiral block
+ const UiIconsV52 := preload("res://client/hud/ui_icons.gd")   ## V52 lane UI: the order icons in the order buttons
+@@ -672,7 +672,7 @@ func _say(t: String, ok: bool) -> void:
+ 
+ func _process(dt: float) -> void:
+ 	_clock += dt
+-	if not (UiV52Notice.on("over_command_pause_v52") and view != null and bool(view.get("paused"))):
++	if not (not UiV52Notice._forced_v51 and view != null and bool(view.get("paused"))):
+ 		_notice_clock += dt
+ 	_v50_held_line()
+ 	if not _pending.is_empty() and view != null and view.sim != null and String(_pending["kind"]) == "x7":
+diff --git a/client/hud/ui_v52/bench_clean.gd b/client/hud/ui_v52/bench_clean.gd
+index 484fd1d8..3d77e0c0 100644
+--- a/client/hud/ui_v52/bench_clean.gd
++++ b/client/hud/ui_v52/bench_clean.gd
+@@ -12,11 +12,11 @@ extends RefCounted
+ 
+ const UiV52 := preload("res://client/hud/ui_v52/loader.gd")
+ const TestsV52 := preload("res://client/front_door/tests_menu.gd")
+-const FLAG := "bench_clean_v52"
+ 
+ 
++## bench_clean_v52 folded (fold batch 4): always on; only the V51 put-back (UiV52.force_v51(), a gauge control) turns it off.
+ static func on() -> bool:
+-	return UiV52.on(FLAG)
++	return not UiV52._forced_v51
+ 
+ 
+ ## "v50_bench_pirates" -> "bench pirates" (on); unchanged (off). Underscores become spaces either way.
+diff --git a/client/hud/ui_v52/loader.gd b/client/hud/ui_v52/loader.gd
+index 4ed4fe2f..72663c74 100644
+--- a/client/hud/ui_v52/loader.gd
++++ b/client/hud/ui_v52/loader.gd
+@@ -6,16 +6,14 @@ extends RefCounted
+ ##
+ ## One file, one switch per item (D-V52-01), each ON in the file where Costa ruled it, each OFF = V51 exactly:
+ ##   esc_menu_v52         REACH_ESC_MENU_V52          Esc in a real game: Resume, Settings, Save, Exit to main menu, Exit game (R-P51-7, G24)
+-##   over_command_pause_v52  REACH_OVER_COMMAND_PAUSE_V52  X7's over-command countdown pauses with the game (R-WOC-1)
+ ##   fleet_flag_hover_v52 REACH_FLEET_FLAG_HOVER_V52  a fleet-flag hover in the System View draws its card (R-WOC-1)
+-##   bench_clean_v52      REACH_BENCH_CLEAN_V52       bench headers say what they are; no over-command prompt on a bench; the log counts the Lucrehulk (V51 headaches)
++##   (folded, fold batch 4: over_command_pause_v52, bench_clean_v52 -- always on; force_v51() still puts V51 back for gauges)
+ ##   order_icons_v52      REACH_ORDER_ICONS_V52       UI-01's order icons in the fleet panel's order buttons (V49-ART-G7, R-WOC-4)
+ ## `force_v51()` puts every V51 behaviour back (OLDMODEL EXEMPT: client only); `reset()` clears it. Presentation only:
+ ## nothing in sim/ reads this file. Node-free, never `class_name`.
+ 
+ const PATH := "res://data/ui/ui_v52.json"
+-const FLAGS := ["esc_menu_v52", "over_command_pause_v52", "fleet_flag_hover_v52",
+-	"bench_clean_v52", "order_icons_v52"]
++const FLAGS := ["esc_menu_v52", "fleet_flag_hover_v52", "order_icons_v52"]
+ 
+ static var _doc: Dictionary = {}
+ static var _forced_v51: bool = false
+diff --git a/data/combat/weapon_table_v50.json b/data/combat/weapon_table_v50.json
+index 40c09d4b..1e2e305d 100644
+--- a/data/combat/weapon_table_v50.json
++++ b/data/combat/weapon_table_v50.json
+@@ -1,13 +1,11 @@
+ {
+   "_doc": "V50 lane WEAPONS (S-2026-10-20-V50, block L2; Costa R-V50K-9, R-P49-13): the weapon table switch. Read ONLY by sim/operational/weapons/weapon_table/loader.gd (WeaponTableV50, R7). The numbers live in the weapon files (data/weapons/*.json: range, damage a shot / dps x cycle, reload, role, damage_type); each changed file keeps V49's numbers in its own `v49` block, which HullLoader reads back over the file while this switch is off. Everything here is fiction (a video game: ranges, hit points and reload times in a simulation).",
+   "flags": {
+-    "weapon_table_v50": true
+   },
+   "_flag_doc": {
+     "weapon_table_v50": "ON (Costa R-V50K-9; every number PRELIMINARY, strike or change after playing V50: Handoff Documents/V50_WEAPON_TABLE_PRELIM_2026-10-20.md S5). OFF = V49 exactly: HullLoader.weapon()/weapon_json() read each weapon file's `v49` block over the file. REACH_WEAPON_TABLE_V50=on|off for one process (the balance bench flips it)."
+   },
+   "v49": {
+-    "_doc": "the put-back (OLDMODEL): V49 had the V46-V49 stand-in numbers in the weapon files",
+-    "weapon_table_v50": false
++    "_doc": "the put-back (OLDMODEL): V49 had the V46-V49 stand-in numbers in the weapon files"
+   }
+ }
+diff --git a/data/economy/salvage.json b/data/economy/salvage.json
+index b1c82d79..b8725267 100644
+--- a/data/economy/salvage.json
++++ b/data/economy/salvage.json
+@@ -5,7 +5,6 @@
+   "salvage_x15": true,
+   "tugs_v49": true,
+   "salvage_fx_v49": true,
+-  "tugs_home_v51": true,
+   "tug_route_v51": true,
+   "junk_slots_v52": true,
+   "wreck_zoom_v52": true,
+@@ -22,7 +21,6 @@
+    "junk_outline_v54": "V54 lane SALVAGE (L12; Costa E2 2 A, G-V53-SALVAGE-3): the junkyard rectangle's OUTLINE is drawn on the map (a dashed accent line round the rectangle at its real size, beside the yard, at every zoom) so the player can see where wrecks will be put down. Presentation only: it reads the yard's rectangle and writes nothing (client/render/junk_outline_v54.gd). Rides on junk_rect_v53. ON (ruled). Off = V53 exactly (no outline). REACH_JUNK_OUTLINE_V54=on|off for one process. SalvageData.force_v53_back(); OLDMODEL PUTBACK row."  },
+   "junk_rect_v53": true,
+   "cov_yard_l2_v53": true,
+-  "junk_station_v54": true,
+   "junk_outline_v54": true
+  },
+  "v47_1": {
+@@ -35,7 +33,6 @@
+  },
+  "v50": {
+   "_note": "V51 (S-2026-10-23-V51): the values that put V50 back (SalvageData.force_v50(); OLDMODEL's PUTBACK row).",
+-  "tugs_home_v51": false,
+   "tug_route_v51": false
+  },
+  "v51": {
+@@ -298,7 +295,6 @@
+  },
+  "v53": {
+   "_note": "V54 lane SALVAGE (S-2026-10-29-V54, L12): the values that put V53 back (SalvageData.force_v53_back(); OLDMODEL's PUTBACK row).",
+-  "junk_station_v54": false,
+   "junk_outline_v54": false
+  }
+ }
+diff --git a/data/ui/tests_menu_v51.json b/data/ui/tests_menu_v51.json
+index a21cde47..b42b1adb 100644
+--- a/data/ui/tests_menu_v51.json
++++ b/data/ui/tests_menu_v51.json
+@@ -1,11 +1,9 @@
+ {
+ 	"_doc": "V51 L6 MENU (R-P50-11): the main menu's TESTS list. Read only by client/front_door/tests_menu.gd. One row per review scenario; the game numbers the non-placeholder rows 1..N in file order. Row keys: id, title, judge, scenario, args, env, lane, placeholder, preview (see tests_menu.gd). The lead adds the other lanes' rows here at the fold (rows in each lane's NOTES); a row is a launch line: args are the game's own command line after --, env is set for that run only. A placeholder row (placeholder: true) is hidden in the game and printed PENDING by gauge MENUROUTE until its scenario exists; delete the key when it does.",
+ 	"flags": {
+-		"tests_menu_v51": true
+ 	},
+ 	"_flag_doc": "tests_menu_v51 / REACH_TESTS_MENU_V51=on|off: the TESTS entry (and START in place of NEW GAME) on the main menu. OFF = X23's menu exactly. front_door_x23 gates the whole front door.",
+ 	"v50": {
+-		"tests_menu_v51": false
+ 	},
+ 	"rows": [
+ 		{
+diff --git a/data/ui/ui_v52.json b/data/ui/ui_v52.json
+index 2a71d49a..eb3fe7c0 100644
+--- a/data/ui/ui_v52.json
++++ b/data/ui/ui_v52.json
+@@ -2,23 +2,17 @@
+ 	"_doc": "V52 lane UI (S-2026-10-25-V52, L8): the V52 UI switches and numbers. Read only by client/hud/ui_v52/loader.gd. Every flag has its own switch (D-V52-01); OFF = V51 exactly; each has an env override REACH_<FLAG UPPER>=on|off for one process. Numbers marked _guess are unratified (TUNING.md, V52 UI).",
+ 	"flags": {
+ 		"esc_menu_v52": true,
+-		"over_command_pause_v52": true,
+ 		"fleet_flag_hover_v52": true,
+-		"bench_clean_v52": true,
+ 		"order_icons_v52": true
+ 	},
+ 	"v51": {
+ 		"esc_menu_v52": false,
+-		"over_command_pause_v52": false,
+ 		"fleet_flag_hover_v52": false,
+-		"bench_clean_v52": false,
+ 		"order_icons_v52": false
+ 	},
+ 	"_flag_doc": {
+ 		"esc_menu_v52": "Esc in a real game: Resume, Settings, Save, Exit to main menu, Exit game; both exits ask 'Save first?' (Save / Don't save / Cancel). In a Tests child the one exit quits straight to the menu. OFF = V51's menu (EXIT GAME, RESTART, SAVE, LOAD, SETTINGS).",
+-		"over_command_pause_v52": "X7's over-command countdown stops while the game is paused. OFF = V51 (it ran on).",
+ 		"fleet_flag_hover_v52": "Hovering a fleet flag in the System View draws its card. OFF = V51 (no card on hover).",
+-		"bench_clean_v52": "Bench headers read 'BENCH' + the scenario, not 'V50 BENCH'; no over-command prompt on a bench; the battle log counts the Lucrehulk as lost. OFF = V51.",
+ 		"order_icons_v52": "UI-01's eight order icons in the fleet panel's order buttons; kyber and forerunner_material keys bound for the stockpile line. OFF = V51 (words only)."
+ 	},
+ 	"numbers": {
+diff --git a/data/v65/hud2/hud2.json b/data/v65/hud2/hud2.json
+index b070af60..41721cac 100644
+--- a/data/v65/hud2/hud2.json
++++ b/data/v65/hud2/hud2.json
+@@ -1,7 +1,6 @@
+ {
+  "_comment": "V65 HUD2 (S-2026-11-25-V65): Astra's FMX-02 Stage 2 r01 HUD art bound onto the V64 unified HUD, one switchable piece at a time. Read only by fps/v65/hud2/loader.gd. Fiction (a video game). Numbers marked GUESS are unratified.",
+  "flags": {
+-  "hud2_v65": true
+  },
+  "values": {
+   "art_root": "res://assets/official/Shared/ui/fmx02_hud/v1/",
+diff --git a/data/v70/dupkeys.json b/data/v70/dupkeys.json
+index a24d80a5..07a04274 100644
+--- a/data/v70/dupkeys.json
++++ b/data/v70/dupkeys.json
+@@ -160,14 +160,12 @@
+    "why": "different settings sharing a name: v58/fixnight.json read by fps/v58/loader.gd, sim/v58/loader_sim.gd; v67/cmdloop.json read by fps/v67/cmdloop/cmdloop.gd; v69/bayexit.json read by fps/v69/bayexit/bayexit.gd"
+   },
+   "values.art_root": {
+-   "class": "layer",
++   "class": "meaning",
+    "files": [
+     "data/v64/feel/feel.json",
+     "data/v65/hud2/hud2.json"
+    ],
+-   "over": "data/v65/hud2/hud2.json",
+-   "switch": "hud2_v65",
+-   "why": "FMX-02 HUD art root replaces FMX-01's while hud2 is ON"
++   "why": "FMX-01 art root (data/v64/feel, its own reader) vs FMX-02 HUD art root (data/v65/hud2, read by fps/v65/hud2/loader.gd); hud2_v65 folded ON in fold batch 4, so the hud2 reader always uses its own root"
+   },
+   "values.blowup_above_mps": {
+    "class": "layer",
+@@ -1032,4 +1030,4 @@
+    "why": "Rock draw end distance base, 900 m in both: rockcell (ON) and rockfade (the fallback when rockcell is off). Keep them equal."
+   }
+  }
+-}
+\ No newline at end of file
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 425768be..89ab1e88 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -560,15 +560,6 @@
+     "data/ui/ui_v50.json"
+    ]
+   },
+-  "bench_clean_v52": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 52,
+-   "default": true,
+-   "expires": 55,
+-   "files": [
+-    "data/ui/ui_v52.json"
+-   ]
+-  },
+   "bench_threaded_v53": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 53,
+@@ -3820,15 +3811,6 @@
+     "data/v69/hoverweight.json"
+    ]
+   },
+-  "hud2_v65": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 65,
+-   "default": true,
+-   "expires": 68,
+-   "files": [
+-    "data/v65/hud2/hud2.json"
+-   ]
+-  },
+   "hud_clock_v58": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 58,
+@@ -4171,15 +4153,6 @@
+     "data/economy/salvage.json"
+    ]
+   },
+-  "junk_station_v54": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 54,
+-   "default": true,
+-   "expires": 57,
+-   "files": [
+-    "data/economy/salvage.json"
+-   ]
+-  },
+   "kerel_floor_v62": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 62,
+@@ -4982,15 +4955,6 @@
+     "data/interdict/interdictor_x9.json"
+    ]
+   },
+-  "over_command_pause_v52": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 52,
+-   "default": true,
+-   "expires": 55,
+-   "files": [
+-    "data/ui/ui_v52.json"
+-   ]
+-  },
+   "over_command_v551": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 55,
+@@ -7214,15 +7178,6 @@
+     "data/v59/feelb2.json"
+    ]
+   },
+-  "tests_menu_v51": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 51,
+-   "default": true,
+-   "expires": 54,
+-   "files": [
+-    "data/ui/tests_menu_v51.json"
+-   ]
+-  },
+   "tests_menu_v53": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 53,
+@@ -7604,15 +7559,6 @@
+     "data/economy/salvage.json"
+    ]
+   },
+-  "tugs_home_v51": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 51,
+-   "default": true,
+-   "expires": 54,
+-   "files": [
+-    "data/economy/salvage.json"
+-   ]
+-  },
+   "tugs_v49": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 49,
+@@ -8333,15 +8279,6 @@
+     "data/merge02/merge02.json"
+    ]
+   },
+-  "weapon_table_v50": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 50,
+-   "default": true,
+-   "expires": 53,
+-   "files": [
+-    "data/combat/weapon_table_v50.json"
+-   ]
+-  },
+   "wfxshare_v66": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 66,
+diff --git a/fps/v65/hud2/loader.gd b/fps/v65/hud2/loader.gd
+index 7c1092d6..4f105b12 100644
+--- a/fps/v65/hud2/loader.gd
++++ b/fps/v65/hud2/loader.gd
+@@ -1,5 +1,5 @@
+ ## V65 HUD2 (S-2026-11-25-V65): the one reader of data/v65/hud2/hud2.json and of the per-piece NOW / NEW choices. Fiction (a video game).
+-## Switch: hud2_v65 (env REACH_HUD2_V65=on|off). OFF = the V64 unified HUD exactly (nothing here is called or drawn).
++## hud2_v65 folded ON (fold batch 4). H2L.control_off (gauges only) = the V64 unified HUD exactly (nothing here is called or drawn).
+ ## A piece is drawn from FMX-02 art only while: hud2_v65 is on, feel_v64 is on, the HUD style is "unified" (the Insert A/B's STAGE 2 is today's HUD whole), and the piece's choice is NEW.
+ ## Choice order for a piece: env REACH_HUD2_<ID>=new|now (gauges), else fps_settings.cfg [feel2] <id> (the Esc > Settings > HUD pieces row writes it), else the data default.
+ ## The four trial pieces (reticle, announce, objective, warning) default to NOW.
+@@ -12,7 +12,6 @@ const FB := preload("res://fps/v64/feel/feel_bus.gd")
+ static var _doc: Dictionary = {}
+ static var _loaded := false
+ static var _choice: Dictionary = {}   ## id -> "new" | "now" (cfg and data only; the env is read each call, it is cheap)
+-static var _flag := -1
+ 
+ 
+ static func _read() -> Dictionary:
+@@ -26,16 +25,12 @@ static func _read() -> Dictionary:
+ 	return _doc
+ 
+ 
++## hud2_v65 folded (fold batch 4): always on. control_off is the gauges' put-back (the V64 HUD); never set in the game.
++static var control_off := false
++
++
+ static func flag() -> bool:
+-	if _flag < 0:
+-		var env := OS.get_environment("REACH_HUD2_V65").to_lower()
+-		if env == "off":
+-			_flag = 0
+-		elif env == "on":
+-			_flag = 1
+-		else:
+-			_flag = 1 if bool((_read().get("flags", {}) as Dictionary).get("hud2_v65", false)) else 0
+-	return _flag == 1
++	return not control_off
+ 
+ 
+ static func value(key: String, def = null):
+@@ -122,4 +117,3 @@ static func reset() -> void:
+ 	_choice.clear()
+ 	_loaded = false
+ 	_doc = {}
+-	_flag = -1
+diff --git a/sim/operational/salvage/loader.gd b/sim/operational/salvage/loader.gd
+index a287036b..9fafc319 100644
+--- a/sim/operational/salvage/loader.gd
++++ b/sim/operational/salvage/loader.gd
+@@ -158,10 +158,9 @@ static func art_v49() -> Dictionary:
+ ## Two switches beside the V49 pair, in the same file's `flags` (D-V51-01): `tugs_home_v51` (R-T7-9: a threatened tug
+ ## retreats toward its own salvage yard, bending a little round enemies; replaces the weapon-range flee radius) and
+ ## `tug_route_v51` (R-P50-6, shots 03 and 04: tugs route round big hulls and loose pieces). Off = V50 exactly.
+-## Env REACH_TUGS_HOME_V51 / REACH_TUG_ROUTE_V51. The behaviour is in home_v51.gd; this file only answers "on?".
++## Env REACH_TUG_ROUTE_V51 (tugs_home_v51 folded in fold batch 4: always on; force_v51/force_v50 remain as put-backs). The behaviour is in home_v51.gd; this file only answers "on?".
+ const FLAG_HOME := "tugs_home_v51"
+ const FLAG_ROUTE := "tug_route_v51"
+-const ENV_HOME := "REACH_TUGS_HOME_V51"
+ const ENV_ROUTE := "REACH_TUG_ROUTE_V51"
+ ## NEGATIVE CONTROLS (tests/v51 only; never set in the game)
+ static var control_v50_flee: bool = false      ## NOWANDER: V50's flee rule (the weapon-range flee radius, a run point when home is inside it)
+@@ -170,7 +169,7 @@ static var control_v50_path: bool = false      ## TUGREACH: V50's pathing (strai
+ 
+ ## R-T7-9 on? (needs the V49 tug rules: they carry the flee state it builds on)
+ static func home_v51_on() -> bool:
+-	return tugs_on() and _flag_v49(FLAG_HOME, ENV_HOME) and not control_v50_flee
++	return tugs_on() and bool(_v49.get(FLAG_HOME, true)) and not control_v50_flee   ## tugs_home_v51 folded (fold batch 4): on unless a put-back forced it
+ 
+ 
+ ## R-P50-6 on?
+@@ -290,10 +289,9 @@ static func clear_v53_controls() -> void:
+ ## Two switches in the same file's `flags` (D-V54-01). `junk_station_v54` (Costa E2 2 A, G-V53-SALVAGE-7): the junkyard rectangle's derived floor counts the
+ ## STN-01 station and yard wreck pieces too (data/deaths/stn01), so an empty rectangle takes the largest station chunk (about 7.9 x 5.9 km). `junk_outline_v54`
+ ## (G-V53-SALVAGE-3): the rectangle's outline is drawn (client/render/junk_outline_v54.gd; presentation only). Both ride on `junk_rect_v53`. Off = V53 exactly.
+-## Env REACH_JUNK_STATION_V54 / REACH_JUNK_OUTLINE_V54.
++## Env REACH_JUNK_OUTLINE_V54 (junk_station_v54 folded in fold batch 4: always on; force_v54/force_v53_back remain as put-backs).
+ const FLAG_STATION := "junk_station_v54"
+ const FLAG_OUTLINE := "junk_outline_v54"
+-const ENV_STATION := "REACH_JUNK_STATION_V54"
+ const ENV_OUTLINE := "REACH_JUNK_OUTLINE_V54"
+ ## NEGATIVE CONTROLS (tests/v54 only; never set in the game)
+ static var control_ship_only: bool = false     ## JUNKSTN: V53's ship-only list (the station chunks not counted)
+@@ -302,7 +300,7 @@ static var control_no_outline: bool = false    ## JUNKDRAW: no outline is drawn
+ 
+ ## Does the rectangle's floor count the station wreck pieces? (rides on the rectangle; a station that leaves no pieces adds nothing, junk_rect_v53's floor_sides())
+ static func station_v54_on() -> bool:
+-	return rect_on() and _flag_v49(FLAG_STATION, ENV_STATION) and not control_ship_only
++	return rect_on() and bool(_v49.get(FLAG_STATION, true)) and not control_ship_only   ## junk_station_v54 folded (fold batch 4): on unless a put-back forced it
+ 
+ 
+ ## Is the rectangle's outline drawn?
+diff --git a/sim/operational/weapons/weapon_table/loader.gd b/sim/operational/weapons/weapon_table/loader.gd
+index 9a70764c..bc0f1dce 100644
+--- a/sim/operational/weapons/weapon_table/loader.gd
++++ b/sim/operational/weapons/weapon_table/loader.gd
+@@ -10,12 +10,10 @@ extends RefCounted
+ ## table changed carries a `v49` block with V49's verbatim values (a null value = the key was absent in V49). While
+ ## the switch is OFF, `overlay()` reads that block back over the file, so OFF is V49 exactly. HullLoader calls it in
+ ## weapon() and weapon_json() (the only two places a weapon file is parsed for the sim).
+-## Switch `weapon_table_v50` (ON in its file; REACH_WEAPON_TABLE_V50=on|off for one process).
++## weapon_table_v50 folded (fold batch 4): always on; force_v49()/force() remain as gauge put-backs (never in the game).
+ ## No RNG. sim/ only: no Node references (R1).
+ 
+ const PATH := "res://data/combat/weapon_table_v50.json"
+-const FLAG := "weapon_table_v50"
+-const ENV := "REACH_WEAPON_TABLE_V50"
+ 
+ static var _doc: Dictionary = {}
+ static var _on: bool = false
+@@ -36,12 +34,7 @@ static func doc() -> Dictionary:
+ 		_doc = d if d is Dictionary else {"flags": {}}
+ 		if not (_doc.get("flags", null) is Dictionary):
+ 			_doc["flags"] = {}
+-		var env := OS.get_environment(ENV).strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			(_doc["flags"] as Dictionary)[FLAG] = true
+-		elif env in ["off", "0", "false"]:
+-			(_doc["flags"] as Dictionary)[FLAG] = false
+-		_on = bool((_doc["flags"] as Dictionary).get(FLAG, false))
++		_on = true
+ 		_read = true
+ 	_lock.unlock()
+ 	return _doc
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index 379c2d59..bd713718 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -90,7 +90,7 @@ const PUTBACK := [
+ 	# V49 lane SALVAGE (S-2026-10-18-V49, B7): the tug fixes (R-P48-14, 16, 17) and the SAL-02 / FX-06 C binding, same file, its `v48` block
+ 	{"keys": ["tugs_v49", "salvage_fx_v49"], "reader": "res://sim/operational/salvage/loader.gd", "back": "force_v48", "reset": "reset"},
+ 	# V51 lane SALVAGE (S-2026-10-23-V51, L3): tugs retreat to their yard (R-T7-9) and route round hulls and loose pieces (R-P50-6), same file, its `v50` block
+-	{"keys": ["tugs_home_v51", "tug_route_v51"], "reader": "res://sim/operational/salvage/loader.gd", "back": "force_v50", "reset": "reset"},
++	{"keys": ["tug_route_v51"], "reader": "res://sim/operational/salvage/loader.gd", "back": "force_v50", "reset": "reset"},
+ 	# V52 lane SALVAGE (S-2026-10-25-V52, L6): the junkyard's 5 drop-off slots (R-P51-16, sim) and delivered pieces at zoom (R-P51-15, presentation), same file, its `v51` block
+ 	{"keys": ["junk_slots_v52", "wreck_zoom_v52"], "reader": "res://sim/operational/salvage/loader.gd", "back": "force_v51_back", "reset": "reset"},
+ 	# V53 lane TRAVEL (S-2026-10-28-V53, L4): the turn-back bug, facing first and attack jumps, data/movement/travel_v53.json `v52` block. A battle replay
+@@ -120,7 +120,7 @@ const PUTBACK := [
+ 	# V53 lane SALVAGE (S-2026-10-28-V53, L11): the junkyard rectangle (R-T10-8, R-T10-9) over the V52 slots and the Covenant salvage yard L2 (PR-B3, G33), same file, its `v52` block
+ 	{"keys": ["junk_rect_v53", "cov_yard_l2_v53"], "reader": "res://sim/operational/salvage/loader.gd", "back": "force_v52_back", "reset": "reset"},
+ 	# V54 lane SALVAGE (S-2026-10-29-V54, L12): the rectangle counts station wreck pieces (G-V53-SALVAGE-7) and its outline is drawn (G-V53-SALVAGE-3), same file, its `v53` block
+-	{"keys": ["junk_station_v54", "junk_outline_v54"], "reader": "res://sim/operational/salvage/loader.gd", "back": "force_v53_back", "reset": "reset"},
++	{"keys": ["junk_outline_v54"], "reader": "res://sim/operational/salvage/loader.gd", "back": "force_v53_back", "reset": "reset"},
+ 	# X14 (S-2026-10-14-X14): the faction shields (data/shields/x14.json `v46` block). Presentation only:
+ 	# nothing in sim/ reads it (PAINTONLY), so the replays cannot move; the row is the put-back the
+ 	# kickoff asked for. Off = V46's box outline exactly.
+@@ -196,8 +196,6 @@ const PUTBACK := [
+ 	{"keys": ["morale_floors_v49"], "reader": "res://sim/operational/admirals/morale_floors/loader.gd", "back": "force_v48", "reset": "reset"},
+ 	# V50 B1 (lead, S-2026-10-20-V50): the range plumbing (R-V50K-9), data/combat/range_v50.json `v49` block (a replay CAN see it once a term exists; with no term it reads the raw range)
+ 	{"keys": ["range_v50"], "reader": "res://sim/operational/weapons/range/loader.gd", "back": "force_v49", "reset": "reset"},
+-	# V50 lane WEAPONS (S-2026-10-20-V50, L2): the weapon table (R-V50K-9), data/combat/weapon_table_v50.json; every changed weapon file's `v49` block is V49's numbers (a replay CAN see it: range, shot, reload of the MACs and guns)
+-	{"keys": ["weapon_table_v50"], "reader": "res://sim/operational/weapons/weapon_table/loader.gd", "back": "force_v49", "reset": "reset"},
+ 	# V50 lane BATTLE (S-2026-10-20-V50, L1): hold and fire (R-P49-9, R-V50K-1), data/combat/hold_v50.json `v49` block (a replay CAN see it: off = V49's legs, anchors and come-about)
+ 	{"keys": ["hold_fire_v50"], "reader": "res://sim/operational/ai/hold_fire/loader.gd", "back": "force_v49", "reset": "reset"},
+ 	{"keys": ["swing_late_v51"], "reader": "res://sim/operational/ai/hold_fire/loader.gd", "back": "force_v50_swing", "reset": "reset"},   ## V51 L2: a broadside hull swings to its aspect only inside the band (off = V50's early swing); the replays CAN see it
+@@ -383,7 +381,7 @@ const EXEMPT := [
+ 	{"keys": ["ship_panel_v50", "belt_box_v50"],
+ 		"why": "V50 lane FIXES the ship panel at 75 % and the belt's box (data/ui/ui_v50.json): presentation only, read by client/hud/ui_v50/config.gd; nothing in sim/ reads it, so no replay can see it (off = V49 exactly: force_v49(); SHIPPANEL50's OFF arm, RINGBOX's V49 arm)"},
+ 	# V51 lane MENU (S-2026-10-23-V51, L6; R-P50-11, R-T7-15): the front door (X23, adopted) and what L6 added to it
+-	{"keys": ["front_door_x23", "tests_menu_v51"],
++	{"keys": ["front_door_x23"],
+ 		"why": "V51 L6 MENU the front door (data/ui/front_door_x23.json, X23 adopted; data/ui/tests_menu_v51.json; data/ui/halo_quotes_v51.json): client entry routing and menu screens, read by client/front_door/*.gd and client/app.gd; nothing in sim/ reads them, so no replay can see them (off = V50's no-argument opening: REACH_FRONT_DOOR_X23=off; Tests.force_v50() and Quotes.force_v50() put back X23's menu and faction screen; MENUROUTE's MENU arm and STARTROUTE's QUOTE arm prove the off paths)"},
+ 	# V52 lane DEATHS (S-2026-10-25-V52, L7; R-V52K-5): CIS-03's death kits and deck explosions
+ 	{"keys": ["cis_death_kits_cis03", "cis_deck_explosions_cis03"],
+@@ -403,7 +401,7 @@ const EXEMPT := [
+ 	# V55 lane FIXES (S-2026-10-30-V55, L9; items 3, 9, 10): Esc on the galaxy map, the bench's rotate handle, the Epoch silhouettes, the V55 Tests list
+ 	{"keys": ["silhouette_v55", "tests_menu_v55"],
+ 		"why": "V55 L9 FIXES (data/ui/ui_v55.json, data/ui/tests_menu_v55.json): the Esc menu's layer going back to the end of the root after an app restart (client/hud/esc_menu.gd), the bench's rotate handle taking a press while a row is armed (client/bench/arena/placer.gd), the shield canopy bridge replacing a node made for another hull (client/shields/x14_bridge.gd) and the V55 Tests list are client presentation and input, read by client/hud/ui_v55/loader.gd and client/front_door/loader.gd; nothing in sim/ reads them, so no replay can see them (off = V54: UiV55.force_v54() and Tests.force_v54(); ESCGALAXY's OFF arm, ROTHANDLE's and NOSILHOUETTE's v54 controls and TESTSV55's OFF arm prove the off paths)"},
+-	{"keys": ["esc_menu_v52", "over_command_pause_v52", "fleet_flag_hover_v52", "bench_clean_v52", "order_icons_v52"],
++	{"keys": ["esc_menu_v52", "fleet_flag_hover_v52", "order_icons_v52"],
+ 		"why": "V52 L8 UI (data/ui/tests_menu_v52.json, data/ui/ui_v52.json): the grouped Tests cards, the Esc menu rows, the ship box's hull number, the focus order's flash, the over-command clock, the fleet-flag hover card, the bench headers/log and the order icons are client presentation, read by client/front_door/tests_menu.gd and client/hud/ui_v52/loader.gd; nothing in sim/ reads them, so no replay can see them (off = V51: Tests.force_v51() and UiV52.force_v51(); TESTSGROUPS' OFF arm, ESCROUTE's ROWS arm, HULLNUM's OFF arm, FOCUSFLASH's control and UIFIXES' control prove the off paths)"},
+ 	# V53 lane SANDBOX (L1) also wrote a row for balance_bench_x28 / defence_pivot_x28i2 / defence_orders_x28i2; the lead kept D-V53-11's rows above (one row per key).
+ 	{"keys": ["arc_groups_v53", "dev_view_v53", "space_pause_v53", "no_keep_v53"],
+@@ -821,7 +819,7 @@ const EXEMPT := [
+ 		"why": "V64 first-person lanes BOUND, DETFIX, FALLFIX, PATHFIX, GUNS, FEEL2H, FEEL2R (data/v64/bound.json, detfix.json, fallfix.json, pathfix.json, guns/, vitals/, radar/; read by fps/v64/): the first-person bounding code, the sim eye and event flush for a moving player, the p607 landing snap, the zone-link crossing, the final guns, shield / health / heat and the hexagon radar; nothing in sim/ or client/ reads them, no battle replay runs them (all off = V63, REACH_<NAME>=off; the shield-off hash run in V64_HASH_EVENTS.md)"},
+ 	{"keys": ["feel_v64", "feelshield_v64", "feelrange_v64", "feelart_v64", "reload_class_v64", "firstshot_v64", "hostilered_v64", "vrecoil_v64", "impact3d_v64", "sndtail_v64", "craftfx_v64"],
+ 		"why": "V64 FEEL1, WFX (data/v64/feel/feel.json, hostile.json, wfx.json; read by fps/v64/feel/, client/v64/hostile/loader.gd, fps/v64/wfx/): the unified feel HUD and sounds, hostile red in the commander view (client/v64/hostile/loader.gd: a colour only), vehicle recoil, 3D impacts, sound tails; presentation only, nothing in sim/ reads them (off = V63: REACH_<NAME>=off)"},
+-	{"keys": ["flyfeel_v65", "hud2_v65"],
++	{"keys": ["flyfeel_v65"],
+ 		"why": "V65 FLYFEEL, HUD2 (data/v65/flyfeel/profiles.json, data/v65/hud2/hud2.json): the flying feel profile and the second HUD pass; first-person presentation, no sim/ reader, no battle replay runs them (off = V64: REACH_FLYFEEL_V65=off, REACH_HUD2_V65=off)"},
+ 	{"keys": ["simlod_v65", "meshlod_v65"],
+ 		"why": "V65 LOD (data/v65/lod/lod.json, read by fps/v65/lod/loader.gd): meshlod sets visibility ranges on a vehicle's drawn meshes (the first-person vehicle sites and, as a presentation call only, client/view3d_m01 and client/merge02/wave_view_m02.gd); simlod (ships OFF) thins first-person soldiers' thinking when far from every player. No battle-replay code in sim/ reads either (grep of sim/ for the flag names and the loader: none); off = V64: REACH_MESHLOD_V65=off, REACH_SIMLOD_V65=off"},
+diff --git a/tests/v65/hud2/draw.gd b/tests/v65/hud2/draw.gd
+index ad1d0b0c..82f57278 100644
+--- a/tests/v65/hud2/draw.gd
++++ b/tests/v65/hud2/draw.gd
+@@ -2,7 +2,7 @@
+ ## For each piece (spot and objective need a spotted enemy and the Spirit's objectives: judged by HUD2BIND and the contact sheets, listed below as NOT RUN): set the choice, trigger the
+ ## event (a hit from the side, a feed row, a medal, a warning notice, the spot key's answer text), wait frames, and read draw.gd's per-piece frame counter.
+ ## PASS: NEW draws at least one frame, NOW draws none, for every piece listed. The counters are the draw module's own (drawn[piece]), bumped only when a texture was blitted.
+-## Controls (each must go RED): preevent (a feed row is on screen in the idle arm), off (REACH_HUD2_V65=off), stage2 (the Insert A/B's STAGE 2 style: today's HUD whole, no piece draws).
++## Controls (each must go RED): preevent (a feed row is on screen in the idle arm), off (H2L.control_off: the V64 HUD), stage2 (the Insert A/B's STAGE 2 style: today's HUD whole, no piece draws).
+ ## Usage: --headless --script res://tests/v65/hud2/draw.gd -- [--control=off|stage2]   (export REACH_SETTINGS_DIR)
+ extends SceneTree
+ 
+@@ -26,7 +26,7 @@ func _initialize() -> void:
+ 		quit(1)
+ 		return
+ 	if control == "off":
+-		OS.set_environment("REACH_HUD2_V65", "off")
++		H2L.control_off = true
+ 	if control == "stage2":
+ 		OS.set_environment("REACH_FEEL_HUD_STYLE", "stage2")
+ 	H2L.reset()
+diff --git a/tests/v65/hud2/toggle.gd b/tests/v65/hud2/toggle.gd
+index 0e5a562a..8e739caf 100644
+--- a/tests/v65/hud2/toggle.gd
++++ b/tests/v65/hud2/toggle.gd
+@@ -3,7 +3,7 @@
+ ## Esc opens the one menu, a click on SETTINGS, a click on "HUD pieces", then for every piece a click on its row. PASS: the page opens; each row exists; one click flips the piece's choice
+ ## (NEW <-> NOW) and H2L.active(piece) follows it (active needs the unified style); it is saved in fps_settings.cfg [feel2]; a second click restores it; the four trial pieces start NOW;
+ ## BACK returns to Settings; Esc closes the menu. A piece's own draw is judged by HUD2DRAW, not here.
+-## Controls (each must go RED): off (REACH_HUD2_V65=off: no rows, nothing to click), noesc (the Esc key never reaches the menu).
++## Controls (each must go RED): off (H2L.control_off: no rows, nothing to click), noesc (the Esc key never reaches the menu).
+ ## Usage: --headless --script res://tests/v65/hud2/toggle.gd -- [--control=off|noesc]   (export REACH_SETTINGS_DIR)
+ extends SceneTree
+ 
+@@ -27,7 +27,7 @@ func _initialize() -> void:
+ 		quit(1)
+ 		return
+ 	if control == "off":
+-		OS.set_environment("REACH_HUD2_V65", "off")
++		H2L.control_off = true
+ 		H2L.reset()
+ 	# set-up: the gauge's own settings start from the data defaults and the unified style
+ 	var c := ConfigFile.new()
+diff --git a/tests/v70fold4/red/bench_clean_v52.patch b/tests/v70fold4/red/bench_clean_v52.patch
+new file mode 100644
+index 00000000..04d7b15d
+--- /dev/null
++++ b/tests/v70fold4/red/bench_clean_v52.patch
+@@ -0,0 +1,12 @@
++diff --git a/client/hud/ui_v52/bench_clean.gd b/client/hud/ui_v52/bench_clean.gd
++--- a/client/hud/ui_v52/bench_clean.gd
+++++ b/client/hud/ui_v52/bench_clean.gd
++@@ -16,7 +16,7 @@
++ 
++ ## bench_clean_v52 folded (fold batch 4): always on; only the V51 put-back (UiV52.force_v51(), a gauge control) turns it off.
++ static func on() -> bool:
++-	return not UiV52._forced_v51
+++	return false
++ 
++ 
++ ## "v50_bench_pirates" -> "bench pirates" (on); unchanged (off). Underscores become spaces either way.
+diff --git a/tests/v70fold4/red/hud2_v65.patch b/tests/v70fold4/red/hud2_v65.patch
+new file mode 100644
+index 00000000..1bf97268
+--- /dev/null
++++ b/tests/v70fold4/red/hud2_v65.patch
+@@ -0,0 +1,12 @@
++diff --git a/fps/v65/hud2/loader.gd b/fps/v65/hud2/loader.gd
++--- a/fps/v65/hud2/loader.gd
+++++ b/fps/v65/hud2/loader.gd
++@@ -30,7 +30,7 @@
++ 
++ 
++ static func flag() -> bool:
++-	return not control_off
+++	return false
++ 
++ 
++ static func value(key: String, def = null):
+diff --git a/tests/v70fold4/red/junk_station_v54.patch b/tests/v70fold4/red/junk_station_v54.patch
+new file mode 100644
+index 00000000..242fd85b
+--- /dev/null
++++ b/tests/v70fold4/red/junk_station_v54.patch
+@@ -0,0 +1,12 @@
++diff --git a/sim/operational/salvage/loader.gd b/sim/operational/salvage/loader.gd
++--- a/sim/operational/salvage/loader.gd
+++++ b/sim/operational/salvage/loader.gd
++@@ -300,7 +300,7 @@
++ 
++ ## Does the rectangle's floor count the station wreck pieces? (rides on the rectangle; a station that leaves no pieces adds nothing, junk_rect_v53's floor_sides())
++ static func station_v54_on() -> bool:
++-	return rect_on() and bool(_v49.get(FLAG_STATION, true)) and not control_ship_only   ## junk_station_v54 folded (fold batch 4): on unless a put-back forced it
+++	return rect_on() and false and not control_ship_only   ## junk_station_v54 folded (fold batch 4): on unless a put-back forced it
++ 
++ 
++ ## Is the rectangle's outline drawn?
+diff --git a/tests/v70fold4/red/over_command_pause_v52.patch b/tests/v70fold4/red/over_command_pause_v52.patch
+new file mode 100644
+index 00000000..fa1832e2
+--- /dev/null
++++ b/tests/v70fold4/red/over_command_pause_v52.patch
+@@ -0,0 +1,12 @@
++diff --git a/client/hud/fleet_panel.gd b/client/hud/fleet_panel.gd
++--- a/client/hud/fleet_panel.gd
+++++ b/client/hud/fleet_panel.gd
++@@ -672,7 +672,7 @@
++ 
++ func _process(dt: float) -> void:
++ 	_clock += dt
++-	if not (not UiV52Notice._forced_v51 and view != null and bool(view.get("paused"))):
+++	if not (false and view != null and bool(view.get("paused"))):
++ 		_notice_clock += dt
++ 	_v50_held_line()
++ 	if not _pending.is_empty() and view != null and view.sim != null and String(_pending["kind"]) == "x7":
+diff --git a/tests/v70fold4/red/tests_menu_v51.patch b/tests/v70fold4/red/tests_menu_v51.patch
+new file mode 100644
+index 00000000..f898649c
+--- /dev/null
++++ b/tests/v70fold4/red/tests_menu_v51.patch
+@@ -0,0 +1,12 @@
++diff --git a/client/front_door/tests_menu.gd b/client/front_door/tests_menu.gd
++--- a/client/front_door/tests_menu.gd
+++++ b/client/front_door/tests_menu.gd
++@@ -179,7 +179,7 @@
++ 
++ ## tests_menu_v51 folded (fold batch 4): always on; force_v50() (OLDMODEL/gauge put-back) still turns it off.
++ static func on() -> bool:
++-	return not _forced_off
+++	return false
++ 
++ 
++ ## Every row, in file order (the gauge reads placeholders too).
+diff --git a/tests/v70fold4/red/tugs_home_v51.patch b/tests/v70fold4/red/tugs_home_v51.patch
+new file mode 100644
+index 00000000..0c1e41a0
+--- /dev/null
++++ b/tests/v70fold4/red/tugs_home_v51.patch
+@@ -0,0 +1,12 @@
++diff --git a/sim/operational/salvage/loader.gd b/sim/operational/salvage/loader.gd
++--- a/sim/operational/salvage/loader.gd
+++++ b/sim/operational/salvage/loader.gd
++@@ -169,7 +169,7 @@
++ 
++ ## R-T7-9 on? (needs the V49 tug rules: they carry the flee state it builds on)
++ static func home_v51_on() -> bool:
++-	return tugs_on() and bool(_v49.get(FLAG_HOME, true)) and not control_v50_flee   ## tugs_home_v51 folded (fold batch 4): on unless a put-back forced it
+++	return tugs_on() and false and not control_v50_flee   ## tugs_home_v51 folded (fold batch 4): on unless a put-back forced it
++ 
++ 
++ ## R-P50-6 on?
+diff --git a/tests/v70fold4/red/weapon_table_v50.patch b/tests/v70fold4/red/weapon_table_v50.patch
+new file mode 100644
+index 00000000..71421cfc
+--- /dev/null
++++ b/tests/v70fold4/red/weapon_table_v50.patch
+@@ -0,0 +1,12 @@
++diff --git a/sim/operational/weapons/weapon_table/loader.gd b/sim/operational/weapons/weapon_table/loader.gd
++--- a/sim/operational/weapons/weapon_table/loader.gd
+++++ b/sim/operational/weapons/weapon_table/loader.gd
++@@ -34,7 +34,7 @@
++ 		_doc = d if d is Dictionary else {"flags": {}}
++ 		if not (_doc.get("flags", null) is Dictionary):
++ 			_doc["flags"] = {}
++-		_on = true
+++		_on = false
++ 		_read = true
++ 	_lock.unlock()
++ 	return _doc
+diff --git a/tests/v70fold4/reds.sh b/tests/v70fold4/reds.sh
+new file mode 100644
+index 00000000..91512c7a
+--- /dev/null
++++ b/tests/v70fold4/reds.sh
+@@ -0,0 +1,20 @@
++#!/bin/bash
++# R2K fold batch 4 (CRV17C/Q14R5/U10): the planted reds of the 7 folded switches.
++# Each row of reds.tsv names a switch and its own gauge (a gauge arg after '@'). For each row this script applies
++# red/<switch>.patch (the switch's old OFF path planted as a defect), runs the gauge, expects it to FAIL, and reverts.
++# Run from the tree root:  bash tests/v70fold4/reds.sh [godot]   (default: godot on PATH)
++# Exit 0 = every red seen failing; 1 = a red passed (the gauge is blind) or a patch did not apply.
++G=${1:-godot}; cd "$(dirname "$0")/../.."
++bad=0
++while IFS=$'\t' read -r sw t; do
++  [ -z "$sw" ] && continue
++  p=${t%%@*}; a=""; [ "$p" != "$t" ] && a="-- ${t#*@}"
++  if ! git apply "tests/v70fold4/red/$sw.patch"; then echo "RED $sw: PATCH DID NOT APPLY"; bad=1; continue; fi
++  sd=$(mktemp -d)   # hud2 gauges refuse to write the player settings
++  out=$(REACH_SETTINGS_DIR=$sd timeout 300 "$G" --headless --path . --script "res://$p" $a 2>&1 | grep -E "FAILED|: FAIL \(|passed|: PASS \(" | grep -v FEELMIX | tail -1)
++  rm -rf "$sd"
++  git apply -R "tests/v70fold4/red/$sw.patch"
++  if echo "$out" | grep -qE "FAILED|: FAIL \("; then echo "RED $sw $t: FAILS as it must -- $out"; else echo "RED $sw $t: BLIND -- $out"; bad=1; fi
++done < tests/v70fold4/reds.tsv
++echo "REDS: $([ $bad = 0 ] && echo 'all red' || echo 'NOT all red')"
++exit $bad
+diff --git a/tests/v70fold4/reds.tsv b/tests/v70fold4/reds.tsv
+new file mode 100644
+index 00000000..798c4c81
+--- /dev/null
++++ b/tests/v70fold4/reds.tsv
+@@ -0,0 +1,7 @@
++bench_clean_v52	tests/v52/test_uifixes.gd
++over_command_pause_v52	tests/v52/test_uifixes.gd
++weapon_table_v50	tests/v50/test_lucrepop.gd
++junk_station_v54	tests/v54/test_junkstn.gd
++tugs_home_v51	tests/v49/test_tugs.gd@--gauge=NOWANDER
++tests_menu_v51	tests/v51/test_menuroute.gd
++hud2_v65	tests/v65/hud2/toggle.gd
+diff --git a/tools/v50_switch_walk.sh b/tools/v50_switch_walk.sh
+index 5f30e8b8..f6e10149 100644
+--- a/tools/v50_switch_walk.sh
++++ b/tools/v50_switch_walk.sh
+@@ -23,11 +23,10 @@ STEPS=(
+   "3|travel|REACH_CRUISE_V50=on REACH_TRIP_V50=on|L4 cruise rules + the stuck trip (expected: none, no fixture cruises or jumps)"
+   "4|start|REACH_START_STOCK_V50=on|L6 start resources (expected: none, the fixtures are the Republic galaxy)"
+   "5|aftermath|REACH_AFTERMATH_V50=on REACH_BIGFIRST_V50=on|L7 the after-battle tick + big chunks first (expected: none, fixtures hash at the decision tick)"
+-  "6|e1_table|REACH_WEAPON_TABLE_V50=on|E1 the weapon table (R-V50K-9, R-P49-13; expected: the six battle fixtures)"
+   "7|e2_hold|REACH_HOLD_FIRE_V50=on|E2 hold-and-fire, Option B (R-P49-9, R-V50K-1..3; expected: battle fixtures)"
+   "8|e3_flow|REACH_FLOW_V50=on|E3 ships flow round each other (R-P49-14; expected: battle fixtures)"
+ )
+-OFFS="REACH_RANGE_V50=off REACH_WORLD_NAMES_V50=off REACH_RELATION_CARDS_V50=off REACH_SCAR_CARRY_V50=off REACH_SHIELD_EDGE_V50=off REACH_SALVAGE_ZOOM_V50=off REACH_SND04_LEVELS_V50=off REACH_SHIP_PANEL_V50=off REACH_BELT_BOX_V50=off REACH_SAVE_GALAXY_V50=off REACH_CRUISE_V50=off REACH_TRIP_V50=off REACH_START_STOCK_V50=off REACH_AFTERMATH_V50=off REACH_BIGFIRST_V50=off REACH_WEAPON_TABLE_V50=off REACH_HOLD_FIRE_V50=off REACH_FLOW_V50=off REACH_DEMO_MAP_X19=off"
++OFFS="REACH_RANGE_V50=off REACH_WORLD_NAMES_V50=off REACH_RELATION_CARDS_V50=off REACH_SCAR_CARRY_V50=off REACH_SHIELD_EDGE_V50=off REACH_SALVAGE_ZOOM_V50=off REACH_SND04_LEVELS_V50=off REACH_SHIP_PANEL_V50=off REACH_BELT_BOX_V50=off REACH_SAVE_GALAXY_V50=off REACH_CRUISE_V50=off REACH_TRIP_V50=off REACH_START_STOCK_V50=off REACH_AFTERMATH_V50=off REACH_BIGFIRST_V50=off REACH_HOLD_FIRE_V50=off REACH_FLOW_V50=off REACH_DEMO_MAP_X19=off"
+ pat="^  (main|duel|screen|siege|tyrant|venator|live) |econ_hash|TIER 3|SCRIPT ERROR|Parse Error|TRAFFICDET:|PATROL:|this run"
+ run_step() {   # $1 n, $2 tag, $3 env string (the cumulative assignments)
+   ( env $3 bash tools/v50_hashes.sh "walk$1_$2" > "logs/walk$1_$2.out" 2>&1 )
+diff --git a/tools/v51_switch_walk.sh b/tools/v51_switch_walk.sh
+index 34858074..87718bba 100644
+--- a/tools/v51_switch_walk.sh
++++ b/tools/v51_switch_walk.sh
+@@ -20,9 +20,9 @@ only=-1; serial=0
+ while [[ $# -gt 0 ]]; do case "$1" in --only) only="$2"; shift 2;; --serial) serial=1; shift;; *) shift;; esac; done
+ # n | tag | env assignments that turn this group ON | label
+ STEPS=(
+-  "1|client|REACH_SAVE_META_V51=on REACH_FRONT_DOOR_X23=on REACH_TESTS_MENU_V51=on REACH_FACTION_QUOTES_V51=on REACH_WRECK_ZOOM_V51=on REACH_HIEROPHANT_SHIELD_V51=on|SAVEBUG save metadata, MENU front door/tests/quotes, DEATHS wreck zoom, COMBAT Hierophant shield, BINDS morale cause log (expected: none)"
++  "1|client|REACH_SAVE_META_V51=on REACH_FRONT_DOOR_X23=on REACH_FACTION_QUOTES_V51=on REACH_WRECK_ZOOM_V51=on REACH_HIEROPHANT_SHIELD_V51=on|SAVEBUG save metadata, MENU front door/tests/quotes, DEATHS wreck zoom, COMBAT Hierophant shield, BINDS morale cause log (expected: none)"
+   "2|table|REACH_SHIP_TABLE_V51=on|L8 the master ship table, hull_scale unread (R-T8-11; expected: none, TABLESAME)"
+-  "3|salvage|REACH_TUGS_HOME_V51=on REACH_TUG_ROUTE_V51=on|L3 tugs home + tug routing (R-T7-9, R-P50-6; expected: none, no fixture salvages)"
++  "3|salvage|REACH_TUG_ROUTE_V51=on|L3 tugs home + tug routing (R-T7-9, R-P50-6; expected: none, no fixture salvages)"
+   "4|cruise|REACH_CRUISE_100K_V51=on REACH_TRIP_LEGS_V51=on|L2 cruise 100,000 u/s + the tow on every leg (R-T7-5; expected: none, no fixture cruises)"
+   "5|e_deaths|REACH_CIS_FRACTURES_CIS02=on REACH_CIS_FX03_V51=on|E-DEATHS CIS-02 cuts + CIS FX-03 clock (R-T8-7, R-T7-4; expected: main duel siege tyrant venator)"
+   "6|e_swing|REACH_SWING_LATE_V51=on|E-SWING the late swing, HOLDBAND's cause (R-T7-7; expected: the six battle fixtures)"
+@@ -30,7 +30,7 @@ STEPS=(
+   "8|e_matrix|REACH_DAMAGE_MATRIX_V51=on|E-MATRIX the T08 damage-type matrix (V50 strike 6; expected: main screen siege tyrant venator)"
+   "9|e_env03|REACH_SYSTEM_ART_ENV03=on|E-ENV03 ENV-03 system art (D22 item 19; expected: traffic)"
+ )
+-OFFS="REACH_SAVE_META_V51=off REACH_FRONT_DOOR_X23=off REACH_TESTS_MENU_V51=off REACH_FACTION_QUOTES_V51=off REACH_WRECK_ZOOM_V51=off REACH_HIEROPHANT_SHIELD_V51=off REACH_SHIP_TABLE_V51=off REACH_TUGS_HOME_V51=off REACH_TUG_ROUTE_V51=off REACH_CRUISE_100K_V51=off REACH_TRIP_LEGS_V51=off REACH_TRIP_PACE_V51=off REACH_CRUISE_LAG_V51=off REACH_CIS_FRACTURES_CIS02=off REACH_CIS_FX03_V51=off REACH_SWING_LATE_V51=off REACH_TARGETING_V51=off REACH_DAMAGE_MATRIX_V51=off REACH_SYSTEM_ART_ENV03=off REACH_DEMO_MAP_X19=off"
++OFFS="REACH_SAVE_META_V51=off REACH_FRONT_DOOR_X23=off REACH_FACTION_QUOTES_V51=off REACH_WRECK_ZOOM_V51=off REACH_HIEROPHANT_SHIELD_V51=off REACH_SHIP_TABLE_V51=off REACH_TUG_ROUTE_V51=off REACH_CRUISE_100K_V51=off REACH_TRIP_LEGS_V51=off REACH_TRIP_PACE_V51=off REACH_CRUISE_LAG_V51=off REACH_CIS_FRACTURES_CIS02=off REACH_CIS_FX03_V51=off REACH_SWING_LATE_V51=off REACH_TARGETING_V51=off REACH_DAMAGE_MATRIX_V51=off REACH_SYSTEM_ART_ENV03=off REACH_DEMO_MAP_X19=off"
+ pat="^  (main|duel|screen|siege|tyrant|venator|live) |econ_hash|TIER 3|SCRIPT ERROR|Parse Error|TRAFFICDET:|PATROL:|this run"
+ run_step() {   # $1 n, $2 tag, $3 env string (the cumulative assignments)
+   ( env $3 bash tools/v51_hashes.sh "walk$1_$2" > "logs/walk$1_$2.out" 2>&1 )
+diff --git a/tools/v52_switch_walk.sh b/tools/v52_switch_walk.sh
+index 095c69cb..ea614ab8 100644
+--- a/tools/v52_switch_walk.sh
++++ b/tools/v52_switch_walk.sh
+@@ -20,7 +20,7 @@ only=-1; serial=0
+ while [[ $# -gt 0 ]]; do case "$1" in --only) only="$2"; shift 2;; --serial) serial=1; shift;; *) shift;; esac; done
+ # n | tag | env assignments that turn this group ON | label
+ STEPS=(
+-  "1|client| REACH_ESC_MENU_V52=on REACH_FOCUS_FLASH_V52=on REACH_OVER_COMMAND_PAUSE_V52=on REACH_FLEET_FLAG_HOVER_V52=on REACH_BENCH_CLEAN_V52=on REACH_ORDER_ICONS_V52=on REACH_CIS_DEATH_KITS_CIS03=on REACH_CIS_DECK_EXPLOSIONS_CIS03=on REACH_FX07_STAGE2_V52=on REACH_WRECK_ZOOM_V52=on REACH_DMG_FLOOR_V52=on REACH_X26_STAGE2=on REACH_SHIELD_RIPPLE_FACE_V52=on|UI menus/hull number/focus flash/icons, DEATHS CIS-03 + FX-07, SALVAGE wreck zoom + DMG floor, BINDS CIS sound peaks, INTERDICT X26 card, COMBAT ripple face (paint only; expected: none)"
++  "1|client| REACH_ESC_MENU_V52=on REACH_FOCUS_FLASH_V52=on REACH_FLEET_FLAG_HOVER_V52=on REACH_ORDER_ICONS_V52=on REACH_CIS_DEATH_KITS_CIS03=on REACH_CIS_DECK_EXPLOSIONS_CIS03=on REACH_FX07_STAGE2_V52=on REACH_WRECK_ZOOM_V52=on REACH_DMG_FLOOR_V52=on REACH_X26_STAGE2=on REACH_SHIELD_RIPPLE_FACE_V52=on|UI menus/hull number/focus flash/icons, DEATHS CIS-03 + FX-07, SALVAGE wreck zoom + DMG floor, BINDS CIS sound peaks, INTERDICT X26 card, COMBAT ripple face (paint only; expected: none)"
+   "2|binds|REACH_PLANET_PRODUCTION_ENV04=on REACH_DEPARTURE_CONTRACT_V52=on|BINDS ENV-04 certified outlines (overlay; no fixture fields a body) + the departure contract (no caller) (expected: none)"
+   "3|salvage|REACH_JUNK_SLOTS_V52=on|SALVAGE the junkyard (no fixture has a salvage yard; expected: none)"
+   "4|demomap|REACH_PIRATES_V52=on REACH_NPC_HIGH_COMMAND_V52=on|PIRATES platforms/territory + NPC High Command (demo map only, pinned off; expected: none)"
+@@ -30,7 +30,7 @@ STEPS=(
+   "8|e_movement|REACH_HULL_COLLISION_V52=on REACH_FORMATION_SLOTS_V52=on REACH_ATTACK_MOVE_V52=on|E-MOVEMENT hull collision, formation slots, attack-move (R-P51-4, 5, 17; expected: battle fixtures)"
+   "9|e_combat|REACH_FOCUS_SPREAD_V52=on|E-COMBAT Focus/Spread, keep-target, the 2 s hold (R-P51-3, R-V52K-10; lane: main screen siege tyrant venator)"
+ )
+-OFFS=" REACH_ESC_MENU_V52=off REACH_FOCUS_FLASH_V52=off REACH_OVER_COMMAND_PAUSE_V52=off REACH_FLEET_FLAG_HOVER_V52=off REACH_BENCH_CLEAN_V52=off REACH_ORDER_ICONS_V52=off REACH_CIS_DEATH_KITS_CIS03=off REACH_CIS_DECK_EXPLOSIONS_CIS03=off REACH_FX07_STAGE2_V52=off REACH_WRECK_ZOOM_V52=off REACH_DMG_FLOOR_V52=off REACH_X26_STAGE2=off REACH_SHIELD_RIPPLE_FACE_V52=off REACH_PLANET_PRODUCTION_ENV04=off REACH_DEPARTURE_CONTRACT_V52=off REACH_JUNK_SLOTS_V52=off REACH_PIRATES_V52=off REACH_NPC_HIGH_COMMAND_V52=off REACH_MICRO_JUMP_TRAVEL_V52=off REACH_MICRO_JUMP_X27=off REACH_PORTAL_SHAKE_X27=off REACH_FX09_STAGE2_N24=off REACH_INTERDICT_BUILD_V52=off REACH_OUTPOST_FIELD_V52=off REACH_NUKES_CAPITALS_V52=off REACH_NUKE_PD_V52=off REACH_ARCHER_V2=off REACH_HULL_COLLISION_V52=off REACH_FORMATION_SLOTS_V52=off REACH_ATTACK_MOVE_V52=off REACH_FOCUS_SPREAD_V52=off REACH_DEMO_MAP_X19=off"
++OFFS=" REACH_ESC_MENU_V52=off REACH_FOCUS_FLASH_V52=off REACH_FLEET_FLAG_HOVER_V52=off REACH_ORDER_ICONS_V52=off REACH_CIS_DEATH_KITS_CIS03=off REACH_CIS_DECK_EXPLOSIONS_CIS03=off REACH_FX07_STAGE2_V52=off REACH_WRECK_ZOOM_V52=off REACH_DMG_FLOOR_V52=off REACH_X26_STAGE2=off REACH_SHIELD_RIPPLE_FACE_V52=off REACH_PLANET_PRODUCTION_ENV04=off REACH_DEPARTURE_CONTRACT_V52=off REACH_JUNK_SLOTS_V52=off REACH_PIRATES_V52=off REACH_NPC_HIGH_COMMAND_V52=off REACH_MICRO_JUMP_TRAVEL_V52=off REACH_MICRO_JUMP_X27=off REACH_PORTAL_SHAKE_X27=off REACH_FX09_STAGE2_N24=off REACH_INTERDICT_BUILD_V52=off REACH_OUTPOST_FIELD_V52=off REACH_NUKES_CAPITALS_V52=off REACH_NUKE_PD_V52=off REACH_ARCHER_V2=off REACH_HULL_COLLISION_V52=off REACH_FORMATION_SLOTS_V52=off REACH_ATTACK_MOVE_V52=off REACH_FOCUS_SPREAD_V52=off REACH_DEMO_MAP_X19=off"
+ pat="^  (main|duel|screen|siege|tyrant|venator|live) |econ_hash|TIER 3|SCRIPT ERROR|Parse Error|TRAFFICDET:|PATROL:|this run"
+ run_step() {   # $1 n, $2 tag, $3 env string (the cumulative assignments)
+   ( env $3 bash tools/v52_hashes.sh "walk$1_$2" > "logs/walk$1_$2.out" 2>&1 )
+diff --git a/tools/v54_switch_walk.sh b/tools/v54_switch_walk.sh
+index 9efc1cdc..af2515c2 100644
+--- a/tools/v54_switch_walk.sh
++++ b/tools/v54_switch_walk.sh
+@@ -20,7 +20,7 @@ while [[ $# -gt 0 ]]; do case "$1" in --only) only="$2"; shift 2;; --serial) ser
+ STEPS=(
+   "1|client|REACH_HOVER_CARD_ALL_V54=on REACH_TYPING_KEYS_V54=on REACH_JUMP_MARKERS_V54=on REACH_TESTS_MENU_V54=on REACH_BOLT_SMOOTH_V54=on REACH_HEAVY_BOLT_SHORT_V54=on REACH_COIL_MIN_SIZE_V54=on REACH_NO_TRACER_V54=on REACH_FX07_FULL_V54=on REACH_SUBJ_PLAY_ZOOM_V54=on REACH_TEXTURE_STREAM_V54=on REACH_SIEGE_HARDWARE_V54=on|UI five, SHOTFX six, STREAM, PERFDEV dev strips, SIEGE hardware art (client and presentation only; expected: none)"
+   "2|bench|REACH_GHOST_FIX_V54=on REACH_ROTATE_ALL_V54=on REACH_CRAFT_PLACE_V54=on REACH_MULTS_V54=on REACH_DRAGBOX_V54=on REACH_STATS_PAGE_V54=on|BENCH six + STATS page (Sandbox only; expected: none)"
+-  "3|salvage|REACH_JUNK_STATION_V54=on REACH_JUNK_OUTLINE_V54=on|SALVAGE station chunks + outline (no fixture has a yard that takes a delivery; expected: none)"
++  "3|salvage|REACH_JUNK_OUTLINE_V54=on|SALVAGE station chunks + outline (no fixture has a yard that takes a delivery; expected: none)"
+   "4|perf|REACH_PLAN_BUDGET_V54=on|PERFDEV admiral plan budget (fogged boards only; expected: none)"
+   "5|travel|REACH_ADOPT_ON_ORDER_V54=on REACH_TRIP_OPEN_V54=on REACH_CONVERGE_V54=on REACH_FACE_FIRST_V54=on REACH_ATTACK_JUMP_V54=on REACH_ANCHOR_FOLLOW_V54=on REACH_ATTACK_LAND_V54=on|TRAVEL six + FIXA attack_land (no fixture micro-jumps separate hulls or builds a player trip; expected: none)"
+   "6|siege|REACH_SIEGE_CANNON_V54=on|SIEGE the siege plasma cannon (no fixture has an L4 outpost or a Hierophant; expected: none)"
+@@ -28,7 +28,7 @@ STEPS=(
+   "8|handling|REACH_HANDLING_PASS_V54=on|the handling pass (R-T12-21, G34; lane: moves none at the final numbers)"
+   "9|e_playbook|REACH_PLAYBOOK_V54=on|E-PLAYBOOK-V54-1 the plays (R-T12-4...21; expected: all six battle fixtures)"
+ )
+-OFFS="REACH_HOVER_CARD_ALL_V54=off REACH_TYPING_KEYS_V54=off REACH_JUMP_MARKERS_V54=off REACH_TESTS_MENU_V54=off REACH_BOLT_SMOOTH_V54=off REACH_HEAVY_BOLT_SHORT_V54=off REACH_COIL_MIN_SIZE_V54=off REACH_NO_TRACER_V54=off REACH_FX07_FULL_V54=off REACH_SUBJ_PLAY_ZOOM_V54=off REACH_TEXTURE_STREAM_V54=off REACH_SIEGE_HARDWARE_V54=off REACH_GHOST_FIX_V54=off REACH_ROTATE_ALL_V54=off REACH_CRAFT_PLACE_V54=off REACH_MULTS_V54=off REACH_DRAGBOX_V54=off REACH_STATS_PAGE_V54=off REACH_JUNK_STATION_V54=off REACH_JUNK_OUTLINE_V54=off REACH_PLAN_BUDGET_V54=off REACH_ADOPT_ON_ORDER_V54=off REACH_TRIP_OPEN_V54=off REACH_CONVERGE_V54=off REACH_FACE_FIRST_V54=off REACH_ATTACK_JUMP_V54=off REACH_ANCHOR_FOLLOW_V54=off REACH_ATTACK_LAND_V54=off REACH_SIEGE_CANNON_V54=off REACH_CIS_REFIRE_V54=off REACH_UNSC_MATCH_V54=off REACH_COILGUN_BURST_V54=off REACH_RANGE_X2_V54=off REACH_MAC_LADDER_V54=off REACH_DPS_HALF_V54=off REACH_SHIELD_REGEN_TENTH_V54=off REACH_KNOCKBACK_HEAVY_ONLY_V54=off REACH_SHIELD_BUBBLE_V54=off REACH_CONTACT_RADIUS_V54=off REACH_CIS_PD_V54=off REACH_HANDLING_PASS_V54=off REACH_PLAYBOOK_V54=off REACH_SUBJUGATOR_ION_FX12=off REACH_DEMO_MAP_X19=off"
++OFFS="REACH_HOVER_CARD_ALL_V54=off REACH_TYPING_KEYS_V54=off REACH_JUMP_MARKERS_V54=off REACH_TESTS_MENU_V54=off REACH_BOLT_SMOOTH_V54=off REACH_HEAVY_BOLT_SHORT_V54=off REACH_COIL_MIN_SIZE_V54=off REACH_NO_TRACER_V54=off REACH_FX07_FULL_V54=off REACH_SUBJ_PLAY_ZOOM_V54=off REACH_TEXTURE_STREAM_V54=off REACH_SIEGE_HARDWARE_V54=off REACH_GHOST_FIX_V54=off REACH_ROTATE_ALL_V54=off REACH_CRAFT_PLACE_V54=off REACH_MULTS_V54=off REACH_DRAGBOX_V54=off REACH_STATS_PAGE_V54=off REACH_JUNK_OUTLINE_V54=off REACH_PLAN_BUDGET_V54=off REACH_ADOPT_ON_ORDER_V54=off REACH_TRIP_OPEN_V54=off REACH_CONVERGE_V54=off REACH_FACE_FIRST_V54=off REACH_ATTACK_JUMP_V54=off REACH_ANCHOR_FOLLOW_V54=off REACH_ATTACK_LAND_V54=off REACH_SIEGE_CANNON_V54=off REACH_CIS_REFIRE_V54=off REACH_UNSC_MATCH_V54=off REACH_COILGUN_BURST_V54=off REACH_RANGE_X2_V54=off REACH_MAC_LADDER_V54=off REACH_DPS_HALF_V54=off REACH_SHIELD_REGEN_TENTH_V54=off REACH_KNOCKBACK_HEAVY_ONLY_V54=off REACH_SHIELD_BUBBLE_V54=off REACH_CONTACT_RADIUS_V54=off REACH_CIS_PD_V54=off REACH_HANDLING_PASS_V54=off REACH_PLAYBOOK_V54=off REACH_SUBJUGATOR_ION_FX12=off REACH_DEMO_MAP_X19=off"
+ pat="^  (main|duel|screen|siege|tyrant|venator|live) |econ_hash|TIER 3|SCRIPT ERROR|Parse Error|TRAFFICDET:|PATROL:|this run"
+ run_step() {   # $1 n, $2 tag, $3 env string (the cumulative assignments)
+   ( env $3 bash tools/v54_hashes.sh "walk$1_$2" shared > "logs/walk$1_$2.out" 2>&1 )

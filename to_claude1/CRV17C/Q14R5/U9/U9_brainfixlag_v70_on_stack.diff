@@ -1,0 +1,398 @@
+diff --git a/data/v66/brains.json b/data/v66/brains.json
+index 75e4edae..34a22dcd 100644
+--- a/data/v66/brains.json
++++ b/data/v66/brains.json
+@@ -1,10 +1,11 @@
+ {
+-  "_comment": "BRAINTHREADS (S-2026-11-27, Experiments/v66_lane_CPPSOLDIER). Read only by fps/v66/brains/brains.gd. brainthreads_v66: soldier brains on worker threads (C++), the game never waits for them. brainlockstep_v66: CHECKS ONLY, the game waits for this tick's answers so the same seed gives the same fight. Env REACH_<FLAG upper case>=on|off. Values UNRATIFIED. Fiction: a video game. squadbrain_v66 (needs brainthreads_v66): the squad brain on the workers shares contacts and hands out targets (about 2 shooters a target). hitlod_v66 (needs brainthreads_v66): hit-box limb pose every tick only with an enemy within hitlod_near_m, else every hitlod_every ticks (a design call: OFF until Costa rules). squaddecide_v66 (needs squadbrain_v66 + soldierstore_v66): the squad brain picks every member's target (seen in range > seen > mates' contacts, nearer first, at most 2 shooters a target); V63's close-threat turn still wins. farthink_v66 (needs brainthreads_v66): a soldier with no enemy within farthink_m thinks every farthink_s. enemycache_v66: director.enemies_of builds one list per team per tick (rebuilt on a kill). crowdanim_v66 (needs cppsoldier_v66): soldiers farther than crowd_near_m from the camera are drawn as shared MultiMesh lists per mesh and type (merged mesh per type, no shadows). crowd_walk_v66 (needs crowdanim_v66): far crowd soldiers step through crowd_phases walk poses captured from near soldiers of their type.",
++  "_comment": "BRAINTHREADS (S-2026-11-27, Experiments/v66_lane_CPPSOLDIER). Read only by fps/v66/brains/brains.gd. brainthreads_v66: soldier brains on worker threads (C++), the game never waits for them. brainlockstep_v66: CHECKS ONLY, the game waits for this tick's answers so the same seed gives the same fight. Env REACH_<FLAG upper case>=on|off. Values UNRATIFIED. Fiction: a video game. squadbrain_v66 (needs brainthreads_v66): the squad brain on the workers shares contacts and hands out targets (about 2 shooters a target). hitlod_v66 (needs brainthreads_v66): hit-box limb pose every tick only with an enemy within hitlod_near_m, else every hitlod_every ticks (a design call: OFF until Costa rules). squaddecide_v66 (needs squadbrain_v66 + soldierstore_v66): the squad brain picks every member's target (seen in range > seen > mates' contacts, nearer first, at most 2 shooters a target); V63's close-threat turn still wins. farthink_v66 (needs brainthreads_v66): a soldier with no enemy within farthink_m thinks every farthink_s. enemycache_v66: director.enemies_of builds one list per team per tick (rebuilt on a kill). crowdanim_v66 (needs cppsoldier_v66): soldiers farther than crowd_near_m from the camera are drawn as shared MultiMesh lists per mesh and type (merged mesh per type, no shadows). crowd_walk_v66 (needs crowdanim_v66): far crowd soldiers step through crowd_phases walk poses captured from near soldiers of their type. brainfixlag_v70 (V70 U9, 14 Dec 2026, default ON): with the worker brains on and lockstep off, a soldier acts on exactly the previous snapshot's answers (taken only on a publish tick), so the same seed gives the same fight on a loaded or quiet machine; the wait for those answers is capped at fixlag_timeout_ms. REACH_BRAINFIXLAG_V70=off = the newest finished answers every tick, as before.",
+   "flags": {
+     "brainlockstep_v66": false,
+     "squadbrain_v66": true,
+     "hitlod_v66": false,
+-    "squaddecide_v66": true
++    "squaddecide_v66": true,
++    "brainfixlag_v70": true
+   },
+   "values": {
+     "workers": 3,
+@@ -17,6 +18,7 @@
+     "farthink_s": 1.0,
+     "crowd_near_m": 60.0,
+     "crowd_phases": 4,
+-    "crowd_shadows": false
++    "crowd_shadows": false,
++    "fixlag_timeout_ms": 16
+   }
+ }
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 1e4c1cee..636d70e0 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -938,6 +938,15 @@
+     "data/v66/brains.json"
+    ]
+   },
++  "brainfixlag_v70": {
++   "owner": "Claude2 (U9 replay determinism, 14 Dec)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v66/brains.json"
++   ]
++  },
+   "brainsafe_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+diff --git a/fps/v66/brains/brains.gd b/fps/v66/brains/brains.gd
+index 6d29074d..76cf1448 100644
+--- a/fps/v66/brains/brains.gd
++++ b/fps/v66/brains/brains.gd
+@@ -60,6 +60,31 @@ static func decide_on() -> bool:
+ 	return squad_on() and flag("squaddecide_v66") and load("res://fps/v66/cpp/cpp.gd").store_on()
+ 
+ 
++## V70 BRAINFIXLAG (brainfixlag_v70, U9 replay determinism, 14 Dec 2026): with the worker brains on and lockstep off, the answers a soldier
++## acted on were "the newest the workers had finished", taken on every tick, so how fast the workers ran (machine load) picked which tick's
++## answers were used: the same seed gave a different fight (cloud: 4 of 4 loaded runs differed from tick 3; kills 42-50). On: the answers
++## change only on a publish tick and are always the previous snapshot's (published `publish_every` ticks earlier, 50 ms at 60 Hz, so the
++## workers are long done and the wait is ~0); the wait is capped at fixlag_timeout_ms (counted in stats.fixlag_timeouts: a timed-out tick
++## falls back to the newest answers, as off). Lockstep (checks only) is unchanged and wins. Env REACH_BRAINFIXLAG_V70=off = as before.
++static func fixlag_on() -> bool:
++	return flag("brainfixlag_v70") and not flag("brainlockstep_v66")
++
++
++## true = this tick's answers were taken (the previous publish's, exactly); false = the caller takes as before
++static func _fixlag_take(rec: Dictionary) -> bool:
++	if not fixlag_on():
++		return false
++	var prev := int(rec.get("pub_tick", -1))
++	if prev < 0:
++		return true   # the first snapshot: no answers yet (the same on every run)
++	if not rec.pool.wait_for(prev, int(value("fixlag_timeout_ms", 16))):
++		stats["fixlag_timeouts"] = int(stats.get("fixlag_timeouts", 0)) + 1
++	else:
++		stats["fixlag_takes"] = int(stats.get("fixlag_takes", 0)) + 1
++	rec.ans_tick = rec.pool.take()
++	return true
++
++
+ ## squadbrain_v66 (needs brainthreads_v66): the squad brain on the workers shares contacts and hands out targets (Helldivers-style)
+ static func squad_on() -> bool:
+ 	return flag("squadbrain_v66")
+@@ -98,7 +123,8 @@ static func on_tick(d: Node, tick: int) -> void:
+ 	var t0 := Time.get_ticks_usec()
+ 	var every: int = maxi(1, int(value("publish_every", 3)))   # the brains think at 10 Hz: a snapshot every 3rd tick (20 Hz) is enough, and the copy is main-thread work
+ 	if tick % every != 0:
+-		rec.ans_tick = rec.pool.take()
++		if not fixlag_on():   # V70 BRAINFIXLAG: answers change only on publish ticks (a take here would depend on how fast the workers were)
++			rec.ans_tick = rec.pool.take()
+ 		rec.tick = tick
+ 		stats.on_tick_us += Time.get_ticks_usec() - t0
+ 		return
+@@ -163,13 +189,16 @@ static func on_tick(d: Node, tick: int) -> void:
+ 			seen.append_array(PackedInt32Array([0, -1, -1, -1, -1, -1, -1, -1, -1]))
+ 			nodes[int(rp.id)] = rp
+ 			SurvRemote.stats.brain_published += 1
++	var fixed := _fixlag_take(rec)   # V70 BRAINFIXLAG: before this snapshot goes out, take exactly the previous snapshot's answers
+ 	rec.pool.publish(tick, ids, teams, sq, al, pos, fac, ex, seen)
+ 	stats.published += 1
++	rec.pub_tick = tick
+ 	if flag("brainlockstep_v66"):   # CHECKS ONLY (golden soldier_trace, ovh/fps lanes): wait for this tick's answers so a seed replays exactly
+ 		stats.lock_waits += 1
+ 		if not rec.pool.wait_for(tick, int(value("lockstep_timeout_ms", 2000))):   # (a published tick only)
+ 			stats.lock_timeouts += 1
+-	rec.ans_tick = rec.pool.take()
++	if not fixed:
++		rec.ans_tick = rec.pool.take()
+ 	rec.tick = tick
+ 	stats.taken += 1
+ 	stats.on_tick_us += Time.get_ticks_usec() - t0
+@@ -224,14 +253,17 @@ static func _publish_from_store(d: Node, rec: Dictionary, srec: Dictionary, tick
+ 		var gp: Vector3 = pp.global_position
+ 		player = PackedFloat32Array([float(pp.id), float(srec.teams[tm]), gp.x, gp.y, gp.z, pp.chest_pos().y])
+ 		nodes[int(pp.id)] = pp
++	var fixed := _fixlag_take(rec)   # V70 BRAINFIXLAG (see on_tick)
+ 	rec.pool.publish_store(tick, st, aim, seen, player)
+ 	stats.published += 1
+ 	stats.from_store += 1
++	rec.pub_tick = tick
+ 	if flag("brainlockstep_v66"):   # CHECKS ONLY
+ 		stats.lock_waits += 1
+ 		if not rec.pool.wait_for(tick, int(value("lockstep_timeout_ms", 2000))):
+ 			stats.lock_timeouts += 1
+-	rec.ans_tick = rec.pool.take()
++	if not fixed:
++		rec.ans_tick = rec.pool.take()
+ 	rec.tick = tick
+ 	stats.taken += 1
+ 	stats.think_us = int(rec.pool.think_us_total())
+diff --git a/tests/v70replay/replay_gauge.py b/tests/v70replay/replay_gauge.py
+new file mode 100644
+index 00000000..a29a56e4
+--- /dev/null
++++ b/tests/v70replay/replay_gauge.py
+@@ -0,0 +1,98 @@
++"""V70 REPLAY gauge (U9, brainfixlag_v70, 14 Dec 2026). Fiction: a video game.
++
++Same seed twice = the same fight, with the real C++ worker brains on (squadbrain/squaddecide/soldierstore, cppsoldier, sightnative as the data
++has them), kills and kill credit, and the desert nav graph (two squads march Pelican wreck -> Relic Alpha). Runs tests/v70replay/replay_rec.gd
++--runs times AT THE SAME TIME (default 3) with --load busy processes beside them (default 2), so the workers run late the way a loaded
++PC makes them, and compares every tick's state hash, the kill list (time, killer, victim), each soldier's kill count, shots/hits and the nav
++counters. PASS = every run identical AND a different seed (control) differs (the compare can see a change).
++Usage (from the source folder; godot on PATH or GODOT=...):
++  python3 -I tests/v70replay/replay_gauge.py [--secs=30] [--seed=2] [--runs=3] [--load=2] [--control=off]
++Red: --control=off runs with REACH_BRAINFIXLAG_V70=off (the newest finished answers every tick): must read FAIL (seen 4 of 4 loaded).
++Needs the reach_soldier library to load (a run without it is GDScript brains, deterministic anyway): the gauge FAILs if ReachBrainPool is missing.
++"""
++import hashlib, json, os, subprocess, sys, time
++
++
++def arg(name, default):
++    for a in sys.argv[1:]:
++        if a.startswith("--" + name + "="):
++            return a.split("=", 1)[1]
++    return default
++
++
++def run_set(godot, src, seed, secs, runs, load, env_extra, tag):
++    env = dict(os.environ)
++    env.update(env_extra)
++    hogs = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(load)]
++    procs = []
++    try:
++        for i in range(runs):
++            out = "res://logs/v70replay/g_%s_%d.jsonl" % (tag, i)
++            log = open(os.path.join(src, "logs", "v70replay", "g_%s_%d.txt" % (tag, i)), "w")
++            p = subprocess.Popen([godot, "--headless", "--fixed-fps", "60", "--path", src, "--script", "res://tests/v70replay/replay_rec.gd", "--",
++                                  "--seed=%d" % seed, "--secs=%s" % secs, "--out=" + out], env=env, stdout=log, stderr=subprocess.STDOUT)
++            procs.append((p, out, log))
++        for p, _, log in procs:
++            p.wait(timeout=1800)
++            log.close()
++    finally:
++        for h in hogs:
++            h.kill()
++    res = []
++    for p, out, _ in procs:
++        f = os.path.join(src, out.replace("res://", ""))
++        if p.returncode != 0 or not os.path.exists(f):
++            res.append(None)
++            continue
++        lines = open(f).read().splitlines()
++        wall = json.load(open(f + ".wall.json"))
++        res.append({"lines": lines, "sha": hashlib.sha256("\n".join(lines).encode()).hexdigest()[:12], "pool": wall.get("class_pool"),
++                    "kills": next((json.loads(l)["list"] for l in lines if l.startswith('{"list"') or '"type":"kills"' in l), None)})
++    return res
++
++
++def first_diff(a, b):
++    for i, (x, y) in enumerate(zip(a, b)):
++        if x != y:
++            return i, x[:100]
++    return (None, "") if len(a) == len(b) else (min(len(a), len(b)), "length")
++
++
++def main():
++    src = os.getcwd()
++    godot = os.environ.get("GODOT", "godot")
++    secs = arg("secs", "30")
++    seed = int(arg("seed", "2"))
++    runs = int(arg("runs", "3"))
++    load = int(arg("load", "2"))
++    control = arg("control", "")
++    env = {"REACH_BRAINFIXLAG_V70": "off"} if control == "off" else {}
++    os.makedirs(os.path.join(src, "logs", "v70replay"), exist_ok=True)
++    t0 = time.time()
++    res = run_set(godot, src, seed, secs, runs, load, env, "s%d%s" % (seed, "_" + control if control else ""))
++    if any(r is None for r in res):
++        print("REPLAY: FAIL (a run crashed or wrote nothing; logs/v70replay/g_*.txt)")
++        return 1
++    if not all(r["pool"] for r in res):
++        print("REPLAY: FAIL (ReachBrainPool missing: the C++ brains did not load, nothing threaded was checked)")
++        return 1
++    same = all(r["sha"] == res[0]["sha"] for r in res)
++    detail = []
++    for i, r in enumerate(res[1:], 1):
++        if r["sha"] != res[0]["sha"]:
++            ln, txt = first_diff(res[0]["lines"], r["lines"])
++            detail.append("run %d splits at line %s (%s)" % (i, ln, txt))
++    kills_same = all(r["kills"] == res[0]["kills"] for r in res)
++    # the control: one run of another seed must differ (the compare can tell fights apart)
++    ctl = run_set(godot, src, seed + 1, secs, 1, 0, env, "ctl%d" % (seed + 1))[0]
++    ctl_differs = ctl is not None and ctl["sha"] != res[0]["sha"]
++    ok = same and ctl_differs
++    print("REPLAY: %s (seed %d x%d at once + %d load, %ss: shas %s; kill lists %s (%d kills); control seed %d %s; %.0f s wall)%s" % (
++        "PASS" if ok else "FAIL", seed, runs, load, secs, ",".join(r["sha"] for r in res), "same" if kills_same else "DIFFER",
++        len(res[0]["kills"] or []), seed + 1, "differs" if ctl_differs else "DOES NOT DIFFER", time.time() - t0,
++        (" | " + "; ".join(detail)) if detail else ""))
++    return 0 if ok else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tests/v70replay/replay_rec.gd b/tests/v70replay/replay_rec.gd
+new file mode 100644
+index 00000000..9fa6d655
+--- /dev/null
++++ b/tests/v70replay/replay_rec.gd
+@@ -0,0 +1,151 @@
++## V70 REPLAY (U9, 14 Dec 2026): records one seeded desert fight for the replay-determinism gauge (tests/v70replay/replay_gauge.py).
++## The des_skirmish layout (100 soldiers, Covenant 140 m east, real C++ brains when the library loads), headless at --fixed-fps 60.
++## Writes one JSON line per tick: a hash of every soldier's full-precision state (position, facing, hp, shield, alive, brain state, target,
++## squad order), and at the end the kill list (time, killer, victim), each soldier's kill count, points, nav-graph counters and the
++## C++ brain counters. Two runs with the same seed must give the same file (minus the wall-clock counters, which are written apart).
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v70replay/replay_rec.gd -- --seed=2 --secs=60 --out=res://logs/v70replay/a.jsonl
++## Fiction: a video game.
++extends SceneTree
++
++const Host := preload("res://fps/v66/desert/desert_host.gd")
++const Dir := preload("res://fps/merge02/director.gd")
++const Cfg := preload("res://fps/merge02/cfg.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++
++var n := 100
++var secs := 60.0
++var seed_v := 2
++var close_m := 140.0
++var dump_t := -1   ## --dump=T (or -2 = every tick): also write every soldier's full state (var_to_str) at ticks T-4..T (finding the field that split)
++var far_q := 2   ## --far=K: the last K squads march Pelican wreck -> Relic Alpha (about 2 km, away from the fight) (the desert nav graph, not straight lines)
++var out_path := "res://logs/v70replay/rec.jsonl"
++var d: Node3D
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		var s := String(a)
++		if s.begins_with("--n="): n = int(s.substr(4))
++		elif s.begins_with("--secs="): secs = float(s.substr(7))
++		elif s.begins_with("--seed="): seed_v = int(s.substr(7))
++		elif s.begins_with("--close="): close_m = float(s.substr(8))
++		elif s.begins_with("--out="): out_path = s.substr(6)
++		elif s.begins_with("--far="): far_q = int(s.substr(6))
++		elif s.begins_with("--dump="): dump_t = int(s.substr(7))
++	for k in ["REACH_DESNAV_V66", "REACH_DESWALK_V66"]:
++		if OS.get_environment(k) == "":
++			OS.set_environment(k, "on")
++	Cfg.override_doc = {"seed": seed_v}
++	Dir.autospawn = false
++	create_timer(maxf(900.0, secs * 10.0)).timeout.connect(func():
++		print("[FAIL] WATCHDOG: replay_rec ran past its wall limit")
++		quit(3))
++	_run.call_deferred()
++
++
++func _p(pois: Dictionary, k: String) -> Vector3:
++	var p: Dictionary = pois[k]
++	var v := Vector3(float(p["x"]), 0, float(p["z"]))
++	v.y = Terrain.height_at(v.x, v.z)
++	return v
++
++
++func _state_bytes() -> PackedByteArray:
++	var buf := PackedByteArray()
++	for s in d.soldiers:
++		if not is_instance_valid(s):
++			buf.append_array(var_to_bytes(-1))
++			continue
++		var br = s.brain
++		var n3 := s as Node3D
++		buf.append_array(var_to_bytes([int(s.id), n3.global_position, n3.rotation.y, s.look_dir, s.aim_dir, float(s.hp), float(s.shield), bool(s.alive),
++			String(br.state) if br != null else "", int(br.target_id) if br != null else -2, int(s.kills)]))
++	for sid in d.squads.keys():
++		var sq = d.squads[sid]
++		buf.append_array(var_to_bytes([String(sid), String(sq.state), sq.goal, int(sq.casualties)]))
++	return buf
++
++
++func _run() -> void:
++	var host := Host.new()
++	root.add_child(host)
++	d = Dir.new()
++	host.add_child(d)
++	d.setup(host)
++	for i in 3:
++		await physics_frame
++	d.ensure_nav()
++	var pois: Dictionary = Terrain.pois()
++	var fb := _p(pois, "firebase_anvil")
++	var ki := fb + Vector3(close_m, 0, 0)
++	var squads := maxi(2, int(ceil(n / 6.0)))
++	var made := 0
++	for q in squads:
++		var unsc := q % 2 == 0
++		var start := fb if unsc else ki
++		var goal := ki if unsc else fb
++		if q >= squads - far_q:
++			start = _p(pois, "pelican_wreck") + Vector3(0, 0, 30.0 * float(q % 2))
++			goal = _p(pois, "relic_alpha")
++		var off := Vector3(float(floori(q / 2.0)) * 18.0 - 30.0, 0, (12.0 if unsc else -12.0))
++		var sid := ("u%d" if unsc else "c%d") % q
++		for k in 6:
++			if made >= n:
++				break
++			var t: String = "unsc_marine" if unsc else (["cov_elite", "cov_grunt", "cov_jackal", "cov_grunt", "cov_jackal", "cov_grunt"][k])
++			var gun: String = "assault_rifle" if unsc else ("plasma_rifle" if t != "cov_jackal" else "carbine")
++			var p: Vector3 = start + off + Vector3((k % 3) * 2.5, 0, floori(k / 3.0) * 2.5)
++			p.y = Terrain.height_at(p.x, p.z) + 0.05
++			var s = d.spawn(t, gun, p, 0.0, sid, k == 0)
++			if s != null:
++				made += 1
++				if unsc:
++					s.brain.post = goal + off + Vector3((k % 3) * 2.5, 0, floori(k / 3.0) * 2.5)
++		if d.squads.has(sid):
++			d.squads[sid].goal = goal + off
++	var abs_out := ProjectSettings.globalize_path(out_path)
++	DirAccess.make_dir_recursive_absolute(abs_out.get_base_dir())
++	var f := FileAccess.open(abs_out, FileAccess.WRITE)
++	f.store_line(JSON.stringify({"type": "head", "seed": seed_v, "n": made, "secs": secs, "close": close_m, "far": far_q}))
++	var ctx := HashingContext.new()
++	ctx.start(HashingContext.HASH_SHA256)
++	for i in int(secs * 60.0):
++		await physics_frame
++		var b := _state_bytes()
++		var tctx := HashingContext.new()
++		tctx.start(HashingContext.HASH_MD5)
++		tctx.update(b)
++		var th := tctx.finish().hex_encode().substr(0, 16)
++		ctx.update(b)
++		if dump_t == -2 or (dump_t >= 0 and i >= dump_t - 4 and i <= dump_t):
++			for s in d.soldiers:
++				if is_instance_valid(s):
++					var br = s.brain
++					f.store_line("DUMP %d %d %s %s %s %s %s %s %s %s" % [i, int(s.id), var_to_str((s as Node3D).global_position), var_to_str(s.look_dir), var_to_str(s.aim_dir), str(s.hp), String(br.state) if br != null else "", str(int(br.target_id)) if br != null else "", var_to_str(br.seen_v66) if br != null and br.get("seen_v66") != null else "", str(s.alive)])
++		f.store_line(JSON.stringify({"t": i, "h": th, "k": int(d.stats.kills), "sh": int(d.stats.shots)}))
++	var per_kills := {}
++	for s in d.soldiers:
++		if is_instance_valid(s):
++			per_kills[str(s.id)] = int(s.kills)
++	var kl: Array = []
++	for row in d.kills:
++		kl.append([snappedf(float(row[0]), 0.0001), int(row[1]), int(row[2]), String(row[3])])
++	var nav_st: Dictionary = d.nav.stats.duplicate()
++	var wall := {}
++	for k in ["us_total", "us_max"]:
++		wall[k] = nav_st.get(k, 0)
++		nav_st.erase(k)
++	var bst: Dictionary = load("res://fps/v66/brains/brains.gd").stats.duplicate()
++	var cpp: Dictionary = load("res://fps/v66/cpp/cpp.gd").stats.duplicate()
++	f.store_line(JSON.stringify({"type": "kills", "list": kl}))
++	f.store_line(JSON.stringify({"type": "per_kills", "v": per_kills}))
++	f.store_line(JSON.stringify({"type": "dstats", "v": {"shots": d.stats.shots, "hits": d.stats.hits, "kills": d.stats.kills, "head_hits": d.stats.head_hits, "bolts": d.stats.bolts}}))
++	f.store_line(JSON.stringify({"type": "nav", "v": nav_st}))
++	f.store_line(JSON.stringify({"type": "final", "h": ctx.finish().hex_encode()}))
++	f.close()
++	# Wall-clock and thread-timing counters go to a side file: they are not sim state
++	var w := FileAccess.open(abs_out + ".wall.json", FileAccess.WRITE)
++	w.store_string(JSON.stringify({"nav_wall": wall, "brains": bst, "cpp": cpp, "class_pool": ClassDB.class_exists("ReachBrainPool"), "class_store": ClassDB.class_exists("ReachSoldierStore"), "class_sight": ClassDB.class_exists("ReachSight")}, " "))
++	w.close()
++	print("REPLAYREC done: seed %d n %d secs %.0f kills %d shots %d nav graph %d straight %d local %d | brains used %d stale %d missing %d lock_waits %d squad_assigned %d" % [seed_v, made, secs, int(d.stats.kills), int(d.stats.shots), int(nav_st.get("graph", 0)), int(nav_st.get("straight", 0)), int(nav_st.get("local", 0)), int(bst.get("used", 0)), int(bst.get("stale", 0)), int(bst.get("missing", 0)), int(bst.get("lock_waits", 0)), int(bst.get("squad_assigned", 0))])
++	quit(0)
+diff --git a/tests/v70replay/replay_rec.gd.uid b/tests/v70replay/replay_rec.gd.uid
+new file mode 100644
+index 00000000..9e1d0bf0
+--- /dev/null
++++ b/tests/v70replay/replay_rec.gd.uid
+@@ -0,0 +1 @@
++uid://b3t16bmofee4l

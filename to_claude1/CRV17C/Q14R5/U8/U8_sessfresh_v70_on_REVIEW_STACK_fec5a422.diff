@@ -1,0 +1,291 @@
+diff --git a/data/v70/sessfresh.json b/data/v70/sessfresh.json
+new file mode 100644
+index 00000000..57887760
+--- /dev/null
++++ b/data/v70/sessfresh.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 SESSFRESH (CRV17C Q14R5 U8 save/restart round trip, Claude2 cloud, 14 Dec 2026). Today's LAN points state (killcredit_v70 SYNC, ff3mfix_v70 carry, airclaim_v70 recent seats) lives in static script variables, which outlive a game: a second net game in the same process (Esc to the menu, play again; every F8 drop runs net boot again) inherited the first game's state. On: (1) net boot.attach starts each game with those host-side books empty (killcredit _sent/_t, ff3mfix left/recent, airclaim recent), so a player who left game 1 is never handed game 1's points seat in game 2; (2) a joiner whose host total FALLS (a new host seat: a new host game) takes the new total as earned from zero, instead of dropping that first total as a negative rise. The joiner's last-seen total is NOT cleared on a new game (the same host may carry the seat back: clearing would pay it twice). Reader fps/v70/sessfresh/sessfresh.gd. DEFAULT ON. PLAY_SAFE: set REACH_SESSFRESH_V70=off. Gauge tests/v70sessfresh/g_sessfresh.gd (red: env REACH_SESSFRESH_V70=off). Fiction: a video game.",
++ "flags": {
++  "sessfresh_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 1e4c1cee..59c65db3 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9164,6 +9164,15 @@
+    "files": [
+     "data/v70/sharecap.json"
+    ]
++  },
++  "sessfresh_v70": {
++   "owner": "Claude2 (CRV17C Q14R5 U8 save/restart round trip)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/sessfresh.json"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/v67/net/boot.gd b/fps/v67/net/boot.gd
+index 6725ad59..5b7eb97b 100644
+--- a/fps/v67/net/boot.gd
++++ b/fps/v67/net/boot.gd
+@@ -48,6 +48,7 @@ static func attach(game: Node) -> void:
+ 	if not L.on():
+ 		return
+ 	load("res://fps/systems/quit_clear.gd").hook()   # crash fixes 1.1b: every static Callable emptied before scripts unload at quit
++	load("res://fps/v70/sessfresh/sessfresh.gd").new_game()   # V70 SESSFRESH (sessfresh_v70): this game's LAN points/seat books start empty (off: the last game's carry on)
+ 	session = load("res://fps/v67/net/session.gd").new()
+ 	game.add_child(session)
+ 	lobby = load("res://fps/v67/net/lobby.gd").new()
+diff --git a/fps/v70/killcredit/killcredit.gd b/fps/v70/killcredit/killcredit.gd
+index 37ca97ad..c88cf432 100644
+--- a/fps/v70/killcredit/killcredit.gd
++++ b/fps/v70/killcredit/killcredit.gd
+@@ -69,7 +69,7 @@ static func join_rx(r) -> void:
+ 	if not r.ok or not on():
+ 		return
+ 	stats.earn_rx = int(stats.earn_rx) + 1
+-	var rise := e - maxi(_seen, 0)
++	var rise: int = load("res://fps/v70/sessfresh/sessfresh.gd").rise(e, _seen)   # V70 SESSFRESH (sessfresh_v70): a total that fell is a new host seat (off: e - max(_seen, 0))
+ 	_seen = e
+ 	if rise > 0:
+ 		Points.ledger.award(String(Points.local_seat), "kill (host)", rise)
+diff --git a/fps/v70/sessfresh/sessfresh.gd b/fps/v70/sessfresh/sessfresh.gd
+new file mode 100644
+index 00000000..3d359885
+--- /dev/null
++++ b/fps/v70/sessfresh/sessfresh.gd
+@@ -0,0 +1,66 @@
++## V70 SESSFRESH (sessfresh_v70, CRV17C Q14R5 U8 save/restart round trip, Claude2 cloud, 14 Dec 2026). Fiction: a video game.
++## Found by the U8 round trip: three of today's LAN switches keep per-game books in STATIC script variables, and a static outlives the game
++## (the scene goes, the script stays loaded). A second net game in the same process (Esc -> menu -> play again; each F8 drop runs net
++## boot.attach again) started with the first game's books:
++##   killcredit_v70  host _sent (peer -> earned total last sent), _t; joiner _seen (last earned total seen from the host)
++##   ff3mfix_v70     host left (name -> old peer id, token, ms: carry_by_name moves that old points seat to the new peer), recent
++##   airclaim_v70    host recent (peer -> the seat it left a moment ago)
++## Worst case measured by the gauge (SF-CARRY, red): a player who left game 1 joins game 2 within keep_s under the same name and machine token and
++## is handed game 1's points seat (its earned total and balance) by carry_by_name, because the Points ledger is static too.
++## And on the joiner (SF-NEWHOST, red): after a game where the host had paid it 600, a new host game's first total (100) was a "rise" of -500
++## and was dropped, so the joiner lost the new game's first payment (one kill or more, whatever had built up in the first 0.5 s sync).
++## On: new_game() (called from fps/v67/net/boot.gd attach) empties the host-side books; killcredit join_rx treats a total that FALLS as a new
++## host seat (earned from zero). The joiner's _seen is kept on purpose: when the same host carries the seat back (ff3mfix rejoin_points,
++## carry_by_name) the total does not fall, and clearing _seen would pay the carried total a second time (SF-SAMEHOST).
++## Default ON in data/v70/sessfresh.json; env REACH_SESSFRESH_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
++extends RefCounted
++
++const PATH := "res://data/v70/sessfresh.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"new_games": 0, "cleared": 0, "new_seat": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SESSFRESH_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("sessfresh_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## fps/v67/net/boot.gd attach (a new net game, host or joiner): the host-side per-game books start empty (off: they carry on from the last game)
++static func new_game() -> void:
++	if not on():
++		return
++	var kc = load("res://fps/v70/killcredit/killcredit.gd")
++	var ff = load("res://fps/v70/ff3mfix/ff3mfix.gd")
++	var ac = load("res://fps/v70/airclaim/airclaim.gd")
++	var n: int = (kc._sent as Dictionary).size() + (ff.left as Dictionary).size() + (ff.recent as Dictionary).size() + (ac.recent as Dictionary).size()
++	kc._sent.clear()
++	kc._t = 0.0
++	ff.left.clear()
++	ff.recent.clear()
++	ac.recent.clear()
++	stats.new_games = int(stats.new_games) + 1
++	stats.cleared = int(stats.cleared) + n
++
++
++## killcredit join_rx: the rise to pay for host total `e` after `seen` (-1 = none yet). On: a total that fell is a new host seat (paid from zero).
++static func rise(e: int, seen: int) -> int:
++	if on() and seen > 0 and e < seen:
++		stats.new_seat = int(stats.new_seat) + 1
++		return e
++	return e - maxi(seen, 0)
+diff --git a/tests/v70sessfresh/g_sessfresh.gd b/tests/v70sessfresh/g_sessfresh.gd
+new file mode 100644
+index 00000000..8c29b623
+--- /dev/null
++++ b/tests/v70sessfresh/g_sessfresh.gd
+@@ -0,0 +1,156 @@
++## V70 SESSFRESH + U8 round-trip gauge (CRV17C Q14R5 U8, Claude2 cloud, 14 Dec 2026). Fiction: a video game.
++##   godot --headless --path <tree> -s res://tests/v70sessfresh/g_sessfresh.gd            (ON: every row PASS, exit 0)
++##   REACH_SESSFRESH_V70=off godot ... -s res://tests/v70sessfresh/g_sessfresh.gd        (red: SF-NEWHOST + SF-CARRY + SF-AIRCLAIM FAIL, exit 1)
++##   REACH_BFINVERT_V66=off  godot ... -s res://tests/v70sessfresh/g_sessfresh.gd        (red: RT-INVERT FAIL, exit 1)
++## Real code only: killcredit.gd host_tick / join_rx, ff3mfix.gd note_left / carry_by_name, airclaim.gd recent, sessfresh.new_game (what net boot.attach
++## calls first), payload.gd encode / decode (the one save's on-foot section), demo.gd save_settings / load_settings (fps_settings.cfg under a private
++## REACH_SETTINGS_DIR). "A new game in the same process" = what Esc -> menu -> play again does to static script state: nothing (statics stay),
++## then boot.attach runs again, which the gauge stands in for by calling sessfresh.new_game() itself; SF-WIRE checks that boot.attach does call it.
++extends SceneTree
++
++const KC := preload("res://fps/v70/killcredit/killcredit.gd")
++const FF := preload("res://fps/v70/ff3mfix/ff3mfix.gd")
++const AC := preload("res://fps/v70/airclaim/airclaim.gd")
++const SF := preload("res://fps/v70/sessfresh/sessfresh.gd")
++const Points := preload("res://fps/points/points.gd")
++const Pay := preload("res://fps/v59/onesave/payload.gd")
++
++var fails: Array = []
++var rows := 0
++
++
++class Rx:
++	extends RefCounted
++	var ok := true
++	var v := 0
++	func _init(x: int) -> void:
++		v = x
++	func u32() -> int:
++		return v
++
++
++class Sn:
++	extends Node
++	var sent: Array = []   ## [peer, total]
++	var _last := StreamPeerBuffer.new()
++	func _buf(_op: int) -> StreamPeerBuffer:
++		_last = StreamPeerBuffer.new()
++		return _last
++	func _send(pid: int, b: StreamPeerBuffer, _rel: bool) -> void:
++		b.seek(0)
++		sent.append([pid, b.get_u32()])
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(name: String, ok: bool, detail: String) -> void:
++	rows += 1
++	print("SESSFRESH ROW %s %s %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		fails.append(name)
++
++
++func _local_points() -> int:
++	return int(Points.ledger.seat(String(Points.local_seat))["earned"])
++
++
++## the joiner side: host totals arrive by OP_EARN; returns what the local seat earned from them
++func _joiner(totals: Array) -> int:
++	var e0 := _local_points()
++	for t in totals:
++		KC.join_rx(Rx.new(int(t)))
++	return _local_points() - e0
++
++
++func _run() -> void:
++	print("SESSFRESH sessfresh on=%s killcredit on=%s ff3mfix on=%s (env SESSFRESH=%s BFINVERT=%s)" % [str(SF.on()), str(KC.on()), str(FF.on()),
++		OS.get_environment("REACH_SESSFRESH_V70"), OS.get_environment("REACH_BFINVERT_V66")])
++	if not KC.on() or not FF.on():
++		_row("SETUP", false, "killcredit_v70 and ff3mfix_v70 must be on (data default ON): the rows test their state")
++		_end()
++		return
++	Points.reset()
++	# --- joiner: new process (no total seen yet): the carried host seat is paid once
++	KC._seen = -1
++	var got := _joiner([500])
++	_row("SF-NEWPROC", got == 500, "fresh process, host total 500 (a carried seat) -> paid %d (want 500)" % got)
++	# --- joiner: same host carries the seat back after an in-process rejoin: nothing paid twice
++	SF.new_game()
++	got = _joiner([500, 600])
++	_row("SF-SAMEHOST", got == 100, "game 2 = the same host, seat carried at 500 then 600 -> paid %d (want 100: the 500 was paid in game 1)" % got)
++	# --- joiner: a NEW host game in the same process: the host's seat starts again at 0
++	SF.new_game()
++	got = _joiner([100, 250])
++	_row("SF-NEWHOST", got == 250, "game 3 = a new host game, totals 100, 250 after 600 seen -> paid %d (want 250; old code pays 150: the new game's first total is lost)" % got)
++	# --- host: a player left game 1; game 2 in the same process: game 1's points seat must not be handed to him
++	Points.reset()
++	var led = Points.ledger
++	led.award("net:7", "kill", 300)
++	FF.note_left("Alex", 7, "tok16hexchars000")
++	SF.new_game()   # Esc -> menu -> host again: boot.attach
++	FF.carry_by_name("Alex", 9, "tok16hexchars000", null)
++	var carried: bool = (led.seats as Dictionary).has("net:9") and int(led.seats["net:9"].get("earned", 0)) == 300
++	_row("SF-CARRY", not carried, "game 2: Alex (same name + token) joins as peer 9 -> game 1's seat net:7 (300 earned) carried=%s (want false)" % str(carried))
++	# the same carry INSIDE one game still works (ff3mfix's own rejoin rule is not broken)
++	FF.note_left("Bo", 11, "tokB")
++	led.award("net:11", "kill", 120)
++	FF.carry_by_name("Bo", 12, "tokB", null)
++	var kept: bool = (led.seats as Dictionary).has("net:12") and int(led.seats["net:12"].get("earned", 0)) == 120
++	_row("SF-CARRY-SAMEGAME", kept, "same game: Bo leaves as 11, back as 12 -> seat carried=%s (want true)" % str(kept))
++	# --- host: airclaim's recent seats and killcredit's sent book do not leak into the next game
++	AC.recent[5] = {"v": null, "role": "pilot", "until_ms": Time.get_ticks_msec() + 600000}
++	var sn := Sn.new()
++	led.award("net:5", "kill", 50)
++	KC._t = 1.0
++	KC.host_tick(sn, {5: true}, 0.0)
++	SF.new_game()
++	var leak_ac: bool = AC.recent.has(5)
++	_row("SF-AIRCLAIM", not leak_ac, "game 1's recent seat of peer 5 in game 2: %s (want gone)" % str(leak_ac))
++	# a new game whose peer 5 (ids can repeat) has earned the same 50: it must be sent (the sent book is game 1's)
++	KC._t = 1.0
++	sn.sent.clear()
++	KC.host_tick(sn, {5: true}, 0.0)
++	var n_sent := sn.sent.size()
++	sn.free()
++	_row("SF-SENTBOOK", n_sent == 1, "game 2 peer 5 at 50 earned: sent %d (want 1; game 1's book said 50 already sent)" % n_sent)
++	# --- wiring
++	var boot := FileAccess.get_file_as_string("res://fps/v67/net/boot.gd")
++	var a := boot.find("sessfresh.gd\").new_game()")
++	var b := boot.find("session = load(\"res://fps/v67/net/session.gd\").new()")
++	var kc := FileAccess.get_file_as_string("res://fps/v70/killcredit/killcredit.gd")
++	_row("SF-WIRE", a > 0 and b > a and kc.contains("sessfresh.gd\").rise(e, _seen)"), "boot.attach calls new_game before the session (%d < %d); killcredit join_rx asks rise()" % [a, b])
++	# --- the one save's on-foot section: today's points seat fields go through encode / decode bit for bit
++	var seat: Dictionary = led.seat("local").duplicate(true)
++	seat["earned"] = 1234
++	seat["kills_since_death"] = 7
++	seat["shield"] = 0.1 + 0.2
++	var st := {"version": 1, "map": "sof_r7", "body": {"points": seat, "pos": [1.0 / 3.0, 64.5, -2920.25], "yaw": 0.7}, "fixed": [{"key": "aircraft:0", "xf": Transform3D(Basis(Vector3.UP, 0.3), Vector3(5, 7.25, -3)),
++		"props": {"flight_state": "parked", "landed": true, "throttle": 0.0, "look_yaw": 0.125}}]}
++	var dec: Dictionary = Pay.decode(Pay.encode(st))
++	var same: bool = bool(dec.ok) and var_to_bytes(dec.state) == var_to_bytes(st)
++	_row("RT-SECTION", same, "on-foot section (points seat, body, a parked craft's flight props) round trip byte-identical: %s %s" % [str(same), String(dec.why)])
++	# --- settings: today's ON settings key (bfinvert_v66 aircraft invert) survives save -> quit -> load
++	OS.set_environment("REACH_SETTINGS_DIR", "sessfresh_gauge_%d" % OS.get_process_id())
++	var D = load("res://fps/systems/demo.gd")
++	var d1 = D.new()
++	d1.invert_air_v66 = true
++	d1.save_settings()
++	d1.free()
++	var d2 = D.new()
++	d2.load_settings()
++	var inv: bool = bool(d2.invert_air_v66)
++	d2.free()
++	_row("RT-INVERT", inv, "Invert pitch (aircraft) set, saved, a new game reads it back: %s (want true)" % str(inv))
++	var dir: String = load("res://fps/v59/screens/loader.gd").user_path("")
++	if dir.contains("sessfresh_gauge_"):
++		for f in DirAccess.get_files_at(dir):
++			DirAccess.remove_absolute(dir.path_join(f))
++		DirAccess.remove_absolute(dir)
++	_end()
++
++
++func _end() -> void:
++	print("SESSFRESH RESULT %s rows %d fails %s" % ["PASS" if fails.is_empty() else "FAIL", rows, str(fails)])
++	quit(0 if fails.is_empty() else 1)
