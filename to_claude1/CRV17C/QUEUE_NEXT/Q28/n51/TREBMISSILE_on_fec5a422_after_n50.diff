@@ -1,0 +1,736 @@
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index f6443e7a..8ef7f40a 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9269,6 +9269,16 @@
+     "data/v70/dbmissilefx.json",
+     "fps/v70/dbmissilefx/dbmissilefx.gd"
+    ]
++  },
++  "trebmissile_v70": {
++   "owner": "Claude2 (Q28 n51, cloud)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/trebmissile.json",
++    "fps/v70/trebmissile/trebmissile.gd"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/data/v70/trebmissile.json b/data/v70/trebmissile.json
+new file mode 100644
+index 00000000..65394512
+--- /dev/null
++++ b/data/v70/trebmissile.json
+@@ -0,0 +1,31 @@
++{
++ "_doc": "V70 TREBMISSILE (Costa's G19 note n51 + ruling 14 Dec 16:20Z: damage stays, feel of a heavy artillery barrage). Reader fps/v70/trebmissile/trebmissile.gd. Trebuchet bay missiles only: salvo of salvo_n (cooldown x salvo_n/2: same damage per minute), slow scripted arc landing on the same point, big plume + trail, CFX-01 blast at blast_size_m, launch/impact on 3D voices from Costa's approved picks (approvedsnd rows shot_missile, hull_destroyed). Env REACH_TREBMISSILE_V70=on|off wins; PLAY_SAFE sets off. Numbers are Claude's; Costa tunes. Fiction: a video game.",
++ "flags": {
++  "trebmissile_v70": true
++ },
++ "values": {
++  "salvo_n": 6,
++  "stagger_s": 0.16,
++  "arc_speed_mps": 170.0,
++  "apex_k": 0.16,
++  "apex_min_m": 8.0,
++  "apex_max_m": 140.0,
++  "apex_jitter": 0.2,
++  "plume_k": 1.8,
++  "light_energy": 3.5,
++  "light_range_m": 20.0,
++  "puffs": 160,
++  "trail_s": 3.0,
++  "puff_min": 3.2,
++  "puff_max": 4.2,
++  "streak_m": 30.0,
++  "streak_width_m": 2.0,
++  "blast_size_m": 30.0,
++  "blast_fire_s": 2.5,
++  "blast_smoke_s": 4.0,
++  "launch_db": -6.0,
++  "impact_db": -2.0,
++  "snd_unit_m": 25.0,
++  "snd_max_m": 2500.0
++ }
++}
+diff --git a/fps/v66/vulghost/vulguns.gd b/fps/v66/vulghost/vulguns.gd
+index 16a96ac1..34adeb81 100644
+--- a/fps/v66/vulghost/vulguns.gd
++++ b/fps/v66/vulghost/vulguns.gd
+@@ -9,6 +9,7 @@ extends RefCounted
+ const SoldierHits := preload("res://fps/soldier_draw/soldier_hits.gd")   # rebuild 6a: queries on the hit layer (32) test soldier boxes here
+ 
+ const L := preload("res://fps/v66/vulghost/loader.gd")
++const TrebMissileV70 := preload("res://fps/v70/trebmissile/trebmissile.gd")   # V70 TREBMISSILE (trebmissile_v70, G19 n51)
+ const DEF := {"cannon_rate": 7.0, "cannon_speed": 500.0, "cannon_damage": 22.0, "cannon_life": 3.0, "yaw_limit_deg": 70.0, "pitch_up_deg": 12.0, "pitch_down_deg": 55.0,
+ 	"slew_dps": 140.0, "missile_cd_s": 3.5, "missile_speed": 260.0, "missile_damage": 160.0, "missile_life": 6.0, "missile_radius": 7.0, "bay_kick_m": 4.0}
+ 
+@@ -202,8 +203,11 @@ static func tick(combat, craft, dt: float, cmd: Dictionary) -> void:
+ 	if s.has("bays"):   # TRB-E2 (Claude2 7 Dec): E2 bay launchers
+ 		if bool(craft.get("landed")) and craft.get("model") is Node3D:   # the model's rest pose on the body (parked: no lean), for drawn_to_body()
+ 			craft.set_meta("vulguns_rest", (craft as Node3D).global_transform.affine_inverse() * (craft.model as Node3D).global_transform)
+-		_hatch(s, bool(cmd.get("aim", false)), dt)
+-		if bool(cmd.get("aim", false)) and float(s.mcd) <= 0.0 and float(s.hatch_k) >= 1.0:
++		_hatch(s, bool(cmd.get("aim", false)) or TrebMissileV70.busy(s), dt)   # V70 TREBMISSILE: a started salvo keeps the hatches open (off: false)
++		var tm_fire := func(side: int, i: int) -> void: _bay_round(combat, craft, s, side, i, aim)
++		if TrebMissileV70.salvo(s, bool(cmd.get("aim", false)), dt, v("missile_cd_s"), tm_fire):   # V70 TREBMISSILE (trebmissile_v70, G19 n51): a rippled salvo, same damage per minute (off: false, the pair below)
++			pass
++		elif bool(cmd.get("aim", false)) and float(s.mcd) <= 0.0 and float(s.hatch_k) >= 1.0:
+ 			s.mcd = v("missile_cd_s")
+ 			var i := int(s.bay_i) % 3
+ 			s.bay_i = int(s.bay_i) + 1
+@@ -220,6 +224,15 @@ static func tick(combat, craft, dt: float, cmd: Dictionary) -> void:
+ 				_round(combat, craft, s, (mz as Node3D).global_position, (aim - (mz as Node3D).global_position).normalized(), true)
+ 
+ 
++## V70 TREBMISSILE: one bay round (the pair loop's body above, for one side and bay).
++static func _bay_round(combat, craft, s: Dictionary, side: int, i: int, aim: Vector3) -> void:
++	var mz: Node3D = s.bays[side][i]
++	var bp: Array = bay_path(craft, mz, aim)
++	(s.launches as Array).append({"muzzle": String(mz.name), "at": mz.global_position, "axis": mz.global_basis.z.normalized(), "hatch": float(s.hatch_k), "local": craft.to_local(mz.global_position),
++		"via_local": craft.to_local(bp[1]), "aim_local": craft.to_local(aim)})
++	_round(combat, craft, s, bp[1], bp[2], true, bp[0])
++
++
+ static func _bore(craft, s: Dictionary) -> Vector3:
+ 	var b: Node3D = s.barrel if s.barrel != null else craft.model
+ 	return b.global_basis.z.normalized()   # the package's +Z is the nose and the barrel's bore
+@@ -364,6 +377,7 @@ static func _round(combat, craft, s: Dictionary, at: Vector3, dir: Vector3, miss
+ 	node.global_transform = _pose(at, dir)
+ 	if missile:
+ 		_missile_model(node)
++		TrebMissileV70.dress(s, node)   # V70 TREBMISSILE (trebmissile_v70): the Trebuchet's big plume + trail (off: nothing)
+ 	else:
+ 		_tracer_model(node)
+ 	var speed: float = v("missile_speed") if missile else v("cannon_speed")
+@@ -375,6 +389,9 @@ static func _round(combat, craft, s: Dictionary, at: Vector3, dir: Vector3, miss
+ 		rec["t"] = -float(rec.leg.T)
+ 		rec["from0"] = from0
+ 		node.global_transform = rec.leg.pose
++	TrebMissileV70.arc(s, rec)   # V70 TREBMISSILE (trebmissile_v70): the Trebuchet's round flies a slow arc to the same landing point (off: the straight line)
++	if missile:
++		TrebMissileV70.launch_fx(s, craft, rec.get("from0", at))   # V70 TREBMISSILE: the launch roar, an approved pick (off: nothing)
+ 	(s.live as Array).append(rec)
+ 	_flash(craft, s, rec.get("from0", at), (at - rec.from0).normalized() if rec.has("from0") else dir, 1.6 if missile else 1.0)
+ 	combat.play_sound("shot")
+@@ -399,10 +416,13 @@ static func net_ghost(craft, at: Vector3, end: Vector3, missile: bool, struck: b
+ 	node.global_transform = _pose(at, dir)
+ 	if missile:
+ 		_missile_model(node)
++		TrebMissileV70.dress(s, node)   # V70 TREBMISSILE (trebmissile_v70): the net copy wears the same plume (off: nothing)
+ 	else:
+ 		_tracer_model(node)
+ 	var speed := maxf(1.0, float(v("missile_speed") if missile else v("cannon_speed")))
+-	(s.live as Array).append({"node": node, "from": at, "to": end, "t": 0.0, "T": maxf(at.distance_to(end) / speed, 0.02), "hit": hit, "missile": missile, "local": craft.to_local(at), "net_ghost": true})
++	var grec := {"node": node, "from": at, "to": end, "t": 0.0, "T": maxf(at.distance_to(end) / speed, 0.02), "hit": hit, "missile": missile, "local": craft.to_local(at), "net_ghost": true}
++	TrebMissileV70.arc(s, grec)   # V70 TREBMISSILE: the net copy flies the same arc (off: the straight line)
++	(s.live as Array).append(grec)
+ 	_flash(craft, s, at, dir, 1.6 if missile else 1.0)
+ 	var game = (craft as Node).get_parent()
+ 	if game != null and game.get("combat") != null and game.combat.has_method("play_sound"):
+@@ -443,7 +463,10 @@ class Runner extends Node:
+ 					(r.node as Node3D).global_transform = G._pose(r.from, ((r.to as Vector3) - (r.from as Vector3)).normalized())
+ 			var k := clampf(float(r.t) / float(r.T), 0.0, 1.0)
+ 			if is_instance_valid(r.node):
+-				(r.node as Node3D).global_position = (r.from as Vector3).lerp(r.to, k)
++				if r.has("arc"):   # V70 TREBMISSILE (trebmissile_v70): on its arc, nose along it (off: never set)
++					G.TrebMissileV70.place(r.node, r, k)
++				else:
++					(r.node as Node3D).global_position = (r.from as Vector3).lerp(r.to, k)
+ 			if k >= 1.0:
+ 				live.remove_at(i)
+ 				if is_instance_valid(r.node):
+@@ -483,6 +506,7 @@ static func _land(craft, r: Dictionary) -> void:
+ 	# missile: a blast, then every distinct victim in the sphere (the Scorpion shell's rule)
+ 	if game != null and game.get("fx") != null:
+ 		game.fx.impact(at, normal, false, false)
++	TrebMissileV70.impact(craft, r, at)   # V70 TREBMISSILE (trebmissile_v70): the Trebuchet round's big blast + boom, net copies too (off: nothing)
+ 	if fb != null:
+ 		fb.impact(at, normal, "metal")
+ 	if bool(r.get("net_ghost", false)):
+diff --git a/fps/v70/dbmissilefx/dbmissilefx.gd b/fps/v70/dbmissilefx/dbmissilefx.gd
+index 94ae8d57..20ea86c8 100644
+--- a/fps/v70/dbmissilefx/dbmissilefx.gd
++++ b/fps/v70/dbmissilefx/dbmissilefx.gd
+@@ -136,7 +136,7 @@ void fragment() {
+ 
+ ## vulguns warm_nodes(): the exhaust cone and one puff, so the first shot compiles nothing ([] when off).
+ static func warm_nodes() -> Array:
+-	if not on():
++	if not on() and not load("res://fps/v70/trebmissile/trebmissile.gd").on():   # the Trebuchet's rounds wear this look too (trebmissile_v70)
+ 		return []
+ 	_assets()
+ 	var a := MeshInstance3D.new()
+@@ -155,6 +155,12 @@ static func warm_nodes() -> Array:
+ static func dress(node: Node3D) -> bool:
+ 	if not on() or node == null:
+ 		return false
++	build(node)
++	return true
++
++
++## The look itself, whatever this switch says (trebmissile_v70 builds it for the Trebuchet's rounds even with this one off).
++static func build(node: Node3D) -> void:
+ 	_assets()
+ 	for c in node.get_children():
+ 		if c is OmniLight3D:   # the vehsweep missile's light
+@@ -204,13 +210,12 @@ static func dress(node: Node3D) -> bool:
+ 	st.fade_s = float(value("streak_fade_s", 1.2))
+ 	node.add_child(st)
+ 	stats.dressed = int(stats.dressed) + 1
+-	return true
+ 
+ 
+ ## vulguns Runner, just before a landed missile is freed: its puffs stay in the world, stop emitting and are freed after their lifetime; its
+ ## streak stays where it was and fades out. Returns the puff trail left behind (null when off or none).
+ static func leave_trail(node: Node) -> Node:
+-	if not on() or node == null or not is_instance_valid(node):
++	if node == null or not is_instance_valid(node):   # no trail built (switch off, nothing asked for one) = nothing to leave
+ 		return null
+ 	var keep: Node = node.get_parent()
+ 	var st := node.get_node_or_null(STREAK) as Streak
+diff --git a/fps/v70/trebmissile/trebmissile.gd b/fps/v70/trebmissile/trebmissile.gd
+new file mode 100644
+index 00000000..f24f2620
+--- /dev/null
++++ b/fps/v70/trebmissile/trebmissile.gd
+@@ -0,0 +1,190 @@
++## V70 TREBMISSILE (trebmissile_v70; Costa's G19 note n51 and his ruling 14 Dec 16:20Z: "The missiles are very weak. They should feel like the barrage
++## from a heavy artillery launcher: slow and arcing, powerful engines, great effects, great explosions and sounds." DAMAGE STAYS: this is feel only).
++## Fiction: a video game. Reference is for feel only: nothing here copies one specific design.
++## The Trebuchet's bay missiles (fps/v66/vulghost/vulguns.gd, the TRB-E2 bay branch: craft with bays) used to leave in pairs every 3.5 s and fly a
++## straight line at 260 m/s. On, for the Trebuchet only (the Drawbridge's and the old drum missiles are untouched):
++##   SALVO  one RMB pull ripples a salvo of salvo_n rounds (bay pairs in turn, stagger_s apart); the cooldown is missile_cd_s x salvo_n / 2, so
++##          rounds per minute, damage per round, splash and the damage per minute are exactly as before. A started salvo finishes (hatches stay open).
++##   ARC    each round climbs and falls on a scripted arc (no physics: a lerp + apex x 4k(1-k), apex = dist x apex_k, clamped, +-apex_jitter
++##          per round so a salvo fans), flying arc_speed_mps along it; it lands on the SAME point the straight ray found, at arrival, as before.
++##   PLUME  the dbmissilefx_v70 exhaust / puff trail / streak (built here even if that switch is off), scaled up: plume_k, light, bigger puffs.
++##   IMPACT the CFX-01 explosion kit (the crash explosion standard: one MultiMesh, one light, flare, shake) at blast_size_m, on top of the old impact.
++##   SOUND  launch and impact on 3D voices with Costa's APPROVED picks only, through approvedsnd_v70's map (launch = the "RTS missile" row,
++##          SNS24-0088; impact = the "hull destroyed" row, SNS24-0146). No generated sound.
++## Env REACH_TREBMISSILE_V70=on|off wins; PLAY_SAFE sets off. Off = the pair / straight line / old look exactly.
++extends RefCounted
++
++const PATH := "res://data/v70/trebmissile.json"
++const DBM := preload("res://fps/v70/dbmissilefx/dbmissilefx.gd")
++const CFX := "res://fps/v67/survdrop/cfx01/blast.gd"
++const SND_LAUNCH := "res://assets/audio/shot_missile.wav"   ## approvedsnd map key -> lib:SNS24-0088 (approved)
++const SND_IMPACT := "res://assets/audio/hull_destroyed.wav"  ## approvedsnd map key -> lib:SNS24-0146 (approved)
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++static var _snd := {}
++static var stats := {"salvos": 0, "rounds": 0, "arcs": 0, "blasts": 0, "sounds": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func n(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_TREBMISSILE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("trebmissile_v70", false)) else 0
++	return _v == 1
++
++
++## vulguns tick, bay branch: true while a salvo still has rounds to fire (the hatches stay open for it).
++static func busy(s: Dictionary) -> bool:
++	return on() and int(s.get("tm_left", 0)) > 0
++
++
++## vulguns tick, bay branch, in place of the pair: start a salvo on a pull, ripple it out. Returns true = handled (the pair code must not run).
++## fire_one(side, bay_index) is vulguns' own launch of one bay round (bay_path + _round), so the round itself is the game's.
++static func salvo(s: Dictionary, aiming: bool, dt: float, cd_s: float, fire_one: Callable) -> bool:
++	if not on():
++		return false
++	var left := int(s.get("tm_left", 0))
++	if left <= 0 and aiming and float(s.mcd) <= 0.0 and float(s.hatch_k) >= 1.0:
++		var nn := maxi(2, int(n("salvo_n", 6)))
++		left = nn
++		s["tm_t"] = 0.0
++		s.mcd = cd_s * float(nn) * 0.5   # same rounds per second as the old pair every cd_s
++		stats.salvos = int(stats.salvos) + 1
++	if left > 0:
++		s["tm_t"] = float(s.get("tm_t", 0.0)) - dt
++		while left > 0 and float(s.tm_t) <= 0.0:
++			var k := int(s.get("tm_k", 0))
++			s["tm_k"] = k + 1
++			fire_one.call(k % 2, int(k / 2) % 3)
++			stats.rounds = int(stats.rounds) + 1
++			left -= 1
++			s["tm_t"] = float(s.tm_t) + n("stagger_s", 0.16)
++	s["tm_left"] = left
++	return true
++
++
++## vulguns _round / net_ghost: this round flies the arc (the Trebuchet's: craft with bays). Sets rec.arc and a slower rec.T.
++static func arc(s: Dictionary, rec: Dictionary) -> void:
++	if not on() or not s.has("bays") or not bool(rec.get("missile", false)):
++		return
++	var a: Vector3 = rec.from
++	var b: Vector3 = rec.to
++	var d := a.distance_to(b)
++	var j := n("apex_jitter", 0.2)
++	var seed_k := float(int(s.get("tm_k", 0)) % 6) / 5.0   # the salvo's rounds fan: each its own apex
++	var apex := clampf(d * n("apex_k", 0.16), n("apex_min_m", 8.0), n("apex_max_m", 140.0)) * (1.0 - j + 2.0 * j * seed_k)
++	var arc_len := sqrt(d * d + 16.0 / 3.0 * apex * apex)   # close to the parabola's length for these apex ratios
++	rec["arc"] = apex
++	rec["T"] = maxf(arc_len / maxf(n("arc_speed_mps", 170.0), 1.0), 0.05)
++	rec["tm"] = true
++	stats.arcs = int(stats.arcs) + 1
++
++
++## vulguns Runner: the round's pose on its arc at k (0..1).
++static func place(node: Node3D, r: Dictionary, k: float) -> void:
++	var a: Vector3 = r.from
++	var b: Vector3 = r.to
++	var apex := float(r.arc)
++	var p := a.lerp(b, k) + Vector3.UP * apex * 4.0 * k * (1.0 - k)
++	var tan := (b - a) + Vector3.UP * apex * 4.0 * (1.0 - 2.0 * k)
++	if tan.length_squared() < 0.0001:
++		node.global_position = p
++		return
++	var dir := tan.normalized()
++	var up := Vector3.RIGHT if absf(dir.dot(Vector3.UP)) > 0.97 else Vector3.UP
++	node.global_transform = Transform3D(Basis.looking_at(dir, up), p)
++
++
++## vulguns _round / net_ghost, after the missile model: the Trebuchet's plume (dbmissilefx's look, built even if that switch is off), scaled up.
++static func dress(s: Dictionary, node: Node3D) -> void:
++	if not on() or not s.has("bays") or node == null:
++		return
++	if node.get_node_or_null(DBM.TRAIL) == null:
++		DBM.build(node)
++	var pk := n("plume_k", 1.8)
++	for c in node.get_children():
++		if c is OmniLight3D:
++			(c as OmniLight3D).light_energy = n("light_energy", 3.5)
++			(c as OmniLight3D).omni_range = n("light_range_m", 20.0)
++		elif String(c.name) == "DbmFlame_v70":
++			(c as Node3D).scale = Vector3(pk, pk, pk)
++			(c as Node3D).position = Vector3(0, 0, 1.6 + 1.1 * pk)
++		elif c is CPUParticles3D:
++			var sm := c as CPUParticles3D
++			sm.amount = int(n("puffs", 160))
++			sm.lifetime = n("trail_s", 3.0)
++			sm.scale_amount_min = n("puff_min", 3.2)
++			sm.scale_amount_max = n("puff_max", 4.2)
++		elif String(c.name) == DBM.STREAK:
++			c.set("cap", n("streak_m", 30.0))   # the streak runs straight back along the nose: kept short on a curved path
++			(c as GeometryInstance3D).set_instance_shader_parameter("wid", n("streak_width_m", 2.0))
++
++
++static func _voice(at: Vector3, parent: Node, key: String, db: float) -> void:
++	if DisplayServer.get_name() == "headless" or parent == null or not parent.is_inside_tree():
++		stats.sounds = int(stats.sounds) + 1   # counted (the gauge), not played
++		return
++	if not _snd.has(key):
++		var A = load("res://fps/v70/approvedsnd/approvedsnd.gd")
++		var src := String(A.swap(key))
++		_snd[key] = A.load_any(src) if src != "" else null
++	var st = _snd[key]
++	if st == null:
++		return
++	var p := AudioStreamPlayer3D.new()
++	p.stream = st
++	p.bus = "Effects"
++	p.unit_size = n("snd_unit_m", 25.0)
++	p.max_distance = n("snd_max_m", 2500.0)
++	p.volume_db = db
++	p.top_level = true
++	parent.add_child(p)
++	p.global_position = at
++	p.finished.connect(p.queue_free)
++	p.play()
++	stats.sounds = int(stats.sounds) + 1
++
++
++## vulguns _round: the launch roar at the bay.
++static func launch_fx(s: Dictionary, craft: Node, at: Vector3) -> void:
++	if not on() or not s.has("bays"):
++		return
++	_voice(at, craft, SND_LAUNCH, n("launch_db", -6.0))
++
++
++## vulguns _land, missile branch (net copies too): the big blast + the boom. r.tm marks an arc round.
++static func impact(craft: Node, r: Dictionary, at: Vector3) -> bool:
++	if not on() or not bool(r.get("tm", false)) or craft == null:
++		return false
++	var host: Node = craft.get_parent() if craft.get_parent() != null else craft
++	if ResourceLoader.exists(CFX):
++		var b = load(CFX).new()
++		b.size_m = n("blast_size_m", 30.0)
++		b.fire_s = n("blast_fire_s", 2.5)
++		b.smoke_s = n("blast_smoke_s", 4.0)
++		b.seed = int(stats.blasts) + 51
++		b.dir = Vector3.UP
++		host.add_child(b)
++		b.global_position = at
++		b.start()
++	stats.blasts = int(stats.blasts) + 1
++	_voice(at, host, SND_IMPACT, n("impact_db", -2.0))
++	return true
+diff --git a/tests/v70dbmissilefx/g_dbmissilefx.gd b/tests/v70dbmissilefx/g_dbmissilefx.gd
+index 1cd6ddfd..8bcfb472 100644
+--- a/tests/v70dbmissilefx/g_dbmissilefx.gd
++++ b/tests/v70dbmissilefx/g_dbmissilefx.gd
+@@ -6,7 +6,7 @@
+ ##   DBM-FADE   trail_s later the left trail is freed (nothing piles up)
+ ##   DBM-WARM   vulguns.warm_nodes() also warms the exhaust and the puff (+3: exhaust, puff, streak)
+ ##   DBM-WIRE   the three hook lines are in fps/v66/vulghost/vulguns.gd
+-## Red: REACH_DBMISSILEFX_V70=off (MODEL, TRAIL, WARM fail: the old 1.6 / 6 m light and no trail).
++## Red: REACH_DBMISSILEFX_V70=off (MODEL, TRAIL, FADE fail: the old 1.6 / 6 m light and no trail; WARM still passes while trebmissile_v70 warms the same look).
+ ## Run: godot --headless --path . -s res://tests/v70dbmissilefx/g_dbmissilefx.gd
+ extends SceneTree
+ 
+@@ -94,9 +94,13 @@ func _process(dt: float) -> bool:
+ 			return false
+ 		_row("DBM-FADE", had_trail and had_streak and not is_instance_valid(trail) and not is_instance_valid(streak), "trail + streak freed %.2f s after landing" % (t - land_t))
+ 		var o: int = F.override
++		var TMx = load("res://fps/v70/trebmissile/trebmissile.gd")
++		var o2: int = TMx.override
+ 		F.override = 0
++		TMx.override = 0   # trebmissile_v70 warms the same look for the Trebuchet: off too for the "nothing extra" count
+ 		var n_off := G.warm_nodes().size()
+ 		F.override = o
++		TMx.override = o2
+ 		var n_now := G.warm_nodes().size()
+ 		_row("DBM-WARM", n_now == n_off + 3, "warm nodes %d (off %d)" % [n_now, n_off])
+ 		var src := FileAccess.get_file_as_string("res://fps/v66/vulghost/vulguns.gd")
+diff --git a/tests/v70trebmissile/film_trebmissile.gd b/tests/v70trebmissile/film_trebmissile.gd
+new file mode 100644
+index 00000000..46e22f9c
+--- /dev/null
++++ b/tests/v70trebmissile/film_trebmissile.gd
+@@ -0,0 +1,113 @@
++## V70 TREBMISSILE review film (test code only; fiction: a video game). The real Trebuchet E2 model (its bay muzzles) on a stand-in body hovering
++## 40 m over flat sand, the REAL vulguns.gd tick firing with RMB held, real effects.gd impacts, the CFX-01 blast when on.
++## Env: TMF_VIEW=behind|side, REACH_TREBMISSILE_V70=on|off. Run with --write-movie <dir>/f.png --fixed-fps 30 and quit after TMF_S seconds.
++extends SceneTree
++
++const G := preload("res://fps/v66/vulghost/vulguns.gd")
++var t := 0.0
++var step := 0
++var craft: CharacterBody3D
++var combat: Node3D
++var host: Node3D
++var cam: Camera3D
++var dur := 9.0
++var cam_xf := Transform3D()
++
++
++func _process(dt: float) -> bool:
++	if step == 0:
++		dur = float(OS.get_environment("TMF_S")) if OS.get_environment("TMF_S") != "" else 9.0
++		var hs := GDScript.new()
++		hs.source_code = "extends Node3D\nvar fx = null\nvar rifle = null\nvar soldiers = null\nvar aircraft: Array = []\nvar paused := false\nvar player = null\n"
++		hs.reload()
++		host = Node3D.new()
++		host.set_script(hs)
++		root.add_child(host)
++		var env := WorldEnvironment.new()
++		var e := Environment.new()
++		e.background_mode = Environment.BG_COLOR
++		e.background_color = Color(0.66, 0.74, 0.84)
++		e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
++		e.ambient_light_color = Color(0.8, 0.76, 0.7)
++		e.ambient_light_energy = 0.7
++		e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
++		env.environment = e
++		host.add_child(env)
++		var sun := DirectionalLight3D.new()
++		sun.rotation_degrees = Vector3(-35, 40, 0)
++		sun.light_energy = 1.3
++		host.add_child(sun)
++		var g := MeshInstance3D.new()
++		var pm := PlaneMesh.new()
++		pm.size = Vector2(6000, 6000)
++		g.mesh = pm
++		var gm := StandardMaterial3D.new()
++		gm.albedo_color = Color(0.80, 0.68, 0.50)
++		gm.roughness = 1.0
++		g.material_override = gm
++		host.add_child(g)
++		var floor := StaticBody3D.new()
++		var fcs := CollisionShape3D.new()
++		var bx := BoxShape3D.new()
++		bx.size = Vector3(6000, 2, 6000)
++		fcs.shape = bx
++		floor.add_child(fcs)
++		host.add_child(floor)
++		floor.position = Vector3(0, -1, 0)
++		var fx = load("res://fps/systems/effects.gd").new()
++		host.add_child(fx)
++		fx.setup(host)
++		host.fx = fx
++		var cs := GDScript.new()
++		cs.source_code = "extends Node3D\nfunc play_sound(id):\n\tpass\nfunc ray(a, b, ex):\n\treturn get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1, ex))\n"
++		cs.reload()
++		combat = Node3D.new()
++		combat.set_script(cs)
++		host.add_child(combat)
++		var sc := GDScript.new()
++		sc.source_code = "extends CharacterBody3D\nvar model = null\nvar landed = false\n"
++		sc.reload()
++		craft = CharacterBody3D.new()
++		craft.set_script(sc)
++		craft.collision_layer = 0
++		craft.collision_mask = 0
++		host.add_child(craft)
++		var m: Node3D = load("res://assets/v66/ffx02/trebuchet_e2/trebuchet_e2.glb").instantiate()
++		craft.add_child(m)
++		craft.model = m
++		var grey := StandardMaterial3D.new()   # the cloud tree has no E2 textures: a plain grey so the hull reads (not the game's skin)
++		grey.albedo_color = Color(0.55, 0.57, 0.55)
++		grey.metallic = 0.3
++		grey.roughness = 0.6
++		for mi in m.find_children("*", "MeshInstance3D", true, false):
++			(mi as MeshInstance3D).material_override = grey
++		craft.global_transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(10.0)), Vector3(0, 40, 0))   # nose (+Z) down: the cross on the sand ~230 m out
++		var s: Dictionary = G._st(craft)
++		print("TMF bays found: %s" % str(s.has("bays")))
++		cam = Camera3D.new()
++		host.add_child(cam)
++		cam.fov = 62
++		cam.far = 8000
++		if OS.get_environment("TMF_VIEW") == "side":
++			cam.global_position = Vector3(175, 30, 115)
++			cam.look_at(Vector3(0, 22, 115))
++		else:   # directly behind the shooter (projectile rule)
++			cam.global_position = Vector3(3, 78, -46)
++			cam.look_at(Vector3(0, 5, 235))
++		cam.current = true
++		cam_xf = cam.global_transform
++		step = 1
++		return false
++	t += dt
++	cam.global_transform = cam_xf   # a game camera is placed every frame; the blast's shake only nudges it (here it would pile up)
++	if OS.get_environment("TMF_TESTBLAST") == "1" and step == 1 and t > 0.2:   # rig check: one CFX-01 blast 150 m out in view
++		step = 2
++		var b = load("res://fps/v67/survdrop/cfx01/blast.gd").new()
++		b.size_m = 22.0
++		host.add_child(b)
++		b.global_position = Vector3(0, 0, 230)
++		b.start()
++	G.tick(combat, craft, dt, {"aim": t > 0.3 and t < dur - 3.0})
++	if t >= dur:
++		quit(0)
++	return false
+diff --git a/tests/v70trebmissile/g_trebmissile.gd b/tests/v70trebmissile/g_trebmissile.gd
+new file mode 100644
+index 00000000..ce8ce177
+--- /dev/null
++++ b/tests/v70trebmissile/g_trebmissile.gd
+@@ -0,0 +1,194 @@
++## V70 TREBMISSILE gauge (trebmissile_v70; Costa's G19 note n51 + ruling 14 Dec 16:20Z: damage stays, artillery-barrage feel). Fiction: a video game.
++## Test code only. Drives the REAL fps/v66/vulghost/vulguns.gd tick (TRB-E2 bay branch) on a stand-in Trebuchet: a body with the E2 sockets file's six
++## bay muzzles (MUZZLE_BAY_L1..R3, +Z up and outboard), pitched 12 deg nose-down 60 m over a flat floor, RMB held. The rounds fly on the real Runner
++## and land through the real _land. A second stand-in with no bays (the old drum craft) checks nothing else changed.
++##   TM-SALVO   RMB held 20.9 s: rounds fired equal the old pair rate (12 = 12); the first 6 leave within 1 s as one salvo (off: a pair)
++##   TM-ARC     a Trebuchet round climbs >= apex_min_m over its straight line, nose along its path, and lands on the straight ray's point
++##   TM-SLOW    its flight time is arc length / arc_speed_mps (slower than the old straight 260 m/s)
++##   TM-DAMAGE  damage per round, splash radius and cooldown data are the old values (160 / 7 m / 3.5 s): feel only
++##   TM-PLUME   a flying round has the scaled exhaust, the puff trail and the streak, light >= 3.5
++##   TM-BLAST   each landing spawns one CFX-01 blast (size blast_size_m) and one approved-sound boom; launches one roar each
++##   TM-ONLY    a round of a craft with no bays (the Drawbridge's db_tick rounds, the old drum craft) gets no arc, no plume change, no blast, no sound
++##              (checked on the module's own calls: a stand-in drum craft can't be built here, see FINDING in the handback)
++##   TM-WIRE    the hook lines in vulguns.gd
++## Red: REACH_TREBMISSILE_V70=off -> SALVO, ARC, SLOW, PLUME, BLAST fail.
++## Run: godot --headless --path . -s res://tests/v70trebmissile/g_trebmissile.gd
++extends SceneTree
++
++const G := preload("res://fps/v66/vulghost/vulguns.gd")
++const TM := preload("res://fps/v70/trebmissile/trebmissile.gd")
++const NAMES := ["MUZZLE_BAY_L1", "MUZZLE_BAY_L2", "MUZZLE_BAY_L3", "MUZZLE_BAY_R1", "MUZZLE_BAY_R2", "MUZZLE_BAY_R3"]
++
++var host: Node3D
++var combat: Node3D
++var treb: Node3D
++var drum: Node3D
++var t := 0.0
++var step := 0
++var fails := 0
++var shots: Array = []        ## [time, rec] of every Trebuchet round seen (by node id)
++var seen := {}
++var max_rise := 0.0
++var nose_ok := true
++var plume := {"trail": false, "flame": false, "streak": false, "light": 0.0}
++var landed_ok := 0
++var landed_bad := 0
++var drum_arc := false
++var drum_seen := 0
++var blasts := 0
++var first_flight := {}
++
++
++func _row(name: String, ok: bool, note: String) -> void:
++	print("[%s] %s %s" % ["PASS" if ok else "FAIL", name, note])
++	if not ok:
++		fails += 1
++
++
++func _craft(bays: bool) -> CharacterBody3D:
++	var sc := GDScript.new()
++	sc.source_code = "extends CharacterBody3D\nvar model = null\nvar landed = false\n"
++	sc.reload()
++	var c := CharacterBody3D.new()
++	c.set_script(sc)
++	c.collision_layer = 0
++	c.collision_mask = 0
++	var m := Node3D.new()
++	m.name = "Model"
++	c.add_child(m)
++	if bays:
++		for i in NAMES.size():
++			var mz := Node3D.new()
++			mz.name = NAMES[i]
++			var side := -1.0 if NAMES[i].contains("_L") else 1.0
++			mz.position = Vector3(side * 2.2, 1.5, 1.0 - float(i % 3) * 1.2)
++			mz.basis = Basis.looking_at(-Vector3(side * 0.5, 1.0, 0.25).normalized(), Vector3.FORWARD)   # +Z up and outboard
++			m.add_child(mz)
++	else:
++		for nm in ["MUZZLE_DRUM_L", "MUZZLE_DRUM_R"]:
++			var mz := Node3D.new()
++			mz.name = nm
++			mz.position = Vector3(-2.0 if nm.ends_with("L") else 2.0, 0.0, 2.0)
++			m.add_child(mz)
++	c.model = m
++	return c
++
++
++func _process(dt: float) -> bool:
++	if step == 0:
++		var gs := GDScript.new()
++		gs.source_code = "extends Node3D\nvar fx = null\nvar rifle = null\nvar soldiers = null\n"
++		gs.reload()
++		host = Node3D.new()
++		host.set_script(gs)
++		root.add_child(host)
++		var cs := GDScript.new()
++		cs.source_code = "extends Node3D\nvar sounds := 0\nfunc play_sound(id):\n\tsounds += 1\nfunc ray(a, b, ex):\n\treturn get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(a, b, 1, ex))\n"
++		cs.reload()
++		combat = Node3D.new()
++		combat.set_script(cs)
++		host.add_child(combat)
++		var floor := StaticBody3D.new()
++		var fcs := CollisionShape3D.new()
++		var bx := BoxShape3D.new()
++		bx.size = Vector3(6000, 2, 6000)
++		fcs.shape = bx
++		floor.add_child(fcs)
++		host.add_child(floor)
++		floor.global_position = Vector3(0, -1, 0)
++		treb = _craft(true)
++		host.add_child(treb)
++		treb.global_transform = Transform3D(Basis(Vector3.RIGHT, deg_to_rad(12.0)), Vector3(0, 60, 0))   # nose (+Z) 12 deg down: the cross is on the floor
++		var s: Dictionary = G._st(treb)
++		print("TREBMISSILE stand-in bays: %s, switch %s" % [str(s.get("bays")), str(TM.on())])
++		step = 1
++		return false
++	t += dt
++	if step == 1:
++		if t < 20.9:
++			G.tick(combat, treb, dt, {"aim": true})
++		_watch()
++		if t >= 34.0:
++			_finish()
++			step = 2
++	return false
++
++
++func _watch() -> void:
++	var s: Dictionary = treb.get_meta("vulguns_v66")
++	for r in (s.live as Array):
++		if not (r as Dictionary).has("gid"):
++			r["gid"] = shots.size()
++			shots.append([t, r])
++			first_flight[r.gid] = [float(r.T), (r.from as Vector3).distance_to(r.to)]
++		if is_instance_valid(r.node) and float(r.t) >= 0.0:
++			var k := clampf(float(r.t) / float(r.T), 0.0, 1.0)
++			var line: Vector3 = (r.from as Vector3).lerp(r.to, k)
++			max_rise = maxf(max_rise, (r.node as Node3D).global_position.y - line.y)
++			if r.has("arc") and k > 0.05 and k < 0.95:
++				var want := ((r.to as Vector3) - (r.from as Vector3)) + Vector3.UP * float(r.arc) * 4.0 * (1.0 - 2.0 * k)
++				if (-(r.node as Node3D).global_basis.z).normalized().dot(want.normalized()) < 0.99:
++					nose_ok = false
++			for c in (r.node as Node).get_children():
++				if c is CPUParticles3D:
++					plume.trail = true
++				if String(c.name) == "DbmFlame_v70" and (c as Node3D).scale.x > 1.5:
++					plume.flame = true
++				if String(c.name) == "DbmStreak_v70":
++					plume.streak = true
++				if c is OmniLight3D:
++					plume.light = maxf(float(plume.light), (c as OmniLight3D).light_energy)
++			if float(r.t) >= float(r.T) - 0.02:
++				var hit_p = (r.hit as Dictionary).get("position", null)
++				if hit_p is Vector3 and (hit_p as Vector3).distance_to(r.to) < 0.01:
++					landed_ok += 1
++				else:
++					landed_bad += 1
++	var b := 0
++	for c in host.get_children():
++		if c.get_script() != null and String(c.get_script().resource_path).ends_with("cfx01/blast.gd"):
++			b += 1
++	blasts = maxi(blasts, b)
++
++
++func _finish() -> void:
++	var n := shots.size()
++	var first := 0
++	for e in shots:
++		if float(e[0]) - float(shots[0][0]) <= 1.0:
++			first += 1
++	var salvo_n := int(TM.n("salvo_n", 6))
++	_row("TM-SALVO", n == 12 and first == salvo_n, "rounds in 20.9 s %d (old pair rate: 12), first second %d (salvo %d)" % [n, first, salvo_n])
++	_row("TM-ARC", max_rise >= TM.n("apex_min_m", 8.0) and nose_ok, "max rise over the straight line %.1f m, nose along the arc %s" % [max_rise, str(nose_ok)])
++	var slow := true
++	var ex := ""
++	for gid in first_flight:
++		var T: float = first_flight[gid][0]
++		var d: float = first_flight[gid][1]
++		if T <= d / 260.0 * 1.2:
++			slow = false
++		ex = "T %.2f s for %.0f m (straight at 260: %.2f s)" % [T, d, d / 260.0]
++	_row("TM-SLOW", slow and not first_flight.is_empty(), ex)
++	_row("TM-DAMAGE", G.v("missile_damage") == 160.0 and G.v("missile_radius") == 7.0 and G.v("missile_cd_s") == 3.5 and landed_bad == 0 and landed_ok > 0,
++		"damage %.0f radius %.0f cd %.1f; landed on the ray point %d, off it %d" % [G.v("missile_damage"), G.v("missile_radius"), G.v("missile_cd_s"), landed_ok, landed_bad])
++	_row("TM-PLUME", plume.trail and plume.flame and plume.streak and float(plume.light) >= 3.5, str(plume))
++	_row("TM-BLAST", int(TM.stats.blasts) == n and n > 0 and int(TM.stats.sounds) >= 2 * n, "blasts %d (live max %d), sounds %d for %d rounds" % [int(TM.stats.blasts), blasts, int(TM.stats.sounds), n])
++	var nb := {"live": []}
++	var rec := {"from": Vector3.ZERO, "to": Vector3(0, 0, 300), "T": 1.15, "missile": true}
++	TM.arc(nb, rec)
++	var nd := Node3D.new()
++	G._missile_model(nd)
++	var kids := nd.get_child_count()
++	TM.dress(nb, nd)
++	var b0 := int(TM.stats.blasts)
++	var s0 := int(TM.stats.sounds)
++	TM.impact(host, rec, Vector3.ZERO)
++	TM.launch_fx(nb, host, Vector3.ZERO)
++	var same := not rec.has("arc") and float(rec.T) == 1.15 and nd.get_child_count() == kids and int(TM.stats.blasts) == b0 and int(TM.stats.sounds) == s0
++	nd.free()
++	_row("TM-ONLY", same, "no-bay round: arc %s, T %.2f, parts %d -> %d, blasts +%d, sounds +%d" % [str(rec.has("arc")), float(rec.T), kids, kids, int(TM.stats.blasts) - b0, int(TM.stats.sounds) - s0])
++	var src := FileAccess.get_file_as_string("res://fps/v66/vulghost/vulguns.gd")
++	var hooks := src.count("TrebMissileV70")
++	_row("TM-WIRE", hooks >= 9, "TrebMissileV70 mentions %d" % hooks)
++	print("TREBMISSILE: %s (%d fail rows)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
