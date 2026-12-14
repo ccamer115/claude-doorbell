@@ -1,0 +1,194 @@
+diff --git a/data/v70/hawkfix.json b/data/v70/hawkfix.json
+index b9186eda..9ef0ee17 100644
+--- a/data/v70/hawkfix.json
++++ b/data/v70/hawkfix.json
+@@ -1,11 +1,11 @@
+ {
+-  "_doc": "V70 HAWKFIX (hawkfix_v70, MON_4 item 4, Costa's G19 note n64: the Hawkmoth sticks to the ground, won't rise on Space, then blows up). Reader fps/v70/hawkfix/hawkfix.gd. Env REACH_HAWKFIX_V70=on|off wins; PLAY_SAFE sets off. Landed OFF (J-20261214-13): on INSTALLATION-00 the gauge row HF-WEDGE fails ON (a 71 m/s hit, 26 % hull; bar 10 %), cause not traced.",
++  "_doc": "V70 HAWKFIX (hawkfix_v70, MON_4 item 4, Costa's G19 note n64: the Hawkmoth sticks to the ground, won't rise on Space, then blows up). Reader fps/v70/hawkfix/hawkfix.gd. Env REACH_HAWKFIX_V70=on|off wins; PLAY_SAFE sets off. Landed OFF (J-20261214-13); HF-WEDGE PC fail was the gauge (J-30). ON from 14 Dec (Costa 12:29Z picks j30_on + hawk_scope=all): the air start covers every fixed-wing craft that cannot roll off a pad (gigas = Hawkmoth, seraph = Dragonfly; sabre and longsword roll on rolltakeoff_v69, the hover craft lift), and hitreal applies to every craft flown by flight_plane.gd.",
+   "flags": {
+-    "hawkfix_v70": false
++    "hawkfix_v70": true
+   },
+   "values": {
+     "_air_start_doc": "bought craft that cannot make flying speed from a pad (fixed wing, no HOVER, not in rolltakeoff's wheeled list): they start 1 km over the pad, nose level, above stall (Costa's buy-pad rule, padspawn_v70's air start)",
+-    "air_start": ["gigas"],
++    "air_start": ["gigas", "seraph"],
+     "_hitreal_doc": "a craft's crash closing speed is capped by its real motion into the surface (the previous tick's measured velocity), not only the asked-for velocity: a craft wedged on the ground is not hit by its own throttle; real impacts still hurt",
+     "hitreal": true
+   }
+diff --git a/data/v70/mothfx.json b/data/v70/mothfx.json
+index a80321d2..f74e306d 100644
+--- a/data/v70/mothfx.json
++++ b/data/v70/mothfx.json
+@@ -1,7 +1,7 @@
+ {
+-  "_doc": "V70 MOTHFX (mothfx_v70, MON_4 extra, Costa's G19 note n58: the Moth's engine flames are too strong for the approved engine look). Reader fps/v70/mothfx/mothfx.gd. Env REACH_MOTHFX_V70=on|off wins; PLAY_SAFE sets off. Landed OFF: frame cost not timed on the PC or laptop yet.",
++  "_doc": "V70 MOTHFX (mothfx_v70, MON_4 extra, Costa's G19 note n58: the Moth's engine flames are too strong for the approved engine look). Reader fps/v70/mothfx/mothfx.gd. Env REACH_MOTHFX_V70=on|off wins; PLAY_SAFE sets off. Landed OFF; ON from 14 Dec (Costa 12:29Z pick j30_on; moth_blue: the BLUE Covenant card as built). Frame cost still owed from the PC or laptop.",
+   "flags": {
+-    "mothfx_v70": false
++    "mothfx_v70": true
+   },
+   "values": {
+     "_rows_doc": "the generic crossed plume (fps/systems/effects.gd) per craft: length_m/width_m at burn 1 (old: 12 x 2.2 for every craft without its own row), texture (old: unsc_engine for all but seraph), boost_cap = the highest burn a boost reaches (old: 1.6, boostfx_v70 2.6). Sizes from PC g19fix_05 Q: 2.5-3.5 m by 0.6-0.8 m for a 5.07 m craft.",
+diff --git a/tests/v70hawkfix/probe_airstart_all.gd b/tests/v70hawkfix/probe_airstart_all.gd
+new file mode 100644
+index 00000000..0486f56b
+--- /dev/null
++++ b/tests/v70hawkfix/probe_airstart_all.gd
+@@ -0,0 +1,155 @@
++## V70 HAWKFIX scope gauge (Costa 14 Dec 12:29Z hawk_scope = all: hawkfix for ALL fixed-wing craft). Fiction: a video game.
++## Test code only. Desert survival as PLAY.bat runs it. Each craft in data/v70/hawkfix.json values.air_start is bought through req.request:
++##   AS-<id>  it starts 900-1100 m over its pad, nose within 5 deg of level, in FLIGHT, at or over max(own stall, 0.40 x top); 3 s later over 850 m.
++##   AS-LIST  every fixed-wing craft that can be bought and cannot leave a pad by itself (no HOVER, not on rolltakeoff's wheeled list) is in the list.
++## Red: REACH_HAWKFIX_V70=off (every AS-<id> must fail: parked on its pad).
++extends SceneTree
++
++const HF := preload("res://fps/v70/hawkfix/hawkfix.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++var game
++var fails := {}
++
++
++func _initialize() -> void:
++	var menu = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	var env := _row_env(menu, "v66_desert_play_medium")
++	for k in env:
++		if OS.get_environment(k) == "":
++			OS.set_environment(k, str(env[k]))
++	OS.set_environment("REACH_DESERT_ARM", "nowaves")
++	print("AIRSTART switch hawkfix_v70=%s list %s" % [HF.on(), str(HF.value("air_start", []))])
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(900.0).timeout.connect(func():
++		print("AIRSTARTPROBE: FAIL (watchdog)")
++		quit(3))
++	_run.call_deferred()
++
++
++func _row_env(o, id: String) -> Dictionary:
++	if o is Dictionary:
++		if String(o.get("id", "")) == id:
++			return o.get("env", {})
++		for x in o.values():
++			var r := _row_env(x, id)
++			if not r.is_empty():
++				return r
++	elif o is Array:
++		for x in o:
++			var r := _row_env(x, id)
++			if not r.is_empty():
++				return r
++	return {}
++
++
++func _frames(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _judge(g: String, ok: bool, text: String) -> void:
++	print("  %s %s: %s" % [g, "PASS" if ok else "FAIL", text])
++	if not ok:
++		fails[g] = true
++
++
++func _block(cls: String) -> Array:
++	var out := []
++	for p in load("res://fps/v58/req/cfg.gd").pads():
++		if String(p.get("class", "")) != cls:
++			continue
++		var pose: Transform3D = load("res://fps/v58/req/req.gd").pad_pose(p)
++		var b := StaticBody3D.new()
++		b.name = "Blocker_%s" % String(p.id)
++		b.collision_layer = 1
++		var cs := CollisionShape3D.new()
++		var box := BoxShape3D.new()
++		var sz: Array = p.size
++		box.size = Vector3(float(sz[1]) * 0.8, 6.0, float(sz[0]) * 0.8)
++		cs.shape = box
++		b.add_child(cs)
++		game.add_child(b)
++		b.global_transform = pose.translated(Vector3.UP * 3.0)
++		out.append(b)
++	return out
++
++
++func _out_on_foot() -> void:
++	# setup only (not judged): out of the bought vehicle the normal way; if the seat refuses (still settling), flyin's forced exit (fps/v69/flyin _force_on_foot)
++	for i in 5:
++		if String(game.possession.mode) == "ON_FOOT":
++			break
++		var sv = game.possession.seat
++		if sv is RigidBody3D:
++			(sv as RigidBody3D).linear_velocity = Vector3.ZERO
++		game.possession.exit_vehicle()
++		await _frames(30)
++	if String(game.possession.mode) != "ON_FOOT":
++		var s = game.possession.seat
++		if s != null and is_instance_valid(s):
++			s.set("occupied", false)
++			game.player.global_position = (s as Node3D).global_position + Vector3(0, 2, 0) + (s as Node3D).global_basis.x * 12.0
++		game.possession.seat = null
++		game.possession.mode = "ON_FOOT"
++		game.player.set_active(true)
++		game.cancel_inputs()
++		await _frames(30)
++	print("AIRSTART on foot (setup): %s" % String(game.possession.mode))
++
++
++func _buy(buy_id: String) -> Node:
++	var rq = load("res://fps/v58/req/req.gd").of(game)
++	var seat := String(load("res://fps/points/points.gd").local_seat)
++	var res: Dictionary = rq.request(seat, buy_id)
++	print("AIRSTART buy (setup): ", res)
++	await _frames(20)
++	var c = res.get("vehicle")
++	return c if c != null and is_instance_valid(c) else null
++
++
++func _run() -> void:
++	await _frames(600)
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("AIRSTART dropin (setup): ", await load("res://tests/v67surv/dropin_wait.gd").clear(self, game))
++	# AS-LIST: buyable fixed-wing craft that cannot leave a pad by themselves
++	var CW = load("res://fps/v66/craftw1/loader.gd")
++	var wheeled: Array = ((JSON.parse_string(FileAccess.get_file_as_string("res://data/v69/rolltakeoff.json")) as Dictionary).get("values", {}) as Dictionary).get("wheeled", [])
++	var buyable := []
++	for it in load("res://fps/v58/req/cfg.gd").items() if load("res://fps/v58/req/cfg.gd").has_method("items") else []:
++		buyable.append(String(it.get("id", "")))
++	var need := []
++	for id in CW.plane_ids():
++		if not String(id) in wheeled and (buyable.is_empty() or String(id) in buyable):
++			need.append(String(id))
++	var lst: Array = HF.value("air_start", [])
++	var missing := need.filter(func(x): return not x in lst)
++	_judge("AS-LIST", missing.is_empty(), "fixed-wing, not wheeled: %s; air_start %s; missing %s" % [str(need), str(lst), str(missing)])
++	for id in lst:
++		await _out_on_foot()
++		var c = await _buy(String(id))
++		var ok := c != null
++		var txt := "no craft"
++		if ok:
++			var cp: Vector3 = (c as Node3D).global_position
++			var agl := cp.y - float(Terrain.floor_at(cp.x, cp.z))
++			var fwd: Vector3 = -(c as Node3D).global_basis.z
++			var pitch := rad_to_deg(asin(clampf(fwd.y, -1.0, 1.0)))
++			var spd := (c.get("velocity") as Vector3).length()
++			var stall := float(load("res://fps/v69/stallflight/stallflight.gd").own_stall_mps(String(id)))
++			var top := float((c.get("tuning") as Dictionary).get("maximum", 0.0))
++			var rule := maxf(stall, 0.40 * top)
++			var fs := String(c.get("flight_state"))
++			await _frames(180)
++			var cp2: Vector3 = (c as Node3D).global_position
++			var agl2 := cp2.y - float(Terrain.floor_at(cp2.x, cp2.z))
++			txt = "%.0f m up, nose %.1f deg, %s, %.0f m/s (rule %.0f), seated %s; 3 s later %.0f m up" % [agl, pitch, fs, spd, rule, str(game.possession.seat == c), agl2]
++			ok = agl >= 900.0 and agl <= 1100.0 and absf(pitch) <= 5.0 and fs == "flight" and spd >= rule and agl2 >= 850.0
++		_judge("AS-" + String(id), ok, txt)
++	var ks: Array = fails.keys()
++	if not HF.on():
++		var miss := lst.filter(func(k): return not fails.has("AS-" + String(k)))
++		print("AIRSTARTPROBE: RED (%d failed: %s) %s" % [ks.size(), ", ".join(ks), "RED OK" if miss.is_empty() else "RED MISSED %s" % str(miss)])
++	else:
++		print("AIRSTARTPROBE: %s (%d failed: %s) stats %s" % ["PASS" if ks.is_empty() else "FAIL", ks.size(), ", ".join(ks), str(HF.stats)])
++	quit(0 if ks.is_empty() else 1)

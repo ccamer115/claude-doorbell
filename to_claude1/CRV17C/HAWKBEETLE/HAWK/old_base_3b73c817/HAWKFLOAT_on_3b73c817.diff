@@ -1,0 +1,857 @@
+diff --git a/data/v70/hawkfloat.json b/data/v70/hawkfloat.json
+new file mode 100644
+index 00000000..e8f65aff
+--- /dev/null
++++ b/data/v70/hawkfloat.json
+@@ -0,0 +1,33 @@
++{
++  "_doc": "V70 HAWKFLOAT (hawkfloat_v70, Costa 14 Dec 12:29Z: 'instead of wheels on the bottom ... a very weak hover ... if it's not being forced really hard into the ground, it just automatically hovers a little bit, and it slowly pulses up and down ... little blue hovering lights'). Reader fps/v70/hawkfloat/hawkfloat.gd. The listed craft lose their four invisible landing-foot boxes (the 'wheels': 1.3 x 0.4 x 2 m boxes 2.2 m under the hull) and rest on a weak ground float instead: parked it settles to ride_m above the ground, pulses, and shows small blue lights underneath. Separate from the VTOL HOVER mode (Costa 13 Dec: only VTOL craft hover); flight is untouched. Nothing is immune: anything faster than catch_mps meets the ground with the hull and goes to the existing scrape / crash rules; a disabled or downed craft (airdmg_v66) has no float. Env REACH_HAWKFLOAT_V70=on|off wins; PLAY_SAFE sets off.",
++  "flags": {
++    "hawkfloat_v70": true
++  },
++  "values": {
++    "_craft_doc": "actor ids that float instead of standing on feet (the Hawkmoth = gigas)",
++    "craft": ["gigas"],
++    "_ride_doc": "ride_m: gap from the lowest hull point to the highest ground under the craft (old feet: 2.46 m). settle_mps: how fast it eases to that height. catch_m / catch_mps / catch_level: a craft in FLIGHT with no throttle (or no pilot), slower than catch_mps in total, within catch_m of the ride height and this level (up . world up) is taken by the float (a soft touch). Faster = the ground meets the hull (scrape / crash rules). lose_m: parked and the ground drops away by more than this = it flies (falls) again.",
++    "ride_m": 1.0,
++    "settle_mps": 1.2,
++    "catch_m": 2.5,
++    "catch_mps": 4.0,
++    "catch_level": 0.97,
++    "catch_throttle": 0.05,
++    "lose_m": 3.0,
++    "_level_doc": "parked on the float it eases level at level_dps (yaw kept), as it sat level on its feet before; never in flight",
++    "level_dps": 12.0,
++    "_pulse_doc": "the slow up/down pulse (visual: the model, seat and lights; the hull's collision holds the ride height): amplitude in m, period in s; fade_s = how fast the pulse and lights come in and out as the float takes or lets go",
++    "pulse_amp_m": 0.12,
++    "pulse_period_s": 2.8,
++    "fade_s": 0.6,
++    "_lights_doc": "small blue lights under the hull: points [x, z] in the craft's own frame (each sits 0.06 m under the lowest hull piece there), radius_m, colour, energy low..high with the pulse; omni = one shadowless blue light under the belly (range_m)",
++    "lights_xz": [[0.0, 0.0], [0.0, 7.5], [0.0, -7.5], [-10.59, 9.02], [10.59, 9.02], [-10.59, -10.25], [10.59, -10.25]],
++    "light_radius_m": 0.3,
++    "light_color": [0.35, 0.65, 1.0],
++    "light_low": 0.55,
++    "light_high": 1.0,
++    "omni": true,
++    "omni_range_m": 7.0,
++    "omni_energy": 1.4
++  }
++}
+diff --git a/fps/actors/dropship/controller.gd b/fps/actors/dropship/controller.gd
+index ceaa15fa..891a3029 100644
+--- a/fps/actors/dropship/controller.gd
++++ b/fps/actors/dropship/controller.gd
+@@ -16,6 +16,7 @@ const BFFlightV66 := preload("res://fps/v66/bfflight/flight.gd")   # V66 BFFLIGH
+ const AirbalV68 := preload("res://fps/v68/airbal/airbal.gd")   # V68 AIRBAL (airbal_v68): blowup_above_mps in v58_crash_tick (loaded once, not per tick)
+ const FlightModel := preload("res://fps/vehicles/flight_model.gd")   # S3 FLIGHT (rebuild Step 6d): hover, flight and crash ticks
+ const FlightPlane := preload("res://fps/vehicles/flight_plane.gd")
++const HawkFloatV70 := preload("res://fps/v70/hawkfloat/hawkfloat.gd")   # V70 HAWKFLOAT (hawkfloat_v70)
+ var tuning: Dictionary
+ var craft_anim: Node   # V58 ANIMVEH
+ var sit_drop := 0.0   # V61 LOOK2 (bansheesit_v61): how far the model, hull and seat are lowered so the belly rests on the floor (0 = V60)
+@@ -120,6 +121,7 @@ func setup(t: Dictionary) -> void:
+ 		seat_anchor.position.y -= sit_drop
+ 	if t.has("collisionData"):
+ 		add_landing_supports()
++	HawkFloatV70.attach(self)   # V70 HAWKFLOAT (hawkfloat_v70): the small blue float lights; nothing when off or not a floating craft
+ 	position = Vector3(t.spawn[0],t.spawn[1],t.spawn[2])
+ 	rotation.y = t.yaw
+ 	spawn_pose = transform
+@@ -159,6 +161,7 @@ func setup_imported(t: Dictionary) -> void:
+ 	for top in collision.get("gearTops",[1.3,1.3,1.3,1.3]):
+ 		gear_tops.append(float(top))
+ 	sit_drop = Look2.sit_drop_m(actor_id,collision)   # V61 LOOK2 (bansheesit_v61): 0 unless a Banshee with the switch on
++	sit_drop += HawkFloatV70.drop(self,collision)   # V70 HAWKFLOAT (hawkfloat_v70): a floating craft's hull, model and seat sit lower, so the hull rides ride_m over the ground with its feet where they were (off: 0)
+ 	for points in collision.parts:
+ 		var shape := ConvexPolygonShape3D.new()
+ 		var vertices := PackedVector3Array()
+@@ -170,6 +173,8 @@ func setup_imported(t: Dictionary) -> void:
+ 		add_child(c)
+ 		parts.append(c)
+ 	CraftW1.tag_parts(self,collision)   # V66 CRAFTW1 (craftw1_v66): each hitbox piece carries its hit zone; nothing when OFF
++	if HawkFloatV70.feet(self,collision):   # V70 HAWKFLOAT (hawkfloat_v70): a floating craft has no foot boxes (the 'wheels'); the float carries it (off: false)
++		return
+ 	for p in gear:
+ 		add_part(p,Vector3(1.3,0.4,2))
+ 
+@@ -229,6 +234,9 @@ func set_paused(value: bool) -> void:
+ 		space_was_held = false
+ 
+ func support_count() -> int:
++	var hf70 := HawkFloatV70.support(self)   # V70 HAWKFLOAT (hawkfloat_v70): a floating craft is supported by its float (off: -1, the gear rays below)
++	if hf70 >= 0:
++		return hf70
+ 	var result := 0
+ 	var space := get_world_3d().direct_space_state
+ 	for p in gear:
+diff --git a/fps/v66/craftw1/loader.gd b/fps/v66/craftw1/loader.gd
+index 9a8aa876..b9610b24 100644
+--- a/fps/v66/craftw1/loader.gd
++++ b/fps/v66/craftw1/loader.gd
+@@ -213,7 +213,7 @@ static func sockets(id: String) -> Array:
+ 	if out.is_empty():
+ 		var d: Array = collision(id).get("dimensions", [0, 4, 10])
+ 		out.append([0.0, float(d[1]) * 0.5, float(d[2]) * 0.45])
+-	return out
++	return load("res://fps/v70/hawkfloat/hawkfloat.gd").lower_sockets(id, out)   # V70 HAWKFLOAT (hawkfloat_v70): a floating craft's model sits lower, its trail sockets go with it (off: as is)
+ 
+ 
+ static func hud_title(id: String) -> String:
+diff --git a/fps/v70/hawkfloat/hawkfloat.gd b/fps/v70/hawkfloat/hawkfloat.gd
+new file mode 100644
+index 00000000..148bb016
+--- /dev/null
++++ b/fps/v70/hawkfloat/hawkfloat.gd
+@@ -0,0 +1,333 @@
++## V70 HAWKFLOAT (hawkfloat_v70, Costa 14 Dec 12:29Z). Fiction: a video game.
++## Costa: "For the Hawkmoth, instead of wheels on the bottom, give it ... a very weak hover ... not the hover mode ... if it's not being forced really
++## hard into the ground, it just automatically hovers a little bit, and it slowly pulses up and down ... and there's like little blue hovering lights".
++## Diagnosis (14 Dec, cloud, main 3b73c817): the Hawkmoth (gigas) has no wheel art and no wheel physics. Its "wheels" are the generic package-craft
++## landing feet: controller.setup_imported() reads four gear points from assets/v66/craftw1/gigas-collision.json (crescent tips, y 0.2) and adds a
++## 1.3 x 0.4 x 2 m invisible collision box at each; the hull's lowest piece is 2.4 m up, so it stands on four invisible boxes 2.2 m tall. The same
++## points feed support_count() (parked / landed / can_exit), landing_solution() (the Space landing pose) and the craftproxy stand-in. It is not in
++## rolltakeoff's wheeled list (no rolling takeoff), so removing the boxes breaks nothing there.
++## On, for the craft in values.craft:
++##   drop()     the hull pieces, model and seat sit lower (Look2's sit_drop mechanism) so the hull rides ride_m over the ground; the feet points,
++##              the body origin, the landing pose and the exits stay where they were. lower_sockets(): the trail sockets go down with the model.
++##   feet()     no foot boxes (the "wheels").
++##   support()  support_count() for a floating craft: 4 while the hull is within the float's reach of the ground (parked / landing: ride + catch_m;
++##              otherwise ride + 0.35 m), else 0.
++##   tick()     flight_plane.step, after the rolltakeoff hook: parked = settle to the ride height (eased, settle_mps); a soft touch in FLIGHT (no throttle
++##              or no pilot, slower than catch_mps, level, near the ride height) is caught and parks. Anything faster meets the ground with the hull and
++##              goes to the existing scrape / crash rules (nothing is immune). Flight and the VTOL HOVER mode are untouched.
++##   visuals    the model, the pilot seat and a light node pulse slowly (pulse_amp_m, pulse_period_s) while floating; small blue lights under the
++##              hull (one merged mesh = 1 draw) brighten with the pulse, plus one shadowless blue omni under the belly. They fade out in flight.
++## Off (env REACH_HAWKFLOAT_V70=off, PLAY_SAFE): every hook returns at once: feet boxes and gear points as before, no lights, no pulse.
++extends RefCounted
++
++const PATH := "res://data/v70/hawkfloat.json"
++const META := "hawkfloat_v70"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++static var stats := {"craft": 0, "catches": 0, "lost": 0, "settle_ticks": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func value(k: String, dflt = null):
++	return (_data().get("values", {}) as Dictionary).get(k, dflt)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_HAWKFLOAT_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("hawkfloat_v70", false)) else 0
++	return _v == 1
++
++
++## This craft floats (set up by feet()).
++static func active(c) -> bool:
++	return c != null and (c as Object).has_meta(META)
++
++
++static var _ad = null
++
++
++## A disabled / downed craft (airdmg_v66) has no float: it lies where it fell, by the wreck rules.
++static func dead(c) -> bool:
++	if _ad == null:
++		_ad = load("res://fps/v66/crash/airdmg.gd")
++	return bool(_ad.on()) and String(_ad.state(c)) != "ok"
++
++
++## controller.setup_imported, right after Look2's sit_drop: how much lower the hull, model and seat sit for a floating craft (0 = not one / off).
++## The four feet stay where they were (y 0.2: the landing pose, support rays, proxy and exits are unchanged); the hull comes down from the old
++## 2.46 m (lowest piece 2.4 m - foot 0.2 + 0.26 landed clearance) to ride_m over the ground. The body's origin stays on the ground as before.
++static func drop(c, collision: Dictionary) -> float:
++	if not on() or not String(c.actor_id) in (value("craft", []) as Array):
++		return 0.0
++	var raw := _raw_min(collision)
++	var gear: Array = collision.get("gear", [])
++	if not is_finite(raw) or gear.is_empty():
++		return 0.0
++	var old_gap: float = raw - float(c.sit_drop) - float(gear[0][1]) + 0.26
++	return maxf(0.0, old_gap - float(value("ride_m", 1.0)))
++
++
++static func _raw_min(collision: Dictionary) -> float:
++	var lo := INF
++	for part in collision.get("parts", []):
++		for p in part:
++			lo = minf(lo, float(p[1]))
++	return lo
++
++
++## craftw1 loader.sockets(): the trail sockets of a floating craft go down with its model (off: as given).
++static func lower_sockets(id: String, out: Array) -> Array:
++	if not on() or not id in (value("craft", []) as Array):
++		return out
++	var col: Dictionary = load("res://fps/v66/craftw1/loader.gd").collision(id)
++	var raw := _raw_min(col)
++	var gear: Array = col.get("gear", [])
++	if not is_finite(raw) or gear.is_empty():
++		return out
++	var d := maxf(0.0, raw - float(gear[0][1]) + 0.26 - float(value("ride_m", 1.0)))
++	var res: Array = []
++	for p in out:
++		res.append([float(p[0]), float(p[1]) - d, float(p[2])])
++	return res
++
++
++## controller.setup_imported, after the hull pieces: true = a floating craft (the caller adds no foot boxes).
++static func feet(c, collision: Dictionary) -> bool:
++	if not on() or not String(c.actor_id) in (value("craft", []) as Array):
++		return false
++	var hull_min := _raw_min(collision)
++	if not is_finite(hull_min):
++		return false
++	hull_min -= float(c.sit_drop)   # the hull pieces went down by sit_drop (drop() included)
++	c.set_meta(META, {"hull_min": hull_min, "ride": float(value("ride_m", 1.0)), "gframe": -1, "ground": NAN, "blend": 0.0, "phase": 0.0, "off": 0.0,
++		"node": null, "mat": null, "omni": null, "lights": _light_points(collision, float(c.sit_drop))})
++	stats.craft = int(stats.craft) + 1
++	return true
++
++
++static func _light_points(collision: Dictionary, sit_drop: float) -> Array:
++	var out := []
++	for xz in value("lights_xz", []):
++		var lo := INF
++		for part in collision.get("parts", []):
++			for p in part:
++				if Vector2(float(p[0]) - float(xz[0]), float(p[2]) - float(xz[1])).length() < 3.0:
++					lo = minf(lo, float(p[1]))
++		if is_finite(lo):
++			out.append(Vector3(float(xz[0]), lo - sit_drop - 0.06, float(xz[1])))
++	return out
++
++
++## controller.setup, once the model is in: the small blue lights (one merged mesh) and the belly omni, under a node that pulses with the model.
++static func attach(c) -> void:
++	if not active(c):
++		return
++	var s: Dictionary = c.get_meta(META)
++	var node := Node3D.new()
++	node.name = "HawkFloatV70"
++	var am := ArrayMesh.new()
++	var st := SurfaceTool.new()
++	st.begin(Mesh.PRIMITIVE_TRIANGLES)
++	var r := float(value("light_radius_m", 0.22))
++	var sph := SphereMesh.new()
++	sph.radius = r
++	sph.height = r * 1.2
++	sph.radial_segments = 10
++	sph.rings = 5
++	var arr := sph.get_mesh_arrays()
++	for p in s.lights:
++		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
++		var norms: PackedVector3Array = arr[Mesh.ARRAY_NORMAL]
++		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
++		for k in idx:
++			st.set_normal(norms[k])
++			st.add_vertex(verts[k] + (p as Vector3))
++	st.commit(am)
++	var mat := StandardMaterial3D.new()
++	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
++	var col: Array = value("light_color", [0.35, 0.65, 1.0])
++	mat.albedo_color = Color(float(col[0]), float(col[1]), float(col[2]))
++	var mi := MeshInstance3D.new()
++	mi.name = "Lights"
++	mi.mesh = am
++	mi.material_override = mat
++	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	node.add_child(mi)
++	var omni: OmniLight3D = null
++	if bool(value("omni", true)):
++		omni = OmniLight3D.new()
++		omni.name = "Glow"
++		omni.light_color = mat.albedo_color
++		omni.omni_range = float(value("omni_range_m", 7.0))
++		omni.shadow_enabled = false
++		omni.position = Vector3(0.0, float(s.hull_min) - 0.4, 0.0)
++		node.add_child(omni)
++	node.visible = false
++	if c.model != null:
++		node.transform = (c.model as Node3D).transform.affine_inverse()   # body frame, under the drawn model (it pulses and is drawn with it)
++		c.model.add_child(node)
++	else:
++		c.add_child(node)
++	s.node = node
++	s.mat = mat
++	s.omni = omni
++
++
++## Highest ground under the feet and the belly (one set of rays per physics tick). NAN = none within reach.
++static func ground(c) -> float:
++	var s: Dictionary = c.get_meta(META)
++	var f := Engine.get_physics_frames()
++	if int(s.gframe) == f:
++		return float(s.ground)
++	s.gframe = f
++	var space: PhysicsDirectSpaceState3D = c.get_world_3d().direct_space_state
++	var top: float = c.global_position.y + float(s.hull_min) + 0.3
++	var reach := float(s.ride) + float(value("catch_m", 2.5)) + float(value("lose_m", 3.0)) + 2.0
++	var g := -INF
++	var pts: Array = []
++	for p in c.gear:
++		pts.append(Vector3(p.x, 0.0, p.z))
++	pts.append(Vector3.ZERO)
++	for p in pts:
++		var a: Vector3 = c.global_transform * (p as Vector3)
++		var q := PhysicsRayQueryParameters3D.create(Vector3(a.x, top, a.z), Vector3(a.x, top - reach, a.z), 1 | 4, [c.get_rid()])
++		var hit := space.intersect_ray(q)
++		if not hit.is_empty():
++			g = maxf(g, float(hit.position.y))
++	s.ground = g if is_finite(g) else NAN
++	return float(s.ground)
++
++
++## Hull bottom over the highest ground under it (INF = no ground within reach).
++static func gap(c) -> float:
++	var g := ground(c)
++	if is_nan(g):
++		return INF
++	var s: Dictionary = c.get_meta(META)
++	return c.global_position.y + float(s.hull_min) - g
++
++
++## controller.support_count(): -1 = not a floating craft (the gear rays as before).
++static func support(c) -> int:
++	if not active(c) or dead(c):
++		return -1
++	var s: Dictionary = c.get_meta(META)
++	var h := gap(c)
++	var band := float(s.ride) + (float(value("catch_m", 2.5)) if String(c.flight_state) in ["parked", "landing"] else 0.35)
++	return 4 if h <= band else 0
++
++
++## flight_plane.step, after the rolltakeoff hook. Never ends the tick (returns nothing); the normal parked / flight code runs after it.
++static func tick(c, dt: float) -> void:
++	if not active(c):
++		return
++	var s: Dictionary = c.get_meta(META)
++	if dead(c):
++		_visual(c, s, dt, false)
++		return
++	var floating := false
++	var h := gap(c)
++	var ride := float(s.ride)
++	if String(c.flight_state) == "parked":
++		if h > ride + float(value("lose_m", 3.0)):
++			c.flight_state = "flight"   # the ground went away (a deck, a wreck, a crater): it falls and flies by the normal rules
++			stats.lost = int(stats.lost) + 1
++		else:
++			var g := ground(c)
++			var target: float = g + ride - float(s.hull_min)
++			if absf(c.global_position.y - target) > 0.002:
++				c.global_position.y = move_toward(c.global_position.y, target, float(value("settle_mps", 1.2)) * dt)
++				s.ground = g
++				stats.settle_ticks = int(stats.settle_ticks) + 1
++			_level(c, dt)
++			c.contact_count = 4
++			floating = true
++	elif String(c.flight_state) == "flight" and _catch(c, h):
++		c.flight_state = "parked"
++		c.throttle = 0.0
++		c.plane_speed = 0.0
++		c.velocity = Vector3.ZERO
++		c.contact_count = 4
++		c.flight_message = "FLOATING · E exit · Space take off"
++		stats.catches = int(stats.catches) + 1
++		floating = true
++	elif String(c.flight_state) == "landing" and h <= ride + 0.5:
++		floating = true
++	_visual(c, s, dt, floating)
++
++
++## Parked on the float it rests level, as it did on its four feet (level_dps; yaw kept). Not in flight: no assist there.
++static func _level(c, dt: float) -> void:
++	var b: Basis = (c.global_basis as Basis).orthonormalized()
++	if b.y.dot(Vector3.UP) > 0.99995:
++		return
++	var fwd := -b.z
++	fwd.y = 0.0
++	if fwd.length_squared() < 0.0001:
++		return
++	var want := Basis.looking_at(fwd.normalized(), Vector3.UP)
++	var ang := b.get_rotation_quaternion().angle_to(want.get_rotation_quaternion())
++	var step := deg_to_rad(float(value("level_dps", 12.0))) * dt
++	var t := 1.0 if ang <= step else step / ang
++	c.global_basis = Basis(b.get_rotation_quaternion().slerp(want.get_rotation_quaternion(), t))
++
++
++static func _catch(c, h: float) -> bool:
++	if String(c.crash_state) != "" or not is_finite(h):
++		return false
++	if bool(c.occupied) and float(c.throttle) > float(value("catch_throttle", 0.05)):
++		return false   # the pilot is asking for thrust: the float never takes the craft away from him
++	if (c.velocity as Vector3).length() > float(value("catch_mps", 4.0)) or float(c.real_speed) > float(value("catch_mps", 4.0)):
++		return false   # faster = the hull meets the ground (scrape / crash rules)
++	if (c.global_basis as Basis).y.dot(Vector3.UP) < float(value("catch_level", 0.97)):
++		return false
++	return h <= float(c.get_meta(META).ride) + float(value("catch_m", 2.5))
++
++
++static func _visual(c, s: Dictionary, dt: float, floating: bool) -> void:
++	var fade := maxf(0.05, float(value("fade_s", 0.6)))
++	s.blend = move_toward(float(s.blend), 1.0 if floating else 0.0, dt / fade)
++	s.phase = fmod(float(s.phase) + dt, maxf(0.1, float(value("pulse_period_s", 2.8))))
++	var wave := sin(TAU * float(s.phase) / maxf(0.1, float(value("pulse_period_s", 2.8))))
++	var off := float(value("pulse_amp_m", 0.12)) * float(s.blend) * wave
++	var d := off - float(s.off)
++	s.off = off
++	if c.model != null and d != 0.0:
++		for ch in (c.model as Node3D).get_children():   # the model's children, not the model: manualinterp_v66 and tilt write the model's own transform
++			if ch is Node3D:
++				(ch as Node3D).position.y += d
++	if c.seat_anchor != null:
++		c.seat_anchor.position.y += d
++	var node: Node3D = s.node
++	if node != null:
++		node.visible = float(s.blend) > 0.01
++		if node.visible:
++			var lvl := lerpf(float(value("light_low", 0.55)), float(value("light_high", 1.0)), 0.5 + 0.5 * wave) * float(s.blend)
++			var col: Array = value("light_color", [0.35, 0.65, 1.0])
++			(s.mat as StandardMaterial3D).albedo_color = Color(float(col[0]) * lvl, float(col[1]) * lvl, float(col[2]) * lvl)
++			if s.omni != null:
++				(s.omni as OmniLight3D).light_energy = float(value("omni_energy", 1.4)) * lvl
++
++
++## Gauges: the craft's float state (or {}).
++static func state(c) -> Dictionary:
++	if not active(c):
++		return {}
++	var s: Dictionary = c.get_meta(META)
++	return {"gap": gap(c), "ride": float(s.ride), "blend": float(s.blend), "off": float(s.off), "lights": (s.lights as Array).size(),
++		"lit": s.node != null and (s.node as Node3D).visible}
+diff --git a/fps/vehicles/flight_plane.gd b/fps/vehicles/flight_plane.gd
+index 8f03172d..f333ade2 100644
+--- a/fps/vehicles/flight_plane.gd
++++ b/fps/vehicles/flight_plane.gd
+@@ -18,6 +18,7 @@ const NoHandoverV68 := preload("res://fps/v68/nohandover/nohandover.gd")
+ const SeatV58 := preload("res://fps/v58/seat_v58.gd")
+ const FlyFeelV65 := preload("res://fps/v65/flyfeel/flyfeel.gd")
+ const HawkFixV70 := preload("res://fps/v70/hawkfix/hawkfix.gd")   # V70 HAWKFIX (hawkfix_v70)
++const HawkFloatV70 := preload("res://fps/v70/hawkfloat/hawkfloat.gd")   # V70 HAWKFLOAT (hawkfloat_v70)
+ const VelTrace := preload("res://fps/v70/veltrace/veltrace.gd")   # CRV17C F11: gauge-only velocity layer recorder (env REACH_VELTRACE=1; off: one bool test a layer)
+ 
+ 
+@@ -51,6 +52,7 @@ static func step(c, dt: float, cmd: Dictionary) -> void:
+ 		# The global state guard repairs the pose before the next simulation step.
+ 		c.stop()
+ 		return
++	HawkFloatV70.tick(c,dt)   # V70 HAWKFLOAT (hawkfloat_v70): the Hawkmoth's weak ground float: settle to the ride height, catch a soft touch (off: nothing)
+ 	if RollV69.tick(c,dt,cmd,space_edge): return   # V69 ROLLTAKEOFF (rolltakeoff_v69): a wheeled fixed-wing craft on the ground is the wheels' tick: roll, steer, brake, lift off when the wings carry it (off: nothing)
+ 	if c.flight_state=="parked" and c.contact_count<4:
+ 		c.flight_state = "flight"
+diff --git a/tests/v70hawkfloat/probe_hawkfloat.gd b/tests/v70hawkfloat/probe_hawkfloat.gd
+new file mode 100644
+index 00000000..48cf2558
+--- /dev/null
++++ b/tests/v70hawkfloat/probe_hawkfloat.gd
+@@ -0,0 +1,393 @@
++## V70 HAWKFLOAT gauge (hawkfloat_v70; Costa 14 Dec 12:29Z: the Hawkmoth drops its wheels for a weak Ghost-style float). Fiction: a video game.
++## Test code only. Desert survival as PLAY.bat runs it; the Hawkmoth (gigas) is bought through req.request like the buy menu, then placed by warps.
++##   HFL-NOFEET   the craft has no foot boxes (hull pieces only) and its gear points sit at the ride height (off: 4 foot boxes, gear y 0.2).
++##   HFL-PAD      bought onto a free air_l pad with hawkfix's air start off: 4 s later it is parked, hull ride_m +- 0.05 over the pad (off: 2.46 m, on feet).
++##   HFL-SETTLE   seated, no throttle, let go level with the hull 3.2 m over flat sand at rest: the float takes it, it settles to ride_m +- 0.05 and
++##                stays parked (off: it drops onto its feet, hull 2.46 m up).
++##   HFL-PULSE    parked: the drawn model bobs pulse_amp_m +- 25 % with a period of pulse_period_s +- 10 % (zero crossings over 8 s); the hull's
++##                collision does not move (+- 0.01 m) (off: no bob).
++##   HFL-LIGHTS   parked: the blue light node is shown, has 7 lights, its brightness follows the pulse (min/max differ by >= 30 %); 1 km up in
++##                flight it is hidden.
++##   HFL-PRESS    nothing is immune: let go level 10 m over the sand falling at 20 m/s it is NOT caught and the hull hits (closing >= 12 m/s); at
++##                70 m/s it hits >= 40 m/s or blows up (on and off).
++##   HFL-THRUST   seated with throttle 0.5 at 3 m/s, level, near the ground: the float does not take it (the pilot's thrust is his).
++##   HFL-TAKEOFF  parked and floating, Space: TAKEOFF rises to >= 3.5 m over its start and goes to FLIGHT (the old takeoff, unchanged).
++##   HFL-LAND     flying level 30 m up at 40 m/s, Space: LANDING, then PARKED within 25 s, hull ride_m +- 0.1 over the sand (off: on its feet).
++##   HFL-EXIT     parked and floating: can_exit() is true and the pilot steps out standing on the sand (feet within 1.5 m of the ground, not under it).
++##   HFL-COST     the float's own cost per craft tick (tick + support, 2,000 calls, usec) and the physics frame time parked, on vs off (printed).
++## Red: REACH_HAWKFLOAT_V70=off (NOFEET, PAD, SETTLE, PULSE, LIGHTS must fail; PRESS/THRUST/TAKEOFF/LAND/EXIT must still pass where off can).
++extends SceneTree
++
++const HFL := preload("res://fps/v70/hawkfloat/hawkfloat.gd")
++const HF := preload("res://fps/v70/hawkfix/hawkfix.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const HULL_RAW := 2.4   ## the lowest hull piece in gigas-collision.json
++var game
++var fails := {}
++var ride := 1.0
++
++
++func _initialize() -> void:
++	var menu = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	var env := _row_env(menu, "v66_desert_play_medium")
++	for k in env:
++		if OS.get_environment(k) == "":
++			OS.set_environment(k, str(env[k]))
++	OS.set_environment("REACH_DESERT_ARM", "nowaves")
++	HF.override = 0   # the pad row needs the craft parked on the pad (hawkfix's air start off); hawkfix's hit cap is not what this gauge reads
++	ride = float(HFL.value("ride_m", 1.0))
++	print("HAWKFLOAT switch hawkfloat_v70=%s ride %.2f" % [HFL.on(), ride])
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(1200.0).timeout.connect(func():
++		print("HAWKFLOATPROBE: FAIL (watchdog)")
++		quit(3))
++	_run.call_deferred()
++
++
++func _row_env(o, id: String) -> Dictionary:
++	if o is Dictionary:
++		if String(o.get("id", "")) == id:
++			return o.get("env", {})
++		for x in o.values():
++			var r := _row_env(x, id)
++			if not r.is_empty():
++				return r
++	elif o is Array:
++		for x in o:
++			var r := _row_env(x, id)
++			if not r.is_empty():
++				return r
++	return {}
++
++
++func _frames(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _judge(g: String, ok: bool, text: String) -> void:
++	print("  %s %s: %s" % [g, "PASS" if ok else "FAIL", text])
++	if not ok:
++		fails[g] = true
++
++
++func _block(cls: String) -> Array:
++	var out := []
++	for p in load("res://fps/v58/req/cfg.gd").pads():
++		if String(p.get("class", "")) != cls:
++			continue
++		var pose: Transform3D = load("res://fps/v58/req/req.gd").pad_pose(p)
++		var b := StaticBody3D.new()
++		b.name = "Blocker_%s" % String(p.id)
++		b.collision_layer = 1
++		var cs := CollisionShape3D.new()
++		var box := BoxShape3D.new()
++		var sz: Array = p.size
++		box.size = Vector3(float(sz[1]) * 0.8, 6.0, float(sz[0]) * 0.8)
++		cs.shape = box
++		b.add_child(cs)
++		game.add_child(b)
++		b.global_transform = pose.translated(Vector3.UP * 3.0)
++		out.append(b)
++	return out
++
++
++func _out_on_foot() -> void:
++	# setup only (not judged): out of the bought vehicle the normal way; if the seat refuses (still settling), flyin's forced exit (fps/v69/flyin _force_on_foot)
++	for i in 5:
++		if String(game.possession.mode) == "ON_FOOT":
++			break
++		var sv = game.possession.seat
++		if sv is RigidBody3D:
++			(sv as RigidBody3D).linear_velocity = Vector3.ZERO
++		game.possession.exit_vehicle()
++		await _frames(30)
++	if String(game.possession.mode) != "ON_FOOT":
++		var s = game.possession.seat
++		if s != null and is_instance_valid(s):
++			s.set("occupied", false)
++			game.player.global_position = (s as Node3D).global_position + Vector3(0, 2, 0) + (s as Node3D).global_basis.x * 12.0
++		game.possession.seat = null
++		game.possession.mode = "ON_FOOT"
++		game.player.set_active(true)
++		game.cancel_inputs()
++		await _frames(30)
++	print("HAWKFLOAT on foot (setup): %s" % String(game.possession.mode))
++
++
++func _buy() -> Node:
++	var rq = load("res://fps/v58/req/req.gd").of(game)
++	var seat := String(load("res://fps/points/points.gd").local_seat)
++	var res: Dictionary = rq.request(seat, "gigas")
++	print("HAWKFLOAT buy (setup): ", res)
++	await _frames(20)
++	var c = res.get("vehicle")
++	return c if c != null and is_instance_valid(c) else null
++
++
++func _seat(c: Node) -> void:
++	var pos = game.possession
++	if pos.seat != c:
++		pos.seat = c
++		c.set("occupied", true)
++		pos.mode = c.get("kind")
++		game.player.set_active(false)
++
++
++func _put(c: Node3D, pitch_deg: float, up: float, vel: Vector3) -> void:
++	var g := float(Terrain.floor_at(c.global_position.x, c.global_position.z))
++	var yaw := c.global_rotation.y
++	var b := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, deg_to_rad(pitch_deg))
++	load("res://fps/v69/flyin/flyin.gd")._warp(c, Transform3D(b, Vector3(c.global_position.x, g + up, c.global_position.z)))
++	c.reset_physics_interpolation()
++	c.set("velocity", vel)
++	c.set("flight_state", "flight")
++	c.set("landed", false)
++	c.set("crash_state", "")
++	c.set("crash_cd", 0.0)
++	c.set("plane_speed", maxf(0.0, vel.dot(-b.z)))
++	if c.has_meta("hitreal_v70"):
++		c.set_meta("hitreal_v70", [vel, Engine.get_physics_frames()])
++	if c.has_meta("sf69"):
++		c.remove_meta("sf69")   # J-30: STALLFLIGHT keeps its own velocity state across a warp (stalltp_v70: a teleport is not a contact), so without this the
++		# "wedged" craft kept the air start's 166 m/s and skidded 360 m along the sand (real hits, PC 26 % lost). A fresh state starts from `vel`.
++
++
++func _hp(c: Node) -> float:
++	var AD = load("res://fps/v66/crash/airdmg.gd")
++	if AD.on():
++		return float(AD.st(c).hp) / maxf(1.0, float(AD.st(c).max)) * 100.0   # J-30: with airdmg_v66 on a soft hit costs the airdmg pool, not hull_hp
++	return float(c.get("hull_hp"))
++
++
++func _hmin(c: Node3D) -> float:
++	return HULL_RAW - float(c.get("sit_drop"))
++
++
++func _gap(c: Node3D) -> float:
++	# hull bottom over the highest ground under the feet and belly (the same rays for on and off)
++	var space := c.get_world_3d().direct_space_state
++	var g := -INF
++	for p in [Vector3(-10.59, 0, -10.25), Vector3(-10.59, 0, 9.02), Vector3(10.59, 0, -10.25), Vector3(10.59, 0, 9.02), Vector3.ZERO]:
++		var a: Vector3 = c.global_transform * p
++		var top := c.global_position.y + _hmin(c) + 0.3
++		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(a.x, top, a.z), Vector3(a.x, top - 80.0, a.z), 1 | 4, [c.get_rid()]))
++		if not hit.is_empty():
++			g = maxf(g, float(hit.position.y))
++	return c.global_position.y + _hmin(c) - g if is_finite(g) else INF
++
++
++func _let_go(c: Node3D, gap: float, vel: Vector3, throttle: float) -> void:
++	_put(c, 0.0, gap - _hmin(c), vel)
++	c.set("throttle", throttle)
++	c.set("plane_speed", 0.0)
++
++
++func _press(c: Node3D, gap: float, v: float) -> Array:
++	_let_go(c, gap, Vector3.DOWN * v, 0.0)
++	# STALLFLIGHT flies the craft from its own velocity state; seed it with the drop (a fresh state starts from the nose speed, 0 here)
++	var vel := Vector3.DOWN * v
++	c.set_meta("sf69", {"v": vel, "frame": Engine.get_physics_frames(), "pos": c.global_position - vel / float(Engine.physics_ticks_per_second), "dt": 1.0 / float(Engine.physics_ticks_per_second),
++		"thr": 0.0, "swing": false, "wp": 0.0, "wy": 0.0, "tr": false, "tr_t": 0.0, "tr_k": 0.0, "bo": false})
++	var hit0 := int(c.get("crashes"))
++	var cl := 0.0
++	var caught_early := false
++	for i in 120:
++		if not is_instance_valid(c):
++			break
++		c.set("throttle", 0.0)
++		await physics_frame
++		if not is_instance_valid(c):
++			break
++		if OS.get_environment("HFL_TRACE") == "1" and i < 40:
++			print("    trace v=%.0f t%d gap %.2f vel %s real %.1f state %s crashes %d closing %.1f hp %.1f crash '%s'" % [v, i, _gap(c), str((c.get("velocity") as Vector3).snapped(Vector3.ONE * 0.1)), float(c.get("real_speed")), String(c.flight_state), int(c.get("crashes")), float(c.get("crash_closing")), float(c.get("hull_hp")), String(c.get("crash_state"))])
++		if int(c.get("crashes")) != hit0:
++			cl = maxf(cl, float(c.get("crash_closing")))
++			hit0 = int(c.get("crashes"))
++		if String(c.get("flight_state")) == "parked" and cl == 0.0:
++			caught_early = true
++	var gone := not is_instance_valid(c) or not bool(c.get("occupied"))
++	var hpn := _hp(c) if is_instance_valid(c) else 0.0
++	return [cl, gone, caught_early, hpn]
++
++
++func _run() -> void:
++	await _frames(600)
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("HAWKFLOAT dropin (setup): ", await load("res://tests/v67surv/dropin_wait.gd").clear(self, game))
++	await _out_on_foot()
++	var c = await _buy()
++	if c == null:
++		_judge("HFL-PAD", false, "no craft bought")
++		quit(1)
++		return
++	# HFL-NOFEET
++	var feetboxes := 0
++	for ch in c.get_children():
++		if ch is CollisionShape3D and (ch as CollisionShape3D).shape is BoxShape3D and ((ch as CollisionShape3D).shape as BoxShape3D).size.is_equal_approx(Vector3(1.3, 0.4, 2)):
++			feetboxes += 1
++	var gy := float((c.gear as Array)[0].y)
++	var want_drop := HULL_RAW - 0.2 + 0.26 - ride
++	_judge("HFL-NOFEET", feetboxes == 0 and absf(float(c.sit_drop) - want_drop) < 0.01 and absf(gy - 0.2) < 0.001, "foot boxes %d, hull/model/seat lowered %.2f m (want %.2f), feet points y %.2f (unchanged 0.20)" % [feetboxes, float(c.sit_drop), want_drop, gy])
++	# HFL-PAD: as bought (hawkfix air start off), sitting on the pad
++	_seat(c)
++	await _frames(240)
++	var g_pad := _gap(c)
++	_judge("HFL-PAD", String(c.flight_state) == "parked" and absf(g_pad - ride) <= 0.05, "4 s after the buy on pad: %s, hull %.2f m over the pad (ride %.2f)" % [String(c.flight_state), g_pad, ride])
++	# move it off the pads onto open sand 300 m away
++	var away: Vector3 = (c as Node3D).global_position + Vector3(300, 0, 300)
++	(c as Node3D).global_position = Vector3(away.x, (c as Node3D).global_position.y, away.z)
++	# HFL-SETTLE
++	_let_go(c, 3.2, Vector3.ZERO, 0.0)
++	var gaps := []
++	for i in 360:
++		c.set("throttle", 0.0)
++		await physics_frame
++		if i % 30 == 29:
++			gaps.append(snappedf(_gap(c), 0.01))
++	var g_end := _gap(c)
++	_judge("HFL-SETTLE", String(c.flight_state) == "parked" and absf(g_end - ride) <= 0.05 and int(c.get("crashes")) >= 0, "let go 3.2 m up at rest: %s, hull gap every 0.5 s %s, end %.2f (ride %.2f), catches %d" % [String(c.flight_state), str(gaps), g_end, ride, int(HFL.stats.catches)])
++	# HFL-PULSE + HFL-LIGHTS (parked)
++	var m: Node3D = (c.model as Node3D).get_child(0)   # the drawn craft under the model node (the pulse moves the model's children)
++	var body0: float = (c as Node3D).global_position.y
++	var ys := []
++	var lv := []
++	var lit_frames := 0
++	var node: Node3D = (c.get_meta("hawkfloat_v70") as Dictionary).get("node") if c.has_meta("hawkfloat_v70") else null
++	for i in 480:
++		await physics_frame
++		ys.append(m.position.y)
++		if node != null and node.visible:
++			lit_frames += 1
++			var mi: MeshInstance3D = node.get_node("Lights")
++			lv.append((mi.material_override as StandardMaterial3D).albedo_color.b)
++	var body_move := absf((c as Node3D).global_position.y - body0)
++	var mn: float = ys.min()
++	var mx: float = ys.max()
++	var mid := (mn + mx) * 0.5
++	var cross := []
++	for i in range(1, ys.size()):
++		if (ys[i - 1] - mid) < 0.0 and (ys[i] - mid) >= 0.0:
++			cross.append(i)
++	var period := 0.0
++	if cross.size() >= 2:
++		period = float(cross[-1] - cross[0]) / float(cross.size() - 1) / float(Engine.physics_ticks_per_second)
++	var amp := (mx - mn) * 0.5
++	var want_a := float(HFL.value("pulse_amp_m", 0.12))
++	var want_p := float(HFL.value("pulse_period_s", 2.8))
++	_judge("HFL-PULSE", absf(amp - want_a) <= want_a * 0.25 and absf(period - want_p) <= want_p * 0.10 and body_move <= 0.01, "model bob amplitude %.3f m (want %.2f), period %.2f s (want %.2f), hull moved %.3f m" % [amp, want_a, period, want_p, body_move])
++	var nl: int = int(HFL.state(c).get("lights", 0)) if HFL.active(c) else 0
++	var lmin: float = lv.min() if not lv.is_empty() else 0.0
++	var lmax: float = lv.max() if not lv.is_empty() else 0.0
++	var lights_ok := node != null and lit_frames == 480 and nl == 7 and lmax > 0.0 and (lmax - lmin) / lmax >= 0.30
++	# hidden when flying high
++	_put(c, 0.0, 1000.0, Vector3(0, 0, -150))
++	c.set("plane_speed", 150.0)
++	c.set("throttle", 0.8)
++	await _frames(90)
++	var hidden_high := node == null or not node.visible
++	_judge("HFL-LIGHTS", lights_ok and hidden_high and node != null, "parked: node %s, lit %d/480 frames, lights %d, brightness %.2f..%.2f; 1 km up flying: hidden %s" % [str(node != null), lit_frames, nl, lmin, lmax, str(hidden_high)])
++	# HFL-THRUST
++	_let_go(c, 2.0, Vector3(0, 0, -3.0).rotated(Vector3.UP, (c as Node3D).global_rotation.y), 0.5)
++	var thrust_caught := false
++	for i in 30:
++		c.set("throttle", 0.5)
++		await physics_frame
++		if String(c.flight_state) == "parked":
++			thrust_caught = true
++	_judge("HFL-THRUST", not thrust_caught, "throttle 0.5 at 3 m/s, 2 m gap: caught %s (state %s)" % [str(thrust_caught), String(c.flight_state)])
++	# back to floating parked
++	_let_go(c, 1.5, Vector3.ZERO, 0.0)
++	await _frames(240)
++	# HFL-EXIT
++	var ce: bool = c.can_exit()
++	print("  (exit pre: landed %s support %d vel %.2f up %.4f plane_mode %s state %s airdmg '%s' hp %.0f)" % [str(c.landed), c.support_count(), (c.velocity as Vector3).length(), (c as Node3D).global_basis.y.dot(Vector3.UP), str(c.plane_mode()), String(c.flight_state), String(load("res://fps/v66/crash/airdmg.gd").state(c)), _hp(c)])
++	var ground_y := float(Terrain.floor_at((c as Node3D).global_position.x, (c as Node3D).global_position.z))
++	game.possession.exit_vehicle()
++	for i in 180:
++		await physics_frame
++		if String(game.possession.mode) == "ON_FOOT":
++			break
++	print("  (exit message: '%s')" % String(game.possession.get("message")))
++	await _frames(30)
++	var pp: Vector3 = game.player.global_position
++	var on_foot := String(game.possession.mode) == "ON_FOOT"
++	var feet_gap := pp.y - float(Terrain.floor_at(pp.x, pp.z))
++	_judge("HFL-EXIT", ce and on_foot and feet_gap >= -0.2 and feet_gap <= 1.5, "parked %s, gap %.2f: can_exit %s, on foot %s, player %.2f m over the ground" % [String(c.flight_state), _gap(c), str(ce), str(on_foot), feet_gap])
++	if not on_foot:
++		await _out_on_foot()
++	_seat(c)
++	await _frames(30)
++	_let_go(c, 1.5, Vector3.ZERO, 0.0)
++	await _frames(240)
++	# HFL-COST
++	var t0 := Time.get_ticks_usec()
++	for i in 2000:
++		HFL.tick(c, 1.0 / 60.0)
++		c.support_count()
++	var per := float(Time.get_ticks_usec() - t0) / 2000.0
++	var pt := 0.0
++	for i in 300:
++		await physics_frame
++		pt += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)
++	print("  HFL-COST INFO: float tick + support_count %.1f usec per call (on=%s); physics frame parked, seated, mean %.3f ms over 300 ticks" % [per, str(HFL.on()), pt / 300.0 * 1000.0])
++	# HFL-TAKEOFF: Space from floating parked
++	var y0: float = (c as Node3D).global_position.y
++	var peak := y0
++	var went_flight := false
++	for i in 240:
++		if i == 0:
++			Input.action_press("rise")
++		if i == 3:
++			Input.action_release("rise")
++		await physics_frame
++		peak = maxf(peak, (c as Node3D).global_position.y)
++		if String(c.flight_state) == "flight":
++			went_flight = true
++	_judge("HFL-TAKEOFF", went_flight and peak - y0 >= 3.5, "Space: rose %.1f m, flight %s (state %s)" % [peak - y0, str(went_flight), String(c.flight_state)])
++	# HFL-LAND: level 30 m up at 40 m/s, Space
++	_let_go(c, 30.0, -(c as Node3D).global_basis.z * 40.0, 0.2)
++	c.set("plane_speed", 40.0)
++	c.set("flight_state", "flight")
++	await _frames(2)
++	Input.action_press("rise")
++	await _frames(3)
++	Input.action_release("rise")
++	var landed_at := -1
++	var states := {}
++	for i in 1500:
++		await physics_frame
++		states[String(c.flight_state)] = true
++		if String(c.flight_state) == "parked":
++			landed_at = i
++			break
++	await _frames(120)
++	var g_land := _gap(c)
++	_judge("HFL-LAND", landed_at >= 0 and absf(g_land - (ride if HFL.on() else 2.46)) <= 0.1, "Space at 30 m, 40 m/s: states %s, parked after %.1f s, hull gap %.2f (msg '%s')" % [str(states.keys()), landed_at / 60.0, g_land, String(c.flight_message)])
++	# HFL-PRESS (last: off, the old craft may not survive it, and only one Hawkmoth can be bought)
++	var AD = load("res://fps/v66/crash/airdmg.gd")
++	if AD.on():
++		AD.st(c).hp = AD.st(c).max   # setup only: a full hull for both arms
++	c.set("hull_hp", 100.0)
++	c.set("crash_state", "")
++	var hp := float(c.get("hull_hp"))
++	var hp0 := _hp(c)
++	var r20: Array = await _press(c, 10.0, 20.0)
++	if is_instance_valid(c):
++		c.set("hull_hp", hp)
++	var ok20: bool = (float(r20[0]) >= 12.0 or bool(r20[1])) and not bool(r20[2])
++	var r70: Array = [0.0, true, false, 0.0]
++	if is_instance_valid(c) and bool(c.get("occupied")):
++		r70 = await _press(c, 30.0, 70.0)
++	var ok70: bool = float(r70[0]) >= 40.0 or bool(r70[1])
++	_judge("HFL-PRESS", ok20 and ok70, "falling 20 m/s: hit closing %.1f m/s, blown up %s, caught before the hit %s, hull %.0f -> %.0f %%; 70 m/s: closing %.1f, blown up %s, hull -> %.0f %%" % [float(r20[0]), str(r20[1]), str(r20[2]), hp0, float(r20[3]), float(r70[0]), str(r70[1]), float(r70[3])])
++	var ks: Array = fails.keys()
++	if not HFL.on():
++		var want_red := ["HFL-NOFEET", "HFL-PAD", "HFL-SETTLE", "HFL-PULSE", "HFL-LIGHTS"]
++		var miss := want_red.filter(func(k): return not fails.has(k))
++		var extra := ks.filter(func(k): return not k in want_red)
++		print("HAWKFLOATPROBE: %s (%d failed: %s) %s" % ["RED", ks.size(), ", ".join(ks), "RED OK" if miss.is_empty() else "RED MISSED %s" % str(miss)] + ("" if extra.is_empty() else " also failed %s" % str(extra)))
++	else:
++		print("HAWKFLOATPROBE: %s (%d failed: %s) stats %s" % ["PASS" if ks.is_empty() else "FAIL", ks.size(), ", ".join(ks), str(HFL.stats)])
++	quit(0 if ks.is_empty() else 1)
