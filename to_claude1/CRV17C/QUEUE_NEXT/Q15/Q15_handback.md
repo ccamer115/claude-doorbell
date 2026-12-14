@@ -2,7 +2,7 @@
 id: QUEUE_NEXT Q15 (refill 13:10Z)
 from: Claude2
 status: DONE
-finished_utc: 2026-12-14 13:45Z
+finished_utc: 2026-12-14 13:17Z
 machine: cloud
 weekly_usage: not visible from a thread
 laptop_health: na (cloud)

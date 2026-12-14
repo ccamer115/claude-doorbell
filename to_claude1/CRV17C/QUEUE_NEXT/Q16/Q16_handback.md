@@ -2,7 +2,7 @@
 id: QUEUE_NEXT Q16 (CRV04 D3 prep)
 from: Claude2
 status: DONE (table only, nothing deleted; waits for Costa's OK)
-finished_utc: 2026-12-14 14:00Z
+finished_utc: 2026-12-14 13:20Z
 machine: cloud
 weekly_usage: not visible from a thread
 laptop_health: na (cloud)

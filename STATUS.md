@@ -36,9 +36,9 @@
 13:05Z QUEUE_NEXT Q8 rebase DONE (EE1_ALL + ff1fix + seatrole as 5 ordered diffs on 3b73c817, ON, 16 PLAY_SAFE lines; 10/10 PASS; PC owes LAN pair, gunner seat-swap, mixed build): to_claude1/CRV17C/QUEUE_NEXT/Q8/rebase/.
 13:07Z DUPKEYS DONE (diff 8fa647d3, 2 files, 13 dup groups -> 0, no game change): to_claude1/CRV17C/DUPKEYS/.
 13:15Z 14 Dec Q14 followlan_v70 DONE: joiner Marines follow their joiner, diff 57978e78 (on 3b73c817 + marinelan 62a770e1), gauge 5/5, red FAIL 3; pair walk row SKIP (cloud floor), PC owed; to_claude1/CRV17C/Q14/
-13:45Z 14 Dec Q15 DONE: unit gauges for 5 untested v70 switches (ctlrole tokenkick flyhitch sootshare perid), all PASS ON, each FAILS off; tests-only diff 3c84e5dc
+13:17Z 14 Dec Q15 DONE: unit gauges for 5 untested v70 switches (ctlrole tokenkick flyhitch sootshare perid), all PASS ON, each FAILS off; tests-only diff 3c84e5dc
 13:19Z RED R9 COMPLETE (i132 all 5 parts, i135 key panel/fog cap 16 rings/heat map; 13 step diffs + combined d69889b8, ON, 6 new PLAY_SAFE; owed 100-soldier frame row + survival look): to_claude1/CRV17C/RED/R9/.
 13:19Z w-lan18 PARTIAL (test-only diff 58adb432, veh_pair starts on foot; seat/drive rows PC owed): to_claude1/CRV17C/CLAIM/w-lan18/.
 13:19Z QUEUE_NEXT Q13 DONE (aidiff/aipulse/aitells ON, reds FAIL; AIBUDGET 100/200 PC rows owed): to_claude1/CRV17C/QUEUE_NEXT/Q13/.
 13:21Z QUEUE_NEXT Q17 dead-code scan DONE (report only): to_claude1/CRV17C/QUEUE_NEXT/Q17/.
-14:00Z 14 Dec Q16 DONE: fold table 552 switches (LOW 342 / CHECK 13 / MED 176 / HIGH 21, ~4,136 lines est), batch 1 = 33 LOW with own test (~57 lines); nothing deleted, waits for Costa's OK
+13:20Z 14 Dec Q16 DONE: fold table 552 switches (LOW 342 / CHECK 13 / MED 176 / HIGH 21, ~4,136 lines est), batch 1 = 33 LOW with own test (~57 lines); nothing deleted, waits for Costa's OK
