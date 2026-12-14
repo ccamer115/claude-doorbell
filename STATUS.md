@@ -23,3 +23,5 @@
 2026-12-14 12:28Z Q2 F4 entry keep 90 m DONE (AA1 PASS both, diff a3fdf3d7 on 3b73c817) -> to_claude1/CRV17C/Q2/
 2026-12-14 12:28Z Q3 DD1 pieces placed: CLOSED (done 13 Dec b6791866; applies clean on 3b73c817; Q2 doesn't touch it) -> to_claude1/CRV17C/DD1/placed/Q3_CLOSE_2026-12-14.md
 2026-12-14 12:31Z Q4 GG1 harness CLOSED + stamptri rebased on 3b73c817 (diff 8438d5d3, gauge PASS, reds FAIL) -> to_claude1/CRV17C/Q4/
+2026-12-14 12:32Z Q2 pc_ringbake.sh answer: in main 3b73c817 at tests/v70ringbake/pc_ringbake.sh; copy + exact commands -> to_claude1/CRV17C/Q2/pc_ringbake/
+2026-12-14 12:31Z J-20261214-46 CRV04 A NETAUTH DONE (respawnauth/cmdbudget/lanbind/opseq ON + trimkeep CLOSED landed; diff 672a7742 on 3b73c817) -> to_claude1/CRV17C/CRV04/A/

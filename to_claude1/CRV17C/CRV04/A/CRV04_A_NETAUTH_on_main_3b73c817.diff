@@ -1,0 +1,1123 @@
+diff --git a/data/v70/cmdbudget.json b/data/v70/cmdbudget.json
+new file mode 100644
+index 00000000..ae5fc87b
+--- /dev/null
++++ b/data/v70/cmdbudget.json
+@@ -0,0 +1,3 @@
++{"_comment": "CMDBUDGET_V70 (CRV04 A item 2; Gemini CRV-03 '4x speedhack', world.gd catch-up loop): the host ran up to 4 of a joiner's queued inputs every tick with no time limit, so a joiner that floods 4 inputs a tick moved ~4x. On: input credit earned by wall time (physics_ticks_per_second a second), banked up to bank_ticks; a tick runs at most min(4, credit). Same design as CRV17C V2_a inputbudget_v70 v2 (Monday stack), ported to main. Reader fps/v70/cmdbudget/cmdbudget.gd. Default ON; env REACH_CMDBUDGET_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {"cmdbudget_v70": true},
++ "values": {"bank_ticks": 12, "_doc": "bank_ticks: credit a joiner can bank for a catch-up burst after a late packet or a slow host frame (12 = 200 ms at 60 Hz = the queue's own 12-input cut)."}}
+diff --git a/data/v70/lanbind.json b/data/v70/lanbind.json
+new file mode 100644
+index 00000000..0c92f616
+--- /dev/null
++++ b/data/v70/lanbind.json
+@@ -0,0 +1,3 @@
++{"_comment": "LANBIND_V70 (CRV04 A item 4; Astra + Gemini CRV-03 'ENet binds 0.0.0.0' at session.gd:109): the host binds its UDP port to one card (bind_ip 'lan' = the LAN address the beacon and join code use; or an explicit IPv4; '*' = every card as before) and refuses a HELLO from any address outside 10/8, 172.16/12, 192.168/16, 127/8 and allow_extra. A join code for 127.0.0.1 joins this machine's LAN address. Reader fps/v70/lanbind/lanbind.gd. Default ON; env REACH_LANBIND_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {"lanbind_v70": true},
++ "values": {"bind_ip": "lan", "allow_extra": [], "_doc": "bind_ip: 'lan' | '*' | an IPv4 of this machine. allow_extra: more address prefixes a LAN friend may have (e.g. '100.64.' for a CGNAT phone hotspot), empty by default."}}
+diff --git a/data/v70/opseq.json b/data/v70/opseq.json
+new file mode 100644
+index 00000000..a048b1f7
+--- /dev/null
++++ b/data/v70/opseq.json
+@@ -0,0 +1,2 @@
++{"_comment": "OPSEQ_V70 (CRV04 A item 5; Gemini CRV-03 'OP_STATE unsequenced'): survival's OP_STATE (unreliable, host -> joiner) gets a u16 sequence after its flags byte; the joiner drops any state not newer than the last it applied (wrap-safe). A state without the sequence is read as before. Reader fps/v70/opseq/opseq.gd. Default ON; env REACH_OPSEQ_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {"opseq_v70": true}}
+diff --git a/data/v70/respawnauth.json b/data/v70/respawnauth.json
+new file mode 100644
+index 00000000..5c264be2
+--- /dev/null
++++ b/data/v70/respawnauth.json
+@@ -0,0 +1,3 @@
++{"_comment": "RESPAWNAUTH_V70 (CRV04 A item 1; Astra CRV-03 risk #6, Gemini 'respawnsync alive heal/TP + NaN yaw'): the host takes a joiner's T_RESPAWN (respawnsync_v70) only when its own record shows that copy died in the last window_s (world.on_proxy_hit took the hp record to 0, or the host's copy landed hard enough to kill), one respawn per death, and a finite yaw. Otherwise refused like a far spot: no heal, no move, the joiner is corrected back. Reader fps/v70/respawnauth/respawnauth.gd. Default ON; env REACH_RESPAWNAUTH_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {"respawnauth_v70": true},
++ "values": {"window_s": 15.0, "_doc": "window_s: how long a host-seen death stays good for its respawn (the death camera and the respawn take a few s). A guess with room: the death camera is about 3 s."}}
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index 40095115..8685c04d 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -106,6 +106,9 @@ func start_host(p_port: int) -> bool:
+ 	peer = ENetMultiplayerPeer.new()
+ 	# create_server's max_clients counts remote peers only (the host is not one): max_players 6 = 5 joiners. +2 spare slots so a 7th joiner connects
+ 	# long enough to be sent a clean REFUSE ("game is full") from T_HELLO instead of timing out; the roster check there is what enforces the cap.
++	var lb_ip: String = load("res://fps/v70/lanbind/lanbind.gd").bind_ip()   # V70 LANBIND (CRV04 A4): one card, the LAN one (off: "" = every card)
++	if lb_ip != "":
++		peer.set_bind_ip(lb_ip)
+ 	var err := peer.create_server(port, max_players_cap() + 2, 3)
+ 	if err != OK:
+ 		say("NET host could not open UDP port %d (error %d)" % [port, err])
+@@ -142,7 +145,7 @@ func start_join(text: String, automatic := false) -> bool:
+ 	join_text = text
+ 	early_rejoin_pending = false
+ 	my_name = L.player_name()
+-	address = String(d.ip)
++	address = load("res://fps/v70/lanbind/lanbind.gd").join_address(String(d.ip))   # V70 LANBIND (CRV04 A4): 127.0.0.1 -> this machine's LAN address (off: as typed)
+ 	port = int(d.port)
+ 	peer = ENetMultiplayerPeer.new()
+ 	var err := peer.create_client(address, port, 3)
+@@ -426,6 +429,17 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				tok = r.utf8(64)       # V70 HELDTOKEN: optional; a HELLO without it (joiner switch off) is "" and keeps the old name rule
+ 				if not r.ok:
+ 					return
++			var lb_pp := peer.get_peer(from) if peer != null else null
++			if lb_pp == null and load("res://fps/v70/lanbind/lanbind.gd").on():
++				return     # V70 LANBIND: the link is already gone, there is no address to judge and no one to answer
++			var lb_why: String = load("res://fps/v70/lanbind/lanbind.gd").hello_refuse(lb_pp.get_remote_address() if lb_pp != null else "")   # V70 LANBIND (CRV04 A4): LAN addresses only (off: "")
++			if lb_why != "":
++				var lb_rb := buf(T_REFUSE)
++				lb_rb.put_utf8_string(lb_why)
++				send(from, lb_rb.data_array, CH_CTRL, true)
++				say("NET host: HELLO from peer %d refused: %s" % [from, lb_why])
++				lb_pp.peer_disconnect_later()   # after the reliable REFUSE has gone out
++				return
+ 			if proto != wire_proto() and L.control() != "noproto":   # V67 VEHNET: proto 3 while vehnet is on (a proto-2 build would draw vehicles that never move)
+ 				var rb := buf(T_REFUSE)
+ 				rb.put_utf8_string("this build speaks net %d, the host %d: use the same build" % [proto, wire_proto()])   # V67 VEHNET: proto 3 while vehnet is on (a proto-2 build would draw vehicles that never move)
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index d56e4667..5dc83457 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -24,6 +24,8 @@ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")   # rebuild Step 5.1:
+ const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP (CRV17 item 3): dead soldiers' ids leave `ids`
+ const NetCapV70 := preload("res://fps/v70/netcap/netcap.gd")   # MON_2 NETCAP (netcap_v70): bounded net histories, u16 net id wrap
+ const InputKeepV70 := preload("res://fps/v70/inputkeep/inputkeep.gd")   # MON_2 INPUTKEEP
++const RespawnAuthV70 := preload("res://fps/v70/respawnauth/respawnauth.gd")   # CRV04 A1 RESPAWNAUTH
++const CmdBudgetV70 := preload("res://fps/v70/cmdbudget/cmdbudget.gd")   # CRV04 A2 CMDBUDGET
+ const FrozenFixV70 := preload("res://fps/v70/frozenfix/frozenfix.gd")   # V70 FROZENFIX (CRV17C A4)
+ const JoinSpawnV70 := preload("res://fps/v70/joinspawn/joinspawn.gd")   # V70 JOINSPAWN (MON_3 item 4)
+ 
+@@ -512,6 +514,7 @@ func on_proxy_hit(nid: int, dmg: float, shooter_id: int) -> void:
+ 		if OS.get_environment("NET_CORE_LOG") == "1":
+ 			print("NETTARGET host: %s hit by %d for %.1f, hp %.0f" % [String(r.name), shooter_id, dmg, float(r.hp)])
+ 		if float(r.hp) <= 0.0:
++			load("res://fps/v70/respawnauth/respawnauth.gd").note_death(r)   # V70 RESPAWNAUTH (CRV04 A1): the host's own record of this death (off: nothing)
+ 			# the joiner's own game puts its body back at the start (vitals.damage -> reset_player("demo")); the host's copy goes to the same place
+ 			var vn = load("res://fps/v67/vehnet/vehnet.gd").node
+ 			if is_instance_valid(vn):
+@@ -589,17 +592,21 @@ func _host_tick(dt: float) -> void:
+ 			if OS.get_environment("NET_PRED_DUMP") == "1":
+ 				print("HDROP seq %d b %d" % [int(dropped.seq), int(dropped.b)])
+ 		var ran := 0
+-		while not q.is_empty() and ran < 4:
++		var run_cap: int = CmdBudgetV70.allow(r, 4)   # V70 CMDBUDGET (CRV04 A2): inputs earned by wall time, a small bank for catch-up (off: 4)
++		while not q.is_empty() and ran < run_cap:
+ 			var inp: Dictionary = q.pop_front()
+ 			r.last_seq = int(inp.seq)
+ 			body.rotation.y = float(inp.yaw)
+ 			body.eye.rotation.x = float(inp.pitch)
+ 			body.tick(dt, _cmd_of(inp))
++			if body.get("landed_event") == true:
++				RespawnAuthV70.note_landing(r, float(body.get("landing_speed")))   # V70 RESPAWNAUTH (CRV04 A1): a lethal hard landing of the host's copy is a death the host saw (off: nothing)
+ 			if walk_held:
+ 				HoldWalkV70.keep_up(r, body)   # HOLDWALK: the floor under him is up in the sky: never below the height he was held at
+ 			ran += 1
+ 			if OS.get_environment("NET_PRED_DUMP") == "1" and (int(inp.b) != 0 or not body.is_on_floor()):
+ 				print("HSEQ %d b %d y %.3f floor %s" % [int(inp.seq), int(inp.b), body.global_position.y, str(body.is_on_floor())])
++		CmdBudgetV70.spent(r, ran)
+ 		r["starved"] = int(r.get("starved", 0)) + (1 if ran == 0 else 0)
+ 		r["caught_up"] = int(r.get("caught_up", 0)) + (1 if ran > 1 else 0)
+ 		var px = proxy_dir.by_id.get(int(r.net_id))
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index a43e9c89..7744071a 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -871,6 +871,7 @@ func _host_tick(dt: float) -> void:
+ 		b.put_float(float(en.hp) if en != null else -1.0)
+ 		b.put_float(float(en.hp_max) if en != null else -1.0)
+ 		b.put_u8((1 if sv.lost else 0) | (2 if sv.started else 0) | (4 if sv.endless_on else 0))
++		load("res://fps/v70/opseq/opseq.gd").stamp(self, b)   # V70 OPSEQ (CRV04 A5): u16 sequence after the flags (off: nothing)
+ 		_to_all(b, false)
+ 	if sv.lost and not ctl("nostate"):
+ 		if host_lines.is_empty():
+@@ -1002,6 +1003,8 @@ func _join_state(b: StreamPeerBuffer) -> void:
+ 	var fl: int = r.u8()
+ 	if not r.ok:
+ 		return
++	if not load("res://fps/v70/opseq/opseq.gd").fresh(self, r):   # V70 OPSEQ (CRV04 A5): an older state than one already applied is dropped (off: true)
++		return
+ 	var sv = _surv()
+ 	if sv == null or not is_finite(clock):
+ 		return
+diff --git a/fps/v70/cmdbudget/cmdbudget.gd b/fps/v70/cmdbudget/cmdbudget.gd
+new file mode 100644
+index 00000000..29079a29
+--- /dev/null
++++ b/fps/v70/cmdbudget/cmdbudget.gd
+@@ -0,0 +1,68 @@
++## V70 CMDBUDGET (cmdbudget_v70, CRV04 A item 2; Gemini CRV-03 area 18 "world.gd 4x speedhack", fps/v67/net/world.gd:568-580 at G19).
++## The host runs a joiner's queued inputs, each ONE tick of its body, up to 4 a tick so a late packet catches up. Nothing tied that to time:
++## a joiner that sends 4 in-order inputs every tick had its body ticked 4 times a tick (~4x speed). The same cause and fix as CRV17C V2_a
++## inputbudget_v70 (13 Dec, Monday stack, not on main), ported to main 3b73c817 under the CRV04 name.
++## On: each joiner earns input credit by WALL time (physics_ticks_per_second a second, so a host that loses ticks still earns 60/s), banked up
++## to bank_ticks (12 = the queue's own cut); a tick runs at most min(4, credit) inputs and spends what it ran. A legit joiner's late packet
++## catches up from the bank; a flooder is held to 60 inputs a second and its extra inputs pile up and fall to the 12-input cut.
++## OFF = exactly the old cap of 4. data/v70/cmdbudget.json flags.cmdbudget_v70 (default ON); env REACH_CMDBUDGET_V70=on|off wins (=off = red).
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/cmdbudget.json"
++const KEY := "cb_credit"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++static var held := 0        ## ticks where the budget (not the queue) stopped a catch-up
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_CMDBUDGET_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("cmdbudget_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	held = 0
++
++
++## world._host_tick, before a joiner's catch-up loop: how many inputs may run this tick (off: old_cap). now_ms is for gauges (-1 = the clock).
++static func allow(r: Dictionary, old_cap: int, now_ms: int = -1) -> int:
++	if not on():
++		return old_cap
++	var t := now_ms if now_ms >= 0 else Time.get_ticks_msec()
++	var bank := float((_data().get("values", {}) as Dictionary).get("bank_ticks", 12))
++	var hz := float(Engine.physics_ticks_per_second)
++	var last := int(r.get(KEY + "_ms", -1))
++	var earned := 1.0 if last < 0 else float(t - last) * hz / 1000.0
++	r[KEY + "_ms"] = t
++	var c := minf(bank, float(r.get(KEY, bank)) + earned)
++	r[KEY] = c
++	var n := mini(old_cap, int(floor(c)))
++	if n < old_cap and (r.q as Array).size() > n:
++		held += 1
++	return n
++
++
++## world._host_tick, after the loop: spend what ran
++static func spent(r: Dictionary, ran: int) -> void:
++	if on():
++		r[KEY] = maxf(0.0, float(r.get(KEY, 0.0)) - float(ran))
+diff --git a/fps/v70/lanbind/lanbind.gd b/fps/v70/lanbind/lanbind.gd
+new file mode 100644
+index 00000000..a9f0b4eb
+--- /dev/null
++++ b/fps/v70/lanbind/lanbind.gd
+@@ -0,0 +1,105 @@
++## V70 LANBIND (lanbind_v70, CRV04 A item 4; Astra and Gemini CRV-03: "the server creation path shows no LAN-interface restriction", "ENet binds
++## 0.0.0.0", fps/v67/net/session.gd:109 at G19). The host opened its UDP port on every network card and took a HELLO from any address.
++## On:
++##   * start_host binds ENet to one address: values.bind_ip "lan" (default) = the LAN card the beacon and the join code already use
++##     (JoinCode.lan_ip(); 127.0.0.1 on a machine with no LAN), or an explicit IPv4 written in data/v70/lanbind.json.
++##   * T_HELLO from an address that is not private (10/8, 172.16/12, 192.168/16, 127/8, plus values.allow_extra prefixes) is refused with a
++##     reason and the link is closed.
++##   * start_join: a code that points at 127.0.0.1 joins this machine's LAN address instead (the host on this machine listens there now), so
++##     one-machine test pairs keep working.
++## OFF = exactly the old code (0.0.0.0, every HELLO read). data/v70/lanbind.json flags.lanbind_v70 (default ON); env REACH_LANBIND_V70=on|off wins
++## (=off = red, PLAY_SAFE.bat). Gauge-only control: REACH_LANBIND_TESTPUBLIC=<ip> makes the host treat that one address as public.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/lanbind.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++static var stats := {"bound": "", "refused": 0, "last_refused": "", "rewrote": 0}
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func value(key: String, dflt):
++	return (_data().get("values", {}) as Dictionary).get(key, dflt)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_LANBIND_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("lanbind_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	stats = {"bound": "", "refused": 0, "last_refused": "", "rewrote": 0}
++
++
++## the address start_host binds to ("" = leave ENet's default, every card)
++static func bind_ip() -> String:
++	if not on():
++		return ""
++	var b := String(value("bind_ip", "lan")).strip_edges()
++	if b == "" or b == "*":
++		return ""
++	if b == "lan":
++		b = load("res://fps/v67/net/joincode.gd").lan_ip()
++	if not b.is_valid_ip_address():
++		return ""
++	stats.bound = b
++	return b
++
++
++## true = an address a LAN friend can have (IPv4 private ranges, loopback, data allow_extra)
++static func is_private(ip: String) -> bool:
++	var s := ip.strip_edges()
++	if s.begins_with("::ffff:"):
++		s = s.substr(7)
++	if s == OS.get_environment("REACH_LANBIND_TESTPUBLIC").strip_edges() and s != "":
++		return false
++	if not s.is_valid_ip_address() or s.contains(":"):
++		return s == "::1"
++	var p := s.split(".")
++	var a := int(p[0])
++	var b := int(p[1])
++	if a == 10 or a == 127 or (a == 192 and b == 168) or (a == 172 and b >= 16 and b <= 31):
++		return true
++	for pre in (value("allow_extra", []) as Array):
++		if String(pre) != "" and s.begins_with(String(pre)):
++			return true
++	return false
++
++
++## session T_HELLO (host): "" = read it, else the reason it is refused
++static func hello_refuse(ip: String) -> String:
++	if not on() or is_private(ip):
++		return ""
++	stats.refused = int(stats.refused) + 1
++	stats.last_refused = ip
++	return "this game is LAN only (%s is not a local address)" % ip
++
++
++## session start_join: a code for 127.0.0.1 goes to this machine's LAN address (where a host here listens with the switch on)
++static func join_address(addr: String) -> String:
++	if not on() or not (addr == "127.0.0.1" or addr == "localhost"):
++		return addr
++	var b := bind_ip()
++	if b == "" or b == addr:
++		return addr
++	stats.rewrote = int(stats.rewrote) + 1
++	return b
+diff --git a/fps/v70/opseq/opseq.gd b/fps/v70/opseq/opseq.gd
+new file mode 100644
+index 00000000..33837fad
+--- /dev/null
++++ b/fps/v70/opseq/opseq.gd
+@@ -0,0 +1,77 @@
++## V70 OPSEQ (opseq_v70, CRV04 A item 5; Gemini CRV-03 area 10/11 "OP_STATE unsequenced"). Survival's OP_STATE (survnet, host -> joiner, unreliable,
++## state_hz: clock, Command hp, lost/started/endless flags) had no sequence number, so a late datagram could overwrite a newer state (the clock
++## steps back, Command's hp bar jumps up, a "started" flag flickers).
++## On: the host appends a u16 sequence after the flags byte; the joiner keeps the newest it applied and drops any OP_STATE that is not newer
++## (wrap-safe: newer = 1..32767 steps ahead mod 65536). An OP_STATE without the sequence (a host with the switch off) is read as before, and a
++## joiner with the switch off never reads the 2 trailing bytes. RESYNC_AFTER older states in a row (a host that started its count again) are
++## taken as the new count. OFF = exactly the old packet and reader.
++## data/v70/opseq.json flags.opseq_v70 (default ON); env REACH_OPSEQ_V70=on|off wins (=off = red, PLAY_SAFE.bat). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/opseq.json"
++const RESYNC_AFTER := 6   ## this many "older" states in a row = the host started its count again: take the newest
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"sent": 0, "taken": 0, "stale": 0, "unsequenced": 0, "resync": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_OPSEQ_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool(((d as Dictionary).get("flags", {}) as Dictionary).get("opseq_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	stats = {"sent": 0, "taken": 0, "stale": 0, "unsequenced": 0, "resync": 0}
++
++
++## true = a is newer than b on a u16 ring
++static func newer(a: int, b: int) -> bool:
++	var d := (a - b) & 0xFFFF
++	return d != 0 and d < 0x8000
++
++
++## host, survnet OP_STATE: after the flags byte (holder keeps its own counter in meta "opseq_tx")
++static func stamp(holder: Object, b: StreamPeerBuffer) -> void:
++	if not on():
++		return
++	var s := (int(holder.get_meta("opseq_tx", 0)) + 1) & 0xFFFF
++	holder.set_meta("opseq_tx", s)
++	b.put_u16(s)
++	stats.sent = int(stats.sent) + 1
++
++
++## joiner, survnet _join_state after the flags byte (r = SafeBuf): true = apply this state, false = drop it (older than one already applied)
++static func fresh(holder: Object, r) -> bool:
++	if not on():
++		return true
++	if r.avail() < 2:
++		stats.unsequenced = int(stats.unsequenced) + 1
++		return true
++	var s: int = r.u16()
++	if not r.ok:
++		return true
++	if holder.has_meta("opseq_rx") and not newer(s, int(holder.get_meta("opseq_rx"))):
++		# a run of "stale" states is not a late datagram but a host whose counter started over (a new or restarted host, a rejoin on a reused
++		# node): after RESYNC_AFTER in a row, take it as the new count. At state_hz 2 that is 3 s of frozen state at most.
++		var run := int(holder.get_meta("opseq_stale_run", 0)) + 1
++		if run < RESYNC_AFTER:
++			holder.set_meta("opseq_stale_run", run)
++			stats.stale = int(stats.stale) + 1
++			return false
++		stats.resync = int(stats.get("resync", 0)) + 1
++	holder.set_meta("opseq_stale_run", 0)
++	holder.set_meta("opseq_rx", s)
++	stats.taken = int(stats.taken) + 1
++	return true
+diff --git a/fps/v70/respawnauth/respawnauth.gd b/fps/v70/respawnauth/respawnauth.gd
+new file mode 100644
+index 00000000..aa0da9c3
+--- /dev/null
++++ b/fps/v70/respawnauth/respawnauth.gd
+@@ -0,0 +1,87 @@
++## V70 RESPAWNAUTH (respawnauth_v70, CRV04 A item 1; Astra CRV-03 risk #6, Gemini areas 9/18 "respawnsync alive heal/TP + NaN yaw").
++## respawnsync_v70 lets a joiner whose own game respawned it send T_RESPAWN; the host then frees its seat, moves its copy to the base and sets
++## its hp full. Before: the host only checked that the spot was near the base or the start. A joiner that was alive on the host (or a script
++## that just sends the message) got a free heal and a ride home, and a NaN yaw went straight into the host's body.
++## On: the host takes a T_RESPAWN only if ITS OWN record shows a death of that copy in the last window_s, and each death pays one respawn:
++##   * a host death: world.on_proxy_hit took the copy's hp record to 0. Every host-side damage door goes there: NPC rounds, the bursts of
++##     Damage.splash (strikes, Dragonfly bombs, Titan Beetle rounds), and VehNet's wreck-with-a-joiner-seated kick (wreck_seated_dmg).
++##   * a lethal hard landing of the host's copy: the host ticks the same body on the same inputs, so it lands as hard as the joiner did; the
++##     fall damage is the game's own rule (demo.gd: (landing_speed - 11) x 5), lethal when it reaches the copy's hp record.
++## Anything else is refused like a far spot (the joiner is corrected back to its copy; its hp stays the host's). A non-finite yaw is refused too.
++## OFF = exactly respawnsync. data/v70/respawnauth.json flags.respawnauth_v70 (default ON); env REACH_RESPAWNAUTH_V70=on|off wins (=off = red).
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/respawnauth.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++static var stats := {"deaths_seen": 0, "falls_seen": 0, "taken": 0, "refused": 0, "last": ""}
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func value(key: String, dflt):
++	return (_data().get("values", {}) as Dictionary).get(key, dflt)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_RESPAWNAUTH_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("respawnauth_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	stats = {"deaths_seen": 0, "falls_seen": 0, "taken": 0, "refused": 0, "last": ""}
++
++
++## world.on_proxy_hit, when the copy's hp record reaches 0 (before it is put back to full): the host saw this death
++static func note_death(r: Dictionary) -> void:
++	if not on():
++		return
++	r["ra_dead_ms"] = Time.get_ticks_msec()
++	stats.deaths_seen = int(stats.deaths_seen) + 1
++
++
++## world._host_tick, after each input tick of a joiner's copy: a landing hard enough to kill at the copy's hp record is a death the host saw
++static func note_landing(r: Dictionary, landing_speed: float) -> void:
++	if not on() or landing_speed <= 11.0:
++		return
++	if (landing_speed - 11.0) * 5.0 >= float(r.get("hp", 100.0)):
++		r["ra_dead_ms"] = Time.get_ticks_msec()
++		stats.falls_seen = int(stats.falls_seen) + 1
++
++
++## respawnsync.host_respawn, before it moves the copy: "" = take it (and spend the death), else why it is refused
++static func refuse_why(rm: Dictionary, yaw: float) -> String:
++	if not on():
++		return ""
++	var why := ""
++	if not is_finite(yaw):
++		why = "yaw is not a number"
++	elif not rm.has("ra_dead_ms"):
++		why = "no death of this copy on the host"
++	elif Time.get_ticks_msec() - int(rm["ra_dead_ms"]) > int(float(value("window_s", 15.0)) * 1000.0):
++		why = "the host's death record is older than window_s"
++	if why == "":
++		rm.erase("ra_dead_ms")     # one death, one respawn
++		stats.taken = int(stats.taken) + 1
++	else:
++		stats.refused = int(stats.refused) + 1
++		stats.last = why
++	return why
+diff --git a/fps/v70/respawnsync/respawnsync.gd b/fps/v70/respawnsync/respawnsync.gd
+index 56cfb0ad..ebcf8635 100644
+--- a/fps/v70/respawnsync/respawnsync.gd
++++ b/fps/v70/respawnsync/respawnsync.gd
+@@ -97,6 +97,12 @@ static func host_respawn(w, from: int, r) -> void:
+ 	var yaw: float = r.f32()
+ 	if not r.ok or not pos.is_finite():
+ 		return
++	var ra_why: String = load("res://fps/v70/respawnauth/respawnauth.gd").refuse_why(rm, yaw)   # V70 RESPAWNAUTH (CRV04 A1): only after a death the host saw (off: "")
++	if ra_why != "":
++		stats.refused = int(stats.refused) + 1
++		stats.last_refused = ra_why
++		print("RESPAWNSYNC host: %s's respawn at %s refused (%s)" % [String(rm.name), str(pos.snapped(Vector3.ONE * 0.1)), ra_why])
++		return
+ 	var game = w.game
+ 	var near := INF
+ 	var BR = load("res://fps/v68/baserespawn/baserespawn.gd")
+diff --git a/tests/v70cmdbudget/g_cmdbudget.gd b/tests/v70cmdbudget/g_cmdbudget.gd
+new file mode 100644
+index 00000000..d042fede
+--- /dev/null
++++ b/tests/v70cmdbudget/g_cmdbudget.gd
+@@ -0,0 +1,90 @@
++extends SceneTree
++## V70 CMDBUDGET gauge (cmdbudget_v70, CRV04 A item 2). Run: godot --headless --path . -s res://tests/v70cmdbudget/g_cmdbudget.gd [-- red]
++## The REAL world.gd _host_tick as LAN host, called once per real physics frame, one joiner body (a stand-in CharacterBody3D that moves at the
++## infantry sprint top speed TOP m/s for each input tick it is given, so distance = inputs run x dt x TOP). Rows, wall time, 60 Hz:
++##   CB1 FLOOD    a joiner sends 4 sprint inputs every tick for 10 s: distance / (10 s x TOP) must stay <= 1.10   (red: ~4)
++##   CB2 LEGIT    1 input a tick for 5 s: every input runs, ratio 0.95..1.05
++##   CB3 LATE     1 a tick, but every 10th tick a packet comes 8 ticks late (8 inputs at once): every input runs, the backlog is gone
++##                within 3 ticks of each late packet (the catch-up still lands)
++##   CB4 SLOWHOST the host ticks only every 2nd frame (30 Hz), the joiner sends 60 a second: every input still runs (credit is by wall time)
++## Red (-- red: cmdbudget off): CB1 FAIL. Verdict "CMDBUDGET PASS|FAIL bad=<n>". Fiction: a video game.
++const CB := preload("res://fps/v70/cmdbudget/cmdbudget.gd")
++const BODY := "extends CharacterBody3D\nvar eye := Node3D.new()\nvar ran := 0\nvar dist := 0.0\nfunc _init():\n\tadd_child(eye)\nfunc tick(dt, cmd):\n\tran += 1\n\tif cmd.get(\"sprint\", false) and (cmd.get(\"move\", Vector2.ZERO) as Vector2).length() > 0.5:\n\t\tdist += 9.9 * dt\n"
++const PROXY := "extends Node\nvar by_id := {}\nfunc note_state(a, b):\n\tpass\n"
++const TOP := 9.9
++var bad := 0
++var red := false
++
++
++func _initialize() -> void:
++	red = "red" in OS.get_cmdline_user_args()
++	OS.set_environment("REACH_REMOTEWATCH_V70", "off")
++	CB.reset()
++	CB.override = 0 if red else 1
++	_go.call_deferred()
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("CMDBUDGET %-8s %s  %s" % [n, "ok  " if ok else "FAIL", what])
++
++
++## pattern(frame) -> how many new inputs arrive this frame; host_every: _host_tick every Nth frame
++func _run(secs: float, pattern: Callable, host_every := 1) -> Dictionary:
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.role = "host"
++	w.tick_n = 1
++	w.phys_hz = 1000000   # no snapshot inside the gauge (no game, no session): every = phys_hz / snap_hz ticks
++	var gp := GDScript.new()
++	gp.source_code = PROXY
++	gp.reload()
++	w.proxy_dir = gp.new()
++	var gb := GDScript.new()
++	gb.source_code = BODY
++	gb.reload()
++	var body = gb.new()
++	get_root().add_child(body)
++	w.remotes = {2: {"name": "F", "net_id": 2, "body": body, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 100.0, "hit_t": [], "frozen": false}}
++	var seq := 0
++	var sent := 0
++	var frames := int(secs * Engine.physics_ticks_per_second)
++	var t0 := Time.get_ticks_msec()
++	var max_q := 0
++	var q_after_late: Array = []
++	var late_at := -100
++	for f in frames:
++		await physics_frame
++		var n: int = pattern.call(f)
++		if n > 1:
++			late_at = f
++		for i in n:
++			seq += 1
++			sent += 1
++			w.remotes[2].q.append({"seq": seq, "mx": 0, "my": 127, "b": w.B_SPRINT, "yaw": 0.0, "pitch": 0.0})
++		if f % host_every == 0:
++			w._host_tick(1.0 / float(Engine.physics_ticks_per_second))
++		var ql: int = (w.remotes[2].q as Array).size()
++		max_q = maxi(max_q, ql)
++		if f == late_at + 3:
++			q_after_late.append(ql)
++	var el := float(Time.get_ticks_msec() - t0) / 1000.0
++	var out := {"sent": sent, "ran": int(body.ran), "dist": float(body.dist), "wall": el, "ratio": float(body.dist) / (el * TOP), "max_q": max_q, "q3": q_after_late, "left": (w.remotes[2].q as Array).size()}
++	body.queue_free()
++	w.proxy_dir.free()
++	w.free()
++	return out
++
++
++func _go() -> void:
++	var r := await _run(10.0, func(_f): return 4)
++	_row("CB1", r.ratio <= 1.10, "4 inputs a tick for %.1f s: %d sent, %d ran, %.0f m = x%.2f of %.1f m/s top speed (gate <= 1.10)" % [r.wall, r.sent, r.ran, r.dist, r.ratio, TOP])
++	r = await _run(5.0, func(_f): return 1)
++	_row("CB2", r.ran >= r.sent - 1 and r.ratio >= 0.90 and r.ratio <= 1.10, "1 a tick: %d sent, %d ran, x%.2f, %d left in queue" % [r.sent, r.ran, r.ratio, r.left])
++	r = await _run(5.0, func(f): return 0 if f % 10 in [1, 2, 3, 4, 5, 6, 7] else (8 if f % 10 == 8 else 1))
++	var q3max: int = (r.q3 as Array).max() if not (r.q3 as Array).is_empty() else -1
++	_row("CB3", r.ran >= r.sent - 1 and q3max <= 1, "late packets (7 ticks silent, then 8 at once): %d sent, %d ran, queue 3 ticks after each late packet max %d, max queue %d" % [r.sent, r.ran, q3max, r.max_q])
++	r = await _run(5.0, func(_f): return 1, 2)
++	_row("CB4", r.ran >= r.sent - 2, "host ticks at 30 Hz, joiner sends 60/s: %d sent, %d ran, %d left, max queue %d" % [r.sent, r.ran, r.left, r.max_q])
++	print("CMDBUDGET %s bad=%d mode=%s held=%d" % ["PASS" if bad == 0 else "FAIL", bad, "red" if red else "on", CB.held])
++	quit(0 if bad == 0 else 1)
+diff --git a/tests/v70lanbind/g_lanbind.gd b/tests/v70lanbind/g_lanbind.gd
+new file mode 100644
+index 00000000..c1471d3a
+--- /dev/null
++++ b/tests/v70lanbind/g_lanbind.gd
+@@ -0,0 +1,66 @@
++extends SceneTree
++## V70 LANBIND gauge (lanbind_v70, CRV04 A item 4). Two processes, the game's real net session (fps/systems/demo.gd with net on), real ENet.
++##   LB1 (host, no net): the address rule: 10/8, 172.16/12, 192.168/16, 127/8 in; 8.8.8.8, 172.32.0.1, 100.64.1.1, 192.0.2.2, 1.1.1.1 out.
++##   LB2 (pair) the host binds ONE address (not every card); a joiner whose code says 127.0.0.1 is welcomed.
++##   LB3 (pair, REACH_LANBIND_TESTPUBLIC=<the bound address> on the host = the joiner looks public): refused "LAN only", the host roster stays 1.
++## Run: tests/v70lanbind/run_pair.sh [off]. "off" = red (REACH_LANBIND_V70=off on both): LB2 binds nothing, LB3 joins. Fiction: a video game.
++const K := preload("res://tests/v67net/keys.gd")
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const LB := preload("res://fps/v70/lanbind/lanbind.gd")
++var demo: Node3D
++var fails: Array = []
++
++
++func _initialize() -> void:
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	create_timer(120.0).timeout.connect(func(): print("LANBIND watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		fails.append(n)
++	print("LANBIND %s %s: %s" % [n, "OK" if ok else "FAIL", what])
++
++
++func _run() -> void:
++	await K.frames(self, 30)
++	var s = B.session
++	var row := OS.get_environment("LANBIND_ROW")
++	if s == null:
++		print("LANBIND RESULT FAIL: net is off")
++		quit(1)
++		return
++	if L.is_host():
++		var cases := {"10.1.2.3": true, "172.16.0.1": true, "172.31.255.1": true, "192.168.1.5": true, "127.0.0.1": true, "8.8.8.8": false, "172.32.0.1": false, "100.64.1.1": false, "192.0.2.2": false, "1.1.1.1": false}
++		var wrong: Array = []
++		for ip in cases:
++			if LB.is_private(ip) != bool(cases[ip]) and ip != OS.get_environment("REACH_LANBIND_TESTPUBLIC"):
++				wrong.append(ip)
++		_row("LB1", wrong.is_empty(), "address rule, wrong: %s" % str(wrong))
++		print("LANBIND host: switch %s, bound '%s' (lan_ip %s)" % ["on" if LB.on() else "off", String(LB.stats.bound), load("res://fps/v67/net/joincode.gd").lan_ip()])
++		var t0 := Time.get_ticks_msec()
++		var most := 1
++		while Time.get_ticks_msec() - t0 < 25000:
++			most = maxi(most, s.roster.size())
++			await K.frames(self, 5)
++		print("LANBIND host: roster %d, refused %d (%s)" % [s.roster.size(), int(LB.stats.refused), String(LB.stats.last_refused)])
++		if row == "LB2":
++			_row("LB2_HOST", most == 2 and String(LB.stats.bound) != "", "bound '%s', most players %d" % [String(LB.stats.bound), most])
++		else:
++			_row("LB3_HOST", most == 1 and int(LB.stats.refused) >= 1, "most players %d, refused %d" % [most, int(LB.stats.refused)])
++	else:
++		var t1 := Time.get_ticks_msec()
++		while s.my_id == 0 and String(s.refused_why) == "" and Time.get_ticks_msec() - t1 < 15000:
++			await K.frames(self, 2)
++		print("LANBIND join: connected to %s, my id %d, refused '%s', rewrote %d" % [String(s.address), int(s.my_id), String(s.refused_why), int(LB.stats.rewrote)])
++		if row == "LB2":
++			_row("LB2_JOIN", int(s.my_id) != 0, "welcomed with code 127.0.0.1 (went to %s)" % String(s.address))
++		else:
++			_row("LB3_JOIN", int(s.my_id) == 0 and String(s.refused_why).contains("LAN only"), "refused '%s'" % String(s.refused_why))
++	print("LANBIND RESULT %s" % ("PASS" if fails.is_empty() else "FAIL " + ", ".join(fails)))
++	quit(0 if fails.is_empty() else 1)
+diff --git a/tests/v70lanbind/lanip.gd b/tests/v70lanbind/lanip.gd
+new file mode 100644
+index 00000000..71ad73c0
+--- /dev/null
++++ b/tests/v70lanbind/lanip.gd
+@@ -0,0 +1,5 @@
++extends SceneTree
++## prints the address lanbind_v70 binds with bind_ip "lan" (for the LB3 row's test-only public address). Fiction: a video game.
++func _initialize() -> void:
++	print("LANIP " + load("res://fps/v67/net/joincode.gd").lan_ip())
++	quit(0)
+diff --git a/tests/v70lanbind/run_pair.sh b/tests/v70lanbind/run_pair.sh
+new file mode 100644
+index 00000000..281b2f4b
+--- /dev/null
++++ b/tests/v70lanbind/run_pair.sh
+@@ -0,0 +1,18 @@
++#!/usr/bin/env bash
++# V70 LANBIND pair (CRV04 A4): rows LB2 (joins) then LB3 (looks public: refused). Arg "off" = red. Exit 0 = PASS. Fiction: a video game.
++G=${GODOT:-godot}; cd "$(dirname "$0")/../.."
++PORT=${LB_PORT:-24920}
++if [ "$1" = "off" ]; then export REACH_LANBIND_V70=off; fi
++RC=0
++for ROW in LB2 LB3; do
++  PUB=""
++  if [ "$ROW" = "LB3" ]; then PUB=$($G --headless --path . -s res://tests/v70lanbind/lanip.gd 2>/dev/null | sed -n 's/^LANIP //p'); fi
++  LANBIND_ROW=$ROW REACH_LANBIND_TESTPUBLIC=$PUB REACH_NET_V67=host REACH_NET_PORT_V67=$PORT REACH_NET_NAME_V67=Host timeout 100 $G --headless --path . -s res://tests/v70lanbind/g_lanbind.gd > /tmp/lb_host_$ROW.log 2>&1 &
++  HP=$!
++  sleep 8
++  LANBIND_ROW=$ROW REACH_NET_V67=join REACH_NET_PORT_V67=$PORT REACH_NET_CODE_V67=127.0.0.1:$PORT REACH_NET_NAME_V67=Joiner timeout 100 $G --headless --path . -s res://tests/v70lanbind/g_lanbind.gd > /tmp/lb_join_$ROW.log 2>&1 || RC=1
++  wait $HP || RC=1
++  grep -h "^LANBIND" /tmp/lb_host_$ROW.log /tmp/lb_join_$ROW.log
++done
++echo "LANBIND PAIR $([ $RC = 0 ] && echo PASS || echo FAIL)"
++exit $RC
+diff --git a/tests/v70opseq/g_opseq.gd b/tests/v70opseq/g_opseq.gd
+new file mode 100644
+index 00000000..ce967171
+--- /dev/null
++++ b/tests/v70opseq/g_opseq.gd
+@@ -0,0 +1,79 @@
++extends SceneTree
++## V70 OPSEQ gauge (opseq_v70, CRV04 A item 5). The REAL survnet._join_state (joiner side) fed OP_STATE packets laid out as the host's
++## _host_tick writes them (clock f32, hp f32, hp max f32, flags u8, then OpSeq.stamp). Run: godot --headless --path . -s res://tests/v70opseq/g_opseq.gd [-- red]
++##   OS1 in order (clock 10, 20): both applied                     OS2 a late older one (seq 1, clock 10 after seq 2, clock 20): ignored, clock stays 20
++##   OS3 a duplicate of the newest: ignored                          OS4 wrap: seq 65535 then 0 then 1: all applied
++##   OS5 an unsequenced packet (a host with the switch off): applied
++##   OS6 a host that starts its count again (last 500, now 1, 2, ...): taken again within RESYNC_AFTER states (no long freeze)
++## Red (-- red: opseq off): OS2 and OS3 FAIL (the old state wins). Verdict "OPSEQ PASS|FAIL bad=<n>". Fiction: a video game.
++const OS_ := preload("res://fps/v70/opseq/opseq.gd")
++var bad := 0
++var red := false
++var sn: Node
++var holder := Object.new()
++
++
++func _initialize() -> void:
++	red = "red" in OS.get_cmdline_user_args()
++	OS_.reset()
++	OS_.override = 0 if red else 1
++	sn = load("res://tests/v70opseq/sn_probe.gd").new()
++	sn.stub = load("res://tests/v70opseq/stub_surv.gd").new()
++	get_root().add_child(sn)
++	get_root().add_child(sn.stub)
++	_go.call_deferred()
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("OPSEQ %-4s %s  %s" % [n, "ok  " if ok else "FAIL", what])
++
++
++## a host packet; seq < 0 = no sequence (a host with the switch off); else the host's counter is set so stamp() writes exactly seq
++func _pkt(clock: float, seq: int) -> StreamPeerBuffer:
++	var b: StreamPeerBuffer = sn._buf(sn.OP_STATE)
++	b.put_float(clock)
++	b.put_float(500.0)
++	b.put_float(1000.0)
++	b.put_u8(2)
++	if seq >= 0:
++		var was := OS_.override
++		OS_.override = 1
++		holder.set_meta("opseq_tx", (seq - 1) & 0xFFFF)
++		OS_.stamp(holder, b)
++		OS_.override = was
++	b.seek(2)
++	return b
++
++
++func _feed(clock: float, seq: int) -> float:
++	sn._join_state(_pkt(clock, seq))
++	return float(sn.stub.clock)
++
++
++func _go() -> void:
++	var a := _feed(10.0, 1)
++	var b := _feed(20.0, 2)
++	_row("OS1", a == 10.0 and b == 20.0, "seq 1 clock 10 -> %.0f, seq 2 clock 20 -> %.0f" % [a, b])
++	var c := _feed(10.0, 1)
++	_row("OS2", c == 20.0, "late seq 1 (clock 10) after seq 2 -> clock %.0f (want 20)" % c)
++	var d := _feed(15.0, 2)
++	_row("OS3", d == 20.0, "duplicate seq 2 (clock 15) -> clock %.0f (want 20)" % d)
++	sn.remove_meta("opseq_rx")
++	var e1 := _feed(100.0, 65535)
++	var e2 := _feed(101.0, 0)
++	var e3 := _feed(102.0, 1)
++	_row("OS4", e1 == 100.0 and e2 == 101.0 and e3 == 102.0, "wrap 65535 -> 0 -> 1: clock %.0f, %.0f, %.0f" % [e1, e2, e3])
++	var f := _feed(200.0, -1)
++	_row("OS5", f == 200.0, "unsequenced packet -> clock %.0f (want 200)" % f)
++	sn.set_meta("opseq_rx", 500)
++	var took := -1
++	for k in range(1, 12):
++		if _feed(300.0 + k, k) == 300.0 + k:
++			took = k
++			break
++	var g2 := _feed(400.0, took + 1)
++	_row("OS6", took >= 1 and took <= OS_.RESYNC_AFTER and g2 == 400.0, "a restarted host (last seen 500, new count from 1): taken from its state %d, then in order -> clock %.0f" % [took, g2])
++	print("OPSEQ %s bad=%d mode=%s stats %s" % ["PASS" if bad == 0 else "FAIL", bad, "red" if red else "on", str(OS_.stats)])
++	quit(0 if bad == 0 else 1)
+diff --git a/tests/v70opseq/sn_probe.gd b/tests/v70opseq/sn_probe.gd
+new file mode 100644
+index 00000000..e76d3fdc
+--- /dev/null
++++ b/tests/v70opseq/sn_probe.gd
+@@ -0,0 +1,5 @@
++extends "res://fps/v68/survnet/survnet.gd"
++## test: the REAL survnet._join_state with a stand-in survival. Fiction: a video game.
++var stub: Node = null
++func _surv():
++	return stub
+diff --git a/tests/v70opseq/stub_surv.gd b/tests/v70opseq/stub_surv.gd
+new file mode 100644
+index 00000000..d8f1ba2a
+--- /dev/null
++++ b/tests/v70opseq/stub_surv.gd
+@@ -0,0 +1,5 @@
++extends Node
++## test stand-in for survival (the fields survnet._join_state writes). Fiction: a video game.
++var clock := 0.0
++var started := false
++var endless_on := false
+diff --git a/tests/v70respawnauth/ri_respawnauth.gd b/tests/v70respawnauth/ri_respawnauth.gd
+new file mode 100644
+index 00000000..490f4e9a
+--- /dev/null
++++ b/tests/v70respawnauth/ri_respawnauth.gd
+@@ -0,0 +1,268 @@
++extends SceneTree
++## V70 RESPAWNAUTH gauge (CRV04 A item 1). The respawnsync pair rig (two processes, real ENet, the game's real scene on a flat hangar floor and a
++## floor at the cloud's base respawn spot ~750 m away). The joiner leads, the host answers in chat. Rows:
++##   CHEAT     alive on the host (wounded to 40 hp), the joiner sends a T_RESPAWN at the base with no death: the host must refuse it,
++##             its copy stays put (> 100 m from the base) and its hp record stays 40.             red (respawnauth off): moved home, hp 100.
++##   NANYAW    the host kills the copy (a real host death), the joiner sends a T_RESPAWN with a NaN yaw first: refused ("yaw"); its own
++##             game's real respawn after the death camera is then taken.
++##   REALFALL  the host lifts the copy 45 m (the joiner is snapped up with it), both fall; the joiner's game kills it ("Hard landing") and
++##             respawns it: the host saw its own copy land that hard, so it takes the respawn (no snap back, copy within 2 m).
++##   HOSTKILL  the host's AI-style hit kills the copy (world.on_proxy_hit): one death, one respawn, no snap back.
++##   REPLAY    right after HOSTKILL, a second T_RESPAWN: the death is spent, refused; copy and hp unchanged.
++## Run: tests/v70respawnauth/run_pair.sh [off]. Exit 0 = PASS. Fiction: a video game. Test code only.
++const K := preload("res://tests/v67net/keys.gd")
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++var lines_rx: Array = []
++var fails: Array = []
++
++
++func _initialize() -> void:
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	var fl := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(3000, 1, 3000)
++	cs.shape = bx
++	fl.add_child(cs)
++	fl.position = Vector3(0, -0.5, 0)
++	fl.collision_layer = 1
++	root.add_child(fl)
++	# the base respawn spot in the cloud (no desert, no terrain: s4g's courtyard spot is (0, floor_at = -50, 4)): a floor there too, the same on
++	# both machines, so the respawn stands on something ~750 m from the hangar start where the gauge dies
++	var fl2 := StaticBody3D.new()
++	var cs2 := CollisionShape3D.new()
++	var bx2 := BoxShape3D.new()
++	bx2.size = Vector3(200, 1, 200)
++	cs2.shape = bx2
++	fl2.add_child(cs2)
++	fl2.position = Vector3(0, -50.5, 4)
++	fl2.collision_layer = 1
++	root.add_child(fl2)
++	create_timer(380.0).timeout.connect(func(): print("RESPAWNAUTH watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await physics_frame
++
++
++func _wait_line(prefix: String, max_s: float) -> String:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(max_s * 1000.0):
++		for l in lines_rx:
++			if String(l).begins_with(prefix):
++				lines_rx.erase(l)
++				return String(l)
++		await process_frame
++	return ""
++
++
++func _run() -> void:
++	await K.frames(self, 60)
++	for v in (demo.get("vehicles") if demo.get("vehicles") != null else []):
++		if is_instance_valid(v) and (v as Node3D).global_position.distance_to(demo.player.global_position) < 40.0:
++			v.process_mode = Node.PROCESS_MODE_DISABLED
++			if v is CollisionObject3D:
++				(v as CollisionObject3D).collision_layer = 0
++				(v as CollisionObject3D).collision_mask = 0
++	var s = B.session
++	if s == null:
++		print("RESPAWNAUTH RESULT FAIL: net is off")
++		quit(1)
++		return
++	s.chat_line.connect(func(l): if not bool(l.mine) and String(l.text).begins_with("#"): lines_rx.append(String(l.text)))
++	var w = B.world
++	var RS = load("res://fps/v70/respawnsync/respawnsync.gd")
++	var RA = load("res://fps/v70/respawnauth/respawnauth.gd")
++	print("RESPAWNAUTH %s up: respawnauth %s, respawnsync %s" % [L.mode(), "on" if RA.on() else "off", "on" if RS.on() else "off"])
++	if L.is_host():
++		var th := Time.get_ticks_msec()
++		while (s.roster.size() < 2 or w.remotes.is_empty()) and Time.get_ticks_msec() - th < 120000:
++			await K.frames(self, 2)
++		await K.frames(self, 30)
++		s.start_game()
++		await _secs(2.0)
++		load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++		await _host(s, w)
++	else:
++		await _join(s, w)
++	await K.frames(self, 30)
++	quit(0 if fails.is_empty() else 1)
++
++
++func _respawned(d0: int) -> bool:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < 30000:
++		if int(demo.vitals.deaths) > d0 and float(demo.vitals.health) > 0.0 and String(demo.possession.mode) == "ON_FOOT":
++			await _secs(0.2)
++			return true
++		await physics_frame
++	return false
++
++
++func _host(s, w) -> void:
++	var RA = load("res://fps/v70/respawnauth/respawnauth.gd")
++	var RS = load("res://fps/v70/respawnsync/respawnsync.gd")
++	while true:
++		var l := await _wait_line("#", 300.0)
++		if l == "" or l == "#done":
++			return
++		var r: Dictionary = w.remotes.values()[0]
++		if l == "#where":
++			var p: Vector3 = (r.body as Node3D).global_position
++			s.send_chat("#at %f %f %f %d %f %s" % [p.x, p.y, p.z, int(r.get("deaths", 0)), float(r.get("hp", 100.0)), String(RS.stats.last_refused).replace(" ", "_")])
++		elif l == "#home":
++			(r.body as Node3D).global_position = demo.player.global_position + Vector3(0, 0, 5)
++			(r.body as CharacterBody3D).velocity = Vector3.ZERO
++			(r.body as Node3D).reset_physics_interpolation()
++			RS.stats.last_refused = ""
++			s.send_chat("#home")
++		elif l == "#hurt":
++			w.on_proxy_hit(int(r.net_id), 60.0, -1)
++			s.send_chat("#hurt")
++		elif l == "#kill":
++			w.on_proxy_hit(int(r.net_id), 5000.0, -1)
++			s.send_chat("#killed")
++		elif l == "#lift":
++			(r.body as Node3D).global_position += Vector3(0, 45, 0)
++			(r.body as CharacterBody3D).velocity = Vector3.ZERO
++			(r.body as Node3D).reset_physics_interpolation()
++			s.send_chat("#lifted")
++		elif l == "#stats":
++			print("RESPAWNAUTH host stats %s, respawnsync %s" % [str(RA.stats), str(RS.stats)])
++			s.send_chat("#stats")
++
++
++## the joiner forges a T_RESPAWN (as a script would): the base spot, any yaw
++func _forge(w, yaw: float) -> void:
++	var BRs = load("res://fps/v68/baserespawn/baserespawn.gd")
++	var t: Dictionary = BRs.target(demo)
++	var pos: Vector3 = t.pos if not t.is_empty() else Vector3(0, -50, 4)
++	var b: StreamPeerBuffer = load("res://fps/v67/net/session.gd").buf(45)
++	b.put_u32(int(w.get("in_seq")))
++	b.put_float(pos.x)
++	b.put_float(pos.y)
++	b.put_float(pos.z)
++	b.put_float(yaw)
++	w.session.send(1, b.data_array, 0, true)
++
++
++func _where(s) -> Dictionary:
++	s.send_chat("#where")
++	var l := await _wait_line("#at", 15.0)
++	if l == "":
++		return {}
++	var f := l.split(" ")
++	return {"p": Vector3(float(f[1]), float(f[2]), float(f[3])), "deaths": int(f[4]), "hp": float(f[5]), "why": String(f[6]) if f.size() > 6 else ""}
++
++
++func _base() -> Vector3:
++	var t: Dictionary = load("res://fps/v68/baserespawn/baserespawn.gd").target(demo)
++	return t.pos if not t.is_empty() else Vector3(0, -50, 4)
++
++
++func _home(s) -> void:
++	s.send_chat("#home")
++	await _wait_line("#home", 20.0)
++	await _secs(2.5)
++
++
++func _check(nm: String, ok: bool, line: String) -> void:
++	if not ok:
++		fails.append(nm)
++	print("RESPAWNAUTH %s %s: %s" % [nm, "OK" if ok else "FAIL", line])
++
++
++## a respawn the joiner's own game makes: it must stand where its game put it and the host's copy with it
++func _respawn_row(nm: String, s, w, d0: int, died_at: Vector3) -> void:
++	if not await _respawned(d0):
++		_check(nm, false, "never respawned (deaths %d, health %.0f, mode %s)" % [int(demo.vitals.deaths), float(demo.vitals.health), String(demo.possession.mode)])
++		return
++	var at: Vector3 = demo.player.global_position
++	await _secs(3.0)
++	var now: Vector3 = demo.player.global_position
++	var h := await _where(s)
++	var hp: Vector3 = h.get("p", Vector3.INF)
++	var j_off := now.distance_to(at)
++	var h_off := Vector2(hp.x - now.x, hp.z - now.z).length() if hp.is_finite() else INF
++	var ok := j_off < 1.0 and h_off <= 2.0 and int(demo.vitals.deaths) - d0 == 1 and at.distance_to(died_at) > 8.0
++	_check(nm, ok, "died at %s, my game put me at %s, 3 s later %.2f m from there; host copy %.2f m from me; deaths +%d; host hp %.0f; host refusal '%s'" % [str(died_at.snapped(Vector3.ONE * 0.1)), str(at.snapped(Vector3.ONE * 0.1)), j_off, h_off, int(demo.vitals.deaths) - d0, float(h.get("hp", -1)), String(h.get("why", ""))])
++
++
++func _join(s, w) -> void:
++	var t0 := Time.get_ticks_msec()
++	while (s.my_id == 0 or not w.have_body or not s.is_started) and Time.get_ticks_msec() - t0 < 120000:
++		await K.frames(self, 2)
++	await _secs(3.0)
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	await _secs(1.0)
++	# CHEAT: wounded but alive on the host, a T_RESPAWN at the base
++	s.send_chat("#hurt")
++	await _wait_line("#hurt", 20.0)
++	await _secs(1.0)
++	var h0 := await _where(s)
++	_forge(w, demo.player.rotation.y)
++	await _secs(2.0)
++	var h1 := await _where(s)
++	var p1: Vector3 = h1.get("p", Vector3.INF)
++	var dbase := Vector2(p1.x - _base().x, p1.z - _base().z).length() if p1.is_finite() else -1.0
++	_check("CHEAT", dbase > 100.0 and absf(float(h1.get("hp", -1)) - float(h0.get("hp", -2))) < 0.5 and int(h1.get("deaths", -1)) == int(h0.get("deaths", -2)),
++		"host copy %.1f m from the base after the forged respawn (before %s), hp %.0f -> %.0f, host refusal '%s'" % [dbase, str((h0.get("p", Vector3.ZERO) as Vector3).snapped(Vector3.ONE * 0.1)), float(h0.get("hp", -1)), float(h1.get("hp", -1)), String(h1.get("why", ""))])
++	# the joiner's own body: back where the host has it (the forged message moved nothing here); a real death clears its hp below
++	await _home(s)
++	# NANYAW: a real host death, then a NaN-yaw T_RESPAWN before the game's own
++	var d0 := int(demo.vitals.deaths)
++	var died_at: Vector3 = demo.player.global_position
++	s.send_chat("#kill")
++	await _wait_line("#killed", 20.0)
++	_forge(w, NAN)
++	await _secs(0.5)
++	var hn := await _where(s)
++	var nan_ok := String(hn.get("why", "")).contains("yaw")
++	_check("NANYAW_REFUSED", nan_ok, "host refusal '%s'" % String(hn.get("why", "")))
++	await _respawn_row("NANYAW_THEN_REAL", s, w, d0, died_at)
++	await _home(s)
++	# REALFALL: the host lifts its copy 45 m; both fall; the joiner's own game kills it on landing
++	d0 = int(demo.vitals.deaths)
++	s.send_chat("#lift")
++	await _wait_line("#lifted", 20.0)
++	var tl := Time.get_ticks_msec()
++	var peak: float = demo.player.global_position.y
++	while Time.get_ticks_msec() - tl < 8000 and int(demo.vitals.deaths) == d0:
++		peak = maxf(peak, demo.player.global_position.y)
++		await physics_frame
++	died_at = demo.player.global_position
++	print("RESPAWNAUTH join: lifted to y %.1f, deaths %d -> %d (%s)" % [peak, d0, int(demo.vitals.deaths), String(demo.vitals.last_damage)])
++	await _respawn_row("REALFALL", s, w, d0, died_at)
++	await _home(s)
++	# HOSTKILL, then REPLAY
++	d0 = int(demo.vitals.deaths)
++	died_at = demo.player.global_position
++	s.send_chat("#hurt")
++	await _wait_line("#hurt", 20.0)
++	await _secs(1.0)
++	d0 = int(demo.vitals.deaths)
++	s.send_chat("#kill")
++	await _wait_line("#killed", 20.0)
++	await _respawn_row("HOSTKILL", s, w, d0, died_at)
++	var hr0 := await _where(s)
++	s.send_chat("#hurt")
++	await _wait_line("#hurt", 20.0)
++	await _secs(1.0)
++	var hr1 := await _where(s)
++	_forge(w, demo.player.rotation.y)
++	await _secs(2.0)
++	var hr2 := await _where(s)
++	_check("REPLAY", absf(float(hr2.get("hp", -1)) - float(hr1.get("hp", -2))) < 0.5 and float(hr1.get("hp", 100)) < 99.0,
++		"a second T_RESPAWN after the death was spent: host hp %.0f -> %.0f (after a 60 wound from %.0f), refusal '%s'" % [float(hr1.get("hp", -1)), float(hr2.get("hp", -1)), float(hr0.get("hp", -1)), String(hr2.get("why", ""))])
++	s.send_chat("#stats")
++	await _wait_line("#stats", 10.0)
++	s.send_chat("#done")
++	print("RESPAWNAUTH RESULT %s" % ("PASS" if fails.is_empty() else "FAIL " + ", ".join(fails)))
+diff --git a/tests/v70respawnauth/run_pair.sh b/tests/v70respawnauth/run_pair.sh
+new file mode 100644
+index 00000000..af48b3f2
+--- /dev/null
++++ b/tests/v70respawnauth/run_pair.sh
+@@ -0,0 +1,14 @@
++#!/usr/bin/env bash
++# V70 RESPAWNAUTH pair (CRV04 A1): host + joiner on localhost (headless), the respawnsync gauge's hangar rig. Arg "off" = red control
++# (REACH_RESPAWNAUTH_V70=off on both). Exit 0 = PASS. Logs /tmp/ra_host.log /tmp/ra_join.log. Fiction: a video game.
++G=${GODOT:-godot}; cd "$(dirname "$0")/../.."
++PORT=${RA_PORT:-24910}
++if [ "$1" = "off" ]; then export REACH_RESPAWNAUTH_V70=off; fi
++REACH_NET_V67=host REACH_NET_PORT_V67=$PORT REACH_NET_NAME_V67=Host timeout 400 $G --headless --path . -s res://tests/v70respawnauth/ri_respawnauth.gd > /tmp/ra_host.log 2>&1 &
++HP=$!
++sleep 8
++REACH_NET_V67=join REACH_NET_PORT_V67=$PORT REACH_NET_CODE_V67=127.0.0.1:$PORT REACH_NET_NAME_V67=Joiner timeout 400 $G --headless --path . -s res://tests/v70respawnauth/ri_respawnauth.gd > /tmp/ra_join.log 2>&1
++JR=$?
++wait $HP
++grep -h "^RESPAWNAUTH\|^RESPAWNSYNC host" /tmp/ra_host.log /tmp/ra_join.log
++exit $JR
