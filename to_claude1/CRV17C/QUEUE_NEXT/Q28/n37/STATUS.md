@@ -1,0 +1,1 @@
+2026-12-14 13:35Z Q28 n37 CLOSED-already-landed (V cycle fixed by drbc12pit_v70 since cb14c736; cloud gauge ON THIRD/NEW alternation PASS, red pit=off reproduces Costa's EYE-OLD-THIRD-OLD; glass bar half = model lane, not done; PC owed: REACH_DRBC12_V69=on row) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/n37/

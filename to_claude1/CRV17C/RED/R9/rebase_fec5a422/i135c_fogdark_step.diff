@@ -1,0 +1,422 @@
+diff --git a/data/v70/fogdark.json b/data/v70/fogdark.json
+new file mode 100644
+index 00000000..4ba90357
+--- /dev/null
++++ b/data/v70/fogdark.json
+@@ -0,0 +1,11 @@
++{
++ "_doc": "V70 FOGDARK (RED i135 step 3; Costa's drive-home talk 10 Dec R-T29: 'very light fog darken'). Reader fps/v70/fogdark/fogdark.gd, hooks in fps/v66/desert/tacmap3d.gd (contacts step) and tacmap3d_terrain.gdshader (fog_* uniforms). On: on the M map, ground outside every friendly sensor ring (you, Marines, vehicles, aircraft, bases: the same rings the map already uses to decide which enemies it shows) is dimmed by dim (a very light darkening), with a soft edge_m edge. Layer key 0 / Alt+0 in the key panel (tackey_v70). Map-only: the world is not touched. Env REACH_FOGDARK_V70=on|off wins; PLAY_SAFE sets off. Fiction: a video game.",
++ "flags": {"fogdark_v70": true},
++ "values": {
++  "dim": 0.14,
++  "edge_m": 80.0,
++  "merge_m": 120.0,
++  "max_n": 16,
++  "_values_doc": "GUESS D-FD-1 (unratified): dim 0.14 (14 % darker; 'very light'); edge_m soft edge; sensors closer than merge_m are folded into one ring (the biggest), and at most max_n rings go to the shader (the biggest first: bases and aircraft), so a crowd of Marines costs one ring. max_n 16 is also the shader's array size (frame row, llvmpipe: 48 rings +44 %, 16 rings +10 %, 9 rings +1 %; the in-game gauge saw 9)."
++ }
++}
+diff --git a/fps/v66/desert/tacmap3d.gd b/fps/v66/desert/tacmap3d.gd
+index 60f73636..134b826c 100644
+--- a/fps/v66/desert/tacmap3d.gd
++++ b/fps/v66/desert/tacmap3d.gd
+@@ -11,6 +11,7 @@ extends Control
+ 
+ const TacSortV70 := preload("res://fps/v70/tacsort/tacsort.gd")   # V70 TACSORT (backlog F3)
+ const TacKeyV70 := preload("res://fps/v70/tackey/tackey.gd")   # V70 TACKEY (tackey_v70, RED i135): the layer key panel
++const FogDarkV70 := preload("res://fps/v70/fogdark/fogdark.gd")   # V70 FOGDARK (fogdark_v70, RED i135): light fog outside sensor rings
+ const TacFlyerV70 := preload("res://fps/v70/tacflyer/tacflyer.gd")   # V70 TACFLYER (tacflyer_v70, RED i135): spotted flyers' fading paths
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const Loader := preload("res://sim/v66/desert/loader.gd")
+@@ -857,6 +858,8 @@ func _process(dt: float) -> void:
+ 		var t0 := Time.get_ticks_usec()
+ 		var gd := gather()
+ 		contacts.step(clock, gd.sensors, gd.enemies, gd.tagged)
++		if is_open or FogDarkV70.on():   # V70 FOGDARK (RED i135): the sensor rings go to the terrain shader (off: fog_on false, once)
++			FogDarkV70.update(self, gd.sensors, is_open and TacKeyV70.shown(self, "fog"))
+ 		if TacFlyerV70.on():   # V70 TACFLYER (RED i135): each enemy aircraft the map shows extends its sighting line (off: nothing)
+ 			var fl_seen: Array = []
+ 			for fv in _vehicles():
+diff --git a/fps/v66/desert/tacmap3d_terrain.gdshader b/fps/v66/desert/tacmap3d_terrain.gdshader
+index b83ec735..c167bdc7 100644
+--- a/fps/v66/desert/tacmap3d_terrain.gdshader
++++ b/fps/v66/desert/tacmap3d_terrain.gdshader
+@@ -40,6 +40,11 @@ uniform vec4 held[24];              // x, z, held radius m, kind (style C hatch:
+ uniform int held_n = 0;
+ uniform vec3 col_unsc = vec3(0.455, 0.890, 0.498);
+ uniform vec3 col_cov = vec3(0.741, 0.467, 1.0);
++uniform bool fog_on = false;        // V70 FOGDARK (fogdark_v70, RED i135): ground outside every friendly sensor ring is dimmed (set by fps/v70/fogdark/fogdark.gd)
++uniform int fog_n = 0;
++uniform vec4 fog_c[16];             // V70 FOGDARK: x, z, ring radius m (16 = cap: 48 cost +44 % on the llvmpipe row, 16 +10 %, the game saw 9)
++uniform float fog_dim = 0.14;
++uniform float fog_edge = 80.0;
+ 
+ varying float v_h;
+ varying vec2 v_w;
+@@ -201,5 +206,14 @@ void fragment() {
+ 	// the map's edge line
+ 	float e = max(abs(v_w.x), abs(v_w.y));
+ 	if (v_skirt < 0.5) col = mix(col, style == 0 ? vec3(0.455, 0.843, 0.933) : vec3(0.11, 0.1, 0.08), ring_px(e, half_m - 4.0, 2.5));
++	if (fog_on && v_skirt < 0.5) {   // V70 FOGDARK: very light darkening outside every sensor ring (soft edge)
++		float lit = 0.0;
++		for (int i = 0; i < 16; i++) {
++			if (i >= fog_n) break;
++			float d = length(v_w - fog_c[i].xy);
++			lit = max(lit, 1.0 - smoothstep(fog_c[i].z - fog_edge, fog_c[i].z, d));
++		}
++		col *= mix(1.0 - fog_dim, 1.0, lit);
++	}
+ 	ALBEDO = col;
+ }
+diff --git a/fps/v70/fogdark/fogdark.gd b/fps/v70/fogdark/fogdark.gd
+new file mode 100644
+index 00000000..033a9207
+--- /dev/null
++++ b/fps/v70/fogdark/fogdark.gd
+@@ -0,0 +1,98 @@
++## V70 FOGDARK (fogdark_v70; RED i135 step 3 "very light fog darken"; Claude2 cloud 14 Dec 2026). Fiction: a video game.
++## Read: the M map knows every friendly sensor ring (tacmap3d.gather(): you 450 m, Marines 350 m, vehicles / aircraft, bases 1,600 m) and uses them only
++## to hide enemies; the ground looks the same inside and outside them. On: at the map's contacts step (2 Hz) the rings are folded (centres within merge_m
++## become the biggest one; at most max_n, biggest first) and handed to the terrain shader, which darkens ground outside all of them by dim (soft edge).
++## Env REACH_FOGDARK_V70=on|off wins over data/v70/fogdark.json. Gauge tests/v70fogdark/fogdark.gd; red = REACH_FOGDARK_V70=off.
++extends RefCounted
++
++const PATH := "res://data/v70/fogdark.json"
++static var override := -1
++static var _v := -1
++static var _d = null
++static var stats := {"updates": 0, "rings_in": 0, "rings_out": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func val(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_FOGDARK_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("fogdark_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	_d = null
++
++
++## sensors flat [x, z, r, ...] -> rings [Vector3(x, z, r)], folded and capped (pure numbers: the gauge reads it)
++static func fold(sensors: PackedFloat32Array) -> Array:
++	var all: Array = []
++	for i in sensors.size() / 3:
++		all.append(Vector3(sensors[i * 3], sensors[i * 3 + 1], sensors[i * 3 + 2]))
++	all.sort_custom(func(a, b): return a.z > b.z)   # biggest first
++	var mm := val("merge_m", 120.0)
++	var out: Array = []
++	for s in all:
++		var inside := false
++		for o in out:
++			if Vector2(s.x - o.x, s.y - o.y).length() <= mm and o.z >= s.z:
++				inside = true
++				break
++		if not inside:
++			out.append(s)
++		if out.size() >= mini(int(val("max_n", 16.0)), 16):
++			break
++	return out
++
++
++## tacmap3d contacts step: push the rings to the terrain shader (off, or the fog layer hidden: fog_on false)
++static func update(map, sensors: PackedFloat32Array, shown: bool) -> void:
++	var m = map.get("tmat")
++	if m == null:
++		return
++	if not on() or not shown:
++		(m as ShaderMaterial).set_shader_parameter("fog_on", false)
++		return
++	var rings := fold(sensors)
++	var arr := PackedVector4Array()
++	for r in rings:
++		arr.append(Vector4(r.x, r.y, r.z, 0.0))
++	while arr.size() < 16:   # the shader array size
++		arr.append(Vector4(0, 0, 0, 0))
++	var sm := m as ShaderMaterial
++	sm.set_shader_parameter("fog_on", true)
++	sm.set_shader_parameter("fog_n", rings.size())
++	sm.set_shader_parameter("fog_c", arr)
++	sm.set_shader_parameter("fog_dim", val("dim", 0.14))
++	sm.set_shader_parameter("fog_edge", val("edge_m", 80.0))
++	stats.updates = int(stats.updates) + 1
++	stats.rings_in = sensors.size() / 3
++	stats.rings_out = rings.size()
++
++
++## the shader's factor at a ground point, mirrored on the CPU for the gauge (1 = full light, 1 - dim = fogged)
++static func light_at(rings: Array, x: float, z: float) -> float:
++	var lit := 0.0
++	var e := val("edge_m", 80.0)
++	for r in rings:
++		var d := Vector2(x - r.x, z - r.y).length()
++		lit = maxf(lit, 1.0 - smoothstep(r.z - e, r.z, d))
++	return lerpf(1.0 - val("dim", 0.14), 1.0, lit)
+diff --git a/tests/v70fogdark/fogdark.gd b/tests/v70fogdark/fogdark.gd
+new file mode 100644
+index 00000000..8d9864ff
+--- /dev/null
++++ b/tests/v70fogdark/fogdark.gd
+@@ -0,0 +1,91 @@
++## V70 FOGDARK in-game gauge (RED i135 step 3). Real desert game, M map opened through the real input path (tests/v70tacmap/open_map.gd).
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v70fogdark/fogdark.gd      -> ON: every row PASS, exit 0
++##   REACH_FOGDARK_V70=off (same)                                                             -> red: RINGS, LIGHT, TOGGLE FAIL, exit 1
++## Rows: RINGS  the terrain material gets fog_on and the folded rings, one of them covers you (your 450 m ring, or the base ring it folds into)
++##       LIGHT  read back from the material's own values: full light where you stand, 1 - dim 3 km from every ring
++##       FOLD   30 Marines inside 50 m + one base fold to 2 rings (the base and one Marine ring); never more than max_n
++##       TOGGLE Alt+0 (the key panel's fog row) turns fog_on off at the next contacts step, Alt+0 again back on
++## The pixel look and frame cost need a real renderer: tests/v70tacmap/shader_bench.gd (xvfb + opengl3) draws the map shader with the layer off/on + stills.
++## Fiction: a video game.
++extends SceneTree
++
++const OM := preload("res://tests/v70tacmap/open_map.gd")
++const FD := preload("res://fps/v70/fogdark/fogdark.gd")
++var game
++var rows := {}
++
++
++func _initialize() -> void:
++	game = OM.boot(self)
++	_run.call_deferred()
++
++
++func _row(k: String, ok: bool, t: String) -> void:
++	rows[k] = [ok, t]
++
++
++func _rings(m: ShaderMaterial) -> Array:
++	var out: Array = []
++	if not bool(m.get_shader_parameter("fog_on")):
++		return out
++	var c = m.get_shader_parameter("fog_c")
++	for i in int(m.get_shader_parameter("fog_n")):
++		var v: Vector4 = c[i]
++		out.append(Vector3(v.x, v.y, v.z))
++	return out
++
++
++func _run() -> void:
++	var t3 = await OM.open(self, game)
++	if t3 == null:
++		print("FOGDARK: FAIL (map not open)")
++		quit(1)
++		return
++	await OM.RI.frames(self, 90)
++	var m: ShaderMaterial = t3.tmat
++	var rings := _rings(m)
++	var p: Vector3 = game.player.global_position
++	var mine := false
++	for r in rings:
++		if Vector2(r.x - p.x, r.y - p.z).length() <= r.z - 1.0:   # your own 450 m ring, or a bigger one it was folded into (a base's)
++			mine = true
++	_row("RINGS", bool(m.get_shader_parameter("fog_on")) and rings.size() > 0 and mine, "fog_on %s, rings %d (from %d sensors), one covers you %s" % [str(m.get_shader_parameter("fog_on")), rings.size(), int(FD.stats.rings_in), mine])
++	var far := Vector2(p.x, p.z)
++	for k in 64:   # a point 3 km from every ring
++		var a := TAU * float(k) / 64.0
++		var q := Vector2(p.x, p.z) + Vector2(cos(a), sin(a)) * 3000.0
++		var clear := true
++		for r in rings:
++			if Vector2(q.x - r.x, q.y - r.y).length() < r.z + 100.0:
++				clear = false
++		if clear and absf(q.x) < 5800.0 and absf(q.y) < 5800.0:
++			far = q
++			break
++	var dim := float(m.get_shader_parameter("fog_dim")) if bool(m.get_shader_parameter("fog_on")) else 0.0
++	var l_me := FD.light_at(rings, p.x, p.z) if not rings.is_empty() else 1.0
++	var l_far := FD.light_at(rings, far.x, far.y) if not rings.is_empty() else 1.0
++	_row("LIGHT", absf(l_me - 1.0) < 0.001 and far != Vector2(p.x, p.z) and absf(l_far - (1.0 - dim)) < 0.001 and dim > 0.05, "light on you %.3f, at %s %.3f (dim %.2f)" % [l_me, str(far.snapped(Vector2.ONE)), l_far, dim])
++	var s := PackedFloat32Array()
++	for i in 30:
++		s.append_array([100.0 + float(i), 200.0 + float(i % 7) * 5.0, 350.0])
++	s.append_array([0.0, 0.0, 1600.0])
++	var f := FD.fold(s)
++	var big := PackedFloat32Array()
++	for i in 200:
++		big.append_array([float(i) * 300.0 - 6000.0, float(i % 10) * 300.0, 350.0])
++	_row("FOLD", f.size() == 2 and FD.fold(big).size() <= int(FD.val("max_n", 16.0)), "30 Marines + base -> %d rings (want 2); 200 spread -> %d (cap %d)" % [f.size(), FD.fold(big).size(), int(FD.val("max_n", 16.0))])
++	await OM.key_mod(self, KEY_0, true)
++	await OM.RI.frames(self, 60)
++	var off_now := not bool(m.get_shader_parameter("fog_on"))
++	await OM.key_mod(self, KEY_0, true)
++	await OM.RI.frames(self, 60)
++	var back := bool(m.get_shader_parameter("fog_on"))
++	_row("TOGGLE", off_now and back, "Alt+0: fog_on off %s, Alt+0 again: on %s" % [off_now, back])
++	print("FOGDARK switch on() = %s" % FD.on())
++	var fails := 0
++	for k in rows:
++		print("FOGDARK-%s: %s %s" % [k, "PASS" if rows[k][0] else "FAIL", rows[k][1]])
++		if not rows[k][0]:
++			fails += 1
++	print("FOGDARK: %s (%d row(s) failed)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70tacmap/open_map.gd b/tests/v70tacmap/open_map.gd
+index 04fa1137..42df566d 100644
+--- a/tests/v70tacmap/open_map.gd
++++ b/tests/v70tacmap/open_map.gd
+@@ -7,7 +7,8 @@ const DW := preload("res://tests/v67surv/dropin_wait.gd")
+ 
+ 
+ static func boot(tree: SceneTree):
+-	tree.root.size = Vector2i(1600, 900)
++	var wh := OS.get_environment("V70_MAP_SIZE").split("x")   # windowed cloud runs (llvmpipe) use a small window, e.g. 960x540
++	tree.root.size = Vector2i(int(wh[0]), int(wh[1])) if wh.size() == 2 else Vector2i(1600, 900)
+ 	var game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
+ 	DW.quiet(game)
+ 	tree.root.add_child(game)
+@@ -17,7 +18,8 @@ static func boot(tree: SceneTree):
+ static func open(tree: SceneTree, game):
+ 	var EscL = load("res://fps/v59/escmenu/loader.gd")
+ 	var wm := 0
+-	while not EscL.menu_open() and wm < 1800:
++	var wmax := int(OS.get_environment("V70_MAP_WAIT")) if OS.get_environment("V70_MAP_WAIT") != "" else 1800
++	while not EscL.menu_open() and wm < wmax:
+ 		await RI.frames(tree, 10)
+ 		wm += 10
+ 	var taps := 0
+diff --git a/tests/v70tacmap/shader_bench.gd b/tests/v70tacmap/shader_bench.gd
+new file mode 100644
+index 00000000..283f2122
+--- /dev/null
++++ b/tests/v70tacmap/shader_bench.gd
+@@ -0,0 +1,122 @@
++## V70 tactical-map terrain shader frame rows (RED i135 fogdark_v70 + heatmap_v70): the map's own terrain shader on a 256x256 grid filling the window,
++## drawn with the new layers OFF and ON, N frames each (ABAB order), mean / p95 frame ms + a still per arm. The whole desert game takes too long to load
++## under xvfb + llvmpipe in the cloud, so this times just the shader the layers change. llvmpipe draws on the CPU: only the ON - OFF difference means
++## anything; the PC/laptop row is owed. Worst case on purpose: 16 fog rings (the fogdark cap) and a full 64x64 heat grid.
++##   xvfb-run -s "-screen 0 1280x720x24" godot --rendering-driver opengl3 --path . --script res://tests/v70tacmap/shader_bench.gd -- --n=240 --rings=16 --stills=<dir>
++## Fiction: a video game.
++extends SceneTree
++
++const SH := preload("res://fps/v66/desert/tacmap3d_terrain.gdshader")
++var mat: ShaderMaterial
++var n := 240
++var stills := ""
++var rings := 16
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--n="):
++			n = int(a.substr(4))
++		elif a.begins_with("--rings="):
++			rings = int(a.substr(8))
++		elif a.begins_with("--stills="):
++			stills = a.substr(9)
++	root.size = Vector2i(1280, 720)
++	var mi := MeshInstance3D.new()
++	var pm := PlaneMesh.new()
++	pm.size = Vector2(12000, 12000)
++	pm.subdivide_width = 376   # the map's own terrain_cells 375 + 1
++	pm.subdivide_depth = 376
++	mi.mesh = pm
++	mat = ShaderMaterial.new()
++	mat.shader = SH
++	var hb := PackedByteArray()
++	hb.resize(256 * 256 * 2)
++	for i in 256 * 256:   # a gentle bump field so relief / contours draw
++		var x := i % 256
++		var z := i / 256
++		var h := int(10000.0 + 3000.0 * sin(x * 0.11) * cos(z * 0.07))
++		hb[i * 2] = h & 255
++		hb[i * 2 + 1] = (h >> 8) & 255
++	mat.set_shader_parameter("hmap", ImageTexture.create_from_image(Image.create_from_data(256, 256, false, Image.FORMAT_RG8, hb)))
++	mat.set_shader_parameter("tex_n", 256.0)
++	mi.material_override = mat
++	mi.custom_aabb = AABB(Vector3(-6100, -1500, -6100), Vector3(12200, 3500, 12200))
++	root.add_child(mi)
++	var cam := Camera3D.new()
++	cam.fov = 32.0   # the map's fov_deg
++	cam.far = 60000.0
++	cam.look_at_from_position(Vector3(0, 17000, 12000), Vector3.ZERO)
++	cam.current = true
++	root.add_child(cam)
++	var we := WorldEnvironment.new()
++	we.environment = Environment.new()
++	we.environment.background_mode = Environment.BG_COLOR
++	we.environment.background_color = Color(0.05, 0.07, 0.1)
++	root.add_child(we)
++
++	# worst-case fog: 16 rings scattered over the map
++	var fc := PackedVector4Array()
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 7
++	for i in 16:
++		fc.append(Vector4(rng.randf_range(-5000, 5000), rng.randf_range(-5000, 5000), rng.randf_range(150, 600), 0))
++	mat.set_shader_parameter("fog_c", fc)
++	mat.set_shader_parameter("fog_n", rings)   # --rings=N: 16 = fogdark max_n cap (the shader array); the in-game gauge saw 9
++	var g := PackedByteArray()
++	g.resize(64 * 64)
++	for i in 64 * 64:
++		g[i] = rng.randi_range(0, 255)
++	mat.set_shader_parameter("heat_tex", ImageTexture.create_from_image(Image.create_from_data(64, 64, false, Image.FORMAT_R8, g)))
++	_run.call_deferred()
++
++
++func _arm(fog: bool, heat: bool) -> void:
++	mat.set_shader_parameter("fog_on", fog)
++	mat.set_shader_parameter("heat_on", heat)
++
++
++func _measure() -> Array:
++	for i in 20:
++		await process_frame
++	var ts: Array = []
++	var t := Time.get_ticks_usec()
++	for i in n:
++		await process_frame
++		var now := Time.get_ticks_usec()
++		ts.append(float(now - t) / 1000.0)
++		t = now
++	ts.sort()
++	var s := 0.0
++	for x in ts:
++		s += x
++	return [s / ts.size(), ts[int(ts.size() * 0.95)]]
++
++
++func _run() -> void:
++	for i in 10:
++		await process_frame
++	var arms := [["off", false, false], ["fog", true, false], ["heat", false, true], ["both", true, true]]
++	var res := {}
++	for rep in 2:   # ABAB: each arm twice, in turn
++		for a in arms:
++			_arm(a[1], a[2])
++			var m = await _measure()
++			if not res.has(a[0]):
++				res[a[0]] = []
++			res[a[0]].append(m)
++			print("SHBENCH-ARM %s rep %d: mean %.2f ms p95 %.2f ms" % [a[0], rep, m[0], m[1]])
++	for a in arms:
++		var r: Array = res[a[0]]
++		var mean := (float(r[0][0]) + float(r[1][0])) / 2.0
++		var p95 := (float(r[0][1]) + float(r[1][1])) / 2.0
++		var base := (float(res["off"][0][0]) + float(res["off"][1][0])) / 2.0
++		print("SHBENCH-ROW %s: mean %.2f ms p95 %.2f ms (vs off %+.2f ms, %+.1f %%)" % [a[0], mean, p95, mean - base, (mean - base) / base * 100.0])
++		if stills != "":
++			_arm(a[1], a[2])
++			for i in 3:
++				await process_frame
++			DirAccess.make_dir_recursive_absolute(stills)
++			root.get_texture().get_image().save_jpg(stills.path_join("shbench_%s.jpg" % a[0]), 0.85)
++	print("SHBENCH: DONE (rings %d, %d frames per arm x 2)" % [rings, n])
++	quit(0)

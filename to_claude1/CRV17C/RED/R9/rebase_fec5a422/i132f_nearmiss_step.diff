@@ -1,0 +1,222 @@
+diff --git a/data/v70/nearmiss.json b/data/v70/nearmiss.json
+new file mode 100644
+index 00000000..a4cdaa97
+--- /dev/null
++++ b/data/v70/nearmiss.json
+@@ -0,0 +1,10 @@
++{
++ "_doc": "V70 NEARMISS (RED i132 step 5 'near misses'). Reader fps/v70/nearmiss/nearmiss.gd, hooks in fps/merge02/director.gd (_near_miss and player_shot name the shooter) and fps/merge02/brain.gd (on_near_miss). Read: a round passing within 1.5 m of a soldier adds suppression (V58) and nothing else: no visible reaction, and he learns nothing about who fired. On: the soldier flinches (the hit flinch's torso fold, flinch_s, at most once per cap_s) and learns where the shooter is (a belief, no line of sight claimed), so his threat score can turn him toward the fire. Env REACH_NEARMISS_V70=on|off wins; PLAY_SAFE sets off. Fiction: a video game.",
++ "flags": {"nearmiss_v70": true},
++ "values": {
++  "flinch_s": 0.22,
++  "cap_s": 1.0,
++  "learn": true,
++  "_values_doc": "GUESS D-NM-1 (unratified): a hit's flinch is 0.3-0.4 s; a near miss 0.22 s; once a second at most per soldier, so a wall of fire reads as a ripple, not a twitch."
++ }
++}
+diff --git a/fps/merge02/brain.gd b/fps/merge02/brain.gd
+index 488de171..2355c45b 100644
+--- a/fps/merge02/brain.gd
++++ b/fps/merge02/brain.gd
+@@ -7,6 +7,7 @@
+ ## Everything here is fiction (a video game).
+ extends RefCounted
+ const AiGrenV70 := preload("res://fps/v70/aigren/aigren.gd")   # V70 AIGREN (AIR-01 #2)
++const NearMissV70 := preload("res://fps/v70/nearmiss/nearmiss.gd")   # V70 NEARMISS (nearmiss_v70, RED i132)
+ const AiFireMoveV70 := preload("res://fps/v70/aifiremove/aifiremove.gd")   # V70 AIFIREMOVE (AIR-01 #1)
+ const RayBudgetV70 := preload("res://fps/v70/raybudget/raybudget.gd")   # V70 RAYBUDGET (MON_3 item 3)
+ const FloorWalkV66 := preload("res://fps/v66/floorwalk/floorwalk.gd")   # FLOORWALK (cover against the wall)
+@@ -1694,6 +1695,7 @@ func _flanker(now: float) -> Vector3:
+ ## V58 SOLDIERS S2: a shot that passed close (director.gd's near-miss test): suppression builds, and it is what flushes a soldier out of cover
+ func on_near_miss(amount: float) -> void:
+ 	suppression = minf(2.0, suppression + amount)
++	NearMissV70.on_near_miss(self, amount)   # V70 NEARMISS / FRIENDREACT (RED i132): flinch, learn the shooter, tell near squadmates (both off: nothing)
+ 
+ 
+ ## ---- being hit -----------------------------------------------------------------------------------------------------------
+diff --git a/fps/merge02/director.gd b/fps/merge02/director.gd
+index 538fa260..f465f195 100644
+--- a/fps/merge02/director.gd
++++ b/fps/merge02/director.gd
+@@ -37,6 +37,7 @@ const Cpp := preload("res://fps/v66/cpp/cpp.gd")   # SOLDIERSTORE
+ const DesFarV66 := preload("res://fps/v66/desert/desfar.gd")   # DESERTMAP (desfar_v66)   # FLOORWALK (spawnsnap_v66, soldierclock30_v66, hitlerp_v66, vehfoot_v66)
+ const FWLoaderV66 := preload("res://fps/v66/floorwalk/loader.gd")   # FLOORWALK
+ const VehFootV66 := preload("res://fps/v66/floorwalk/vehfoot.gd")   # FLOORWALK (vehfoot_v66)
++const NearMissV70 := preload("res://fps/v70/nearmiss/nearmiss.gd")   # V70 NEARMISS (nearmiss_v70, RED i132): names a near miss's shooter
+ const NPC60P := preload("res://fps/v58/npc60_perf_v58.gd")   # V58 NPC60 (npc60_perf_v58): exact savings in the soldiers' step
+ const GunsFix := preload("res://fps/v58/fixguns_v58.gd")   # V58 FIXGUNS: the switches of the player's round (hull, noise), the regrid zones
+ const HitFeedV59 := preload("res://fps/v59/feela/hitfeed.gd")   # V59 FEELA HITFEED
+@@ -565,6 +566,7 @@ func _near_miss(shooter: Node, a: Vector3, b: Vector3, amount: float, hit: Dicti
+ 	FeelBusF1.enemy_path(self, shooter, a, b, hit)   # V64 FEEL1: near-miss whoosh past the player (reads only)
+ 	if not is_instance_valid(shooter):
+ 		return
++	NearMissV70.set_shooter(int(shooter.get("id")) if shooter.get("id") != null else -1, a)   # V70 NEARMISS (RED i132): who fired this pass, from where (read by brain.on_near_miss)
+ 	if NPC60P.near_miss(self, shooter, a, b, amount, hit):   # V58 NPC60 (npc60_perf_v58): the same answer from a 4 m grid instead of every soldier
+ 		return
+ 	var victim: Node = null
+@@ -726,6 +728,7 @@ func player_hit(collider: Object, _at: Vector3) -> void:
+ ## The soldiers HEAR it (shot_events, the list the brains read) and the ones it passes near are suppressed (_near_miss's answer: brain.on_near_miss), as for a soldier's shot.
+ func player_shot(origin: Vector3, end: Vector3, hit: Dictionary, with_event: bool = true) -> void:
+ 	FeelBusF1.on_player_shot(self, origin, end, hit)   # V64 FEEL1: miss / near-miss ShotResult
++	NearMissV70.set_shooter(-1000, origin)   # V70 NEARMISS (RED i132): the player fired this pass
+ 	var last = shot_events.back() if not shot_events.is_empty() else null
+ 	if with_event and (last == null or not (is_equal_approx(float(last[0]), clock) and int(last[3]) == -1000 and last[2] == "unsc")):   # one event per clock tick (a shotgun's pellets, the Kerel's own append)
+ 		shot_events.append([clock, origin, "unsc", -1000])
+diff --git a/fps/v70/nearmiss/nearmiss.gd b/fps/v70/nearmiss/nearmiss.gd
+new file mode 100644
+index 00000000..ebaf650d
+--- /dev/null
++++ b/fps/v70/nearmiss/nearmiss.gd
+@@ -0,0 +1,75 @@
++## V70 NEARMISS (nearmiss_v70; RED i132 step 5 "near misses"; Claude2 cloud 14 Dec 2026). Fiction: a video game.
++## Read: director._near_miss (soldier rounds, bolts; the NPC60 grid path too) and player_shot pass every soldier a round went within 1.5 m of to
++## brain.on_near_miss(amount): suppression only. No flinch (soldier.flinch runs on hits only) and the soldier learns nothing about the shooter.
++## On: the director names the shooter for the pass (shooter id + where he fired from); brain.on_near_miss then flinches the body (flinch_s, at most once
++## per cap_s per soldier) and books a belief of the shooter at his muzzle (no line of sight claimed). friendreact_v70 hears it too (squadmates).
++## Env REACH_NEARMISS_V70=on|off wins over data/v70/nearmiss.json. Gauge tests/v70nearmiss/nearmiss.gd; red = REACH_NEARMISS_V70=off.
++extends RefCounted
++
++const PATH := "res://data/v70/nearmiss.json"
++const FriendReactV70 := preload("res://fps/v70/friendreact/friendreact.gd")
++static var override := -1
++static var _v := -1
++static var _d = null
++static var shooter_id := -1          ## the pass's shooter (director sets it before the near-miss loop)
++static var shooter_pos := Vector3.INF
++static var stats := {"near": 0, "flinch": 0, "learned": 0, "capped": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func val(k: String, dflt):
++	return (_data().get("values", {}) as Dictionary).get(k, dflt)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_NEARMISS_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("nearmiss_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	_d = null
++	stats = {"near": 0, "flinch": 0, "learned": 0, "capped": 0}
++
++
++## director._near_miss / player_shot: who fired this round, from where (id -1000 = the player)
++static func set_shooter(id: int, from: Vector3) -> void:
++	shooter_id = id
++	shooter_pos = from
++
++
++## brain.on_near_miss, after the suppression line
++static func on_near_miss(b, _amount: float) -> void:
++	if not on() and not FriendReactV70.on():
++		return
++	var now: float = float(b.d.clock)
++	var s = b.s
++	if on():
++		stats.near = int(stats.near) + 1
++		if now - float(b.get_meta("nm70_t", -99.0)) >= float(val("cap_s", 1.0)):
++			b.set_meta("nm70_t", now)
++			if s.has_method("flinch"):
++				s.flinch(float(val("flinch_s", 0.22)))
++			stats.flinch = int(stats.flinch) + 1
++		else:
++			stats.capped = int(stats.capped) + 1
++		if bool(val("learn", true)) and shooter_id != -1 and shooter_pos != Vector3.INF and shooter_id != int(s.id):
++			b.learn(shooter_id, shooter_pos, Vector3.ZERO, now, "nearmiss")
++			stats.learned = int(stats.learned) + 1
++	if shooter_id != -1 and shooter_pos != Vector3.INF:
++		FriendReactV70.on_near_miss(b, shooter_id, shooter_pos, now)
+diff --git a/tests/v70nearmiss/nearmiss.gd b/tests/v70nearmiss/nearmiss.gd
+new file mode 100644
+index 00000000..dd427e64
+--- /dev/null
++++ b/tests/v70nearmiss/nearmiss.gd
+@@ -0,0 +1,71 @@
++## V70 NEARMISS gauge (RED i132 step 5). Headless: godot --headless --path . --script res://tests/v70nearmiss/nearmiss.gd
++##   ON: every row PASS, exit 0.   REACH_NEARMISS_V70=off: FLINCH, CAP, LEARN FAIL, exit 1 (the red).
++## The real brain.gd on_near_miss on a real brain object (stand-in soldier with the real flinch contract: flinch(dur) sets flinch_t) after the director
++## names the pass's shooter (NearMissV70.set_shooter, as director._near_miss / player_shot do).
++##   SUPP    suppression rises by the pass's amount (V58, both arms)
++##   FLINCH  the soldier flinches (flinch_t = flinch_s)
++##   CAP     3 passes at 0, 0.3, 1.1 s: flinches 2 (the second is inside cap_s)
++##   LEARN   the brain believes Elite 900 at his muzzle, source "nearmiss", no line of sight claimed
++##   REAL    director.gd names the shooter in _near_miss and player_shot; brain.gd calls NearMissV70.on_near_miss in on_near_miss
++## Fiction: a video game.
++extends SceneTree
++
++const NM := preload("res://fps/v70/nearmiss/nearmiss.gd")
++var rows := {}
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _row(k: String, ok: bool, t: String) -> void:
++	rows[k] = [ok, t]
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	NM.reset()
++	NM.FriendReactV70.override = 0   # this gauge reads the near miss alone (friendreact has its own)
++	print("NEARMISS switch on() = %s" % NM.on())
++	var solsrc := _stub("extends Node3D\nvar id := 7\nvar team := \"unsc\"\nvar alive := true\nvar flinch_t := 0.0\nvar flinches := 0\nfunc flinch(dur: float) -> void:\n\tflinch_t = dur\n\tflinches += 1\n")
++	var dirsrc := _stub("extends Node3D\nvar clock := 0.0\n")
++	var d := Node3D.new()
++	d.set_script(dirsrc)
++	root.add_child(d)
++	var s := Node3D.new()
++	s.set_script(solsrc)
++	d.add_child(s)
++	var b = load("res://fps/merge02/brain.gd").new()
++	b.s = s
++	b.d = d
++	var muzzle := Vector3(10, 1.4, -60)
++	NM.set_shooter(900, muzzle)
++	var s0: float = b.suppression
++	d.clock = 5.0
++	b.on_near_miss(0.25)
++	_row("SUPP", absf(float(b.suppression) - s0 - 0.25) < 0.001, "suppression %.2f -> %.2f" % [s0, b.suppression])
++	_row("FLINCH", absf(float(s.flinch_t) - float(NM.val("flinch_s", 0.22))) < 0.001, "flinch_t %.2f (want %.2f)" % [s.flinch_t, float(NM.val("flinch_s", 0.22))])
++	d.clock = 5.3
++	b.on_near_miss(0.25)
++	d.clock = 6.1
++	b.on_near_miss(0.25)
++	_row("CAP", int(s.flinches) == 2, "3 passes at 0 / 0.3 / 1.1 s: %d flinches (want 2)" % int(s.flinches))
++	var bel = b.beliefs.get(900)
++	_row("LEARN", bel != null and (bel.pos as Vector3).distance_to(muzzle) < 0.01 and String(bel.src) == "nearmiss" and not bool(bel.los), "belief of 900: %s" % (str(bel) if bel != null else "none"))
++	var ds := FileAccess.get_file_as_string("res://fps/merge02/director.gd")
++	var bs := FileAccess.get_file_as_string("res://fps/merge02/brain.gd")
++	var real := ds.count("NearMissV70.set_shooter(") == 2 and bs.find("\tsuppression = minf(2.0, suppression + amount)\n\tNearMissV70.on_near_miss(self, amount)") >= 0
++	_row("REAL", real, "director set_shooter calls %d (want 2), brain hook %s" % [ds.count("NearMissV70.set_shooter("), bs.find("NearMissV70.on_near_miss(self, amount)") >= 0])
++	var fails := 0
++	for k in rows:
++		print("NEARMISS-%s: %s %s" % [k, "PASS" if rows[k][0] else "FAIL", rows[k][1]])
++		if not rows[k][0]:
++			fails += 1
++	print("NEARMISS: %s (%d row(s) failed)  near %d flinch %d capped %d learned %d" % ["PASS" if fails == 0 else "FAIL", fails, int(NM.stats.near), int(NM.stats.flinch), int(NM.stats.capped), int(NM.stats.learned)])
++	quit(0 if fails == 0 else 1)

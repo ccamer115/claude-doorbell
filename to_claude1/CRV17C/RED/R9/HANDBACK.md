@@ -79,7 +79,7 @@ Each first diff ships ON with a REACH_<NAME>_V70=off PLAY_SAFE line, as the RED 
   Gauge tests/v70heatmap/heatmap.gd: SEEN, DECAY, UPLOAD, TOGGLE PASS; red REACH_HEATMAP_V70=off fails 4. Cost: note() max 214 us per 2 Hz step; shader +2..7% on llvmpipe (noise ~7%). Stills in stills/.
 - Looks owed on the PC: values D-FD-1 (dim 0.14) and D-HM-1 (full at 40 moves, tint 0.45) are guesses for Costa's eye.
 
-## Round 2b (14 Dec ~14:30Z): the rest of i132, stacked diffs (apply after i135d, in order b..g; R9_ALL_on_main_3b73c817_plus_i140.diff = everything in R9 at once, sha d69889b8, on 3b73c817 + i140)
+## Round 2b (14 Dec, done by 13:15Z per date -u): the rest of i132, stacked diffs (apply after i135d, in order b..g; R9_ALL_on_main_3b73c817_plus_i140.diff = everything in R9 at once, sha d69889b8, on 3b73c817 + i140)
 - **i132b fire swings to whoever hurts the squad = DONE.** `i132b_hurtswing_v70_on_i135d.diff` (sha c9c1095a). target.gd already scored "who hurt ME"; now each hit is also booked on the squad,
   every member adds it to his danger score (share 1.0, fades over 5 s) and near squadmates re-score within 0.4 s. Gauge tests/v70hurtswing: SWING (unhurt Marines turn to the shooter, 1.60x vs 1.25 margin),
   NUDGE, DECAY, MOST PASS; red fails 3. share 0.6 left the swing exactly on the switch margin, so 1.0 (guess D-HS-1).

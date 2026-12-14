@@ -1,0 +1,188 @@
+diff --git a/tools/v70/flagdoc/allow.json b/tools/v70/flagdoc/allow.json
+new file mode 100644
+index 00000000..f42fa5b9
+--- /dev/null
++++ b/tools/v70/flagdoc/allow.json
+@@ -0,0 +1,4 @@
++{
++ "_doc": "flagdoc.py allowlist: {\"<flag>\": \"<reason>\"}. A flag listed here whose comment and data disagree is reported as ALLOWED and does not fail the gate. Add a row only with a written reason (who ruled, when). Fiction: a video game.",
++ "allow": {}
++}
+diff --git a/tools/v70/flagdoc/flagdoc.py b/tools/v70/flagdoc/flagdoc.py
+new file mode 100644
+index 00000000..21878077
+--- /dev/null
++++ b/tools/v70/flagdoc/flagdoc.py
+@@ -0,0 +1,172 @@
++#!/usr/bin/env python3
++"""FLAG-vs-COMMENT gate (refill 2 item A, 14 Dec 2026). Fiction: a video game.
++
++For every switch flag (bool) in data/v70/*.json, read what the file's own
++comments ("_" keys) and its reader's header ("flags.<name> (true|false)")
++say the default is, and fail where the words and the flag disagree.
++Report only: it never changes a flag.
++
++  claim ON : "default on", "data on", "ON = data default"
++  claim OFF: "default off", "landed off", "ships off", "off until",
++             "stays off", "data off", "except <flags>: OFF"
++Text after "Earlier:" is history and is not read. Where a comment holds
++several claims, the last one wins (later notes are appended at the end).
++Flags with no claim are listed as UNSTATED (not a failure).
++A row on the allowlist (allow.json: {"<flag>": "<reason>"}) is reported
++but does not fail the gate.
++
++usage: flagdoc.py <tree> [--md out.md] [--selftest]
++exit 0 = GREEN, 1 = RED, 2 = usage.
++"""
++import glob, json, os, re, sys
++
++ON_RX = re.compile(r"(?i)\bdefault\s*:?\s*on\b|\bdata\s+on\b|\bON\s*=\s*data default")
++OFF_RX = re.compile(r"(?i)\bdefault\s*:?\s*off\b|\blanded\s+off\b|\bships\s+off\b|\boff\s+until\b|\bstays\s+off\b|\bdata\s+off\b")
++EXCEPT_RX = re.compile(r"(?i)except\s+([a-z0-9_,\s]+?(?:_v70)(?:\s*(?:,|and)\s*[a-z0-9_]+_v70)*)\s*:\s*OFF")
++GD_RX = re.compile(r"flags\.([a-z0-9_]+)\s*\((true|false)\b")
++
++
++def comment_text(o, out):
++    if isinstance(o, dict):
++        for k, v in o.items():
++            if k.startswith("_") and isinstance(v, str):
++                out.append(v)
++            else:
++                comment_text(v, out)
++    elif isinstance(o, list):
++        for v in o:
++            comment_text(v, out)
++    return out
++
++
++def flags_of(d):
++    out = {}
++    if not isinstance(d, dict):
++        return out
++    fl = d.get("flags", {})
++    if isinstance(fl, dict):
++        out.update({k: v for k, v in fl.items() if isinstance(v, bool)})
++    out.update({k: v for k, v in d.items() if isinstance(v, bool) and not k.startswith("_")})
++    return out
++
++
++def text_claim(text, flag):
++    text = re.split(r"\bEarlier:", text)[0]
++    claims = []
++    for m in EXCEPT_RX.finditer(text):
++        if flag in re.findall(r"[a-z0-9_]+_v70", m.group(1)):
++            return ("OFF", m.group(0))
++    # an except clause speaks only for the flags it names: drop it to the end of its sentence
++    text = re.sub(EXCEPT_RX.pattern + r"[^.;]*", "", text)
++    for m in ON_RX.finditer(text):
++        claims.append((m.start(), "ON", m.group(0)))
++    for m in OFF_RX.finditer(text):
++        claims.append((m.start(), "OFF", m.group(0)))
++    if not claims:
++        return (None, "")
++    claims.sort()
++    return (claims[-1][1], claims[-1][2])
++
++
++def gd_claims(tree):
++    out = {}
++    for root in ("fps", "sim"):
++        for f in glob.glob(os.path.join(tree, root, "v70", "**", "*.gd"), recursive=True):
++            try:
++                head = "".join(open(f, encoding="utf-8").readlines()[:12])
++            except OSError:
++                continue
++            for name, val in GD_RX.findall(head):
++                out.setdefault(name, []).append((val == "true", os.path.relpath(f, tree)))
++    return out
++
++
++def scan(tree, allow):
++    rows = []
++    gd = gd_claims(tree)
++    for f in sorted(glob.glob(os.path.join(tree, "data", "v70", "*.json"))):
++        try:
++            d = json.load(open(f, encoding="utf-8"))
++        except (OSError, ValueError) as e:
++            rows.append(dict(file=os.path.basename(f), flag="-", data="-", says="UNREADABLE", where=str(e), verdict="FAIL"))
++            continue
++        text = " ".join(comment_text(d, []))
++        for flag, val in sorted(flags_of(d).items()):
++            says, where = text_claim(text, flag)
++            src = "comment"
++            if says is None and flag in gd:
++                says = "ON" if gd[flag][0][0] else "OFF"
++                where, src = gd[flag][0][1], "reader"
++            verdict = "UNSTATED" if says is None else ("OK" if (says == "ON") == val else "FAIL")
++            # a reader header that disagrees with the data is its own failure
++            for gval, gfile in gd.get(flag, []):
++                if gval != val and verdict != "FAIL":
++                    verdict, says, where, src = "FAIL", ("ON" if gval else "OFF"), gfile, "reader"
++            if verdict == "FAIL" and flag in allow:
++                verdict = "ALLOWED"
++            rows.append(dict(file=os.path.basename(f), flag=flag, data="ON" if val else "OFF",
++                             says=says or "-", src=src, where=where, verdict=verdict,
++                             reason=allow.get(flag, "")))
++    return rows
++
++
++def md(rows):
++    n = {k: sum(r["verdict"] == k for r in rows) for k in ("OK", "FAIL", "ALLOWED", "UNSTATED")}
++    out = ["| file | flag | data | words say | from | words | verdict | allow reason |", "|---|---|---|---|---|---|---|---|"]
++    order = {"FAIL": 0, "ALLOWED": 1, "UNSTATED": 2, "OK": 3}
++    for r in sorted(rows, key=lambda r: (order.get(r["verdict"], 9), r["file"], r["flag"])):
++        out.append("| %s | %s | %s | %s | %s | %s | %s | %s |" % (r["file"], r["flag"], r["data"], r["says"],
++                   r.get("src", ""), r["where"].replace("|", "/")[:60], r["verdict"], r.get("reason", "")))
++    head = "flagdoc: %d flags, OK %d, FAIL %d, ALLOWED %d, UNSTATED %d -> %s" % (
++        len(rows), n["OK"], n["FAIL"], n["ALLOWED"], n["UNSTATED"], "RED" if n["FAIL"] else "GREEN")
++    return head, "\n".join(out)
++
++
++def selftest():
++    import tempfile
++    t = tempfile.mkdtemp()
++    os.makedirs(os.path.join(t, "data", "v70"))
++    os.makedirs(os.path.join(t, "fps", "v70", "x"))
++    cases = {
++        "a.json": ({"_comment": "Default ON (ruling).", "flags": {"a_v70": False}}, "FAIL"),
++        "b.json": ({"_comment": "Default ON. Landed OFF (timing owed).", "flags": {"b_v70": False}}, "OK"),
++        "c.json": ({"_comment": "DATA ON. Earlier: DEFAULT OFF.", "flags": {"c_v70": True}}, "OK"),
++        "d.json": ({"_comment": "Default ON except d2_v70: OFF until counted.", "flags": {"d1_v70": True, "d2_v70": False}}, "OK"),
++        "e.json": ({"_comment": "no words", "flags": {"e_v70": True}}, "FAIL"),
++        "f.json": ({"_comment": "no words", "flags": {"f_v70": True}}, "UNSTATED"),
++    }
++    for name, (doc, _) in cases.items():
++        json.dump(doc, open(os.path.join(t, "data", "v70", name), "w"))
++    open(os.path.join(t, "fps", "v70", "x", "e.gd"), "w").write("## otherwise flags.e_v70 (false). Read once.\n")
++    rows = {r["flag"]: r["verdict"] for r in scan(t, {})}
++    want = {"a_v70": "FAIL", "b_v70": "OK", "c_v70": "OK", "d1_v70": "OK", "d2_v70": "OK", "e_v70": "FAIL", "f_v70": "UNSTATED"}
++    bad = {k: (rows.get(k), v) for k, v in want.items() if rows.get(k) != v}
++    allowed = {r["flag"]: r["verdict"] for r in scan(t, {"a_v70": "test"})}["a_v70"]
++    ok = not bad and allowed == "ALLOWED"
++    print("selftest", "GREEN" if ok else "RED", bad, "allow->", allowed)
++    return 0 if ok else 1
++
++
++def main(a):
++    if "--selftest" in a:
++        return selftest()
++    if not a or a[0].startswith("-"):
++        print(__doc__)
++        return 2
++    tree = a[0]
++    here = os.path.dirname(os.path.abspath(__file__))
++    allow_path = os.path.join(here, "allow.json")
++    allow = json.load(open(allow_path)).get("allow", {}) if os.path.exists(allow_path) else {}
++    rows = scan(tree, allow)
++    head, table = md(rows)
++    print(head)
++    for r in rows:
++        if r["verdict"] == "FAIL":
++            print("  FAIL %s %s data=%s words=%s (%s: %s)" % (r["file"], r["flag"], r["data"], r["says"], r["src"], r["where"][:70]))
++    if "--md" in a:
++        open(a[a.index("--md") + 1], "w").write(head + "\n\n" + table + "\n")
++    return 1 if head.endswith("RED") else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))

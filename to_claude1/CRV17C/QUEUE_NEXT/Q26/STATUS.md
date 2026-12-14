@@ -1,0 +1,1 @@
+Q26 determinism DONE (report only) on 3b73c817: des_skirmish 100 soldiers 40 s seed 2 twice = identical 240k-row track (md5 0e4d9d16), control seed 3 differs; no diverging system found; not covered: kills, nav graph, C++ brains (PC owed).

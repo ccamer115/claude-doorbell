@@ -1,0 +1,227 @@
+diff --git a/data/v70/ridgeline.json b/data/v70/ridgeline.json
+new file mode 100644
+index 00000000..2ce0a78d
+--- /dev/null
++++ b/data/v70/ridgeline.json
+@@ -0,0 +1,12 @@
++{
++ "_doc": "V70 RIDGELINE (RED i132 step 3 'a broad staggered line over a ridge'). Reader fps/v70/ridgeline/ridgeline.gd, hook in fps/v70/widefront/widefront.gd goal() (only while widefront_v70 is on). Read: widefront puts every squad's goal on one 110 m arc round the firebase: an even ring, blind to the ground. On: along the squad's own bearing (so the arc spacing is kept) the spot moves to the best crest within +-search_m of the arc: prominence = height - mean of the heights look_m in front and behind; a crest needs at least min_rise_m. Squads alternate: even squads on the crest, odd squads stag_m behind it (a second rank firing over the first). No crest = the arc +-stag_m/2, alternating. Computed once per squad (widefront caches the goal), never per tick. Env REACH_RIDGELINE_V70=on|off wins; PLAY_SAFE sets off. Fiction: a video game.",
++ "flags": {"ridgeline_v70": true},
++ "values": {
++  "search_m": 40.0,
++  "step_m": 5.0,
++  "look_m": 20.0,
++  "min_rise_m": 1.0,
++  "stag_m": 8.0,
++  "_values_doc": "GUESS D-RL-1 (unratified): search +-40 m around the 110 m arc (so 70-150 m from the firebase centre), crest = 1 m above the ground 20 m either side, second rank 8 m back (the tracker's 6-10 m)."
++ }
++}
+diff --git a/fps/v70/ridgeline/ridgeline.gd b/fps/v70/ridgeline/ridgeline.gd
+new file mode 100644
+index 00000000..f7c3f364
+--- /dev/null
++++ b/fps/v70/ridgeline/ridgeline.gd
+@@ -0,0 +1,89 @@
++## V70 RIDGELINE (ridgeline_v70; RED i132 step 3 "a broad staggered line over a ridge"; Claude2 cloud 14 Dec 2026). Fiction: a video game.
++## Read: widefront_v70 gives each survival squad a spot on one 110 m arc round the firebase, blind to the ground: an even ring, one rank deep.
++## On (only through widefront.goal, so only while widefront is on): along the squad's own bearing the spot moves to the best crest within +-search_m
++## of the arc (prominence = h - mean(h look_m nearer the base, h look_m farther), at least min_rise_m); even squads stand on the crest, odd squads stag_m
++## behind it (the second rank). No crest: the arc +-stag_m/2, alternating, so the line is still two ranks deep. Once per squad (widefront caches it).
++## Env REACH_RIDGELINE_V70=on|off wins over data/v70/ridgeline.json. Gauge tests/v70ridgeline/ridgeline.gd; red = REACH_RIDGELINE_V70=off.
++extends RefCounted
++
++const PATH := "res://data/v70/ridgeline.json"
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++static var override := -1
++static var _v := -1
++static var _d = null
++static var stats := {"placed": 0, "crest": 0, "flat": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func val(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_RIDGELINE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("ridgeline_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	_d = null
++	stats = {"placed": 0, "crest": 0, "flat": 0}
++
++
++static func _h(c: Vector3, dir: Vector3, r: float) -> float:
++	var q := c + dir * r
++	return Terrain.height_at(q.x, q.z)
++
++
++## prominence of the ground at r along dir from c (the gauge reads it too)
++static func rise(c: Vector3, dir: Vector3, r: float) -> float:
++	var lk := val("look_m", 20.0)
++	return _h(c, dir, r) - 0.5 * (_h(c, dir, r - lk) + _h(c, dir, r + lk))
++
++
++## widefront.goal: p = the arc spot, c = the firebase centre (y 0), k = the squad's order this run. Returns the placed spot (y 0, as widefront's).
++static func place(p: Vector3, c: Vector3, k: int) -> Vector3:
++	if not on():
++		return p
++	var v := Vector3(p.x - c.x, 0.0, p.z - c.z)
++	var R := v.length()
++	if R < 1.0:
++		return p
++	var dir := v / R
++	var best_r := R
++	var best_s := -INF
++	var sm := val("search_m", 40.0)
++	var st := maxf(1.0, val("step_m", 5.0))
++	var r := R - sm
++	while r <= R + sm + 0.01:
++		var s := rise(c, dir, r)
++		if s > best_s + 0.01 or (absf(s - best_s) <= 0.01 and absf(r - R) < absf(best_r - R)):   # ties: nearest the arc
++			best_s = s
++			best_r = r
++		r += st
++	var stag := val("stag_m", 8.0)
++	var back := (k % 2) == 1
++	var out_r: float
++	if best_s >= val("min_rise_m", 1.0):
++		out_r = best_r + (stag if back else 0.0)
++		stats.crest = int(stats.crest) + 1
++	else:
++		out_r = R + (0.5 * stag if back else -0.5 * stag)
++		stats.flat = int(stats.flat) + 1
++	stats.placed = int(stats.placed) + 1
++	return c + dir * out_r
+diff --git a/fps/v70/widefront/widefront.gd b/fps/v70/widefront/widefront.gd
+index 5dd5f8b1..e2d2627c 100644
+--- a/fps/v70/widefront/widefront.gd
++++ b/fps/v70/widefront/widefront.gd
+@@ -6,6 +6,7 @@
+ ## The squad's own AI (bound, cover, target choice, aifiremove when on) does the fighting. Off: the firebase centre, exactly as before.
+ ## Env REACH_WIDEFRONT_V70=on|off wins over data/v70/widefront.json. Gauge tests/v70widefront/widefront.gd; red = REACH_WIDEFRONT_V70=off.
+ extends RefCounted
++const RidgeLineV70 := preload("res://fps/v70/ridgeline/ridgeline.gd")   # V70 RIDGELINE (ridgeline_v70, RED i132): the spot moves onto a crest, two ranks
+ 
+ const PATH := "res://data/v70/widefront.json"
+ static var override := -1
+@@ -79,6 +80,7 @@ static func goal(squad, F: Vector3, at: Vector3) -> Vector3:
+ 			break
+ 		b += step * (1.0 if u >= 0.0 else -1.0)   # step on outward along the arc, away from the bearing it landed on
+ 		stats.stepped = int(stats.stepped) + 1
++	p = RidgeLineV70.place(p, centre, _n - 1)   # V70 RIDGELINE (RED i132): onto the best crest along this bearing, odd squads a rank back (off: p as is)
+ 	_spots.append(p)
+ 	if _spots.size() > int(_val("keep_spots", 12.0)):
+ 		_spots.pop_front()   # endless waves: only the latest squads' spots keep the gap
+diff --git a/tests/v70ridgeline/ridgeline.gd b/tests/v70ridgeline/ridgeline.gd
+new file mode 100644
+index 00000000..7caa7047
+--- /dev/null
++++ b/tests/v70ridgeline/ridgeline.gd
+@@ -0,0 +1,66 @@
++## V70 RIDGELINE gauge (RED i132 step 3). Headless: godot --headless --path . --script res://tests/v70ridgeline/ridgeline.gd
++##   ON: every row PASS, exit 0.   REACH_RIDGELINE_V70=off: CREST, RANK, FLAT, DEPTH FAIL, exit 1 (the red).
++## The desert ground with one pre-baked patch (Terrain.stamp, the crater/trench path): a 3 m berm 130 m east of the firebase, across the east bearing.
++##   CREST  a squad on the east bearing stands within 5 m of the berm's top (arc 110 m: it moves out to the crest)
++##   RANK   the next squad on that bearing stands stag_m (+-2 m) behind the crest: a second rank
++##   FLAT   on the bare west bearing two squads stand stag_m apart in depth (still two ranks with no crest)
++##   DEPTH  6 squads through the real widefront.goal: their distances from the centre spread >= 6 m, and the arc's spread (>= 60 deg) is kept
++## Fiction: a video game.
++extends SceneTree
++
++const RL := preload("res://fps/v70/ridgeline/ridgeline.gd")
++const WF := preload("res://fps/v70/widefront/widefront.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++var rows := {}
++
++
++func _row(k: String, ok: bool, t: String) -> void:
++	rows[k] = [ok, t]
++
++
++func _initialize() -> void:
++	Terrain.load_map()
++	var cols := 41
++	var nrows := 41
++	var dh := PackedFloat32Array()
++	for r in nrows:
++		for c in cols:
++			var x := (float(c) - 20.0) * 2.0   # -40 .. 40 m across the berm
++			dh.append(3.0 * exp(-x * x / (2.0 * 8.0 * 8.0)))
++	Terrain.stamp("ridgeline_gauge", Vector3(130, 0, 0), 0.0, 2.0, cols, nrows, dh, 6.0)   # 80 m across x, 240 m along z
++	var C := Vector3.ZERO
++	print("RIDGELINE switch on() = %s; ground at 130 m east %.2f, 110 m %.2f, rise at 130 %.2f" % [RL.on(), Terrain.height_at(130, 0), Terrain.height_at(110, 0), RL.rise(C, Vector3.RIGHT, 130.0)])
++	var crest := RL.place(Vector3(110, 0, 0), C, 0)
++	var back := RL.place(Vector3(110, 0, 0), C, 1)
++	var stag := RL.val("stag_m", 8.0)
++	_row("CREST", absf(crest.x - 130.0) <= 5.0, "east squad at %.1f m (berm top 130 m)" % crest.x)
++	_row("RANK", absf(back.x - crest.x - stag) <= 2.0, "next squad at %.1f m: %.1f m behind (want %.0f)" % [back.x, back.x - crest.x, stag])
++	var w0 := RL.place(Vector3(-110, 0, 0), C, 0)
++	var w1 := RL.place(Vector3(-110, 0, 0), C, 1)
++	_row("FLAT", absf(absf(w1.x - w0.x) - stag) <= 0.5, "bare west: %.1f m and %.1f m from the centre (depth %.1f, want %.0f)" % [-w0.x, -w1.x, absf(w1.x - w0.x), stag])
++	WF.reset()
++	var dir := Vector3(4240, 0, 4240).normalized()
++	var perp := Vector3(-dir.z, 0, dir.x)
++	var rmin := INF
++	var rmax := -INF
++	var bmin := INF
++	var bmax := -INF
++	var b0 := atan2(dir.z, dir.x)
++	for k in 6:
++		var at := C + dir * (300.0 + 40.0 * k) + perp * lerpf(-150.0, 150.0, float(k) / 5.0)
++		var g: Vector3 = WF.goal(2000 + k, C, at)
++		rmin = minf(rmin, g.length())
++		rmax = maxf(rmax, g.length())
++		var b := wrapf(atan2(g.z, g.x) - b0, -PI, PI)
++		bmin = minf(bmin, b)
++		bmax = maxf(bmax, b)
++	var spread := rad_to_deg(bmax - bmin)
++	_row("DEPTH", rmax - rmin >= 6.0 and spread >= 60.0, "6 squads %.1f..%.1f m from the centre (depth %.1f, want >= 6), arc spread %.0f deg (want >= 60)" % [rmin, rmax, rmax - rmin, spread])
++	Terrain.unstamp("ridgeline_gauge")
++	var fails := 0
++	for k in rows:
++		print("RIDGELINE-%s: %s %s" % [k, "PASS" if rows[k][0] else "FAIL", rows[k][1]])
++		if not rows[k][0]:
++			fails += 1
++	print("RIDGELINE: %s (%d row(s) failed)  placed %d crest %d flat %d" % ["PASS" if fails == 0 else "FAIL", fails, int(RL.stats.placed), int(RL.stats.crest), int(RL.stats.flat)])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70widefront/widefront.gd b/tests/v70widefront/widefront.gd
+index 4e634f4d..30a231ed 100644
+--- a/tests/v70widefront/widefront.gd
++++ b/tests/v70widefront/widefront.gd
+@@ -4,7 +4,7 @@
+ ## A wave of 6 squads stepping out within 150 m of one landing line on the Spire side (as _plan_leg lands them), firebase at (0, 0), Spire at (4240, 4240).
+ ##   SPREAD  the squads' goals span >= 60 deg of bearing around the firebase (off: one point, 0 deg)
+ ##   GAP     no two goals closer than min_gap_m (off: all on the centre)
+-##   SAME    a squad asking again (every soldier of it steps out) gets the same goal; ring radius = front_r_m
++##   SAME    a squad asking again (every soldier of it steps out) gets the same goal; ring radius = front_r_m (with ridgeline_v70 on: within search_m + stag_m of it)
+ ##   REAL    the real ship_pilot.gd source calls WideFrontV70.goal in both step-out paths (belly lift and side doors)
+ extends SceneTree
+ 
+@@ -41,7 +41,7 @@ func _initialize() -> void:
+ 	rows["GAP"] = [gmin >= gap - 0.01, "closest two goals %.1f m (want >= %.1f)" % [gmin, gap]]
+ 	var again: Vector3 = WF.goal(1002, F, Vector3(999, 0, 999))
+ 	var R := float((WF._data().get("values", {}) as Dictionary).get("front_r_m", 110.0))
+-	var same_ok: bool = again.is_equal_approx(goals[2]) and (not WF.on() or absf(Vector2(again.x, again.z).length() - R) < 0.5)
++	var same_ok: bool = again.is_equal_approx(goals[2]) and (not WF.on() or absf(Vector2(again.x, again.z).length() - R) < (0.5 if not WF.RidgeLineV70.on() else 0.5 + WF.RidgeLineV70.val("search_m", 40.0) + WF.RidgeLineV70.val("stag_m", 8.0)))   # ridgeline_v70 moves it along its bearing
+ 	rows["SAME"] = [same_ok, "squad 1002 again -> %s (first %s), radius %.1f m" % [str(again.snapped(Vector3.ONE * 0.1)), str((goals[2] as Vector3).snapped(Vector3.ONE * 0.1)), Vector2(again.x, again.z).length()]]
+ 	var src := FileAccess.get_file_as_string("res://fps/v67/survival/ship_pilot.gd")
+ 	rows["REAL"] = [src.count("WideFrontV70.goal(squad,") == 2, "WideFrontV70.goal calls in ship_pilot.gd: %d (want 2)" % src.count("WideFrontV70.goal(squad,")]

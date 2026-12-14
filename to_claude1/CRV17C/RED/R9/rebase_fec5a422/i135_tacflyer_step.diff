@@ -1,0 +1,266 @@
+diff --git a/data/v70/tacflyer.json b/data/v70/tacflyer.json
+new file mode 100644
+index 00000000..7c0f8aff
+--- /dev/null
++++ b/data/v70/tacflyer.json
+@@ -0,0 +1,13 @@
++{
++ "_doc": "V70 TACFLYER (RED i135 'Tactical map: read first, then build', first build item; Costa's drive-home talk 10 Dec R-T29: 'fading straight-line paths for spotted flyers (close lines merged, newest handful only)'). Reader fps/v70/tacflyer/tacflyer.gd, hooks in fps/v66/desert/tacmap3d.gd (_process contacts step, overlay draw). On: while an enemy aircraft is shown on the map (a friendly sensor has it, contacts.unit_vis), its sighting is kept as one straight line from where it was first seen to where it is now; when it is lost the line fades out over fade_s. Lines whose two ends both lie within merge_m of a newer line's ends (and head the same way within merge_deg) are drawn once, as the newer line; only the newest max_lines are drawn. Client-side drawing only. Env REACH_TACFLYER_V70=on|off wins; PLAY_SAFE sets off. Fiction: a video game.",
++ "flags": {"tacflyer_v70": true},
++ "values": {
++  "fade_s": 45.0,
++  "gap_s": 6.0,
++  "merge_m": 180.0,
++  "merge_deg": 25.0,
++  "max_lines": 6,
++  "min_len_m": 40.0,
++  "_values_doc": "GUESS D-TF-1 (unratified): fade_s 45 (the last-seen markers fade over 60); gap_s: lost longer than this, the next sighting starts a new line; min_len_m: shorter sightings draw no line (a hover craft that sits still is its marker)."
++ }
++}
+diff --git a/fps/v66/desert/tacmap3d.gd b/fps/v66/desert/tacmap3d.gd
+index 0ef42672..9b0402ea 100644
+--- a/fps/v66/desert/tacmap3d.gd
++++ b/fps/v66/desert/tacmap3d.gd
+@@ -10,6 +10,7 @@
+ extends Control
+ 
+ const TacSortV70 := preload("res://fps/v70/tacsort/tacsort.gd")   # V70 TACSORT (backlog F3)
++const TacFlyerV70 := preload("res://fps/v70/tacflyer/tacflyer.gd")   # V70 TACFLYER (tacflyer_v70, RED i135): spotted flyers' fading paths
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const Loader := preload("res://sim/v66/desert/loader.gd")
+ const Contacts := preload("res://fps/v66/desert/tacmap3d_contacts.gd")
+@@ -33,6 +34,7 @@ var is_open := false
+ var style := "A"
+ var vex := 2.0
+ var sensor_layer := false
++var flyer_book := {}   ## V70 TACFLYER: enemy aircraft sightings (tacflyer.gd note / plan)
+ var cam_c := {"x": 0.0, "z": 0.0, "d": 3200.0, "yaw": 0.0, "pitch": 56.0}   ## where the camera is
+ var cam_t := {"x": 0.0, "z": 0.0, "d": 3200.0, "yaw": 0.0, "pitch": 56.0}   ## where it is easing to
+ var drag := ""                            ## "" | "pan" | "orbit"
+@@ -849,6 +851,14 @@ func _process(dt: float) -> void:
+ 		var t0 := Time.get_ticks_usec()
+ 		var gd := gather()
+ 		contacts.step(clock, gd.sensors, gd.enemies, gd.tagged)
++		if TacFlyerV70.on():   # V70 TACFLYER (RED i135): each enemy aircraft the map shows extends its sighting line (off: nothing)
++			var fl_seen: Array = []
++			for fv in _vehicles():
++				var fsa := side_of(fv)
++				if String(fsa[0]) != "unsc" and bool(fsa[1]) and contacts.unit_vis.has(fv.get_instance_id()):
++					var fp: Vector3 = (fv as Node3D).global_position
++					fl_seen.append([fv.get_instance_id(), fp.x, fp.z])
++			TacFlyerV70.note(flyer_book, clock, fl_seen)
+ 		var dt_us := Time.get_ticks_usec() - t0
+ 		prof.contacts_us += dt_us
+ 		prof.contacts_n += 1
+@@ -1180,6 +1190,18 @@ func _draw_overlay() -> void:
+ 			overlay.draw_dashed_line(dia[s], dia[s + 1], c4, 1.3, 3.0)
+ 		_label(font, "?", q4 + Vector2(0, 4), 11, c4)
+ 		_label(font, "LAST SEEN", q4 + Vector2(0, 22) if lfx_plan == null else (lfx_plan.ls[lfx_i] as Vector2), 9, c4)   # V68 LABELFIX (#118)
++	for fl in TacFlyerV70.plan(flyer_book, clock):   # V70 TACFLYER (RED i135): spotted flyers' straight paths, fading (off: none)
++		var fa: Vector2 = fl[0]
++		var fb: Vector2 = fl[1]
++		var qa := _to_screen(Vector3(fa.x, _ground_h(fa.x, fa.y) * vex + 4.0, fa.y))
++		var qb := _to_screen(Vector3(fb.x, _ground_h(fb.x, fb.y) * vex + 4.0, fb.y))
++		if qa == Vector2.INF or qb == Vector2.INF or qa.distance_to(qb) < 2.0:
++			continue
++		var fc := Color(col("cov"), 0.15 + 0.6 * float(fl[2]))
++		overlay.draw_line(qa, qb, fc, 1.5)
++		var fdir := (qb - qa).normalized()
++		overlay.draw_line(qb, qb - fdir.rotated(0.5) * 9.0, fc, 1.5)
++		overlay.draw_line(qb, qb - fdir.rotated(-0.5) * 9.0, fc, 1.5)
+ 	if sensor_layer:
+ 		var gd := gather()
+ 		var sn: PackedFloat32Array = gd.sensors
+diff --git a/fps/v70/tacflyer/tacflyer.gd b/fps/v70/tacflyer/tacflyer.gd
+new file mode 100644
+index 00000000..22919764
+--- /dev/null
++++ b/fps/v70/tacflyer/tacflyer.gd
+@@ -0,0 +1,106 @@
++## V70 TACFLYER (tacflyer_v70; RED i135 tactical map, first build item; Claude2 cloud 14 Dec 2026). Fiction: a video game.
++## Read step (3b73c817, fps/v66/desert/tacmap3d.gd + tacmap3d_contacts.gd): of the talk's list, fading last-seen guesses (contacts.last_seen, 60 s) and
++## layer toggles (header chips, keys 1-7) are there; light fog darkening, a heat map of seen movement and flyer paths are not. This file adds flyer paths.
++## note(): at the map's contacts step (2 Hz, map open or closed) every enemy aircraft the map shows extends its current sighting (first-seen point -> now);
++## a sighting lost for more than gap_s is closed. plan(): the lines to draw now: [[from: Vector2, to: Vector2, alpha]] (x,z world), faded over fade_s
++## after the sighting ended, close lines merged into the newer one, newest max_lines only. Pure numbers, so the gauge runs it without the map.
++## Env REACH_TACFLYER_V70=on|off wins over data/v70/tacflyer.json. Gauge tests/v70tacflyer/tacflyer.gd; red = REACH_TACFLYER_V70=off.
++extends RefCounted
++
++const PATH := "res://data/v70/tacflyer.json"
++static var override := -1
++static var _v := -1
++static var _d = null
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func val(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_TACFLYER_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("tacflyer_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	_d = null
++
++
++## book: the map's own Dictionary (id -> {a: Vector2, b: Vector2, t0, t1, live}; closed sightings are kept under "<id>#<n>")
++## seen: [[id, x, z], ...] = the enemy aircraft shown this step
++static func note(book: Dictionary, t: float, seen: Array) -> void:
++	if not on():
++		return
++	var gap := val("gap_s", 6.0)
++	var now := {}
++	for s in seen:
++		var id := str(s[0])
++		var p := Vector2(float(s[1]), float(s[2]))
++		now[id] = true
++		var tr = book.get(id)
++		if tr == null or t - float(tr.t1) > gap:
++			if tr != null:
++				book["%s#%d" % [id, int(tr.t0 * 10.0)]] = tr   # the old sighting stays (fading); a new line starts
++			book[id] = {"a": p, "b": p, "t0": t, "t1": t}
++		else:
++			tr.b = p
++			tr.t1 = t
++	# forget what has fully faded
++	var fade := val("fade_s", 45.0)
++	for k in book.keys():
++		if t - float(book[k].t1) > fade + gap:
++			book.erase(k)
++
++
++static func plan(book: Dictionary, t: float) -> Array:
++	if not on():
++		return []
++	var fade := val("fade_s", 45.0)
++	var gap := val("gap_s", 6.0)
++	var mm := val("merge_m", 180.0)
++	var mdeg := val("merge_deg", 25.0)
++	var minlen := val("min_len_m", 40.0)
++	var items: Array = []
++	for k in book:
++		var tr: Dictionary = book[k]
++		if (tr.b as Vector2).distance_to(tr.a) < minlen:
++			continue
++		var age := maxf(0.0, t - float(tr.t1) - gap)   # still seen (or just lost): full strength
++		var al := 1.0 - age / maxf(fade, 0.1)
++		if al <= 0.0:
++			continue
++		items.append([tr.a, tr.b, al, float(tr.t1)])
++	items.sort_custom(func(x, y): return float(x[3]) > float(y[3]))   # newest first
++	var out: Array = []
++	for it in items:
++		var d0: Vector2 = (it[1] as Vector2) - (it[0] as Vector2)
++		var merged := false
++		for o in out:
++			var d1: Vector2 = (o[1] as Vector2) - (o[0] as Vector2)
++			if (it[0] as Vector2).distance_to(o[0]) <= mm and (it[1] as Vector2).distance_to(o[1]) <= mm and rad_to_deg(absf(d0.angle_to(d1))) <= mdeg:
++				merged = true
++				o[2] = maxf(float(o[2]), float(it[2]))
++				break
++		if merged:
++			continue
++		out.append([it[0], it[1], it[2]])
++		if out.size() >= int(val("max_lines", 6.0)):
++			break
++	return out
+diff --git a/tests/v70tacflyer/tacflyer.gd b/tests/v70tacflyer/tacflyer.gd
+new file mode 100644
+index 00000000..f834c9b6
+--- /dev/null
++++ b/tests/v70tacflyer/tacflyer.gd
+@@ -0,0 +1,75 @@
++## V70 TACFLYER gauge (RED i135 first build item). Fiction: a video game. Test code only.
++##   godot --headless --path . --script res://tests/v70tacflyer/tacflyer.gd     -> ON: every row PASS, exit 0
++##   REACH_TACFLYER_V70=off (same command)                                       -> red: LINE, FADE, MERGE, NEWEST, RESIGHT FAIL, exit 1
++## Feeds tacflyer.note() as the map's 2 Hz contacts step would (enemy aircraft shown: [id, x, z]) and reads plan().
++##   LINE     one craft seen for 5 s flying 60 m/s east: one line from its first-seen point to its latest point, full strength
++##   FADE     lost: still full for gap_s, about half at gap_s + fade_s / 2, gone after gap_s + fade_s
++##   MERGE    two craft 60 m apart on the same heading: one line drawn (the newer)
++##   NEWEST   10 craft on far-apart tracks: max_lines drawn, and they are the newest sightings
++##   RESIGHT  a craft lost for more than gap_s and seen again 1 km away: two lines (the old one fading, a new one)
++##   REAL     tacmap3d.gd calls note() at its contacts step and draws plan() on the overlay
++extends SceneTree
++
++const TF := preload("res://fps/v70/tacflyer/tacflyer.gd")
++var rows := {}
++
++
++func _row(k: String, ok: bool, txt: String) -> void:
++	rows[k] = [ok, txt]
++
++
++func _initialize() -> void:
++	var gap := TF.val("gap_s", 6.0)
++	var fade := TF.val("fade_s", 45.0)
++	var mx := int(TF.val("max_lines", 6.0))
++	# LINE
++	var b := {}
++	for i in 11:
++		TF.note(b, i * 0.5, [[1, 1000.0 + 30.0 * i, 500.0]])
++	var p := TF.plan(b, 5.0)
++	var ok_line := p.size() == 1 and (p[0][0] as Vector2).is_equal_approx(Vector2(1000, 500)) and (p[0][1] as Vector2).is_equal_approx(Vector2(1300, 500)) and float(p[0][2]) > 0.99
++	_row("LINE", ok_line, "lines %d %s" % [p.size(), str(p)])
++	# FADE
++	for i in 4:
++		TF.note(b, 5.5 + i * 0.5, [])
++	var a1 := TF.plan(b, 5.0 + gap - 0.1)
++	var a2 := TF.plan(b, 5.0 + gap + fade * 0.5)
++	var a3 := TF.plan(b, 5.0 + gap + fade + 0.5)
++	var ok_fade := a1.size() == 1 and float(a1[0][2]) > 0.99 and a2.size() == 1 and absf(float(a2[0][2]) - 0.5) < 0.05 and a3.is_empty()
++	_row("FADE", ok_fade, "alpha at gap-0.1 s %s, at gap+fade/2 %s, after %d lines" % [str(a1.map(func(x): return snappedf(x[2], 0.01))), str(a2.map(func(x): return snappedf(x[2], 0.01))), a3.size()])
++	# MERGE
++	b = {}
++	for i in 11:
++		TF.note(b, i * 0.5, [[2, 0.0 + 30.0 * i, 0.0], [3, 10.0 + 30.0 * i, 60.0]])
++	p = TF.plan(b, 5.0)
++	_row("MERGE", p.size() == 1, "two parallel craft 60 m apart -> %d line(s)" % p.size())
++	# NEWEST
++	b = {}
++	for k in 10:
++		for i in 5:
++			TF.note(b, k * 3.0 + i * 0.5, [[100 + k, -4000.0 + 800.0 * k, 1000.0 * (k % 3) + 60.0 * i]])
++	p = TF.plan(b, 30.0)
++	var newest_ok := p.size() == mx
++	for l in p:
++		var kx := int(round(((l[0] as Vector2).x + 4000.0) / 800.0))
++		if kx < 10 - mx:
++			newest_ok = false
++	_row("NEWEST", newest_ok, "10 tracks -> %d lines (want %d), first-seen x %s" % [p.size(), mx, str(p.map(func(l): return int((l[0] as Vector2).x)))])
++	# RESIGHT
++	b = {}
++	for i in 5:
++		TF.note(b, i * 0.5, [[7, 30.0 * i, 0.0]])
++	for i in 5:
++		TF.note(b, 2.0 + gap + 1.0 + i * 0.5, [[7, 1000.0 + 30.0 * i, 0.0]])
++	p = TF.plan(b, 2.0 + gap + 3.5)
++	_row("RESIGHT", p.size() == 2, "lost %.0f s then seen 1 km on -> %d line(s) (want 2)" % [gap + 1.0, p.size()])
++	var src := FileAccess.get_file_as_string("res://fps/v66/desert/tacmap3d.gd")
++	_row("REAL", src.count("TacFlyerV70.note(flyer_book") == 1 and src.count("TacFlyerV70.plan(flyer_book") == 1, "tacmap3d.gd hooks: note %d, plan %d (want 1, 1)" % [src.count("TacFlyerV70.note(flyer_book"), src.count("TacFlyerV70.plan(flyer_book")])
++	print("TACFLYER switch on() = %s" % TF.on())
++	var fails := 0
++	for k in rows:
++		print("TACFLYER-%s: %s %s" % [k, "PASS" if rows[k][0] else "FAIL", rows[k][1]])
++		if not rows[k][0]:
++			fails += 1
++	print("TACFLYER: %s (%d row(s) failed)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)

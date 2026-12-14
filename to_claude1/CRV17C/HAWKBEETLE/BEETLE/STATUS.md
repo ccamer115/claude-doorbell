@@ -1,0 +1,1 @@
+2026-12-14T13:38Z beetlewalk_v70 DONE cloud: default ON, PLAY_SAFE set "REACH_BEETLEWALK_V70=off", diff db9d7bc5 on main 3b73c817; carpet 261 m ON vs 61 m OFF; Beetle row 15/16 (planner, boulders walkable); PC frame row + look owed

@@ -1,0 +1,84 @@
+diff --git a/tests/v70vcycle/gauge_vcycle.gd b/tests/v70vcycle/gauge_vcycle.gd
+new file mode 100644
+index 00000000..d771970c
+--- /dev/null
++++ b/tests/v70vcycle/gauge_vcycle.gd
+@@ -0,0 +1,78 @@
++## VCYCLE gauge (Q28 n37 second half; Costa G19: "Pressing V went new cockpit, old cockpit, third person, old cockpit, so I couldn't get back to the new
++## cockpit view"). Test code only. Fiction: a video game.
++## The C12 is OFF in data (drbc12_v69 false; no play row sets it): this run sets REACH_DRBC12_V69=on, as the PC row that showed Costa the C12 must have.
++## Fly-in start seated in the C12, then V presses through the real input path (tools/realinput/ri.gd). Each state is classed:
++##   THIRD  the eye is off the craft (> 10 m from the seat)          NEW  aim cockpit view, C12 drawn, eye at seat_anchor + pit_eye (follow frame, 5 cm)
++##   OLD    aim cockpit view with the craft hidden or the eye elsewhere (the D77 cockpit: aim.json cockpit_eye_offset.pelican)
++##   EYE    the player's own camera is current while seated (the view Costa's start showed, see n37.md)
++## Arm A (cloud start: the fly-in selects the vehicle camera): start + V x4 must be THIRD NEW THIRD NEW THIRD.
++## Arm B (PC start, STAGED: game.player.eye.make_current() while seated, third-person view_mode): start + V x4 must be EYE THIRD NEW THIRD NEW.
++## PASS needs both arms exact and no OLD anywhere. Red: REACH_DRBC12PIT_V70=off (the old cycle; arm B then reads Costa's EYE OLD THIRD OLD).
++##   REACH_DRBC12_V69=on godot --headless --fixed-fps 60 --path . --script res://tests/v70vcycle/gauge_vcycle.gd
++extends "res://tests/v68engfx/probe_engfx.gd"
++
++const RI := preload("res://tools/realinput/ri.gd")
++const DRB := preload("res://fps/v69/drbc12/drbc12.gd")
++
++
++func _cls(c, aim) -> Dictionary:
++	var cam: Camera3D = get_root().get_viewport().get_camera_3d()
++	var m = c.get("model")
++	var drawn: bool = ((m as Node3D).is_visible_in_tree() if m is Node3D else false) and aim.get("_hidden_craft") != c
++	var seat_l: Vector3 = (c.seat_anchor as Node3D).position
++	var want: Vector3 = seat_l + DRB.pit_eye()
++	var ft = game.director.get("follow_transform")
++	var eye_f: Vector3 = (ft as Transform3D).affine_inverse() * cam.global_position if ft is Transform3D else (c as Node3D).to_local(cam.global_position)
++	var eye_c: Vector3 = (c as Node3D).to_local(cam.global_position)
++	var cls := "THIRD"
++	if cam == game.player.eye:
++		cls = "EYE"
++	elif aim.cockpit_active():
++		cls = "NEW" if (drawn and eye_f.distance_to(want) < 0.05) else "OLD"
++	elif eye_c.distance_to(seat_l) < 10.0:
++		cls = "OLD?"
++	return {"class": cls, "view": String(aim.view_mode), "drawn": drawn, "eye_follow": eye_f.snapped(Vector3.ONE * 0.01), "want": want.snapped(Vector3.ONE * 0.01), "eye_craft": eye_c.snapped(Vector3.ONE * 0.01), "fov": cam.fov}
++
++
++func _arm(tag: String, c, aim) -> Array:
++	var seq: Array = []
++	for i in 5:
++		if i > 0:
++			await RI.tap(self, KEY_V)
++		await _frames(20)
++		var r := _cls(c, aim)
++		seq.append(r["class"])
++		print("VCYCLE %s %s %s" % [tag, "start" if i == 0 else "V%d" % i, str(r)])
++		var shot := OS.get_environment("SHOT")
++		if shot != "":
++			DirAccess.make_dir_recursive_absolute(shot)
++			get_root().get_texture().get_image().save_png("%s/%s_%d.png" % [shot, tag, i])
++	print("VCYCLE %s SEQ %s" % [tag, " -> ".join(seq)])
++	return seq
++
++
++func _run() -> void:
++	await _wait_ready()
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	await _frames(30)
++	var c = game.possession.seat
++	var red := OS.get_environment("REACH_DRBC12PIT_V70").to_lower() == "off"
++	print("VCYCLE seat %s mode %s c12 %s pit %s%s" % [str(c.get("actor_id")) if c != null else "-", String(game.possession.mode), str(DRB.is_c12(c)), str(DRB.pit(c)), " (RED: drbc12pit_v70 off)" if red else ""])
++	if c == null or not DRB.is_c12(c):
++		print("VCYCLE: FAIL (not seated in a C12: REACH_DRBC12_V69=on and the C12 art needed)")
++		quit(1)
++		return
++	var aim = game.director.get("aim_v58")
++	var fails: Array = []
++	var a: Array = await _arm("A", c, aim)
++	if a != ["THIRD", "NEW", "THIRD", "NEW", "THIRD"]:
++		fails.append("A %s" % " ".join(a))
++	# arm B: the PC start (staged): seated, third-person view_mode, the player's own camera current
++	if String(aim.view_mode) != "angled":
++		aim.view_mode = "angled"
++	game.player.eye.make_current()
++	var b: Array = await _arm("B", c, aim)
++	if b != ["EYE", "THIRD", "NEW", "THIRD", "NEW"]:
++		fails.append("B %s" % " ".join(b))
++	print("VCYCLE: %s %s" % ["PASS" if fails.is_empty() else "FAIL", str(fails)])
++	quit(0 if fails.is_empty() else 1)

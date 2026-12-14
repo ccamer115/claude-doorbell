@@ -1,0 +1,364 @@
+diff --git a/data/v70/basegunsnd.json b/data/v70/basegunsnd.json
+new file mode 100644
+index 00000000..ff18360b
+--- /dev/null
++++ b/data/v70/basegunsnd.json
+@@ -0,0 +1,12 @@
++{
++ "_comment": "V70 BASEGUNSND (Q28 n60; Costa G19 note n60: 'Flying a Moth very far from the base, I can hear the base guns fire like I'm next to the base.'). Cause (measured): every base gun (fortress CTR-01 turrets fps/v68/fortturret, Firebase Command roof/AA guns fps/v67/s4g/autoturret, Bastion main gun fps/v70/bastion/aa, the FORTWEAP big bursts fps/v69/fortweap) called combat.play_sound, a 2D AudioStreamPlayer at -18 dB: the same level at 0 m and at 5 km. On: those calls go through combat.play_sound_at(id, where), an AudioStreamPlayer3D at the muzzle / burst (inverse distance, unit_m, hard cut at hear_m, never louder than base_db). Off = the 2D sound as before. Same file (the approved combat sound), no new audio. Env REACH_BASEGUNSND_V70=on|off wins. Reader fps/v70/basegunsnd/basegunsnd.gd. Gauge tests/v70basegunsnd/g_basegunsnd.gd. Numbers are UNRATIFIED (copied from the tank report law, data/v66/tankreport.json: unit 25 m, heard to 1500 m) for Costa's ear. Fiction: a video game.",
++ "flags": {
++  "basegunsnd_v70": true
++ },
++ "values": {
++  "unit_m": 25.0,
++  "hear_m": 1500.0,
++  "base_db": -18.0,
++  "voices": 8
++ }
++}
+diff --git a/fps/systems/combat.gd b/fps/systems/combat.gd
+index ca9c1890..3c1df6e5 100644
+--- a/fps/systems/combat.gd
++++ b/fps/systems/combat.gd
+@@ -3,6 +3,7 @@ const Station = preload("res://fps/actors/turret_station.gd")
+ const Visuals = preload("res://fps/weapons/r22/visuals.gd")
+ const VehV61 = preload("res://fps/v61/veh/loader.gd")   # V61 VEH (pdhits_v61, P60-4)
+ const WfxVoices = preload("res://fps/v64/wfx/voices.gd")   # V64 WFX (sndtail_v64)
++const BaseGunSndV70 = preload("res://fps/v70/basegunsnd/basegunsnd.gd")   # V70 BASEGUNSND (basegunsnd_v70, Q28 n60)
+ const WfxImpact = preload("res://fps/v64/wfx/impact3d.gd")   # V64 WFX (craftfx_v64)
+ const Vfx2Glue = preload("res://fps/v65/vfx2/glue.gd")   # V65 VFX2 (vfx2_v65): the approved Banshee / Seraph packages draw the main gun
+ var vfx2_last_hit := Vector3.ZERO   # V65 VFX2 sensor
+@@ -696,6 +697,15 @@ func play_sound(id: String) -> void:
+ 	voice.play()
+ 	WfxVoices.started(voice, voice.stream)   # V64 WFX
+ 
++## V70 BASEGUNSND (basegunsnd_v70, Q28 n60): a base gun's shot / burst heard from where it happens (3D, fades with distance); off = play_sound (2D, same level everywhere)
++func play_sound_at(id: String, where: Vector3) -> void:
++	if BaseGunSndV70.on() and is_inside_tree():
++		if paused or sounds.get(id) == null:   # as play_sound: paused / a silent key plays nothing
++			return
++		if BaseGunSndV70.play(self, sounds[id], where) != null:
++			return
++	play_sound(id)
++
+ func notify(message: String,duration := 2.0) -> void:
+ 	last_message = message
+ 	message_left = duration
+diff --git a/fps/v67/s4g/autoturret.gd b/fps/v67/s4g/autoturret.gd
+index 2c364e8d..ec05af41 100644
+--- a/fps/v67/s4g/autoturret.gd
++++ b/fps/v67/s4g/autoturret.gd
+@@ -310,8 +310,8 @@ func _fire_auto(t: Dictionary, air: bool) -> void:
+ 		game.fx.muzzle(Transform3D(_look(fwd), origin), FortWeap.muzzle_kind(kind))   # V69 FORTWEAP: missile launch streak
+ 		if game.fx.has_method("recoil_turret"):
+ 			game.fx.recoil_turret(t.pitch)
+-	if combat != null and is_instance_valid(combat) and combat.has_method("play_sound"):
+-		combat.play_sound("shot")
++	if combat != null and is_instance_valid(combat) and combat.has_method("play_sound_at"):
++		combat.play_sound_at("shot", origin)   # BASEGUNSND_V70: at the muzzle (off: 2D)
+ 
+ 
+ ## V69 FORTWEAP: a missile follows its pod's target (the same aim point the pod tracks); gone = INF, it flies on straight
+diff --git a/fps/v68/fortturret/fortturret.gd b/fps/v68/fortturret/fortturret.gd
+index f495a11c..c3dcf05b 100644
+--- a/fps/v68/fortturret/fortturret.gd
++++ b/fps/v68/fortturret/fortturret.gd
+@@ -601,8 +601,8 @@ func _fire_auto(t: Dictionary, fwd: Vector3, c: Dictionary) -> void:
+ 		game.fx.muzzle(Transform3D(_look(fwd), origin), FortWeap.muzzle_kind(kind))   # V69 FORTWEAP
+ 		if game.fx.has_method("recoil_turret"):
+ 			game.fx.recoil_turret(t.pitch_n)
+-	if combat != null and is_instance_valid(combat) and combat.has_method("play_sound"):
+-		combat.play_sound("shot")   # the game's own shot sound (no new audio)
++	if combat != null and is_instance_valid(combat) and combat.has_method("play_sound_at"):
++		combat.play_sound_at("shot", origin)   # BASEGUNSND_V70: at the muzzle (off: 2D). the game's own shot sound (no new audio)
+ 
+ 
+ # ---- kill credit (Claude1 8 Dec 12:36Z: each kill goes to the turret that made it: end screen + stats) -----------------------------------------------
+diff --git a/fps/v69/fortweap/fortweap.gd b/fps/v69/fortweap/fortweap.gd
+index 8eb78f10..6dd096ef 100644
+--- a/fps/v69/fortweap/fortweap.gd
++++ b/fps/v69/fortweap/fortweap.gd
+@@ -226,8 +226,8 @@ static func _burst(bg, at: Vector3, n: Vector3, c: Dictionary, k: String) -> voi
+ 		var j := Vector3(sin(float(i) * 2.4), 0, cos(float(i) * 2.4)) * float(c.get("smoke_spread_m", 2.5))
+ 		fx.stamp("smoke", at + j + Vector3(0, 1.0 + float(i) * 0.6, 0), float(c.get("smoke_size_m", 4.5)), float(c.get("smoke_life_s", 5.0)), Color(0.22, 0.2, 0.18, 0.55), Vector3(0, float(c.get("smoke_rise_mps", 2.2)), 0) + j * 0.3, 2.2, float(i))
+ 	var cb = bg.game.get("combat")
+-	if cb != null and is_instance_valid(cb) and cb.has_method("play_sound"):
+-		cb.play_sound("hit")
++	if cb != null and is_instance_valid(cb) and cb.has_method("play_sound_at"):
++		cb.play_sound_at("hit", at)   # BASEGUNSND_V70: at the burst (off: 2D)
+ 
+ 
+ ## air damage with the weapon's own AirDmg class (crash.json craft rows: small 0.3-0.4 on dropships, heavy 1.0): the base guns' class "small" made a
+diff --git a/fps/v70/basegunsnd/basegunsnd.gd b/fps/v70/basegunsnd/basegunsnd.gd
+new file mode 100644
+index 00000000..7c4ffddc
+--- /dev/null
++++ b/fps/v70/basegunsnd/basegunsnd.gd
+@@ -0,0 +1,96 @@
++## V70 BASEGUNSND switch (Q28 n60). Costa G19 n60: "Flying a Moth very far from the base, I can hear the base guns fire like I'm next to the base."
++## Cause (measured, Q28/n60/n60.md): the base guns' shot and burst sounds went through combat.play_sound, a NON-positional AudioStreamPlayer at
++## -18 dB, so the listener's distance never changed the level (5 km = 0 m). On: combat.play_sound_at(id, where) plays the same stream on an
++## AudioStreamPlayer3D at `where` (inverse distance from unit_m, silent past hear_m, max_db = base_db so it is never louder than before). Off: the 2D call.
++## Env REACH_BASEGUNSND_V70=on|off wins; otherwise data/v70/basegunsnd.json flags.basegunsnd_v70 (true). Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/basegunsnd.json"
++const WfxVoices := preload("res://fps/v64/wfx/voices.gd")
++const META := "basegunsnd_v70_pool"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++static var stats := {"played_3d": 0, "fallback_2d": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func value(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_BASEGUNSND_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("basegunsnd_v70", true)) else 0
++	return _v == 1
++
++
++static func _make(host: Node) -> Node:
++	var v = WfxVoices.make(host, true, value("unit_m", 25.0), value("hear_m", 1500.0))
++	if v is AudioStreamPlayer3D:
++		(v as AudioStreamPlayer3D).attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
++		(v as AudioStreamPlayer3D).max_db = clampf(value("base_db", -18.0), -24.0, 6.0)   # never louder than the old 2D level, even beside the gun
++	return v
++
++
++## Plays `stream` positionally at `where` under `host` (combat). Returns the voice, or null when the caller must play its old 2D sound (switch off, no host / point).
++static func play(host: Node, stream: AudioStream, where: Vector3) -> Node:
++	if not on() or host == null or not is_instance_valid(host) or not host.is_inside_tree() or not where.is_finite():
++		stats.fallback_2d = int(stats.fallback_2d) + 1
++		return null
++	var pool: Array = host.get_meta(META, [])
++	if pool.is_empty():
++		for i in int(value("voices", 8.0)):
++			var nv = _make(host)
++			if nv != null:
++				pool.append(nv)
++		host.set_meta(META, pool)
++	var cur := int(host.get_meta(META + "_cur", 0))
++	var v: Node = WfxVoices.pick(pool, cur, _make.bind(host))
++	host.set_meta(META + "_cur", cur + 1)
++	if v == null:
++		return null
++	var p := v as AudioStreamPlayer3D
++	p.global_position = where
++	p.stream = stream
++	p.volume_db = value("base_db", -18.0)
++	p.play()
++	WfxVoices.started(p, stream)
++	stats.played_3d = int(stats.played_3d) + 1
++	return p
++
++
++## The level (dB) a voice is heard at from `listener`, as Godot computes it (AudioStreamPlayer3D._get_attenuation_db + the max_distance cut);
++## a 2D AudioStreamPlayer is its volume_db wherever the listener is. -INF = silent (past max_distance).
++static func heard_db(v: Node, listener: Vector3) -> float:
++	if v is AudioStreamPlayer3D:
++		var p := v as AudioStreamPlayer3D
++		var d := p.global_position.distance_to(listener)
++		if p.max_distance > 0.0 and d > p.max_distance:
++			return -INF
++		var att := 0.0
++		match p.attenuation_model:
++			AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE:
++				att = linear_to_db(1.0 / (d / p.unit_size + 0.00001))
++			AudioStreamPlayer3D.ATTENUATION_INVERSE_SQUARE_DISTANCE:
++				att = linear_to_db(1.0 / (pow(d / p.unit_size, 2.0) + 0.00001))
++			AudioStreamPlayer3D.ATTENUATION_LOGARITHMIC:
++				att = -20.0 * log(d / p.unit_size + 0.00001)
++		return minf(att + p.volume_db, p.max_db)
++	if v is AudioStreamPlayer:
++		return (v as AudioStreamPlayer).volume_db
++	return -INF
+diff --git a/fps/v70/bastion/aa.gd b/fps/v70/bastion/aa.gd
+index 5f05c936..e94500b6 100644
+--- a/fps/v70/bastion/aa.gd
++++ b/fps/v70/bastion/aa.gd
+@@ -216,8 +216,8 @@ func main_round(origin: Vector3, dir: Vector3, c: Dictionary) -> void:
+ 	stats["shots_heavy"] = int(stats.get("shots_heavy", 0)) + 1
+ 	if game.get("fx") != null and game.fx != null:
+ 		game.fx.muzzle(Transform3D(_look(dir), origin), FortWeap.muzzle_kind("heavy"))
+-	if combat != null and is_instance_valid(combat) and combat.has_method("play_sound"):
+-		combat.play_sound("shot")
++	if combat != null and is_instance_valid(combat) and combat.has_method("play_sound_at"):
++		combat.play_sound_at("shot", origin)   # BASEGUNSND_V70: at the muzzle (off: 2D)
+ 
+ 
+ ## the heavy burst: the main gun's round (ft -1: fortturret._hit sets _cur_ft from it) pays the player (-1000), as any gun he fires
+diff --git a/tests/v70basegunsnd/g_basegunsnd.gd b/tests/v70basegunsnd/g_basegunsnd.gd
+new file mode 100644
+index 00000000..9aa33e6f
+--- /dev/null
++++ b/tests/v70basegunsnd/g_basegunsnd.gd
+@@ -0,0 +1,135 @@
++extends SceneTree
++## V70 BASEGUNSND gauge (basegunsnd_v70, Q28 n60; Costa G19: "Flying a Moth very far from the base, I can hear the base guns fire like I'm next to the base."). Fiction: a video game.
++## The real desert survival game (V69 PLAY env as tests/v69turrets/probe_fortweap.gd): a Grub 160 m in front of Firebase Command's roof battery, the
++## base guns fire on it for real; the voice the shot actually played on (combat.gd) is read back and its heard level computed for a listener at
++## 0 / 500 / 2000 / 5000 m from the muzzle (BaseGunSnd.heard_db: Godot's AudioStreamPlayer3D inverse-distance law + max_distance cut; a 2D player = its volume_db).
++## Headless combat.gd makes no 2D voices, so the gauge gives it ONE AudioStreamPlayer exactly as its non-headless setup does (bus Effects).
++##   BGS-SITES  the four base-gun fire sites call combat.play_sound_at(id, where) (fortturret, autoturret, bastion aa, fortweap burst)
++##   BGS-FIRE   a base gun fired (fortturret._fire_auto) and its shot sound played on a voice (found)
++##   BGS-HIT    FORTWEAP's big burst sound plays on a 3D voice
++##   BGS-NEAR   heard at 0 m >= -24 dB (still heard at the base) and never louder than the old -18 dB
++##   BGS-FAR    heard at 500 m at least 20 dB under 0 m; silent at 2000 m and 5000 m (n60: a Moth far away)
++## Red: REACH_BASEGUNSND_V70=off -> the 2D voice: -18 dB at every distance, BGS-FAR FAILS.
++##   godot --headless --audio-driver Dummy --path . --script res://tests/v70basegunsnd/g_basegunsnd.gd
++const BGS := preload("res://fps/v70/basegunsnd/basegunsnd.gd")
++var game
++var fails := 0
++
++
++func _initialize() -> void:
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(420.0).timeout.connect(func():
++		print("BASEGUNSND: FAIL (watchdog) ", BGS.stats)
++		quit(3))
++	_run.call_deferred()
++
++
++func _f(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _check(name: String, ok: bool, msg: String) -> void:
++	print("BASEGUNSND row %s: %s (%s)" % [name, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++func _run() -> void:
++	# SITES (source text)
++	var sites := {"res://fps/v68/fortturret/fortturret.gd": "play_sound_at(\"shot\", origin)", "res://fps/v67/s4g/autoturret.gd": "play_sound_at(\"shot\", origin)",
++		"res://fps/v70/bastion/aa.gd": "play_sound_at(\"shot\", origin)", "res://fps/v69/fortweap/fortweap.gd": "play_sound_at(\"hit\", at)"}
++	var miss := []
++	for p in sites:
++		if not FileAccess.get_file_as_string(p).contains(String(sites[p])):
++			miss.append(p.get_file())
++	_check("BGS-SITES", miss.is_empty(), "missing in %s" % str(miss))
++	await _f(600)
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("BASEGUNSND dropin: ", await load("res://tests/v67surv/dropin_wait.gd").clear(self, game))
++	await _f(120)
++	var combat = game.get("combat")
++	var v2d := AudioStreamPlayer.new()
++	v2d.bus = "Effects"
++	combat.add_child(v2d)
++	if (combat.voices as Array).is_empty():
++		combat.voices.append(v2d)
++	var stand := []
++	for k in ["shot", "hit"]:   # cloud tree: the approved files are not copied in (silent keys); a blank in-memory stream stands in so the voice path runs (nothing audible, headless)
++		if combat.sounds.get(k) == null:
++			combat.sounds[k] = AudioStreamWAV.new()
++			stand.append(k)
++	print("BASEGUNSND stand-in blank streams for ", stand)
++	print("BASEGUNSND switch %s, combat paused %s, sounds shot %s hit %s" % [str(BGS.on()), str(combat.paused), str(combat.sounds.get("shot")), str(combat.sounds.get("hit"))])
++	# Cloud tree: Firebase Command's and CTR-01's glbs are .import stubs only, so the base guns did not fire in the run (first gauge cut: a Grub 160 m before the roof for 40 s, no base-gun voice played).
++	# So the gauge drives the REAL fire code: a fortress-turret node (fps/v68/fortturret/fortturret.gd, the CTR-01 turrets' class, also the
++	# Bastion AA's base) under the game, its _fire_auto with a corner turret's cfg, and FORTWEAP's big burst (_burst, the "hit" sound).
++	var FT = load("res://fps/v68/fortturret/fortturret.gd")
++	var ft: Node = FT.new()
++	ft.name = "BgsProbeTurret"
++	ft.set_process(false)
++	ft.set_physics_process(false)
++	game.add_child(ft)
++	ft.game = game
++	ft.combat = combat
++	var gun_at := Vector3(0, 12, 0)   # a gun on the base (Firebase Command is at the world origin in survival)
++	var mz := Node3D.new()
++	var pn := Node3D.new()
++	game.add_child(mz)
++	game.add_child(pn)
++	mz.global_position = gun_at
++	pn.global_position = gun_at
++	var c: Dictionary = load("res://fps/v69/fortweap/fortweap.gd").corner(load("res://fps/v68/fortturret/loader.gd").val("air", {}))
++	var t := {"muzzle": mz, "pitch_n": pn, "target": null, "idx": 0, "cool": 0.0, "shots": 0, "tkind": "air"}
++	var voices := []   # [label, voice]
++	for which in ["shot", "hit"]:
++		for v in (combat.get_meta(BGS.META, []) as Array):
++			v.stream = null
++		v2d.stream = null
++		if which == "shot":
++			ft._fire_auto(t, Vector3(0, 0.3, 1).normalized(), c)
++		else:
++			load("res://fps/v69/fortweap/fortweap.gd")._burst(ft, gun_at + Vector3(0, -12, 30), Vector3.UP, c, "shell")
++		await _f(2)
++		var found: Node = null
++		for v in (combat.get_meta(BGS.META, []) as Array):
++			if v.stream != null:
++				found = v
++		if found == null and v2d.stream != null:
++			found = v2d
++		voices.append([which, found])
++	var voice: Node = voices[0][1]
++	var muzzle := gun_at + Vector3(0, 0.3, 1).normalized() * 0.6
++	var vdesc := "none"
++	if voice != null:
++		if voice is AudioStreamPlayer3D:
++			vdesc = "AudioStreamPlayer3D unit_size %.1f max_distance %.0f model %d volume %.1f max_db %.1f at %s" % [voice.unit_size, voice.max_distance, voice.attenuation_model, voice.volume_db, voice.max_db, str(muzzle)]
++		else:
++			vdesc = "AudioStreamPlayer (2D, no position) volume %.1f" % voice.volume_db
++	_check("BGS-FIRE", voice != null, "voice: %s; stats %s; base-gun stats %s" % [vdesc, str(BGS.stats), str(game.find_child("S4gAutoTurrets", true, false))])
++	for pair in voices:
++		var vv: Node = pair[1]
++		var at: Vector3 = (vv as AudioStreamPlayer3D).global_position if vv is AudioStreamPlayer3D else muzzle
++		var row := []
++		for d in [0.0, 500.0, 2000.0, 5000.0]:
++			var h := BGS.heard_db(vv, at + Vector3(d, 0, 0)) if vv != null else NAN
++			row.append("%.0fm=%s" % [d, "SILENT" if is_inf(h) else "%.1f" % h])
++		print("BASEGUNSND sound '%s' on %s: %s" % [pair[0], ("3D" if vv is AudioStreamPlayer3D else ("2D" if vv != null else "none")), ", ".join(row)])
++	if voices[1][1] == null:
++		_check("BGS-HIT", false, "the FORTWEAP burst played no voice")
++	elif BGS.on():
++		_check("BGS-HIT", voices[1][1] is AudioStreamPlayer3D, "the burst's voice is 3D")
++	else:
++		_check("BGS-HIT", voices[1][1] is AudioStreamPlayer3D, "the burst's voice is 2D (red)")
++	if voice is AudioStreamPlayer3D:
++		muzzle = (voice as AudioStreamPlayer3D).global_position
++	var db := {}
++	for d in [0.0, 500.0, 2000.0, 5000.0]:
++		db[d] = BGS.heard_db(voice, muzzle + Vector3(d, 0, 0)) if voice != null else NAN
++		print("BASEGUNSND listener %5.0f m from the gun: heard %s dB" % [d, ("SILENT (past max_distance)" if is_inf(float(db[d])) else "%.1f" % float(db[d]))])
++	_check("BGS-NEAR", voice != null and float(db[0.0]) >= -24.0 and float(db[0.0]) <= -18.0 + 0.01, "0 m: %.1f dB" % float(db[0.0]))
++	_check("BGS-FAR", voice != null and float(db[500.0]) <= float(db[0.0]) - 20.0 and is_inf(float(db[2000.0])) and is_inf(float(db[5000.0])),
++		"500 m %.1f, 2000 m %s, 5000 m %s dB" % [float(db[500.0]), str(db[2000.0]), str(db[5000.0])])
++	print("BASEGUNSND: %s (%d fail rows)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70basegunsnd/run_gauge.sh b/tests/v70basegunsnd/run_gauge.sh
+new file mode 100755
+index 00000000..5612f3e1
+--- /dev/null
++++ b/tests/v70basegunsnd/run_gauge.sh
+@@ -0,0 +1,9 @@
++#!/usr/bin/env bash
++# BASEGUNSND gauge rows: run_gauge.sh <tree> [outdir]. ON (default data) must PASS; RED (REACH_BASEGUNSND_V70=off) must FAIL BGS-FAR. Fiction: a video game.
++T=${1:?tree}; O=${2:-/tmp/bgs_out}; mkdir -p $O
++row(){ tag=$1; shift; P=$(mktemp -d)
++  (cd $T && env XDG_DATA_HOME=$P XDG_CONFIG_HOME=$P XDG_CACHE_HOME=$P REACH_SETTINGS_DIR=$P/s REACH_SAVES_ROOT_V53=$P/v REACH_NOGRAB=1 "$@" timeout 600 \
++    ${GODOT:-godot} --path $T --headless --audio-driver Dummy --script res://tests/v70basegunsnd/g_basegunsnd.gd </dev/null > $O/$tag.log 2>&1)
++  grep "BASEGUNSND" $O/$tag.log | sed "s/^/$tag: /" || echo "$tag: NOLINE"; }
++row on
++row red REACH_BASEGUNSND_V70=off

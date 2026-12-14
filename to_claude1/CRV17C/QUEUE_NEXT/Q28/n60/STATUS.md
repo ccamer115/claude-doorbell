@@ -1,0 +1,1 @@
+2026-12-14 13:37Z Q28 n60 DONE (base guns played on 2D AudioStreamPlayer, -18 dB at any distance; basegunsnd_v70 makes them 3D at the muzzle, silent past 1500 m; gauge PASS, red FAIL; PC owed listen) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/n60/
