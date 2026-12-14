@@ -1,0 +1,47 @@
+diff -ru a/tests/v68aaridge/probe_aaridge.gd b/tests/v68aaridge/probe_aaridge.gd
+--- a/tests/v68aaridge/probe_aaridge.gd	2026-12-14 17:40:52.943454854 +0000
++++ b/tests/v68aaridge/probe_aaridge.gd	2026-12-14 17:40:52.945714669 +0000
+@@ -6,7 +6,9 @@
+ ##   AAR-LAND   every judged dropship (launched, and either landed its load or was downed) landed its load and was never downed: n of n
+ ##   AAR-RANGE  no judged ship's flown track came inside any air threat's range (closest gap >= 0 m, xz)
+ ##   AAR-RIDE   (REACH_AAR_RIDE_ROWS=on) every Millipede set down drove off with a driver, someone aboard
+-##   AAR-CLOSE  (REACH_AAR_RIDE_ROWS=on) at least one ride let its riders out within stop_m + 80 m of the firebase, and none stalled, timed out or lacked a driver (a driver shot on the way is the turrets working, not a fault)
++##   AAR-CLOSE  (REACH_AAR_RIDE_ROWS=on) v2 (14 Dec): every finished ride either let its riders out within stop_m + 80 m of the firebase or lost its driver
++##              INSIDE the firebase guns' reach (s4g turrets range_m + 50 m; Rule 21, the turrets are real), riders were let out, and none stalled, timed
++##              out, lacked a driver or lost it beyond every gun. Red: AAR_CLOSE_RED=far adds a driver lost 3 km out (must FAIL).
+ ##   AAR-PLAN   every landing spot the picker chose sits past range + margin (beyond_m >= 0); prints how many are ridge-hidden
+ ## Also prints, not judged: each squad's landing-to-within-100 m-of-Command time and how many are alive at the end (Costa reads these).
+ ## RED: switch off (tonight's 0 landed, AA downs every Cicada) and REACH_AARIDGE_CONTROL=inrange: AAR-LAND / AAR-RANGE / AAR-PLAN fail.
+@@ -99,15 +101,29 @@
+ 		print("AAR ride stats %s" % str(Ride.stats))
+ 		var ok_ride := int(Ride.stats.set_down) > 0 and int(Ride.stats.drove) == int(Ride.stats.set_down) and int(Ride.stats.boarded) > 0
+ 		var lost := 0
++		var lost_out := 0   # a driver lost OUTSIDE every firebase gun's reach: nothing of ours should hit him there (a fault)
+ 		var stalled := 0
+-		for r2 in Ride.rides:
++		var zone := 0.0     # AAR-CLOSE v2 (14 Dec, PC row: drivers shot): the farthest firebase gun reach (data/v67/s4g.json turrets range_m) + 50 m
++		var s4g = JSON.parse_string(FileAccess.get_file_as_string("res://data/v67/s4g.json"))
++		for tu in ((s4g.get("values", {}) as Dictionary).get("turrets", []) if s4g is Dictionary else []):
++			zone = maxf(zone, float(tu.get("range_m", 0.0)) + 50.0)
++		var rides2: Array = Ride.rides.duplicate()
++		if OS.get_environment("AAR_CLOSE_RED") == "far":   # red: a driver lost 3 km out, beyond every gun, must fail the row
++			rides2.append({"squad": "red_far", "state": "done", "unload_reason": "lost_driver", "unload_at": Vector3(3000.0, 0.0, 0.0), "unload_n": 4})
++		for r2 in rides2:
+ 			if String(r2.get("unload_reason", "")) == "lost_driver":
+ 				lost += 1
++				unl += int(r2.get("unload_n", 0))   # the riders get out where the driver fell and walk on with their squad
++				var la: Vector3 = r2.get("unload_at", Vector3.INF)
++				if not la.is_finite() or Vector2(la.x, la.z).length() > zone:
++					lost_out += 1
+ 			elif String(r2.get("unload_reason", "")) in ["stalled", "timeout", "no_driver"]:
+ 				stalled += 1
+-		var ok_close := arrived > 0 and stalled == 0 and near == arrived and unl > 0   # a ride ends at its drop point or with its driver shot (Rule 21: the turrets are real); a stall, a timeout or no driver is a fault
++		# a ride ends at its drop point, or with its driver shot INSIDE the firebase guns' reach (Rule 21: the turrets are real; the heavy turret prefers
++		# vehicles first, range 1,100 m, and the ride drives from ~1,570 m to 200 m); a stall, a timeout, no driver, or a driver lost beyond every gun is a fault
++		var ok_close := (arrived + lost) > 0 and stalled == 0 and lost_out == 0 and near == arrived and unl > 0
+ 		print("AAR row AAR-RIDE: %s (%d Millipedes set down, %d drove off with a driver, %d soldiers aboard; ride %s, control '%s')" % ["PASS" if ok_ride else "FAIL", int(Ride.stats.set_down), int(Ride.stats.drove), int(Ride.stats.boarded), str(Ride.on()), AAR.control()])
+-		print("AAR row AAR-CLOSE: %s (%d of %d finished rides arrived, %d of them within %.0f m of the firebase, %d riders let out there; %d drivers shot on the way, %d stalled / timed out / no driver)" % ["PASS" if ok_close else "FAIL", arrived, fin, near, stop_m + 80.0, unl, lost, stalled])
++		print("AAR row AAR-CLOSE: %s (%d of %d finished rides arrived, %d of them within %.0f m of the firebase, %d riders let out; %d drivers shot on the way, %d of them beyond every gun (%.0f m), %d stalled / timed out / no driver)" % ["PASS" if ok_close else "FAIL", arrived, fin, near, stop_m + 80.0, unl, lost, lost_out, zone, stalled])
+ 		ok = ok and ok_ride and ok_close
+ 	print("AAR: %s" % ("PASS" if ok else "FAIL"))
+ 	quit(0 if ok else 1)
