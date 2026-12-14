@@ -74,3 +74,4 @@
 16:47Z sweep: R3_17_HOSTMEM sharecap_v70 leak fix, R2N tier2b, Q28 add-ons, J-97 look-only binds (superseded by Costa 16:38Z full binds), REVIEW_STACK/COSTA_ASKS.md
 16:48Z J-97 FULL binds (tracers_v66/binds, look-only superseded)
 17:04Z sweep: R2K TRIAGE table + fixes, ruling copies in OFF rows
+17:15Z REVIEW_STACK v1 (diff 50280536, 605 files, on fec5a422)
