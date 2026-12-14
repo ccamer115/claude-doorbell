@@ -1,0 +1,225 @@
+diff --git a/tests/v70pairsoak/ps_soak.gd b/tests/v70pairsoak/ps_soak.gd
+index 73fff7ac..1dae3545 100644
+--- a/tests/v70pairsoak/ps_soak.gd
++++ b/tests/v70pairsoak/ps_soak.gd
+@@ -20,6 +20,9 @@ var ev := {}            ## counts printed in the summary
+ var fmax := 0.0          ## host: the longest frame after the fight began (ms)
+ var fslow := 0           ## frames over 50 ms
+ var frames := 0
++var fsum := 0.0          ## REVIEW_STACK soak: frame-time sum (ms) and process-time sum since the last PSH t line (window means)
++var fpsum := 0.0
++var fwin := 0
+ var _fight := false
+ var _mk_prev := 99.0
+ var _kx_prev := 99.0
+@@ -47,9 +50,12 @@ func c(k: String, n := 1) -> void:
+ 
+ func _frame() -> void:
+ 	if _fight:
+-		var _ms := Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
++		var ms := Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
+ 		var dt_ms := get_root().get_process_delta_time() * 1000.0
+ 		frames += 1
++		fsum += dt_ms
++		fpsum += ms
++		fwin += 1
+ 		fmax = maxf(fmax, dt_ms)
+ 		if dt_ms > 50.0:
+ 			fslow += 1
+@@ -179,8 +185,15 @@ func _host() -> void:
+ 			_checkpoint(cy)
+ 		if OS.get_environment("PS_HOST_ROSTER") != "" and int(_hs()) % 20 == 0 and sec - floor(sec) < 0.5:
+ 			_leaks(w)
++			if OS.get_environment("PS_MEMSCAN") != "":
++				_sizes(w)
++			if OS.get_environment("PS_MEMSCAN") == "2" and int(_hs()) % 120 == 0:
++				_deep_scan()
+ 		if int(_hs()) % 30 == 0 and sec - floor(sec) < 0.5:
+-			print("PSH t %.0f frame max %.1f ms slow %d frames %d remotes %d hits_in %s" % [_hs(), fmax, fslow, frames, w.remotes.size(), str(w.hits_in)])
++			print("PSH t %.0f frame max %.1f ms slow %d frames %d remotes %d hits_in %s win_mean %.1f ms proc_mean %.1f ms" % [_hs(), fmax, fslow, frames, w.remotes.size(), str(w.hits_in), fsum / maxf(1.0, float(fwin)), fpsum / maxf(1.0, float(fwin))])
++			fsum = 0.0
++			fpsum = 0.0
++			fwin = 0
+ 	_sum("end")
+ 	await _secs(8.0)
+ 	quit(0)
+@@ -264,7 +277,7 @@ func _pen(pens: Dictionary, nid: int, at: Vector3) -> void:
+ 			c("pen_spawned")
+ 	pens[nid] = keep
+ 
+-func _host_kill(_w) -> void:   # one grunt of the host's own, by its own body (-1000), a rifle round's worth to the torso
++func _host_kill(w) -> void:   # one grunt of the host's own, by its own body (-1000), a rifle round's worth to the torso
+ 	var d = demo.get("soldiers")
+ 	var p: Node3D = demo.player
+ 	var g = d.spawn_dummy("cov", "cov_grunt", p.global_position + Vector3(12, 0, 4), 0.0)
+@@ -581,6 +594,152 @@ func _do_marines() -> void:   # R2F: a Marine fire team for my seat (net_marines
+ 	c("marines_sent" if res.get("net_wait", false) else "marines_refused")
+ 	await _secs(6.0)
+ 
++var _size0 := {}
++func _sizes(w) -> void:   # R3_17 HOSTMEM: every Array / Dictionary property of the net nodes (and one level into dict values), growth since the first scan
++	var objs := {"world": w, "session": B.session, "vehnet": _vn()}
++	var sv = demo.find_child("SurvivalV67", true, false) if demo != null else null
++	if sv != null:
++		objs["surv"] = sv
++	var parts: Array = []
++	for on in objs:
++		var o = objs[on]
++		if o == null or not is_instance_valid(o):
++			continue
++		for pr in o.get_property_list():
++			var t := int(pr.type)
++			if t != TYPE_ARRAY and t != TYPE_DICTIONARY:
++				continue
++			var v = o.get(pr.name)
++			if v == null:
++				continue
++			var n: int = v.size()
++			var deep := 0
++			if t == TYPE_DICTIONARY:
++				for k in v:
++					var x = v[k]
++					if x is Array or x is Dictionary:
++						deep += x.size()
++						if x is Dictionary:
++							for k2 in x:
++								if x[k2] is Array or x[k2] is Dictionary:
++									deep += x[k2].size()
++			var key := "%s.%s" % [on, pr.name]
++			var tot := n + deep
++			if not _size0.has(key):
++				_size0[key] = tot
++			if tot - int(_size0[key]) > 20:
++				parts.append("%s %d(+%d)" % [key, tot, tot - int(_size0[key])])
++	print("PSH SIZES t %.0f %s" % [_hs(), " ".join(parts)])
++
++var _deep0 := {}
++var _gd_paths: Array = []
++func _list_gd(dir: String) -> void:
++	var da := DirAccess.open(dir)
++	if da == null:
++		return
++	for f in da.get_files():
++		if f.ends_with(".gd"):
++			_gd_paths.append(dir.path_join(f))
++	for sd in da.get_directories():
++		_list_gd(dir.path_join(sd))
++func _deep_scan() -> void:   # R3_17 HOSTMEM: every node in the tree, every Array / Dictionary / Packed / String property, summed by script + property; plus scripts' static vars
++	var agg := {}
++	var scripts := {}
++	var stack: Array = [get_root()]
++	while not stack.is_empty():
++		var nd: Node = stack.pop_back()
++		for ch in nd.get_children():
++			stack.append(ch)
++		var sc = nd.get_script()
++		var tag: String = (sc.resource_path.get_file() if sc != null else nd.get_class())
++		if sc != null:
++			scripts[sc] = true
++		for pr in nd.get_property_list():
++			var t := int(pr.type)
++			if t == TYPE_ARRAY or t == TYPE_DICTIONARY or (t >= TYPE_PACKED_BYTE_ARRAY and t <= TYPE_PACKED_VECTOR4_ARRAY) or t == TYPE_STRING:
++				if int(pr.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE == 0:
++					continue
++				var v = nd.get(pr.name)
++				if v == null:
++					continue
++				var n: int = v.length() if t == TYPE_STRING else v.size()
++				if t == TYPE_DICTIONARY or t == TYPE_ARRAY:
++					for x in (v.values() if t == TYPE_DICTIONARY else v):
++						if x is Array or x is Dictionary or x is PackedByteArray or x is PackedFloat32Array or x is PackedVector3Array:
++							n += x.size()
++				var k := tag + "." + String(pr.name)
++				agg[k] = int(agg.get(k, 0)) + n
++	# R3_17 v2: every CACHED .gd under fps/ and sim/ (modules that are no node's script keep static logs too)
++	if _gd_paths.is_empty():
++		for top in ["res://fps", "res://sim"]:
++			_list_gd(top)
++	for pth in _gd_paths:
++		if ResourceLoader.has_cached(pth):
++			scripts[load(pth)] = true
++	# RefCounted objects held in node / static containers (one level): their script vars
++	var rc_seen := {}
++	var stack2: Array = [get_root()]
++	while not stack2.is_empty():
++		var nd2: Node = stack2.pop_back()
++		for ch in nd2.get_children():
++			stack2.append(ch)
++		if nd2.get_script() == null:
++			continue
++		for pr in nd2.get_property_list():
++			if int(pr.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE == 0:
++				continue
++			var v = nd2.get(pr.name)
++			var vals: Array = []
++			if v is Dictionary:
++				vals = v.values()
++			elif v is Array:
++				vals = v
++			elif typeof(v) == TYPE_OBJECT and is_instance_valid(v) and v is RefCounted:
++				vals = [v]
++			for x in vals:
++				if typeof(x) == TYPE_OBJECT and is_instance_valid(x) and x is RefCounted and x.get_script() != null and not rc_seen.has(x):
++					rc_seen[x] = true
++					var tg: String = "rc " + x.get_script().resource_path.get_file()
++					for pr2 in x.get_property_list():
++						if int(pr2.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE == 0:
++							continue
++						var y = x.get(pr2.name)
++						if y is Array or y is Dictionary:
++							var n3: int = y.size()
++							for z in (y.values() if y is Dictionary else y):
++								if z is Array or z is Dictionary:
++									n3 += z.size()
++							agg[tg + "." + String(pr2.name)] = int(agg.get(tg + "." + String(pr2.name), 0)) + n3
++	# scripts' static vars (and the scripts their nodes extend)
++	var seen := {}
++	for sc in scripts.keys():
++		var cur = sc
++		while cur != null and not seen.has(cur):
++			seen[cur] = true
++			for pr in cur.get_script_property_list():
++				var v = cur.get(pr.name)
++				if v is Array or v is Dictionary:
++					var n2: int = v.size()
++					for x in (v.values() if v is Dictionary else v):
++						if x is Array or x is Dictionary:
++							n2 += x.size()
++					agg["static " + cur.resource_path.get_file() + "." + String(pr.name)] = n2
++			cur = cur.get_base_script()
++	var rows: Array = []
++	for k in agg:
++		var d := int(agg[k]) - int(_deep0.get(k, agg[k] if _deep0.is_empty() else 0))
++		if d > 200:
++			rows.append([d, k, int(agg[k])])
++	if _deep0.is_empty():
++		_deep0 = agg
++	rows.sort_custom(func(a, b): return a[0] > b[0])
++	var outp: Array = []
++	for r in rows.slice(0, 25):
++		outp.append("%s %d(+%d)" % [r[1], r[2], r[0]])
++	for k in OS.get_environment("PS_DEEPKEYS").split(",", false):   # R3_17 residual: always print these keys (name as in the scan, e.g. rc squad.gd.pending_orders)
++		outp.append("KEY %s %d" % [k, int(agg.get(k, -1))])
++	print("PSH DEEP t %.0f nodes %d res %d orphans %d phys3d %d | %s" % [_hs(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)), int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)), int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS)), " ".join(outp)])
++
+ func _leaks(w) -> void:   # R2F: what the host still holds for peers, gone or here
+ 	var s = B.session
+ 	var here := {}
+@@ -634,7 +793,7 @@ func _leaks(w) -> void:   # R2F: what the host still holds for peers, gone or he
+ 	print("PSH LEAK t %.0f remotes %d roster %d tokens %d lastrx %d held %d player_bodies %d spawned %d proxies %d seats %d riders %d drive %d seats_gone %d marines %s marines_gone %d book %d book_gone %d f3left %d nodes %d objs %d mem_mb %.0f" % [
+ 		_hs(), w.remotes.size(), s.roster.size(), tok, s._last_rx.size(), w.held.size(), bodies, w.spawned.size(),
+ 		w.proxy_dir.get_child_count() if w.proxy_dir != null else -1, seats_n, riders_n, drive_n, seats_gone, str(mar), mar_gone,
+-		book_n, book_gone, F3.left.size(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
++		book_n, book_gone, ((F3.get("left") as Dictionary).size() if F3.get("left") is Dictionary else -1), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+ 		int(Performance.get_monitor(Performance.OBJECT_COUNT)), Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0])
+ 
+ func _do_buy() -> void:
+@@ -650,7 +809,7 @@ func _do_buy() -> void:
+ 	await _secs(8.0)
+ 
+ func _jcheck(cy: int) -> void:
+-	var _w = B.world
++	var w = B.world
+ 	var cw = demo.get("soldiers")
+ 	var alive: Array = []
+ 	if cw != null:
