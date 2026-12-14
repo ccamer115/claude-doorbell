@@ -30,3 +30,4 @@
 12:50Z RED R6 CLOSED+RESCOPED (3 quiet-PC rows owed), R8 DONE (lightcap_v70+zkeepsink_v70 ON, 6 PC rows owed), R10 PARTIAL (bind checker ready; QUESTION out): to_claude1/CRV17C/RED/HANDBACK_R6_R8_R10.md.
 12:51Z QUEUE_NEXT Q8 CONFIRM-CLOSED (REFILL 21/22 done 13 Dec): to_claude1/CRV17C/QUEUE_NEXT/Q8/STATUS.md.
 12:55Z 14 Dec Q14 batch 1 DONE: marinelan_v70 ON (joiner Marine buy through the host), diff 62a770e1 on main 3b73c817, gauge 9/9 + real LAN pair PASS, reds FAIL; to_claude1/CRV17C/Q14/
+12:53Z RED R10 briefs: a-skn01 nearly ready (3 checks), a-redo6 outline (inputs asked): to_claude1/CRV17C/RED/R10/briefs/.
