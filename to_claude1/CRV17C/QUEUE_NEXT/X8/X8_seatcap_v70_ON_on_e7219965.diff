@@ -1,0 +1,170 @@
+diff --git a/data/v70/seatcap.json b/data/v70/seatcap.json
+new file mode 100644
+index 00000000..e625c337
+--- /dev/null
++++ b/data/v70/seatcap.json
+@@ -0,0 +1,6 @@
++{
++  "flags": {
++    "seatcap_v70": true
++  },
++  "_note": "V70 SEATCAP (CRV-03 quick win 7): data/v67/net.json max_players counts friends; the host's seat is added on top (6 friends + host = 7). REACH_NET_MAX_PLAYERS still means total players. env REACH_SEATCAP_V70=off = the old cap (host counted, 5 friends)."
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c547fdde..83b8b674 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -8924,6 +8924,15 @@
+    "files": [
+     "data/v70/survpick.json"
+    ]
++  },
++  "seatcap_v70": {
++   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/seatcap.json"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index 8d5b2d23..2a38525e 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -95,7 +95,7 @@ func max_players_cap() -> int:
+ 	var env := OS.get_environment("REACH_NET_MAX_PLAYERS").strip_edges()
+ 	if env.is_valid_int():
+ 		return clampi(int(env), 2, 32)
+-	return clampi(int(L.value("max_players", 6)), 2, 32)
++	return clampi(int(L.value("max_players", 6)) + int(load("res://fps/v70/seatcap/seatcap.gd").host_seat()), 2, 32)   # V70 SEATCAP: data max_players = friends, + the host's own seat (off: + 0, the host took a friend's seat)
+ 
+ 
+ func start_host(p_port: int) -> bool:
+diff --git a/fps/v70/seatcap/seatcap.gd b/fps/v70/seatcap/seatcap.gd
+new file mode 100644
+index 00000000..3a9e69a9
+--- /dev/null
++++ b/fps/v70/seatcap/seatcap.gd
+@@ -0,0 +1,29 @@
++## V70 SEATCAP (seatcap_v70, CRV-03 quick win 7; Gemini risk #1 / Astra "the stock host still refuses the sixth friend").
++## Before: data/v67/net.json max_players 6 was the cap on the WHOLE roster, and the host claims roster[1], so a stock SURVIVAL_HOST.bat
++## (no REACH_NET_MAX_PLAYERS) took only 5 friends: the 6th friend got "game is full (6/6 players)".
++## On: the data value max_players counts FRIENDS (joiners); the host's own seat is added on top, so the stock cap is 6 friends + host = 7
++## players. An explicit REACH_NET_MAX_PLAYERS (bats, gauges) still means total players, as before. Default ON in data/v70/seatcap.json;
++## env REACH_SEATCAP_V70=off wins (= the old cap). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/seatcap.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SEATCAP_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("seatcap_v70", false)) else 0
++	return _v == 1
++
++## seats the host adds on top of the data value (on: 1, the host's own; off: 0, the host is inside max_players)
++static func host_seat() -> int:
++	return 1 if on() else 0
+diff --git a/tests/v70seatcap/ri_seatcap.gd b/tests/v70seatcap/ri_seatcap.gd
+new file mode 100644
+index 00000000..43bd2be3
+--- /dev/null
++++ b/tests/v70seatcap/ri_seatcap.gd
+@@ -0,0 +1,84 @@
++extends SceneTree
++## V70 SEATCAP gauge (CRV-03 quick win 7; Gemini risk #1, Astra "the stock host still refuses the sixth friend"). One process, no game,
++## real ENet on localhost: a real host session (session.gd start_host, stock data, NO REACH_NET_MAX_PLAYERS, as SURVIVAL_HOST.bat) and
++## seven real joiner sessions (session.gd start_join), each with its own name, joined one after the other.
++## Rows:
++##   SC-1  friends 1..6 are all welcomed                         (the 6th friend is the row the review names)
++##   SC-2  the host's roster reaches 7 (host + 6 friends)
++##   SC-3  a 7th friend is still refused ("game is full (7/7 players)"), so the cap still holds
++##   SC-4  the beacon/cap number the host shows is 7
++## PASS = all four. Red control: REACH_SEATCAP_V70=off -> the 6th friend is refused "game is full (6/6 players)" (SC-1, SC-2, SC-4 fail).
++##   godot --headless --path . -s res://tests/v70seatcap/ri_seatcap.gd      (red: REACH_SEATCAP_V70=off in the env)
++## Exit 0 = PASS, 1 = FAIL. Fiction: a video game. Test code only.
++
++const HOST_PORT := 24830
++const FRIENDS := 7
++
++var host: Node
++var joiners: Array = []
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_NET_MAX_PLAYERS", "")   # stock cap from data, as the shipped host bat
++	OS.set_environment("REACH_NET_NAME_V67", "HostGauge")
++	_run.call_deferred()
++
++
++func _secs(t: float) -> void:
++	await create_timer(t, true).timeout
++
++
++func _run() -> void:
++	var SC = load("res://fps/v70/seatcap/seatcap.gd")
++	host = load("res://fps/v67/net/session.gd").new()
++	host.name = "HostSession"
++	root.add_child(host)
++	if not host.start_host(HOST_PORT):
++		print("SEATCAP RESULT FAIL: could not host on %d" % HOST_PORT)
++		quit(1)
++		return
++	var cap := int(host.max_players_cap())
++	var welcomed := []
++	var refused := {}
++	for i in range(1, FRIENDS + 1):
++		OS.set_environment("REACH_NET_NAME_V67", "Friend%d" % i)
++		var s: Node = load("res://fps/v67/net/session.gd").new()
++		s.name = "Friend%d" % i
++		root.add_child(s)
++		joiners.append(s)
++		s.start_join("127.0.0.1:%d" % HOST_PORT)
++		var t0 := Time.get_ticks_msec()
++		while Time.get_ticks_msec() - t0 < 6000:
++			if int(s.my_id) != 0:
++				break
++			if String(s.refused_why) != "":
++				break
++			await _secs(0.05)
++		if int(s.my_id) != 0:
++			welcomed.append(i)
++			print("SEATCAP friend %d welcomed (host roster %d)" % [i, host.roster.size()])
++		else:
++			refused[i] = String(s.refused_why) if String(s.refused_why) != "" else "<no answer>"
++			print("SEATCAP friend %d refused: %s" % [i, refused[i]])
++			s.stop()   # stop its early rejoin loop
++		await _secs(0.3)
++	var roster_n: int = host.roster.size()
++	var rows := []
++	var r1 := welcomed.size() >= 6 and welcomed.slice(0, 6) == [1, 2, 3, 4, 5, 6]
++	rows.append(["SC-1 friends 1..6 welcomed", r1, "welcomed %s" % str(welcomed)])
++	rows.append(["SC-2 host roster 7", roster_n == 7, "roster %d" % roster_n])
++	var r3 := refused.has(7) and String(refused[7]).contains("full")
++	rows.append(["SC-3 7th friend refused (full)", r3, "friend 7: %s" % str(refused.get(7, "welcomed"))])
++	rows.append(["SC-4 cap shown 7", cap == 7, "cap %d" % cap])
++	var bad := []
++	for r in rows:
++		print("SEATCAP %s %s: %s" % [r[0], "OK" if r[1] else "FAIL", r[2]])
++		if not r[1]:
++			bad.append(String(r[0]).split(" ")[0])
++	print("SEATCAP switch %s" % ("on" if SC.on() else "off"))
++	print("SEATCAP RESULT %s" % ("PASS" if bad.is_empty() else "FAIL " + ", ".join(bad)))
++	for s in joiners:
++		s.stop()
++	host.stop()
++	await _secs(0.3)
++	quit(0 if bad.is_empty() else 1)

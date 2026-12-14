@@ -1,0 +1,136 @@
+diff --git a/data/v70/rockvar.json b/data/v70/rockvar.json
+index ae61091f..36a9551f 100644
+--- a/data/v70/rockvar.json
++++ b/data/v70/rockvar.json
+@@ -1,5 +1,5 @@
+ {
+- "_comment": "V70 ROCKVAR (TERRAIN S2, J-20261214-22): per-rock variety for the boulders and outcrops (CRV17C L5 audit: 97.6 % of the 27,527 Rim rocks are 3 boulder meshes at one fixed size, upright, yaw only; 40 % have a same-mesh twin within 10 m). ON: each rock gets a seeded (from its spot) uniform scale, a tilt and a bury depth, the same on the drawn rock and its collision body; same-mesh twins within twin_m are pushed apart in scale (>= twin_ds) and tilt direction. Cliffs keep their transform. Placement spots, count and meshes are unchanged. Costa 14 Dec 02:08Z: default ON. PLAY_SAFE.bat: REACH_ROCKVAR_V70=off (= today's transforms, yaw only). Env wins. Values GUESS (Costa's eye). Fiction: a video game. 14 Dec evening: data stays OFF (PC lander): rockvar_gauge RV-MATCH FAILs on this PC (with ftkkit ON 492 of 511 collision bodies round the 4 spots differ from their drawn rock; with ftkkit off 5 differ), so what you see is not what you hit; RV-VARY/TWIN/FLOAT PASS, red FAILs. Flip after RV-MATCH passes.",
+- "flags": {"rockvar_v70": false},
++ "_comment": "V70 ROCKVAR (TERRAIN S2, J-20261214-22): per-rock variety for the boulders and outcrops (CRV17C L5 audit: 97.6 % of the 27,527 Rim rocks are 3 boulder meshes at one fixed size, upright, yaw only; 40 % have a same-mesh twin within 10 m). ON: each rock gets a seeded (from its spot) uniform scale, a tilt and a bury depth, the same on the drawn rock and its collision body; same-mesh twins within twin_m are pushed apart in scale (>= twin_ds) and tilt direction. Cliffs keep their transform. Placement spots, count and meshes are unchanged. Costa 14 Dec 02:08Z: default ON. PLAY_SAFE.bat: REACH_ROCKVAR_V70=off (= today's transforms, yaw only). Env wins. Values GUESS (Costa's eye). Fiction: a video game. 14 Dec evening: data stays OFF (PC lander): rockvar_gauge RV-MATCH FAILs on this PC (with ftkkit ON 492 of 511 collision bodies round the 4 spots differ from their drawn rock; with ftkkit off 5 differ), so what you see is not what you hit; RV-VARY/TWIN/FLOAT PASS, red FAILs. Flip after RV-MATCH passes. W10/X2 (Claude2 cloud, 14 Dec ~20:55Z, e7219965): RV-MATCH was a gauge bug, not a rock bug: FTK pieces carry their fit scale (ftk_s) x rockvar scale inside the shape points, the old check read cs.scale (1) and the DFB glb node, so every FTK body read as different. Gauge now uses the row's real scale and source node and adds a point-by-point geometry check (body trimesh faces vs drawn LOD0 faces in the world); ftkkit trimesh bodies also take the LOD0 node transform (identity today: same bodies). Cloud (stand-in kit, xvfb opengl3): ON PASS 506 bodies (487 FTK), 0 off, worst 1.9 mm; reds FAIL: REACH_ROCKVAR_V70=off (VARY/TWIN), REACH_FTKKIT_CONTROL=shift (487 off, 1.0 m), offset kit + REACH_FTKKIT_CONTROL=nosrcxf (487 off, 1.94 m). DATA ON. PC row owed: rockvar_gauge.gd on the real kit (needs a real renderer: headless returns identity instance transforms).",
++ "flags": {"rockvar_v70": true},
+  "values": {"scale_min": 0.75, "scale_max": 1.3, "tilt_max_deg": 8.0, "bury_extra_frac": 0.08, "twin_m": 10.0, "twin_ds": 0.2, "twin_tilt_deg": 60.0, "max_size_m": 25.0, "seed": 7070}
+ }
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c547fdde..0e4ee0d0 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -5517,7 +5517,7 @@
+   "rockvar_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+-   "default": false,
++   "default": true,
+    "expires": 73,
+    "files": [
+     "data/v70/rockvar.json"
+diff --git a/fps/v70/ftkkit/ftkkit.gd b/fps/v70/ftkkit/ftkkit.gd
+index f090e4e2..1db13acc 100644
+--- a/fps/v70/ftkkit/ftkkit.gd
++++ b/fps/v70/ftkkit/ftkkit.gd
+@@ -228,8 +228,12 @@ static func shapes(id: String, sc: float) -> Array:
+ 		if s != null and s.mesh != null:
+ 			var f := s.mesh.get_faces()
+ 			var sh := Vector3(1.0, 0.0, 0.0) if control() == "shift" else Vector3.ZERO
++			# W10/X2 (14 Dec): the drawn rock is row xf x fit scale x the LOD0 node's own transform (desert_game_node), so the faces take that node
++			# transform too. Identity today (the kit has none) = the same bodies as before; a re-exported kit with a node offset no longer puts the
++			# body beside the rock (rockvar gauge RV-MATCH geometry: 1.94 m off on an offset test kit before this line). Gauge red: REACH_FTKKIT_CONTROL=nosrcxf.
++			var nx := s.transform if control() != "nosrcxf" else Transform3D.IDENTITY
+ 			for k in f.size():
+-				f[k] = f[k] * sc + sh
++				f[k] = (nx * f[k]) * sc + sh
+ 			var cc := ConcavePolygonShape3D.new()
+ 			cc.set_faces(f)
+ 			cc.backface_collision = true
+diff --git a/tests/v70rockvar/rockvar_gauge.gd b/tests/v70rockvar/rockvar_gauge.gd
+index 4ac3872a..326e007a 100644
+--- a/tests/v70rockvar/rockvar_gauge.gd
++++ b/tests/v70rockvar/rockvar_gauge.gd
+@@ -7,7 +7,7 @@
+ ##   RV-MATCH  what you see is what you hit: every collision body built round the 4 spots has the drawn instance's spot, tilt and scale
+ ##             (body transform x shape scale = instance transform / the GLB node's, within 1 mm and 0.001).
+ ##   RV-FLOAT  no tilted rock floats: its bury >= the height the tilt lifts its low edge (half footprint x scale x sin tilt).
+-## Red: REACH_ROCKVAR_V70=off -> RV-VARY and RV-TWIN FAIL. Fiction: a video game.
++## Red: REACH_ROCKVAR_V70=off -> RV-VARY and RV-TWIN FAIL. RV-MATCH red: REACH_FTKKIT_CONTROL=shift (FTK bodies 1 m off the drawn rock) -> RV-MATCH FAIL. Fiction: a video game.
+ extends SceneTree
+ 
+ const RV := preload("res://fps/v70/rockvar/rockvar.gd")
+@@ -85,14 +85,21 @@ func _run() -> void:
+ 	var nr: int = dg.rock_list.size()
+ 	_check("RV-TWIN", twin_look < 0.10 * nr, "rocks with a same-mesh rock within 10 m: %d (%.1f %%); with a LOOK-ALIKE one (scale within 0.1, tilt within 3 deg): %d (%.1f %%), need under 10 %%" % [twin_any, 100.0 * twin_any / nr, twin_look, 100.0 * twin_look / nr])
+ 	# RV-MATCH: drawn instances by spot (x, z rounded to 1 cm)
++	# W10/X2 (14 Dec, e7219965): with ftkkit_v70 ON the rock is an FTK piece: drawn = RockVar.xf x FTK fit scale (ftk_s) x the kit's LOD0 node, and
++	# its body carries ftk_s x rockvar scale INSIDE the shape points (not in cs.scale), so the old check (scale = cs.scale) failed 492/511 on the PC
++	# while the rocks matched. Now: (a) the transform check uses each row's real fit scale and source node, and (b) a geometry check puts the
++	# body's own shape points (trimesh faces / hull points) in the world and the drawn mesh's points through the drawn instance: they must coincide.
+ 	var drawn := {}
+ 	for c in dg.find_children("*", "MultiMeshInstance3D", true, false):
+ 		var mmi := c as MultiMeshInstance3D
++		if mmi.has_meta("rockfar_far"):   # a far twin (low-tri copy): not the rock you walk into
++			continue
+ 		for i in mmi.multimesh.instance_count:
+ 			var t: Transform3D = mmi.global_transform * mmi.multimesh.get_instance_transform(i)
+-			drawn["%d|%d" % [roundi(t.origin.x * 10.0), roundi(t.origin.z * 10.0)]] = t
++			drawn["%d|%d" % [roundi(t.origin.x * 10.0), roundi(t.origin.z * 10.0)]] = [t, mmi.multimesh.mesh]
++	var FTK = load("res://fps/v70/ftkkit/ftkkit.gd")
+ 	var src_of := {}
+-	var bodies := 0; var bad := 0; var first_bad := ""
++	var bodies := 0; var bad := 0; var first_bad := ""; var nftk := 0; var geo_rows := 0; var geo_bad := 0; var geo_worst := 0.0
+ 	for spot in [Vector3(0, 40, -300), Vector3(400, 40, 0), Vector3(-700, 40, 700), Vector3(1414, 40, 1414)]:
+ 		pl.global_position = spot
+ 		dg._rock_bodies()
+@@ -100,24 +107,46 @@ func _run() -> void:
+ 			var b: StaticBody3D = dg.rock_bodies[i]
+ 			var r: Dictionary = dg.rock_list[i]
+ 			var mesh := String(r["mesh"])
++			var ftk: bool = FTK.is_ftk(mesh)
+ 			if not src_of.has(mesh):
+-				var ps := load("res://assets/candidates/astra/dfb01_r1/%s.glb" % mesh) as PackedScene
+-				var inst := ps.instantiate() if ps != null else null
+-				var mis: Array = inst.find_children("*", "MeshInstance3D", true, false) if inst != null else []
+-				src_of[mesh] = (mis[0] as MeshInstance3D).transform if not mis.is_empty() else Transform3D()
+-				if inst != null: inst.free()
++				if ftk:
++					var fs = FTK.src(FTK.id_of(mesh))
++					src_of[mesh] = (fs as MeshInstance3D).transform if fs != null else Transform3D()
++				else:
++					var ps := load("res://assets/candidates/astra/dfb01_r1/%s.glb" % mesh) as PackedScene
++					var inst := ps.instantiate() if ps != null else null
++					var mis: Array = inst.find_children("*", "MeshInstance3D", true, false) if inst != null else []
++					src_of[mesh] = (mis[0] as MeshInstance3D).transform if not mis.is_empty() else Transform3D()
++					if inst != null: inst.free()
+ 			var cs := b.get_child(0) as CollisionShape3D
+-			var want: Transform3D = b.global_transform * Transform3D(Basis.from_scale(Vector3.ONE * cs.scale.x / _base_scale(cs, mesh)), Vector3.ZERO) * (src_of[mesh] as Transform3D)
+-			var t0x: Transform3D = RV.xf(r) * (src_of[mesh] as Transform3D)
++			var fit := float(r.get("ftk_s", 1.0)) if ftk else 1.0
++			var sc := (fit * RV.scale_of(r)) if ftk else (cs.scale.x / _base_scale(cs, mesh))   # FTK: the scale lives in the shape points
++			var want: Transform3D = b.global_transform * Transform3D(Basis.from_scale(Vector3.ONE * sc), Vector3.ZERO) * (src_of[mesh] as Transform3D)
++			var t0x: Transform3D = RV.xf(r) * Transform3D(Basis.from_scale(Vector3.ONE * fit), Vector3.ZERO) * (src_of[mesh] as Transform3D)
+ 			var key := "%d|%d" % [roundi(t0x.origin.x * 10.0), roundi(t0x.origin.z * 10.0)]
+ 			bodies += 1
+-			var got = drawn.get(key)
++			if ftk: nftk += 1
++			var dg_row = drawn.get(key)
++			var got = dg_row[0] if dg_row != null else null
+ 			var ok: bool = got != null and (got as Transform3D).origin.distance_to(want.origin) < 0.001 and ((got as Transform3D).basis.x - want.basis.x).length() < 0.001 \
+ 				and ((got as Transform3D).basis.y - want.basis.y).length() < 0.001 and ((got as Transform3D).basis.z - want.basis.z).length() < 0.001
++			# geometry: a trimesh body's faces are the drawn LOD0 faces (x scale); put both in the world and compare point by point
++			if ok and cs.shape is ConcavePolygonShape3D and dg_row != null and dg_row[1] != null:
++				geo_rows += 1
++				var bf: PackedVector3Array = (cs.shape as ConcavePolygonShape3D).get_faces()
++				var df: PackedVector3Array = (dg_row[1] as Mesh).get_faces()
++				var bw: Transform3D = b.global_transform * cs.transform
++				var worst := 0.0 if bf.size() == df.size() else INF
++				if bf.size() == df.size():
++					for k in range(0, bf.size(), maxi(1, bf.size() / 40)):
++						worst = maxf(worst, (bw * bf[k]).distance_to((got as Transform3D) * df[k]))
++				geo_worst = maxf(geo_worst, worst)
++				if worst > 0.005:   # 5 mm: float noise at 1.4 km world coordinates is ~2 mm
++					geo_bad += 1; ok = false
+ 			if not ok:
+ 				bad += 1
+ 				if first_bad == "": first_bad = "%s at %s drawn %s body %s" % [mesh, key, str(got), str(want)]
+-	_check("RV-MATCH", bodies > 50 and bad == 0, "%d collision bodies round 4 spots, %d differ from their drawn rock %s" % [bodies, bad, first_bad])
++	_check("RV-MATCH", bodies > 50 and bad == 0, "%d collision bodies round 4 spots (%d FTK pieces), %d differ from their drawn rock; geometry: %d trimesh bodies point-checked, %d off, worst %.4f m %s" % [bodies, nftk, bad, geo_rows, geo_bad, geo_worst, first_bad])
+ 	var fl := 0; var nt := 0
+ 	for r in dg.rock_list:
+ 		if not r.has("rv70") or not RV.on(): continue

@@ -1,0 +1,201 @@
+diff --git a/native/NATIVE_STAMP.json b/native/NATIVE_STAMP.json
+new file mode 100644
+index 00000000..87547f92
+--- /dev/null
++++ b/native/NATIVE_STAMP.json
+@@ -0,0 +1,22 @@
++{
++ "_note": "V70 NATIVESTAMP: which binaries were built from which native/ source. Rewrite with native_stamp.py stamp after every native build.",
++ "libs": {
++  "reach_sight": {
++   "bin": {
++    "reach_sight.linux.template_debug.x86_64.so": "3cd74e01bddff16edbf433e3ff8e9bc5ad5d638fa66a3d15abda7dd693a380f1",
++    "reach_sight.windows.template_debug.x86_64.dll": "039a341b418bed67c9e679f422761e95d8adce5767475aaa8f23b94d0b462334",
++    "reach_sight.windows.template_release.x86_64.dll": "fa687ad7b86b9a3eeac2e9c49d9e16d05c8383cc7d78fc536985177c6d1abbb1"
++   },
++   "src_sha": "5720893bc1cebe99a8917bf5196f1b15548b4d047156c5f72e3512ec5db8ef3b",
++   "version": "reach_sight 1.2"
++  },
++  "reach_soldier": {
++   "bin": {
++    "reach_soldier.windows.template_debug.x86_64.dll": "0c0f1ece62a80cbfe90d749befb39c874c2ff9d5c8fea0a3d33c4f91a81bc421",
++    "reach_soldier.windows.template_release.x86_64.dll": "12bea2b0d6d97104466803be34f0b72a9ac8aebf02c91bca21df97cb27627263"
++   },
++   "src_sha": "6b4cfe9beabae1c61a55a76c9029a9337a7bd0abd0f464c68e6cc955c525ede6",
++   "version": "reach_soldier 0.4"
++  }
++ }
++}
+\ No newline at end of file
+diff --git a/tools/v70/nativestamp/native_stamp.py b/tools/v70/nativestamp/native_stamp.py
+new file mode 100644
+index 00000000..1f7ebe9d
+--- /dev/null
++++ b/tools/v70/nativestamp/native_stamp.py
+@@ -0,0 +1,166 @@
++#!/usr/bin/env python3
++"""V70 NATIVESTAMP (CRV-03 quick win 1; Gemini line 6/17 "G19 shipped unrebuilt Windows reach_sight 1.0 DLLs"). Fiction: a video game.
++
++The DLLs in bin/ are gitignored, so nothing tied them to native/ source: G19 shipped reach_sight 1.0 while the source said 1.1.
++native/NATIVE_STAMP.json now records, per library, the sha256 of its source (src/ + SConstruct) and the sha256 of every binary built from it.
++
++  python -I tools/v70/nativestamp/native_stamp.py check  <game dir> [--libs reach_sight,...] [--allow-missing]
++        RED (exit 1) when, for a library:
++          - its source sha is not the stamped one (source changed, binaries not rebuilt/restamped);
++          - a binary in bin/ is not the stamped sha for its name (stale or foreign DLL, the G19 case);
++          - the source names a version ("reach_sight 1.1 (...") that the binary does not carry;
++          - a stamped binary is missing from bin/ (--allow-missing turns that into a note: cloud trees have no DLLs).
++        GREEN (exit 0) otherwise. One line per library: NATIVESTAMP <lib> GREEN|RED <why>.
++  python -I tools/v70/nativestamp/native_stamp.py stamp  <game dir> <lib> <binary>...   after a build: record the source sha + these binaries
++  python -I tools/v70/nativestamp/native_stamp.py selftest                                 reds seen failing (1.0 DLL vs 1.1 source, edited source, missing)
++For rule_checks.py: run `check <cut dir's source tree>` against the cut's bin/ (see README) and treat exit 1 as RED. env REACH_NATIVESTAMP_V70=off
++makes check print the lines but exit 0 (the old behaviour: nothing checked).
++"""
++import hashlib, json, os, re, shutil, sys, tempfile
++
++STAMP = os.path.join("native", "NATIVE_STAMP.json")
++
++
++def sha_file(p):
++    h = hashlib.sha256()
++    with open(p, "rb") as f:
++        for b in iter(lambda: f.read(1 << 20), b""):
++            h.update(b)
++    return h.hexdigest()
++
++
++def src_files(game, lib):
++    d = os.path.join(game, "native", lib)
++    out = []
++    for root, _, files in os.walk(os.path.join(d, "src")):
++        for f in files:
++            if f.endswith((".cpp", ".h", ".hpp", ".c", ".inc")):
++                out.append(os.path.join(root, f))
++    if os.path.isfile(os.path.join(d, "SConstruct")):
++        out.append(os.path.join(d, "SConstruct"))
++    return sorted(out)
++
++
++def src_sha(game, lib):
++    h = hashlib.sha256()
++    for p in src_files(game, lib):
++        rel = os.path.relpath(p, game).replace("\\", "/")
++        data = open(p, "rb").read().replace(b"\r\n", b"\n")   # a Windows checkout and a Linux one give the same sha
++        h.update(rel.encode() + b"\0" + hashlib.sha256(data).digest())
++    return h.hexdigest()
++
++
++def src_version(game, lib):
++    for p in src_files(game, lib):
++        m = re.search(r'String\("(%s [0-9][0-9.]*) ' % re.escape(lib), open(p, encoding="utf-8", errors="replace").read())
++        if m:
++            return m.group(1)
++    return ""
++
++
++def load(game):
++    p = os.path.join(game, STAMP)
++    return json.load(open(p, encoding="utf-8")) if os.path.isfile(p) else {"libs": {}}
++
++
++def check(game, libs=None, allow_missing=False):
++    st = load(game)
++    names = libs or sorted(st.get("libs", {}))
++    if not names:
++        print("NATIVESTAMP RED no %s" % STAMP)
++        return False
++    ok_all = True
++    for lib in names:
++        row = st.get("libs", {}).get(lib)
++        why = []
++        if row is None:
++            why.append("not stamped")
++        else:
++            now = src_sha(game, lib)
++            if now != row.get("src_sha"):
++                why.append("source %s != stamped %s (rebuild + stamp)" % (now[:12], str(row.get("src_sha"))[:12]))
++            ver = src_version(game, lib)
++            seen = 0
++            for name, want in sorted(row.get("bin", {}).items()):
++                p = os.path.join(game, "bin", name)
++                if not os.path.isfile(p):
++                    if not allow_missing:
++                        why.append("%s missing" % name)
++                    continue
++                seen += 1
++                got = sha_file(p)
++                if got != want:
++                    why.append("%s sha %s is not the stamped %s (stale/foreign binary)" % (name, got[:12], want[:12]))
++                if ver and ver.encode() not in open(p, "rb").read():
++                    why.append("%s does not carry '%s' (source version)" % (name, ver))
++            for f in sorted(os.listdir(os.path.join(game, "bin")) if os.path.isdir(os.path.join(game, "bin")) else []):
++                if f.startswith(lib + ".") and f.endswith((".dll", ".so")) and f not in row.get("bin", {}):
++                    why.append("%s in bin/ is not stamped" % f)
++        ok = not why
++        ok_all &= ok
++        print("NATIVESTAMP %s %s %s" % (lib, "GREEN" if ok else "RED", "; ".join(why) if why else "source %s, %d binaries match" % (row["src_sha"][:12], seen)))
++    return ok_all
++
++
++def stamp(game, lib, bins):
++    st = load(game)
++    st.setdefault("libs", {})[lib] = {"src_sha": src_sha(game, lib), "version": src_version(game, lib),
++                                     "bin": {os.path.basename(b): sha_file(b) for b in bins}}
++    st["_note"] = "V70 NATIVESTAMP: which binaries were built from which native/ source. Rewrite with native_stamp.py stamp after every native build."
++    json.dump(st, open(os.path.join(game, STAMP), "w", encoding="utf-8", newline="\n"), indent=1, sort_keys=True)
++    print("NATIVESTAMP stamped %s: source %s, %d binaries" % (lib, st["libs"][lib]["src_sha"][:12], len(bins)))
++
++
++def selftest():
++    t = tempfile.mkdtemp(prefix="nstamp_")
++    try:
++        os.makedirs(os.path.join(t, "native", "reach_x", "src"))
++        os.makedirs(os.path.join(t, "bin"))
++        src = os.path.join(t, "native", "reach_x", "src", "x.cpp")
++        open(src, "w").write('String X::version() const { return String("reach_x 1.1 (cast fix)"); }\n')
++        dll = os.path.join(t, "bin", "reach_x.windows.template_release.x86_64.dll")
++        open(dll, "wb").write(b"MZ..reach_x 1.1 (cast fix)..")
++        stamp(t, "reach_x", [dll])
++        assert check(t), "fresh stamp must be green"
++        open(dll, "wb").write(b"MZ..reach_x 1.0 (old)..")
++        assert not check(t), "1.0 binary vs 1.1 source"
++        print("red as meant: stale 1.0 DLL (the G19 case)")
++        open(dll, "wb").write(b"MZ..reach_x 1.1 (cast fix)..")
++        assert check(t)
++        open(src, "a").write("// edit\n")
++        assert not check(t), "edited source"
++        print("red as meant: source changed, DLL not rebuilt")
++        stamp(t, "reach_x", [dll])
++        os.remove(dll)
++        assert not check(t), "missing"
++        assert check(t, allow_missing=True)
++        print("red as meant: stamped DLL missing (note only with --allow-missing)")
++        open(dll, "wb").write(b"MZ..reach_x 1.1 (cast fix)..")
++        open(os.path.join(t, "bin", "reach_x.windows.template_debug.x86_64.dll"), "wb").write(b"MZ")
++        assert not check(t), "unstamped extra"
++        print("red as meant: an unstamped DLL beside it")
++        print("SELFTEST GREEN")
++    finally:
++        shutil.rmtree(t, ignore_errors=True)
++
++
++def main(a):
++    if a[:1] == ["selftest"]:
++        return selftest()
++    if len(a) >= 2 and a[0] == "check":
++        libs = a[a.index("--libs") + 1].split(",") if "--libs" in a else None
++        ok = check(a[1], libs, "--allow-missing" in a)
++        if os.environ.get("REACH_NATIVESTAMP_V70", "").strip().lower() in ("off", "0", "false"):
++            print("NATIVESTAMP off (REACH_NATIVESTAMP_V70=off): not enforced")
++            return 0
++        print("NATIVESTAMP RESULT %s" % ("GREEN" if ok else "RED"))
++        return 0 if ok else 1
++    if len(a) >= 4 and a[0] == "stamp":
++        stamp(a[1], a[2], a[3:])
++        return 0
++    print(__doc__)
++    return 2
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]) or 0)

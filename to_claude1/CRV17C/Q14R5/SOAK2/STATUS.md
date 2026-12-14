@@ -1,0 +1,2 @@
+# SOAK2 STATUS (20:50Z)
+DONE (cloud). Memory about 4 MB/min after warm-up, no leak signature. No script errors beyond rig noise. The host squad now spawns and its tracks grow past 4 min, but the Marines fall below the world. Arm 1: the 1 km nav snap, fixed by FF3's snapfix (far_snaps 4). Arm 2: they spawn at the landing site 5.6 km from the respawned host and fall again while walking (tiles only near watched bodies, maybe cloud-only). Owed: PC row; design call on the squad returning to the player on respawn.

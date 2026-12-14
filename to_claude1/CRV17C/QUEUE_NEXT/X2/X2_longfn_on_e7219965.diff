@@ -1,0 +1,230 @@
+diff --git a/fps/v70/chingun/chingun.gd b/fps/v70/chingun/chingun.gd
+index c2fbcbe7..0903fd39 100644
+--- a/fps/v70/chingun/chingun.gd
++++ b/fps/v70/chingun/chingun.gd
+@@ -408,35 +408,51 @@ static func ai_tick(b, r: Dictionary, dt: float) -> void:
+ 		stats.ai_out_of_arc = int(stats.ai_out_of_arc) + 1
+ 		return
+ 	(c as Object).set_meta(AI_META, Time.get_ticks_msec())
++	if _ai_fire(c, g, at, tgt, dir, dt):
++		stats.ai_rounds = int(stats.ai_rounds) + 1
++
++
++## ai_tick step: fire one round at tgt if the gun is ready (U5/X2 split; same steps, same order). true = a round went out.
++static func _ai_fire(c, g: Dictionary, at: Vector3, tgt: Vector3, dir: Vector3, dt: float) -> bool:
+ 	var game = _game_of(c)
+ 	if game == null:
+-		return
++		return false
+ 	var id := _id(c)
+ 	var cfg := _cfg(id)
+ 	if id == "vulture":
+-		var VG = load(VG_PATH)
+-		VG.make_assets()
+-		var vs: Dictionary = VG._st(c)
+-		VG._slew(c, vs, tgt, dt)   # the turret turns at its own slew rate (smooth)
+-		if float(g.cd) > 0.0:
+-			return
+-		var bore: Vector3 = VG._bore(c, vs)
+-		if bore.dot(dir) < cos(deg_to_rad(float(cfg.get("ai_bore_deg", 6.0)))):
+-			return   # not on him yet
+-		g.cd = 1.0 / maxf(0.5, VG.v("cannon_rate") * float(cfg.get("ai_rate_x", 0.8)))
+-		g.side = int(g.side) + 1
+-		VG._round(game.combat, c, vs, at, _spread(bore.slerp(dir, 0.5).normalized(), float(cfg.get("ai_spread_deg", 1.2))), false)
+-	else:
+-		if float(g.cd) > 0.0:
+-			return
+-		var CG = load(CG_PATH)
+-		CG.VG.make_assets()
+-		CG._runner(c)
+-		var row: Dictionary = CG.L.row("craftguns", id)
+-		g.cd = 1.0 / maxf(0.5, float(row.get("rate", 6.0)) * float(cfg.get("ai_rate_x", 0.8)))
+-		g.side = int(g.side) + 1
+-		CG._round(game.combat, c, CG._st(c), at, _spread(dir, float(cfg.get("ai_spread_deg", 1.2))), row)
+-	stats.ai_rounds = int(stats.ai_rounds) + 1
++		return _ai_fire_vulture(c, g, game, cfg, at, tgt, dir, dt)
++	return _ai_fire_craftgun(c, g, game, cfg, id, at, dir)
++
++
++## _ai_fire, the Vulture turret: slew, then fire when the bore is on him.
++static func _ai_fire_vulture(c, g: Dictionary, game, cfg: Dictionary, at: Vector3, tgt: Vector3, dir: Vector3, dt: float) -> bool:
++	var VG = load(VG_PATH)
++	VG.make_assets()
++	var vs: Dictionary = VG._st(c)
++	VG._slew(c, vs, tgt, dt)   # the turret turns at its own slew rate (smooth)
++	if float(g.cd) > 0.0:
++		return false
++	var bore: Vector3 = VG._bore(c, vs)
++	if bore.dot(dir) < cos(deg_to_rad(float(cfg.get("ai_bore_deg", 6.0)))):
++		return false   # not on him yet
++	g.cd = 1.0 / maxf(0.5, VG.v("cannon_rate") * float(cfg.get("ai_rate_x", 0.8)))
++	g.side = int(g.side) + 1
++	VG._round(game.combat, c, vs, at, _spread(bore.slerp(dir, 0.5).normalized(), float(cfg.get("ai_spread_deg", 1.2))), false)
++	return true
++
++
++## _ai_fire, a craft gun row (craftguns table).
++static func _ai_fire_craftgun(c, g: Dictionary, game, cfg: Dictionary, id: String, at: Vector3, dir: Vector3) -> bool:
++	if float(g.cd) > 0.0:
++		return false
++	var CG = load(CG_PATH)
++	CG.VG.make_assets()
++	CG._runner(c)
++	var row: Dictionary = CG.L.row("craftguns", id)
++	g.cd = 1.0 / maxf(0.5, float(row.get("rate", 6.0)) * float(cfg.get("ai_rate_x", 0.8)))
++	g.side = int(g.side) + 1
++	CG._round(game.combat, c, CG._st(c), at, _spread(dir, float(cfg.get("ai_spread_deg", 1.2))), row)
++	return true
+ 
+ 
+ static func _game_of(c):
+diff --git a/fps/v70/snapchunk/snapchunk.gd b/fps/v70/snapchunk/snapchunk.gd
+index 733f6a15..d165b829 100644
+--- a/fps/v70/snapchunk/snapchunk.gd
++++ b/fps/v70/snapchunk/snapchunk.gd
+@@ -82,65 +82,79 @@ static func host_send(w, cur: Dictionary, nodelta: bool) -> int:
+ 	var keep := int(w.L.value("hist", 64))
+ 	if w.has_meta("sc_hist_%d" % (int(w.snap_seq) - keep)):
+ 		w.remove_meta("sc_hist_%d" % (int(w.snap_seq) - keep))
+-	var n := parts.size()
+ 	var lim := limit()
+ 	var sent_things := 0
+ 	var cache: Dictionary = {}   # "k:base" -> [bytes, things]: shared by joiners on the same base
+ 	for pid in w.remotes:
+ 		var r: Dictionary = w.remotes[pid]
+-		var acked: Dictionary = r.get("sc_acked", {})
+-		var secs: Array = []   # [k, base, bytes]
+-		for k in n:
+-			var base_seq := int(acked.get(k, 0))
+-			if nodelta or base_seq == 0 or not w.has_meta("sc_hist_%d" % base_seq):
+-				base_seq = 0
+-			var key := "%d:%d" % [k, base_seq]
+-			if not cache.has(key):
+-				var base: Dictionary = {} if base_seq == 0 else (w.get_meta("sc_hist_%d" % base_seq) as Array)[k]
+-				var wb := StreamPeerBuffer.new()
+-				var wc := []
+-				w.C.encode_world(base, parts[k], wb, wc)
+-				cache[key] = [wb.data_array, int(wc[0])]
+-			if base_seq == 0 and not (parts[k] as Dictionary).is_empty():
+-				full_buckets += 1
+-			sent_things += int(cache[key][1])
+-			secs.append([k, base_seq, cache[key][0]])
+-		# pack: fill a datagram while the next section fits; a section bigger than one datagram still goes, alone
+-		var i := 0
+-		while i < secs.size():
+-			var b := StreamPeerBuffer.new()
+-			b.put_u8(T_SNAPPART)
+-			b.put_u32(int(w.snap_seq))
+-			b.put_u32(int(w.tick_n))
+-			b.put_u32(int(w.hist_ms[w.snap_seq]))
+-			b.put_u32(int(r.last_seq))
+-			b.put_u16(int(r.net_id))
+-			var cnt_pos := b.get_position()
+-			b.put_u8(0)
+-			var cnt := 0
+-			var size := HDR
+-			while i < secs.size():
+-				var body: PackedByteArray = secs[i][2]
+-				if cnt > 0 and size + SEC + body.size() > lim:
+-					break
+-				b.put_u8(int(secs[i][0]))
+-				b.put_u32(int(secs[i][1]))
+-				b.put_u16(body.size())
+-				b.put_data(body)
+-				size += SEC + body.size()
+-				cnt += 1
+-				i += 1
+-			var end := b.get_position()
+-			b.seek(cnt_pos)
+-			b.put_u8(cnt)
+-			b.seek(end)
+-			parts_sent += 1
+-			max_dgram = maxi(max_dgram, b.data_array.size())
+-			if b.data_array.size() > lim:
+-				over_parts += 1
+-			w.session.send(int(pid), b.data_array, w.S.CH_SNAP, false)
++		var got := _sections(w, r, parts, nodelta, cache)
++		sent_things += int(got[1])
++		_pack_send(w, int(pid), r, got[0], lim)
+ 	return sent_things
+ 
++## host_send step: one joiner's sections [k, base, bytes], each bucket delta-coded on what he acked (U5/X2 split; same steps, same order).
++## cache ("k:base" -> [bytes, things]) is shared by joiners on the same base. Returns [secs, things].
++static func _sections(w, r: Dictionary, parts: Array, nodelta: bool, cache: Dictionary) -> Array:
++	var n := parts.size()
++	var things := 0
++	var acked: Dictionary = r.get("sc_acked", {})
++	var secs: Array = []   # [k, base, bytes]
++	for k in n:
++		var base_seq := int(acked.get(k, 0))
++		if nodelta or base_seq == 0 or not w.has_meta("sc_hist_%d" % base_seq):
++			base_seq = 0
++		var key := "%d:%d" % [k, base_seq]
++		if not cache.has(key):
++			var base: Dictionary = {} if base_seq == 0 else (w.get_meta("sc_hist_%d" % base_seq) as Array)[k]
++			var wb := StreamPeerBuffer.new()
++			var wc := []
++			w.C.encode_world(base, parts[k], wb, wc)
++			cache[key] = [wb.data_array, int(wc[0])]
++		if base_seq == 0 and not (parts[k] as Dictionary).is_empty():
++			full_buckets += 1
++		things += int(cache[key][1])
++		secs.append([k, base_seq, cache[key][0]])
++	return [secs, things]
++
++
++## host_send step: pack one joiner's sections into datagrams and send them (same byte layout as before).
++static func _pack_send(w, pid: int, r: Dictionary, secs: Array, lim: int) -> void:
++	# pack: fill a datagram while the next section fits; a section bigger than one datagram still goes, alone
++	var i := 0
++	while i < secs.size():
++		var b := StreamPeerBuffer.new()
++		b.put_u8(T_SNAPPART)
++		b.put_u32(int(w.snap_seq))
++		b.put_u32(int(w.tick_n))
++		b.put_u32(int(w.hist_ms[w.snap_seq]))
++		b.put_u32(int(r.last_seq))
++		b.put_u16(int(r.net_id))
++		var cnt_pos := b.get_position()
++		b.put_u8(0)
++		var cnt := 0
++		var size := HDR
++		while i < secs.size():
++			var body: PackedByteArray = secs[i][2]
++			if cnt > 0 and size + SEC + body.size() > lim:
++				break
++			b.put_u8(int(secs[i][0]))
++			b.put_u32(int(secs[i][1]))
++			b.put_u16(body.size())
++			b.put_data(body)
++			size += SEC + body.size()
++			cnt += 1
++			i += 1
++		var end := b.get_position()
++		b.seek(cnt_pos)
++		b.put_u8(cnt)
++		b.seek(end)
++		parts_sent += 1
++		max_dgram = maxi(max_dgram, b.data_array.size())
++		if b.data_array.size() > lim:
++			over_parts += 1
++		w.session.send(int(pid), b.data_array, w.S.CH_SNAP, false)
++
++
+ 
+ ## HOST: a joiner's per-bucket acks
+ static func host_ack(w, rm: Dictionary, r) -> void:
+diff --git a/tools/v70/u5scan/u5scan.py b/tools/v70/u5scan/u5scan.py
+index 63c28124..fc8a25f1 100644
+--- a/tools/v70/u5scan/u5scan.py
++++ b/tools/v70/u5scan/u5scan.py
+@@ -21,7 +21,8 @@ STR = re.compile(r'"([^"\\]|\\.)*"')
+ 
+ # U5 splits: function -> most body lines allowed after the split
+ SPLIT_MAX = {('fps/v70/stormwarm/stormwarm.gd', '_spawn'): 30, ('fps/v70/joinhit/joinhit.gd', 'check'): 30,
+-             ('fps/v70/aigren/aigren.gd', 'try_throw'): 30}
++             ('fps/v70/aigren/aigren.gd', 'try_throw'): 30,
++             ('fps/v70/chingun/chingun.gd', 'ai_tick'): 40, ('fps/v70/snapchunk/snapchunk.gd', 'host_send'): 20}   # X2 (refill 8)
+ # U5 named constants: file -> [(const name, a bare-literal fragment that must not come back)]
+ NAMED = {
+     'fps/v70/aigren/aigren.gd': [('HAND_FWD_M', 'forward() * 0.3'), ('STALE_WINDUP_S', 'wu[0]) + 0.5')],
