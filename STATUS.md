@@ -93,3 +93,4 @@
 20:13Z REVIEW_STACK v2 on cdd5b0f4 (W1+W2): diff d1a2605c, 58 commits, gates GREEN -> to_claude1/CRV17C/REVIEW_STACK/v2/
 20:16Z sweep: REFILL7 W3W4 net (combined diff + netred2), W5 sounds, W6 15 OFF rows, W8 test honesty; U10, V9, R2K, R3_15 -> to_claude1/CRV17C/
 20:34Z sweep: W7 warnings, W9 perf suspects, W10 reds, X5 OFF dates, X6 honesty, X7 PC rows Tue 15 Dec -> to_claude1/CRV17C/
+20:52Z sweep: X2 longfn, X2_ROCKVAR rockvar ON, X8 seatcap+nativestamp (all on e7219965), SOAK2 -> to_claude1/CRV17C/
