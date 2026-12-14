@@ -1,0 +1,92 @@
+From fc66fda5091e6e86b0c418cb2550dde26844231f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 15:31:52 +0000
+Subject: [PATCH] R2K triage: radarriders reads possession seat with get()
+ (Kerel KPoss has none); gauge tests/v70r2k
+
+---
+ fps/v66/c1/radarriders.gd     |  2 +-
+ tests/v70r2k/ri_radarseat.gd  | 40 +++++++++++++++++++++++++++++++++++
+ tests/v70r2k/run_radarseat.sh | 10 +++++++++
+ 3 files changed, 51 insertions(+), 1 deletion(-)
+ create mode 100644 tests/v70r2k/ri_radarseat.gd
+ create mode 100755 tests/v70r2k/run_radarseat.sh
+
+diff --git a/fps/v66/c1/radarriders.gd b/fps/v66/c1/radarriders.gd
+index c646ce15..7a258868 100644
+--- a/fps/v66/c1/radarriders.gd
++++ b/fps/v66/c1/radarriders.gd
+@@ -22,7 +22,7 @@ static var stats := {"hidden_own": 0, "folded": 0, "attached_moves": 0}
+ static func filter(radar: Object, game, contacts: Array) -> Array:
+ 	var hosts := {}
+ 	radar.set_meta(META, hosts)
+-	var mine = game.possession.seat if game.get("possession") != null else null
++	var mine = game.possession.get("seat") if game.get("possession") != null else null   # R2K triage (14 Dec): the Kerel possession (KPoss, fps/v58/kerel_arms_v58.gd) has no seat; .seat errored on every radar build (as hudimp.gd:190 found)
+ 	if mine == null and game.get("player") != null:
+ 		mine = SeatDoor.seat_of(game, game.player).get("host")
+ 	var out: Array = []
+diff --git a/tests/v70r2k/ri_radarseat.gd b/tests/v70r2k/ri_radarseat.gd
+new file mode 100644
+index 00000000..7d901f4d
+--- /dev/null
++++ b/tests/v70r2k/ri_radarseat.gd
+@@ -0,0 +1,40 @@
++## R2K triage (14 Dec, cloud): radarriders.filter on the Kerel hall's game (KPoss has no `seat`). Everything here is fiction (a video game).
++## Rows: RS1 Kerel possession (no seat) -> filter returns an Array (before the fix: SCRIPT ERROR, null to the caller, every radar build).
++##       RS2 a possession WITH a seat -> filter still reads it (own-vehicle rider hidden).
++## Red: put `game.possession.seat` back in radarriders.gd:25 -> RS1 FAIL (null + SCRIPT ERROR).
++extends SceneTree
++const RR := preload("res://fps/v66/c1/radarriders.gd")
++const K := preload("res://fps/v58/kerel_arms_v58.gd")
++
++class SeatPoss extends RefCounted:
++	var mode := "SEATED"
++	var seat = null
++
++func _init() -> void:
++	_run.call_deferred()
++
++func _run() -> void:
++	var fails := 0
++	var radar := Node.new()
++	root.add_child(radar)
++	var g = K.KGame.new()
++	root.add_child(g)
++	g.possession = K.KPoss.new()
++	var out = RR.filter(radar, g, [])
++	var ok1: bool = out is Array
++	print("RADARSEAT RS1 kerel KPoss (no seat): %s (result type %d)" % ["PASS" if ok1 else "FAIL", typeof(out)])
++	if not ok1: fails += 1
++	# RS2: possession with a seat; the host is the seat value itself, a rider contact on it is our own and friendly -> hidden
++	var g2 = K.KGame.new()
++	root.add_child(g2)
++	var sp := SeatPoss.new()
++	var host := Node3D.new()
++	root.add_child(host)
++	sp.seat = host
++	g2.possession = sp
++	var out2 = RR.filter(radar, g2, [{"node": null, "friendly": true, "id": 1, "pos": Vector2.ZERO, "seen": true, "spotted": false, "own": false}])
++	var ok2: bool = out2 is Array and (out2 as Array).size() == 1
++	print("RADARSEAT RS2 seated possession reads seat, plain contact kept: %s" % ("PASS" if ok2 else "FAIL"))
++	if not ok2: fails += 1
++	print("RADARSEAT: %s (%d failed)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70r2k/run_radarseat.sh b/tests/v70r2k/run_radarseat.sh
+new file mode 100755
+index 00000000..c73a125e
+--- /dev/null
++++ b/tests/v70r2k/run_radarseat.sh
+@@ -0,0 +1,10 @@
++#!/bin/bash
++# R2K radarriders seat gauge. PASS = RADARSEAT PASS and no SCRIPT ERROR (a script error in filter() does not reach the caller as a failure; Godot carries on).
++# Red: sed 's/possession.get("seat")/possession.seat/' fps/v66/c1/radarriders.gd -> FAIL (1 SCRIPT ERROR on KPoss).
++G=${GODOT:-godot}
++cd "$(dirname "$0")/../.."
++out=$(timeout 120 "$G" --headless --path . -s tests/v70r2k/ri_radarseat.gd 2>&1)
++echo "$out" | grep -E "RADARSEAT|SCRIPT ERROR"
++se=$(echo "$out" | grep -c "SCRIPT ERROR")
++if echo "$out" | grep -q "RADARSEAT: PASS" && [ "$se" = 0 ]; then echo "RADARSEAT-GAUGE: PASS"; exit 0; fi
++echo "RADARSEAT-GAUGE: FAIL (script errors $se)"; exit 1
+-- 
+2.43.0
+

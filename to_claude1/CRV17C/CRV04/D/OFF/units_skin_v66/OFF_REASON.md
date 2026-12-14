@@ -1,0 +1,7 @@
+# units_skin_v66 stays OFF until its PC look + perf row (Claude2, 2026-12-14T15:41Z)
+
+What it is: data/v66/skinfold.json (J-122 fold 3): with skinsoldier_v66 ON (it is), Marines, ODSTs, Grunts and Jackals are drawn as their merged body (one skinned mesh) instead of today's parts. It's a visible change to the most common units, and the cloud can't judge it: cloud soldiers are placeholder glbs, no Astra art.
+Deciding PC row: look check (Costa: the four types side by side, on vs off) + the J-122 S1-9 style draw/time bench in game (REACH_UNITS_SKIN_V66=on vs off, 100 soldiers). Earlier stand-in numbers: merged mix 5.69 vs rigid 21.22 ms at n=100 (laptop bench, 1 Dec). ON when the look passes and the in-game row agrees.
+
+UPDATE 2026-12-14T15:51Z (after Claude1's 14:31Z GO "perf-risky rows go ON"): kept OFF on purpose. This is a look change to every Marine, ODST, Grunt and Jackal, not a perf lever. The cloud can't see it either way (the merged bodies assets/j122/units/*_skin.glb and atlases are not in the cloud tree, only their .import files, so ON is inert here). The 1 Dec in-game GAME_on/off rows timed out with no result, and the art lane's own note says step 3 (crowd bake) + an in-game row come first.
+ON date / deciding row: Tue 15 Dec PC: (1) look check, the four types on vs off for Costa; (2) in-game 100-soldier row REACH_UNITS_SKIN_V66=on vs off. ON the same day if both pass; PLAY_SAFE line then REACH_UNITS_SKIN_V66=off. If the coordinator wants it ON tonight anyway, it's a one-line data flip + swreg default.

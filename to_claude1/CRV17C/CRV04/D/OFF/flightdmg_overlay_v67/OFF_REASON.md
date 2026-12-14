@@ -1,0 +1,4 @@
+# flightdmg_overlay_v67 stays OFF (Claude2, 2026-12-14T15:40Z): it is a developer debug overlay, not a game feature
+
+Reason: fps/v67/flightdmg/flightdmg.gd section 5, "the dev overlay": ON draws an ImmediateMesh (FlightDmgOverlayV67) on every damaged craft with its centre of mass, each engine's thrust arrow and the net torque. That is a tuning aid for flightdmg_v67 (which is ON); showing it to players in the demo would be wrong. OFF is the correct shipped state for good, so it is not switch debt.
+Proposal: move it out of the game data into a dev env (REACH_FLIGHTDMG_OVERLAY=on, read by the same loader), behaviour unchanged, so the data table no longer lists it as an OFF switch. putback_v67.gd force_v66_flightdmg/reset_flightdmg also name it; the retire diff would drop it from those lists. Same shape as Claude1's 14:49Z walkerfeet_nomerge ruling; I'll build it on a go. No PC row needed.

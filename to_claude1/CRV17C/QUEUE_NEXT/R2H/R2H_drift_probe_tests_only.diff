@@ -1,0 +1,277 @@
+diff --git a/tests/v70drift/report.py b/tests/v70drift/report.py
+new file mode 100644
+index 00000000..5f4edd75
+--- /dev/null
++++ b/tests/v70drift/report.py
+@@ -0,0 +1,61 @@
++#!/usr/bin/env python3
++"""R2H drift report from user://drift_samples.json (written by tests/v70drift/ri_drift.gd after every sample), for a run that was
++killed before its own report. Same rules as the probe: least-squares slope per minute after --warm minutes; a row is a LEAK SUSPECT when
++it grew in every one of the last 10 intervals by 20+ in total (static_mb: by 20 MB). Fiction: a video game.
++  python3 tests/v70drift/report.py <drift_samples.json> [--warm=5]
++"""
++import json
++import sys
++
++
++def slope(xs, ys):
++    if len(xs) < 2:
++        return 0.0
++    mx = sum(xs) / len(xs)
++    my = sum(ys) / len(ys)
++    den = sum((a - mx) ** 2 for a in xs)
++    return sum((a - mx) * (b - my) for a, b in zip(xs, ys)) / den if den else 0.0
++
++
++def suspect(ys):
++    if len(ys) < 11:
++        return False
++    t = ys[-11:]
++    return all(t[i + 1] > t[i] for i in range(10)) and t[-1] - t[0] >= 20
++
++
++def main():
++    path = sys.argv[1]
++    warm = 5.0
++    for a in sys.argv[2:]:
++        if a.startswith("--warm="):
++            warm = float(a.split("=", 1)[1])
++    s = json.load(open(path))
++    w = [x for x in s if x["clock_min"] >= warm]
++    xs = [x["clock_min"] for x in w]
++    bad = []
++    print("DRIFT report: %d samples, clock %.1f..%.1f min, warm %.1f" % (len(s), s[0]["clock_min"], s[-1]["clock_min"], warm))
++    for key in ["objects", "nodes", "orphans", "resources", "static_mb", "amalgam_alive"]:
++        ys = [x[key] for x in w]
++        sus = key != "amalgam_alive" and suspect(ys)
++        if sus:
++            bad.append(key)
++        print("DRIFT %-13s first %9.1f last %9.1f slope %+9.2f /min%s" % (key, ys[0], ys[-1], slope(xs, ys), "  LEAK SUSPECT" if sus else ""))
++    for sub in ["groups", "scripts"]:
++        names = set()
++        for x in w:
++            names |= set(x.get(sub, {}))
++        rows = []
++        for n in names:
++            ys = [x.get(sub, {}).get(n, 0) for x in w]
++            rows.append((slope(xs, ys), n, ys[0], ys[-1], suspect(ys)))
++        rows.sort(key=lambda r: -abs(r[0]))
++        for r in rows[:12]:
++            print("DRIFT top %-7s %+8.2f /min  first %5d last %5d  %s%s" % (sub, r[0], r[2], r[3], r[1], "  LEAK SUSPECT" if r[4] else ""))
++            if r[4]:
++                bad.append("%s:%s" % (sub, r[1]))
++    print("DRIFT-CHECK %s%s" % ("FAIL suspects " if bad else "PASS", ", ".join(bad)))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tests/v70drift/ri_drift.gd b/tests/v70drift/ri_drift.gd
+new file mode 100644
+index 00000000..3450c0d6
+--- /dev/null
++++ b/tests/v70drift/ri_drift.gd
+@@ -0,0 +1,204 @@
++extends SceneTree
++## R2H (QUEUE_NEXT refill 2 item H, 14 Dec 2026): node / object drift over a long headless survival run. Report-only gauge.
++## Boots the real game (fps/scenes/main.tscn) on the desert survival row from clock 0, Firebase Command kept alive (REACH_SURVEND_V67=off, the
++## I11 / M6 way), and samples every --every seconds of RUN clock (default 60) up to --mins (default 30):
++##   Performance object / node / orphan node / resource counts, static memory, the Amalgam + Marines alive, and the node count per group and per
++##   script file (a walk of the whole tree).
++## End: least-squares slope per minute (samples after --warm minutes, default 5) for each total, and the 12 groups / scripts that grew most.
++## A row is a LEAK SUSPECT when it grew in every one of the last 10 intervals (never fell) by 20+ in total: a pile that only goes up, while waves
++## come and go. DRIFT-CHECK PASS = no suspect; the verdict is a report, not a ship gate.
++## Red control: REACH_DRIFT_CONTROL=leak, the probe itself adds 3 nodes (group drift_leak) + 2 orphan Nodes per sample: DRIFT-CHECK must FAIL
++## and name drift_leak.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v70drift/ri_drift.gd -- [--mins=30] [--every=60] [--warm=5] [--wall=7000]
++## Every sample is also written to user://drift_samples.json (tests/v70drift/report.py reads it if the run is killed).
++## Fiction: a video game.
++
++const Surv := preload("res://fps/v67/survival/surv.gd")
++const DropInWait := preload("res://tests/v67surv/dropin_wait.gd")
++
++var mins := 30.0
++var every := 60.0
++var warm := 5.0
++var wall_max := 7000.0   ## --wall=S: the watchdog (keep it under any outer timeout so the report still prints)
++var game: Node = null
++var surv: Node = null
++var samples: Array = []
++var leak_orphans: Array = []
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		var s := String(a)
++		if s.begins_with("--mins="):
++			mins = float(s.substr(7))
++		elif s.begins_with("--every="):
++			every = float(s.substr(8))
++		elif s.begins_with("--warm="):
++			warm = float(s.substr(7))
++		elif s.begins_with("--wall="):
++			wall_max = float(s.substr(7))
++	for kv in [["REACH_SURVIVAL_V67", "on"], ["REACH_SURVEND_V67", "off"], ["REACH_SURVIVAL_START_S", "0"]]:
++		if OS.get_environment(kv[0]) == "":
++			OS.set_environment(kv[0], kv[1])
++	create_timer(wall_max).timeout.connect(func():
++		print("DRIFT-CHECK: FAIL (watchdog: ran past %.0f s of wall time)" % wall_max)
++		_report()
++		quit(3))
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	DropInWait.quiet(game)
++	root.add_child(game)
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var LS = load("res://client/v60/loadscreen/loadscreen.gd") if ResourceLoader.exists("res://client/v60/loadscreen/loadscreen.gd") else null
++	for i in 20:
++		await process_frame
++	var w := 0.0
++	while LS != null and LS.active() and w < 180.0:
++		await create_timer(0.5, true, false, true).timeout
++		w += 0.5
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("DRIFT start: ", await DropInWait.clear(self, game))
++	surv = Surv.get_for(game)
++	if surv == null:
++		print("DRIFT-CHECK: FAIL (no survival node)")
++		quit(1)
++		return
++	var leak := OS.get_environment("REACH_DRIFT_CONTROL") == "leak"
++	print("DRIFT run: %.0f min, every %.0f s, warm %.0f min, control '%s', clock %.1f" % [mins, every, warm, "leak" if leak else "", surv.clock])
++	var next := float(surv.clock)
++	var w0 := Time.get_ticks_msec()
++	while float(surv.clock) < mins * 60.0 + 0.5:
++		await physics_frame
++		if float(surv.clock) >= next:
++			if leak:
++				for i in 3:
++					var n := Node.new()
++					n.add_to_group("drift_leak")
++					game.add_child(n)
++				for i in 2:
++					leak_orphans.append(Node.new())
++			_sample((Time.get_ticks_msec() - w0) / 1000.0)
++			next += every
++	_report()
++	for n in leak_orphans:
++		n.free()
++	quit(0)
++
++
++func _walk(n: Node, groups: Dictionary, scripts: Dictionary) -> void:
++	for g in n.get_groups():
++		var gs := String(g)
++		if not gs.begins_with("_"):
++			groups[gs] = int(groups.get(gs, 0)) + 1
++	var sc = n.get_script()
++	if sc is Script and String(sc.resource_path) != "":
++		var p := String(sc.resource_path)
++		scripts[p] = int(scripts.get(p, 0)) + 1
++	for c in n.get_children():
++		_walk(c, groups, scripts)
++
++
++func _sample(wall_s: float) -> void:
++	var groups := {}
++	var scripts := {}
++	_walk(root, groups, scripts)
++	var s := {
++		"clock_min": snappedf(float(surv.clock) / 60.0, 0.01), "wall_s": snappedf(wall_s, 0.1),
++		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
++		"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
++		"orphans": int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
++		"resources": int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
++		"static_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, 0.1),
++		"amalgam_alive": int(surv.alive_cov), "queue": int(surv.queue.size()),
++		"groups": groups, "scripts": scripts}
++	samples.append(s)
++	var f := FileAccess.open("user://drift_samples.json", FileAccess.WRITE)   # every sample, so a killed run can still be read
++	if f != null:
++		f.store_string(JSON.stringify(samples))
++		f.close()
++	print("DRIFT sample %s" % JSON.stringify({"clock_min": s.clock_min, "wall_s": s.wall_s, "objects": s.objects, "nodes": s.nodes,
++		"orphans": s.orphans, "resources": s.resources, "static_mb": s.static_mb, "amalgam_alive": s.amalgam_alive, "queue": s.queue}))
++
++
++static func _slope(xs: Array, ys: Array) -> float:
++	var n := xs.size()
++	if n < 2:
++		return 0.0
++	var mx := 0.0
++	var my := 0.0
++	for i in n:
++		mx += float(xs[i])
++		my += float(ys[i])
++	mx /= n
++	my /= n
++	var sxx := 0.0
++	var sxy := 0.0
++	for i in n:
++		sxx += (float(xs[i]) - mx) * (float(xs[i]) - mx)
++		sxy += (float(xs[i]) - mx) * (float(ys[i]) - my)
++	return sxy / sxx if sxx > 0.0 else 0.0
++
++
++func _series(key: String, sub: String = "") -> Array:
++	var out := []
++	for s in samples:
++		out.append(int((s[sub] as Dictionary).get(key, 0)) if sub != "" else float(s[key]))
++	return out
++
++
++func _suspect(ys: Array) -> bool:
++	var n := ys.size()
++	if n < 11:
++		return false
++	for i in range(n - 10, n):
++		if float(ys[i]) <= float(ys[i - 1]):
++			return false
++	return float(ys[n - 1]) - float(ys[n - 11]) >= 20.0
++
++
++func _report() -> void:
++	if samples.size() < 2:
++		print("DRIFT-CHECK: FAIL (only %d samples)" % samples.size())
++		return
++	var xs := []
++	var idx := []
++	for i in samples.size():
++		if float(samples[i].clock_min) >= warm:
++			xs.append(float(samples[i].clock_min))
++			idx.append(i)
++	for key in ["objects", "nodes", "orphans", "resources", "static_mb", "amalgam_alive"]:
++		var ys := _series(key)
++		var yw := []
++		for i in idx:
++			yw.append(ys[i])
++		print("DRIFT slope %-14s %+9.2f /min (after %.0f min; first %s, last %s, max %s)%s" % [key, _slope(xs, yw), warm, str(ys[0]), str(ys[-1]), str(ys.max()),
++			"  LEAK SUSPECT" if _suspect(ys) else ""])
++	var suspects := []
++	for sub in ["groups", "scripts"]:
++		var names := {}
++		for s in samples:
++			for k in (s[sub] as Dictionary):
++				names[k] = true
++		var rows := []
++		for k in names:
++			var ys := _series(k, sub)
++			var yw := []
++			for i in idx:
++				yw.append(ys[i])
++			var row := {"name": k, "first": ys[0], "last": ys[-1], "max": ys.max(), "slope": _slope(xs, yw), "suspect": _suspect(ys)}
++			rows.append(row)
++			if row.suspect:
++				suspects.append("%s:%s" % [sub, k])
++		rows.sort_custom(func(a, b): return float(a.slope) > float(b.slope))
++		for r in rows.slice(0, 12):
++			print("DRIFT top %-7s %+8.2f /min  first %5d last %5d max %5d  %s%s" % [sub, r.slope, r.first, r.last, r.max, r.name, "  LEAK SUSPECT" if r.suspect else ""])
++	for key in ["objects", "nodes", "orphans"]:
++		if _suspect(_series(key)):
++			suspects.append(key)
++	print("DRIFT-CHECK: %s (%d samples, %.1f min of run clock, %.0f s wall; suspects %s)" % ["PASS" if suspects.is_empty() else "FAIL", samples.size(),
++		float(samples[-1].clock_min), float(samples[-1].wall_s), str(suspects)])
++	var f := FileAccess.open("user://drift_samples.json", FileAccess.WRITE)
++	if f != null:
++		f.store_string(JSON.stringify(samples))

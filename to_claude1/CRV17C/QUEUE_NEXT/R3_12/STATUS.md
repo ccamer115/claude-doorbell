@@ -1,0 +1,1 @@
+2026-12-14 15:54Z R3_12 i71/i94/i93 BLOCKED-needs PC (i71 bfland_v70 diff ON applies clean on fec5a422, unit LAND-TERRAIN/HULL PASS, red off FAIL, needs probe_seraph + hand landing with real Seraph.glb/ground; i93/i94 code on main, PEL93 PASS/red FAIL with pkg GLBs in cloud, PC must certutil air01_r4 + apply93 --dry 'already') -> to_claude1/CRV17C/Q14R3/R3_12/

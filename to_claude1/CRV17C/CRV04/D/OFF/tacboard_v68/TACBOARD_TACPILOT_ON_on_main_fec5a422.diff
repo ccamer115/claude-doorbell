@@ -1,0 +1,115 @@
+diff --git a/data/v68/pt66.json b/data/v68/pt66.json
+index 8848333e..d02a6655 100644
+--- a/data/v68/pt66.json
++++ b/data/v68/pt66.json
+@@ -1,8 +1,8 @@
+ {
+   "_doc": "PT66 (Claude1, 5 Dec 2026): Costa's V66 Drawbridge playtest notes, Claude 1 rows. Read only by fps/v68/pt66/pt66.gd. One switch per note; env REACH_<SWITCH>=on|off wins. All OFF = V67S4e exactly. tacboard_v68 = #100 map Get in a dropship: troop seats, never the pilot seat. Fiction: a video game. tacpilot_v68 = #100 open part: the map's get-in squad boards a dropship the player is flying (its troop seats).",
+   "flags": {
+-    "tacboard_v68": false,
+-    "tacpilot_v68": false
++    "tacboard_v68": true,
++    "tacpilot_v68": true
+   },
+   "values": {}
+ }
+\ No newline at end of file
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 94241e93..4c3a8be3 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -7729,9 +7729,9 @@
+    ]
+   },
+   "tacboard_v68": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
++   "owner": "Claude2 (PT66 #100; OFF backlog flip 14 Dec)",
+    "born": 68,
+-   "default": false,
++   "default": true,
+    "expires": 71,
+    "files": [
+     "data/v68/pt66.json"
+@@ -7783,9 +7783,9 @@
+    ]
+   },
+   "tacpilot_v68": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
++   "owner": "Claude2 (PT66 #100; OFF backlog flip 14 Dec)",
+    "born": 68,
+-   "default": false,
++   "default": true,
+    "expires": 71,
+    "files": [
+     "data/v68/pt66.json"
+diff --git a/tests/v70tacboard/ri_tacboard.gd b/tests/v70tacboard/ri_tacboard.gd
+new file mode 100644
+index 00000000..248adddf
+--- /dev/null
++++ b/tests/v70tacboard/ri_tacboard.gd
+@@ -0,0 +1,65 @@
++extends SceneTree
++## TACBOARD unit gauge (Claude2, 14 Dec 2026, OFF backlog rows tacboard_v68 + tacpilot_v68, Costa playtest #100). Fiction: a video game. Test-only.
++## The REAL fps/v68/pt66/pt66.gd hooks and the REAL fps/v58/squad_v58.gd seat_roles_v66, on a stand-in Pelican node (kind DROPSHIP, actor_id
++## "pelican", a pilot seat + the seat rows the game gives it). The full map order runs in tests/v68pt/d100.gd (needs the PC: in the cloud the
++## squad never walks the 100 m to the craft).
++##   ROLES    tacboard: the seats a squad told to "Get in" the Pelican may be given are troop seats only, never the pilot's (off: pilot first).
++##   FLOWN    tacboard: a Pelican the player flies (occupied, no AI crew) does not refuse the squad with "someone is driving it".
++##   KEEP     tacpilot: a non-squad Marine's boarding job for a troop seat of that flown Pelican is kept (off: dropped on its first decide);
++##            a job for the pilot seat is still dropped.
++## Red: REACH_TACBOARD_V68=off REACH_TACPILOT_V68=off -> all three FAIL.
++## Verdict "TACBOARD-UNIT PASS|FAIL". Run: godot --headless --path . -s res://tests/v70tacboard/ri_tacboard.gd
++const PT := preload("res://fps/v68/pt66/pt66.gd")
++
++
++class SeatStub:
++	extends RefCounted
++	var id: String
++	func _init(i: String) -> void:
++		id = i
++
++
++class CraftStub:
++	extends Node3D
++	var kind := "DROPSHIP"
++	var actor_id := "pelican"
++	var occupied := false
++	var seats: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var bad := 0
++	var v := CraftStub.new()
++	v.name = "PelicanStub"
++	for s in ["pilot", "troop_1", "troop_2"]:
++		v.seats.append(SeatStub.new(s))
++	root.add_child(v)
++	var roles: Array = load("res://fps/v58/squad_v58.gd").seat_roles_v66(v)
++	var pilot_in := false
++	for r in roles:
++		if String(r).begins_with("pilot") or String(r).begins_with("driver"):
++			pilot_in = true
++	var roles_ok := not roles.is_empty() and not pilot_in
++	print("TACBOARD ROLES %s -> %s" % [str(roles), "PASS" if roles_ok else "FAIL"])
++	if not roles_ok:
++		bad += 1
++	v.occupied = true
++	var blocks: bool = PT.driver_blocks(v)
++	print("TACBOARD FLOWN 'someone is driving it' refusal %s -> %s" % [str(blocks), "PASS" if not blocks else "FAIL"])
++	if blocks:
++		bad += 1
++	var marine := Node.new()
++	marine.set("name", "MarineStub")
++	root.add_child(marine)
++	var keep_troop: bool = PT.board_keep(v, marine, {"role": "troop_1"})
++	var keep_pilot: bool = PT.board_keep(v, marine, {"role": "pilot"})
++	var keep_ok := keep_troop and not keep_pilot
++	print("TACBOARD KEEP troop job kept %s, pilot job kept %s -> %s" % [str(keep_troop), str(keep_pilot), "PASS" if keep_ok else "FAIL"])
++	if not keep_ok:
++		bad += 1
++	print("TACBOARD-UNIT %s (%d bad; tacboard %s, tacpilot %s)" % ["PASS" if bad == 0 else "FAIL", bad, str(PT.flag("tacboard_v68")), str(PT.flag("tacpilot_v68"))])
++	quit(0 if bad == 0 else 1)

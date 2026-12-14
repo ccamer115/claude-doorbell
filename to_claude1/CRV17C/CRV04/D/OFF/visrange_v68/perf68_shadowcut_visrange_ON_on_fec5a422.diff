@@ -1,0 +1,118 @@
+diff --git a/data/v68/perf68.json b/data/v68/perf68.json
+index 5fac0b9d..3442ce66 100644
+--- a/data/v68/perf68.json
++++ b/data/v68/perf68.json
+@@ -2,10 +2,10 @@
+   "_doc": "V68 PERF (Claude1 BIG QUEUE 5 Dec 22:54Z, item B; Claude2). Read only by fps/v68/perf68/perf68.gd. Env REACH_<NAME>=on|off wins. Fiction: a video game.",
+   "flags": {
+     "pelmerge_v68": true,
+-    "shadowcut_v68": false,
+-    "visrange_v68": false
++    "shadowcut_v68": true,
++    "visrange_v68": true
+   },
+-  "_flags_doc": "pelmerge_v68: the Drawbridge drawn by its skinned merge (assets/v68/pelmerge/pelican77_merged_fps.tscn, 383 -> 14 draws), damage parts kept as bones, hull part hooks on. shadowcut_v68 / visrange_v68: see values.",
++  "_flags_doc": "pelmerge_v68: the Drawbridge drawn by its skinned merge (assets/v68/pelmerge/pelican77_merged_fps.tscn, 383 -> 14 draws), damage parts kept as bones, hull part hooks on. shadowcut_v68 / visrange_v68: see values. Both ON since 14 Dec 2026 (OFF backlog, Costa rule 14:07Z); gauge tests/v68perf68/g_perf68.gd; PLAY_SAFE: set \"REACH_SHADOWCUT_V68=off\" / set \"REACH_VISRANGE_V68=off\".",
+   "values": {
+     "pelmerge_model": "res://assets/v68/pelmerge/pelican77_merged_fps.tscn",
+     "shadow_cut_m": 60.0,
+diff --git a/tests/v68perf68/g_perf68.gd b/tests/v68perf68/g_perf68.gd
+new file mode 100644
+index 00000000..46787f1f
+--- /dev/null
++++ b/tests/v68perf68/g_perf68.gd
+@@ -0,0 +1,94 @@
++## V68 PERF68 gauge (14 Dec 2026, OFF backlog: shadowcut_v68 + visrange_v68 ship ON). Headless, stand-ins, no game boot. Fiction: a video game.
++##   godot --headless --path . --script res://tests/v68perf68/g_perf68.gd
++## Reads the switches from the shipped data/v68/perf68.json (env REACH_SHADOWCUT_V68 / REACH_VISRANGE_V68 = off is the red).
++## Scene: camera at the origin; dressing boxes: S 2 m at 100 m, B 20 m at 100 m, K 2 m at 100 m with its own range 120 m, N 2 m at 30 m;
++## vehicle V (a RigidBody3D, in game.vehicles) at 200 m; the player on foot.
++##   VIS-SMALL  S gets visibility_range_end = clamp(2 * 40, 250, 2000) = 250
++##   VIS-BIG    B gets clamp(20 * 40, 250, 2000) = 800
++##   VIS-KEEP   K keeps its own nearer 120
++##   VIS-VEH    the vehicle's part is not ranged (0)
++##   CUT-FAR    S (100 m) casts no shadow
++##   CUT-NEAR   N (30 m) still casts
++##   CUT-VEH    V (200 m) casts no shadow
++##   CUT-BACK   S moved to 40 m casts again (back inside shadow_cut_m - 5)
++## Final line PERF68: PASS|FAIL (n).
++extends SceneTree
++
++const P := preload("res://fps/v68/perf68/perf68.gd")
++var fails := 0
++
++
++func _stub(src: String) -> Object:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _box(parent: Node, at: Vector3, size: float, range_end := 0.0) -> MeshInstance3D:
++	var mi := MeshInstance3D.new()
++	var bm := BoxMesh.new()
++	bm.size = Vector3.ONE * size
++	mi.mesh = bm
++	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
++	mi.visibility_range_end = range_end
++	parent.add_child(mi)
++	mi.global_position = at
++	return mi
++
++
++func _say(name: String, ok: bool, msg: String) -> void:
++	print("%s: %s (%s)" % [name, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	P.reset()
++	print("PERF68 switches from data/env: shadowcut_v68=%s visrange_v68=%s" % [P.flag("shadowcut_v68"), P.flag("visrange_v68")])
++	var cam := Camera3D.new()
++	root.add_child(cam)
++	cam.make_current()
++	var game := Node3D.new()
++	game.set_script(_stub("extends Node3D\nvar possession\nvar vehicles: Array = []\n"))
++	root.add_child(game)
++	game.possession = _stub("extends RefCounted\nvar mode := \"ON_FOOT\"\nvar seat = null\n").new()
++	var host := Node3D.new()
++	root.add_child(host)
++	var s := _box(host, Vector3(100, 0, 0), 2.0)
++	var b := _box(host, Vector3(0, 0, 100), 20.0)
++	var k := _box(host, Vector3(-100, 0, 0), 2.0, 120.0)
++	var near := _box(host, Vector3(0, 0, -30), 2.0)
++	var v := RigidBody3D.new()
++	v.freeze = true
++	host.add_child(v)
++	v.global_position = Vector3(200, 0, 50)
++	var vm := _box(v, v.global_position, 3.0)
++	game.vehicles = [v]
++	var node_s: Script = load("res://fps/v68/perf68/perf68_node.gd")
++	if not node_s.on():
++		print("PERF68: node not made (both switches off)")
++	var n: Node = node_s.new()
++	n.host = host
++	n.game = game
++	host.add_child(n)
++	for f in 40:
++		await process_frame
++	var OFF := GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	_say("VIS-SMALL", is_equal_approx(s.visibility_range_end, 250.0), "2 m piece end %.0f m (want 250)" % s.visibility_range_end)
++	_say("VIS-BIG", is_equal_approx(b.visibility_range_end, 800.0), "20 m piece end %.0f m (want 800)" % b.visibility_range_end)
++	_say("VIS-KEEP", is_equal_approx(k.visibility_range_end, 120.0), "piece with its own 120 m keeps %.0f m" % k.visibility_range_end)
++	_say("VIS-VEH", is_zero_approx(vm.visibility_range_end), "vehicle part end %.0f (want 0: vehicles are not dressing)" % vm.visibility_range_end)
++	_say("CUT-FAR", s.cast_shadow == OFF, "100 m piece casts %d (want 0 off)" % s.cast_shadow)
++	_say("CUT-NEAR", near.cast_shadow != OFF, "30 m piece casts %d (want on)" % near.cast_shadow)
++	_say("CUT-VEH", vm.cast_shadow == OFF, "vehicle at 200 m casts %d (want 0 off; the player is on foot)" % vm.cast_shadow)
++	s.global_position = Vector3(40, 0, 0)
++	for f in 40:
++		await process_frame
++	_say("CUT-BACK", s.cast_shadow != OFF, "piece moved to 40 m casts %d again (want on)" % s.cast_shadow)
++	print("PERF68: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
++	quit(0 if fails == 0 else 1)

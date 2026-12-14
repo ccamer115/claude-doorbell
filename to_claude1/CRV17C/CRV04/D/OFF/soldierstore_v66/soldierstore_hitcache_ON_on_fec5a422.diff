@@ -1,0 +1,240 @@
+diff --git a/data/v66/cppsoldier.json b/data/v66/cppsoldier.json
+index aaa78799..abd38a40 100644
+--- a/data/v66/cppsoldier.json
++++ b/data/v66/cppsoldier.json
+@@ -2,7 +2,7 @@
+   "_comment": "CPPSOLDIER lane (S-2026-11-26-CPPSOLDIER, Experiments/v66_lane_CPPSOLDIER). Read only by fps/v66/cpp/cpp.gd. Env REACH_<FLAG upper case>=on|off overrides. Every flag off = the desert lane as copied (V65 + floor walk + desert). Fiction: a video game. soldierstore_v66 (needs cppsoldier_v66): the soldier store (Handoff Documents/SOLDIER_STATE_SPEC_2026-11-27.md) kept per director; the C++ legs write the body into it. hitcache_v66: hitrig.pose reads its 14 data numbers once instead of through three loaders on every call (same numbers; a live bench override always reads live).",
+   "flags": {
+     "cppsoldier_v66": true,
+-    "soldierstore_v66": false,
+-    "hitcache_v66": false
++    "soldierstore_v66": true,
++    "hitcache_v66": true
+   }
+ }
+diff --git a/tests/v66cpp/store_hangar.gd b/tests/v66cpp/store_hangar.gd
+new file mode 100644
+index 00000000..a7510d08
+--- /dev/null
++++ b/tests/v66cpp/store_hangar.gd
+@@ -0,0 +1,29 @@
++## SOLDIERSTORE in a real fight (soldierstore_v66 ON, OFF backlog 14 Dec): tests/merge02/fight_harness.gd (R23 hangar, seeded) and, at the end,
++## the store's body matches every living soldier's node, bit for bit (STOREMIRROR, the des_skirmish gauge, which the cloud can't run: no walk grids).
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v66cpp/store_hangar.gd -- --seconds=20 --seed=1 --out=/tmp/sh
++## Red: env REACH_SOLDIERSTORE_V66=off (no store: STOREMIRROR FAIL). The harness's AI log is the A/B (ON vs off must be byte-identical).
++## Fiction: a video game.
++extends "res://tests/merge02/fight_harness.gd"
++
++
++func finish(wall: float) -> void:
++	var CpS = load("res://fps/v66/cpp/cpp.gd")
++	var ok := false
++	var line := "store off (switch %s, class %s)" % [str(CpS.flag("soldierstore_v66")), str(ClassDB.class_exists("ReachSoldierStore"))]
++	if CpS.store_on() and CpS.store_of(director) != null:
++		var sto = CpS.store_of(director)
++		var bp: PackedFloat32Array = sto.body_pose()
++		var bad := 0
++		var nchk := 0
++		for s in director.soldiers:
++			if not is_instance_valid(s) or not s.alive:
++				continue
++			var sl: int = sto.slot_of(int(s.id))
++			var gp: Vector3 = (s as Node3D).global_position
++			nchk += 1
++			if sl < 0 or bp[sl * 4] != gp.x or bp[sl * 4 + 1] != gp.y or bp[sl * 4 + 2] != gp.z or bp[sl * 4 + 3] != s.rotation.y:
++				bad += 1
++		ok = nchk > 0 and bad == 0
++		line = "%d living soldiers checked, %d differ; store slots %d, store tick %d" % [nchk, bad, int(sto.count()), int(sto.tick())]
++	print("STOREMIRROR: %s (%s)" % ["PASS" if ok else "FAIL", line])
++	super.finish(wall)
+diff --git a/tests/v66cpp/store_unit.gd b/tests/v66cpp/store_unit.gd
+index 1f95e825..d5092b69 100644
+--- a/tests/v66cpp/store_unit.gd
++++ b/tests/v66cpp/store_unit.gd
+@@ -51,11 +51,12 @@ func _initialize() -> void:
+ 	ev = st.events_since(4)
+ 	_check(ev.size() == 5 and ev[1] == 1 and ev[3] == 1 and ev[4] == 104, "spawn event with the new gen: %s" % str(ev))
+ 	_check(st.slot_of(102) == -1 and st.slot_of(104) == b, "ids map to slots")
+-	# the 32-tick window
+-	for t in range(6, 40):
++	# the window: ring_frames() ticks (1 s of physics ticks since the seconds ring; was a fixed 32)
++	var w: int = int(st.ring_frames())
++	for t in range(6, 8 + w):
+ 		st.end_tick(t)
+-	_check(st.masks_since(2)[0] == -1, "a delta older than 32 ticks says send whole")
+-	_check(st.masks_since(10).size() == 3, "a delta inside the window is per slot")
++	_check(st.masks_since(2)[0] == -1, "a delta older than the window (%d ticks) says send whole" % w)
++	_check(st.masks_since(8 + w - 10).size() == 3, "a delta inside the window is per slot")
+ 	_check(st.events_since(0).size() == 0, "events older than the window are gone")
+ 	var bp: PackedFloat32Array = st.body_pose()
+ 	_check(bp.size() == 12 and bp[0] == 1.0 and bp[2] == 2.0 and bp[3] == 0.5, "body_pose reads back: %s" % str(bp))
+diff --git a/tests/v66hitcache/g_hitcache.gd b/tests/v66hitcache/g_hitcache.gd
+new file mode 100644
+index 00000000..29dafa2b
+--- /dev/null
++++ b/tests/v66hitcache/g_hitcache.gd
+@@ -0,0 +1,164 @@
++## HITCACHE gauge (hitcache_v66, OFF backlog 14 Dec). Headless: godot --headless --path . --script res://tests/v66hitcache/g_hitcache.gd [-- --control=off | --control=stale]
++## hitrig.pose() reads its 14 data numbers once (switch on) instead of through three loaders on every call. Stand-in soldier as tests/v70poseskip.
++## POSESKIP is held off so every tick is a full pose.
++##   EXACT  a 600-tick seeded state sequence posed with the cache gives bit-for-bit the hit box transforms of the same sequence posed with live reads.
++##   CACHE  the switch reads ON and the cache is filled after posing (the numbers really come from the cache).
++##   LIVE   with a bench override live (Motion.override), _hc() reads live (the override number shows), not the cache.
++##   BENCH  usec per pose cached vs live (information only, cloud CPU).
++## Reds: --control=off (env REACH_HITCACHE_V66=off: CACHE FAIL); --control=stale (one cached number poisoned: EXACT FAIL). Fiction: a video game.
++extends SceneTree
++
++const PS := preload("res://fps/v70/poseskip/poseskip.gd")
++const Rig := preload("res://fps/v63/determ/hitrig.gd")
++const Motion := preload("res://fps/merge021/motion.gd")
++
++
++func _stub(src: String) -> Object:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++var sol: Object
++var mot: Object
++
++
++func _soldier() -> Node3D:
++	var s := Node3D.new()
++	s.set_script(sol)
++	root.add_child(s)
++	var model := Node3D.new()
++	model.name = "Model"
++	s.add_child(model)
++	s.model = model
++	var parent_of := {"Hips": "", "Torso": "Hips", "Head": "Torso", "ArmL": "Torso", "ArmR": "Torso", "ForearmL": "ArmL", "ForearmR": "ArmR",
++		"LegL": "Hips", "LegR": "Hips", "ShinL": "LegL", "ShinR": "LegR"}
++	var y := {"Hips": 0.9, "Torso": 0.2, "Head": 0.5, "ArmL": 0.4, "ArmR": 0.4, "ForearmL": -0.3, "ForearmR": -0.3, "LegL": -0.05, "LegR": -0.05, "ShinL": -0.45, "ShinR": -0.45}
++	var xs := {"ArmL": 0.2, "ArmR": -0.2, "LegL": 0.1, "LegR": -0.1}
++	for pn in ["Hips", "Torso", "Head", "ArmL", "ArmR", "ForearmL", "ForearmR", "LegL", "LegR", "ShinL", "ShinR"]:
++		var n := Node3D.new()
++		n.name = pn
++		var par: Node3D = model if parent_of[pn] == "" else s.parts[parent_of[pn]]
++		par.add_child(n)
++		n.position = Vector3(float(xs.get(pn, 0.0)), float(y[pn]), 0.0)
++		s.parts[pn] = n
++		var hb := Area3D.new()
++		hb.name = "Hit" + pn
++		var cs := CollisionShape3D.new()
++		cs.shape = BoxShape3D.new()
++		hb.add_child(cs)
++		n.add_child(hb)
++		hb.position = Vector3(0, -0.1, 0)
++		s.hitboxes.append(hb)
++	var m = mot.new()
++	m.leg_home = [Vector3(0.1, -0.05, 0), Vector3(-0.1, -0.05, 0)]
++	m.kit = [{"a": 0.45, "b": 0.45, "fh": 0.08}, {"a": 0.45, "b": 0.45, "fh": 0.08}]
++	s.motion = m
++	return s
++
++
++func _apply_state(s: Node3D, st: Dictionary) -> void:
++	for k in st:
++		if k == "acc":
++			s.motion.acc = st[k]
++		elif k == "yaw":
++			s.rotation.y = st[k]
++		else:
++			s.set(k, st[k])
++
++
++func _sequence(stale: bool) -> Array:
++	var A := _soldier()
++	var ra = Rig.new()
++	ra.setup(A)
++	if stale and not Rig._hc_v66.is_empty():
++		Rig._hc_v66["e_raised"] = float(Rig._hc_v66["e_raised"]) + 0.05   # red: a cached number that no longer matches the data
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 7013
++	var st := {"crouch": 0.0, "aim_dir": Vector3(0, 0, -1), "look_dir": Vector3(0, 0, -1), "velocity": Vector3.ZERO, "speed_now": 0.0, "raise": 0.0, "acc": Vector2.ZERO, "yaw": 0.0}
++	var out: Array = []
++	for t in 600:
++		var r := rng.randi_range(0, 5)
++		match r:
++			0: st.crouch = 1.0 if st.crouch < 0.5 else 0.0
++			1: st.aim_dir = Vector3(rng.randf_range(-1, 1), rng.randf_range(-0.4, 0.4), -1).normalized()
++			2: st.look_dir = Vector3(rng.randf_range(-1, 1), 0.0, -1).normalized()
++			3:
++				st.velocity = Vector3(rng.randf_range(-4, 4), 0, rng.randf_range(-4, 4))
++				st.speed_now = Vector2(st.velocity.x, st.velocity.z).length()
++				st.acc = Vector2(rng.randf_range(-3, 3), rng.randf_range(-3, 3))
++			4: st.raise = rng.randf()
++			5: st.yaw = rng.randf_range(-PI, PI)
++		_apply_state(A, st)
++		ra.pose()
++		for hb in A.hitboxes:
++			out.append((hb as Node3D).global_transform)
++	A.queue_free()
++	return out
++
++
++func _bench(ra) -> float:
++	var t0 := Time.get_ticks_usec()
++	for t in 2000:
++		ra.s.aim_dir = Vector3(sin(t * 0.01), 0.0, -1.0).normalized()
++		ra.pose()
++	return float(Time.get_ticks_usec() - t0) / 2000.0
++
++
++func _run() -> void:
++	var a: Array = OS.get_cmdline_user_args()
++	var off := "--control=off" in a
++	var stale := "--control=stale" in a
++	if off:
++		OS.set_environment("REACH_HITCACHE_V66", "off")
++	else:
++		OS.unset_environment("REACH_HITCACHE_V66")
++	PS.reset()
++	PS.override = 0
++	sol = _stub("extends Node3D\nvar model: Node3D\nvar motion\nvar hitboxes: Array = []\nvar parts: Dictionary = {}\nvar team := \"unsc\"\nvar crouch := 0.0\nvar aim_dir := Vector3(0, 0, -1)\nvar look_dir := Vector3(0, 0, -1)\nvar velocity := Vector3.ZERO\nvar speed_now := 0.0\nvar raise := 0.0\n")
++	mot = _stub("extends RefCounted\nvar hips_home := 0.9\nvar leg_home: Array = []\nvar kit_arms := true\nvar kit: Array = [null, null]\nvar acc := Vector2.ZERO\n")
++	Rig._hc_on_v66 = -1
++	Rig._hc_v66 = {}
++	var cached: Array = _sequence(stale)
++	var sw_on: bool = Rig._hc_on_v66 == 1
++	var filled: bool = not Rig._hc_v66.is_empty()
++	print("HITCACHE gauge, %s: switch reads %s" % ["env REACH_HITCACHE_V66=off (red control)" if off else ("data default; red control stale (one cached number poisoned)" if stale else "env unset, data default"), "ON" if sw_on else "OFF"])
++	var keep: Dictionary = Rig._hc_v66.duplicate()
++	Rig._hc_on_v66 = 0   # the reference: live reads on every pose
++	Rig._hc_v66 = {}
++	var live: Array = _sequence(false)
++	var bad := 0
++	for i in cached.size():
++		if cached[i] != live[i]:
++			bad += 1
++	var exact_ok: bool = bad == 0 and cached.size() == live.size() and cached.size() > 0
++	print("HITCACHE EXACT: hit box transforms differing from live reads: %d of %d -> %s" % [bad, cached.size(), "PASS" if exact_ok else "FAIL"])
++	var cache_ok: bool = sw_on and filled
++	print("HITCACHE CACHE: switch %s, cache %s (%d numbers) -> %s" % ["ON" if sw_on else "OFF", "filled" if filled else "empty", keep.size(), "PASS" if cache_ok else "FAIL"])
++	# LIVE: a bench override must win over the cache
++	Rig._hc_on_v66 = 1
++	Rig._hc_v66 = keep
++	Motion.override = {"gait.v_run": 9.75}
++	var during: Dictionary = Rig._hc()
++	Motion.override = {}
++	var after: Dictionary = Rig._hc()
++	var live_ok: bool = is_equal_approx(float(during.get("v_run", 0.0)), 9.75) and (after == keep if not keep.is_empty() else false)
++	print("HITCACHE LIVE: override v_run read %.2f (want 9.75), cache back after override cleared: %s -> %s" % [float(during.get("v_run", 0.0)), str(after == keep), "PASS" if live_ok else "FAIL"])
++	# BENCH (information): one soldier, 2,000 moving poses
++	var B := _soldier()
++	var rb = Rig.new()
++	rb.setup(B)
++	Rig._hc_on_v66 = 0
++	var us_live := _bench(rb)
++	Rig._hc_on_v66 = 1
++	Rig._hc_v66 = {}
++	var us_cache := _bench(rb)
++	print("HITCACHE BENCH usec/pose (stand-in rig, cloud CPU, POSESKIP held off): live reads %.2f, cached %.2f" % [us_live, us_cache])
++	var ok: bool = exact_ok and cache_ok and live_ok
++	print("HITCACHE RESULT %s" % ("PASS" if ok else "FAIL" + ("" if exact_ok else " EXACT") + ("" if cache_ok else " CACHE") + ("" if live_ok else " LIVE")))
++	quit(0 if ok else 1)

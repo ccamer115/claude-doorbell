@@ -1,0 +1,1 @@
+2026-12-14 15:53Z R3_13 c2-banshee CLOSED-already-landed (MOTH_V68 fold on main; R8 lightcap_v70+zkeepsink_v70 diff already in fec5a422 (reverse-apply clean); Moth lab gauge on fec5a422 PASS 10/10, red both off FAIL zspeed 175/181 m/s + zclimb) -> to_claude1/CRV17C/Q14R3/R3_13/

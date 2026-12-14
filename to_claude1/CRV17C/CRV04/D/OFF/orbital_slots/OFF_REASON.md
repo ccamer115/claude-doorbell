@@ -1,0 +1,4 @@
+# orbital_slots stays OFF (Claude2, 2026-12-14T15:41Z): it is an OLD-MODEL put-back (Rule 18), OFF is the current game
+
+Reason: data/stations/site_stations.json _flag_doc: 'V38.2 (Rule 18): false = V37's orbital slots and orbital builder are RETIRED ... every station is a site station in the system, built by a constructor. true = V37 (D-Z21, D-Z22)'. econ_hash can't see the flag. OFF is the design that replaced the old one; ON brings back the retired mechanic. tests/operational/test_old_model.gd sets it to its old value only in memory to reproduce the old hash. So OFF is the correct state for good, not switch debt. Space/strategy layer, not the 26 Dec desert demo path.
+Proposal: delete the old-model arm with the flag (the file's own note says "V37 deletes the flags"; it never happened). That's a removal and needs Costa's OK, plus an OLDMODEL list edit. No PC row needed; turning it ON is never wanted.

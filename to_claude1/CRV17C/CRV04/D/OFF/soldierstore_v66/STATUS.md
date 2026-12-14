@@ -1,0 +1,1 @@
+2026-12-14T15:54:54Z soldierstore_v66 ON (with hitcache_v66): STORE-UNIT PASS, STOREMIRROR 22/22 hangar, AI log ON==OFF; reds FAIL. PC: AIBUDGET-DESERT tonight + des_skirmish STOREMIRROR. Diff 076fa2bb

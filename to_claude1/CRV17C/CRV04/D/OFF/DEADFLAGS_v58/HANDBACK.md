@@ -29,3 +29,9 @@ Coordinator 15:10Z: "Same treatment for any other ON flag you find with no reade
 - ci/verify.sh "ECONSLOT-OFF" (test_night2_econ --control=noslot): already BLIND on fec5a422.
 - ci/verify.sh "BODYFIX-UPRIGHT-OFF" (test_bodyfix uprightoff) and "SMLEAVE" / LEAVE-WAITS (test_sm_transport, depart off): their control has no reader. Expect blind or failing. Not run here (they need the merge02 board scenario). CI owner: drop these arms or point them at the real code path.
 - PLAY_SAFE: none.
+
+## Follow-up (2026-12-14T15:41:14Z): the 3 blind CI arms (diff blindarms3_after_deadflags6.diff, sha e283e003..., 5 files; apply AFTER deadflags6; stacked apply checked clean on fec5a422)
+- ci/verify.sh ECONSLOT-OFF: removed (its lever econ_slot_v58 had no reader; GREEN (BLIND) on fec5a422). tests/v58/test_night2_econ.gd: control noslot removed; ECONSLOT / ECONSAVE rows and control nosave unchanged.
+- ci/verify.sh BODYFIX-UPRIGHT-OFF: removed (upright_exit_v58 had no reader). tests/v58/test_bodyfix.gd: control uprightoff removed; HIT/UPRIGHT/F8 rows and their other controls unchanged.
+- SMLEAVE: kept and REPOINTED at a real lever. tests/v58/test_sm_transport.gd _build(depart=false) now sets the director's own depart_after_s to 1e9 (Dir.adjust, the same call the board already used for 6 s) instead of the dead env. LEAVE-WAITS now really tests "the Spirit waits until ordered". Its controls noorder/deadok were already real (smp1). tests/v58/smp1_base_save.gd: dead env line commented out.
+- Checks: all 4 scripts parse; bash -n ci/verify.sh OK. test_sm_transport --arm=leave stops at LEAVE-ARRIVE in the cloud both before and after (no Spirit lands on the cloud board), so the LEAVE rows are a PC/CI row (smleave_cloud_*.log).

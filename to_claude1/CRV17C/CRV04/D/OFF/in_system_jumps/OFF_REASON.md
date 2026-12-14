@@ -1,0 +1,4 @@
+# in_system_jumps stays OFF (Claude2, 2026-12-14T15:41Z): it is an OLD-MODEL put-back (Rule 18), OFF is the current game
+
+Reason: data/combat/model.json _flag_doc: 'V37 (T06/D60, W18). true = V36: the player's in-system jump order is taken. false = it is refused with the reason "in-system jumps are shelved (T06/D60)"'. Shelved by decision D60. OFF is the design that replaced the old one; ON brings back the retired mechanic. tests/operational/test_old_model.gd sets it to its old value only in memory to reproduce the old hash. So OFF is the correct state for good, not switch debt. Space/strategy layer, not the 26 Dec desert demo path.
+Proposal: delete the old-model arm with the flag (the file's own note says "V37 deletes the flags"; it never happened). That's a removal and needs Costa's OK, plus an OLDMODEL list edit. No PC row needed; turning it ON is never wanted.

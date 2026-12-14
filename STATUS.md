@@ -66,3 +66,4 @@
 15:22Z sweep: OFF-burn rows 2 (boltspeed_r2 ON soldiers-only, gearself/interpvis/tacbox/bfinvert/bframpfit ON, J-97 four ON-inert, beamlook/lancefx removed, walkerfeet retired to control, helischeme retire-ready, hourtwo dead-kept, stays-OFF reasons), R2N tier2 partial, HAWKBEETLE laptop triage
 15:39Z sweep: FOLD1 33 DONE (5cd924e9), J-80 all four ON (b26551e5), bfinterp retired, aaridge/engglow/tracer_r2/unpausecap ON, 6 dead flags removed, R2F carry_marines, R3_9/10/11, more stays-OFF reasons
 15:53Z HAWKBEETLE/HAWK/laptop_triage (hawkfloat gauge v2, for the laptop)
+15:56Z sweep: AI group ON (aifiremove/aigren/squadbrain/squaddecide/soldierstore/hitcache), tacboard/tacpilot, visrange/shadowcut ON, more stays-OFF reasons, Q28 DONE, R2H interim, R3_12/13, HAWK triage corrected

@@ -1,0 +1,1 @@
+R2H | INTERIM 2026-12-14T15:45:45Z: nodes/objects/orphans flat (follow population); static memory +600 MB in 8 min from the ENDLESS phase (clock 19-26) = LEAK SUSPECT; probe diff 870f6307; final at min 30

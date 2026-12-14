@@ -1,0 +1,4 @@
+2026-12-14 13:37Z Q28 n60 DONE (base guns played on 2D AudioStreamPlayer, -18 dB at any distance; basegunsnd_v70 makes them 3D at the muzzle, silent past 1500 m; gauge PASS, red FAIL; PC owed listen) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/n60/
+2026-12-14 15:03Z Q28 n57 DONE (death camera replayed the death tick's land/gear_creak/step 60x/s from stale controller flags, + shield-hit rips on corpse; fixed deathsnd_v70, gauge ON PASS / OFF red FAIL 3 rows; PC listen owed) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/n57/
+2026-12-14 13:35Z Q28 n37 CLOSED-already-landed (V cycle fixed by drbc12pit_v70 since cb14c736; cloud gauge ON THIRD/NEW alternation PASS, red pit=off reproduces Costa's EYE-OLD-THIRD-OLD; glass bar half = model lane, not done; PC owed: REACH_DRBC12_V69=on row) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/n37/
+2026-12-14 15:55Z Q28 DONE (n60 basegunsnd_v70 ON, n57 deathsnd_v70 ON, n37 already landed; all re-checked on fec5a422) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/
