@@ -36,3 +36,4 @@
 13:05Z QUEUE_NEXT Q8 rebase DONE (EE1_ALL + ff1fix + seatrole as 5 ordered diffs on 3b73c817, ON, 16 PLAY_SAFE lines; 10/10 PASS; PC owes LAN pair, gunner seat-swap, mixed build): to_claude1/CRV17C/QUEUE_NEXT/Q8/rebase/.
 13:07Z DUPKEYS DONE (diff 8fa647d3, 2 files, 13 dup groups -> 0, no game change): to_claude1/CRV17C/DUPKEYS/.
 13:15Z 14 Dec Q14 followlan_v70 DONE: joiner Marines follow their joiner, diff 57978e78 (on 3b73c817 + marinelan 62a770e1), gauge 5/5, red FAIL 3; pair walk row SKIP (cloud floor), PC owed; to_claude1/CRV17C/Q14/
+13:45Z 14 Dec Q15 DONE: unit gauges for 5 untested v70 switches (ctlrole tokenkick flyhitch sootshare perid), all PASS ON, each FAILS off; tests-only diff 3c84e5dc

@@ -1,0 +1,281 @@
+diff --git a/tests/v70gauge5/common.gd b/tests/v70gauge5/common.gd
+new file mode 100644
+index 00000000..8012bc37
+--- /dev/null
++++ b/tests/v70gauge5/common.gd
+@@ -0,0 +1,17 @@
++extends RefCounted
++## Q15 gauge5 helper: row table + verdict print. Test code only. Fiction: a video game.
++var tag := ""
++var rows: Array = []
++func _init(t: String) -> void:
++	tag = t
++func row(name: String, ok: bool, note: String) -> void:
++	rows.append([name, ok, note])
++func finish(switch_on: bool) -> int:
++	var bad := []
++	for o in rows:
++		print("%s %s %s: %s" % [tag, o[0], "OK" if o[1] else "FAIL", o[2]])
++		if not o[1]:
++			bad.append(String(o[0]).split(" ")[0])
++	print("%s switch %s" % [tag, "on" if switch_on else "off"])
++	print("%s RESULT %s" % [tag, "PASS" if bad.is_empty() else "FAIL " + ", ".join(bad)])
++	return 0 if bad.is_empty() else 1
+diff --git a/tests/v70gauge5/ri_ctlrole.gd b/tests/v70gauge5/ri_ctlrole.gd
+new file mode 100644
+index 00000000..9c38ff19
+--- /dev/null
++++ b/tests/v70gauge5/ri_ctlrole.gd
+@@ -0,0 +1,45 @@
++extends SceneTree
++## Q15 gauge: ctlrole_v70 (CRV17C K5: a host-only order - WELCOME, REFUSE, ROSTER - is taken only from the host, only on a joiner).
++## The REAL session.gd _dispatch with hand-built packets (no ENet). Rows:
++##   CR-1 joiner: a WELCOME from peer 5 (not the host) is dropped (my_id stays 0)
++##   CR-2 joiner: a ROSTER from peer 5 is dropped (roster unchanged)
++##   CR-3 host: a WELCOME arriving at the host is dropped
++##   CR-4 joiner: the real host's WELCOME (peer 1) is taken (my_id set)  [the switch does not block the good path]
++## Red: REACH_CTLROLE_V70=off -> CR-1/CR-2/CR-3 FAIL.   godot --headless --path . -s res://tests/v70gauge5/ri_ctlrole.gd
++## Exit 0 = PASS. Fiction: a video game. Test code only.
++const S := preload("res://fps/v67/net/session.gd")
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _pkt(t: int, f: Callable) -> StreamPeerBuffer:
++	var b := S.buf(t)
++	f.call(b)
++	b.seek(1)
++	return b
++
++func _welcome(id: int) -> StreamPeerBuffer:
++	return _pkt(S.T_WELCOME, func(b): b.put_u32(id); b.put_utf8_string("Rogue"); b.put_u8(0))
++
++func _run() -> void:
++	var C = load("res://tests/v70gauge5/common.gd").new("CTLROLE")
++	var s: Node = S.new()
++	root.add_child(s)
++	s.role = "join"
++	s._dispatch(5, S.T_WELCOME, _welcome(42))
++	C.row("CR-1 joiner drops a WELCOME from a non-host", s.my_id == 0, "my_id %d" % s.my_id)
++	s.roster = {1: {"name": "Host"}}
++	var before: Dictionary = s.roster.duplicate(true)
++	s._dispatch(5, S.T_ROSTER, _pkt(S.T_ROSTER, func(b): b.put_u16(1); b.put_u32(9); b.put_utf8_string("Rogue")))
++	C.row("CR-2 joiner drops a ROSTER from a non-host", s.roster == before, "roster %s" % str(s.roster))
++	var h: Node = S.new()
++	root.add_child(h)
++	h.role = "host"
++	h._dispatch(3, S.T_WELCOME, _welcome(77))
++	C.row("CR-3 host drops a WELCOME", h.my_id == 0, "host my_id %d" % h.my_id)
++	var j2: Node = S.new()
++	root.add_child(j2)
++	j2.role = "join"
++	j2._dispatch(1, S.T_WELCOME, _welcome(42))
++	C.row("CR-4 joiner takes the host's WELCOME", j2.my_id == 42, "my_id %d" % j2.my_id)
++	quit(C.finish(load("res://fps/v70/ctlrole/ctlrole.gd").on()))
+diff --git a/tests/v70gauge5/ri_flyhitch.gd b/tests/v70gauge5/ri_flyhitch.gd
+new file mode 100644
+index 00000000..b172f4a3
+--- /dev/null
++++ b/tests/v70gauge5/ri_flyhitch.gd
+@@ -0,0 +1,66 @@
++extends SceneTree
++## Q15 gauge: flyhitch_v70 (CRV17C Z3: the fly-in first-play-tick hitch fix). A kinematic body teleported km is swept by the physics server
++## along the whole jump on the next step, pairing it with every shape on the way. The REAL fps/v69/flyin/flyin.gd static _warp and
++## _resync_parked, measured by the server's own collision-pair count (INFO_COLLISION_PAIRS) on the step after the move, with 400 boxes
++## standing along a 4 km line. Rows:
++##   FH-0 rig: a plain teleport through the line pairs with >= 300 boxes on its next step (the hitch the switch removes)
++##   FH-1 _warp through the line: < 10 pairs on the next step, body still KINEMATIC, server at the new place
++##   FH-2 a body moved while the server was off (a load): _resync_parked finds it and places it, and the first live step has < 10 pairs
++##        (in this rig the off arm also shows 0 pairs here: the red is "found 0"; the sweep itself is shown by FH-0 / FH-1)
++## Red: REACH_FLYHITCH_V70=off -> FH-1/FH-2 FAIL (~400 pairs).   godot --headless --path . -s res://tests/v70gauge5/ri_flyhitch.gd
++## Exit 0 = PASS. Fiction: a video game. Test code only.
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _mk(parent: Node, kin: bool, at: Vector3) -> PhysicsBody3D:
++	var b: PhysicsBody3D = CharacterBody3D.new() if kin else StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	cs.shape = BoxShape3D.new()
++	b.add_child(cs)
++	parent.add_child(b)
++	b.global_position = at
++	return b
++
++func _pairs() -> int:
++	return PhysicsServer3D.get_process_info(PhysicsServer3D.INFO_COLLISION_PAIRS)
++
++func _srv(b: PhysicsBody3D) -> Vector3:
++	return (PhysicsServer3D.body_get_state(b.get_rid(), PhysicsServer3D.BODY_STATE_TRANSFORM) as Transform3D).origin
++
++func _run() -> void:
++	var C = load("res://tests/v70gauge5/common.gd").new("FLYHITCH")
++	var F = load("res://fps/v69/flyin/flyin.gd")
++	var line := Node3D.new()
++	root.add_child(line)
++	for i in 400:
++		_mk(line, false, Vector3(i * 10.0, 0.0, 0.0))
++	var top := Node3D.new()
++	root.add_child(top)
++	var a := _mk(top, true, Vector3(-50.0, 0.0, 0.0))
++	var c := _mk(top, true, Vector3(-80.0, 0.0, 0.0))
++	var d := _mk(top, true, Vector3(-110.0, 0.0, 0.0))
++	for i in 5:
++		await physics_frame
++	a.global_position = Vector3(4100.0, 0.0, 0.0)
++	await physics_frame
++	var p0 := _pairs()
++	C.row("FH-0 rig: a plain teleport sweeps the line", p0 >= 300, "pairs %d" % p0)
++	await physics_frame
++	var xf := Transform3D(Basis(), Vector3(4200.0, 0.0, 0.0))
++	F._warp(c, xf)
++	await physics_frame
++	var p1 := _pairs()
++	var mode := PhysicsServer3D.body_get_mode(c.get_rid())
++	C.row("FH-1 _warp: no sweep", p1 < 10 and mode == PhysicsServer3D.BODY_MODE_KINEMATIC and _srv(c).distance_to(xf.origin) < 0.01, "pairs %d, mode %d, server %s" % [p1, mode, str(_srv(c))])
++	await physics_frame
++	PhysicsServer3D.set_active(false)
++	d.global_position = Vector3(4300.0, 0.0, 0.0)
++	await process_frame
++	var n: int = F._resync_parked(top)
++	await process_frame
++	PhysicsServer3D.set_active(true)
++	await physics_frame
++	var p2 := _pairs()
++	C.row("FH-2 parked body resynced: no sweep", n >= 1 and p2 < 10, "resynced %d, pairs %d" % [n, p2])
++	quit(C.finish(load("res://fps/v70/flyhitch/flyhitch.gd").on()))
+diff --git a/tests/v70gauge5/ri_perid.gd b/tests/v70gauge5/ri_perid.gd
+new file mode 100644
+index 00000000..352f8aa0
+--- /dev/null
++++ b/tests/v70gauge5/ri_perid.gd
+@@ -0,0 +1,24 @@
++extends SceneTree
++## Q15 gauge: perid_v70 (CRV17C F10: a craft's stall speed is read from ITS OWN row, not from whichever craft the flight code stepped last).
++## The REAL fps/v69/stallflight/stallflight.gd own_stall_mps with the static _cid left on another craft (as it is between steps). Data rows
++## (data/v69/stallflight.json values.craft): falcon 40 m/s, hawk 50 m/s. Rows:
++##   PI-1 asked for the hawk while the falcon was stepped last: 50 (the hawk's), not 40
++##   PI-2 asked for the falcon while the hawk was stepped last: 40
++##   PI-3 the read leaves _cid as it was (the stepping craft is not changed)
++## Red: REACH_PERID_V70=off -> PI-1/PI-2 FAIL (the last stepped craft's row).   godot --headless --path . -s res://tests/v70gauge5/ri_perid.gd
++## Exit 0 = PASS. Fiction: a video game. Test code only.
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _run() -> void:
++	var C = load("res://tests/v70gauge5/common.gd").new("PERID")
++	var SF = load("res://fps/v69/stallflight/stallflight.gd")
++	SF._cid = "falcon"
++	var h: float = SF.own_stall_mps("hawk")
++	C.row("PI-1 hawk read while falcon stepped", absf(h - 50.0) < 0.01, "hawk %.1f m/s" % h)
++	SF._cid = "hawk"
++	var f: float = SF.own_stall_mps("falcon")
++	C.row("PI-2 falcon read while hawk stepped", absf(f - 40.0) < 0.01, "falcon %.1f m/s" % f)
++	C.row("PI-3 _cid untouched", SF._cid == "hawk", "_cid '%s'" % SF._cid)
++	quit(C.finish(load("res://fps/v70/c2b/flags.gd").on("perid_v70")))
+diff --git a/tests/v70gauge5/ri_sootshare.gd b/tests/v70gauge5/ri_sootshare.gd
+new file mode 100644
+index 00000000..ef6fd620
+--- /dev/null
++++ b/tests/v70gauge5/ri_sootshare.gd
+@@ -0,0 +1,49 @@
++extends SceneTree
++## Q15 gauge: sootshare_v70 (CRV17B item 11: one sooted material copy per (source, k) for the run, shared by every wreck, instead of a
++## fresh copy per wreck). The REAL fps/v66/crash/mgr.gd _soot on two wrecks of one type (same source material). Rows:
++##   SS-1 the second wreck with the same k makes no new copy (copies made 1 for two wrecks)
++##   SS-2 both wrecks wear the same sooted material, darker than the source (albedo scaled by k)
++##   SS-3 a different k (burnt vs crashed) gets its own copy (the k is in the key)
++##   SS-4 the source material itself is untouched
++## Red: REACH_SOOTSHARE_V70=off -> SS-1/SS-2 FAIL (a copy per wreck).   godot --headless --path . -s res://tests/v70gauge5/ri_sootshare.gd
++## Exit 0 = PASS. Fiction: a video game. Test code only.
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _wreck(mat: Material) -> Node3D:
++	var n := Node3D.new()
++	var mi := MeshInstance3D.new()
++	var bm := BoxMesh.new()
++	bm.material = mat
++	mi.mesh = bm
++	n.add_child(mi)
++	root.add_child(n)
++	return n
++
++func _mat(n: Node3D) -> Material:
++	return (n.get_child(0) as MeshInstance3D).get_surface_override_material(0)
++
++func _run() -> void:
++	var C = load("res://tests/v70gauge5/common.gd").new("SOOTSHARE")
++	var M = load("res://fps/v66/crash/mgr.gd")
++	var mgr: Node = M.new()
++	var src := StandardMaterial3D.new()
++	src.albedo_color = Color(0.8, 0.8, 0.8)
++	var w1 := _wreck(src)
++	var w2 := _wreck(src)
++	var m0: int = M.soot_made
++	mgr._soot(w1, 0.5)
++	mgr._soot(w2, 0.5)
++	var made: int = M.soot_made - m0
++	C.row("SS-1 one copy for two wrecks", made == 1, "copies made %d" % made)
++	var a := _mat(w1) as StandardMaterial3D
++	var b := _mat(w2) as StandardMaterial3D
++	C.row("SS-2 shared and sooted", a != null and a == b and a != src and absf(a.albedo_color.r - 0.4) < 0.01, "same %s, r %.3f" % [str(a == b), a.albedo_color.r if a != null else -1.0])
++	var w3 := _wreck(src)
++	mgr._soot(w3, 0.3)
++	var c := _mat(w3) as StandardMaterial3D
++	C.row("SS-3 another k = its own copy", c != null and c != a and absf(c.albedo_color.r - 0.24) < 0.01, "r %.3f" % (c.albedo_color.r if c != null else -1.0))
++	C.row("SS-4 the source is untouched", absf(src.albedo_color.r - 0.8) < 0.001, "source r %.3f" % src.albedo_color.r)
++	mgr.free()
++	quit(C.finish(load("res://fps/v70/c2b/flags.gd").on("sootshare_v70")))
+diff --git a/tests/v70gauge5/ri_tokenkick.gd b/tests/v70gauge5/ri_tokenkick.gd
+new file mode 100644
+index 00000000..010e2f87
+--- /dev/null
++++ b/tests/v70gauge5/ri_tokenkick.gd
+@@ -0,0 +1,44 @@
++extends SceneTree
++## Q15 gauge: tokenkick_v70 (CRV17C J9: the same machine back on a new link drops its old, silent link at once, instead of waiting out the
++## 120 s timeout). The REAL session.gd _dispatch(T_HELLO) on a host with heldtoken on (no ENet). Rows:
++##   TK-1 a HELLO with token A from peer 7 while peer 3 (token A) has been silent 5 s: peer 3 leaves the roster
++##   TK-2 the new link keeps the machine's own name ("Friend", not "Friend 2")
++##   TK-3 a twin heard 1 s ago (under tokenkick_silent_ms) is kept (no false kick)
++## Red: REACH_TOKENKICK_V70=off -> TK-1/TK-2 FAIL.   godot --headless --path . -s res://tests/v70gauge5/ri_tokenkick.gd
++## Exit 0 = PASS. Fiction: a video game. Test code only.
++const S := preload("res://fps/v67/net/session.gd")
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _hello(tok: String) -> StreamPeerBuffer:
++	var b := S.buf(S.T_HELLO)
++	b.put_u16(S.wire_proto())
++	b.put_utf8_string("Friend")
++	b.put_utf8_string(tok)
++	b.seek(1)
++	return b
++
++func _host() -> Node:
++	var h: Node = S.new()
++	root.add_child(h)
++	h.role = "host"
++	h.host_name = "Host"
++	return h
++
++func _run() -> void:
++	var C = load("res://tests/v70gauge5/common.gd").new("TOKENKICK")
++	var held: bool = load("res://fps/v70/heldtoken/heldtoken.gd").on()
++	var h := _host()
++	var now := Time.get_ticks_msec()
++	h.roster = {1: {"name": "Host", "token": ""}, 3: {"name": "Friend", "token": "tok-A"}}
++	h._last_rx = {3: now - 5000}
++	h._dispatch(7, S.T_HELLO, _hello("tok-A"))
++	C.row("TK-1 old silent link dropped", not h.roster.has(3) and h.roster.has(7), "heldtoken %s, roster %s" % [str(held), str(h.roster)])
++	C.row("TK-2 new link keeps its name", String(h.roster.get(7, {}).get("name", "")) == "Friend", "name '%s'" % String(h.roster.get(7, {}).get("name", "")))
++	var h2 := _host()
++	h2.roster = {1: {"name": "Host", "token": ""}, 3: {"name": "Friend", "token": "tok-A"}}
++	h2._last_rx = {3: Time.get_ticks_msec() - 1000}
++	h2._dispatch(7, S.T_HELLO, _hello("tok-A"))
++	C.row("TK-3 a live twin is kept", h2.roster.has(3), "roster %s" % str(h2.roster))
++	quit(C.finish(load("res://fps/v70/tokenkick/tokenkick.gd").on()))
