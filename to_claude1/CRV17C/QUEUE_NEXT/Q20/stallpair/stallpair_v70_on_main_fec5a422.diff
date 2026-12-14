@@ -1,0 +1,196 @@
+diff --git a/data/v70/stallpair.json b/data/v70/stallpair.json
+new file mode 100644
+index 00000000..82b58063
+--- /dev/null
++++ b/data/v70/stallpair.json
+@@ -0,0 +1,3 @@
++{"_comment": "CRV17C Q20 STALLPAIR (stallpair_v70; Costa 14 Dec 2026 13:35Z via Claude1: \"Trebuchet max speed should be 150 with a stall of 40, ballista max should be 180 with a stall of 40.\"). Trebuchet (actor id vulture): flight top 243 -> 150 m/s, stall derived 68.7 -> 40 m/s. Ballista (actor id hawk): top stays 180, stall 50 -> 40 m/s. Boost: the Ballista keeps its air-table boost_x 1.306 (Shift top 235); the Trebuchet keeps boost_x 0 (its boost is HEAVY PUSH, boost.json top_frac 0: thrust only, no higher top). The top goes in through the air table row (fps/v66/bfflight/loader.gd air()), so every reader (tuning maximum, feed-forward, hover, stall reference speed) sees the same number; the stall goes in through STALLFLIGHT own_stall_mps and the old jetstall stall speed. Env REACH_STALLPAIR_V70=on|off wins; off = 243/68.7 and 180/50 (the red control). Reader fps/v70/stallpair/stallpair.gd. Fiction: a video game.",
++ "flags": {"stallpair_v70": true},
++ "values": {"stallpair_rows": {"vulture": {"top": 150.0, "stall_mps": 40.0}, "hawk": {"top": 180.0, "stall_mps": 40.0}}}}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5da7d212..d982d43d 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -7440,6 +7440,15 @@
+     "data/v69/stallflight.json"
+    ]
+   },
++  "stallpair_v70": {
++   "owner": "Claude2 (Q20 stall pair, Costa 14 Dec 13:35Z)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/stallpair.json"
++   ]
++  },
+   "stalltp_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+diff --git a/fps/v66/bfflight/jetstall.gd b/fps/v66/bfflight/jetstall.gd
+index 9f462bce..01df2653 100644
+--- a/fps/v66/bfflight/jetstall.gd
++++ b/fps/v66/bfflight/jetstall.gd
+@@ -93,6 +93,9 @@ static func floor_of(c, old_floor: float) -> float:
+ ## The stall speed (m/s): the old floor's share of the craft's top speed (the number the floor used, whatever minspeed_v571 says).
+ static func stall_mps(c) -> float:
+ 	var id := String(c.get("actor_id"))
++	var sp: float = load("res://fps/v70/stallpair/stallpair.gd").mps(id)   # CRV17C Q20 STALLPAIR (stallpair_v70): the same 40 m/s the new stall model uses
++	if sp > 0.0:
++		return sp
+ 	if craftstall() and _cfg().get("stall_mps_by_craft") is Dictionary and (_cfg().stall_mps_by_craft as Dictionary).has(id):   # V68 JETSTALL CRAFTSTALL
+ 		return maxf(1.0, float(_cfg().stall_mps_by_craft[id]))
+ 	var frac := float(_cfg().get("stall_frac", {}).get(SliceFlight.class_of(id), -1.0)) if _cfg().get("stall_frac") is Dictionary else -1.0
+diff --git a/fps/v66/bfflight/loader.gd b/fps/v66/bfflight/loader.gd
+index 1ea2f895..e597742a 100644
+--- a/fps/v66/bfflight/loader.gd
++++ b/fps/v66/bfflight/loader.gd
+@@ -60,7 +60,7 @@ static func section(key: String) -> Dictionary:
+ ## The air table row for a craft id ({} = not in the table: the craft keeps its numbers).
+ static func air(id: String) -> Dictionary:
+ 	var r = section("air").get(id, {})
+-	return r if r is Dictionary else {}
++	return load("res://fps/v70/stallpair/stallpair.gd").air_row(id, r) if r is Dictionary else {}   # CRV17C Q20 STALLPAIR (stallpair_v70, Costa 14 Dec 13:35Z): Trebuchet top 150 (off: 243)
+ 
+ 
+ ## The ground top speed in m/s for a vehicle id (-1 = not in the table).
+diff --git a/fps/v69/stallflight/stallflight.gd b/fps/v69/stallflight/stallflight.gd
+index 7056e4f3..10036fa8 100644
+--- a/fps/v69/stallflight/stallflight.gd
++++ b/fps/v69/stallflight/stallflight.gd
+@@ -134,6 +134,9 @@ static func static_at(h: float, static_g: float, from_m: float, to_m: float, hig
+ ## values.jetstall.stall_mps_by_craft, only while jetstall_craftstall_v68 is on; env REACH_JETSTALL_CRAFTSTALL_V68 wins). Read, never copied.
+ static var _js_rows = null
+ static func own_stall_mps(id: String) -> float:
++	var sp: float = load("res://fps/v70/stallpair/stallpair.gd").mps(id)   # CRV17C Q20 STALLPAIR (stallpair_v70, Costa 14 Dec 13:35Z): Trebuchet and Ballista stall at 40 m/s (off: derived 68.7 / row 50)
++	if sp > 0.0:
++		return sp
+ 	var mine := val_for(id, "stall_mps", 0.0) if load("res://fps/v70/c2b/flags.gd").on("perid_v70") else val("stall_mps", 0.0)   # CRV17C F10 (perid_v70): the named craft's row, not the last craft stepped
+ 	if mine > 0.0:
+ 		return mine
+diff --git a/fps/v70/stallpair/stallpair.gd b/fps/v70/stallpair/stallpair.gd
+new file mode 100644
+index 00000000..c124f118
+--- /dev/null
++++ b/fps/v70/stallpair/stallpair.gd
+@@ -0,0 +1,48 @@
++## CRV17C Q20 STALLPAIR (stallpair_v70; Costa 14 Dec 2026 13:35Z): Trebuchet top 150 / stall 40, Ballista top 180 / stall 40.
++## Data data/v70/stallpair.json values.stallpair_rows.<actor id> {top, stall_mps}. Env REACH_STALLPAIR_V70=on|off wins; off = the old rows.
++## Two readers: top() for the air-table row (bfflight loader.air), mps() for the stall speed (stallflight own_stall_mps, jetstall stall_mps).
++extends RefCounted
++
++const PATH := "res://data/v70/stallpair.json"
++static var _d = null
++static var override = null   ## tests: true / false (null = data + env)
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override != null:
++		return bool(override)
++	var env := OS.get_environment("REACH_STALLPAIR_V70").strip_edges().to_lower()
++	if env == "on":
++		return true
++	if env == "off":
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get("stallpair_v70", false))
++
++
++static func _row(id: String) -> Dictionary:
++	if not on():
++		return {}
++	var r = ((_data().get("values", {}) as Dictionary).get("stallpair_rows", {}) as Dictionary).get(id, {})
++	return r if r is Dictionary else {}
++
++
++## The ruled stall speed in m/s (0 = not ruled / switch off).
++static func mps(id: String) -> float:
++	return float(_row(id).get("stall_mps", 0.0))
++
++
++## The air-table row with the ruled top laid in (a copy; the row itself is untouched). Switch off or no ruling = the row as given.
++static func air_row(id: String, row: Dictionary) -> Dictionary:
++	var t := float(_row(id).get("top", 0.0))
++	if t <= 0.0 or row.is_empty():
++		return row
++	var r := row.duplicate()
++	r["top"] = t
++	return r
+diff --git a/tests/v70stallpair/g_stallpair.gd b/tests/v70stallpair/g_stallpair.gd
+new file mode 100644
+index 00000000..c6421346
+--- /dev/null
++++ b/tests/v70stallpair/g_stallpair.gd
+@@ -0,0 +1,49 @@
++extends SceneTree
++## Q20 STALLPAIR gauge (stallpair_v70; Costa 14 Dec 2026 13:35Z: "Trebuchet max speed should be 150 with a stall of 40, ballista max should be
++## 180 with a stall of 40."). Reads the numbers every flight reader sees, then checks Q20's three stall rules on them. Fiction: a video game.
++##   godot --headless --path . --script res://tests/v70stallpair/g_stallpair.gd        (red: REACH_STALLPAIR_V70=off must FAIL)
++## Rows: TOP (air-table top: Trebuchet 150, Ballista 180), STALL (stallflight own stall 40 for both), OLDSTALL (the old jetstall stall speed agrees),
++## RULES (R1 top >= 2.5 x stall; R2 Shift entry 0.8 x stall above the hover top; R3 drag factor (stall x sqrt(lift_g) / (vref_top_frac x top))^2 >= 0.3).
++## The flown rows (the game's own controller) are tests/v70stallpair/run.sh.
++
++const L := preload("res://fps/v66/bfflight/loader.gd")
++const SF := preload("res://fps/v69/stallflight/stallflight.gd")
++const JS := preload("res://fps/v66/bfflight/jetstall.gd")
++const WANT := {"vulture": [150.0, 40.0], "hawk": [180.0, 40.0]}
++var fails := 0
++
++
++class Stub extends RefCounted:
++	var actor_id := ""
++	var tuning := {"maximum": 80.0}
++
++
++func _ok(row: String, ok: bool, msg: String) -> void:
++	print("STALLPAIR-%s: %s %s" % [row, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++func _initialize() -> void:
++	print("STALLPAIR switch on() = %s" % str(load("res://fps/v70/stallpair/stallpair.gd").on()))
++	var lift_g := 2.0
++	var frac := 0.4
++	for id in WANT:
++		var row := L.air(id)
++		var top := float(row.get("top", 0.0))
++		var bx := float(row.get("boost_x", 0.0))
++		var hover := float(row.get("hover_top", 0.0))
++		var st := SF.own_stall_mps(id)
++		var c := Stub.new()
++		c.actor_id = id
++		c.tuning["maximum"] = top
++		var js := JS.stall_mps(c)
++		_ok("TOP-" + id, absf(top - WANT[id][0]) < 0.01, "air-table top %.1f m/s (want %.0f), boost_x %.3f -> Shift top %.1f" % [top, WANT[id][0], bx, top * bx if bx > 0.0 else top])
++		_ok("STALL-" + id, absf(st - WANT[id][1]) < 0.01, "stallflight own stall %.1f m/s (want %.0f; derived would be %.1f)" % [st, WANT[id][1], frac * top / sqrt(lift_g)])
++		_ok("OLDSTALL-" + id, absf(js - WANT[id][1]) < 0.01, "jetstall stall speed %.1f m/s (want %.0f)" % [js, WANT[id][1]])
++		var r1 := top / maxf(st, 0.1)
++		var entry := 0.8 * st
++		var dragf := pow(st * sqrt(lift_g) / (frac * top), 2.0)
++		_ok("RULES-" + id, r1 >= 2.5 and entry > hover and dragf >= 0.3, "R1 top/stall %.2f (>= 2.5), R2 Shift entry %.1f > hover top %.1f, R3 drag factor %.3f (>= 0.3)" % [r1, entry, hover, dragf])
++	print("STALLPAIR: %s (%d row(s) failed)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70stallpair/run.sh b/tests/v70stallpair/run.sh
+new file mode 100755
+index 00000000..20225509
+--- /dev/null
++++ b/tests/v70stallpair/run.sh
+@@ -0,0 +1,11 @@
++#!/bin/bash
++# Q20 STALLPAIR rows: the static gauge, then the flown rows on the game's own controller (tests/v69stallflight/stallflight.gd), ON and red off.
++# Needs data/v66/desert/height_2m.r16 (a stand-in is fine) for the nostop arm. Fiction: a video game.
++cd "$(dirname "$0")/../.."
++for e in on off; do
++  REACH_STALLPAIR_V70=$e godot --headless --path . --script res://tests/v70stallpair/g_stallpair.gd 2>&1 | grep -E "^STALLPAIR"
++  for c in trebuchet hawk; do for a in topspeed nostop; do
++    echo "-- $e $c $a"
++    REACH_STALLPAIR_V70=$e godot --headless --fixed-fps 60 --path . --script res://tests/v69stallflight/stallflight.gd -- --arm=$a --craft=$c 2>&1 | grep -E "^\[|^STALLFLIGHT-"
++  done; done
++done
