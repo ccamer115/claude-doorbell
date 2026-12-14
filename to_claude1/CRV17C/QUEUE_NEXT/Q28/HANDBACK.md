@@ -19,3 +19,11 @@ n37 first half (glass bar, one pane) = model lane, not done. n43 skipped (taste 
 - n37: build with REACH_DRBC12_V69=on (drbc12_v69 is false in data), V x4 from the fly-in: never the hidden-hull D77 view.
 ## Follow-up found (not fixed)
 Craft gun sounds are also 2D (vulguns.gd:379/408, lance/guns.gd:191/224, l2feel/craftguns.gd:125/153); AI/LAN-ghost craft shots are heard at full level from anywhere. Candidate next item.
+
+## Added 16:44Z (more G19 bugs, base fec5a422, all default ON)
+| item | verdict | diff | gauge ON / red | PLAY_SAFE |
+|---|---|---|---|---|
+| craftgunsnd (n60 follow-up) | DONE | craftgunsnd/craftgunsnd_v70_on_basegunsnd_fec5a422.diff (stack after n60) | 5/5 PASS (AI/LAN craft shots -44 dB at 500 m, silent >1.5 km; own shot unchanged -18 dB) / off FAIL 3 rows | set REACH_CRAFTGUNSND_V70=off |
+| n52 Trebuchet legs fold low | DONE | n52/gearlow_v70_on_fec5a422.diff (4 files) | 0/37 low runs fold, GEARLOW PASS / off 18/37 fold FAIL. Cause gear_fast() folds legs in FLIGHT or >25 m/s at any height; rule: never auto-fold under 10 m. Visual only; blow-up = hull contact, not a separate bug | set REACH_GEARLOW_V70=off |
+| n68 Sabre stuck at 212 m/s | DONE | n68/scrapecrash_v70_on_fec5a422.diff (6 files) | 3 rows PASS / off 3 FAIL. Cause: rollland_v69 took a 212 m/s ground skim as a wheel landing (no speed limit), roll never runs collision rules. Fix: refuse touchdown >1.5x flying speed; ground skid >40 m/s costs hull | set REACH_SCRAPECRASH_V70=off |
+PC owed: craft-gun listen row, n52 low hover + Z with legs, n68 Sabre skim at ~200 m/s. Numbers (10 m, 1.5x, 0.35 hull/s at 200 m/s) are guesses for Costa to tune.
