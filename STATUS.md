@@ -28,3 +28,4 @@
 12:36Z J-20261214-32 aigren DONE: one-line has_meta fix; red old line 6,450 errors/6,000 calls, fixed 0; headless 24.6 s -> 0.19 s; PC 100-soldier timing owed. Handback in OneDrive outbox J-20261214-32 (.DONE).
 12:47Z RED R9 DONE (i115 tankfp_v70, i132 widefront_v70, i135 tacflyer_v70 first diffs ON on 3b73c817): to_claude1/CRV17C/RED/R9/. Owed: Badger R10 still check, widefront survival run.
 12:50Z RED R6 CLOSED+RESCOPED (3 quiet-PC rows owed), R8 DONE (lightcap_v70+zkeepsink_v70 ON, 6 PC rows owed), R10 PARTIAL (bind checker ready; QUESTION out): to_claude1/CRV17C/RED/HANDBACK_R6_R8_R10.md.
+12:51Z QUEUE_NEXT Q8 CONFIRM-CLOSED (REFILL 21/22 done 13 Dec): to_claude1/CRV17C/QUEUE_NEXT/Q8/STATUS.md.
