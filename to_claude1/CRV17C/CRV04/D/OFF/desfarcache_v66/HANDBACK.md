@@ -1,0 +1,5 @@
+# desfarcache_v66 -> ON (14:32Z 14 Dec, date -u, cloud). Perf: the far-soldier step rule computed once per tick instead of per soldier call.
+- Gauge tests/v66desert/desfar_same.gd (existing, played desert, headless): PASS. 31,080 soldier-ticks, 0 differ, 5,180 at the far rate. Per call 6.32 us live vs 2.64 us cached (incl. compare).
+- RED IS BLIND IN THE CLOUD: REACH_DESFARCACHE_CONTROL=skew still PASSes, because skew only bites with a player in the 75-300 m band (mode 2) and the headless run had none. The PC owes the red.
+- Diff DESERT4_ON_on_main_fec5a422.diff (sha256 d7b0a51c; data/v66/desert/desert.json only, 4 flags: desert_v66, desnav_v66, deswalk_v66, desfarcache_v66). Goldens (cloud, main fec5a422 + J-42): boot_world and wave_schedule byte-identical ON vs before. soldier_trace (PC golden) must stay byte-identical by design (same answers).
+- Deciding PC row + date: DESFAR-SAME with REACH_DESFARCACHE_CONTROL=skew on the played desert row (windowed), which must FAIL, plus the soldier_trace golden. Tue 15 Dec by 14:00Z. If the red still doesn't bite, fix the gauge; the switch stays ON (same results, cheaper).
