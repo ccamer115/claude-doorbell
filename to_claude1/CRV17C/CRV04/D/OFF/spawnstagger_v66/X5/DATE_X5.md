@@ -1,0 +1,3 @@
+# spawnstagger_v66 (X5 refill 8, 2026-12-14T20:30Z, cloud, cdd5b0f4)
+Reason stands (Claude1 15:41Z: kept, not removed). It acts only on the 45 s desert squads with survival OFF and does nothing while survival_v67 is ON. Cloud can't gauge it (SH-STAGGER gets 0 soldiers here), and the J-109 v2 laptop rows were mixed (H2/H3/T1 FAIL), so it can't go ON on the cloud's word.
+Date: PC batch Tue 15 Dec 2026. Row: REACH_SURVIVAL_V67=off, godot --path . --script res://tests/v66sh/probe_sh.gd with REACH_SPAWNSTAGGER_V66=on, then =off. PASS on both arms -> data true + PLAY_SAFE set "REACH_SPAWNSTAGGER_V66=off" in the 15 Dec cut (inert in survival). FAIL -> stays OFF and is re-decided with the sandbox waves Mon 28 Dec.
