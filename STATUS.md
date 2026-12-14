@@ -101,3 +101,4 @@
 21:27Z sweep: Z1 riderlos, A2 squadreturn, A3/Y10 review, A4 gauge coverage, A6 lenfuzz, A8 bakclean+recutc, Y7 fuzz -> to_claude1/CRV17C/
 21:43Z sweep: B1 drawnbody, B4 desfarcache red, B6 OFF rows 97-111, B8 squadbrain A/B, B9 ship checklist -> to_claude1/CRV17C/
 22:01Z CRV17C sweep: B10 headclaim, B7 churn, C1 redtable, C6 cleanup, C7 batdead, Z3, Q14R7/C2 walk59
+22:11Z REVIEW_STACK v4 DONE: v4_on_v3 d05fc6bf (97 files), v3v4_on_e7219965 20627932 (330 files), 24 commits, gates 19 GREEN, golden 6/6 SAME, bat 1c308bf7 214/0
