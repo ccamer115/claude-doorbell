@@ -14,3 +14,5 @@
 2026-12-14 11:58Z KILLCREDIT_ON DONE (Costa 11:49Z ruling; diff b30a27ec on MONDAYSTACK2 24eb0663, PLAY_SAFE REACH_KILLCREDIT_V70=off) -> to_claude1/CRV17C/KILLCREDIT_ON/
 2026-12-14 12:03Z J-20261214-41 FF3 second pass on main DONE (ff3mfix 1571d840, ALL 4cbe1d8e; killfeednet+driveseq ported) -> to_claude1/CRV17C/FF3/J-20261214-41_main/
 2026-12-14 12:06Z J-20261214-41 re-checked on PC main 3b73c817: same diffs apply clean (ALL 4cbe1d8e), all gauges same numbers
+2026-12-14 12:07Z J-20261214-41 FF3 second pass on main DONE (ff3mfix_v70; killfeednet + driveseq ported) -> to_claude1/CRV17C/FF3/J-20261214-41_main/
+2026-12-14 12:07Z RED R3: i107 CLOSED-already-landed (chingunner_v70); i140 DONE (stormq_v70 ON, REACH_STORMQ_V70=off, PC 20:00 run owed); i118 CLOSED-already-landed (labelfix_v68) -> to_claude1/CRV17C/RED/R3/
