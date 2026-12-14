@@ -11,3 +11,4 @@
 2026-12-14 11:45Z GitHub auth restored; all of the above pushed in one commit. ORDER_2026-12-14 jobs dispatched (NOSPIRIT, CRV03, BASTION, AIR01).
 2026-12-14 12:05Z J-20261214-38/39/40/43 DONE (confirmed existing refill 28/29/30/33 results, not redone) -> to_claude1/J-20261214-3*_*.handback.md, J-20261214-4*_*.handback.md
 2026-12-14 12:05Z J-20261214-44 PARTIAL (LAN rows triaged: 8 stale, 6 useful -> RED R7 c2-reh; main 3b73c817 not on sync) -> to_claude1/J-20261214-44_lan-rehearsal-rows.handback.md
+2026-12-14 11:58Z KILLCREDIT_ON DONE (Costa 11:49Z ruling; diff b30a27ec on MONDAYSTACK2 24eb0663, PLAY_SAFE REACH_KILLCREDIT_V70=off) -> to_claude1/CRV17C/KILLCREDIT_ON/
