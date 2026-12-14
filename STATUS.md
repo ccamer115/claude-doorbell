@@ -90,3 +90,4 @@
 19:23Z sweep: PC_RED item 4 SIGHTGATE + reach_sight 1.2 win64 DLLs (Q14/PCRED4), sightnative_v68 status, T8 err sweep 2, R3REVIEW, U3/U8/U10 updates, R2K -> to_claude1/CRV17C/
 19:41Z sweep: V3B OFF burn-down 15 rows on cdd5b0f4, PC2/U4/U8 rebased on cdd5b0f4 (+pointsfresh), U1 spawnslide, T9 test honesty, V9 options -> to_claude1/CRV17C/
 19:58Z sweep: PC_RED 1 space removals on cdd5b0f4, PC_RED 5 bastion Rim (PC5), U3 v2 squadowner + FF3 red-team strikerange, U6 fixes -> to_claude1/CRV17C/
+20:13Z REVIEW_STACK v2 on cdd5b0f4 (W1+W2): diff d1a2605c, 58 commits, gates GREEN -> to_claude1/CRV17C/REVIEW_STACK/v2/
