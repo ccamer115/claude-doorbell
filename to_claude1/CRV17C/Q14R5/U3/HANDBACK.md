@@ -1,8 +1,8 @@
 ---
 id: QUEUE_NEXT refill 5 item U3 (net authority audit)
 from: Claude2 (cloud thread "Audit network packet authority")
-status: DONE (pair row: see "Checks run")
-finished_utc: FILLED_AT_END
+status: DONE
+finished_utc: 2026-12-14T19:07Z
 machine: cloud (Godot 4.7.2 headless)
 weekly_usage: not visible from a cloud thread
 laptop_health: na (cloud only)
@@ -25,7 +25,7 @@ Fiction: a video game. Base: PC main fec5a422 (cloud rebuild) + REVIEW_STACK_on_
 | 4 | strikepay_v70 | survnet OP_STRIKE -> net_strike | the host never charges the joiner (cooldown only). Only the joiner's own copy pays, and a modified joiner can skip that | the host pays it from seat net:<peer>; if the seat is short, the call is refused |
 | 5 | geardead_v70 | gearnet T_GEAR_HIT | nothing in the tree sends it (GearNet.claim has no caller), but the host still pays it: 200 raw x 20/s on any listed vehicle, outside every budget | the host refuses it |
 | 6 | orderrate_v70 | world T_ORDER | no rate. A flood re-gives every squad many times a tick (host CPU) | a per-joiner bucket (8/s, bank 16) |
-| 7 | vfirecheck_v70 | vehnet T_VFIRE | the host relays every shot to every joiner with no rate check (an amplifier), and the origin can be anywhere | a bucket (30/s, bank 60) plus an origin within 40 m of the vehicle |
+| 7 | vfirecheck_v70 | vehnet T_VFIRE | the host relays every shot to every joiner with no rate check (an amplifier), and the origin can be anywhere | a bucket (60/s, bank 120) plus an origin within 40 m of the vehicle + its speed x 0.5 s |
 | 8 | viewcap_v70 | world T_VIEW, vehnet T_VVIEW | no remotes check, no rate, up to 255 rows per packet. Each row walks the host's history | a bucket (20/s, bank 40) plus at most 64 vehnet rows |
 | 9 | hellorate_v70 | session T_HELLO | each repeat sends 20 chat lines plus the roster again (an amplifier) | a repeat from a roster link within 2 s is ignored |
 | 10 | inputclamp_v70 | world T_INPUT | pitch arrives as +-3.27 rad with no clamp, and the eye limit is 1.35 | clamped to 1.35 |
@@ -42,8 +42,9 @@ The rates are GUESSES from code reads, not measured play. Legit numbers used: Sc
   - ON: **NETAUTH2 PASS 10/10.**
   - Each switch =off: **FAIL on its own row only**, 10/10 reds. For example: vboom 8 of 8 bursts paid, vhit 30 of 30, strike 5000 -> 5000, stranger's packet reached 1 listener.
 - swreg check GREEN (10 entries, owner Claude2 U3). playsafe_gate GREEN with --godot: each bat line really turns its switch off, and no env = ON.
-- PAIR_RESULT_LINE
-- Goldens: GOLDEN_LINE
+- Real LAN pair (tests/v70netpair/c2_pair.sh, two Godot processes on 127.0.0.1, SURVIVAL_JOIN.bat env), all 10 ON vs all 10 off: the same 27 lines in both arms. The joiner links up, is welcomed, gets its body (net id 2), gets the vehicle tables (36-38 rows), chats both ways, and goes in play. The host buys an Elephant and deploys it. So rosteronly/hellorate did not break the join, and no "refused" line appears in either arm. C2PAIR-TARGET FAILs in BOTH arms ("no free bomber": the cloud rig has no survival host; known, pre-existing). The joiner rows don't run on the cloud (each side takes 400 s to load, and the host quits first). The host's exit abort is the known pre-existing one (CRV04 memory). logs/pair_on_lines.txt, pair_off_lines.txt.
+- Goldens, stack vs stack+U3, same cloud rig: boot_world, soldier_trace, wave_schedule dumps are byte-SAME (volatile fields ignored). hit_table, damage_table, flight_tape are NOTRUN on BOTH arms because of missing cloud art (firebase_anvil, pelican png). Those three are unaffected by construction: every U3 hook sits behind a LAN packet handler, and the strike hook is only in net_strike. PC golden 6/6 owed as usual. logs/golden_*.txt.
+- Rates were changed once after reading the senders: vfire went to 60/s, bank 120, plus a 0.5 s x speed slack, because fast craft guns and the trailing host copy could otherwise lose legit tracer draws. T_VIEW is 4 Hz and T_VVIEW 10 Hz, so 20/s is 2x the faster one.
 
 ## Ready to fold in on the PC? (steps)
 1. Land CRV04 A (672a7742) if it was not dropped on purpose (ask Claude1). 2. Apply U3_netauth2_on_REVIEW_STACK.diff. 3. Add the 10 PLAY_SAFE lines. 4. Run tests/v70netauth2/run.sh, then a LAN row: join, buy, drive, call a strike (it should cost the joiner's points on the host, and the HUD should match after the next earn sync).

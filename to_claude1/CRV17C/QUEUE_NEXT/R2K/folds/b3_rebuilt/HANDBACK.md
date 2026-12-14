@@ -17,7 +17,7 @@ per_switch/*.diff = one diff per commit, same order (reading aid).
 - swreg GREEN (984 -> 963). dupkeys: same 20 reds as base (DUPKEYS diff not in this stack); stale group flags.tests_menu_v52 dropped.
 - test_sw2d_fold count 133 -> 123. --check-only on changed .gd: only hud.gd const noise, same on base.
 - A/B base vs fold over 163 tests that touch folded code: RESULT_AB below.
-- Goldens: RESULT_GOLD below.
+- Goldens (cloud rig with desert files): boot_world 60a6f572, flight_tape c00027a7, wave_schedule a0e96364 = fec5a422 goldens, and the same on the base tree fc6344b3.
 
 ## Notes for review
 - arc_pick_v54: test_arcgroups FAINT now expects 0.5; its ARCS-off half (arc_groups_v53 opacity off arm) cannot exist once arc_pick is folded.

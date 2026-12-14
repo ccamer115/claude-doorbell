@@ -1,0 +1,87 @@
+diff --git a/fps/v68/perf68/perf68_node.gd b/fps/v68/perf68/perf68_node.gd
+index 80fcce11..6dc6aa43 100644
+--- a/fps/v68/perf68/perf68_node.gd
++++ b/fps/v68/perf68/perf68_node.gd
+@@ -47,7 +47,8 @@ func _is_vehicle_part(n: Node) -> bool:
+ 	while k != null and k != host:
+ 		if k is CharacterBody3D or k is RigidBody3D or k is VehicleBody3D or String(k.name).begins_with("DesTile"):
+ 			return true
+-		if game != null and ((game.get("vehicles") != null and k in game.vehicles)):
++		var vs = game.get("vehicles") if game != null else null
++		if vs != null and (not (vs as Array).is_typed() or k is PhysicsBody3D) and k in vs:   # Q14R4 T8 (14 Dec): `in` on the demo's Array[PhysicsBody3D] with a mesh/Node3D logged an engine ERROR per dressing node (2,501 per fight); a non-body can never be in that typed list, so the answer is unchanged
+ 			return true
+ 		k = k.get_parent()
+ 	return false
+diff --git a/tests/v70errsweep/perf68_typed.gd b/tests/v70errsweep/perf68_typed.gd
+new file mode 100644
+index 00000000..c0693d21
+--- /dev/null
++++ b/tests/v70errsweep/perf68_typed.gd
+@@ -0,0 +1,52 @@
++extends SceneTree
++## Q14R4 T8 probe: perf68_node._collect on a game whose vehicles list is TYPED like the real demo's (Array[PhysicsBody3D]).
++## Before the T8 guard, `k in game.vehicles` with a MeshInstance3D / Node3D logged an engine ERROR for every dressing node walked.
++## Prints the dressing count and whether the vehicle's mesh was kept out (the answer must not change); perf68_typed.sh counts the ERROR lines.
++## Fiction: a video game. Test code only.
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++func _box(parent: Node, at: Vector3) -> MeshInstance3D:
++	var m := MeshInstance3D.new()
++	var bm := BoxMesh.new()
++	bm.size = Vector3(2, 2, 2)
++	m.mesh = bm
++	var wrap := Node3D.new()   # a plain Node3D between: walked by _is_vehicle_part too
++	parent.add_child(wrap)
++	wrap.add_child(m)
++	m.global_position = at
++	return m
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _run() -> void:
++	var cam := Camera3D.new()
++	root.add_child(cam)
++	cam.make_current()
++	var game := Node3D.new()
++	game.set_script(_stub("extends Node3D\nvar possession\nvar vehicles: Array[PhysicsBody3D] = []\n"))
++	root.add_child(game)
++	game.possession = _stub("extends RefCounted\nvar mode := \"ON_FOOT\"\nvar seat = null\n").new()
++	var host := Node3D.new()
++	root.add_child(host)
++	for i in 3:
++		_box(host, Vector3(100 + i * 10, 0, 0))
++	var v := StaticBody3D.new()   # a vehicle body that is not one of the early-return classes: only the list says it is a vehicle
++	host.add_child(v)
++	v.global_position = Vector3(0, 0, 200)
++	var vm := _box(v, v.global_position)
++	game.vehicles.append(v)
++	var node_s: Script = load("res://fps/v68/perf68/perf68_node.gd")
++	var n: Node = node_s.new()
++	n.host = host
++	n.game = game
++	host.add_child(n)   # _ready -> _collect
++	for f in 5:
++		await process_frame
++	var kept_out: bool = not (vm in n.dressing)
++	print("PERF68TYPED dressing %d (want 3), vehicle mesh kept out %s, switches on %s" % [n.dressing.size(), str(kept_out), str(node_s.on())])
++	quit(0 if n.dressing.size() == 3 and kept_out else 1)
+diff --git a/tests/v70errsweep/perf68_typed.sh b/tests/v70errsweep/perf68_typed.sh
+new file mode 100644
+index 00000000..680bba3d
+--- /dev/null
++++ b/tests/v70errsweep/perf68_typed.sh
+@@ -0,0 +1,9 @@
++#!/usr/bin/env bash
++# Q14R4 T8 gauge: perf68_typed.gd must keep the same dressing (3, vehicle mesh out) AND log 0 TypedArray ERROR lines.
++# Red: the unguarded perf68_node.gd (git stash / the stack as delivered): same dressing, but ERROR lines > 0. Fiction: a video game.
++cd "$(dirname "$0")/../.."; G="${GODOT:?GODOT=path}"
++out=$(timeout 120 "$G" --headless --path . --script res://tests/v70errsweep/perf68_typed.gd 2>&1); rc=$?
++e=$(printf '%s\n' "$out" | grep -c "into a TypedArray\|typed.validate")
++printf '%s\n' "$out" | grep "^PERF68TYPED"
++echo "PERF68TYPED engine ERROR lines $e, probe rc $rc"
++if [ "$rc" = 0 ] && [ "$e" = 0 ]; then echo "PERF68TYPED RESULT PASS"; exit 0; else echo "PERF68TYPED RESULT FAIL"; exit 1; fi

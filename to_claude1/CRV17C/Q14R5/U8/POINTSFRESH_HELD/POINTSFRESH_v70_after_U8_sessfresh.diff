@@ -1,0 +1,183 @@
+diff --git a/data/v70/pointsfresh.json b/data/v70/pointsfresh.json
+new file mode 100644
+index 00000000..de116660
+--- /dev/null
++++ b/data/v70/pointsfresh.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 POINTSFRESH (CRV17C Q14R5 U8 follow-up, Claude2 cloud, 14 Dec 2026; HELD for Costa's ruling 'carry points over vs reset each game'). The Points ledger (fps/points/points.gd) is a static: it is never reset between games in one process, so a second standalone game (solo or LAN, host or joiner) started with the last game's points, earned totals and every net:<peer> seat. On: demo._ready (first lines) starts a standalone game with an empty ledger and the joiner's killcredit last-seen total cleared (so a host that carries a seat back pays it into the fresh book once). The commander's F8 hangar (merged) keeps its book (one per battle; the one save restores it). Zones and the shooter seat are not touched. Reader fps/v70/pointsfresh/pointsfresh.gd. DEFAULT ON. PLAY_SAFE: set REACH_POINTSFRESH_V70=off. Gauge tests/v70pointsfresh/g_pointsfresh.gd (red: env REACH_POINTSFRESH_V70=off). Fiction: a video game.",
++ "flags": {
++  "pointsfresh_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 59c65db3..871b3f93 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9173,6 +9173,15 @@
+    "files": [
+     "data/v70/sessfresh.json"
+    ]
++  },
++  "pointsfresh_v70": {
++   "owner": "Claude2 (CRV17C Q14R5 U8 follow-up; HELD for Costa's carry/reset ruling)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/pointsfresh.json"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/systems/demo.gd b/fps/systems/demo.gd
+index 90210058..8df8d4db 100644
+--- a/fps/systems/demo.gd
++++ b/fps/systems/demo.gd
+@@ -80,6 +80,7 @@ func _ready() -> void:
+ 	load("res://fps/v69/loadledger/ledger.gd").mark("demo._ready start")
+ 	load("res://fps/systems/quit_clear.gd").hook()   # crash fixes 1.1b: static Callables emptied at quit, before scripts unload (0xC0000005)
+ 	merged = merged or MC.merged
++	load("res://fps/v70/pointsfresh/pointsfresh.gd").new_game(merged)   # V70 POINTSFRESH (pointsfresh_v70): a standalone game starts with an empty points book (off / F8 hangar: it carries on)
+ 	if not merged:
+ 		DisplayServer.window_set_title("Project Reach | Spirit of Fire FPS R23 | Combined Arms")
+ 	qa_mode = "--qa" in OS.get_cmdline_user_args() or "--traversal" in OS.get_cmdline_user_args() or "--capture" in OS.get_cmdline_user_args() or "--profile" in OS.get_cmdline_user_args() or "--features" in OS.get_cmdline_user_args() or "--pause-repro" in OS.get_cmdline_user_args() or "--handling" in OS.get_cmdline_user_args()
+diff --git a/fps/v70/pointsfresh/pointsfresh.gd b/fps/v70/pointsfresh/pointsfresh.gd
+new file mode 100644
+index 00000000..19e76cf6
+--- /dev/null
++++ b/fps/v70/pointsfresh/pointsfresh.gd
+@@ -0,0 +1,48 @@
++## V70 POINTSFRESH (pointsfresh_v70, CRV17C Q14R5 U8 follow-up, Claude2 cloud, 14 Dec 2026; HELD until Costa rules "carry over vs reset each
++## game"). Fiction: a video game.
++## Points.ledger (fps/points/points.gd) is a static var: only tests call Points.reset(), so a second standalone game in the same process (solo or
++## LAN; host or joiner) began with the last game's points, earned totals and net:<peer> seats.
++## On: new_game(merged) at the top of demo._ready gives a STANDALONE game (fps/scenes/main.tscn: survival, desert, LAN) an empty ledger and clears
++## the joiner's killcredit last-seen total (with a fresh book, a host that carries the seat back must pay it in once). The commander's F8 hangar
++## (merged: one demo per system visit) keeps its book: it is the battle's, and the one save restores it. Zones and the shooter seat are kept
++## (zones are registered later in the same _ready anyway). Default ON in data/v70/pointsfresh.json; env REACH_POINTSFRESH_V70=on|off wins
++## (PLAY_SAFE: off). Off = exactly the old code (the book carries on).
++extends RefCounted
++
++const PATH := "res://data/v70/pointsfresh.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"resets": 0, "kept_merged": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_POINTSFRESH_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("pointsfresh_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## demo._ready (first lines): a standalone game starts with an empty points book (off, or the commander's hangar: the book carries on)
++static func new_game(merged: bool) -> void:
++	if not on():
++		return
++	if merged:
++		stats.kept_merged = int(stats.kept_merged) + 1
++		return
++	var P = load("res://fps/points/points.gd")
++	P.ledger = P.Ledger.new()
++	load("res://fps/v70/killcredit/killcredit.gd")._seen = -1
++	stats.resets = int(stats.resets) + 1
+diff --git a/tests/v70pointsfresh/g_pointsfresh.gd b/tests/v70pointsfresh/g_pointsfresh.gd
+new file mode 100644
+index 00000000..b3e20398
+--- /dev/null
++++ b/tests/v70pointsfresh/g_pointsfresh.gd
+@@ -0,0 +1,79 @@
++## V70 POINTSFRESH gauge (CRV17C Q14R5 U8 follow-up, Claude2 cloud, 14 Dec 2026). Fiction: a video game.
++##   godot --headless --path <tree> -s res://tests/v70pointsfresh/g_pointsfresh.gd                       (ON: every row PASS, exit 0)
++##   REACH_POINTSFRESH_V70=off godot --headless --path <tree> -s res://tests/v70pointsfresh/g_pointsfresh.gd   (red: PF-RESET, PF-NETSEAT, PF-CARRY-PAY FAIL; PF-MERGED stays PASS)
++## Real code: pointsfresh.new_game (what demo._ready calls first), the Points ledger, killcredit join_rx. "Game 2 in the same process" = statics
++## left as game 1 left them, then the call demo._ready makes; PF-WIRE checks demo._ready makes it, with the game's own merged flag.
++extends SceneTree
++
++const PF := preload("res://fps/v70/pointsfresh/pointsfresh.gd")
++const KC := preload("res://fps/v70/killcredit/killcredit.gd")
++const Points := preload("res://fps/points/points.gd")
++
++var fails: Array = []
++var rows := 0
++
++
++class Rx:
++	extends RefCounted
++	var ok := true
++	var v := 0
++	func _init(x: int) -> void:
++		v = x
++	func u32() -> int:
++		return v
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(name: String, ok: bool, detail: String) -> void:
++	rows += 1
++	print("POINTSFRESH ROW %s %s %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		fails.append(name)
++
++
++func _earned(seat: String) -> int:
++	return int(Points.ledger.seat(seat)["earned"])
++
++
++func _run() -> void:
++	print("POINTSFRESH on=%s killcredit on=%s (env %s)" % [str(PF.on()), str(KC.on()), OS.get_environment("REACH_POINTSFRESH_V70")])
++	Points.reset()
++	var start := int(Points.ledger.seat("local")["points"])
++	# game 1: the player earned 500, a joiner seat earned 300, a zone is registered
++	Points.ledger.award("local", "kill", 500)
++	Points.ledger.award("net:7", "kill", 300)
++	Points.register_zone("bay", AABB(Vector3.ZERO, Vector3.ONE))
++	# game 2, standalone (survival / desert / LAN): demo._ready's first call
++	PF.new_game(false)
++	var e := _earned("local")
++	var p := int(Points.ledger.seat("local")["points"])
++	_row("PF-RESET", e == 0 and p == start, "standalone game 2: local earned %d points %d (want 0 and the start %d; old code carries 500)" % [e, p, start])
++	_row("PF-NETSEAT", not (Points.ledger.seats as Dictionary).has("net:7"), "game 1's joiner seat net:7 in game 2: %s (want gone)" % str((Points.ledger.seats as Dictionary).has("net:7")))
++	_row("PF-ZONES", Points.zones.size() == 1, "zones kept: %d (want 1)" % Points.zones.size())
++	# commander's F8 hangar: one book per battle, kept
++	Points.ledger.award("local", "kill", 200)
++	var before := _earned("local")
++	PF.new_game(true)
++	_row("PF-MERGED", _earned("local") == before and before > 0, "F8 hangar (merged) demo: local earned %d -> %d (want kept)" % [before, _earned("local")])
++	# joiner: game 1 saw 500 from the host; game 2 is the same host carrying the seat back at 500 -> the fresh book gets it once
++	Points.reset()
++	KC._seen = -1
++	KC.join_rx(Rx.new(500))
++	PF.new_game(false)
++	var e0 := _earned("local")
++	KC.join_rx(Rx.new(500))
++	KC.join_rx(Rx.new(560))
++	var got := _earned("local") - e0
++	var tot := _earned("local")
++	_row("PF-CARRY-PAY", got == 560 and tot == 560, "fresh book, host carries 500 then 560: paid %d, book %d (want 560 and 560; old code pays 60 into a carried book)" % [got, tot])
++	# wiring
++	var demo := FileAccess.get_file_as_string("res://fps/systems/demo.gd")
++	var a := demo.find("pointsfresh.gd\").new_game(merged)")
++	var b := demo.find("merged = merged or MC.merged")
++	var c := demo.find("Inputs.install()")
++	_row("PF-WIRE", a > b and b > 0 and a < c, "demo._ready calls new_game(merged) after merged is known (%d > %d) and before the game is built (%d)" % [a, b, c])
++	print("POINTSFRESH RESULT %s rows %d fails %s" % ["PASS" if fails.is_empty() else "FAIL", rows, str(fails)])
++	quit(0 if fails.is_empty() else 1)

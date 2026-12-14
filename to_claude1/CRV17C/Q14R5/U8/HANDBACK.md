@@ -44,7 +44,7 @@ PLAY_SAFE: PLAY_SAFE_line.txt = `set "REACH_SESSFRESH_V70=off"` (put after the S
 - Red REACH_SESSFRESH_V70=off: FAIL 4 (SF-NEWHOST paid 150, SF-CARRY carried, SF-AIRCLAIM leaked, SF-SENTBOOK sent 0), exit 1.
 - Red REACH_BFINVERT_V66=off: FAIL RT-INVERT (reads false), exit 1.
 - PLAY_SAFE gate: seen RED first (sessfresh MISSING), then GREEN 171 switches with the line, runtime arm included. swreg GREEN, dupkeys GREEN, warnscan GREEN (0 new).
-- Goldens: see STATUS.md (switch ON vs OFF on the same cloud rig; the switch only runs under net boot, which no golden starts).
+- Goldens: all 6 dumps byte-identical switch ON vs OFF (same cloud rig, raw JSON diff 0 lines; logs/golden_on_vs_off.txt). The switch only runs under net boot, which no golden starts. On this rig wave_schedule PASSES vs the recorded golden; the other 5 are NOTRUN/INVALID on stand-in art (no glb/png, no nav_soldier.bin), the known cloud picture. Linux .so for reach_ai/reach_sight/reach_soldier built here for the run (not in the diff). PC 6/6 owed.
 - tests/v59/test_onesave.gd ROUND (the full real-input save -> quit -> load) does NOT run in the cloud: setup fails on stand-in art (no squad, no requisition card) and the watchdog stops it at 580 s (logs/onesave59_round_cloud.txt). PC row owed: ONESAVE59 ROUND on the stack.
 
 ## Ready to fold in on the PC?
