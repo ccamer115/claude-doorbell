@@ -1,0 +1,129 @@
+diff --git a/tests/v70stamptri/g_stamptri.gd b/tests/v70stamptri/g_stamptri.gd
+new file mode 100644
+index 00000000..55aa459d
+--- /dev/null
++++ b/tests/v70stamptri/g_stamptri.gd
+@@ -0,0 +1,82 @@
++## V70 STAMPTRI gauge (U6, 14 Dec 2026, Claude2 cloud): unit row for stamptri_v70 (CRV17C GG1, sim/v66/desert/terrain.gd).
++## A terrace patch (2.75 m step, turned 23 deg, off the 2 m node grid) is laid with Terrain.stamp(); height_at() is sampled every 0.25 m over
++## the footprint + 2 m and compared with the collision surface: the patched nodes (node_h_stamped, what terrain_collide.gd's tiles and the nav
++## bake hold) on the 2 m triangles, built here from the node values alone. Fiction: a video game. Test code only.
++## Rows: LAID the step reaches the ground (lowest sample > 2 m under the base); DATA the switch reads ON from data/v66/desert/desert.json (no env); SURFACE max |height_at - collision| <= 0.01 m on the patch;
++##       OUTSIDE a sample 40 m away is unchanged by the patch (base ground).
++## Red: REACH_STAMPTRI_V70=off (the old sum: base triangle + the patch's own bilinear grid): SURFACE FAIL (GG1 measured up to 0.60 m) and DATA FAIL.
++##   godot --headless --path . --script res://tests/v70stamptri/g_stamptri.gd
++##   REACH_STAMPTRI_V70=off godot --headless --path . --script res://tests/v70stamptri/g_stamptri.gd   (red: must FAIL)
++## Verdict line: STAMPTRI: PASS|FAIL (n checks, m failed); exit code 0 = PASS.
++extends SceneTree
++
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++var fails: Array = []
++var n_checks := 0
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _ok(tag: String, ok: bool, msg: String) -> void:
++	n_checks += 1
++	if not ok:
++		fails.append(tag)
++	print("  [%s] %s  %s" % ["PASS" if ok else "FAIL", tag, msg])
++
++
++func _coll(x: float, z: float) -> float:   # the collision tiles' surface: patched nodes on the sampler's 2 m triangles (u + v <= 1 split)
++	var gx := (x + Terrain.half) / Terrain.step
++	var gz := (z + Terrain.half) / Terrain.step
++	var c := int(floor(gx))
++	var r := int(floor(gz))
++	var u := gx - float(c)
++	var v := gz - float(r)
++	var a := Terrain.node_h_stamped(c, r)
++	var b := Terrain.node_h_stamped(c + 1, r)
++	var d := Terrain.node_h_stamped(c, r + 1)
++	var e := Terrain.node_h_stamped(c + 1, r + 1)
++	if u + v <= 1.0:
++		return a + u * (b - a) + v * (d - a)
++	return e + (1.0 - u) * (d - e) + (1.0 - v) * (b - e)
++
++
++func _run() -> void:
++	var env := OS.get_environment("REACH_STAMPTRI_V70")
++	if not Terrain.load_map():
++		print("STAMPTRI: FAIL (no desert map loaded)")
++		quit(1)
++		return
++	print("STAMPTRI env '%s', Terrain.stamptri %s, n %d step %.1f" % [env, str(Terrain.stamptri), Terrain.n, Terrain.step])
++	_ok("DATA", Terrain.stamptri, "switch read from data/env: %s (want true; desert.json stamptri_v70 true)" % str(Terrain.stamptri))
++	var ox := 301.3
++	var oz := -187.7
++	var far_before := Terrain.height_at(ox + 40.0, oz + 40.0)
++	var cols := 13
++	var rows := 9
++	var dh := PackedFloat32Array()
++	for r in rows:
++		for c in cols:
++			dh.append(0.0 if c < 6 else -2.75)   # a 2.75 m terrace step across the patch
++	Terrain.stamp("u6_stamptri", Vector3(ox, 0.0, oz), deg_to_rad(23.0), 1.0, cols, rows, dh)
++	var worst := 0.0
++	var low := INF
++	var at := Vector2.ZERO
++	var x := ox - 9.0
++	while x <= ox + 9.0:
++		var z := oz - 7.0
++		while z <= oz + 7.0:
++			low = minf(low, Terrain.height_at(x, z))
++			var e := absf(Terrain.height_at(x, z) - _coll(x, z))
++			if e > worst:
++				worst = e
++				at = Vector2(x, z)
++			z += 0.25
++		x += 0.25
++	_ok("LAID", low < far_before - 2.0, "lowest ground on the patch %.2f m vs base %.2f (the 2.75 m step is laid; want > 2 m lower)" % [low, far_before])
++	_ok("SURFACE", worst <= 0.01, "max |height_at - collision| %.3f m at (%.2f, %.2f) (bar 0.01 m; old sum: GG1 up to 0.60 m)" % [worst, at.x, at.y])
++	_ok("OUTSIDE", absf(Terrain.height_at(ox + 40.0, oz + 40.0) - far_before) < 0.0001, "40 m away: %.4f -> %.4f" % [far_before, Terrain.height_at(ox + 40.0, oz + 40.0)])
++	Terrain.unstamp("u6_stamptri")
++	print("STAMPTRI: %s (%d checks, %d failed) %s" % ["PASS" if fails.is_empty() else "FAIL", n_checks, fails.size(), str(fails)])
++	quit(0 if fails.is_empty() else 1)
+diff --git a/tools/v70/covmap/covmap.py b/tools/v70/covmap/covmap.py
+index 8ff4e0d5..61764693 100644
+--- a/tools/v70/covmap/covmap.py
++++ b/tools/v70/covmap/covmap.py
+@@ -26,7 +26,7 @@ INDIRECT = {
+     "fps/v70/nospirit/ship_systems_standin.gd": "tests/v70nospirit/ri_nospirit.gd (as above)",
+     "fps/v70/fps3drec/fps3drec.gd": "tests/v70fps3drec/ri_fps3drec.gd (REACH_FPS3DREC_V70=on row, red =off: HB/DUMP/TRAIL fail)",
+ }
+-RED = r'--control|--red|_CONTROL|control\s*==|\b(?:red|reds|RED|Red|Reds)\b\s*[:=(]'
++RED = r'\bOFF\b[^\n]{0,30}=\s*the red|--control|--red|\[--\s+off\]|--\s+off\b|_CONTROL|control\s*==|\b(?:red|reds|RED|Red|Reds)\b\s*[:=(]'
+ 
+ 
+ def _ls(game, *paths):
+@@ -48,9 +48,13 @@ def collect(game):
+     for k in sorted(x for x in reg if x.endswith("_v70")):
+         stem = k[:-4]
+         pat = re.compile(r'(?<![A-Za-z0-9])' + re.escape(k) + r'(?![A-Za-z0-9])|REACH_' + re.escape(k.upper()) + r'(?![A-Za-z0-9])|on\("' + re.escape(stem) + r'"\)', re.I)
+-        red = re.compile(r'REACH_' + re.escape(k.upper()) + r'["\']?\s*[=,]\s*["\']?off|' + re.escape(k) + r'["\']?\]?\s*[=:,]\s*false|' + RED, re.I)
+-        hit = sorted(t for t, s in src.items() if pat.search(s))
+-        reds = [t for t in hit if red.search(src[t])]
++        # U6 fix: red forms the text match missed on the stack: set_environment("REACH_X", ... "off"), "forced OFF = the red", "-- off",
++        # and a shell arm REACH_X=$arm in a file that has an off arm (below)
++        red = re.compile(r'REACH_' + re.escape(k.upper()) + r'["\']?\s*,[^\n]*"off"|REACH_' + re.escape(k.upper()) + r'["\']?\s*[=,]\s*["\']?off|' + re.escape(k) + r'["\']?\]?\s*[=:,]\s*false|' + RED, re.I)
++        own = "tests/v70" + stem.replace("_", "") + "/"   # U6 fix: a test in the switch's own folder names it (growcap, sharecap, skyskip)
++        hit = sorted(t for t, s in src.items() if pat.search(s) or t.startswith(own))
++        shv = re.compile(r'REACH_' + re.escape(k.upper()) + r'=\$\{?\w+')
++        reds = [t for t in hit if red.search(src[t]) or (shv.search(src[t]) and re.search(r'\boff\b', src[t]))]
+         state = "ALLOW" if k in ALLOW and not reds else ("covered" if reds else ("NO RED" if hit else "NO TEST"))
+         sw_rows.append({"switch": k, "default": reg[k].get("default"), "tests": hit, "reds": reds, "state": state})
+     files = sorted(f for f in _ls(game, "fps/v70") if f.endswith(".gd"))
+@@ -113,6 +117,10 @@ def selftest():
+         r0 = check(t); print("COVMAP selftest clean tree -> %d (want 0)" % r0); bad += r0 != 0
+         open(os.path.join(t, "tests/v70a/g.gd"), "w").write('# gauge for a_v70, no off arm\n')
+         r1 = check(t); print("COVMAP selftest test with no red -> %d (want 1)" % r1); bad += r1 != 1
++        open(os.path.join(t, "tests/v70a/g.gd"), "w").write('# gauge for a_v70\nOS.set_environment("REACH_A_V70", "on" if arm == "fix" else "off")\n')
++        r3 = check(t); print("COVMAP selftest set_environment off arm -> %d (want 0)" % r3); bad += r3 != 0
++        open(os.path.join(t, "tests/v70a/g.gd"), "w").write('# gauge for a_v70\nREACH_A_V70=$arm godot\n')
++        r4 = check(t); print("COVMAP selftest shell arm with no off arm -> %d (want 1)" % r4); bad += r4 != 1
+         os.remove(os.path.join(t, "tests/v70a/g.gd"))
+         r2 = check(t); print("COVMAP selftest switch with no test -> %d (want 1)" % r2); bad += r2 != 1
+     print("COVMAP selftest %s bad=%d" % ("PASS" if bad == 0 else "FAIL", bad))

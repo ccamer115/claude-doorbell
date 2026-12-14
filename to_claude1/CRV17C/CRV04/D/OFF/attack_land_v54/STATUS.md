@@ -3,3 +3,4 @@
 attack_land_v54 STAY-OFF 2026-12-14T15:08Z (date -u): strategy game; PLAY_FLAGS const fixes it false; written reason already in data (Costa G10 30 Oct: stopgap not needed with shield_two_rate_v55); retire with the OLDMODEL cleanup (needs OK).
 
 2026-12-14T19:36Z V3B (cdd5b0f4): REMOVE (in the space-removal stack)
+2026-12-14T19:40:35Z REBASED on cdd5b0f4: REMOVALS_SPACE_STACK/on_cdd5b0f4/ (PC red item 1)

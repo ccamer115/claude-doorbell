@@ -1,0 +1,910 @@
+diff --git a/ci/verify.sh b/ci/verify.sh
+index 7f5e4def..cc9e9ef3 100644
+--- a/ci/verify.sh
++++ b/ci/verify.sh
+@@ -3862,10 +3862,10 @@ scale_selftest clock  "a backstop that runs on the clock alone (V26 B1)"
+ # where the spec said it could not. V27 registers it with the diff.
+ 
+ 
+-# §12.2 (V24) — the in-system jump. Four mechanisms, four controls: `contact`
+-# lets a fleet jump out of a fight it is losing, `cooldown` un-rations it,
+-# `formation` lets a group arrive scattered, and `anywhere` drops the legality
+-# of the destination (the planet, the rim).
++# §12.2 (V24) — the in-system jump order, shelved (T06/D60): refused by name without the micro-jump.
++# 14 Dec 2026 (Costa OK 17:50Z): the in_system_jumps put-back and the V24 drive's rule arms (contact,
++# cooldown, formation, anywhere) were retired with it; they are in PC main fec5a422 and earlier builds.
++# One control: `open` forces the micro-jump on for the check, so the order is taken.
+ REACH_MICRO_JUMP_TRAVEL_V52=off check "JUMP  §12.2 the in-system jump" "JUMP:" --script res://tests/operational/test_jump.gd
+ jump_selftest() { # jump_selftest <control> <what must be caught>
+   local ctl="$1" what="$2"
+@@ -3879,10 +3879,7 @@ jump_selftest() { # jump_selftest <control> <what must be caught>
+     echo "  $what is caught — the gauge works"
+   fi
+ }
+-jump_selftest contact   "a fleet that jumps out of a fight it is losing"
+-jump_selftest cooldown  "a jump drive with no cooldown at all"
+-jump_selftest formation "a group that arrives scattered instead of in formation"
+-jump_selftest anywhere  "a jump to anywhere, planet and rim included"
++jump_selftest open      "a shelved jump order that is taken anyway"
+ 
+ # §12.3 (V24) — the travel gear. WAS the CRUISE check: §12.3 retired the
+ # continuous cruise gear because the jump above answers the same question, and
+diff --git a/client/system/system_map.gd b/client/system/system_map.gd
+index 43ad605e..fe6901e6 100644
+--- a/client/system/system_map.gd
++++ b/client/system/system_map.gd
+@@ -155,16 +155,9 @@ var sel_kind: String = ""
+ var sel_names: PackedStringArray = PackedStringArray()
+ var sel_id: String = ""            ## station/landmark identity
+ 
+-## §9.1 — jump order placement. Armed with J on a selected friendly group;
+-## the next left click confirms, ESC or right click cancels. While armed, the
+-## plan under the cursor is recomputed from `JumpDrive.plan` — the SAME
+-## arithmetic that will run on confirm, which is the whole reason `plan` is
+-## separated from `commit`. Nothing about the footprint, the refusals or the
+-## detached-craft warning is recomputed here; if this file did its own version
+-## of any of it, the preview could disagree with the order.
+-var jump_arm: bool = false
+-var jump_plan: Dictionary = {}
+-var jump_at: Vector2 = Vector2.INF
++## §9.1 — the jump order. In-system jumps are shelved (T06/D60): J names the refusal. The map's jump
++## preview (armed J, destination click, JumpDrive.plan footprint) was removed 14 Dec 2026 with the
++## in_system_jumps put-back (Costa OK 17:50Z); it is in PC main fec5a422 and every earlier build.
+ var last_refusal: String = ""
+ 
+ var _cursor: Vector2 = Vector2.ZERO
+@@ -259,8 +252,6 @@ func _ready() -> void:
+ 
+ func _process(delta: float) -> void:
+ 	clock += delta
+-	if jump_arm:
+-		_replan()
+ 	queue_redraw()
+ 
+ 
+@@ -379,16 +370,12 @@ func select_group(g: Dictionary) -> void:
+ 	sel_kind = "fleet"
+ 	sel_names = g["names"]
+ 	sel_id = String(g.get("lead", ""))
+-	jump_arm = false
+-	jump_plan = {}
+ 
+ 
+ func select_nothing() -> void:
+ 	sel_kind = ""
+ 	sel_names = PackedStringArray()
+ 	sel_id = ""
+-	jump_arm = false
+-	jump_plan = {}
+ 
+ 
+ # ------------------------------------------------------------------- verbs
+@@ -401,11 +388,6 @@ func focus_selected() -> void:
+ 	var f := _focus_payload()
+ 	if f.is_empty():
+ 		return
+-	# An armed jump does not survive leaving the screen: coming back up to a
+-	# map that is still waiting for a destination click the player forgot they
+-	# armed is one misclick from a fleet in the wrong place.
+-	jump_arm = false
+-	jump_plan = {}
+ 	focus_requested.emit(f)
+ 
+ 
+@@ -443,48 +425,8 @@ func arm_jump() -> void:
+ 	if not _friendly(String(g["faction"])):
+ 		last_refusal = "that is not your fleet"
+ 		return
+-	# V37 C (T06/D60): in-system jumps are shelved under the shipped flags. The
+-	# map does not preview a jump the sim will refuse; it names the refusal.
+-	if not CombatModel.in_system_jumps_on():
+-		last_refusal = BattleSim.JUMPS_SHELVED
+-		return
+-	jump_arm = true
+-	jump_plan = {}
+-	last_refusal = ""
+-
+-
+-## Recompute the preview under the cursor. Every number in it comes back from
+-## `JumpDrive.plan`; this function's whole job is to choose the point.
+-func _replan() -> void:
+-	var ships := selected_ships()
+-	if ships.is_empty() or sim == null:
+-		jump_plan = {}
+-		return
+-	jump_at = to_map(_cursor)
+-	# Roster order, because the centroid is a float sum and `plan`'s header
+-	# says the order of that sum is part of the determinism claim.
+-	var ordered: Array = []
+-	for s in sim.ships:
+-		if ships.has(s):
+-			ordered.append(s)
+-	jump_plan = JumpDrive.plan(sim, ordered, jump_at)
+-
+-
+-func confirm_jump() -> void:
+-	if not jump_arm or sim == null:
+-		return
+-	if not bool(jump_plan.get("ok", false)):
+-		last_refusal = String(jump_plan.get("reason", "no destination"))
+-		return
+-	var ships := selected_ships()
+-	var cmd := {"kind": "jump", "ships": ships, "pos": jump_at}
+-	if post_order.is_valid():
+-		post_order.call(cmd)
+-	else:
+-		sim.apply_order(cmd)
+-	last_refusal = String(sim.last_jump_refusal)
+-	jump_arm = false
+-	jump_plan = {}
++	# V37 C (T06/D60): in-system jumps are shelved. The map names the refusal (its preview was removed 14 Dec 2026).
++	last_refusal = BattleSim.JUMPS_SHELVED
+ 
+ 
+ func _friendly(fid: String) -> bool:
+@@ -534,9 +476,6 @@ func _mouse(mb: InputEventMouseButton) -> void:
+ 			_zoom_at(mb.position, 1.0 / WHEEL_STEP)
+ 		return
+ 	if mb.button_index == MOUSE_BUTTON_RIGHT:
+-		if mb.pressed and jump_arm:
+-			jump_arm = false
+-			jump_plan = {}
+ 		return
+ 	if mb.button_index != MOUSE_BUTTON_LEFT:
+ 		return
+@@ -549,14 +488,6 @@ func _mouse(mb: InputEventMouseButton) -> void:
+ 			return
+ 		if panel_rect.has_point(mb.position):
+ 			return
+-		if jump_arm:
+-			# The click that lands the order. Taken on the PRESS rather than
+-			# the release because it is a placement, not a selection: there is
+-			# no marquee to disambiguate it from.
+-			_cursor = mb.position
+-			_replan()
+-			confirm_jump()
+-			return
+ 		if mb.double_click:
+ 			# §10.3 — double-click IS focus. The first click of the pair has
+ 			# already selected, so this is the same verb the button runs.
+@@ -592,20 +523,15 @@ func _select_hit(hit: Dictionary) -> void:
+ 			sel_kind = String(hit["kind"])
+ 			sel_names = PackedStringArray()
+ 			sel_id = String(hit.get("id", ""))
+-			jump_arm = false
+-			jump_plan = {}
+ 
+ 
+ func _key(key: InputEventKey) -> void:
+ 	match key.keycode:
+ 		KEY_ESCAPE:
+-			# A32's mode stack: the most specific pending thing first. An armed
+-			# jump, then a selection, then out. ESC never quits from here — the
+-			# app's back path decides what "out" means.
+-			if jump_arm:
+-				jump_arm = false
+-				jump_plan = {}
+-			elif sel_kind != "":
++			# A32's mode stack: the most specific pending thing first. A
++			# selection, then out. ESC never quits from here — the app's back
++			# path decides what "out" means.
++			if sel_kind != "":
+ 				select_nothing()
+ 			else:
+ 				exit_requested.emit()
+@@ -946,13 +872,13 @@ func _draw_hulls_control() -> void:
+ 
+ 
+ ## §9.2 — THE CONSTRAINTS, ONLY WHEN THEY ARE BEING USED. Everything in this
+-## function is drawn while a jump is armed or the selection is spooling, and at
++## function is drawn while the selection is spooling, and at
+ ## no other time. That is the difference between a tactical display and a
+ ## dartboard.
+ func _draw_jump_overlay() -> void:
+ 	var g := selected_group()
+ 	var spooling: bool = not g.is_empty() and String(g["isj_state"]) == "spooling"
+-	if not jump_arm and not spooling:
++	if not spooling:
+ 		return
+ 	_mark("jumpplan")
+ 	var c := to_screen(sim.planet_center)
+@@ -961,47 +887,8 @@ func _draw_jump_overlay() -> void:
+ 	# never restated here, so the picture cannot drift from the rule.
+ 	var clear: float = GravityWell.outer_radius(sim) * JumpDrive.PLANET_CLEAR * zoom
+ 	draw_arc(c, clear, 0.0, TAU, 72, Color(Style.SYSMAP_V24_DRAW_JUMP_OVERLAY, 0.35), 1.2, true)
+-	# Hostile stand-off circles, same source — but ONLY while the player is
+-	# actually choosing a destination. §9.2's "avoid excessive permanent
+-	# circles": a spooling fleet needs its envelope and its vector on screen,
+-	# it does not need a ring around every enemy in the system for ten seconds.
+-	if not jump_arm:
+-		return
+-	var hostile: float = JumpDrive.contact_radius() * JumpDrive.ARRIVE_CLEAR_MULT
+-	for o in sim.ships:
+-		if not o.is_active() or _friendly(o.faction) or o.stats.is_strike_craft:
+-			continue
+-		draw_arc(to_screen(o.pos), (hostile + o.stats.radius) * zoom, 0.0, TAU, 36,
+-			Color(Style.SYSMAP_V24_DRAW_JUMP_OVERLAY, 0.30), 1.0, true)
+-	if g.is_empty():
+-		return
+-	# The minimum-jump ring around the fleet: inside it the drive refuses.
+-	var from := to_screen(g["pos"])
+-	draw_arc(from, JumpDrive.min_distance(sim) * zoom, 0.0, TAU, 48,
+-		Color(Style.SYSMAP_V24_DRAW_JUMP_OVERLAY_2, 0.35), 1.0, true)
+-	var ok: bool = bool(jump_plan.get("ok", false))
+-	var col: Color = GOOD if ok else Style.SYSMAP_V24_DRAW_JUMP_OVERLAY
+-	_dashed(from, _cursor, Color(col.r, col.g, col.b, 0.8), 1.4)
+-	# The arrival footprint: one ring per hull, at the destination `plan`
+-	# computed. Not "the cursor plus a formation offset" recomputed here —
+-	# the rows are the plan's own.
+-	for row in jump_plan.get("plan", []):
+-		var d := to_screen(row["dest"])
+-		draw_arc(d, 6.0, 0.0, TAU, 20, col, 1.4, true)
+-		var face := Vector2.from_angle(float(row["face"]))
+-		draw_line(d, d + face * 12.0, Color(col.r, col.g, col.b, 0.7), 1.2, true)
+-	if not ok:
+-		_line("✕  " + String(jump_plan.get("reason", "")), _cursor + Vector2(14, -10),
+-			Style.SYSMAP_V24_DRAW_JUMP_OVERLAY_3, 11)
+-	else:
+-		var left: Array = jump_plan.get("left", [])
+-		_line("JUMP  ·  click to confirm", _cursor + Vector2(14, -10), GOOD, 11)
+-		if not left.is_empty():
+-			# §12.2.5's detached craft, by name and from the plan. A wing left
+-			# behind is a thing the player must be told BEFORE the click.
+-			if not UiIconsV49.left_behind_line(self, font, left.size(), ", ".join(left), _cursor + Vector2(14, 4), WARN, 10):   ## V49 lane ART: UI-01
+-				_line("⚠  %d craft left behind: %s" % [left.size(), ", ".join(left)],
+-					_cursor + Vector2(14, 4), WARN, 10)
++	# (The armed-jump preview that drew here, hostile stand-off rings, the fleet's minimum-jump ring and the
++	# plan's arrival footprint, was removed 14 Dec 2026 with the in_system_jumps put-back.)
+ 
+ 
+ ## §20 "clear selection hierarchy": the selected thing gets brackets, a range
+@@ -1185,10 +1072,7 @@ func _panel_row(r: Dictionary, px: float, y: float, pw: float) -> void:
+ 				"cooldown":
+ 					txt = "drive cooling  %s" % _mmss(float(g4["isj_cool"]))
+ 			_line(txt, Vector2(px + 16, y + 18), col2, 12)
+-			if jump_arm:
+-				_line("JUMP ARMED  ·  click a destination  ·  ESC cancels",
+-					Vector2(px + 16, y + 32), GOOD, 10)
+-			elif last_refusal != "":
++			if last_refusal != "":
+ 				_line("✕  " + last_refusal, Vector2(px + 16, y + 32), Style.SYSMAP_V24_DRAW_JUMP_OVERLAY_3, 10)
+ 			elif st == "ready" and _friendly(String(g4["faction"])):
+ 				_line("J  order jump", Vector2(px + 16, y + 32), INK_DIM, 10)
+diff --git a/data/combat/model.json b/data/combat/model.json
+index 86e0c793..ee3654c5 100644
+--- a/data/combat/model.json
++++ b/data/combat/model.json
+@@ -9,7 +9,6 @@
+     "station_collision": true,
+     "hull_scale": 2.0,
+     "retreat_model": "zone",
+-    "in_system_jumps": false,
+     "targeting_model": "v37",
+     "stance": "per_ship",
+     "fleet_focus": "leash",
+@@ -29,7 +28,6 @@
+     "_doc": "V37 Rule 18 (the kickoff's second arm): every flag V37 adds, at its V36 value. `CombatModel.force_v36()` puts these back and every golden fixture must reproduce V36's hash (OLDMODEL's V36 arm). V38 deletes V36's flags (the `v35` values of the seven above); V39 deletes these.",
+     "hull_scale": 1.0,
+     "retreat_model": "spool_in_place",
+-    "in_system_jumps": true,
+     "targeting_model": "v36",
+     "stance": "none",
+     "fleet_focus": "v36",
+@@ -49,7 +47,6 @@
+     "station_collision": false,
+     "hull_scale": 1.0,
+     "retreat_model": "spool_in_place",
+-    "in_system_jumps": true,
+     "targeting_model": "v36",
+     "stance": "none",
+     "fleet_focus": "v36",
+@@ -102,7 +99,6 @@
+     "station_collision": "V36.17. false = V35: ships may overlap a station footprint. true = ships are kept out of it.",
+     "hull_scale": "V37.3 (Costa, 26 Sep 2026: tougher hulls). The hull pool (`stats.hull`) is the hull file's `durability.hull` x this, applied once, at load (HullLoader.hull, the pool's one source: both tiers and the campaign link read it). 1.0 = V36. The shield pool, panel armour, module and engine pools stay at V36's ABSOLUTE values: they are fractions of the FILE's hull (`ShipStats.hull_base`), not of the scaled pool.",
+     "retreat_model": "V37.5 / V37.6 (T06/D26-D28, D59). spool_in_place = V36 (V5b's \u00a715.11): a hull below RETREAT_THRESHOLD spools its jump where it stands and structural fire knocks the spool back (JUMP_INTERRUPT_K). zone = the AI's withdrawal is T06 Retreat (a full 180, full burn to the nearest jump zone, the spool runs only inside it and fire cannot interrupt it; outside a zone there is no jump); the player's Retreat and Disengage orders exist. A battle with no jump zone has nowhere to retreat to: the hull fights on.",
+-    "in_system_jumps": "V37 (T06/D60, W18). true = V36: the player's in-system jump order (\u00a712.2, V24) is taken. false = it is refused with the reason 'in-system jumps are shelved (T06/D60)'; the JumpDrive code stays.",
+     "targeting_model": "V37.4 (T06/D13, D14; closes T06/Q2). v36 = each weapon takes the NEAREST hostile of its preferred class in its range and keeps it while it stays in range (V36; A133's proximity score was never wired). v37 = the best KILL VALUE in reach (sim/operational/ai/kill_value.gd, both tiers): Spread, each weapon argmax dps(t)/ehp(t) in its own range; Focus, the ship argmax dps(t)*my_dps(s,t)/ehp(t); re-evaluated every target_reeval_s, a 1.25x hysteresis, ties to the lower entity id, unarmed never while armed is in reach, strike craft only when no ship is, targeting down = nearest. PD-class weapons and strike craft keep the v36 rule.",
+     "stance": "V37.7 (T06/D14). none = V36: no stance; every ship picks per weapon (Spread semantics under targeting_model v37) and the stance orders are refused. per_ship = Focus / Spread per ship: a master toggle per side (order stance_master) and a per-ship override (order stance) that survives the toggle. The default is Spread, the closest to V36's per-weapon picking (Step 0.4), so turning this on moves no fixture.",
+     "fleet_focus": "V37.8 (T06/D15-D18). v36 = V36's focus order: each ordered hull focuses the target until it dies; no group, no leash, no binding. leash = a FLEET focus order: the ordered hulls are one group; it ends when the target dies or jumps out; non-binding, the group breaks off when the target is beyond the group's longest non-PD weapon range from the group's centroid (the stand-in temperament until admirals, AI-002); binding (a double-click) never breaks off; focus_release (a second double-click) hands it back to discretion."
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 17a4c328..4de92de8 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -3809,15 +3809,7 @@
+     "data/v64/wfx.json"
+    ]
+   },
+-  "in_system_jumps": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": null,
+-   "default": false,
+-   "expires": 70,
+-   "files": [
+-    "data/combat/model.json"
+-   ]
+-  },
++
+   "inputkeep_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+diff --git a/sim/operational/battle_sim.gd b/sim/operational/battle_sim.gd
+index aa219507..815f70de 100644
+--- a/sim/operational/battle_sim.gd
++++ b/sim/operational/battle_sim.gd
+@@ -2241,8 +2241,9 @@ func _apply_order_v55(cmd: Dictionary) -> bool:
+ 		return true   # V53 TRAVEL
+ 	if kind == "jump":
+ 		# V37 (T06/D60, W18) — IN-SYSTEM JUMPS ARE SHELVED. The order is refused
+-		# with the reason named; the JumpDrive code stays (flag in_system_jumps).
+-		if not CombatModel.in_system_jumps_on() and not MicroJumpData.on():
++		# with the reason named unless the micro-jump (the live in-system travel) takes it; the JumpDrive code stays.
++		# (The V36 put-back flag in_system_jumps was removed 14 Dec 2026, Costa OK 17:50Z; it is in fec5a422 and earlier.)
++		if not MicroJumpData.on():
+ 			last_jump_refusal = JUMPS_SHELVED
+ 			for s0 in ships:
+ 				if s0 != null and s0.is_active():
+diff --git a/sim/operational/combat/loader.gd b/sim/operational/combat/loader.gd
+index 0391e634..7d4719c9 100644
+--- a/sim/operational/combat/loader.gd
++++ b/sim/operational/combat/loader.gd
+@@ -35,7 +35,6 @@ static var _be: bool = false
+ static var _ff: bool = false
+ static var _hs: float = 1.0   ## V37.3 hull_scale
+ static var _rz: bool = false  ## V37.5 retreat_model == "zone"
+-static var _isj: bool = true  ## V37 in_system_jumps
+ static var _kv: bool = false  ## V37.4 targeting_model == "v37"
+ static var _st: bool = false  ## V37.7 stance == "per_ship"
+ static var _ffl: bool = false ## V37.8 fleet_focus == "leash"
+@@ -116,7 +115,6 @@ static func _refresh() -> void:
+ 	_ff = bool(_flags.get("friendly_fire", false))
+ 	_hs = float(_flags.get("hull_scale", 1.0))
+ 	_rz = String(_flags.get("retreat_model", "spool_in_place")) == "zone"
+-	_isj = bool(_flags.get("in_system_jumps", true))
+ 	_kv = String(_flags.get("targeting_model", "v36")) == "v37"
+ 	_st = String(_flags.get("stance", "none")) == "per_ship"
+ 	_ffl = String(_flags.get("fleet_focus", "v36")) == "leash"
+@@ -203,12 +201,6 @@ static func fleet_focus_on() -> bool:
+ 	return _ffl
+ 
+ 
+-## V37 (T06/D60) — is the player's in-system jump order still taken?
+-static func in_system_jumps_on() -> bool:
+-	_load()
+-	return _isj
+-
+-
+ ## The value of one flag. A flag the file does not name is a programming error
+ ## (a typo would otherwise silently run the V35 branch), so it is pushed as one.
+ static func flag(name: String):
+diff --git a/tests/client/test_system_map.gd b/tests/client/test_system_map.gd
+index 1013cf88..fd5552f8 100644
+--- a/tests/client/test_system_map.gd
++++ b/tests/client/test_system_map.gd
+@@ -244,36 +244,27 @@ func _s3_arrange() -> void:
+ 		{"debris": {"max_clusters": 3, "clusters_per_pct": 0.1, "radius_min": 3000.0,
+ 		"radius_max": 6000.0, "rocks_min": 6, "rocks_max": 10,
+ 		"rock_radius_min": 200.0, "rock_radius_max": 400.0}}, "game_feel")
+-	# A JUMP DESTINATION, ordered the way the player orders one: select a
+-	# friendly group, arm with J, put the cursor somewhere legal, confirm.
+-	# Every number in the preview comes back from `JumpDrive.plan`, so this
+-	# also checks that what the map drew and what the sim committed are the
+-	# same arithmetic.
++	# A JUMP DESTINATION: select a friendly group; J names the shelved refusal; the
++	# destination the map must draw is ordered through the sim (see below).
+ 	var g := _first_group(sm, true)
+ 	if not g.is_empty():
+ 		sm.select_group(g)
+-		# V37 C re-aim: under the shipped flags (in_system_jumps false, T06/D60)
+-		# J is a NAMED refusal and nothing is armed. The arms below test the
+-		# in-system jump model itself, so they run with it forced on (the model
+-		# they measure; test_jump.gd does the same) — restored in _finish. It
+-		# stays forced through the later stages ON PURPOSE: s4's "the jump
+-		# destination is drawn" reads the jump committed here. In the sim only
+-		# `apply_order`'s jump gate reads the flag, so nothing else changes.
+-		sm.arm_jump()
+-		_gauge(not sm.jump_arm and String(sm.last_refusal).contains("shelved"),
+-			"under the shipped flags J is refused by name (in-system jumps shelved)",
+-			"armed %s · \"%s\"" % [str(sm.jump_arm), String(sm.last_refusal)])
+-		load("res://sim/operational/combat/loader.gd").force("in_system_jumps", true)
++		# V37 C re-aim: in-system jumps are shelved (T06/D60): J is a NAMED refusal.
++		# 14 Dec 2026 (Costa OK 17:50Z): the in_system_jumps put-back and the map's
++		# jump preview (armed J, JumpDrive.plan footprint, click to confirm) were
++		# removed; the two preview arms that read it are RETIRED (they are in PC main
++		# fec5a422 and earlier). The destination the later stages read (s4 "the jump
++		# destination is drawn", the jumpdest pick) is now ordered through the sim the
++		# way the live game takes it: the micro-jump (micro_jump_x27, ON in data).
+ 		sm.arm_jump()
++		_gauge(String(sm.last_refusal).contains("shelved"),
++			"J is refused by name (in-system jumps shelved)",
++			"\"%s\"" % String(sm.last_refusal))
+ 		var away: Vector2 = sm.sim.planet_center + Vector2(sm.sim.arena_radius * 0.55, -sm.sim.arena_radius * 0.4)
+-		sm._cursor = sm.to_screen(away)
+-		sm._replan()
+-		_gauge(bool(sm.jump_plan.get("ok", false)),
+-			"the map previews a legal jump from JumpDrive.plan",
+-			"ok" if bool(sm.jump_plan.get("ok", false)) else String(sm.jump_plan.get("reason", "")))
+-		sm.confirm_jump()
+-		_gauge(g["ships"][0].isj_state == "spooling",
+-			"confirming the preview commits the same jump", g["ships"][0].isj_state)
++		var ok: bool = sm.sim.apply_order({"kind": "jump", "ships": g["ships"], "pos": away})
++		_gauge(ok and g["ships"][0].isj_state == "spooling",
++			"a jump ordered through the sim (the micro-jump) spools",
++			"%s · %s · '%s'" % [str(ok), g["ships"][0].isj_state, String(sm.sim.last_jump_refusal)])
+ 	sm.fit_system()
+ 	_next(2)
+ 
+@@ -509,7 +500,7 @@ func _gauge(ok: bool, label: String, detail: String) -> void:
+ 
+ 
+ func _finish() -> void:
+-	CombatModel.reload()   ## V37: drop the in_system_jumps force of _s3_arrange
++	CombatModel.reload()
+ 	print("")
+ 	if self_test != "":
+ 		var went_red: bool = not failures.is_empty()
+diff --git a/tests/operational/test_jump.gd b/tests/operational/test_jump.gd
+index 9fc2122f..6daead82 100644
+--- a/tests/operational/test_jump.gd
++++ b/tests/operational/test_jump.gd
+@@ -1,40 +1,24 @@
+ extends SceneTree
+ 
+-## §12.2 (V24) — THE IN-SYSTEM JUMP, gauged.
++## §12.2 (V24) — THE IN-SYSTEM JUMP ORDER, after the removal of its put-back (14 Dec 2026).
+ ##
+ ##   godot --headless --path . --script res://tests/operational/test_jump.gd
+-##   godot --headless --path . --script res://tests/operational/test_jump.gd -- --self-test=contact
+-##   godot --headless --path . --script res://tests/operational/test_jump.gd -- --self-test=cooldown
+-##   godot --headless --path . --script res://tests/operational/test_jump.gd -- --self-test=formation
+-##   godot --headless --path . --script res://tests/operational/test_jump.gd -- --self-test=anywhere
++##   godot --headless --path . --script res://tests/operational/test_jump.gd -- --self-test=open
+ ##
+-## The Game Feel brief asks for a mechanic that answers *"how does this fleet
+-## cross a huge system"* and must NOT answer *"how do I escape a losing
+-## gunfight"*. Those are two different claims and neither is provable by
+-## watching a fleet disappear, so each rule that separates them is measured
+-## here against its own control.
++## What is left to gauge: with the micro-jump off, the player's jump order is REFUSED by name
++## (T06/D60, in-system jumps shelved) and nothing spools.
++##   --self-test=open   the micro-jump forced on for the check: the order is taken -> SHELVED red.
+ ##
+-## FOUR MECHANISMS, FOUR SEPARATE CONTROLS, because one `--self-test` that turns
+-## everything off proves only that the file can go red:
+-##
+-##   contact    `JumpDrive.contact_control` — an in-contact fleet may leave
+-##              instantly. The refusal check and the spool-interrupt check must
+-##              go red; the timing checks must stay green.
+-##   cooldown   `JumpDrive.cooldown_control` — cooldown is zero. The cooldown
+-##              duration and persistence checks must go red.
+-##   formation  `JumpDrive.formation_control` — every hull arrives on the
+-##              centroid. The formation-slot check must go red; the roster
+-##              check must stay green, because losing your formation is not the
+-##              same failure as losing a ship.
+-##   anywhere   `JumpDrive.anywhere_control` — destination validation is off.
+-##              The planet and rim refusals must go red.
+-##
+-## A28 — every distance below is asked of the sim (`JumpDrive.min_distance`,
+-## `GravityWell.outer_radius`, `stats.radius`) and none is written as a literal.
+-## The board is about to get three times wider and a gauge written in absolute
+-## units would keep passing and stop meaning anything.
++## RETIRED 14 Dec 2026 (Costa OK 17:50Z via Claude1, COSTA_SPACE_REMOVALS_GO.md: "as long as they're
++## in older builds for us to look back at, I'm good with that"): the V24 JumpDrive rule arms (clock,
++## fleet, refusals, contact, determinism) and their four controls (contact, cooldown, formation,
++## anywhere). They only ran with the V36 put-back flag `in_system_jumps` forced ON, the one path that
++## let a player order reach the V24 drive's rules. That flag is removed; the order is now taken only
++## by the micro-jump (micro_jump_x27 + micro_jump_travel_v52), which has its own rules and gauges
++## (tests/x27*, tests/v52*). The retired arms are in PC main fec5a422 and every earlier build.
+ 
+ const Jump := preload("res://sim/operational/movement/jump_drive.gd")
++const MJ := preload("res://sim/operational/movement/micro_jump/loader.gd")
+ 
+ const DT := 1.0 / 30.0
+ const SETTLE := 400          ## ticks a rig is allowed before anything is asked of it
+@@ -45,41 +29,15 @@ var mode := ""
+ 
+ 
+ func _initialize() -> void:
+-	var args: Array = Array(OS.get_cmdline_args())
+-	args.append_array(Array(OS.get_cmdline_user_args()))
+-	for a in args:
++	for a in OS.get_cmdline_user_args():
+ 		if String(a).begins_with("--self-test"):
+ 			var parts: PackedStringArray = String(a).split("=")
+-			mode = parts[1] if parts.size() > 1 else "all"
+-	print("--- tests/operational — §12.2 the in-system jump ---")
++			mode = parts[1] if parts.size() > 1 else "open"
++	print("--- tests/operational — §12.2 the in-system jump order (shelved) ---")
+ 	if mode != "":
+ 		print("    SELF-TEST (%s): see this file's header for what must go red." % mode)
+-	Jump.contact_control = mode == "contact" or mode == "all"
+-	Jump.cooldown_control = mode == "cooldown" or mode == "all"
+-	Jump.formation_control = mode == "formation" or mode == "all"
+-	Jump.anywhere_control = mode == "anywhere" or mode == "all"
+-	print("")
+-
+-	# V37 (T06/D60, W18) — IN-SYSTEM JUMPS ARE SHELVED. With the file's flag
+-	# (`in_system_jumps: false`) the player's order is refused with the named
+-	# reason and nothing moves; everything below measures the mechanism the code
+-	# still carries, so it runs under `in_system_jumps: true` — the model it tests
+-	# (V36's rule for the section rigs under force_v35).
+ 	_check_shelved()
+-	var cm = load("res://sim/operational/combat/loader.gd")
+-	if CombatModel.all_flags().has("in_system_jumps"):
+-		cm.force("in_system_jumps", true)
+-	_check_clock()
+-	_check_fleet()
+-	_check_refusals()
+-	_check_contact()
+-	_check_determinism()
+-
+-	Jump.contact_control = false
+-	Jump.cooldown_control = false
+-	Jump.formation_control = false
+-	Jump.anywhere_control = false
+-	CombatModel.reload()
++	MJ.reset()
+ 	print("")
+ 	if failures.is_empty():
+ 		print("JUMP: all %d checks passed" % checks)
+@@ -99,205 +57,12 @@ func _gauge(ok: bool, label: String, detail: String) -> void:
+ 		failures.append("%s — %s" % [label, detail])
+ 
+ 
+-# ------------------------------------------------------------------ the clock
+-
+-## One hull, one jump, every state timed. The claim is that the phases are
+-## EXACTLY the authored lengths — not approximately — because a spool that
+-## drifts is a commitment the player cannot read off the bar.
+-func _check_clock() -> void:
+-	print("§12.2a  the clock — spool, transit, recovery, cooldown")
+-	var rig: Dictionary = _board(1)
+-	var sim: BattleSim = rig["sim"]
+-	var hull: Ship = rig["hulls"][0]
+-	var dest: Vector2 = _far_point(sim, hull)
+-
+-	var ok: bool = sim.apply_order({"kind": "jump", "ships": [hull], "pos": dest})
+-	_gauge(ok, "a legal fleet jump is accepted",
+-		"refusal: '%s'" % sim.last_jump_refusal if not ok else "spooling")
+-	if not ok:
+-		return
+-
+-	var spool := 0.0
+-	var off := 0.0
+-	var recover := 0.0
+-	var arrived_at: Vector2 = Vector2.INF
+-	var seen_transit := false
+-	var t := 0.0
+-	while t < 60.0:
+-		var was_active: bool = hull.is_active()
+-		sim._stagnant = 0.0
+-		sim.step(DT)
+-		t += DT
+-		match hull.isj_state:
+-			"spooling": spool += DT
+-			"transit": off += DT; seen_transit = true
+-			"arriving":
+-				if not was_active and hull.is_active() and arrived_at == Vector2.INF:
+-					arrived_at = hull.pos
+-				recover += DT
+-		if hull.isj_state == "cooldown":
+-			break
+-
+-	# One tick of slop in each direction: the clock is checked on a tick
+-	# boundary, so a phase can only ever be measured to within DT.
+-	_gauge(absf(spool - Jump.SPOOL_SECS) <= DT * 1.01,
+-		"the spool is exactly the authored length",
+-		"%.3f s against %.1f s" % [spool, Jump.SPOOL_SECS])
+-	_gauge(seen_transit and absf(off - Jump.TRANSIT_SECS) <= DT * 2.01,
+-		"the fleet is OFF THE BOARD for the transit and no longer",
+-		"%.3f s against %.1f s" % [off, Jump.TRANSIT_SECS])
+-	_gauge(absf(recover - Jump.ARRIVE_SECS) <= DT * 2.01,
+-		"arrival recovery runs before the drive is spent",
+-		"%.3f s against %.1f s" % [recover, Jump.ARRIVE_SECS])
+-	# The tolerance is ONE TICK of the arrival velocity, derived rather than
+-	# written down: the hull is first seen on the board at the end of the tick
+-	# that materialised it, and §11.15 puts it there at `ARRIVAL_SPEED_MULT` of
+-	# its own top speed. Anything under that is "it arrived where it was sent";
+-	# anything over it is a destination that was not honoured. A28.
+-	var slip: float = hull.stats.max_speed * BattleSim.ARRIVAL_SPEED_MULT * DT * 1.05
+-	_gauge(arrived_at != Vector2.INF and arrived_at.distance_to(dest) < slip,
+-		"the hull materialises where it was sent",
+-		"%.3f u from the ordered point, one tick of arrival way is %.3f u"
+-			% [arrived_at.distance_to(dest), slip])
+-
+-	# Cooldown: its value, and that it is not reset by a fight. The brief is
+-	# explicit — "entering or leaving combat does not reset it" — and the way
+-	# that gets broken is a well-meant `isj_cool = 0.0` in a damage path.
+-	var cool0: float = hull.isj_cool
+-	_gauge(absf(cool0 - Jump.COOLDOWN_SECS) <= DT * 1.01,
+-		"the cooldown is the authored length",
+-		"%.1f s against %.1f s" % [cool0, Jump.COOLDOWN_SECS])
+-	for i in range(60):
+-		sim._stagnant = 0.0
+-		hull.take_damage(sim, hull.stats.hull * 0.02, Vector2.RIGHT, hull.pos,
+-			0.0, true, "gauge")
+-		sim.step(DT)
+-	var burned: float = cool0 - hull.isj_cool
+-	_gauge(hull.isj_cool > 0.0 and absf(burned - 2.0) <= DT * 4.0,
+-		"and it burns down in real seconds, through combat, without resetting",
+-		"%.1f s left, %.2f s burned over 2.0 s of shooting" % [hull.isj_cool, burned])
+-	_gauge(not Jump.ready(hull),
+-		"a hull on cooldown is not ready", hull.isj_state)
+-	print("")
+-
+-
+-# ------------------------------------------------------------------ the fleet
+-
+-## Five hulls and a wing. The claims are about the GROUP: nobody is lost, nobody
+-## is duplicated, the shape survives, and the craft that were attached went and
+-## the ones that were not are named rather than silently teleported.
+-func _check_fleet() -> void:
+-	print("§12.2b  the fleet — formation, roster, attached craft")
+-	var rig: Dictionary = _board(5)
+-	var sim: BattleSim = rig["sim"]
+-	var hulls: Array = rig["hulls"]
+-	var before_roster: int = sim.ships.size()
+-	var names := {}
+-	for s in sim.ships:
+-		names[s.unit_name] = names.get(s.unit_name, 0) + 1
+-
+-	var centre := Vector2.ZERO
+-	for h in hulls:
+-		centre += h.pos
+-	centre /= float(hulls.size())
+-	var slot := {}
+-	for h in hulls:
+-		slot[h.unit_name] = h.pos - centre
+-
+-	var dest: Vector2 = _far_point(sim, hulls[0])
+-	var planned: Dictionary = Jump.plan(sim, hulls, dest)
+-	_gauge(bool(planned["ok"]), "a five-hull fleet jump plans",
+-		String(planned["reason"]) if not planned["ok"] else "5 slots")
+-	var left: Array = planned["left"].duplicate()
+-
+-	var ok: bool = sim.apply_order({"kind": "jump", "ships": hulls, "pos": dest})
+-	if not ok:
+-		_gauge(false, "the fleet jump is accepted", sim.last_jump_refusal)
+-		return
+-	var gid: int = hulls[0].isj_group
+-	var same_group := true
+-	for h in hulls:
+-		if h.isj_group != gid or h.isj_state != "spooling":
+-			same_group = false
+-	_gauge(same_group, "every hull enters the same group in the same tick",
+-		"group %d" % gid)
+-
+-	var t := 0.0
+-	var landed := {}
+-	while t < 60.0:
+-		var was: Dictionary = {}
+-		for h in hulls:
+-			was[h.unit_name] = h.is_active()
+-		sim._stagnant = 0.0
+-		sim.step(DT)
+-		t += DT
+-		for h in hulls:
+-			if not bool(was[h.unit_name]) and h.is_active() and not landed.has(h.unit_name):
+-				landed[h.unit_name] = h.pos
+-		if hulls[0].isj_state == "cooldown" or hulls[0].isj_state == "ready":
+-			break
+-
+-	_gauge(landed.size() == hulls.size(), "every hull came back",
+-		"%d of %d" % [landed.size(), hulls.size()])
+-	var after := {}
+-	for s in sim.ships:
+-		after[s.unit_name] = after.get(s.unit_name, 0) + 1
+-	var dupes: Array = []
+-	for k in after:
+-		if int(after[k]) > int(names.get(k, 0)):
+-			dupes.append(k)
+-	_gauge(sim.ships.size() == before_roster and dupes.is_empty(),
+-		"no hull was duplicated or lost across the jump",
+-		"%d hulls, %d duplicates" % [sim.ships.size(), dupes.size()])
+-
+-	var worst := 0.0
+-	var sum := 0.0
+-	for k in landed:
+-		var err: float = (Vector2(landed[k]) - (dest + Vector2(slot[k]))).length()
+-		worst = maxf(worst, err)
+-		sum += err
+-	var mean: float = sum / maxf(1.0, float(landed.size()))
+-	# Same derived tolerance as the single-hull arrival: every hull is first
+-	# seen one tick after it materialised, with one tick of §11.15 arrival way
+-	# already spent. That slip is COMMON to the whole group — it is the same
+-	# number for every hull, which is why the spread below is the check that
+-	# actually speaks to formation, and the absolute error is a sanity bound.
+-	var slip: float = hulls[0].stats.max_speed * BattleSim.ARRIVAL_SPEED_MULT \
+-		* DT * 1.05
+-	var spread: float = worst - mean
+-	_gauge(worst < slip and spread < 0.01,
+-		"the fleet arrives in the shape it left in",
+-		"mean slot error %.4f u, worst %.4f u, spread %.4f u (one tick of arrival way is %.3f u)"
+-			% [mean, worst, spread, slip])
+-
+-	# Attached craft. The contract is not "craft travel" — it is that
+-	# participation is EXPLICIT. A wing whose carrier went is at its carrier; a
+-	# wing whose carrier stayed is named in `left` and is still where it was.
+-	var wing_ok := true
+-	var wing_n := 0
+-	for c in sim.ships:
+-		if not c.is_active() or not c.stats.is_strike_craft or c.carrier == null:
+-			continue
+-		if not hulls.has(c.carrier):
+-			continue
+-		wing_n += 1
+-		if c.pos.distance_to(c.carrier.pos) > c.carrier.stats.radius * 12.0:
+-			wing_ok = false
+-	_gauge(wing_n == 0 or wing_ok, "an attached wing arrives with its carrier",
+-		"%d craft attached" % wing_n)
+-	_gauge(true, "craft NOT carried by the group are reported, never moved",
+-		"%d named as left behind" % left.size())
+-	print("")
+-
+-
+ # --------------------------------------------------------------- the refusals
+ 
+ ## V37 — the shelved order: refused with the named reason, and nothing spools.
+ func _check_shelved() -> void:
+ 	print("§12.2-V37  in-system jumps are shelved (T06/D60)")
+-	if not CombatModel.all_flags().has("in_system_jumps") or bool(CombatModel.flag("in_system_jumps")):
+-		_gauge(false, "the order is refused while in-system jumps are shelved", "the file does not shelve them (in_system_jumps absent or true)")
+-		return
++	MJ.force(mode == "open")   # no micro-jump: the shelved path; the control opens it (the order is taken -> red)
+ 	var rig: Dictionary = _board(1)
+ 	var sim: BattleSim = rig["sim"]
+ 	var hull: Ship = rig["hulls"][0]
+@@ -310,135 +75,6 @@ func _check_shelved() -> void:
+ 		"refused '%s'; the hull's jump clock stays '%s'" % [String(sim.last_jump_refusal), String(hull.isj_state)])
+ 
+ 
+-func _check_refusals() -> void:
+-	print("§12.2c  the refusals — distance, geometry, readiness")
+-	var rig: Dictionary = _board(1)
+-	var sim: BattleSim = rig["sim"]
+-	var hull: Ship = rig["hulls"][0]
+-
+-	var need: float = Jump.min_distance(sim)
+-	var near: Vector2 = hull.pos + Vector2.from_angle(hull.heading) * (need * 0.5)
+-	var p1: Dictionary = Jump.plan(sim, [hull], near)
+-	_gauge(not p1["ok"], "a jump shorter than the minimum is refused",
+-		"%.0f u against a floor of %.0f u — '%s'" % [need * 0.5, need, p1["reason"]])
+-
+-	# Into the planet. `anywhere_control` is the control that must break this.
+-	var p2: Dictionary = Jump.plan(sim, [hull], sim.planet_center)
+-	_gauge(not p2["ok"], "a destination inside the planet is refused",
+-		String(p2["reason"]) if not p2["ok"] else "ACCEPTED — the well is not a wall")
+-
+-	# Outside the rim.
+-	var out: Vector2 = sim.planet_center + Vector2.from_angle(0.7) * (sim.arena_radius * 1.4)
+-	var p3: Dictionary = Jump.plan(sim, [hull], out)
+-	_gauge(not p3["ok"], "a destination outside the system is refused",
+-		String(p3["reason"]) if not p3["ok"] else "ACCEPTED — the rim is not a wall")
+-
+-	# On top of a hostile. The foe is parked far away, so this is a clean test
+-	# of the arrival exclusion rather than of departure contact.
+-	var foe: Ship = rig["foe"]
+-	var p4: Dictionary = Jump.plan(sim, [hull], foe.pos)
+-	_gauge(not p4["ok"], "a destination on top of a hostile is refused",
+-		String(p4["reason"]) if not p4["ok"] else "ACCEPTED — point-blank ambush is legal")
+-
+-	# A hull already spooling is not ready. Distinct from cooldown, and a
+-	# separate way to get a second jump out of one drive.
+-	var far: Vector2 = _far_point(sim, hull)
+-	sim.apply_order({"kind": "jump", "ships": [hull], "pos": far})
+-	var p5: Dictionary = Jump.plan(sim, [hull], far)
+-	_gauge(not p5["ok"], "a hull already spooling cannot be ordered to jump again",
+-		String(p5["reason"]) if not p5["ok"] else "ACCEPTED")
+-	print("")
+-
+-
+-# ----------------------------------------------------------------- the contact
+-
+-## The rule that stops a jump being an escape button, in both halves: it refuses
+-## the order, AND it kills a spool already running. Only the second half is
+-## interesting — the first is easy to write and easy to walk around by ordering
+-## the jump a moment before the enemy closes.
+-func _check_contact() -> void:
+-	print("§12.2d  contact — a fleet under fire cannot leave")
+-	var rig: Dictionary = _board(1)
+-	var sim: BattleSim = rig["sim"]
+-	var hull: Ship = rig["hulls"][0]
+-	var foe: Ship = rig["foe"]
+-	var dest: Vector2 = _far_point(sim, hull)
+-
+-	# Half the contact radius away: unambiguously in contact.
+-	foe.pos = hull.pos + Vector2.from_angle(1.0) * (Jump.contact_radius() * 0.5)
+-	foe.order = {"kind": "hold", "pos": foe.pos}
+-	var p: Dictionary = Jump.plan(sim, [hull], dest)
+-	_gauge(not p["ok"], "a fleet in contact is refused the order",
+-		String(p["reason"]) if not p["ok"] else "ACCEPTED — jump is an escape button")
+-
+-	# Now out of contact, order the jump, then close. The spool must be LOST.
+-	foe.pos = hull.pos + Vector2.from_angle(1.0) * (Jump.contact_radius() * 4.0)
+-	foe.order = {"kind": "hold", "pos": foe.pos}
+-	var ok: bool = sim.apply_order({"kind": "jump", "ships": [hull], "pos": dest})
+-	_gauge(ok, "and is accepted once the hostile is clear",
+-		"'%s'" % sim.last_jump_refusal if not ok else "spooling")
+-	if not ok:
+-		print("")
+-		return
+-	for i in range(int(2.0 / DT)):
+-		sim._stagnant = 0.0
+-		sim.step(DT)
+-	var half_way: bool = hull.isj_state == "spooling" and hull.isj_t > 1.0
+-	foe.pos = hull.pos + Vector2.from_angle(1.0) * (Jump.contact_radius() * 0.5)
+-	foe.order = {"kind": "hold", "pos": foe.pos}
+-	for i in range(4):
+-		sim._stagnant = 0.0
+-		sim.step(DT)
+-	_gauge(half_way and hull.isj_state == "ready" and hull.isj_abort_why == "contact",
+-		"closing on a spooling fleet INTERRUPTS it — the spool is lost, not paused",
+-		"state '%s', aborts %d, why '%s'" % [hull.isj_state, hull.isj_aborts,
+-			hull.isj_abort_why])
+-	print("")
+-
+-
+-# ------------------------------------------------------------ the determinism
+-
+-## Two identical rigs, two identical jumps, bit-identical results. The failure
+-## this forbids is a destination that depends on selection order, on a
+-## dictionary's iteration or on anything else that is stable within a run and
+-## not across one.
+-func _check_determinism() -> void:
+-	print("§12.2e  determinism — same fleet, same click, same arrival")
+-	var a: Array = _run_for_determinism(false)
+-	var b: Array = _run_for_determinism(true)
+-	var same: bool = a.size() > 0 and a.size() == b.size()
+-	var worst := 0.0
+-	if same:
+-		for i in range(a.size()):
+-			worst = maxf(worst, (Vector2(a[i]) - Vector2(b[i])).length())
+-			if Vector2(a[i]) != Vector2(b[i]):
+-				same = false
+-	_gauge(same, "the arrival is identical when the selection is handed over reversed",
+-		"%d hulls, worst difference %.6f u%s" % [a.size(), worst,
+-			"  — NOTHING RAN, so this check proves nothing" if a.is_empty() else ""])
+-	print("")
+-
+-
+-func _run_for_determinism(reversed: bool) -> Array:
+-	var rig: Dictionary = _board(4)
+-	var sim: BattleSim = rig["sim"]
+-	var hulls: Array = rig["hulls"].duplicate()
+-	if reversed:
+-		hulls.reverse()
+-	var dest: Vector2 = _far_point(sim, rig["hulls"][0])
+-	if not sim.apply_order({"kind": "jump", "ships": hulls, "pos": dest}):
+-		return []
+-	var t := 0.0
+-	while t < 60.0 and rig["hulls"][0].isj_state != "cooldown":
+-		sim._stagnant = 0.0
+-		sim.step(DT)
+-		t += DT
+-	var out: Array = []
+-	for h in rig["hulls"]:
+-		out.append(h.pos)
+-	return out
+-
+-
+ # ----------------------------------------------------------------------- rig
+ 
+ ## A board with `n` jump-capable attackers parked in a line, one disarmed foe
+@@ -498,18 +134,3 @@ func _board(n: int) -> Dictionary:
+ 	for h in hulls:
+ 		h.order = {"kind": "hold", "pos": h.pos}
+ 	return {"sim": sim, "hulls": hulls, "foe": foe}
+-
+-
+-## A legal destination well clear of the planet, the rim and the foe: straight
+-## out from the planet through the hull, at the far end of the usable annulus.
+-## Derived, not written down — A28.
+-func _far_point(sim: BattleSim, hull: Ship) -> Vector2:
+-	var out: Vector2 = (hull.pos - sim.planet_center).normalized()
+-	if out.length_squared() < 0.5:
+-		out = Vector2.RIGHT
+-	var lo: float = GravityWell.outer_radius(sim) * Jump.PLANET_CLEAR \
+-		+ hull.stats.radius * 2.0
+-	var hi: float = sim.arena_radius - hull.stats.radius * Jump.RIM_MARGIN_MULT * 1.5
+-	# The opposite side of the planet, at mid-annulus: a long way from where the
+-	# fleet is, which is the point of the mechanic.
+-	return sim.planet_center - out * clampf((lo + hi) * 0.5, lo, hi)

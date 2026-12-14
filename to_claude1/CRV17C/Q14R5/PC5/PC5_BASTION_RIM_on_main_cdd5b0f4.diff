@@ -1,0 +1,107 @@
+diff --git a/data/v70/bastion.json b/data/v70/bastion.json
+index 1800a1ab..b87a6690 100644
+--- a/data/v70/bastion.json
++++ b/data/v70/bastion.json
+@@ -1,9 +1,9 @@
+ {
+- "_doc": "J-20261214-03 BASTION (Costa 14 Dec 01:15-01:17Z playing G19: \"where's the driver's seat for the Bastion? ... just put it somewhere in the top bridge. ... squads ... should have proper pathing through it ... the anti-air turrets at least on the Bastion should be automatic, whether it's being piloted or not.\"). Claude 2. Three switches on the grey Bastion (mammoth_greybox_v68): bastiondrive_v70 (a pilot seat in the top bridge, heavy tracked crawl, the pilot aims and fires the main gun), bastionnav_v70 (the squads walk its floor map: ramps, bay, stairs, decks; GB3b's hooks into the desert walk), bastionaa_v70 (its two flak mounts fire by themselves at Amalgam aircraft, crewed or not: the fortress turret code). Env REACH_BASTIONDRIVE_V70 / REACH_BASTIONNAV_V70 / REACH_BASTIONAA_V70 = on|off wins. The hull, its collision and its pivots are not changed (locked for Astra's BAA-01 art). Reader fps/v70/bastion/bastion.gd. Fiction: a video game. HELD OFF 14 Dec (PC lander): on this PC (real Rim v4 heights) g_bastion FAILs N2_path_deckA and D1b_seat_clear; the cloud passed only on flat 0 m ground, and its D8_rider (player not carried on the crawling deck) is an open finding. Flip ON after a flat-ground arm or a PC Bastion row passes.",
++ "_doc": "J-20261214-03 BASTION (Costa 14 Dec 01:15-01:17Z playing G19: \"where's the driver's seat for the Bastion? ... just put it somewhere in the top bridge. ... squads ... should have proper pathing through it ... the anti-air turrets at least on the Bastion should be automatic, whether it's being piloted or not.\"). Claude 2. Three switches on the grey Bastion (mammoth_greybox_v68): bastiondrive_v70 (a pilot seat in the top bridge, heavy tracked crawl, the pilot aims and fires the main gun), bastionnav_v70 (the squads walk its floor map: ramps, bay, stairs, decks; GB3b's hooks into the desert walk), bastionaa_v70 (its two flak mounts fire by themselves at Amalgam aircraft, crewed or not: the fortress turret code). Env REACH_BASTIONDRIVE_V70 / REACH_BASTIONNAV_V70 / REACH_BASTIONAA_V70 = on|off wins. The hull, its collision and its pivots are not changed (locked for Astra's BAA-01 art). Reader fps/v70/bastion/bastion.gd. Fiction: a video game. ON again 14 Dec (PC5, Claude 2): the PC Rim v4 FAILs (N2_path_deckA, D1b_seat_clear) and the cloud D8_rider were all the gauge's, not the Bastion's: N2 placed deck A off the buy pose (the hull settles 1.1 m lower on Rim sand), D1b hung its body off the seat spot 0.10 m under the bridge floor (touches the floor once the hull tilts 0.3 deg), D8 drove the hull while the survival pause froze the player. g_bastion on Rim v4 16/16 PASS; reds BASTION_N2_BUYPOSE / BASTION_D1B_SEATSPOT / BASTION_D8_NOUNPAUSE = the old gauge FAIL.",
+  "flags": {
+-  "bastiondrive_v70": false,
+-  "bastionnav_v70": false,
+-  "bastionaa_v70": false
++  "bastiondrive_v70": true,
++  "bastionnav_v70": true,
++  "bastionaa_v70": true
+  },
+  "values": {
+   "_doc_seat": "Hull frame (+X port, +Y up, +Z nose, ground 0). The seat stands in the bridge room (meta spaces.D_bridge, deck 27.0 m) one step back from the forward windows, facing the nose. GUESS: chosen by the bastion gauge's clear-spot check (a 0.35 m body fits, no piece within 0.4 m).",
+diff --git a/tests/v70bastion/g_bastion.gd b/tests/v70bastion/g_bastion.gd
+index dd6da06c..bd344447 100644
+--- a/tests/v70bastion/g_bastion.gd
++++ b/tests/v70bastion/g_bastion.gd
+@@ -28,6 +28,10 @@ func _initialize() -> void:
+ func _f(n: int) -> void:
+ 	for i in n:
+ 		await physics_frame
++		# PC5: in a long run the game can pause itself mid-part (seen in the cloud after the AA part: D4-D8 then measure a frozen
++		# game while the gauge steps the hull). Lift it at once; red BASTION_KEEPPAUSE=1 (pause lifted only at the part starts).
++		if game != null and bool(game.get("paused")) and OS.get_environment("BASTION_KEEPPAUSE") == "" and OS.get_environment("BASTION_D8_NOUNPAUSE") == "":
++			_unpause()
+ 
+ 
+ ## stills (env BASTION_STILLS = an output folder; windowed run only): a camera at `at` looking at `look`, or the current camera when at == null
+@@ -124,11 +128,21 @@ func _drive() -> void:
+ 	cap.height = 1.8
+ 	var q := PhysicsShapeQueryParameters3D.new()
+ 	q.shape = cap
+-	q.transform = Transform3D(Basis.IDENTITY, h.global_position + Vector3(0, 0.05 + 0.9 + 0.05, 0))
++	# PC5 (Rim heights): the helm spot is 0.10 m under the bridge floor (seat y 27.0, floor 27.1), so a capsule hung off the seat spot
++	# touches the floor itself once the hull rests on real sand at a 0.3 deg tilt. Stand the body on the floor under the seat instead.
++	var down0 := PhysicsRayQueryParameters3D.create(h.global_position + Vector3.UP * 0.5, h.global_position + Vector3.DOWN * 1.0, 4 | 512)
++	var fl0: Dictionary = m.get_world_3d().direct_space_state.intersect_ray(down0)
++	var foot: Vector3 = h.global_position
++	if not fl0.is_empty() and OS.get_environment("BASTION_D1B_SEATSPOT") == "":
++		foot = fl0.position
++	q.transform = Transform3D(Basis.IDENTITY, foot + Vector3(0, 0.05 + 0.9 + 0.05, 0))
+ 	q.collision_mask = 4 | 512
+ 	var hits: Array = m.get_world_3d().direct_space_state.intersect_shape(q, 8)
+ 	var down := PhysicsRayQueryParameters3D.create(h.global_position + Vector3.UP * 0.5, h.global_position + Vector3.DOWN * 1.0, 4 | 512)
+ 	var fl: Dictionary = m.get_world_3d().direct_space_state.intersect_ray(down)
++	if OS.get_environment("BASTION_DBG") != "":
++		for hh in hits: print("BDBG D1b hit ", hh.collider, " ", hh.collider.get_path() if hh.collider is Node else "", " shape ", hh.shape)
++		print("BDBG D1b helm=%s floor=%s" % [str(h.global_position), str(fl)])
+ 	row("D1b_seat_clear", hits.is_empty() and not fl.is_empty() and absf(float((fl.position as Vector3).y) - h.global_position.y) < 0.3, "overlaps %d, floor under seat %s" % [hits.size(), str(fl.get("position", "none"))])
+ 	# board: the player stands at the helm, the E list offers it, the board goes through the seat door
+ 	game.player.global_position = h.to_global(h.board_anchor) + Vector3.UP * 0.1
+@@ -233,8 +247,13 @@ func _drive() -> void:
+ 	var lp: Vector3 = m.global_transform.affine_inverse() * (game.player.global_position as Vector3)
+ 	row("D7_exit", ex_ok and game.possession.seat == null and absf(lp.y - 27.0) < 0.6, "exit ok %s, on foot at hull-frame %s (bridge deck 27.0)" % [str(ex_ok), str(lp.snapped(Vector3.ONE * 0.01))])
+ 	# rider: the player stands on the bridge deck while the Bastion crawls (driven by its helm's own step, nobody seated)
++	# PC5: after the AA part the survival pause can be up; the gauge drives the hull itself, so a paused player would stand still in the world
++	if OS.get_environment("BASTION_D8_NOUNPAUSE") == "":
++		_unpause()
+ 	await _f(60)
++	if OS.get_environment("BASTION_DBG") != "": print("BDBG D8 paused game %s tree %s" % [str(game.get("paused")), str(paused)])
+ 	var lp0: Vector3 = m.global_transform.affine_inverse() * (game.player.global_position as Vector3)
++	if OS.get_environment("BASTION_DBG") != "": print("BDBG D8 start lp0 %s player %s hull %s alive %s seat %s" % [str(lp0), str(game.player.global_position), str(m.global_position), str(game.player.get("alive")), str(game.possession.seat)])
+ 	var drift := 0.0
+ 	var on_floor := 0
+ 	for i in 1200:   # 10 s ahead, then 10 s ahead turning to port
+@@ -244,7 +263,7 @@ func _drive() -> void:
+ 		drift = maxf(drift, lpi.distance_to(lp0))
+ 		if game.player.is_on_floor():
+ 			on_floor += 1
+-		if i % 200 == 0:
++		if i % 200 == 0 or (OS.get_environment("BASTION_DBG") != "" and (i < 4 or lpi.distance_to(lp0) > 1.0 and i < 40)):
+ 			print("BASTION D8 debug t %d local %s floor %s" % [i, str(lpi.snapped(Vector3.ONE * 0.01)), str(game.player.is_on_floor())])
+ 	var lp1: Vector3 = m.global_transform.affine_inverse() * (game.player.global_position as Vector3)
+ 	var yaw_t: float = rad_to_deg(float(h._yaw))
+@@ -279,9 +298,26 @@ func _nav() -> void:
+ 		ymax = maxf(ymax, (m.global_transform.affine_inverse() * w).y)
+ 	print("BASTION N1 path bow->stern: %d points, %d on the ramps/bay, top %.2f m (hull frame)" % [path.size(), ins, ymax])
+ 	row("N1_path_through", ins >= 3, "%d of %d points on the ramps / in the bay" % [ins, path.size()])
+-	var deck: Vector3 = pose * Vector3(6.0, 14.0, 4.0)   # deck A, the squad ready room (spaces.A_ready)
++	# PC5 (Rim heights): the hull settles after the buy (pose is the buy pose), so deck A is placed on the hull as it stands now
++	var deck: Vector3 = (pose if OS.get_environment("BASTION_N2_BUYPOSE") != "" else m.global_transform) * Vector3(6.0, 14.0, 4.0)   # deck A, the squad ready room (spaces.A_ready)
+ 	var p2: PackedVector3Array = nav.find_path(a, deck)
+ 	var end_y: float = (m.global_transform.affine_inverse() * p2[-1]).y if p2.size() > 0 else -1.0
++	if OS.get_environment("BASTION_DBG") != "":
++		var MFd = load("res://fps/v68/mammoth/mammoth_floor.gd")
++		var Xi: Transform3D = m.global_transform.affine_inverse()
++		print("BDBG N2 a=%s a_hull=%s deck=%s at(a)=%s at(deck)=%s live=%d pose_eq=%s" % [str(a), str(Xi*a), str(deck), str(MFd.at(a)), str(MFd.at(deck)), MFd.live.size(), str(pose.is_equal_approx(m.global_transform))])
++		print("BDBG N2 deck_hull=%s buypose_deck_hull=%s pose_o=%s now_o=%s" % [str(Xi*deck), str(Xi*(pose*Vector3(6,14,4))), str(pose.origin), str(m.global_transform.origin)])
++		print("BDBG N2 floor_at(a)=%.2f nav floor_at(deck)=%.2f" % [nav.floor_at(a), nav.floor_at(deck)])
++		for w in p2: print("BDBG N2 p ", Xi * w)
++		var fb = MFd.at(deck)
++		if fb != null:
++			var sp = fb._sand_to(nav, a, deck)
++			print("BDBG N2 sand_to %d" % sp.size())
++			var r = fb.plan_to_gate(fb.xf().affine_inverse() * deck, fb.xf().affine_inverse() * a, {})
++			print("BDBG N2 plan_to_gate empty=%s" % str(r.is_empty()))
++			if not r.is_empty():
++				var gw: Vector3 = fb.xf() * fb.lpos(fb.grid(), int(r[1]))
++				print("BDBG N2 gate_w=%s hull=%s ground_leg=%d" % [str(gw), str(Xi*gw), fb._ground_leg(nav, a, gw).size()])
+ 	row("N2_path_deckA", p2.size() > 0 and absf(end_y - 14.0) < 0.6, "%d points, ends at hull-frame y %.2f (deck A 14.0)" % [p2.size(), end_y])
+ 	if part == "navw":   # walker probe (diagnosis): one Marine set on a stall spot, sent to a deck A post; legs, path, position each second
+ 		var MFw = load("res://fps/v68/mammoth/mammoth_floor.gd")

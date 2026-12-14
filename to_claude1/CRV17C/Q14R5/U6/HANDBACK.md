@@ -24,3 +24,8 @@ Applies clean on fec5a422, the R2K/T10 stack (ac90b50b + T10) and rangex2.
 ## Run
 python3 -I tools/v70/covmap/covmap.py check .   |   write .   |   selftest
 godot --headless --path . --script res://tests/v70cov/g_wreckfloor.gd [-- --red]
+
+## Update 19:54Z: covmap on the stack + gauge run
+- U6_fix2_covmap_redforms_stamptri_after_T1_R3REVIEW_01.diff (24ff8716): covmap learns set_environment/"forced OFF = the red"/"-- off"/shell $arm red forms + own-folder naming; new gauge tests/v70stamptri/g_stamptri.gd (ON 4/4 PASS, red REACH_STAMPTRI_V70=off FAIL). Rebuilt pass-1b tree (v1+U6+U5+U5_DEADCODE+growcap MERGED): T1 01 alone RED 1 (ff3mfix), T1 01 + fix2 GREEN 176/160/0. fix1 superseded (superseded/).
+- U6_fix3_perid_gauge_vs_stallpair.diff (a2dd078f): perid gauge vs Costa's stall 40.
+- GAUGE_RUN.md: 175 switches run ON + red on REVIEW_STACK v1. 113 verified, 1 fixed, 3 real fails (one row), poolwarm OFF in data, nocapaim red inert, rest owed PC/laptop with reasons.
