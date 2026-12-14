@@ -1,0 +1,134 @@
+diff --git a/data/v63/turnhold.json b/data/v63/turnhold.json
+index 671b6ec3..42fe152b 100644
+--- a/data/v63/turnhold.json
++++ b/data/v63/turnhold.json
+@@ -1,9 +1,8 @@
+ {
+-  "_comment": "WAVEFIX Step 2 (S-2026-11-22-WAVEFIX, for V63): read only by fps/v63/turnhold/loader.gd. Costa (22 Nov): the r7 Covenant wave must reach the Marines and fight; the Marines hold their posts. Cause (diag_v62_2026-11-22/job1a): V62's turn layer held a refused turn for as long as it was re-asked within sp_ask_s, so every lance froze for good. turnhold_v63: a held refusal ends turn_gap_s (data/v61/squad.json, 20 s) after its first refusal; then the squad re-plans once; asked again the same way, the turn is taken. A squad travel move aimed by the zone route counts as a cause. Needs sofpath_turn_v62 (it changes that layer only). Off = V62 exactly. Values UNRATIFIED (TUNING.md). Everything here is fiction (a video game).",
++  "_comment": "WAVEFIX Step 2 (S-2026-11-22-WAVEFIX, for V63): read only by fps/v63/turnhold/loader.gd. Costa (22 Nov): the r7 Covenant wave must reach the Marines and fight; the Marines hold their posts. Cause (diag_v62_2026-11-22/job1a): V62's turn layer held a refused turn for as long as it was re-asked within sp_ask_s, so every lance froze for good. turnhold_v63: a held refusal ends turn_gap_s (data/v61/squad.json, 20 s) after its first refusal; then the squad re-plans once; asked again the same way, the turn is taken. A squad travel move aimed by the zone route counts as a cause. Needs sofpath_turn_v62 (it changes that layer only). turnhold_post_holders_v63 was retired 14 Dec to the test-only control REACH_TURNHOLD_CONTROL=postholders (Costa asks ruling 16:50Z item 5; play unchanged: post holders keep the held refusal). Off = V62 exactly. Values UNRATIFIED (TUNING.md). Everything here is fiction (a video game).",
+   "flags": {
+     "turnhold_v63": true,
+-    "turnhold_route_cause_v63": true,
+-    "turnhold_post_holders_v63": false
++    "turnhold_route_cause_v63": true
+   },
+   "values": {
+     "th_replans": 1
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5da7d212..43d7a8ed 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -8333,15 +8333,6 @@
+     "data/merge021/slice_flight_v571.json"
+    ]
+   },
+-  "turnhold_post_holders_v63": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 63,
+-   "default": false,
+-   "expires": 66,
+-   "files": [
+-    "data/v63/turnhold.json"
+-   ]
+-  },
+   "turnhold_route_cause_v63": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 63,
+diff --git a/fps/v61/squad/commit.gd b/fps/v61/squad/commit.gd
+index 9a609a18..fbe72ded 100644
+--- a/fps/v61/squad/commit.gd
++++ b/fps/v61/squad/commit.gd
+@@ -520,7 +520,7 @@ const REPLAN_META := "th_replan_v63"
+ 
+ ## -1 V62 exactly (the switch off, or a soldier holding his post); 0 not decided here (the gates as V62); 1 refused (held); 2 taken.
+ static func _turnhold_v63(b, dir: Vector3, reason: String, keep: Array, now: float) -> int:
+-	if not TH.flag("turnhold_post_holders_v63") and load("res://fps/v58/objective_v58.gd").holds_post(b):
++	if not TH.control_post_holders() and load("res://fps/v58/objective_v58.gd").holds_post(b):   # post holders keep the hold (control REACH_TURNHOLD_CONTROL=postholders: was turnhold_post_holders_v63)
+ 		return -1      # a soldier holding his post (the Spirit's Marines, a Kerel core guard: Costa, "Marines hold their posts") keeps V62 exactly: his
+ 		               # refused walk back stays dropped (the first build let the Marines' "back into the area" through after 20 s and out again: GROUPTURN)
+ 	if reason in SQUAD_PLACE and b.has_meta(ROUTE_META) and TH.flag("turnhold_route_cause_v63") and _route_turn_v63(keep, dir):
+diff --git a/fps/v63/turnhold/loader.gd b/fps/v63/turnhold/loader.gd
+index f97c4413..8fac4cae 100644
+--- a/fps/v63/turnhold/loader.gd
++++ b/fps/v63/turnhold/loader.gd
+@@ -4,8 +4,9 @@
+ ##                              turn is taken). Needs sofpath_turn_v62 (it only changes that layer): that layer off, this is off too.
+ ##   turnhold_route_cause_v63   a squad travel move whose aim comes from the zone route counts as a cause (never refused by the turn gate). Under
+ ##                              the master.
+-##   turnhold_post_holders_v63  OFF: a soldier holding his post (objective_v58.holds_post: the Spirit's Marines, a Kerel core guard) keeps V62's
+-##                              held refusal exactly (Costa: the Marines hold their posts). ON (a control): the hold ends for them too.
++##   post holders: a soldier holding his post (objective_v58.holds_post: the Spirit's Marines, a Kerel core guard) keeps V62's held refusal
++##                              exactly (Costa: the Marines hold their posts). Was the data flag turnhold_post_holders_v63 (always OFF); retired 14 Dec
++##                              to the test-only control below (Costa asks ruling 16:50Z item 5): REACH_TURNHOLD_CONTROL=postholders ends the hold for them too.
+ ## Off = V62 exactly (fps/v61/squad/commit.gd and fps/v59/squadmind/mind.gd ask flag() before any new line).
+ extends RefCounted
+ 
+@@ -48,6 +49,12 @@ static func on() -> bool:
+ 	return flag("turnhold_v63")
+ 
+ 
++## Gauge control only (never set in play): REACH_TURNHOLD_CONTROL=postholders lets the turn hold end for post holders too (the old
++## turnhold_post_holders_v63 ON arm). Under the master, like the flag was.
++static func control_post_holders() -> bool:
++	return OS.get_environment("REACH_TURNHOLD_CONTROL").strip_edges().to_lower() == "postholders" and flag("turnhold_v63")
++
++
+ static func value(key: String, d: Variant) -> Variant:
+ 	var vals: Dictionary = _read().get("values", {})
+ 	return vals.get(key, d)
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index f486418b..94405052 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -833,7 +833,7 @@ const EXEMPT := [
+ 		"why": "V62/V63 the Kerel board's first-person layout, floor and garrison (data/v62/kerel/kerel.json, kerel_floor.json, kerel_garrison.json; read by fps/v62/): the first-person Kerel raid only, no sim/ or client/ reader, no battle replay builds a Kerel board (off = V61: REACH_KEREL_R2_V62=off, REACH_KEREL_FLOOR_V62=off, REACH_KEREL_GARRISON_V62=off, REACH_KEREL_SPLIT_V63=off)"},
+ 	{"keys": ["sofpath_v62", "sofpath_cover_v62", "sofpath_open_v62", "sofpath_gate_v62", "sofpath_turn_v62"],
+ 		"why": "V62 SOF-PATH-FIX (data/v62/sofpath.json, read by fps/v62/sofpath/loader.gd): how first-person soldiers route on the hangar zone map; the first-person hangar's grid only, nothing in sim/ or client/ reads it, no battle replay walks that grid (off = V61: REACH_SOFPATH_V62=off)"},
+-	{"keys": ["hitbox_sim_v63", "simmuzzle_v63", "countbudget_v63", "doorclock_v63", "ridedraw_v63", "warmghost_v63", "kpost_v63", "r7map_ship_v63", "fireteam_sid_v63", "pathstep_v63", "turnhold_v63", "turnhold_route_cause_v63", "turnhold_post_holders_v63"],
++	{"keys": ["hitbox_sim_v63", "simmuzzle_v63", "countbudget_v63", "doorclock_v63", "ridedraw_v63", "warmghost_v63", "kpost_v63", "r7map_ship_v63", "fireteam_sid_v63", "pathstep_v63", "turnhold_v63", "turnhold_route_cause_v63"],
+ 		"why": "V63 determinism, Kerel posts and spawns, path steps and turn hold (data/v63/determ.json, kpost.json, kspawn.json, pathstep.json, turnhold.json; read by fps/v63/): first-person fight rules (muzzle and hit boxes by the sim tick, door clock, ride draw, spawn ids, path stepping, turn hold); no sim/ or client/ reader, no battle replay runs a first-person fight (off = V62: REACH_<NAME>=off)"},
+ 	{"keys": ["r7wave_v63"],
+ 		"why": "V63 WAVEFIX (data/v63/r7wave.json): the first-person hangar raid's wave table. Read by sim/merge02/loader.gd and wave.gd and client/merge02/wave_reader.gd: sim/merge02 is the first-person raid's own director data, which no ship-battle replay (the fixtures OLDMODEL runs) loads; a first-person fight is gauged by KSAME and the wave rows (off = V62: REACH_R7WAVE_V63=off)"},
+diff --git a/tests/v70turnhold/g_posthold.gd b/tests/v70turnhold/g_posthold.gd
+new file mode 100644
+index 00000000..2761e5bb
+--- /dev/null
++++ b/tests/v70turnhold/g_posthold.gd
+@@ -0,0 +1,37 @@
++extends SceneTree
++## Gauge POSTHOLD (turnhold_post_holders_v63 retired to a test-only control, Costa asks ruling 14 Dec 16:50Z item 5; play unchanged).
++##   PH-1 PLAY     with no control set, post holders keep the hold: TH.control_post_holders() is false (the old flag's data value)
++##   PH-2 CONTROL  REACH_TURNHOLD_CONTROL=postholders gives the old ON arm (true, under the master turnhold_v63)
++##   PH-3 OLDENV   the old env REACH_TURNHOLD_POST_HOLDERS_V63=on no longer reaches play (nothing reads it)
++##   PH-4 READER   fps/v61/squad/commit.gd asks control_post_holders(), never the retired flag name
++## Red: --control=flagback (sets the old env and reads the retired flag through TH.flag the way commit.gd used to) -> PH-3 FAIL.
++## Fiction: a video game. Test code only.
++const TH := preload("res://fps/v63/turnhold/loader.gd")
++var fails := 0
++
++func _chk(id: String, ok: bool, msg: String) -> void:
++	print("POSTHOLD %s %s: %s" % [id, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++func _reset() -> void:
++	TH._cache.clear()
++
++func _initialize() -> void:
++	var red := "--control=flagback" in OS.get_cmdline_user_args()
++	OS.unset_environment("REACH_TURNHOLD_CONTROL")
++	OS.unset_environment("REACH_TURNHOLD_POST_HOLDERS_V63")
++	_reset()
++	_chk("PH-1 PLAY", TH.on() and not TH.control_post_holders(), "master %s, post holders released %s" % [TH.on(), TH.control_post_holders()])
++	OS.set_environment("REACH_TURNHOLD_CONTROL", "postholders")
++	_reset()
++	_chk("PH-2 CONTROL", TH.control_post_holders(), "with the control: %s" % TH.control_post_holders())
++	OS.unset_environment("REACH_TURNHOLD_CONTROL")
++	OS.set_environment("REACH_TURNHOLD_POST_HOLDERS_V63", "on")
++	_reset()
++	var released: bool = TH.flag("turnhold_post_holders_v63") if red else TH.control_post_holders()
++	_chk("PH-3 OLDENV", not released, "old env on: post holders released %s" % released)
++	var src := FileAccess.get_file_as_string("res://fps/v61/squad/commit.gd")
++	_chk("PH-4 READER", src.contains("TH.control_post_holders()") and not src.contains("\"turnhold_post_holders_v63\""), "commit.gd reads the control")
++	print("POSTHOLD RESULT %s (%d fail)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
