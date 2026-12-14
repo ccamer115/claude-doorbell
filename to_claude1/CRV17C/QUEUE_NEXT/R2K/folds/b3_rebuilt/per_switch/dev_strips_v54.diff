@@ -1,0 +1,251 @@
+diff --git a/client/hud/dev_strips_v54/loader.gd b/client/hud/dev_strips_v54/loader.gd
+index a901d71b..4c987f15 100644
+--- a/client/hud/dev_strips_v54/loader.gd
++++ b/client/hud/dev_strips_v54/loader.gd
+@@ -2,16 +2,13 @@ extends RefCounted
+ 
+ ## V54 lane PERFDEV (S-2026-10-29-V54, L6; Costa's P5 / G27) -- THE ONLY READER OF data/ui/dev_strips_v54.json (R7: a `*/loader.gd`).
+ ## Everything here is fiction (a video game).
+-##   dev_strips_v54   REACH_DEV_STRIPS_V54=on|off   the dev view's PERFORMANCE panel shows the worst frame of the last 5 s and two
+-##                    10 s strip graphs (frame time, sim tick) that keep a spike. OFF = V53's panel exactly.
+-## Presentation only: nothing in sim/ reads this file. Node-free, never `class_name`. force_v53() / reset() are for gauges.
++## The dev view's PERFORMANCE panel shows the worst frame of the last 5 s and two 10 s strip graphs (frame time, sim tick) that keep a
++## spike (always on: folded, was switch dev_strips_v54, fold batch 3). This file holds the numbers only.
++## Presentation only: nothing in sim/ reads this file. Node-free, never `class_name`. reset() is for gauges.
+ 
+ const PATH := "res://data/ui/dev_strips_v54.json"
+-const FLAG := "dev_strips_v54"
+-const ENV := "REACH_DEV_STRIPS_V54"
+ 
+ static var _doc: Dictionary = {}
+-static var _forced: int = -1    ## -1 = the file, 0 = off, 1 = on (a gauge's override; never set in the game)
+ 
+ 
+ static func doc() -> Dictionary:
+@@ -24,29 +21,9 @@ static func doc() -> Dictionary:
+ 	return _doc
+ 
+ 
+-static func on() -> bool:
+-	if _forced >= 0:
+-		return _forced == 1
+-	var e := OS.get_environment(ENV).strip_edges().to_lower()
+-	if e in ["on", "1", "true"]:
+-		return true
+-	if e in ["off", "0", "false"]:
+-		return false
+-	return bool((doc().get("flags", {}) as Dictionary).get(FLAG, false))
+-
+-
+ static func num(key: String, fallback: float) -> float:
+ 	return float(doc().get(key, fallback))
+ 
+ 
+-static func force_v53() -> void:
+-	_forced = 0
+-
+-
+-static func force_on() -> void:
+-	_forced = 1
+-
+-
+ static func reset() -> void:
+-	_forced = -1
+ 	_doc = {}
+diff --git a/client/hud/hud.gd b/client/hud/hud.gd
+index 6dfe7a8c..55fcc518 100644
+--- a/client/hud/hud.gd
++++ b/client/hud/hud.gd
+@@ -1860,7 +1860,7 @@ const UiIconsV52Hud := preload("res://client/hud/ui_icons.gd")   ## V52 lane UI:
+ const BenchCleanV52 := preload("res://client/hud/ui_v52/bench_clean.gd")   ## V52 lane UI: the V51 bench headaches
+ const HullTextV52 := preload("res://client/hud/ui_v52/hull_text.gd")   ## V52 lane UI (R-P51-11): hull as a number
+ const BtDevView := preload("res://client/hud/dev_view.gd")   ## V46 BT (T5): the development view (F12)
+-const DevStripsCfgV54 := preload("res://client/hud/dev_strips_v54/loader.gd")   ## V54 PERFDEV (P5, G27): the spike catcher's switch
++const DevStripsCfgV54 := preload("res://client/hud/dev_strips_v54/loader.gd")   ## V54 PERFDEV (P5, G27): the spike catcher's numbers
+ const DevStripsV54 := preload("res://client/hud/dev_strips_v54/strips.gd")   ## V54 PERFDEV: the worst-frame line and the two strips
+ const BugfixV551Hud := preload("res://client/hud/bugfix_v551/loader.gd")   ## V551 BUGFIX (L14): dev_panel_v551 (SHIPPANEL49 F1)
+ 
+@@ -2004,8 +2004,8 @@ func _fps_color(fps: float) -> Color:
+ ## short window: a mean over a thousand frames is a number that stops responding
+ ## to the thing you are trying to measure.
+ func note_frame(delta: float) -> void:
+-	if DevStripsCfgV54.on():   # V54 PERFDEV (P5, G27): every frame and every sim tick of the last 10 s, for the worst-frame line and the strips
+-		_strips_v54().push(float(Time.get_ticks_usec()) / 1.0e6, delta * 1000.0, _strips_tick_ms_v54())
++	# V54 PERFDEV (P5, G27): every frame and every sim tick of the last 10 s, for the worst-frame line and the strips
++	_strips_v54().push(float(Time.get_ticks_usec()) / 1.0e6, delta * 1000.0, _strips_tick_ms_v54())
+ 	_frame_ms.append(delta * 1000.0)
+ 	if _frame_ms.size() > 45:
+ 		_frame_ms.remove_at(0)
+@@ -2013,7 +2013,7 @@ func note_frame(delta: float) -> void:
+ 
+ 
+ ## V54 PERFDEV (L6, P5, G27) -- THE SPIKE CATCHER'S HUD HALF. The model and the drawing are client/hud/dev_strips_v54/strips.gd; this
+-## only feeds it and lays it out in the dev view's PERFORMANCE panel. Off (dev_strips_v54): V53's panel exactly.
++## only feeds it and lays it out in the dev view's PERFORMANCE panel. Always on (folded, was dev_strips_v54, fold batch 3).
+ var _strips_obj_v54 = null
+ 
+ 
+@@ -2035,19 +2035,15 @@ func _strips_tick_ms_v54() -> float:
+ 
+ 
+ func _strips_h_v54() -> float:
+-	return 100.0 if DevStripsCfgV54.on() else 0.0
++	return 100.0
+ 
+ 
+ func _worst_text_v54(dt_ms: float) -> String:
+-	if not DevStripsCfgV54.on():
+-		return "worst %4.1f ms  (last %4.1f)" % [_worst_ms, dt_ms]
+ 	return "worst 5 s %4.1f ms  (last %4.1f)" % [_strips_v54().worst_frame(float(Time.get_ticks_usec()) / 1.0e6), dt_ms]
+ 
+ 
+ ## Two strips of 10 s each (frame time, sim tick): a label row with the worst of the last 2 s, then the bars. Returns the new y.
+ func _draw_strips_v54(p: Vector2, y: float, w: float) -> float:
+-	if not DevStripsCfgV54.on():
+-		return y
+ 	var now: float = float(Time.get_ticks_usec()) / 1.0e6
+ 	var st = _strips_v54()
+ 	var ref_ms: float = DevStripsCfgV54.num("ref_ms", 16.7)
+diff --git a/data/ui/dev_strips_v54.json b/data/ui/dev_strips_v54.json
+index c68925d0..3615c91c 100644
+--- a/data/ui/dev_strips_v54.json
++++ b/data/ui/dev_strips_v54.json
+@@ -1,10 +1,8 @@
+ {
+   "_note": "V54 lane PERFDEV (S-2026-10-29-V54, L6; Costa's P5 / G27: the dev view's averages could not catch a once-a-second hitch). Everything here is fiction (a video game). THE ONLY FILE client/hud/dev_strips_v54/loader.gd reads (R7). Switch dev_strips_v54, env override REACH_DEV_STRIPS_V54=on|off, one process: the PERFORMANCE panel (dev view, F12) shows the WORST FRAME of the last 5 s and two 10 s strip graphs, frame time and sim tick, each column the WORST sample in its slice (so a one-frame spike is never averaged away) and a 2 s peak hold. OFF = V53's panel exactly (rolling mean, a slow-decaying worst). Client only: it reads the host's timings and writes nothing in the sim.",
+   "flags": {
+-    "dev_strips_v54": true
+   },
+   "_flag_doc": {
+-    "dev_strips_v54": "the PERFORMANCE panel's worst-5-s line and the two strip graphs (client/hud/dev_strips_v54/strips.gd), drawn by hud.gd _draw_perf; client only"
+   },
+   "window_s": 10.0,
+   "worst_s": 5.0,
+@@ -13,6 +11,5 @@
+   "ref_ms": 16.7,
+   "floor_scale_ms": 33.4,
+   "v53": {
+-    "dev_strips_v54": false
+   }
+ }
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index a047f2aa..3577653f 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -2047,15 +2047,6 @@
+     "data/ui/bugfix_v551.json"
+    ]
+   },
+-  "dev_strips_v54": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 54,
+-   "default": true,
+-   "expires": 57,
+-   "files": [
+-    "data/ui/dev_strips_v54.json"
+-   ]
+-  },
+   "dev_stutter_v60": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 60,
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index d815e761..0027a8ba 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -343,8 +343,6 @@ const EXEMPT := [
+ 		"why": "X28 the balance bench / Sandbox (data/bench/bench_x28.json, sim/bench/loader.gd): acts only while BenchData.active(), which only the bench scene (client/bench/bench_view.gd) sets; no battle replay opens it, so no replay can see it (BENCHOFF: the ten hashes equal V52's golden with it on and off)"},
+ 	{"keys": ["defence_pivot_x28i2", "defence_orders_x28i2"],
+ 		"why": "X28I2 the fixed defences pivot and take Attack / Focus / Clear (data/combat/defence_x28i2.json, sim/operational/combat/defence_x28i2/): sim behaviour, but only for a mobile:false hull with a turn rate (the MAC platforms) and for orders given to one; BENCHOFF ran the ten hashes with both on (b0_folded) and both off (benchoff_off) and every one equals V52's golden, so no fixture reaches them (off = V52 exactly: REACH_DEFENCE_PIVOT_X28I2=off / REACH_DEFENCE_ORDERS_X28I2=off; DEFPIVOT and DEFORDER's controls). A fixture with a MAC platform must move this to PUTBACK with a force_v52()"},
+-	{"keys": ["dev_strips_v54"],
+-		"why": "V54 lane PERFDEV (L6, P5, G27; data/ui/dev_strips_v54.json): the dev view's PERFORMANCE panel shows the worst frame of the last 5 s and two 10 s strips (client/hud/dev_strips_v54/, drawn by hud.gd); client only: nothing in sim/ reads it, so no replay or hash can see it (off = V53's panel: DevStripsCfg.force_v53(); DEVSPIKE's OFF and WIRING arms)"},
+ 	{"keys": ["canopy_rim_fast_v55", "canopy_rim_batch_v55"],
+ 		"why": "V55 lane PERF (L13, Costa's item 15; data/shields/rim_batch_v55.json, client/shields/rim_batch_v55/): the SSBF2 canopy rim's per-hit arithmetic hoisted and one draw_multiline_colors call for the frame's segments; client only (x14_rim.gd is a Node2D of the battle view): nothing in sim/ reads either switch, so no replay or hash can see it (off = V54's loop and per-segment draw_line exactly: RimBatch.force_v54(); RIMBATCH's SAME and OFF arms prove both paths return the same segments)"},
+ 	# V551 RIMSHADER (L10): the canopy rim by shader and AUD-81's idle skip
+diff --git a/tests/v54/test_devspike.gd b/tests/v54/test_devspike.gd
+index 570301b4..3a0c3f81 100644
+--- a/tests/v54/test_devspike.gd
++++ b/tests/v54/test_devspike.gd
+@@ -10,9 +10,9 @@ extends SceneTree
+ ##           has let go and the strip still shows it; 10.5 s after the strip has it no more                             control mean -> HOLD
+ ##   TICK    a 90 ms sim tick shows in the tick strip and its hold, the frames being fine (the stall the frame strip cannot see)  control mean -> TICK
+ ##   DRAW    the strip draws the spike as the tallest bar in the alert colour, >= 5x the height of an ordinary bar          control mean -> DRAW
+-##   WIRING  hud.gd feeds the model every frame (note_frame), prints the worst-5-s line and lays the strips out in the PERFORMANCE panel; V53's
+-##           lines are still there for the switch off
+-##   OFF     dev_strips_v54 off = V53's panel (the switch reads false; the env override works; the file's default is ON)
++##   WIRING  hud.gd feeds the model every frame (note_frame), prints the worst-5-s line and lays the strips out in the PERFORMANCE panel
++## dev_strips_v54 is folded (always on): no OFF row, and WIRING no longer asks for V53's lines. Red:
++## tests/v70fold3/red/dev_strips_v54.patch (hud.gd no longer feeds the model) -> WIRING red (tests/v70fold3/reds.sh).
+ ## `mean` is V53's blindness: the columns and the worst line average the samples they cover.
+ ##
+ ## Run: tools/v38_godot.sh shared <label> --headless --script res://tests/v54/test_devspike.gd [-- --control=mean]
+@@ -61,7 +61,6 @@ func _initialize() -> void:
+ 	_tick()
+ 	_draw()
+ 	_wiring()
+-	_off()
+ 	Cfg.reset()
+ 	if control != "":
+ 		print("DEVSPIKE: %s (control %s)" % ["FAIL " + str(fails) if not fails.is_empty() else "PASS", control])
+@@ -178,19 +177,10 @@ func _wiring() -> void:
+ 		and h.find("_strips_v54().push(") < h.find("_frame_ms.append(delta * 1000.0)", h.find("func note_frame(delta: float) -> void:"))
+ 	var worst_line: bool = h.contains("_line(_worst_text_v54(dt_ms),") and h.contains("return \"worst 5 s %4.1f ms  (last %4.1f)\"")
+ 	var laid: bool = h.contains("y = _draw_strips_v54(p, y, w)") and h.contains("+ _strips_h_v54()")
+-	var v53: bool = h.contains("return \"worst %4.1f ms  (last %4.1f)\" % [_worst_ms, dt_ms]") and h.contains("_worst_ms = maxf(_worst_ms * 0.995, delta * 1000.0)")
+ 	var tick_src: bool = h.contains("float(h.sim_tick_max_ms), float(h.tick_age_ms())")
+ 	var host := _src("res://client/sim_host/sim_host.gd")
+ 	var host_ok: bool = host.contains("sim_tick_max_ms = float(_tick_max_usec) / 1000.0") and host.contains("func tick_age_ms() -> float:")
+-	_ok("WIRING", feeds and in_note and worst_line and laid and v53 and tick_src and host_ok,
+-		"hud.gd feeds the model in note_frame %s/%s, prints the worst-5-s line %s, lays the strips out %s, keeps V53's lines %s, reads the host's tick figures %s/%s" % [
+-			str(feeds), str(in_note), str(worst_line), str(laid), str(v53), str(tick_src), str(host_ok)])
++	_ok("WIRING", feeds and in_note and worst_line and laid and tick_src and host_ok,
++		"hud.gd feeds the model in note_frame %s/%s, prints the worst-5-s line %s, lays the strips out %s, reads the host's tick figures %s/%s" % [
++			str(feeds), str(in_note), str(worst_line), str(laid), str(tick_src), str(host_ok)])
+ 
+-
+-func _off() -> void:
+-	Cfg.reset()
+-	var file_on: bool = Cfg.on()
+-	Cfg.force_v53()
+-	var off: bool = not Cfg.on()
+-	Cfg.reset()
+-	_ok("OFF", file_on and off, "the file's default is ON (%s); force_v53() switches the panel back to V53's (%s)" % [str(file_on), str(off)])
+diff --git a/tests/v70fold3/red/dev_strips_v54.patch b/tests/v70fold3/red/dev_strips_v54.patch
+new file mode 100644
+index 00000000..21379426
+--- /dev/null
++++ b/tests/v70fold3/red/dev_strips_v54.patch
+@@ -0,0 +1,12 @@
++diff --git a/client/hud/hud.gd b/client/hud/hud.gd
++--- a/client/hud/hud.gd
+++++ b/client/hud/hud.gd
++@@ -2005,7 +2005,7 @@
++ ## to the thing you are trying to measure.
++ func note_frame(delta: float) -> void:
++ 	# V54 PERFDEV (P5, G27): every frame and every sim tick of the last 10 s, for the worst-frame line and the strips
++-	_strips_v54().push(float(Time.get_ticks_usec()) / 1.0e6, delta * 1000.0, _strips_tick_ms_v54())
+++	pass   # RED: the model is never fed
++ 	_frame_ms.append(delta * 1000.0)
++ 	if _frame_ms.size() > 45:
++ 		_frame_ms.remove_at(0)
+diff --git a/tools/v54_switch_walk.sh b/tools/v54_switch_walk.sh
+index 50032baa..da17b899 100644
+--- a/tools/v54_switch_walk.sh
++++ b/tools/v54_switch_walk.sh
+@@ -18,7 +18,7 @@ only=-1; serial=0
+ while [[ $# -gt 0 ]]; do case "$1" in --only) only="$2"; shift 2;; --serial) serial=1; shift;; *) shift;; esac; done
+ # n | tag | env assignments that turn this group ON | label
+ STEPS=(
+-  "1|client|REACH_HOVER_CARD_ALL_V54=on REACH_TYPING_KEYS_V54=on REACH_JUMP_MARKERS_V54=on REACH_TESTS_MENU_V54=on REACH_BOLT_SMOOTH_V54=on REACH_HEAVY_BOLT_SHORT_V54=on REACH_COIL_MIN_SIZE_V54=on REACH_NO_TRACER_V54=on REACH_FX07_FULL_V54=on REACH_SUBJ_PLAY_ZOOM_V54=on REACH_TEXTURE_STREAM_V54=on REACH_DEV_STRIPS_V54=on REACH_SIEGE_HARDWARE_V54=on|UI five, SHOTFX six, STREAM, PERFDEV dev strips, SIEGE hardware art (client and presentation only; expected: none)"
++  "1|client|REACH_HOVER_CARD_ALL_V54=on REACH_TYPING_KEYS_V54=on REACH_JUMP_MARKERS_V54=on REACH_TESTS_MENU_V54=on REACH_BOLT_SMOOTH_V54=on REACH_HEAVY_BOLT_SHORT_V54=on REACH_COIL_MIN_SIZE_V54=on REACH_NO_TRACER_V54=on REACH_FX07_FULL_V54=on REACH_SUBJ_PLAY_ZOOM_V54=on REACH_TEXTURE_STREAM_V54=on REACH_SIEGE_HARDWARE_V54=on|UI five, SHOTFX six, STREAM, PERFDEV dev strips, SIEGE hardware art (client and presentation only; expected: none)"
+   "2|bench|REACH_GHOST_FIX_V54=on REACH_ROTATE_ALL_V54=on REACH_CRAFT_PLACE_V54=on REACH_ARC_PICK_V54=on REACH_MULTS_V54=on REACH_DRAGBOX_V54=on REACH_STATS_PAGE_V54=on|BENCH six + STATS page (Sandbox only; expected: none)"
+   "3|salvage|REACH_JUNK_STATION_V54=on REACH_JUNK_OUTLINE_V54=on|SALVAGE station chunks + outline (no fixture has a yard that takes a delivery; expected: none)"
+   "4|perf|REACH_PLAN_BUDGET_V54=on|PERFDEV admiral plan budget (fogged boards only; expected: none)"
+@@ -28,7 +28,7 @@ STEPS=(
+   "8|handling|REACH_HANDLING_PASS_V54=on|the handling pass (R-T12-21, G34; lane: moves none at the final numbers)"
+   "9|e_playbook|REACH_PLAYBOOK_V54=on|E-PLAYBOOK-V54-1 the plays (R-T12-4...21; expected: all six battle fixtures)"
+ )
+-OFFS="REACH_HOVER_CARD_ALL_V54=off REACH_TYPING_KEYS_V54=off REACH_JUMP_MARKERS_V54=off REACH_TESTS_MENU_V54=off REACH_BOLT_SMOOTH_V54=off REACH_HEAVY_BOLT_SHORT_V54=off REACH_COIL_MIN_SIZE_V54=off REACH_NO_TRACER_V54=off REACH_FX07_FULL_V54=off REACH_SUBJ_PLAY_ZOOM_V54=off REACH_TEXTURE_STREAM_V54=off REACH_DEV_STRIPS_V54=off REACH_SIEGE_HARDWARE_V54=off REACH_GHOST_FIX_V54=off REACH_ROTATE_ALL_V54=off REACH_CRAFT_PLACE_V54=off REACH_ARC_PICK_V54=off REACH_MULTS_V54=off REACH_DRAGBOX_V54=off REACH_STATS_PAGE_V54=off REACH_JUNK_STATION_V54=off REACH_JUNK_OUTLINE_V54=off REACH_PLAN_BUDGET_V54=off REACH_ADOPT_ON_ORDER_V54=off REACH_TRIP_OPEN_V54=off REACH_CONVERGE_V54=off REACH_FACE_FIRST_V54=off REACH_ATTACK_JUMP_V54=off REACH_ANCHOR_FOLLOW_V54=off REACH_ATTACK_LAND_V54=off REACH_SIEGE_CANNON_V54=off REACH_CIS_REFIRE_V54=off REACH_UNSC_MATCH_V54=off REACH_COILGUN_BURST_V54=off REACH_RANGE_X2_V54=off REACH_MAC_LADDER_V54=off REACH_DPS_HALF_V54=off REACH_SHIELD_REGEN_TENTH_V54=off REACH_KNOCKBACK_HEAVY_ONLY_V54=off REACH_SHIELD_BUBBLE_V54=off REACH_CONTACT_RADIUS_V54=off REACH_CIS_PD_V54=off REACH_HANDLING_PASS_V54=off REACH_PLAYBOOK_V54=off REACH_SUBJUGATOR_ION_FX12=off REACH_DEMO_MAP_X19=off"
++OFFS="REACH_HOVER_CARD_ALL_V54=off REACH_TYPING_KEYS_V54=off REACH_JUMP_MARKERS_V54=off REACH_TESTS_MENU_V54=off REACH_BOLT_SMOOTH_V54=off REACH_HEAVY_BOLT_SHORT_V54=off REACH_COIL_MIN_SIZE_V54=off REACH_NO_TRACER_V54=off REACH_FX07_FULL_V54=off REACH_SUBJ_PLAY_ZOOM_V54=off REACH_TEXTURE_STREAM_V54=off REACH_SIEGE_HARDWARE_V54=off REACH_GHOST_FIX_V54=off REACH_ROTATE_ALL_V54=off REACH_CRAFT_PLACE_V54=off REACH_ARC_PICK_V54=off REACH_MULTS_V54=off REACH_DRAGBOX_V54=off REACH_STATS_PAGE_V54=off REACH_JUNK_STATION_V54=off REACH_JUNK_OUTLINE_V54=off REACH_PLAN_BUDGET_V54=off REACH_ADOPT_ON_ORDER_V54=off REACH_TRIP_OPEN_V54=off REACH_CONVERGE_V54=off REACH_FACE_FIRST_V54=off REACH_ATTACK_JUMP_V54=off REACH_ANCHOR_FOLLOW_V54=off REACH_ATTACK_LAND_V54=off REACH_SIEGE_CANNON_V54=off REACH_CIS_REFIRE_V54=off REACH_UNSC_MATCH_V54=off REACH_COILGUN_BURST_V54=off REACH_RANGE_X2_V54=off REACH_MAC_LADDER_V54=off REACH_DPS_HALF_V54=off REACH_SHIELD_REGEN_TENTH_V54=off REACH_KNOCKBACK_HEAVY_ONLY_V54=off REACH_SHIELD_BUBBLE_V54=off REACH_CONTACT_RADIUS_V54=off REACH_CIS_PD_V54=off REACH_HANDLING_PASS_V54=off REACH_PLAYBOOK_V54=off REACH_SUBJUGATOR_ION_FX12=off REACH_DEMO_MAP_X19=off"
+ pat="^  (main|duel|screen|siege|tyrant|venator|live) |econ_hash|TIER 3|SCRIPT ERROR|Parse Error|TRAFFICDET:|PATROL:|this run"
+ run_step() {   # $1 n, $2 tag, $3 env string (the cumulative assignments)
+   ( env $3 bash tools/v54_hashes.sh "walk$1_$2" shared > "logs/walk$1_$2.out" 2>&1 )

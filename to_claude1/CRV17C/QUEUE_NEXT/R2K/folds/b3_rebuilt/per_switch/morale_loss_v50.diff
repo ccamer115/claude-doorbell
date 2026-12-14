@@ -1,0 +1,440 @@
+diff --git a/data/leaders/morale_loss_v50.json b/data/leaders/morale_loss_v50.json
+index c6e420e1..62dafcde 100644
+--- a/data/leaders/morale_loss_v50.json
++++ b/data/leaders/morale_loss_v50.json
+@@ -1,11 +1,9 @@
+ {
+   "_note": "V50 lane FIXES (S-2026-10-20-V50, block L8; Costa R-P49-18, 20 Oct): MORALE LOSSES COST SET AMOUNTS. Everything here is fiction (a video game). Read by exactly one file: sim/operational/admirals/morale_loss/loader.gd (R7). Each own ship LOST by an admiral's fleet drops that admiral's morale by a fixed amount by the ship's SIZE CLASS (the hull file's size_class, read back through the fleet registry's rank: FleetData.size_class_of). A station, a platform or a strike craft is no fleet member (rank 0, class ''), so it costs nothing (gap G-C2 stays). The drop is applied at once, in or out of combat; the soft floors (morale_floors_v49) do not stop it. A loss is marked COUNTED only when it is APPLIED: a loss met while the fleet's comms are cut stays owed and lands when they return (V49 marked it before the skip and swallowed it). A/B for one process: REACH_MORALE_LOSS_V50=on|off. Only live while X7I3's morale part is (leaders.json). The `v49` block is the put-back OLDMODEL uses (force_v49): off = V49 exactly (admiral.json morale.loss_per_point x fleet points x the trait multiplier, marked counted at once).",
+   "flags": {
+-    "morale_loss_v50": true
+   },
+-  "_flag_doc": "morale_loss_v50: R-P49-18 (Costa, 20 Oct: 'each ship you lose costs a fixed amount of morale'). Off = V49: 16 points for a super capital (fleet points x loss_per_point), the second loss swallowed when the first was met while cut off.",
++  "_folded_doc": "morale_loss_v50 (folded, fold batch 3; always on): R-P49-18 (Costa, 20 Oct: 'each ship you lose costs a fixed amount of morale'). Off = V49: 16 points for a super capital (fleet points x loss_per_point), the second loss swallowed when the first was met while cut off.",
+   "v49": {
+-    "morale_loss_v50": false
+   },
+   "by_class": {
+     "scout": 1.0,
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index d2dd31f2..437866d6 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -4649,15 +4649,6 @@
+     "data/leaders/morale_floors_v49.json"
+    ]
+   },
+-  "morale_loss_v50": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 50,
+-   "default": true,
+-   "expires": 53,
+-   "files": [
+-    "data/leaders/morale_loss_v50.json"
+-   ]
+-  },
+   "mothfx_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+diff --git a/sim/operational/admirals/morale_floors/loader.gd b/sim/operational/admirals/morale_floors/loader.gd
+index 5d10ec69..0c95ed36 100644
+--- a/sim/operational/admirals/morale_floors/loader.gd
++++ b/sim/operational/admirals/morale_floors/loader.gd
+@@ -104,17 +104,13 @@ static func tick(sim, cmd, dt: float) -> void:
+ 		var r: Dictionary = cmd.registry.rec(fid)
+ 		var helm := int(r.get("admiral", 0))
+ 		var book: Dictionary = X7Morale._book(cmd, fid)
+-		var v50 := X7Morale.MoraleLossV50.on()   # V50 lane FIXES (R-P49-18): set amounts, counted when applied
+-		var lost_pts := 0 if v50 else X7Morale._losses(cmd, fid, book)
+-		var pend50: Dictionary = X7Morale.MoraleLossV50.pending(cmd, fid, book) if v50 else {}
++		var pend50: Dictionary = X7Morale.MoraleLossV50.pending(cmd, fid, book)   # V50 (R-P49-18; folded morale_loss_v50): set amounts, counted when applied
+ 		if helm == 0:
+-			if v50:
+-				X7Morale.MoraleLossV50.skip(book, pend50)
++			X7Morale.MoraleLossV50.skip(book, pend50)
+ 			continue
+ 		var rec: Dictionary = cmd.roster.rec(helm)
+ 		if rec.is_empty():
+-			if v50:
+-				X7Morale.MoraleLossV50.skip(book, pend50)
++			X7Morale.MoraleLossV50.skip(book, pend50)
+ 			continue
+ 		Leader.morale_defaults(rec)
+ 		if cmd.has_method("cut_off") and bool(cmd.cut_off(sim, fid)):
+@@ -130,10 +126,8 @@ static func tick(sim, cmd, dt: float) -> void:
+ 		var key := "steady"
+ 		var key_rate := 0.0
+ 		# the losses, at once (X7I3's G-M4, unchanged)
+-		var loss := -float(lost_pts) * AdmiralModel.morale_loss_per_point() * tm * scale
+-		if v50:
+-			loss = X7Morale.MoraleLossV50.apply(book, pend50, tm, scale)   # V50: counted only now, and the floors do not stop it
+-		var ncause: int = X7Morale.MoraleCauseV51.note_losses(sim, cmd, book, pend50, tm, scale) if v50 else 0   # V51 BINDS (R-P50-9)
++		var loss := X7Morale.MoraleLossV50.apply(book, pend50, tm, scale)   # V50: counted only now, and the floors do not stop it
++		var ncause: int = X7Morale.MoraleCauseV51.note_losses(sim, cmd, book, pend50, tm, scale)   # V51 BINDS (R-P50-9)
+ 		m += loss
+ 		if engaged:
+ 			# X7I3's long battle (G-M3, unchanged), no floor
+diff --git a/sim/operational/admirals/morale_loss/loader.gd b/sim/operational/admirals/morale_loss/loader.gd
+index e4805de6..3a08101e 100644
+--- a/sim/operational/admirals/morale_loss/loader.gd
++++ b/sim/operational/admirals/morale_loss/loader.gd
+@@ -3,9 +3,8 @@ extends RefCounted
+ ## V50 lane FIXES (S-2026-10-20-V50, L8; Costa R-P49-18) -- MORALE LOSSES COST SET AMOUNTS.
+ ## THE ONLY READER OF data/leaders/morale_loss_v50.json (R7). Everything here is fiction (a video game).
+ ##
+-## One switch, `morale_loss_v50` (ON in its file; REACH_MORALE_LOSS_V50=on|off for one process). Both morale
+-## tick paths (X7Morale.tick's X7I3 rates and MoraleFloorsV49.tick) ask `on()` where they used to call
+-## X7Morale._losses, and use these three calls instead:
++## Always on (folded, was switch `morale_loss_v50`, fold batch 3; V49's per-point rule and X7Morale._losses are gone). Both morale
++## tick paths (X7Morale.tick's X7I3 rates and MoraleFloorsV49.tick) use these three calls:
+ ##
+ ##   pending(cmd, fid, book)   the fleet's members newly in the registry's `lost` that the book has NOT counted:
+ ##                             {"drop": morale points owed, "uids": [..]}. MARKS NOTHING.
+@@ -20,11 +19,8 @@ extends RefCounted
+ ## No RNG, no new sim state: the book's `counted` is the one X7Morale already keeps (named in the SAVE note).
+ 
+ const PATH := "res://data/leaders/morale_loss_v50.json"
+-const FLAG := "morale_loss_v50"
+-const ENV := "REACH_MORALE_LOSS_V50"
+ 
+ static var _doc: Dictionary = {}
+-static var _on: bool = false
+ static var _read: bool = false
+ static var _lock: Mutex = Mutex.new()
+ ## MORALELOSS's negative controls (never set in the game):
+@@ -44,23 +40,11 @@ static func doc() -> Dictionary:
+ 		_doc = d if d is Dictionary else {"flags": {}}
+ 		if not (_doc.get("flags", null) is Dictionary):
+ 			_doc["flags"] = {}
+-		var env := OS.get_environment(ENV).strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			(_doc["flags"] as Dictionary)[FLAG] = true
+-		elif env in ["off", "0", "false"]:
+-			(_doc["flags"] as Dictionary)[FLAG] = false
+-		_on = bool((_doc["flags"] as Dictionary).get(FLAG, false))
+ 		_read = true
+ 	_lock.unlock()
+ 	return _doc
+ 
+ 
+-static func on() -> bool:
+-	if not _read:
+-		doc()
+-	return _on
+-
+-
+ # ===================================================================== the numbers (data only)
+ 
+ ## One ship's drop by size class ("" = not a fleet hull: 0).
+@@ -122,24 +106,11 @@ static func skip(book: Dictionary, pend: Dictionary) -> void:
+ 		mark(book, pend)
+ 
+ 
+-# ===================================================================== gauges and OLDMODEL only
+-
+-static func force(value: bool) -> void:
+-	doc()
+-	(_doc["flags"] as Dictionary)[FLAG] = value
+-	_on = value
+-
+-
+-static func force_v49() -> void:
+-	var back: Dictionary = doc().get("v49", {})
+-	if back.has(FLAG):
+-		force(bool(back[FLAG]))
+-
++# ===================================================================== gauges only
+ 
+ static func reset() -> void:
+ 	_lock.lock()
+ 	_doc = {}
+-	_on = false
+ 	_read = false
+ 	control_per_point = false
+ 	control_mark_early = false
+diff --git a/sim/operational/admirals/x7_morale.gd b/sim/operational/admirals/x7_morale.gd
+index 04b42ea7..80381e29 100644
+--- a/sim/operational/admirals/x7_morale.gd
++++ b/sim/operational/admirals/x7_morale.gd
+@@ -61,7 +61,7 @@ static var territory_hook: Callable = Callable()
+ ## V49 lane COMBAT (S-2026-10-18-V49, R-P48-19): the morale floors (morale_floors_v49), by preload
+ const MoraleFloorsV49 := preload("res://sim/operational/admirals/morale_floors/loader.gd")
+ 
+-## V50 lane FIXES (S-2026-10-20-V50, R-P49-18): a lost ship costs a set amount; counted only when applied (morale_loss_v50), by preload
++## V50 lane FIXES (S-2026-10-20-V50, R-P49-18): a lost ship costs a set amount; counted only when applied (folded morale_loss_v50), by preload
+ const MoraleLossV50 := preload("res://sim/operational/admirals/morale_loss/loader.gd")
+ 
+ ## V51 lane BINDS (S-2026-10-23-V51, R-P50-9): every drop logged with its cause (folded morale_cause_v51), by preload
+@@ -97,17 +97,13 @@ static func tick(sim, cmd, dt: float) -> void:
+ 		var book: Dictionary = _book(cmd, fid)
+ 		# the loss watch runs for every fleet with a helm, cut off or not, so a
+ 		# hull lost while the admiral was deaf is still counted when it is not
+-		var v50 := MoraleLossV50.on()   # V50 lane FIXES (R-P49-18): set amounts, counted when applied (off: V49's points, marked now)
+-		var lost_pts := 0 if v50 else _losses(cmd, fid, book)
+-		var pend50: Dictionary = MoraleLossV50.pending(cmd, fid, book) if v50 else {}
++		var pend50: Dictionary = MoraleLossV50.pending(cmd, fid, book)   # V50 (R-P49-18; folded morale_loss_v50): set amounts, counted when applied
+ 		if helm == 0:
+-			if v50:
+-				MoraleLossV50.skip(book, pend50)
++			MoraleLossV50.skip(book, pend50)
+ 			continue
+ 		var rec: Dictionary = cmd.roster.rec(helm)
+ 		if rec.is_empty():
+-			if v50:
+-				MoraleLossV50.skip(book, pend50)
++			MoraleLossV50.skip(book, pend50)
+ 			continue
+ 		Leader.morale_defaults(rec)
+ 		if cmd.has_method("cut_off") and bool(cmd.cut_off(sim, fid)):
+@@ -135,10 +131,8 @@ static func tick(sim, cmd, dt: float) -> void:
+ 			rate_min += float(terms[k])
+ 		rate_min *= scale
+ 		# the step's change: the rates over dt, the losses at once
+-		var loss := -float(lost_pts) * AdmiralModel.morale_loss_per_point() * tm * scale
+-		if v50:
+-			loss = MoraleLossV50.apply(book, pend50, tm, scale)   # V50: marks the ships it covers counted, now
+-		var ncause := MoraleCauseV51.note_losses(sim, cmd, book, pend50, tm, scale) if v50 else 0   # V51 BINDS (R-P50-9): one logged drop per ship, with its cause
++		var loss := MoraleLossV50.apply(book, pend50, tm, scale)   # V50: marks the ships it covers counted, now
++		var ncause := MoraleCauseV51.note_losses(sim, cmd, book, pend50, tm, scale)   # V51 BINDS (R-P50-9): one logged drop per ship, with its cause
+ 		var before := float(rec["morale"])
+ 		var after := clampf(before + rate_min * dt / 60.0 + loss, 0.0, AdmiralModel.morale_max())
+ 		rec["morale"] = after
+@@ -284,23 +278,6 @@ static func _book(cmd, fid: int) -> Dictionary:
+ 	return cmd.morale_books[fid]
+ 
+ 
+-## Fleet points of fleet `fid`'s members newly marked lost since the last tick
+-## (each counted once). Member (uid) order; the registry keeps the size rank of
+-## a hull that is gone, so the points are read without the hull.
+-static func _losses(cmd, fid: int, book: Dictionary) -> int:
+-	var reg = cmd.registry
+-	var counted: Dictionary = book["counted"]
+-	var pts := 0
+-	var r: Dictionary = reg.rec(fid)
+-	for u0 in r.get("members", []):
+-		var u := int(u0)
+-		if counted.has(u) or not reg.lost.has(u):
+-			continue
+-		counted[u] = true
+-		pts += AdmiralModel.points_of(FleetData.size_class_of(int(reg.size_rank.get(u, 0))))
+-	return pts
+-
+-
+ ## Is any present member within resupply_u of a friendly station (an immobile
+ ## hull, not a strike craft, of the same or an Allied side)?
+ static func _near_friendly_station(sim, cmd, fid: int) -> bool:
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index ba159a44..9eac5a28 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -208,9 +208,6 @@ const PUTBACK := [
+ 	{"keys": ["covenant_armed_fx07", "covenant_bays_fx07"], "reader": "res://sim/operational/combat/cov_armed_fx07/loader.gd", "back": "force_v48", "reset": "reset"},
+ 	# V49 lane HULLS: the 16 Oct breakup rules and the staggered splits on X13's death path, data/deaths/breakup_rules_v49.json (off = V48)
+ 	{"keys": ["breakup_rules_v49", "breakup_stagger_v49"], "reader": "res://sim/operational/deaths/rules_v49/loader.gd", "back": "force_v48", "reset": "reset"},
+-	# V50 lane FIXES (S-2026-10-20-V50, L8): set morale losses by size class (R-P49-18), data/leaders/morale_loss_v50.json `v49` block;
+-	# a replay with an admiral's fleet that loses a ship CAN see it (the morale multiplier reaches the guns): put back (off = V49)
+-	{"keys": ["morale_loss_v50"], "reader": "res://sim/operational/admirals/morale_loss/loader.gd", "back": "force_v49", "reset": "reset"},
+ 	# V50 lane AFTERMATH (S-2026-10-20-V50, L7): data/combat/aftermath_v50.json, five switches, its `v49` block puts all back. aftermath_v50 (a decided
+ 	# scenario board keeps stepping its deaths) and bigfirst_v50 (tugs) are SIM switches a replay CAN see; scar_carry_v50, shield_edge_v50 and
+ 	# salvage_zoom_v50 are presentation only (nothing in sim/ reads them) and ride the same reader.
+diff --git a/tests/v49/test_moralefloor.gd b/tests/v49/test_moralefloor.gd
+index 7236a6dc..e196c244 100644
+--- a/tests/v49/test_moralefloor.gd
++++ b/tests/v49/test_moralefloor.gd
+@@ -30,7 +30,8 @@ extends SceneTree
+ ## A value gauge: SHARED hold.
+ 
+ const MoraleFloorsV49 := preload("res://sim/operational/admirals/morale_floors/loader.gd")
+-## V50 lane FIXES (R-P49-18): the LOSS arm reads X7I3's loss per fleet point (V49's rule), the OFF position of morale_loss_v50; MORALELOSS gauges the table. Re-aimed, not widened.
++## V50 lane FIXES (R-P49-18): the LOSS arm expects the set amount of the victim's size class (morale_loss_v50 folded, fold batch 3:
++## V49's loss per fleet point is gone); MORALELOSS gauges the table itself. Re-aimed, not widened.
+ const MoraleLossV50 := preload("res://sim/operational/admirals/morale_loss/loader.gd")
+ const DT := 1.0 / 60.0
+ const BENCH := 10.0
+@@ -60,7 +61,6 @@ func _initialize() -> void:
+ 	LeaderData.reset()
+ 	MoraleFloorsV49.reset()
+ 	MoraleLossV50.reset()
+-	MoraleLossV50.force(false)   # V50 lane FIXES (R-P49-18): V49's loss rule
+ 	MoraleFloorsV49.force(true)
+ 	MoraleFloorsV49.control_no_floor = control == "nofloor"
+ 	print("    admirals-3 %s, morale %s, morale floors %s (forced); floors enemy %.0f neutral %.0f friendly %.0f station %.0f; drain %.2f/min, recover %.2f/min, calm %.0f s" % [
+@@ -240,7 +240,7 @@ func _arm_loss() -> void:
+ 	var victim = _hull(sim, "Paris A")
+ 	var shooter = _hull(sim, "Venator B")
+ 	var pts := AdmiralModel.points_of(String(victim.stats.size_class))
+-	var want := float(pts) * AdmiralModel.morale_loss_per_point() * AdmiralModel.morale_trait_mult(_risk(sim, "Venator A"))
++	var want := MoraleLossV50.drop_of_class(String(victim.stats.size_class)) * (AdmiralModel.morale_trait_mult(_risk(sim, "Venator A")) if MoraleLossV50.uses_trait_mult() else 1.0)
+ 	sim.src_ship = shooter
+ 	sim.src_unit = String(shooter.unit_name)
+ 	sim.src_faction = String(shooter.faction)
+@@ -264,7 +264,7 @@ func _arm_loss() -> void:
+ 	var m2 := _m(sim, "Venator A")
+ 	var climb := m2 - m1
+ 	_ok("MORALEFLOOR-LOSS", absf((fl - m1) - want) <= TOL and m1 < fl and absf(climb - MoraleFloorsV49.recover_per_min()) <= 0.02 * MoraleFloorsV49.recover_per_min() + 1.0 / 60.0,
+-		"A on the enemy floor %.0f loses Paris A (%d pt): %.4f on tick %d (drop %.4f, X7I3's %.4f: below the floor), says '%s'; one world minute later %.4f (climbed %.4f, recover %.2f/min)" % [
++		"A on the enemy floor %.0f loses Paris A (%d pt): %.4f on tick %d (drop %.4f, the set amount %.4f: below the floor), says '%s'; one world minute later %.4f (climbed %.4f, recover %.2f/min)" % [
+ 			fl, pts, m1, ticks, fl - m1, want, why, m2, climb, MoraleFloorsV49.recover_per_min()])
+ 
+ 
+diff --git a/tests/v50/test_moraleloss.gd b/tests/v50/test_moraleloss.gd
+index 49fadf7c..bcd3f1d2 100644
+--- a/tests/v50/test_moraleloss.gd
++++ b/tests/v50/test_moraleloss.gd
+@@ -20,10 +20,10 @@ extends SceneTree
+ ##             comms return, and not twice
+ ##   NOHELM    a fleet with no admiral: the loss is counted and dropped; an admiral who arrives later is not charged
+ ##   TRAIT     "a fixed amount": a careful and a bold admiral lose the same
+-##   OFF       morale_loss_v50 off: V49's rule (fleet points x loss_per_point x the trait multiplier): a super capital
+-##             costs 16 x the trait, not the table's amount
+ ##   REAL      the real board x7i3_gauge_morale_terr: A's Paris killed through the real damage door costs the frigate's
+ ##             amount, within 0.01 (V49: that x the careful trait 1.3)
++## morale_loss_v50 is folded (always on): no OFF arm (V49's rule is gone from the sim). Red: tests/v70fold3/red/morale_loss_v50.patch
++## (every loss costs nothing) -> TABLE, REAL red (tests/v70fold3/reds.sh).
+ ## Controls: --control=per_point (V49's per-point rule in the V50 path) -> TABLE red;
+ ##           --control=mark_early (V49's order: counted before the skip) -> DEAF red.
+ ## Verdict "MORALELOSS: all N passed" / "MORALELOSS: k FAILED". A value gauge: SHARED hold.
+@@ -85,10 +85,9 @@ func _initialize() -> void:
+ 	LeaderData.reset()
+ 	MoraleFloorsV49.reset()
+ 	MoraleLossV50.reset()
+-	MoraleLossV50.force(true)
+ 	MoraleLossV50.control_per_point = control == "per_point"
+ 	MoraleLossV50.control_mark_early = control == "mark_early"
+-	print("    X7I3 morale %s; morale_loss_v50 %s; table %s" % [str(X7Morale.on()), str(MoraleLossV50.on()), str(MoraleLossV50.doc().get("by_class", {}))])
++	print("    X7I3 morale %s; table %s" % [str(X7Morale.on()), str(MoraleLossV50.doc().get("by_class", {}))])
+ 	for floors in [true, false]:
+ 		MoraleFloorsV49.force(floors)
+ 		var tag := "floors" if floors else "x7i3"
+@@ -100,7 +99,6 @@ func _initialize() -> void:
+ 		_arm_trait(tag)
+ 	MoraleFloorsV49.force(true)
+ 	_arm_floors()
+-	_arm_off()
+ 	_arm_real()
+ 	MoraleLossV50.reset()
+ 	MoraleFloorsV49.reset()
+@@ -270,21 +268,6 @@ func _arm_floors() -> void:
+ 		"on the enemy floor %.0f a destroyer is lost: morale %.3f -> %.3f (-%.0f, below the floor: the soft floors do not stop a drop)" % [fl, m0, m1, _table("destroyer")])
+ 
+ 
+-func _arm_off() -> void:
+-	MoraleLossV50.force(false)
+-	MoraleFloorsV49.force(true)
+-	var b := _board(["super_capital", "super_capital"], 100.0, 5)
+-	_tick(b)
+-	_lose(b, 0)
+-	_tick(b, 2)
+-	var drop := 100.0 - _m(b)
+-	var v49 := float(AdmiralModel.points_of("super_capital")) * AdmiralModel.morale_loss_per_point() * AdmiralModel.morale_trait_mult(5)
+-	MoraleLossV50.force(true)
+-	_ok("OFF", absf(drop - v49) <= TOL and absf(drop - _table("super_capital")) > 1.0,
+-		"morale_loss_v50 off: a super capital costs %.3f (V49: %d points x %.1f x trait = %.3f), not the table's %.0f" % [
+-			drop, AdmiralModel.points_of("super_capital"), AdmiralModel.morale_loss_per_point(), v49, _table("super_capital")])
+-
+-
+ func _arm_real() -> void:
+ 	var sim: BattleSim = ShipData.build_named("x7i3_gauge_morale_terr")
+ 	_step(sim, DT)
+diff --git a/tests/v51/test_moralecause.gd b/tests/v51/test_moralecause.gd
+index c2da14ac..992ba93c 100644
+--- a/tests/v51/test_moralecause.gd
++++ b/tests/v51/test_moralecause.gd
+@@ -87,7 +87,6 @@ func _prepare() -> void:
+ 	MoraleFloorsV49.reset()
+ 	MoraleLossV50.reset()
+ 	MoraleCauseV51.reset()
+-	MoraleLossV50.force(true)
+ 
+ 
+ ## Build the real bench, kill the first Acclamator through the damage door, step, and read everything the gauge checks.
+diff --git a/tests/v70fold3/red/morale_loss_v50.patch b/tests/v70fold3/red/morale_loss_v50.patch
+new file mode 100644
+index 00000000..86e06720
+--- /dev/null
++++ b/tests/v70fold3/red/morale_loss_v50.patch
+@@ -0,0 +1,12 @@
++diff --git a/sim/operational/admirals/morale_loss/loader.gd b/sim/operational/admirals/morale_loss/loader.gd
++--- a/sim/operational/admirals/morale_loss/loader.gd
+++++ b/sim/operational/admirals/morale_loss/loader.gd
++@@ -88,6 +88,8 @@
++ ## The loss to take this tick (negative or 0), and mark exactly the ships it covers as counted.
++ static func apply(book: Dictionary, pend: Dictionary, tm: float, scale: float) -> float:
++ 	mark(book, pend)
+++	return 0.0   # RED: a lost ship costs nothing
+++	mark(book, pend)
++ 	var d := float(pend.get("drop", 0.0))
++ 	if uses_trait_mult():
++ 		d *= tm
+diff --git a/tests/x7/test_morale.gd b/tests/x7/test_morale.gd
+index c9d76260..1bf05ad1 100644
+--- a/tests/x7/test_morale.gd
++++ b/tests/x7/test_morale.gd
+@@ -45,7 +45,9 @@ extends SceneTree
+ ## V49 lane COMBAT (S-2026-10-18-V49, R-P48-19): the floors replace X7I3's rates while morale_floors_v49 is on;
+ ## this gauge forces it OFF (X7I3 exactly, V48) for its own process. Re-aimed, not widened.
+ const MoraleFloorsV49 := preload("res://sim/operational/admirals/morale_floors/loader.gd")
+-## V50 lane FIXES (R-P49-18): this gauge's LOSS arm is X7I3's loss per fleet point (G-M4), now the OFF position of morale_loss_v50; MORALELOSS gauges the table. Re-aimed, not widened.
++## V50 lane FIXES (R-P49-18): X7I3's loss per fleet point is gone (morale_loss_v50 folded, fold batch 3): this gauge's LOSS arm now
++## expects the set amount of the victim's size class (data/leaders/morale_loss_v50.json via the loss module), x the trait only if the
++## data says so; MORALELOSS gauges the table itself. Re-aimed, not widened.
+ const MoraleLossV50 := preload("res://sim/operational/admirals/morale_loss/loader.gd")
+ const DT := 1.0 / 60.0
+ const DEF := "faction:defender"
+@@ -106,7 +108,7 @@ func _initialize() -> void:
+ 	FleetData.reset()
+ 	OwnerData.reset()
+ 	LeaderData.reset()
+-	MoraleLossV50.force(false)   # V50 lane FIXES (R-P49-18): X7I3's loss per point is the OFF position
++	MoraleLossV50.reset()
+ 	MoraleFloorsV49.force(false)   # V49 lane COMBAT (R-P48-19): this gauge is X7I3's rates, now the OFF position of morale_floors_v49; MORALEFLOOR gauges the floors
+ 	print("    admirals %s, admirals-3 %s (forced), morale part %s, fleets %s" % [
+ 		str(true), str(true), str(X7Morale.on()), str(true)])
+@@ -311,7 +313,7 @@ func _arm_loss() -> void:
+ 	var shooter = _hull(sim, "Venator B")
+ 	var pts := AdmiralModel.points_of(String(victim.stats.size_class))
+ 	var tm := AdmiralModel.morale_trait_mult(_risk(sim, "Venator A"))
+-	var want := float(pts) * AdmiralModel.morale_loss_per_point() * tm
++	var want := MoraleLossV50.drop_of_class(String(victim.stats.size_class)) * (tm if MoraleLossV50.uses_trait_mult() else 1.0)
+ 	# the real damage door, then the tick that reaps it (FleetCommand's sweep and
+ 	# the registry's `lost` before X7Morale.tick)
+ 	sim.src_ship = shooter
+@@ -343,9 +345,9 @@ func _arm_loss() -> void:
+ 	_step(sim, 2.0)
+ 	var m2 := _morale(sim, "Venator A")
+ 	var once := m2 >= m1 - EPS
+-	_ok("LOSS", victim.alive == false and at_once and once and why.begins_with(AdmiralModel.morale_word("loss")),
+-		"Paris A (%d pt) lost: A %.1f -> %.4f on tick %d after the kill (drop %.4f, expected %d x %.2f x trait %.4f = %.4f), then %.4f two seconds on (counted once); said '%s'" % [
+-			pts, m0, m1, ticks, drop, pts, AdmiralModel.morale_loss_per_point(), tm, want, m2, why])
++	_ok("LOSS", victim.alive == false and at_once and once and (why.begins_with(AdmiralModel.morale_word("loss")) or why.find("lost") >= 0),
++		"Paris A (%d pt) lost: A %.1f -> %.4f on tick %d after the kill (drop %.4f, expected the %s set amount = %.4f), then %.4f two seconds on (counted once); said '%s'" % [
++			pts, m0, m1, ticks, drop, String(victim.stats.size_class), want, m2, why])
+ 
+ 
+ # =============================================================== BATTLE (G-M3)
+diff --git a/tools/v50_switch_walk.sh b/tools/v50_switch_walk.sh
+index fe2aad5c..5f30e8b8 100644
+--- a/tools/v50_switch_walk.sh
++++ b/tools/v50_switch_walk.sh
+@@ -26,9 +26,8 @@ STEPS=(
+   "6|e1_table|REACH_WEAPON_TABLE_V50=on|E1 the weapon table (R-V50K-9, R-P49-13; expected: the six battle fixtures)"
+   "7|e2_hold|REACH_HOLD_FIRE_V50=on|E2 hold-and-fire, Option B (R-P49-9, R-V50K-1..3; expected: battle fixtures)"
+   "8|e3_flow|REACH_FLOW_V50=on|E3 ships flow round each other (R-P49-14; expected: battle fixtures)"
+-  "9|e4_morale|REACH_MORALE_LOSS_V50=on|E4 the morale loss table (R-P49-18; expected: main, siege)"
+ )
+-OFFS="REACH_RANGE_V50=off REACH_WORLD_NAMES_V50=off REACH_RELATION_CARDS_V50=off REACH_SCAR_CARRY_V50=off REACH_SHIELD_EDGE_V50=off REACH_SALVAGE_ZOOM_V50=off REACH_SND04_LEVELS_V50=off REACH_SHIP_PANEL_V50=off REACH_BELT_BOX_V50=off REACH_SAVE_GALAXY_V50=off REACH_CRUISE_V50=off REACH_TRIP_V50=off REACH_START_STOCK_V50=off REACH_AFTERMATH_V50=off REACH_BIGFIRST_V50=off REACH_WEAPON_TABLE_V50=off REACH_HOLD_FIRE_V50=off REACH_FLOW_V50=off REACH_MORALE_LOSS_V50=off REACH_DEMO_MAP_X19=off"
++OFFS="REACH_RANGE_V50=off REACH_WORLD_NAMES_V50=off REACH_RELATION_CARDS_V50=off REACH_SCAR_CARRY_V50=off REACH_SHIELD_EDGE_V50=off REACH_SALVAGE_ZOOM_V50=off REACH_SND04_LEVELS_V50=off REACH_SHIP_PANEL_V50=off REACH_BELT_BOX_V50=off REACH_SAVE_GALAXY_V50=off REACH_CRUISE_V50=off REACH_TRIP_V50=off REACH_START_STOCK_V50=off REACH_AFTERMATH_V50=off REACH_BIGFIRST_V50=off REACH_WEAPON_TABLE_V50=off REACH_HOLD_FIRE_V50=off REACH_FLOW_V50=off REACH_DEMO_MAP_X19=off"
+ pat="^  (main|duel|screen|siege|tyrant|venator|live) |econ_hash|TIER 3|SCRIPT ERROR|Parse Error|TRAFFICDET:|PATROL:|this run"
+ run_step() {   # $1 n, $2 tag, $3 env string (the cumulative assignments)
+   ( env $3 bash tools/v50_hashes.sh "walk$1_$2" > "logs/walk$1_$2.out" 2>&1 )
+diff --git a/tools/v55_1_switch_walk.sh b/tools/v55_1_switch_walk.sh
+index 6d1997e2..11b984d3 100644
+--- a/tools/v55_1_switch_walk.sh
++++ b/tools/v55_1_switch_walk.sh
+@@ -24,7 +24,6 @@ STEPS=(
+   "7|sameplan|REACH_SAMEPLAN_FIX_V551=on|SAMEPLAN a stop from either view stops the trip and the hulls (needs order_door_v551, step 2; lane: ON = OFF; expected: none)"
+   "8|anywhere|REACH_ANYWHERE_V551=on|ANYWHERE a fleet sent to another system, a body or a point from either view (lane: ON = golden; expected: none)"
+   "9|queue|REACH_FLEET_QUEUE_V551=on|QUEUE the fleet's one Shift queue in both views (lane: ON = OFF; expected: none)"
+-  "9b|guardspread||FIXD the guards of one ward take their own stations (lane: alone moves none; expected: none)"
+   "10|e_shieldhit|REACH_SHIELD_HIT_V551=on|E-SHIELDHIT-V551-1 shots hit the drawn shield outline (expected: main duel screen siege tyrant venator)"
+   "11|e_guard|REACH_GUARD_DEFAULT_V551=on|E-FLEETINFO-V551-1 PD ships guard the fleet's biggest ship by default (expected: main siege tyrant venator)"
+   "12|lanesoff|REACH_FIRE_LANES_V55=off|the V55 arc guard retired (Costa's G14 ruling), the new rule still off (expected: main tyrant, V55's fire-lane fixtures)"

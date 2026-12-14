@@ -1,0 +1,206 @@
+diff --git a/client/audio/snd04/loader.gd b/client/audio/snd04/loader.gd
+index b119bc1f..df9adcc1 100644
+--- a/client/audio/snd04/loader.gd
++++ b/client/audio/snd04/loader.gd
+@@ -49,11 +49,10 @@ static func on() -> bool:
+ 	return _on == 1
+ 
+ 
+-# ---- V50 lane FIXES (S-2026-10-20-V50, L8; R-P49-17): two more switches in the same file, both on
+-## `snd04_levels_v50`  : the SND-04 families play at V48's in-game loudness (`level_v50` in the file)
+-## `snd04_buses_v50`   :  the slider buses are created BEFORE the category buses (volume.gd)
+-## Off = V49 exactly (no level offset; the slider buses appended after the categories, where Godot reroutes a send to Master).
+-const FLAGS_V50 := ["snd04_levels_v50", "snd04_buses_v50"]
++# ---- V50 lane FIXES (S-2026-10-20-V50, L8; R-P49-17): one more switch in the same file, on
++## `snd04_levels_v50`  : the SND-04 families play at V48's in-game loudness (`level_v50` in the file); off = no level offset (V49).
++## The slider buses are always created BEFORE the category buses (volume.gd; folded, was snd04_buses_v50, fold batch 3).
++const FLAGS_V50 := ["snd04_levels_v50"]
+ static var _v50: Dictionary = {}          ## key -> bool, resolved once (file)
+ static var _v50_forced: Dictionary = {}   ## key -> bool, a gauge's door
+ 
+@@ -71,10 +70,6 @@ static func levels_v50() -> bool:
+ 	return flag_v50("snd04_levels_v50")
+ 
+ 
+-static func buses_v50() -> bool:
+-	return flag_v50("snd04_buses_v50")
+-
+-
+ ## A gauge's door (never the game's). The spec cache is dropped: the level is part of a spec's `db`.
+ static func force_v50(key: String, v: bool) -> void:
+ 	_v50_forced[key] = v
+diff --git a/client/audio/snd04/volume.gd b/client/audio/snd04/volume.gd
+index 285b3a4a..250e5de8 100644
+--- a/client/audio/snd04/volume.gd
++++ b/client/audio/snd04/volume.gd
+@@ -96,13 +96,13 @@ static func _ensure_bus(name: String) -> int:
+ 	return idx
+ 
+ 
+-## V50 lane FIXES (R-P49-17, snd04_buses_v50): Godot sends a bus only to one at a LOWER index; a send to a higher (or
++## V50 lane FIXES (R-P49-17; folded, was snd04_buses_v50): Godot sends a bus only to one at a LOWER index; a send to a higher (or
+ ## equal) index is rerouted to Master when the mix runs (AudioServer::_mix_step). V49 appended the slider buses after the
+ ## category buses (audio_layer's V27 buses), so every category's send to its slider was silently Master's and every
+ ## slider but Master did nothing. This puts the slider buses at indices 1..n right after Master, before any category bus
+-## exists or moves them there if one does. Idempotent; a no-op with the switch off (V49's order) or sound_snd04 off.
++## exists or moves them there if one does. Idempotent; a no-op with sound_snd04 off.
+ static func ensure_slider_buses() -> void:
+-	if not Data.on() or not Data.buses_v50() or control_late_buses:
++	if not Data.on() or control_late_buses:
+ 		return
+ 	if AudioServer.get_bus_index("Master") < 0:
+ 		return
+diff --git a/data/audio/sound_snd04.json b/data/audio/sound_snd04.json
+index ba27cb92..27b32dca 100644
+--- a/data/audio/sound_snd04.json
++++ b/data/audio/sound_snd04.json
+@@ -3,12 +3,11 @@
+  "flags": {
+   "_flag_doc": "sound_snd04: true = Costa's SND-04 picks play for the events below (A/B rows pick one recording per event on the client's own RNG, never the sim's), and Settings > Audio has its five sliders; false = V48 exactly (mix.json + shot_sounds_v45 decide every sound, no Audio page, the V48 bus layout). One window: REACH_SOUND_SND04=on|off.",
+   "sound_snd04": true,
+-  "_flag_doc_v50": "V50 lane FIXES (R-P49-17, 20 Oct): snd04_levels_v50: true = the SND-04 families play at V48's in-game loudness (`level_v50` below: a per-family dB offset on the family's `db`; the files are untouched, so the bank's sha256 stay true); false = V49's levels (about 7-10 dB quieter than V48). snd04_buses_v50: true = the five slider buses are created BEFORE the category buses (Godot sends a bus only to a LOWER index and reroutes the rest to Master, so in V49 every slider except Master did nothing); false = V49's order. One window each: REACH_SND04_LEVELS_V50 / REACH_SND04_BUSES_V50 = on|off.",
+-  "snd04_levels_v50": true,
+-  "snd04_buses_v50": true
++  "_flag_doc_v50": "V50 lane FIXES (R-P49-17, 20 Oct): snd04_levels_v50: true = the SND-04 families play at V48's in-game loudness (`level_v50` below: a per-family dB offset on the family's `db`; the files are untouched, so the bank's sha256 stay true); false = V49's levels (about 7-10 dB quieter than V48). The five slider buses are always created BEFORE the category buses (folded, was snd04_buses_v50: Godot sends a bus only to a LOWER index and reroutes the rest to Master, so in V49 every slider except Master did nothing). One window: REACH_SND04_LEVELS_V50 = on|off.",
++  "snd04_levels_v50": true
+  },
+  "v48": {"sound_snd04": false},
+- "v49": {"snd04_levels_v50": false, "snd04_buses_v50": false},
++ "v49": {"snd04_levels_v50": false},
+  "bank": "res://data/audio/snd04_bank.json",
+ 
+  "_firing_note": "SHOT_FIRED -> weapon file -> SND-04 event. The weapon is found from what the event carries: its muzzle-flash class (`flash` = the weapon file's look.flash; the map is DERIVED at load from data/weapons, never typed), else the fx flash id (`shot_fx_flash`), else the silhouette tag (`shot_tag_fallback`). A weapon with no row here, or whose event is keep_v48, plays V48's sound exactly. unsc_mac_r2_emp fires the R2 family (D-V49-SOUND-03); small_missile is the game's Archer launcher (data/fx/missile_glow_a.json: its rounds ARE Archers), so it plays Costa's 'keep the current Archer sound' row and SND-04's separate small_missile slot stays silent (D-V49-SOUND-04).",
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 4804289e..e4d35eee 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -6647,15 +6647,6 @@
+     "data/v58/smp1.json"
+    ]
+   },
+-  "snd04_buses_v50": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 50,
+-   "default": true,
+-   "expires": 53,
+-   "files": [
+-    "data/audio/sound_snd04.json"
+-   ]
+-  },
+   "snd04_levels_v50": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 50,
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index fc53e664..3dbacd27 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -385,7 +385,7 @@ const EXEMPT := [
+ 	{"keys": ["shake_v49", "ui_scale_v49", "ship_panel_v49", "galaxy_pan_v49", "fleet_marker_select_v49", "route_on_click_v49"],
+ 		"why": "V49 lane UI (data/ui/ui_v49.json): camera shake, UI zoom steps, the ship box, galaxy pan, the fleet-marker click, route on click; presentation and input only, read by client/hud/ui_v49/config.gd; nothing in sim/ reads it, so no replay can see it (off = V48 exactly; the ten hashes were run both ways)"},
+ 	# V50 lane FIXES (S-2026-10-20-V50, L8): Costa's V49 play rulings R-P49-6/8/17 (the way back is each reader's force_v49())
+-	{"keys": ["snd04_levels_v50", "snd04_buses_v50"],
++	{"keys": ["snd04_levels_v50"],
+ 		"why": "V50 lane FIXES SND-04's levels and bus order (data/audio/sound_snd04.json): presentation only, read by client/audio/snd04/loader.gd and volume.gd; nothing in sim/ reads it, so no replay can see it (off = V49 exactly: loader force_v49(); SNDPLUMB's OFF arm, BUSROUTE's V49 arm)"},
+ 	{"keys": ["ship_panel_v50", "belt_box_v50"],
+ 		"why": "V50 lane FIXES the ship panel at 75 % and the belt's box (data/ui/ui_v50.json): presentation only, read by client/hud/ui_v50/config.gd; nothing in sim/ reads it, so no replay can see it (off = V49 exactly: force_v49(); SHIPPANEL50's OFF arm, RINGBOX's V49 arm)"},
+diff --git a/tests/test_sw2d_fold.gd b/tests/test_sw2d_fold.gd
+index 787ce8a1..6d6952d1 100644
+--- a/tests/test_sw2d_fold.gd
++++ b/tests/test_sw2d_fold.gd
+@@ -16,7 +16,7 @@ func _check(key: String, actual: Variant, expected: Variant) -> void:
+ 
+ func _initialize() -> void:
+ 	for key in [
+-		"snd04_buses_v50", "snd04_levels_v50", "sound_snd04",
++		"snd04_levels_v50", "sound_snd04",
+ 		"net_m02", "topdown_m02", "colliders_m02", "flight3d_m021",
+ 		"fxwarm_v572", "hangar_cover_m02", "hangar_layout_v572", "headref_v572",
+ 		"hitmark_v572", "motion_cache_v572", "motion_m021", "onebuilder_v59",
+@@ -59,7 +59,6 @@ func _initialize() -> void:
+ 		OS.set_environment("REACH_" + String(key).to_upper(), "on")
+ 	var reader: Script
+ 	reader = load("res://client/audio/snd04/loader.gd")
+-	_check("snd04_buses_v50", reader.flag_v50("snd04_buses_v50"), true)
+ 	_check("snd04_levels_v50", reader.flag_v50("snd04_levels_v50"), true)
+ 	_check("sound_snd04", reader.on(), true)
+ 	reader = load("res://client/merge02/net/merge_net.gd")
+diff --git a/tests/v50/test_busroute.gd b/tests/v50/test_busroute.gd
+index 943a86f7..b15d0821 100644
+--- a/tests/v50/test_busroute.gd
++++ b/tests/v50/test_busroute.gd
+@@ -16,8 +16,10 @@ extends SceneTree
+ ##   MOVES   moving each slider to 50 % changes exactly its own categories' real level by -6.02 dB and no other
+ ##           category's; Master 50 % moves them all; 0 % silences its own and only its own
+ ##   PLAYS   a positional sound's player is put on its category bus (bus_for), which exists
+-##   V49     snd04_buses_v50 off rebuilds V49's order: ORDER fails there and ROUTE shows the reroute to Master, with the
+-##           Ship slider changing nothing (the bug this gauge exists to catch)
++##   LATE    V49's late-bus order rebuilt through the gauge's control (Volume.control_late_buses): the mixer reroutes every
++##           category send to Master and the Ship slider changes nothing (the bug this gauge exists to catch)
++## snd04_buses_v50 is folded (always on): no OFF arm. Red: tests/v70fold3/red/snd04_buses_v50.patch (slider buses never moved first)
++## -> ORDER, ROUTE, MOVES red (tests/v70fold3/reds.sh).
+ ## Control: --control=late_buses (V49's order in the V50 path) -> ORDER, ROUTE, MOVES red.
+ ## Verdict "BUSROUTE: all N passed" / "BUSROUTE: k FAILED". A value gauge: SHARED hold.
+ 
+@@ -188,9 +190,9 @@ func _check_plays() -> void:
+ 	_ok("PLAYS", bad.is_empty(), "a sound of each category is put on its own category bus%s" % ("" if bad.is_empty() else ": " + "; ".join(PackedStringArray(bad))))
+ 
+ 
+-## snd04_buses_v50 off = V49's order, rebuilt: the bug must show here (so the arms above can tell).
++## V49's late-bus order, rebuilt through the control: the bug must show here (so the arms above can tell).
+ func _check_v49() -> void:
+-	Data.force_v50("snd04_buses_v50", false)
++	Volume.control_late_buses = true
+ 	_build_like_the_game()
+ 	var reroutes: Array = []
+ 	for cat in _cats():
+@@ -202,7 +204,7 @@ func _check_v49() -> void:
+ 		if Volume.slider_of_category(String(cat)) == "ship" and absf(Volume.effective_chain_db(String(cat)) - HALF_DB) < 0.05:
+ 			moved += 1
+ 	Volume.set_pct("ship", 100.0)
+-	_ok("V49", reroutes.size() == _cats().size() and moved == 0,
+-		"snd04_buses_v50 off (V49's order): %d of %d category sends are rerouted to Master by the mixer, and the Ship slider at 50 %% changes %d of its categories" % [reroutes.size(), _cats().size(), moved])
+-	Data.force_v50("snd04_buses_v50", true)
++	_ok("LATE", reroutes.size() == _cats().size() and moved == 0,
++		"V49's late-bus order: %d of %d category sends are rerouted to Master by the mixer, and the Ship slider at 50 %% changes %d of its categories" % [reroutes.size(), _cats().size(), moved])
++	Volume.control_late_buses = false
+ 	_build_like_the_game()
+diff --git a/tests/v70fold3/red/snd04_buses_v50.patch b/tests/v70fold3/red/snd04_buses_v50.patch
+new file mode 100644
+index 00000000..0e2c30ad
+--- /dev/null
++++ b/tests/v70fold3/red/snd04_buses_v50.patch
+@@ -0,0 +1,12 @@
++diff --git a/client/audio/snd04/volume.gd b/client/audio/snd04/volume.gd
++--- a/client/audio/snd04/volume.gd
+++++ b/client/audio/snd04/volume.gd
++@@ -102,7 +102,7 @@
++ ## slider but Master did nothing. This puts the slider buses at indices 1..n right after Master, before any category bus
++ ## exists or moves them there if one does. Idempotent; a no-op with sound_snd04 off.
++ static func ensure_slider_buses() -> void:
++-	if not Data.on() or control_late_buses:
+++	if true:   # RED: V49 order (slider buses appended late)
++ 		return
++ 	if AudioServer.get_bus_index("Master") < 0:
++ 		return
+diff --git a/tools/v50_switch_walk.sh b/tools/v50_switch_walk.sh
+index f7810428..615244b4 100644
+--- a/tools/v50_switch_walk.sh
++++ b/tools/v50_switch_walk.sh
+@@ -19,7 +19,7 @@ while [[ $# -gt 0 ]]; do case "$1" in --only) only="$2"; shift 2;; --serial) ser
+ # n | tag | env assignments that turn this group ON | label
+ STEPS=(
+   "1|range|REACH_RANGE_V50=on|B1 the range plumbing (R-V50K-9; expected: none, B1's proof)"
+-  "2|client|REACH_GALAXY_PLANETS_V50=on REACH_WORLD_NAMES_V50=on REACH_RELATION_CARDS_V50=on REACH_SCAR_CARRY_V50=on REACH_SHIELD_EDGE_V50=on REACH_SALVAGE_ZOOM_V50=on REACH_SND04_LEVELS_V50=on REACH_SND04_BUSES_V50=on REACH_SHIP_PANEL_V50=on REACH_BELT_BOX_V50=on REACH_SAVE_GALAXY_V50=on|client and save switches: GALAXY planets/names/cards, AFTERMATH scars/shield edge/salvage pips, FIXES sound/panel/belt, SAVE galaxy (expected: none)"
++  "2|client|REACH_GALAXY_PLANETS_V50=on REACH_WORLD_NAMES_V50=on REACH_RELATION_CARDS_V50=on REACH_SCAR_CARRY_V50=on REACH_SHIELD_EDGE_V50=on REACH_SALVAGE_ZOOM_V50=on REACH_SND04_LEVELS_V50=on REACH_SHIP_PANEL_V50=on REACH_BELT_BOX_V50=on REACH_SAVE_GALAXY_V50=on|client and save switches: GALAXY planets/names/cards, AFTERMATH scars/shield edge/salvage pips, FIXES sound/panel/belt, SAVE galaxy (expected: none)"
+   "3|travel|REACH_CRUISE_V50=on REACH_TRIP_V50=on|L4 cruise rules + the stuck trip (expected: none, no fixture cruises or jumps)"
+   "4|start|REACH_START_STOCK_V50=on|L6 start resources (expected: none, the fixtures are the Republic galaxy)"
+   "5|aftermath|REACH_AFTERMATH_V50=on REACH_BIGFIRST_V50=on|L7 the after-battle tick + big chunks first (expected: none, fixtures hash at the decision tick)"
+@@ -28,7 +28,7 @@ STEPS=(
+   "8|e3_flow|REACH_FLOW_V50=on|E3 ships flow round each other (R-P49-14; expected: battle fixtures)"
+   "9|e4_morale|REACH_MORALE_LOSS_V50=on|E4 the morale loss table (R-P49-18; expected: main, siege)"
+ )
+-OFFS="REACH_RANGE_V50=off REACH_GALAXY_PLANETS_V50=off REACH_WORLD_NAMES_V50=off REACH_RELATION_CARDS_V50=off REACH_SCAR_CARRY_V50=off REACH_SHIELD_EDGE_V50=off REACH_SALVAGE_ZOOM_V50=off REACH_SND04_LEVELS_V50=off REACH_SND04_BUSES_V50=off REACH_SHIP_PANEL_V50=off REACH_BELT_BOX_V50=off REACH_SAVE_GALAXY_V50=off REACH_CRUISE_V50=off REACH_TRIP_V50=off REACH_START_STOCK_V50=off REACH_AFTERMATH_V50=off REACH_BIGFIRST_V50=off REACH_WEAPON_TABLE_V50=off REACH_HOLD_FIRE_V50=off REACH_FLOW_V50=off REACH_MORALE_LOSS_V50=off REACH_DEMO_MAP_X19=off"
++OFFS="REACH_RANGE_V50=off REACH_GALAXY_PLANETS_V50=off REACH_WORLD_NAMES_V50=off REACH_RELATION_CARDS_V50=off REACH_SCAR_CARRY_V50=off REACH_SHIELD_EDGE_V50=off REACH_SALVAGE_ZOOM_V50=off REACH_SND04_LEVELS_V50=off REACH_SHIP_PANEL_V50=off REACH_BELT_BOX_V50=off REACH_SAVE_GALAXY_V50=off REACH_CRUISE_V50=off REACH_TRIP_V50=off REACH_START_STOCK_V50=off REACH_AFTERMATH_V50=off REACH_BIGFIRST_V50=off REACH_WEAPON_TABLE_V50=off REACH_HOLD_FIRE_V50=off REACH_FLOW_V50=off REACH_MORALE_LOSS_V50=off REACH_DEMO_MAP_X19=off"
+ pat="^  (main|duel|screen|siege|tyrant|venator|live) |econ_hash|TIER 3|SCRIPT ERROR|Parse Error|TRAFFICDET:|PATROL:|this run"
+ run_step() {   # $1 n, $2 tag, $3 env string (the cumulative assignments)
+   ( env $3 bash tools/v50_hashes.sh "walk$1_$2" > "logs/walk$1_$2.out" 2>&1 )

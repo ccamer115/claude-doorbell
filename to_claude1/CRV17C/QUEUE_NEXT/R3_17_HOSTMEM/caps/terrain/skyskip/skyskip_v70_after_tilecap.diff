@@ -1,0 +1,332 @@
+From a31be5ed5e05ac72cd267be433c73373f74c1f20 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 17:23:14 +0000
+Subject: [PATCH] skyskip_v70 ON: no ground tile ring for high fliers far (in
+ time) from the ground
+
+---
+ data/v70/skyskip.json             |  13 ++++
+ data/v70/swreg.json               |  11 +++
+ fps/v66/desert/terrain_collide.gd |   7 ++
+ fps/v70/skyskip/skyskip.gd        |  92 ++++++++++++++++++++++++
+ tests/v70skyskip/g_skyskip.gd     | 114 ++++++++++++++++++++++++++++++
+ tests/v70skyskip/run.sh           |   4 ++
+ 6 files changed, 241 insertions(+)
+ create mode 100644 data/v70/skyskip.json
+ create mode 100644 fps/v70/skyskip/skyskip.gd
+ create mode 100644 tests/v70skyskip/g_skyskip.gd
+ create mode 100755 tests/v70skyskip/run.sh
+
+diff --git a/data/v70/skyskip.json b/data/v70/skyskip.json
+new file mode 100644
+index 00000000..758b9f04
+--- /dev/null
++++ b/data/v70/skyskip.json
+@@ -0,0 +1,13 @@
++{
++ "_comment": "V70 SKYSKIP (skyskip_v70, coordinator 17:08Z 14 Dec 2026): terrain_collide.gd skips a watched body's ground ring while it is high (> min_height_m over the ground under it and where its velocity takes it in look_s) and its time to the ground (height / max(descent speed, floor_mps)) is over margin_s; a diving craft so has its tiles at least margin_s before it could touch. Off = every body keeps its 3 x 3 ring wherever it flies. Reader fps/v70/skyskip/skyskip.gd. DEFAULT ON; PLAY_SAFE: set REACH_SKYSKIP_V70=off. Gauge tests/v70skyskip/run.sh (red: margin_s 0 + min_height_m 0 fails the dive row). Fiction: a video game.",
++ "flags": {
++  "skyskip_v70": true
++ },
++ "values": {
++  "margin_s": 3.0,
++  "floor_mps": 20.0,
++  "min_height_m": 150.0,
++  "look_s": 3.0,
++  "_doc": "margin_s 3 (coordinator's rule). floor_mps 20: a slow or level craft counts as descending at least this fast. min_height_m 150: nothing under 150 m over the ground is ever skipped (anything a body could drop or knock loose still lands on built tiles near the ground). look_s: the ground ahead along the current velocity counts too (flying level into a ridge)."
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 607a802f..90dcc6ad 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -7127,6 +7127,17 @@
+     "data/v66/skinsoldier.json"
+    ]
+   },
++  "skyskip_v70": {
++   "owner": "Claude2 (cloud thread Clear red items; R3_17 tile churn under high fliers)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/skyskip.json",
++    "fps/v70/skyskip/skyskip.gd",
++    "fps/v66/desert/terrain_collide.gd"
++   ]
++  },
+   "slopehug_v68": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 68,
+diff --git a/fps/v66/desert/terrain_collide.gd b/fps/v66/desert/terrain_collide.gd
+index 2055ca02..a07f10ab 100644
+--- a/fps/v66/desert/terrain_collide.gd
++++ b/fps/v66/desert/terrain_collide.gd
+@@ -18,6 +18,7 @@ var layer := 1
+ var _stamp_seen := 0
+ var _restamp_queue: Array = []
+ var _shape_cache: Dictionary = {}   ## lane fps: Vector2i -> HeightMapShape3D of tiles built before (bodies come and go; the heights do not)
++var _sky_skip: Dictionary = {}   ## V70 SKYSKIP: instance ids of watched bodies skipped this tick
+ var shape_kind := "heightmap"     # data value collide_shape: "heightmap" (HeightMapShape3D) or "trimesh" (ConcavePolygonShape3D, same triangles)
+ 
+ 
+@@ -65,11 +66,14 @@ func _physics_process(_dt: float) -> void:
+ func refresh() -> void:
+ 	var want: Dictionary = {}
+ 	var keep: Dictionary = {}
++	_sky_skip = SkySkipV70.skips(self, watched)   # V70 SKYSKIP (skyskip_v70): high bodies far (in time) from the ground get no ring this tick (off: {})
+ 	var max_t := int(ceil(float(Terrain.n - 1) / CELLS)) - 1
+ 	var rg45: Vector2i = load("res://fps/v66/c1/farground.gd").tile_range(max_t, Terrain.step, Terrain.half, CELLS)   # CLAUDE1 #45 (farground_v66)
+ 	for b in watched:
+ 		if not is_instance_valid(b):
+ 			continue
++		if _sky_skip.has(b.get_instance_id()):   # V70 SKYSKIP
++			continue
+ 		var t := tile_of(b.global_position.x, b.global_position.z)
+ 		for dz in range(-ring, ring + 1):
+ 			for dx in range(-ring, ring + 1):
+@@ -110,6 +114,8 @@ func _need(rg45: Vector2i) -> Dictionary:
+ 	for b in watched:
+ 		if not is_instance_valid(b):
+ 			continue
++		if _sky_skip.has(b.get_instance_id()):   # V70 SKYSKIP
++			continue
+ 		var p: Vector3 = b.global_position
+ 		var t := tile_of(p.x, p.z)
+ 		for dz in range(-1, 2):
+@@ -219,3 +225,4 @@ func _trimesh(c0: int, r0: int) -> ConcavePolygonShape3D:
+ 	return sh
+ 
+ const TileCapV70 := preload("res://fps/v70/tilecap/tilecap.gd")   # V70 TILECAP
++const SkySkipV70 := preload("res://fps/v70/skyskip/skyskip.gd")   # V70 SKYSKIP
+diff --git a/fps/v70/skyskip/skyskip.gd b/fps/v70/skyskip/skyskip.gd
+new file mode 100644
+index 00000000..c2477fbe
+--- /dev/null
++++ b/fps/v70/skyskip/skyskip.gd
+@@ -0,0 +1,92 @@
++## V70 SKYSKIP (skyskip_v70, R3_17 follow-up, coordinator 17:08Z 14 Dec). The desert ground collision (fps/v66/desert/terrain_collide.gd) builds a 3 x 3
++## ring of 128 m tiles round every watched body, wherever it is. Bombers 1 km up changed tile 10-16 times every 10 s, so the host built ~1,300 tiles
++## a minute that nothing could touch. On: a watched body's ring is skipped while it is HIGH and SLOW TO REACH THE GROUND:
++##   height over the ground (the highest of the ground under it and the ground where its current velocity takes it in look_s)
++##   > min_height_m, AND that height / max(its descent speed, floor_mps) > margin_s.
++## A diving craft so gets its tiles at least margin_s before it could reach the ground (the tile under a body is built the same tick, as before).
++## Velocity comes from the body's own position change between ticks (any node type; a teleport reads as fast = tiles at once, the safe side).
++## Off: every watched body keeps its ring (as before). Default ON in data/v70/skyskip.json; env REACH_SKYSKIP_V70=on|off wins.
++## PLAY_SAFE: set REACH_SKYSKIP_V70=off. Gauge tests/v70skyskip/run.sh. Fiction: a video game.
++extends RefCounted
++
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const PATH := "res://data/v70/skyskip.json"
++static var override := -1         ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++static var vals_override: Dictionary = {}   ## gauges only (the red control: margin_s 0, min_height_m 0)
++static var stats := {"skipped_body_ticks": 0, "kept_body_ticks": 0}
++
++
++static func data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SKYSKIP_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((data().get("flags", {}) as Dictionary).get("skyskip_v70", false)) else 0
++	return _v == 1
++
++
++static func value(k: String, d: float) -> float:
++	if vals_override.has(k):
++		return float(vals_override[k])
++	return float((data().get("values", {}) as Dictionary).get(k, d))
++
++
++static func ground(x: float, z: float) -> float:
++	var g := Terrain.far_height_at(x, z)
++	if Terrain.inside(x, z):
++		g = maxf(g, Terrain.height_at(x, z))
++	return g
++
++
++## terrain_collide.refresh, first: {instance id: true} of the watched bodies whose ring is skipped this tick. Off: {} (and no state kept).
++static func skips(tc: Object, watched: Array) -> Dictionary:
++	var out := {}
++	if not on():
++		return out
++	var last: Dictionary = tc.get_meta("skyskip_last", {})
++	var frame := Engine.get_physics_frames()
++	var tick := 1.0 / float(Engine.physics_ticks_per_second)
++	var seen := {}
++	var margin := value("margin_s", 3.0)
++	var floor_v := maxf(0.1, value("floor_mps", 20.0))
++	var min_h := value("min_height_m", 150.0)
++	var look := value("look_s", 3.0)
++	for b in watched:
++		if not is_instance_valid(b):
++			continue
++		var id: int = (b as Object).get_instance_id()
++		seen[id] = true
++		var p: Vector3 = (b as Node3D).global_position
++		var vel := Vector3(0.0, -1.0e6, 0.0)   # first sight: unknown = as fast as can be (build)
++		if last.has(id):
++			var l: Array = last[id]
++			var dt: float = maxf(tick, float(frame - int(l[1])) * tick)
++			vel = (p - (l[0] as Vector3)) / dt
++		last[id] = [p, frame]
++		var ahead := p + Vector3(vel.x, 0.0, vel.z) * look if absf(vel.y) < 1.0e5 else p
++		var h := p.y - maxf(ground(p.x, p.z), ground(ahead.x, ahead.z))
++		var descent := maxf(-vel.y, floor_v)
++		if h > min_h and h / descent > margin:
++			out[id] = true
++			stats.skipped_body_ticks = int(stats.skipped_body_ticks) + 1
++		else:
++			stats.kept_body_ticks = int(stats.kept_body_ticks) + 1
++	for k in last.keys():   # bodies no longer watched: forgotten
++		if not seen.has(k):
++			last.erase(k)
++	tc.set_meta("skyskip_last", last)
++	return out
+diff --git a/tests/v70skyskip/g_skyskip.gd b/tests/v70skyskip/g_skyskip.gd
+new file mode 100644
+index 00000000..2be1b44a
+--- /dev/null
++++ b/tests/v70skyskip/g_skyskip.gd
+@@ -0,0 +1,114 @@
++## V70 SKYSKIP gauge (14 Dec): the real fps/v66/desert/terrain_collide.gd (it refreshes itself every physics tick) on the real desert sampler.
++##  S1 bombers: 10 bodies circling 1,000 m over the ground (r 1.5 km, 80 m/s) + 1 player on the ground, 60 s: tiles built a minute OFF vs ON
++##     (ON must build under half as many), and the player's own tile stays built (ON).
++##  S2 dives at 250 m/s (straight down, and 45 deg) from 1,200 m: the tile under the impact point must exist at least BAR frames (90 = 1.5 s) before contact.
++##     ON must be no later than the switch-off arm (the 3 x 3 ring round the body) and at least BAR frames where that arm had it, never under 30.
++## Red: `-- red` = margin_s 0 + min_height_m 0 (skip whenever above ground) -> S2 FAIL. `-- off` = switch off (S1 shows the before number).
++## Fiction: a video game. Test code only.
++extends SceneTree
++const TC := preload("res://fps/v66/desert/terrain_collide.gd")
++const SkyV70 := preload("res://fps/v70/skyskip/skyskip.gd")
++const BAR := 90
++
++func _init() -> void:
++	_run.call_deferred()
++
++func _bombers(on: bool) -> Array:
++	SkyV70.override = 1 if on else 0
++	var tc = TC.new()
++	root.add_child(tc)
++	await physics_frame
++	var bs: Array = []
++	for i in 10:
++		var b := Node3D.new()
++		root.add_child(b)
++		bs.append(b)
++		tc.watch(b)
++	var pl := Node3D.new()
++	root.add_child(pl)
++	pl.global_position = Vector3(0.0, SkyV70.ground(0.0, 0.0) + 1.0, 0.0)
++	tc.watch(pl)
++	var b0: int = tc.built_total
++	var pl_ok := true
++	for f in 3600:
++		var t := float(f) / 60.0
++		for i in 10:
++			var a := float(i) * TAU / 10.0 + t * 80.0 / 1500.0
++			var x := cos(a) * 1500.0
++			var z := sin(a) * 1500.0
++			(bs[i] as Node3D).global_position = Vector3(x, SkyV70.ground(x, z) + 1000.0, z)
++		await physics_frame
++		if f > 10 and not tc.tiles.has(TC.tile_of(0.0, 0.0)):
++			pl_ok = false
++	var built: int = tc.built_total - b0
++	for b in bs: b.queue_free()
++	pl.queue_free()
++	tc.queue_free()
++	await physics_frame
++	return [built, pl_ok]
++
++func _dive(ang_deg: float) -> int:
++	var tc = TC.new()
++	root.add_child(tc)
++	await physics_frame
++	var b := Node3D.new()
++	root.add_child(b)
++	var p := Vector3(800.0, 0.0, -600.0)
++	p.y = SkyV70.ground(p.x, p.z) + 1200.0
++	b.global_position = p
++	tc.watch(b)
++	for i in 30:   # cruising level first (the switch has seen the body slow and high)
++		await physics_frame
++	var v := Vector3(sin(deg_to_rad(ang_deg)), -cos(deg_to_rad(ang_deg)), 0.0) * 250.0
++	var have_since := -1
++	var f := 0
++	while true:
++		p += v / 60.0
++		var g := SkyV70.ground(p.x, p.z)
++		if p.y <= g:
++			break
++		b.global_position = p
++		await physics_frame
++		f += 1
++		# the tile under the IMPACT point (straight line to the ground) is built?
++		var impact := p
++		if v.y < 0.0:
++			impact = p + v * ((p.y - g) / -v.y)
++		var k: Vector2i = TC.tile_of(impact.x, impact.z)
++		if tc.tiles.has(k):
++			if have_since < 0:
++				have_since = f
++		else:
++			have_since = -1
++	b.queue_free()
++	tc.queue_free()
++	await physics_frame
++	return f - have_since if have_since >= 0 else 0
++
++func _run() -> void:
++	var args := OS.get_cmdline_user_args()
++	if "red" in args:
++		SkyV70.vals_override = {"margin_s": 0.0, "min_height_m": 0.0}
++	var fails := 0
++	var s_off: Array = await _bombers(false)
++	if "off" in args:
++		SkyV70.override = 0
++		print("SKYSKIP S1 off arm: %d tiles built in 60 s" % s_off[0])
++	else:
++		var s_on: Array = await _bombers(true)
++		var ok1: bool = s_on[0] * 2 <= s_off[0] and bool(s_on[1])
++		print("SKYSKIP S1 bombers at 1 km, tiles built in 60 s: off %d, on %d; player tile kept %s: %s" % [s_off[0], s_on[0], s_on[1], "PASS" if ok1 else "FAIL"])
++		if not ok1: fails += 1
++		SkyV70.override = 1
++	for ang in [0.0, 45.0]:
++		var keep_ov: int = SkyV70.override
++		SkyV70.override = 0
++		var lead_off: int = await _dive(ang)   # the switch off: what the ring round the body gave before
++		SkyV70.override = keep_ov
++		var lead: int = await _dive(ang)
++		var bar: int = mini(BAR, lead_off)   # never later than before, and at least BAR frames where the old ring gave that much
++		var ok2: bool = lead >= bar and lead >= 30
++		print("SKYSKIP S2 dive %d deg at 250 m/s from 1,200 m: impact tile built %d frames before contact (switch off: %d; bar %d, floor 30): %s" % [int(ang), lead, lead_off, bar, "PASS" if ok2 else "FAIL"])
++		if not ok2: fails += 1
++	print("SKYSKIP: %s (%d failed)%s" % ["PASS" if fails == 0 else "FAIL", fails, " [red: margin 0]" if "red" in args else ""])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70skyskip/run.sh b/tests/v70skyskip/run.sh
+new file mode 100755
+index 00000000..47c06ccc
+--- /dev/null
++++ b/tests/v70skyskip/run.sh
+@@ -0,0 +1,4 @@
++#!/bin/bash
++# V70 SKYSKIP gauge. run.sh = PASS (on); run.sh red = margin 0 -> S2 FAIL; run.sh off = the S1 off number only. GODOT=path.
++G=${GODOT:-godot}; cd "$(dirname "$0")/../.."
++timeout 900 "$G" --headless --path . -s tests/v70skyskip/g_skyskip.gd -- "$@" 2>&1 | grep -aE "^SKYSKIP|SCRIPT ERROR"
+-- 
+2.43.0
+

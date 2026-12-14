@@ -1,0 +1,633 @@
+diff --git a/client/fx/interdictor/view_rules.gd b/client/fx/interdictor/view_rules.gd
+index 8543895e..728f72a5 100644
+--- a/client/fx/interdictor/view_rules.gd
++++ b/client/fx/interdictor/view_rules.gd
+@@ -116,18 +116,17 @@ static func plan(sim, viewer: String, fog, selection: Array) -> Dictionary:
+ 					(out["rings"] as Array).append({"uid": int(s.uid), "centre": s.pos, "radius": radius * InterdictionC.outpost_scale(s), "active": true})
+ 			else:
+ 				out["hidden"] = int(out["hidden"]) + 1
+-	if KnowData.seen_on():
+-		# V53 INTERDICT (L5, R-T10-12, G17): a field the viewer has SEEN stays on the map, in sight or out of it, for as long as it runs: the SAME
+-		# ring the field draws in sight (interdictor_layer._sync_rings: no new look), at the exact centre and radius it was seen with. A ring the
+-		# V52 rules already plan (the interdictor selected and in sight) is not drawn twice. The memory is the sim's own per-side knowledge: it
+-		# holds nothing unseen.
+-		var planned: Dictionary = {}
+-		for pr in (out["rings"] as Array):
+-			planned[int(pr["uid"])] = true
+-		for kf in KnowIntel.known_fields(sim, viewer):
+-			if planned.has(int(kf["uid"])):
+-				continue
+-			(out["rings"] as Array).append({"uid": int(kf["uid"]), "centre": kf["center"], "radius": float(kf["radius"]), "active": true, "remembered": true})
++	# V53 INTERDICT (L5, R-T10-12, G17): a field the viewer has SEEN stays on the map, in sight or out of it, for as long as it runs: the SAME
++	# ring the field draws in sight (interdictor_layer._sync_rings: no new look), at the exact centre and radius it was seen with. A ring the
++	# V52 rules already plan (the interdictor selected and in sight) is not drawn twice. The memory is the sim's own per-side knowledge: it
++	# holds nothing unseen.
++	var planned: Dictionary = {}
++	for pr in (out["rings"] as Array):
++		planned[int(pr["uid"])] = true
++	for kf in KnowIntel.known_fields(sim, viewer):
++		if planned.has(int(kf["uid"])):
++			continue
++		(out["rings"] as Array).append({"uid": int(kf["uid"]), "centre": kf["center"], "radius": float(kf["radius"]), "active": true, "remembered": true})
+ 	var by_uid: Dictionary = {}
+ 	for s in sim.ships:
+ 		if String(s.faction) != viewer or not _live(s) or int(s.interdicted_by) == 0:
+diff --git a/data/interdict/interdictor_x9.json b/data/interdict/interdictor_x9.json
+index 3c60955c..53112fd2 100644
+--- a/data/interdict/interdictor_x9.json
++++ b/data/interdict/interdictor_x9.json
+@@ -7,8 +7,6 @@
+     "fx09_stage2_n24": true,
+     "interdict_build_v52": true,
+     "outpost_field_v52": true,
+-    "interdict_at_war_v52": true,
+-    "interdict_microjump_v52": true,
+     "_note_microjump_v52": "V52 lane INTERDICT-B (S-2026-10-25-V52, L3 part B; T06, G9, G9b, R-T8-2/3): the interdictor catches MICRO-JUMPS. A hostile micro-jump whose straight line crosses, or ends inside, an active field (a standalone interdictor or an L2+ outpost) ends at the field's edge (G9); a hostile hull inside a field cannot start a micro-jump (T06 both in and out). Needs micro_jump_travel_v52 on (x27.gd is only reached then). OFF = the tree before this lane: nothing catches a micro-jump. Env: REACH_INTERDICT_MICROJUMP_V52=on|off."
+   },
+   "v45": {
+@@ -50,9 +48,7 @@
+   "v51": {
+     "fx09_stage2_n24": false,
+     "interdict_build_v52": false,
+-    "outpost_field_v52": false,
+-    "interdict_at_war_v52": false,
+-    "interdict_microjump_v52": false
++    "outpost_field_v52": false
+   },
+   "stage2_structures": [
+     "unsc_interdictor_module"
+diff --git a/data/interdict/know_jump_v53.json b/data/interdict/know_jump_v53.json
+index 2e2af19f..698ed20b 100644
+--- a/data/interdict/know_jump_v53.json
++++ b/data/interdict/know_jump_v53.json
+@@ -1,19 +1,15 @@
+ {
+   "_doc": "V53 lane INTERDICT (S-2026-10-28-V53, L5; R-T10-11, R-T10-12, R-P52-7; guesses G17, G18, G19). Read by exactly one file, sim/operational/interdict/know/loader.gd (R7). WHAT YOU KNOW DECIDES THE JUMP: a micro-jump ordered across an interdictor's field has three outcomes that depend on the ordering side's knowledge. Nothing known: it jumps and a hidden field cuts it short, no warning. The fuzzy 'maybe' card (X26 Stage 2, a held ship whose holding interdictor is not in sight): it jumps, with the warning 'There might be an interdictor on your route'; a real field cuts it short. A field you have SEEN (you know its exact edge): the order is refused and the field is named. A seen interdictor stays remembered, with its exact field, while it runs: it goes when the enemy switches it off or it is destroyed (R-T10-12; the marker going is the tell). The knowledge is the sim's own per-side knowledge (FogKnowledge.sides[side]['ifields'] and ['imaybe']), so it never leaks fog, and it exists only where the sim keeps knowledge (a resident system with fog on). With no fog picture the V52 behaviour stands (a hostile jump across a field is cut short; a hull inside a field cannot start one).",
+   "flags": {
+-    "seen_field_v53": true,
+     "know_jump_v53": true
+   },
+   "_flag_doc": {
+-    "seen_field_v53": "A side's SIM remembers every hostile field it has seen (an interdictor structure or an L2+ outpost in sight: its exact centre and radius, its name) until that field stops running (switched off, destroyed), and the fuzzy 'maybe' cards of its held ships (the same estimate as client/sensors/x26_icons). The client draws a remembered field out of sight as the SAME ring the field draws in sight (client/fx/interdictor, no new look). OFF = V52: nothing is remembered. REACH_SEEN_FIELD_V53=on|off for one process.",
+     "know_jump_v53": "The three-row table of R-T10-11 decides a micro-jump that meets a field (x27.gd plan / start_blocked): known field = refused and named, 'maybe' card = a warning, nothing = a hidden field cuts it short with no warning and no refusal (a hull standing inside a field you cannot see may start the jump and is cut short on the spot). Needs seen_field_v53 on AND a sim that keeps knowledge. OFF = V52 exactly. REACH_KNOW_JUMP_V53=on|off for one process."
+   },
+   "v52": {
+-    "seen_field_v53": false,
+     "know_jump_v53": false
+   },
+   "environment_override": {
+-    "seen_field_v53": "REACH_SEEN_FIELD_V53",
+     "know_jump_v53": "REACH_KNOW_JUMP_V53"
+   },
+   "maybe": {
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index a358e24e..d2dd31f2 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -3982,15 +3982,6 @@
+     "data/v59/l2.json"
+    ]
+   },
+-  "interdict_at_war_v52": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 52,
+-   "default": true,
+-   "expires": 55,
+-   "files": [
+-    "data/interdict/interdictor_x9.json"
+-   ]
+-  },
+   "interdict_build_v52": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 52,
+@@ -4000,15 +3991,6 @@
+     "data/interdict/interdictor_x9.json"
+    ]
+   },
+-  "interdict_microjump_v52": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 52,
+-   "default": true,
+-   "expires": 55,
+-   "files": [
+-    "data/interdict/interdictor_x9.json"
+-   ]
+-  },
+   "interdictor_x9": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": null,
+@@ -6116,15 +6098,6 @@
+     "data/v70/seatshadow.json"
+    ]
+   },
+-  "seen_field_v53": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 53,
+-   "default": true,
+-   "expires": 56,
+-   "files": [
+-    "data/interdict/know_jump_v53.json"
+-   ]
+-  },
+   "sensor_fog": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": null,
+diff --git a/sim/operational/battle_sim.gd b/sim/operational/battle_sim.gd
+index ca55c7be..068fa97b 100644
+--- a/sim/operational/battle_sim.gd
++++ b/sim/operational/battle_sim.gd
+@@ -79,7 +79,7 @@ var rng := RandomNumberGenerator.new()
+ ## same facts. See sim/common/events.gd.
+ var events := SimEvents.new()
+ 
+-## WARNING, still true and now covering the whole stream: every effect's
++## WARNING, still now covering the whole stream: every effect's
+ ## randomness must come from a PRESENTATION-owned RNG in `client/`. If a puff of
+ ## smoke ever consumes a number from `rng` above, the sim's random stream
+ ## diverges between a windowed run and a headless run and determinism dies
+@@ -1163,7 +1163,7 @@ func step(dt: float) -> void:
+ 	# fleets' roster and before any AI asks to spool). Switch off: returns at once.
+ 	InterdictionC.step(self)
+ 	if knowledge != null:
+-		InterdictKnowC.step(self)   ## V53 INTERDICT (L5): seen fields and the fuzzy cards (no-op while seen_field_v53 is off)
++		InterdictKnowC.step(self)   ## V53 INTERDICT (L5): seen fields and the fuzzy cards (always on: folded seen_field_v53)
+ 	# M1 (D1): fleets formed, losses read, flagships set,
+ 	# after every hull has its id and before any AI acts.
+ 	fleet_hook().step(self)
+@@ -3948,7 +3948,7 @@ func _reap() -> void:
+ ## Only line ships and stations decide the battle. A surviving fighter wing does
+ ## not keep a destroyed fleet in the fight.
+ ## §11.19 — nor does a surviving artillery platform: `decides_battle` is false
+-## on a platform hull and true on everything that existed before it.
++## on a platform hull on everything that existed before it.
+ func count(faction: String) -> int:
+ 	var n := 0
+ 	for s in ships:
+diff --git a/sim/operational/interdict/interdiction.gd b/sim/operational/interdict/interdiction.gd
+index 0e7f28d6..45784c83 100644
+--- a/sim/operational/interdict/interdiction.gd
++++ b/sim/operational/interdict/interdiction.gd
+@@ -32,8 +32,8 @@ extends RefCounted
+ ##                       building: radius = the standalone radius x scale_by_tier (1.0 / 1.5 / 2.0 at L2 / L3 / L4), read
+ ##                       from the outpost's hull every tick, so an upgrade changes it the tick it lands. The same rules:
+ ##                       enemies only, the same hold. An outpost has no ON/OFF order and no interdictor light.
+-##   interdict_at_war_v52  `hostile` also asks the relation table (Relations.hostile_sides): with the table off every
+-##                       different side is at war (V51's answer); with it on only the Hostile band is held.
++##   at war (folded, was interdict_at_war_v52)  `hostile` also asks the relation table (Relations.hostile_sides): only the
++##                       Hostile band is held.
+ ## `fx09_stage2_n24` adds the UNSC compact module to the structures (loader.gd), nothing else here.
+ ##
+ ## No RNG, no wall clock, no Node. Iterates `sim.ships` in roster order only.
+@@ -124,8 +124,8 @@ static func hostile(field_side: String, field_owner: String, ship_side: String,
+ 		return false
+ 	if FlyThroughC.allied(field_side, ship_side) and not control_trap_allied:
+ 		return false
+-	# V52 (interdict_at_war_v52, T06/D30): only a side AT WAR with the field's owner is held. Table off: V51's answer.
+-	if InterdictDataC.at_war_on() and not control_trap_allied and not Relations.hostile_sides(field_side, ship_side):
++	# V52 (T06/D30; folded interdict_at_war_v52): only a side AT WAR with the field's owner is held.
++	if not control_trap_allied and not Relations.hostile_sides(field_side, ship_side):
+ 		return false
+ 	return true
+ 
+diff --git a/sim/operational/interdict/know/intel.gd b/sim/operational/interdict/know/intel.gd
+index 50c402de..a554ce2f 100644
+--- a/sim/operational/interdict/know/intel.gd
++++ b/sim/operational/interdict/know/intel.gd
+@@ -56,7 +56,7 @@ static func _ensure(sd: Dictionary) -> void:
+ 
+ ## ONCE PER TICK, at the end of Interdiction.step (after interdicted_by / interdict_octant are written).
+ static func step(sim) -> void:
+-	if sim == null or not Data.seen_on() or not InterdictionC.on():
++	if sim == null or not InterdictionC.on():
+ 		return
+ 	var know = sim.get("knowledge")
+ 	if know == null:
+@@ -163,8 +163,6 @@ static func _side_dict(sim, side: String) -> Dictionary:
+ ## The fields `side` has seen and that still run: [{uid, center, radius, name, side, owner}], uid order.
+ static func known_fields(sim, side: String) -> Array:
+ 	var out: Array = []
+-	if not Data.seen_on():
+-		return out
+ 	var mem: Dictionary = _side_dict(sim, side).get("ifields", {}) as Dictionary
+ 	var ids: Array = mem.keys()
+ 	ids.sort()
+@@ -183,8 +181,6 @@ static func knows(sim, side: String, uid: int) -> bool:
+ ## contact_layer.gd `build_public` (the estimate is NOT the source: it is a fixed distance down the sector's centre line).
+ static func maybe_cards(sim, side: String) -> Array:
+ 	var out: Array = []
+-	if not Data.seen_on():
+-		return out
+ 	var mem: Dictionary = _side_dict(sim, side).get("imaybe", {}) as Dictionary
+ 	var est: float = Data.num("maybe", "estimate_u", 40000.0)
+ 	var half: float = deg_to_rad(InterdictionC.SECTOR_DEG) * 0.5
+diff --git a/sim/operational/interdict/know/loader.gd b/sim/operational/interdict/know/loader.gd
+index bfad44f5..ab50fc93 100644
+--- a/sim/operational/interdict/know/loader.gd
++++ b/sim/operational/interdict/know/loader.gd
+@@ -3,20 +3,19 @@ extends RefCounted
+ 
+ ## V53 lane INTERDICT (S-2026-10-28-V53, L5; R-T10-11, R-T10-12) — THE ONLY READER OF data/interdict/know_jump_v53.json (R7).
+ ##
+-## Two switches, each OFF = V52 exactly (the `v52` block, force_v52()):
+-##   seen_field_v53   a side's sim remembers the hostile fields it has seen (while they run) and its fuzzy 'maybe' cards.
++## A side's sim always remembers the hostile fields it has seen (while they run) and its fuzzy 'maybe' cards (folded, was
++## seen_field_v53, fold batch 3). One switch, OFF = V52 exactly (the `v52` block, force_v52()):
+ ##   know_jump_v53    what the side knows decides a micro-jump that meets a field: refuse and name / warn / cut short.
+ ## By `preload`, never `class_name` (a headless --script run's class cache, ship_ai.gd's header). The mechanics are in intel.gd.
+ 
+ const PATH := "res://data/interdict/know_jump_v53.json"
+-const SEEN := "seen_field_v53"
+ const KNOW := "know_jump_v53"
+-const PLAY_FLAGS := {"seen_field_v53": true, "know_jump_v53": true}
++const PLAY_FLAGS := {"know_jump_v53": true}
+ 
+ static var _doc: Dictionary = {}
+ static var _loaded: bool = false
+ static var _lock: Mutex = Mutex.new()
+-static var _fl: Dictionary = {}   ## the two switches, cached (asked per ship per tick)
++static var _fl: Dictionary = {}   ## the switch, cached (asked per ship per tick)
+ 
+ 
+ static func doc() -> Dictionary:
+@@ -38,7 +37,7 @@ static func doc() -> Dictionary:
+ 
+ static func _refresh() -> void:
+ 	var f: Dictionary = _doc.get("flags", {}) as Dictionary
+-	_fl = {SEEN: bool(f.get(SEEN, false)), KNOW: bool(f.get(KNOW, false))}
++	_fl = {KNOW: bool(f.get(KNOW, false))}
+ 
+ 
+ static func flag(name: String) -> bool:
+@@ -47,14 +46,9 @@ static func flag(name: String) -> bool:
+ 	return bool(_fl.get(name, false))
+ 
+ 
+-## The side's sim remembers seen fields and fuzzy cards.
+-static func seen_on() -> bool:
+-	return flag(SEEN)
+-
+-
+-## What the side knows decides a micro-jump (needs the memory too).
++## What the side knows decides a micro-jump.
+ static func know_on() -> bool:
+-	return flag(KNOW) and flag(SEEN)
++	return flag(KNOW)
+ 
+ 
+ static func num(section: String, key: String, fallback: float) -> float:
+diff --git a/sim/operational/interdict/loader.gd b/sim/operational/interdict/loader.gd
+index 0f7fedb8..970bcc8c 100644
+--- a/sim/operational/interdict/loader.gd
++++ b/sim/operational/interdict/loader.gd
+@@ -12,7 +12,7 @@ extends RefCounted
+ ## V52 lane INTERDICT (S-2026-10-25-V52, L3 part A) adds FOUR switches in the same file's `flags`, each OFF = V51
+ ## exactly (`v51` block, force_v51()): fx09_stage2_n24 (the UNSC compact module), interdict_build_v52 (no outpost tier
+ ## asked: R-V52K-9), outpost_field_v52 (L2+ outposts hold a field: R-V52K-9) and interdict_at_war_v52 (the relation
+-## table's Hostile band, T06/D30).
++## table's Hostile band, T06/D30; folded in fold batch 3 with interdict_microjump_v52: both always on).
+ 
+ const PATH := "res://data/interdict/interdictor_x9.json"
+ const ENV_FLAG := "REACH_INTERDICTOR_X9"
+@@ -20,10 +20,7 @@ const FLAG := "interdictor_x9"
+ const STAGE2_FLAG := "fx09_stage2_n24"
+ const BUILD_FLAG := "interdict_build_v52"
+ const OUTPOST_FLAG := "outpost_field_v52"
+-const WAR_FLAG := "interdict_at_war_v52"
+-const MICROJUMP_FLAG := "interdict_microjump_v52"
+-const V52_FLAGS := {"fx09_stage2_n24": true, "interdict_build_v52": true, "outpost_field_v52": true,
+-	"interdict_at_war_v52": true, "interdict_microjump_v52": true}
++const V52_FLAGS := {"fx09_stage2_n24": true, "interdict_build_v52": true, "outpost_field_v52": true}
+ 
+ static var _doc: Dictionary = {}
+ static var _on: int = -1
+@@ -75,15 +72,6 @@ static func stage2_on() -> bool:
+ 	return flag(STAGE2_FLAG)
+ 
+ 
+-static func at_war_on() -> bool:
+-	return flag(WAR_FLAG)
+-
+-
+-## V52 INTERDICT-B (L3 part B): the interdictor catches micro-jumps (x27.gd asks; it is only reached while micro-jumps are on).
+-static func microjump_on() -> bool:
+-	return flag(MICROJUMP_FLAG)
+-
+-
+ ## G9: how far BEFORE the field's edge a caught micro-jump ends (units; data `catch.microjump.edge_margin_u`, a guess).
+ static func microjump_edge_margin() -> float:
+ 	return float(((doc().get("catch", {}) as Dictionary).get("microjump", {}) as Dictionary).get("edge_margin_u", 50.0))
+diff --git a/sim/operational/movement/micro_jump/x27.gd b/sim/operational/movement/micro_jump/x27.gd
+index e5541f29..98800514 100644
+--- a/sim/operational/movement/micro_jump/x27.gd
++++ b/sim/operational/movement/micro_jump/x27.gd
+@@ -7,7 +7,7 @@ extends RefCounted
+ ##
+ ## WHAT A MICRO-JUMP IS (Costa, R-P51-6): a hull or a fleet goes anywhere in the system IN A STRAIGHT LINE, through planets and
+ ## asteroid belts. The only thing that takes a ship out of a micro-jump is an interdictor (L3 part B, V52 INTERDICT-B, wires that at
+-## `catch_for` and `start_blocked`, below, behind `interdict_microjump_v52`). So this file has NO planet clearance on the way, NO interception of hostiles on the line and NO
++## `catch_for` and `start_blocked`, below; folded, was `interdict_microjump_v52`). So this file has NO planet clearance on the way, NO interception of hostiles on the line and NO
+ ## "delayed until the field clears" rule: all three were X27's, all three are gone.
+ ##
+ ## WHAT THE ORDER DOES, step by step (R-V52K-7: no spreading out at the jump):
+@@ -90,8 +90,8 @@ static func capable(s) -> bool:
+ 
+ # ---------------------------------------------------------------- the interdictor's hook (L3 part B)
+ ##
+-## WIRED BY INTERDICT-B (V52 L3 part B; T06, G9, G9b, R-T8-2/3), behind `interdict_microjump_v52` (data/interdict/interdictor_x9.json;
+-## OFF = the tree before: all three below answer "nobody is caught"). The field queries are interdiction.gd's (`fields`, `blocking`,
++## WIRED BY INTERDICT-B (V52 L3 part B; T06, G9, G9b, R-T8-2/3), always on (folded, was `interdict_microjump_v52`; the
++## interdictor's own switch interdictor_x9 still gates it). The field queries are interdiction.gd's (`fields`, `blocking`,
+ ## `hostile`: the ONE side check, so the owner, its allies and neutrals are never caught and an arrival is never touched).
+ ##
+ ##   start_blocked(sim, ship) -> String
+@@ -111,7 +111,7 @@ static func capable(s) -> bool:
+ ##       landing back along the line, keeps the formation and re-runs the clear-spot search. The cooldown starts at the drop, as for
+ ##       any landing. The pulse and the owner-only triangle (R-T8-2/3) are INTERDICT's: they read `isj_caught_by`.
+ static func _wired() -> bool:
+-	return InterdictData.microjump_on() and InterdictData.on()
++	return InterdictData.on()
+ 
+ 
+ static func start_blocked(sim, ship) -> String:
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index 61794c4f..ba159a44 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -129,9 +129,9 @@ const PUTBACK := [
+ 	# X18 (S-2026-10-17-X18): the fleet's re-form wait after a tight stretch, data/craft/swarm_flow_x18.json (acts only on an x2_move plan with a tight stretch; no replay gives one)
+ 	{"keys": ["swarm_flow_x18"], "reader": "res://sim/operational/craft/swarm_flow/loader.gd", "back": "force_v47_1", "reset": "reset"},
+ 	# X9 (S-2026-10-12-X9): the interdictor, data/interdict/interdictor_x9.json (its field acts only where an interdictor structure exists; no replay builds one)
+-	{"keys": ["interdictor_x9", "fx09_stage2_n24", "interdict_build_v52", "outpost_field_v52", "interdict_at_war_v52", "interdict_microjump_v52"], "reader": "res://sim/operational/interdict/loader.gd", "back": "force_v45", "reset": "reset"},   ## V52 lane INTERDICT: the four V52 interdictor switches ride the same reader; force_v45() also puts V51 back (force_v51())
++	{"keys": ["interdictor_x9", "fx09_stage2_n24", "interdict_build_v52", "outpost_field_v52"], "reader": "res://sim/operational/interdict/loader.gd", "back": "force_v45", "reset": "reset"},   ## V52 lane INTERDICT: the four V52 interdictor switches ride the same reader; force_v45() also puts V51 back (force_v51())
+ 	# V53 lane INTERDICT (L5; data/interdict/know_jump_v53.json): what a side knows of the interdictors (seen fields, the fuzzy cards) decides a micro-jump; it acts only where the sim keeps knowledge (a fogged resident system), which no replay is, so no replay can see it; force_v52() puts V52 back
+-	{"keys": ["seen_field_v53", "know_jump_v53"], "reader": "res://sim/operational/interdict/know/loader.gd", "back": "force_v52", "reset": "reset"},
++	{"keys": ["know_jump_v53"], "reader": "res://sim/operational/interdict/know/loader.gd", "back": "force_v52", "reset": "reset"},
+ 	# V54 lane PERFDEV (L6, P5; data/pathing/plan_budget_v54.json): the plans an ADMIRAL asked for (X7Moves.go) are stepped and finished in slices; acts only where X7 admirals send hulls; force_v53() puts V53's budget back
+ 	{"keys": ["plan_budget_v54"], "reader": "res://sim/operational/pathing/budget_v54/loader.gd", "back": "force_v53", "reset": "reset"},
+ 	# V55 lane HITSHAPE (S-2026-10-30-V55, L10; G21; data/combat/hit_shape_v55.json): the CCS / ORS / RCS plating hit outline re-derived from their art. A battle replay CAN see it where a fixture carries one of the three (every other hull is untouched); force_v54() puts V54's outline back
+diff --git a/tests/test_sw2d_fold.gd b/tests/test_sw2d_fold.gd
+index b030f6a2..4c4edafa 100644
+--- a/tests/test_sw2d_fold.gd
++++ b/tests/test_sw2d_fold.gd
+@@ -27,9 +27,7 @@ func _initialize() -> void:
+ 		"defence_orders_x28i2", "defence_pivot_x28i2", "guard_default_v551",
+ 		"health_bars_setting_v551", "over_command_v551", "coarse_pace_v56",
+ 		"fleet_pace_v56", "guard_close_v56", "guard_spread_v56", "guard_standing_v56",
+-		"play_beats_default_v56", "raider_picket_v56", "know_jump_v53", "seen_field_v53",
+-		"fx09_stage2_n24", "interdict_at_war_v52", "interdict_build_v52", "interdict_microjump_v52",
+-		"outpost_field_v52", "arc_clear_v561", "capital_no_guard_v561", "guard_room_v561",
++		"play_beats_default_v56", "raider_picket_v56", "know_jump_v53", "fx09_stage2_n24", "interdict_build_v52", "outpost_field_v52", "arc_clear_v561", "capital_no_guard_v561", "guard_room_v561",
+ 		"jump_refill_v561", "standoff_v561", "formation_slots_v52",
+ 		"hull_collision_v52", "watched_trip_v53", "adopt_on_order_v54", "anchor_follow_v54",
+ 		"converge_v54", "face_first_v54", "trip_open_v54",
+@@ -114,12 +112,9 @@ func _initialize() -> void:
+ 	_check("raider_picket_v56", reader.doc()["flags"]["raider_picket_v56"], true)
+ 	reader = load("res://sim/operational/interdict/know/loader.gd")
+ 	_check("know_jump_v53", reader.doc()["flags"]["know_jump_v53"], true)
+-	_check("seen_field_v53", reader.doc()["flags"]["seen_field_v53"], true)
+ 	reader = load("res://sim/operational/interdict/loader.gd")
+ 	_check("fx09_stage2_n24", reader.doc()["flags"]["fx09_stage2_n24"], true)
+-	_check("interdict_at_war_v52", reader.doc()["flags"]["interdict_at_war_v52"], true)
+ 	_check("interdict_build_v52", reader.doc()["flags"]["interdict_build_v52"], true)
+-	_check("interdict_microjump_v52", reader.doc()["flags"]["interdict_microjump_v52"], true)
+ 	_check("outpost_field_v52", reader.doc()["flags"]["outpost_field_v52"], true)
+ 	reader = load("res://sim/operational/lane_a_v561/loader.gd")
+ 	_check("arc_clear_v561", reader.doc()["flags"]["arc_clear_v561"], true)
+diff --git a/tests/v52/test_interdict52.gd b/tests/v52/test_interdict52.gd
+index d0569e05..cda91edc 100644
+--- a/tests/v52/test_interdict52.gd
++++ b/tests/v52/test_interdict52.gd
+@@ -18,8 +18,9 @@ extends SceneTree
+ ##     control     tier_asked (the outpost tier asked again) -> BUILD52-TIER
+ ##   STOCKFX       the UNSC module on the bar does not grow the demo opening stock, and the stock already pays one.
+ ##     control     stock_grows (the module's cost counted) -> STOCKFX-SAME
+-##   HOSTILE       only a side AT WAR with the field's owner is held (the relation table's Hostile band); OFF = every other side.
+-##     control     war_ignored (interdict_at_war_v52 off) -> HOSTILE-WAR
++##   HOSTILE       only a side AT WAR with the field's owner is held (the relation table's Hostile band). interdict_at_war_v52 is
++##                 folded (no OFF row); red tests/v70fold3/red/interdict_at_war_v52.patch (the relation table not asked) -> HOSTILE-WAR.
++##     control     war_ignored (InterdictionC.control_trap_allied: every other side held) -> HOSTILE-WAR
+ ##   HIDDENFIX     the estimated-contact card is built from the held ship's own position and the quantised sector only: the plan's
+ ##                 row has exactly {uid,pos,octant,seen}; moving the source inside its sector changes nothing; a seen source clears
+ ##                 the card; the last-known estimate lingers `grace_s` then goes.
+@@ -91,7 +92,7 @@ func _initialize() -> void:
+ 	IData.reset()
+ 	X26Cfg.reset()
+ 	IData.force(true)
+-	for f in ["fx09_stage2_n24", "interdict_build_v52", "outpost_field_v52", "interdict_at_war_v52"]:
++	for f in ["fx09_stage2_n24", "interdict_build_v52", "outpost_field_v52"]:
+ 		IData.force_flag(f, true)
+ 	X26Cfg.force(true)
+ 	OwnerData.force_player(ALLY, "defender")
+@@ -223,7 +224,7 @@ func _stockfx() -> void:
+ func _hostile() -> void:
+ 	Relations.reset()
+ 	if control == "war_ignored":
+-		IData.force_flag("interdict_at_war_v52", false)
++		InterdictionC.control_trap_allied = true
+ 	# Covenant-UNSC -70 (Hostile band); UNSC-CIS -30 (Suspicious); UNSC-Republic 0 (Neutral)
+ 	var war: bool = InterdictionC.hostile("covenant", "", "unsc", "")
+ 	var susp: bool = InterdictionC.hostile("unsc", "", "cis", "")
+@@ -231,12 +232,7 @@ func _hostile() -> void:
+ 	var own: bool = InterdictionC.hostile("unsc", "", "unsc", "")
+ 	_ok("HOSTILE-WAR", war and not susp and not neut and not own,
+ 		"G9b/T06: a side at war is held (Covenant vs UNSC %s); Suspicious (UNSC vs CIS %s), Neutral (UNSC vs Republic %s) and the owner's own side (%s) are not" % [str(war), str(susp), str(neut), str(own)])
+-	IData.force_flag("interdict_at_war_v52", false)
+-	var susp_off: bool = InterdictionC.hostile("unsc", "", "cis", "")
+-	IData.force_flag("interdict_at_war_v52", true)
+-	if control == "war_ignored":
+-		IData.force_flag("interdict_at_war_v52", false)
+-	_ok("HOSTILE-OFF", susp_off, "interdict_at_war_v52 OFF = V51: every other side is held, Suspicious too (%s)" % str(susp_off))
++	InterdictionC.control_trap_allied = false
+ 	Relations.reset()
+ 
+ 
+diff --git a/tests/v52/test_interdictb.gd b/tests/v52/test_interdictb.gd
+index d0992c12..1b8f1d1e 100644
+--- a/tests/v52/test_interdictb.gd
++++ b/tests/v52/test_interdictb.gd
+@@ -6,8 +6,8 @@ extends SceneTree
+ ##   CATCH       a hostile fleet's micro-jump whose straight line crosses a field (the UNSC module, then the Covenant module) ends at the
+ ##               field's edge: the group drops out just outside it (CATCH-EDGE), keeps its formation and takes the 60 s cooldown (CATCH-COOL);
+ ##               the caught ships' faction sees the yellow notice for ~2 s at the drop (CATCH-NOTICE), the interdictor's side and a third
+-##               party never do (CATCH-NOTICE-SIDE); the source's core pulses only where it is in sight (CATCH-PULSE). Switch OFF = nothing
+-##               is caught (CATCH-OFF).
++##               party never do (CATCH-NOTICE-SIDE); the source's core pulses only where it is in sight (CATCH-PULSE). interdict_microjump_v52 is
++##               folded (no CATCH-OFF row); red tests/v70fold3/red/interdict_microjump_v52.patch (nothing caught) -> CATCH-EDGE red.
+ ##     controls  field_ignored (the field radius 1 u)            -> CATCH-EDGE
+ ##               notice_to_all (the owner-only filter off)        -> CATCH-NOTICE-SIDE
+ ##   CATCHOWNER  the module's own side, an ally (same side, another owner) and a neutral land at the full destination: never caught
+@@ -81,7 +81,7 @@ func _initialize() -> void:
+ 	MJData.reset()
+ 	X26Cfg.reset()
+ 	IData.force(true)
+-	for f in ["fx09_stage2_n24", "interdict_build_v52", "outpost_field_v52", "interdict_at_war_v52", "interdict_microjump_v52"]:
++	for f in ["fx09_stage2_n24", "interdict_build_v52", "outpost_field_v52"]:
+ 		IData.force_flag(f, true)
+ 	MJData.force(true)
+ 	X26Cfg.force(true)
+@@ -296,15 +296,6 @@ func _catch() -> void:
+ 	var dg: float = ((landed_g.get(int(fleet_g[0].uid), fleet_g[0].pos)) as Vector2).distance_to(_goal(bg))
+ 	_ok("CATCH-FIELDGONE", ord_g and dg < 200.0 and int(fleet_g[0].isj_caught_by) == 0,
+ 		"a field switched off during the 5 s charge no longer catches: the plan was caught (ordered=%s), the group landed %.0f u from the destination and is not marked caught (%d)" % [str(ord_g), dg, int(fleet_g[0].isj_caught_by)])
+-	# OFF = the tree before this lane: nothing catches a micro-jump
+-	IData.force_flag("interdict_microjump_v52", false)
+-	var b2 := _bench()
+-	var fleet2 := _fleet(b2, "defender", "", "off")
+-	var mod2 = _module(b2, UNSC_MOD, "attacker")
+-	var f2: Dictionary = _fly(b2, fleet2, mod2, 14.0)
+-	var off_d: float = ((f2["landed"] as Dictionary).get(int(fleet2[0].uid), fleet2[0].pos) as Vector2).distance_to(_goal(b2))
+-	IData.force_flag("interdict_microjump_v52", true)
+-	_ok("CATCH-OFF", bool(f2["ordered"]) and off_d < 200.0 and int(fleet2[0].isj_caught_by) == 0, "interdict_microjump_v52 OFF: the same jump lands at the destination (%.0f u away) and nothing is marked caught" % off_d)
+ 
+ 
+ func _catch_owner() -> void:
+diff --git a/tests/v53/test_knowjump.gd b/tests/v53/test_knowjump.gd
+index ad0f24a5..21520403 100644
+--- a/tests/v53/test_knowjump.gd
++++ b/tests/v53/test_knowjump.gd
+@@ -21,7 +21,7 @@ extends SceneTree
+ ##     GONE      switched off, or destroyed: the marker goes                              control keep_dead -> GONE
+ ##     HIDDEN    a field never seen is never remembered (the memory holds nothing the side cannot see)   control see_hidden -> HIDDEN
+ ##     SIDE      the memory is per side: the interdictor's own side lists no field of its own; a third side none
+-##     OFF       seen_field_v53 off: nothing is remembered, no ring
++##     (seen_field_v53 is folded: no OFF-SEEN row; red tests/v70fold3/red/seen_field_v53.patch (nothing remembered) -> SEEN red)
+ ##   SCENARIO   the Tests row's scenario (v53_interdict_know) builds with fog armed, three fleets, and the three cases play out on it
+ ##
+ ## Run: tools/v38_godot.sh shared <label> --headless --script res://tests/v53/test_knowjump.gd [-- --control=NAME] [-- --arm=NAME]
+@@ -136,11 +136,10 @@ func _reset_all() -> void:
+ 	X26Cfg.reset()
+ 	KData.reset()
+ 	IData.force(true)
+-	for f in ["fx09_stage2_n24", "interdict_build_v52", "outpost_field_v52", "interdict_at_war_v52", "interdict_microjump_v52"]:
++	for f in ["fx09_stage2_n24", "interdict_build_v52", "outpost_field_v52"]:
+ 		IData.force_flag(f, true)
+ 	MJData.force(true)
+ 	X26Cfg.force(true)
+-	KData.force_flag("seen_field_v53", true)
+ 	KData.force_flag("know_jump_v53", true)
+ 
+ 
+@@ -334,17 +333,6 @@ func _off() -> void:
+ 	var plan2: Dictionary = Drive.plan(sim2, fleet2, (b2["c"] as Vector2) + Vector2(ROUTE_HALF, ROUTE_Y))
+ 	_ok("OFF-NOFOG", sim2.knowledge == null and not bool(plan2.get("ok", true)) and String(plan2.get("reason", "")).contains("interdictor"),
+ 		"no knowledge (fog off) = V52: knowledge null=%s, the hull inside the field is refused ('%s')" % [str(sim2.knowledge == null), String(plan2.get("reason", ""))])
+-	# seen_field_v53 off: nothing remembered
+-	KData.force_flag("seen_field_v53", false)
+-	var b3 := _bench()
+-	var sim3 = b3["sim"]
+-	var mod3 = _module(b3, (b3["c"] as Vector2) + Vector2(0.0, ROUTE_Y - 30000.0))
+-	_add(sim3, WATCH, "defender", mod3.pos + Vector2(-70000.0, 20000.0), "Watch")
+-	_steps(sim3, 1.5)
+-	var sd: Dictionary = (sim3.knowledge.sides as Dictionary).get("defender", {})
+-	_ok("OFF-SEEN", not sd.has("ifields") and Intel.known_fields(sim3, "defender").is_empty(),
+-		"seen_field_v53 OFF = V52: the watched module is not remembered (keys: %s)" % str(sd.keys()))
+-	KData.force_flag("seen_field_v53", true)
+ 
+ 
+ func _card_same() -> void:
+diff --git a/tests/v70fold3/red/interdict_at_war_v52.patch b/tests/v70fold3/red/interdict_at_war_v52.patch
+new file mode 100644
+index 00000000..74e9fcb7
+--- /dev/null
++++ b/tests/v70fold3/red/interdict_at_war_v52.patch
+@@ -0,0 +1,12 @@
++diff --git a/sim/operational/interdict/interdiction.gd b/sim/operational/interdict/interdiction.gd
++--- a/sim/operational/interdict/interdiction.gd
+++++ b/sim/operational/interdict/interdiction.gd
++@@ -125,7 +125,7 @@
++ 	if FlyThroughC.allied(field_side, ship_side) and not control_trap_allied:
++ 		return false
++ 	# V52 (T06/D30; folded interdict_at_war_v52): only a side AT WAR with the field's owner is held.
++-	if not control_trap_allied and not Relations.hostile_sides(field_side, ship_side):
+++	if false:   # RED: V51, every other side held
++ 		return false
++ 	return true
++ 
+diff --git a/tests/v70fold3/red/interdict_microjump_v52.patch b/tests/v70fold3/red/interdict_microjump_v52.patch
+new file mode 100644
+index 00000000..9402b648
+--- /dev/null
++++ b/tests/v70fold3/red/interdict_microjump_v52.patch
+@@ -0,0 +1,12 @@
++diff --git a/sim/operational/movement/micro_jump/x27.gd b/sim/operational/movement/micro_jump/x27.gd
++--- a/sim/operational/movement/micro_jump/x27.gd
+++++ b/sim/operational/movement/micro_jump/x27.gd
++@@ -111,7 +111,7 @@
++ ##       landing back along the line, keeps the formation and re-runs the clear-spot search. The cooldown starts at the drop, as for
++ ##       any landing. The pulse and the owner-only triangle (R-T8-2/3) are INTERDICT's: they read `isj_caught_by`.
++ static func _wired() -> bool:
++-	return InterdictData.on()
+++	return false   # RED: nothing caught
++ 
++ 
++ static func start_blocked(sim, ship) -> String:
+diff --git a/tests/v70fold3/red/seen_field_v53.patch b/tests/v70fold3/red/seen_field_v53.patch
+new file mode 100644
+index 00000000..f132aa39
+--- /dev/null
++++ b/tests/v70fold3/red/seen_field_v53.patch
+@@ -0,0 +1,12 @@
++diff --git a/sim/operational/interdict/know/intel.gd b/sim/operational/interdict/know/intel.gd
++--- a/sim/operational/interdict/know/intel.gd
+++++ b/sim/operational/interdict/know/intel.gd
++@@ -56,7 +56,7 @@
++ 
++ ## ONCE PER TICK, at the end of Interdiction.step (after interdicted_by / interdict_octant are written).
++ static func step(sim) -> void:
++-	if sim == null or not InterdictionC.on():
+++	if true:   # RED: V52, nothing remembered
++ 		return
++ 	var know = sim.get("knowledge")
++ 	if know == null:
+diff --git a/tools/golden.txt b/tools/golden.txt
+index c45d3e60..105052e3 100644
+--- a/tools/golden.txt
++++ b/tools/golden.txt
+@@ -104,7 +104,7 @@
+ #   No movement (steps 1-7): the UI flags, CIS-03, FX-07 Stage 2, wreck_zoom_v52, dmg_floor_v52, X26, shield_ripple_face_v52 (client);
+ #   planet_production_env04 + departure_contract_v52 (no fixture fields a body / no caller); junk_slots_v52 (no fixture has a salvage yard);
+ #   pirates_v52 + npc_high_command_v52 (demo map only, pinned off, D-V49-16); micro_jump_travel_v52 (no fixture travels);
+-#   fx09_stage2_n24, interdict_build_v52, outpost_field_v52, interdict_at_war_v52, interdict_microjump_v52 (no fixture jumps near an outpost: no E-OUTPOSTFIELD);
++#   fx09_stage2_n24, interdict_build_v52, outpost_field_v52 (no fixture jumps near an outpost: no E-OUTPOSTFIELD);
+ #   nukes_capitals_v52, nuke_pd_v52, archer_v2 (no fixture carries an Epoch, Halcyon, Halberd or UNSC platform); and the no-switch items (fun-stats
+ #   counter, CIS-02 Stage 2 labels, scout rows, replay format 5, package catalogue, gap register). The B10b fixes (FU_PHYS junkyard tow) moved nothing.
+ # V52 E-MOVEMENT — hull collision on the package outlines, formation slots, attack-move at fleet pace (hull_collision_v52, formation_slots_v52, attack_move_v52;
+diff --git a/tools/v52_switch_walk.sh b/tools/v52_switch_walk.sh
+index f1848c9c..fd2c079d 100644
+--- a/tools/v52_switch_walk.sh
++++ b/tools/v52_switch_walk.sh
+@@ -25,12 +25,12 @@ STEPS=(
+   "3|salvage|REACH_JUNK_SLOTS_V52=on|SALVAGE the junkyard (no fixture has a salvage yard; expected: none)"
+   "4|demomap|REACH_PIRATES_V52=on REACH_NPC_HIGH_COMMAND_V52=on|PIRATES platforms/territory + NPC High Command (demo map only, pinned off; expected: none)"
+   "5|travel|REACH_MICRO_JUMP_TRAVEL_V52=on REACH_MICRO_JUMP_X27=on REACH_PORTAL_SHAKE_X27=on|MICROJUMPS micro-jumps replace cruise (no fixture travels; expected: none)"
+-  "6|interdict|REACH_FX09_STAGE2_N24=on REACH_INTERDICT_BUILD_V52=on REACH_OUTPOST_FIELD_V52=on REACH_INTERDICT_AT_WAR_V52=on REACH_INTERDICT_MICROJUMP_V52=on|INTERDICT FX-09 module, constructor build, outpost fields, at-war rule, the catch on micro-jumps (E-OUTPOSTFIELD only if a fixture jumps near an L2+ outpost; expected: none)"
++  "6|interdict|REACH_FX09_STAGE2_N24=on REACH_INTERDICT_BUILD_V52=on REACH_OUTPOST_FIELD_V52=on|INTERDICT FX-09 module, constructor build, outpost fields, at-war rule, the catch on micro-jumps (E-OUTPOSTFIELD only if a fixture jumps near an L2+ outpost; expected: none)"
+   "7|craft|REACH_NUKES_CAPITALS_V52=on REACH_NUKE_PD_V52=on REACH_ARCHER_V2=on|CRAFT nukes on the Epoch/Halcyon + PD on nukes + Archer v2 (no fixture carries those hulls; expected: none)"
+   "8|e_movement|REACH_HULL_COLLISION_V52=on REACH_FORMATION_SLOTS_V52=on REACH_ATTACK_MOVE_V52=on|E-MOVEMENT hull collision, formation slots, attack-move (R-P51-4, 5, 17; expected: battle fixtures)"
+   "9|e_combat|REACH_FOCUS_SPREAD_V52=on|E-COMBAT Focus/Spread, keep-target, the 2 s hold (R-P51-3, R-V52K-10; lane: main screen siege tyrant venator)"
+ )
+-OFFS="REACH_TESTS_MENU_V52=off REACH_ESC_MENU_V52=off REACH_FOCUS_FLASH_V52=off REACH_OVER_COMMAND_PAUSE_V52=off REACH_FLEET_FLAG_HOVER_V52=off REACH_BENCH_CLEAN_V52=off REACH_ORDER_ICONS_V52=off REACH_CIS_DEATH_KITS_CIS03=off REACH_CIS_DECK_EXPLOSIONS_CIS03=off REACH_FX07_STAGE2_V52=off REACH_WRECK_ZOOM_V52=off REACH_DMG_FLOOR_V52=off REACH_X26_STAGE2=off REACH_SHIELD_RIPPLE_FACE_V52=off REACH_PLANET_PRODUCTION_ENV04=off REACH_DEPARTURE_CONTRACT_V52=off REACH_JUNK_SLOTS_V52=off REACH_PIRATES_V52=off REACH_NPC_HIGH_COMMAND_V52=off REACH_MICRO_JUMP_TRAVEL_V52=off REACH_MICRO_JUMP_X27=off REACH_PORTAL_SHAKE_X27=off REACH_FX09_STAGE2_N24=off REACH_INTERDICT_BUILD_V52=off REACH_OUTPOST_FIELD_V52=off REACH_INTERDICT_AT_WAR_V52=off REACH_INTERDICT_MICROJUMP_V52=off REACH_NUKES_CAPITALS_V52=off REACH_NUKE_PD_V52=off REACH_ARCHER_V2=off REACH_HULL_COLLISION_V52=off REACH_FORMATION_SLOTS_V52=off REACH_ATTACK_MOVE_V52=off REACH_FOCUS_SPREAD_V52=off REACH_DEMO_MAP_X19=off"
++OFFS="REACH_TESTS_MENU_V52=off REACH_ESC_MENU_V52=off REACH_FOCUS_FLASH_V52=off REACH_OVER_COMMAND_PAUSE_V52=off REACH_FLEET_FLAG_HOVER_V52=off REACH_BENCH_CLEAN_V52=off REACH_ORDER_ICONS_V52=off REACH_CIS_DEATH_KITS_CIS03=off REACH_CIS_DECK_EXPLOSIONS_CIS03=off REACH_FX07_STAGE2_V52=off REACH_WRECK_ZOOM_V52=off REACH_DMG_FLOOR_V52=off REACH_X26_STAGE2=off REACH_SHIELD_RIPPLE_FACE_V52=off REACH_PLANET_PRODUCTION_ENV04=off REACH_DEPARTURE_CONTRACT_V52=off REACH_JUNK_SLOTS_V52=off REACH_PIRATES_V52=off REACH_NPC_HIGH_COMMAND_V52=off REACH_MICRO_JUMP_TRAVEL_V52=off REACH_MICRO_JUMP_X27=off REACH_PORTAL_SHAKE_X27=off REACH_FX09_STAGE2_N24=off REACH_INTERDICT_BUILD_V52=off REACH_OUTPOST_FIELD_V52=off REACH_NUKES_CAPITALS_V52=off REACH_NUKE_PD_V52=off REACH_ARCHER_V2=off REACH_HULL_COLLISION_V52=off REACH_FORMATION_SLOTS_V52=off REACH_ATTACK_MOVE_V52=off REACH_FOCUS_SPREAD_V52=off REACH_DEMO_MAP_X19=off"
+ pat="^  (main|duel|screen|siege|tyrant|venator|live) |econ_hash|TIER 3|SCRIPT ERROR|Parse Error|TRAFFICDET:|PATROL:|this run"
+ run_step() {   # $1 n, $2 tag, $3 env string (the cumulative assignments)
+   ( env $3 bash tools/v52_hashes.sh "walk$1_$2" > "logs/walk$1_$2.out" 2>&1 )
+diff --git a/tools/v53_switch_walk.sh b/tools/v53_switch_walk.sh
+index 95e3e44b..9cf34ec4 100644
+--- a/tools/v53_switch_walk.sh
++++ b/tools/v53_switch_walk.sh
+@@ -26,13 +26,13 @@ STEPS=(
+   "4|binds|REACH_ORS_SHIELD_V53=on REACH_HIEROPHANT_BAYS_V53=on|BINDS ORS shield, PR-B1 r2 mounts, PR-B2 Hierophant bays (the lane's ON hashes = golden; expected: none)"
+   "5|salvage|REACH_JUNK_RECT_V53=on REACH_COV_YARD_L2_V53=on|SALVAGE the junkyard rectangle + the Covenant L2 yard (no fixture has a yard; expected: none)"
+   "6|pirates|REACH_PIRATES_V53=on REACH_TORP_PD_V53=on REACH_CITADEL_BAYS_V53=on|PIRATES v6 platforms, the Citadel, torpedo racks, PD on torpedoes (demo map only, except torp_pd; expected: none)"
+-  "7|interdict|REACH_SEEN_FIELD_V53=on REACH_KNOW_JUMP_V53=on|INTERDICT seen-field memory + what you know decides the jump (fog boards only; expected: none)"
++  "7|interdict| REACH_KNOW_JUMP_V53=on|INTERDICT seen-field memory + what you know decides the jump (fog boards only; expected: none)"
+   "8|travel|REACH_WATCHED_TRIP_V53=on|TRAVEL a watched trip keeps going (begin_resident keeps a running plan; expected: none, unverified in the lane)"
+   "9|dm27|REACH_COARSE_PLATFORM_LINES_V53=on|DM27 fix 1 coarse platform lines (R-V53-DM27-1; the lane's ON hashes = its base; expected: none)"
+   "10|e_mac|REACH_MAC_TIGHT_V53=on|E-COMBAT-V53-1a ship MACs +-1 deg + the strict gate (R-T12-22; lane: main tyrant together with step 11)"
+   "11|e_band|REACH_COUNTED_BAND_V53=on|E-COMBAT-V53-1b the counted-damage hold band (R-T10-1)"
+ )
+-OFFS="REACH_BENCH_THREADED_V53=off REACH_SANDBOX_MENU_V53=off REACH_ARC_GROUPS_V53=off REACH_DEV_VIEW_V53=off REACH_SPACE_PAUSE_V53=off REACH_STRIP_REFUSAL_V53=off REACH_NO_KEEP_V53=off REACH_HOVER_CARD_V53=off REACH_PLANET_DOUBLE_V53=off REACH_TESTS_MENU_V53=off REACH_HOVER_LAG_V53=off REACH_CIS_DECK_DEATH_ONLY_V53=off REACH_SAVE_HISTORY_V53=off REACH_SOAK_X31=off REACH_BALANCE_BENCH_X28=off REACH_DEFENCE_PIVOT_X28I2=off REACH_DEFENCE_ORDERS_X28I2=off REACH_STATION_DEATHS_STN01=off REACH_SUBJUGATOR_DEATH_V53=off REACH_ORS_SHIELD_V53=off REACH_HIEROPHANT_BAYS_V53=off REACH_JUNK_RECT_V53=off REACH_COV_YARD_L2_V53=off REACH_PIRATES_V53=off REACH_TORP_PD_V53=off REACH_CITADEL_BAYS_V53=off REACH_SEEN_FIELD_V53=off REACH_KNOW_JUMP_V53=off REACH_WATCHED_TRIP_V53=off REACH_FACE_FIRST_V53=off REACH_ATTACK_JUMP_V53=off REACH_MAC_TIGHT_V53=off REACH_COUNTED_BAND_V53=off REACH_COARSE_PLATFORM_LINES_V53=off REACH_DEMO_MAP_X19=off"
++OFFS="REACH_BENCH_THREADED_V53=off REACH_SANDBOX_MENU_V53=off REACH_ARC_GROUPS_V53=off REACH_DEV_VIEW_V53=off REACH_SPACE_PAUSE_V53=off REACH_STRIP_REFUSAL_V53=off REACH_NO_KEEP_V53=off REACH_HOVER_CARD_V53=off REACH_PLANET_DOUBLE_V53=off REACH_TESTS_MENU_V53=off REACH_HOVER_LAG_V53=off REACH_CIS_DECK_DEATH_ONLY_V53=off REACH_SAVE_HISTORY_V53=off REACH_SOAK_X31=off REACH_BALANCE_BENCH_X28=off REACH_DEFENCE_PIVOT_X28I2=off REACH_DEFENCE_ORDERS_X28I2=off REACH_STATION_DEATHS_STN01=off REACH_SUBJUGATOR_DEATH_V53=off REACH_ORS_SHIELD_V53=off REACH_HIEROPHANT_BAYS_V53=off REACH_JUNK_RECT_V53=off REACH_COV_YARD_L2_V53=off REACH_PIRATES_V53=off REACH_TORP_PD_V53=off REACH_CITADEL_BAYS_V53=off REACH_KNOW_JUMP_V53=off REACH_WATCHED_TRIP_V53=off REACH_FACE_FIRST_V53=off REACH_ATTACK_JUMP_V53=off REACH_MAC_TIGHT_V53=off REACH_COUNTED_BAND_V53=off REACH_COARSE_PLATFORM_LINES_V53=off REACH_DEMO_MAP_X19=off"
+ pat="^  (main|duel|screen|siege|tyrant|venator|live) |econ_hash|TIER 3|SCRIPT ERROR|Parse Error|TRAFFICDET:|PATROL:|this run"
+ run_step() {   # $1 n, $2 tag, $3 env string (the cumulative assignments)
+   ( env $3 bash tools/v53_hashes.sh "walk$1_$2" shared > "logs/walk$1_$2.out" 2>&1 )

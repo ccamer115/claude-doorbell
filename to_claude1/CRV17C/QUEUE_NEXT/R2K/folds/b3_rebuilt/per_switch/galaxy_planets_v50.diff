@@ -1,0 +1,218 @@
+diff --git a/client/galaxy/planet_draw.gd b/client/galaxy/planet_draw.gd
+index 63a54386..d6d34fee 100644
+--- a/client/galaxy/planet_draw.gd
++++ b/client/galaxy/planet_draw.gd
+@@ -1,7 +1,7 @@
+ extends RefCounted
+ 
+ ## V50 lane GALAXY (S-2026-10-20-V50, L6; Costa R-P49-2) — ONE WORLD'S PLANET ON THE GALAXY MAP. Static drawing only,
+-## called from republic_map._draw in place of draw_world_dot while GalaxyPlanetsV50.on(). No sim, no Node, no RNG.
++## called from republic_map._draw in place of draw_world_dot (always: galaxy_planets_v50 is folded). No sim, no Node, no RNG.
+ ## The painted disc is drawn UNTINTED (never lit twice: ENV-02 handoff 3); the owner's (or neutral grey) colour is a
+ ## ring just outside it, the system view's own convention. The capital's star is the caller's (republic_map draws it),
+ ## so this file imports no map code.
+diff --git a/client/galaxy/planets_v50/loader.gd b/client/galaxy/planets_v50/loader.gd
+index 2d4404ff..baa0f4d3 100644
+--- a/client/galaxy/planets_v50/loader.gd
++++ b/client/galaxy/planets_v50/loader.gd
+@@ -5,8 +5,7 @@ extends RefCounted
+ ## world's ENV-02 look by world type. THE ONLY READER of data/ui/galaxy_planets_v50.json and its generated sibling
+ ## data/ui/galaxy_planets_v50_looks.json (R7). Presentation only; nothing in sim/ reads it. Everything here is fiction.
+ ##
+-## One switch, `galaxy_planets_v50` (ON in its file; REACH_GALAXY_PLANETS_V50=on|off for one process). Off = V49
+-## exactly (a flat owner-coloured circle at the class radius). On:
++## Always on (folded, was switch `galaxy_planets_v50`, fold batch 3):
+ ##   * `scale_of(w)`  the SIZE LADDER, applied inside republic_map._radius (the one radius function);
+ ##   * `look_of(w)`   which look a world gets: a stable function of its id and type (FNV-1a, lowbias32; no RNG, no
+ ##                    String.hash), or the approved asteroid for a planetless system;
+@@ -17,12 +16,9 @@ extends RefCounted
+ const Env03 := preload("res://sim/common/system_art/loader.gd")   ## V51 BINDS: ENV-03 wins the galaxy art where both draw
+ const PATH := "res://data/ui/galaxy_planets_v50.json"
+ const LOOKS_PATH := "res://data/ui/galaxy_planets_v50_looks.json"
+-const FLAG := "galaxy_planets_v50"
+-const ENV := "REACH_GALAXY_PLANETS_V50"
+ 
+ static var _doc: Dictionary = {}
+ static var _looks: Dictionary = {}
+-static var _on: bool = false
+ static var _read: bool = false
+ static var _lock: Mutex = Mutex.new()
+ static var _tex: Dictionary = {}        ## "<file>" -> Texture2D
+@@ -49,12 +45,6 @@ static func doc() -> Dictionary:
+ 		_looks = _json(LOOKS_PATH)
+ 		if not (_doc.get("flags", null) is Dictionary):
+ 			_doc["flags"] = {}
+-		var env := OS.get_environment(ENV).strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			(_doc["flags"] as Dictionary)[FLAG] = true
+-		elif env in ["off", "0", "false"]:
+-			(_doc["flags"] as Dictionary)[FLAG] = false
+-		_on = bool((_doc["flags"] as Dictionary).get(FLAG, false))
+ 		_read = true
+ 	_lock.unlock()
+ 	return _doc
+@@ -65,23 +55,11 @@ static func looks_doc() -> Dictionary:
+ 	return _looks
+ 
+ 
+-static func on() -> bool:
+-	if not _read:
+-		doc()
+-	return _on
+-
+-
+-static func force_v49() -> void:
+-	doc()
+-	_on = false
+-
+-
+ static func reset() -> void:
+ 	_lock.lock()
+ 	_read = false
+ 	_doc = {}
+ 	_looks = {}
+-	_on = false
+ 	_tex = {}
+ 	_look_cache = {}
+ 	control_one_look = false
+@@ -113,8 +91,6 @@ static func scale_of(w: Dictionary) -> float:
+ 	# V51 BINDS (D-V51-BINDS-02): ENV-03 is approved and wins where both draw the same thing: its giant marker (x1.5 on the
+ 	# class radius, no other rung) replaces this stand-in's ladder.
+ 	return float(Env03.doc().get("galaxy_giant_scale", 1.5)) if String(w.get("type", "")) == "gas_giant" else 1.0
+-	if not on():
+-		return 1.0
+ 	if is_planetless(w):
+ 		return float((doc().get("asteroid", {}) as Dictionary).get("scale", 0.9))
+ 	if control_no_ladder:
+@@ -142,8 +118,6 @@ static func mix(key: String) -> int:
+ ## The look a world gets: {"kind": "planet"|"asteroid", "family", "id", "index", "body_frac", "baked": {px: {file, sha256}}}.
+ ## {} when nothing is bound (the caller keeps V49's circle).
+ static func look_of(w: Dictionary) -> Dictionary:
+-	if not on():
+-		return {}
+ 	var ck := "%s|%s|%s|%s" % [String(w.get("id", "")), String(w.get("type", "")), str(w.get("planetless", false)), str(control_one_look)]
+ 	if _look_cache.has(ck):
+ 		return _look_cache[ck]
+diff --git a/client/galaxy/republic_map.gd b/client/galaxy/republic_map.gd
+index fae92807..b7c84b4d 100644
+--- a/client/galaxy/republic_map.gd
++++ b/client/galaxy/republic_map.gd
+@@ -587,7 +587,7 @@ func _radius(w: Dictionary) -> float:
+ 		base = float(t.get("capital", R_CAPITAL))
+ 	else:
+ 		base = float(t.get("core", R_CORE)) if w["core"] else float(t.get("world", R_WORLD))
+-	return base * GalaxyPlanetsV50.scale_of(w)   # V50 GALAXY (R-P49-2): the size ladder lives here (1.0 with the switch off)
++	return base * GalaxyPlanetsV50.scale_of(w)   # V50 GALAXY (R-P49-2): the size ladder lives here (folded galaxy_planets_v50)
+ 
+ 
+ func world_at(s: Vector2) -> String:
+diff --git a/data/ui/galaxy_planets_v50.json b/data/ui/galaxy_planets_v50.json
+index e99456af..0036df09 100644
+--- a/data/ui/galaxy_planets_v50.json
++++ b/data/ui/galaxy_planets_v50.json
+@@ -1,11 +1,9 @@
+ {
+   "_note": "V50 lane GALAXY (S-2026-10-20-V50, L6; Costa R-P49-2, 20 Oct: 'Use what there is so far, then fix after Astra does the rest'). Everything here is fiction (a video game). Read by exactly one file: client/galaxy/planets_v50/loader.gd (R7), with its generated sibling data/ui/galaxy_planets_v50_looks.json (the shas and numbers of the baked art). Every system's circle on the galaxy map becomes its MAIN WORLD'S ENV-02 look by world type: Astra's round3 Style A planet looks (33 designs in 11 families, visually endorsed by Costa 17 and 19 Oct); the seven families the game's world types name are bound (rocky, volcanic, desert, barren, ice, ocean, gas_giant: 21 looks), the other four (gaia, toxic, crystal, forerunner) have no world type to ask for them yet. A planetless system uses an APPROVED asteroid (Warm Graphite v4.2 cluster-M; Costa's explicit instruction). THE LOOK a system gets is a stable function of its id and type (FNV-1a + lowbias32, no RNG), the same on every run and machine. THE SIZE LADDER (ENV-02 ruling A): a small world 0.75x, a Reach-size world 1x, a large world up to 1.25x of the chart's own circle for its class (camera.json galaxy_world_r_px); a gas giant is 1.5x a world of the same rung on the galaxy map, with NO rings here (rings are cosmetic and system-view only). The ladder lives in the ONE radius function (republic_map._radius), so marks, picks, the selection ring and the fleets' rim all follow. Presentation only; nothing in sim/ reads it.",
+   "flags": {
+-    "galaxy_planets_v50": true
+   },
+-  "_flag_doc": "galaxy_planets_v50: R-P49-2 (Costa, 20 Oct, a stand-in until the ENV-02 production package). Off = V49 exactly: the flat owner-coloured circle at the class radius. REACH_GALAXY_PLANETS_V50=on|off overrides it for one process.",
++  "_folded_doc": "galaxy_planets_v50 (folded, fold batch 3; always on): R-P49-2 (Costa, 20 Oct, a stand-in until the ENV-02 production package). Off = V49 exactly: the flat owner-coloured circle at the class radius. REACH_GALAXY_PLANETS_V50=on|off overrides it for one process.",
+   "v49": {
+-    "galaxy_planets_v50": false
+   },
+   "type_family": {
+     "rocky": "rocky",
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 6086c747..75637c35 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -3190,15 +3190,6 @@
+     "data/v61/look2.json"
+    ]
+   },
+-  "galaxy_planets_v50": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 50,
+-   "default": true,
+-   "expires": 53,
+-   "files": [
+-    "data/ui/galaxy_planets_v50.json"
+-   ]
+-  },
+   "geardmg_v67": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 67,
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index 7ccf714f..04baf798 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -378,7 +378,7 @@ const EXEMPT := [
+ 		"why": "V49 ART CIS-01's FX-06 r6 air and vents and its seams' owning-piece compositor (data/fx/cis01_v49.json): presentation only, read by client/render/cis01/loader.gd and drawn by client/render/cis01_draw.gd / cis01_pieces.gd from the sim's x13_deaths and wreck_pieces read-only; nothing in sim/ reads it, so no replay can see it (off = V48 exactly: loader force_v48(); CIS01's OFF arm)"},
+ 	# V49 lane UI (S-2026-10-18-V49, kickoff B1): Costa's V48 play rulings R-P48-1/2/3/5/6/13/18/23 (the way back is client/hud/ui_v49/config.gd force_v48())
+ 	# V50 lane GALAXY (S-2026-10-20-V50, L6): the galaxy map's ENV-02 planets and the world's own name, presentation only
+-	{"keys": ["galaxy_planets_v50", "world_names_v50"],
++	{"keys": ["world_names_v50"],
+ 		"why": "V50 lane GALAXY the galaxy map's planets (data/ui/galaxy_planets_v50.json, R-P49-2) and each system's main world named by its own name (data/ui/world_names_v50.json): presentation only, read by client/galaxy/planets_v50/loader.gd and client/system/world_names/loader.gd; nothing in sim/ reads either, so no replay can see them (off = V49 exactly: loader force_v49(); MAPPLANETS' OFF arm, WORLDNAME's OFF arm)"},
+ 	{"keys": ["shake_v49", "ui_scale_v49", "ship_panel_v49"],
+ 		"why": "V49 lane UI (data/ui/ui_v49.json): camera shake, UI zoom steps, the ship box, galaxy pan, the fleet-marker click, route on click; presentation and input only, read by client/hud/ui_v49/config.gd; nothing in sim/ reads it, so no replay can see it (off = V48 exactly; the ten hashes were run both ways)"},
+diff --git a/tests/v50/test_galaxy_planets.gd b/tests/v50/test_galaxy_planets.gd
+index 8b087132..090c80d8 100644
+--- a/tests/v50/test_galaxy_planets.gd
++++ b/tests/v50/test_galaxy_planets.gd
+@@ -22,7 +22,7 @@ extends SceneTree
+ ##              file equals Official Sprites' Warm Graphite v4.2 manifest sha256. An unreadable record = RED with the reason.
+ ## ARM FILL     the data marks both stand-ins as fills (id, what is missing, what is used, how to replace) and the looks
+ ##              file marks the geometry PROVISIONAL.
+-## ARM OFF      the switch off: scale_of 1.0, no look, RepublicMap._radius = V49's class radius for every world.
++## galaxy_planets_v50 is folded (always on): no OFF arm. Red: tests/v70fold3/red/galaxy_planets_v50.patch (no look, V49) -> LOOK red.
+ ## CONTROLS --control=onelook (every world gets the first look of its family) -> LOOK red;
+ ##          --control=noladder (every world at 1x) -> LADDER red.
+ 
+@@ -52,7 +52,6 @@ func _initialize() -> void:
+ 	# stand-in (the path that stays when ENV-03 is off) with ENV-03 put back at V50; gauge ENVGALAXY reads the ENV-03 side.
+ 	GalaxyPlanetsV50.reset()
+ 	GalaxyPlanetsV50.doc()
+-	GalaxyPlanetsV50._on = true
+ 	GalaxyPlanetsV50.control_one_look = ctl == "onelook"
+ 	GalaxyPlanetsV50.control_no_ladder = ctl == "noladder"
+ 	var worlds: Array = _all_worlds()
+diff --git a/tests/v70fold3/red/galaxy_planets_v50.patch b/tests/v70fold3/red/galaxy_planets_v50.patch
+new file mode 100644
+index 00000000..8786e461
+--- /dev/null
++++ b/tests/v70fold3/red/galaxy_planets_v50.patch
+@@ -0,0 +1,11 @@
++diff --git a/client/galaxy/planets_v50/loader.gd b/client/galaxy/planets_v50/loader.gd
++--- a/client/galaxy/planets_v50/loader.gd
+++++ b/client/galaxy/planets_v50/loader.gd
++@@ -118,6 +118,7 @@
++ ## The look a world gets: {"kind": "planet"|"asteroid", "family", "id", "index", "body_frac", "baked": {px: {file, sha256}}}.
++ ## {} when nothing is bound (the caller keeps V49's circle).
++ static func look_of(w: Dictionary) -> Dictionary:
+++	return {}   # RED: V49, no look
++ 	var ck := "%s|%s|%s|%s" % [String(w.get("id", "")), String(w.get("type", "")), str(w.get("planetless", false)), str(control_one_look)]
++ 	if _look_cache.has(ck):
++ 		return _look_cache[ck]
+diff --git a/tools/v50_switch_walk.sh b/tools/v50_switch_walk.sh
+index 615244b4..fe2aad5c 100644
+--- a/tools/v50_switch_walk.sh
++++ b/tools/v50_switch_walk.sh
+@@ -19,7 +19,7 @@ while [[ $# -gt 0 ]]; do case "$1" in --only) only="$2"; shift 2;; --serial) ser
+ # n | tag | env assignments that turn this group ON | label
+ STEPS=(
+   "1|range|REACH_RANGE_V50=on|B1 the range plumbing (R-V50K-9; expected: none, B1's proof)"
+-  "2|client|REACH_GALAXY_PLANETS_V50=on REACH_WORLD_NAMES_V50=on REACH_RELATION_CARDS_V50=on REACH_SCAR_CARRY_V50=on REACH_SHIELD_EDGE_V50=on REACH_SALVAGE_ZOOM_V50=on REACH_SND04_LEVELS_V50=on REACH_SHIP_PANEL_V50=on REACH_BELT_BOX_V50=on REACH_SAVE_GALAXY_V50=on|client and save switches: GALAXY planets/names/cards, AFTERMATH scars/shield edge/salvage pips, FIXES sound/panel/belt, SAVE galaxy (expected: none)"
++  "2|client| REACH_WORLD_NAMES_V50=on REACH_RELATION_CARDS_V50=on REACH_SCAR_CARRY_V50=on REACH_SHIELD_EDGE_V50=on REACH_SALVAGE_ZOOM_V50=on REACH_SND04_LEVELS_V50=on REACH_SHIP_PANEL_V50=on REACH_BELT_BOX_V50=on REACH_SAVE_GALAXY_V50=on|client and save switches: GALAXY planets/names/cards, AFTERMATH scars/shield edge/salvage pips, FIXES sound/panel/belt, SAVE galaxy (expected: none)"
+   "3|travel|REACH_CRUISE_V50=on REACH_TRIP_V50=on|L4 cruise rules + the stuck trip (expected: none, no fixture cruises or jumps)"
+   "4|start|REACH_START_STOCK_V50=on|L6 start resources (expected: none, the fixtures are the Republic galaxy)"
+   "5|aftermath|REACH_AFTERMATH_V50=on REACH_BIGFIRST_V50=on|L7 the after-battle tick + big chunks first (expected: none, fixtures hash at the decision tick)"
+@@ -28,7 +28,7 @@ STEPS=(
+   "8|e3_flow|REACH_FLOW_V50=on|E3 ships flow round each other (R-P49-14; expected: battle fixtures)"
+   "9|e4_morale|REACH_MORALE_LOSS_V50=on|E4 the morale loss table (R-P49-18; expected: main, siege)"
+ )
+-OFFS="REACH_RANGE_V50=off REACH_GALAXY_PLANETS_V50=off REACH_WORLD_NAMES_V50=off REACH_RELATION_CARDS_V50=off REACH_SCAR_CARRY_V50=off REACH_SHIELD_EDGE_V50=off REACH_SALVAGE_ZOOM_V50=off REACH_SND04_LEVELS_V50=off REACH_SHIP_PANEL_V50=off REACH_BELT_BOX_V50=off REACH_SAVE_GALAXY_V50=off REACH_CRUISE_V50=off REACH_TRIP_V50=off REACH_START_STOCK_V50=off REACH_AFTERMATH_V50=off REACH_BIGFIRST_V50=off REACH_WEAPON_TABLE_V50=off REACH_HOLD_FIRE_V50=off REACH_FLOW_V50=off REACH_MORALE_LOSS_V50=off REACH_DEMO_MAP_X19=off"
++OFFS="REACH_RANGE_V50=off REACH_WORLD_NAMES_V50=off REACH_RELATION_CARDS_V50=off REACH_SCAR_CARRY_V50=off REACH_SHIELD_EDGE_V50=off REACH_SALVAGE_ZOOM_V50=off REACH_SND04_LEVELS_V50=off REACH_SHIP_PANEL_V50=off REACH_BELT_BOX_V50=off REACH_SAVE_GALAXY_V50=off REACH_CRUISE_V50=off REACH_TRIP_V50=off REACH_START_STOCK_V50=off REACH_AFTERMATH_V50=off REACH_BIGFIRST_V50=off REACH_WEAPON_TABLE_V50=off REACH_HOLD_FIRE_V50=off REACH_FLOW_V50=off REACH_MORALE_LOSS_V50=off REACH_DEMO_MAP_X19=off"
+ pat="^  (main|duel|screen|siege|tyrant|venator|live) |econ_hash|TIER 3|SCRIPT ERROR|Parse Error|TRAFFICDET:|PATROL:|this run"
+ run_step() {   # $1 n, $2 tag, $3 env string (the cumulative assignments)
+   ( env $3 bash tools/v50_hashes.sh "walk$1_$2" > "logs/walk$1_$2.out" 2>&1 )

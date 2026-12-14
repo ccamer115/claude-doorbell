@@ -1,0 +1,286 @@
+diff --git a/data/leaders/morale_cause_v51.json b/data/leaders/morale_cause_v51.json
+index 5cd9a7b6..d0337de8 100644
+--- a/data/leaders/morale_cause_v51.json
++++ b/data/leaders/morale_cause_v51.json
+@@ -1,11 +1,9 @@
+ {
+   "_note": "V51 lane BINDS (S-2026-10-23-V51, L7; Costa R-P50-9, 24 Oct): EVERY MORALE DROP SHOWS ITS CAUSE. Everything here is fiction (a video game). Read by exactly one file: sim/operational/admirals/morale_cause/loader.gd (R7). The loss table itself (frigate -1, destroyer -3, cruiser -8, capital -15, super capital -30) is ratified and lives in data/leaders/morale_loss_v50.json; this file only says how a drop is RECORDED. Each time an own ship's loss is applied to an admiral's morale, the fleet's book (cmd.morale_books[fid]) gets one entry {t, d, name, cls, why}: the world time, the signed drop actually taken, the ship's name (or its class if the hull is already gone), its size class, and the words. The hover on the admiral shows the latest entries under the Morale line (client/hud/x7_admiral_ui.gd) and the view carries them as `morale_drops`. Off = V50 exactly: no entries, the loss tick's words are 'losses, -N per minute' as before. A/B for one process: REACH_MORALE_CAUSE_V51=on|off.",
+   "flags": {
+-    "morale_cause_v51": true
+   },
+-  "_flag_doc": "morale_cause_v51: R-P50-9 (Costa, 24 Oct: 'the game must apply exactly these' and the bench must show the loss on its own). Off = V50: the loss tick's morale_why reads 'losses, -8 per minute' (a drop is not a rate) and nothing is logged.",
++  "_folded_doc": "morale_cause_v51 (folded, fold batch 3; always on): R-P50-9 (Costa, 24 Oct: 'the game must apply exactly these' and the bench must show the loss on its own). Off = V50: the loss tick's morale_why reads 'losses, -8 per minute' (a drop is not a rate) and nothing is logged.",
+   "v50": {
+-    "morale_cause_v51": false
+   },
+   "keep": 12,
+   "_keep_guess": "UNRATIFIED: the book keeps the last 12 drops (the hover shows the latest 4). A guess; mirrored in TUNING.md (V51 BINDS).",
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 75637c35..a358e24e 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -4658,15 +4658,6 @@
+     "data/v58/vehicles.json"
+    ]
+   },
+-  "morale_cause_v51": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 51,
+-   "default": true,
+-   "expires": 54,
+-   "files": [
+-    "data/leaders/morale_cause_v51.json"
+-   ]
+-  },
+   "morale_floors_v49": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 49,
+diff --git a/sim/operational/admirals/fleet_command.gd b/sim/operational/admirals/fleet_command.gd
+index 0c87b5b9..7a8deee2 100644
+--- a/sim/operational/admirals/fleet_command.gd
++++ b/sim/operational/admirals/fleet_command.gd
+@@ -773,8 +773,8 @@ func _write_view(sim) -> void:
+ 		# words and the multiplier; only while the part is on and a helm sits
+ 		if helm != 0 and X7Morale.on():
+ 			(fv[f] as Dictionary).merge(X7Morale.view_of(roster.rec(helm)), true)
+-			if X7Morale.MoraleCauseV51.on():   # V51 BINDS (R-P50-9): the latest morale drops with their causes, for the hover
+-				(fv[f] as Dictionary)["morale_drops"] = X7Morale.MoraleCauseV51.drops_of(morale_books.get(int(f), {}))
++			# V51 BINDS (R-P50-9): the latest morale drops with their causes, for the hover
++			(fv[f] as Dictionary)["morale_drops"] = X7Morale.MoraleCauseV51.drops_of(morale_books.get(int(f), {}))
+ 		if is_over:
+ 			over.append({"fleet": f, "owner": String(r["owner"]), "name": String(r["name"]),
+ 				"admiral": _name(helm), "vice": _name(int(r["vice"])), "points": pts, "cap": cap,
+diff --git a/sim/operational/admirals/morale_cause/loader.gd b/sim/operational/admirals/morale_cause/loader.gd
+index a26e6126..20019030 100644
+--- a/sim/operational/admirals/morale_cause/loader.gd
++++ b/sim/operational/admirals/morale_cause/loader.gd
+@@ -3,7 +3,7 @@ extends RefCounted
+ ## V51 lane BINDS (S-2026-10-23-V51, L7; Costa R-P50-9) -- EVERY MORALE DROP SHOWS ITS CAUSE.
+ ## THE ONLY READER OF data/leaders/morale_cause_v51.json (R7). Everything here is fiction (a video game).
+ ##
+-## One switch, `morale_cause_v51` (ON in its file; REACH_MORALE_CAUSE_V51=on|off for one process). Both morale tick
++## Always on (folded, was switch `morale_cause_v51`, fold batch 3). Both morale tick
+ ## paths (X7Morale.tick and MoraleFloorsV49.tick) call `note_losses` right after MoraleLossV50.apply, and use `why_loss`
+ ## for the tick's words. Nothing here changes a morale number: it only RECORDS the drop the loss module already took.
+ ##
+@@ -19,11 +19,8 @@ extends RefCounted
+ ## the entries add up to the morale the loss module took.
+ 
+ const PATH := "res://data/leaders/morale_cause_v51.json"
+-const FLAG := "morale_cause_v51"
+-const ENV := "REACH_MORALE_CAUSE_V51"
+ 
+ static var _doc: Dictionary = {}
+-static var _on: bool = false
+ static var _read: bool = false
+ static var _lock: Mutex = Mutex.new()
+ 
+@@ -38,23 +35,11 @@ static func doc() -> Dictionary:
+ 		_doc = d if d is Dictionary else {"flags": {}}
+ 		if not (_doc.get("flags", null) is Dictionary):
+ 			_doc["flags"] = {}
+-		var env := OS.get_environment(ENV).strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			(_doc["flags"] as Dictionary)[FLAG] = true
+-		elif env in ["off", "0", "false"]:
+-			(_doc["flags"] as Dictionary)[FLAG] = false
+-		_on = bool((_doc["flags"] as Dictionary).get(FLAG, false))
+ 		_read = true
+ 	_lock.unlock()
+ 	return _doc
+ 
+ 
+-static func on() -> bool:
+-	if not _read:
+-		doc()
+-	return _on
+-
+-
+ static func keep() -> int:
+ 	return maxi(1, int(doc().get("keep", 12)))
+ 
+@@ -75,7 +60,7 @@ static func _name_of(sim, uid: int) -> String:
+ 
+ ## Record the drops the loss module just applied (its `pend` = {"drop", "uids"}). Call after MoraleLossV50.apply.
+ static func note_losses(sim, cmd, book: Dictionary, pend: Dictionary, tm: float, scale: float) -> int:
+-	if not on() or pend.is_empty():
++	if pend.is_empty():
+ 		return 0
+ 	var uids: Array = pend.get("uids", [])
+ 	if uids.is_empty():
+@@ -112,7 +97,7 @@ static func _words(nm: String, cls: String, d: float) -> String:
+ ## The loss tick's morale_why. `n` = the ships note_losses just logged this tick; "" means "use V50's words" (off, or nothing logged).
+ static func why_loss(book: Dictionary, loss: float, scale: float, n: int) -> String:
+ 	var drops: Array = book.get("drops", [])
+-	if not on() or n <= 0 or drops.is_empty():
++	if n <= 0 or drops.is_empty():
+ 		return ""
+ 	var s: String
+ 	if n == 1:
+@@ -126,26 +111,13 @@ static func why_loss(book: Dictionary, loss: float, scale: float, n: int) -> Str
+ 
+ ## The view's copy of the book's entries (newest last).
+ static func drops_of(book: Dictionary) -> Array:
+-	return (book.get("drops", []) as Array).duplicate(true) if on() else []
+-
+-
+-# ===================================================================== gauges and OLDMODEL only
+-
+-static func force(value: bool) -> void:
+-	doc()
+-	(_doc["flags"] as Dictionary)[FLAG] = value
+-	_on = value
+-
++	return (book.get("drops", []) as Array).duplicate(true)
+ 
+-static func force_v50() -> void:
+-	var back: Dictionary = doc().get("v50", {})
+-	if back.has(FLAG):
+-		force(bool(back[FLAG]))
+ 
++# ===================================================================== gauges only
+ 
+ static func reset() -> void:
+ 	_lock.lock()
+ 	_doc = {}
+-	_on = false
+ 	_read = false
+ 	_lock.unlock()
+diff --git a/sim/operational/admirals/x7_morale.gd b/sim/operational/admirals/x7_morale.gd
+index e2077599..04b42ea7 100644
+--- a/sim/operational/admirals/x7_morale.gd
++++ b/sim/operational/admirals/x7_morale.gd
+@@ -64,7 +64,7 @@ const MoraleFloorsV49 := preload("res://sim/operational/admirals/morale_floors/l
+ ## V50 lane FIXES (S-2026-10-20-V50, R-P49-18): a lost ship costs a set amount; counted only when applied (morale_loss_v50), by preload
+ const MoraleLossV50 := preload("res://sim/operational/admirals/morale_loss/loader.gd")
+ 
+-## V51 lane BINDS (S-2026-10-23-V51, R-P50-9): every drop logged with its cause (morale_cause_v51), by preload
++## V51 lane BINDS (S-2026-10-23-V51, R-P50-9): every drop logged with its cause (folded morale_cause_v51), by preload
+ const MoraleCauseV51 := preload("res://sim/operational/admirals/morale_cause/loader.gd")
+ const FRIENDLY := "friendly"
+ const NEUTRAL := "neutral"
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index 04baf798..61794c4f 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -150,8 +150,6 @@ const PUTBACK := [
+ 	{"keys": ["faction_balance_x20"], "reader": "res://sim/operational/combat/doctrine_x20.gd", "back": "force_v47_1", "reset": "reset"},
+ 	# V53 lane BINDS (L10; R-T10-2/R-T11-1, PR-B1 r2, PR-B2/COV-10): the ORS's shield + FX-08 fit, the outpost guns on PR-B1 r2's anchors, the Hierophant's H01-H04 bays and 12 + 8 wing, data/combat/binds_v53.json; its `v52` block puts all three back
+ 	{"keys": ["ors_shield_v53", "hierophant_bays_v53"], "reader": "res://sim/operational/combat/binds_v53/loader.gd", "back": "force_v52", "reset": "reset"},
+-	# V51 lane BINDS (R-P50-9): every morale drop logged with its cause (data/leaders/morale_cause_v51.json); it records what the loss module took and moves no number, so no replay can see it; the row is the way back (off = V50 exactly)
+-	{"keys": ["morale_cause_v51"], "reader": "res://sim/operational/admirals/morale_cause/loader.gd", "back": "force_v50", "reset": "reset"},
+ 	# V48 lane STATIONS (S-2026-10-17-SATNIGHT): the nine UNSC-01 stations on the UNSC bar, data/stations/site_stations.json; its `v47_1` block puts it back
+ 	{"keys": ["unsc_stations_v48"], "reader": "res://sim/stations/loader.gd", "back": "force_v47_1", "reset": "reset"},
+ 	# V49 lane ART (S-2026-10-18-V49, B8): the seven UNSC station additions on the UNSC bar, data/stations/site_stations.json; its `v48` block puts it back
+diff --git a/tests/v51/test_moralecause.gd b/tests/v51/test_moralecause.gd
+index e28ed623..c2da14ac 100644
+--- a/tests/v51/test_moralecause.gd
++++ b/tests/v51/test_moralecause.gd
+@@ -14,7 +14,8 @@ extends SceneTree
+ ##   SUM     the entries add up to the morale the loss module took (the log is not a second opinion)
+ ##   VIEW    the fleet's view record carries `morale_drops`, and the hover card's lines show the cause
+ ##   WORDS   the loss tick's morale_why says which ship and the amount, not "losses, -8 per minute"
+-##   OFF     morale_cause_v51 off: no entries, V50's words, the same morale number (the switch only records)
++## morale_cause_v51 is folded (always on): no OFF arm. Red: tests/v70fold3/red/morale_cause_v51.patch (no drop recorded) -> the
++## book / SUM / VIEW / WORDS rows red (tests/v70fold3/reds.sh).
+ ## Controls: --control=x10 (the bench scale forced to 10, V50's bench) -> SCALE and DROP red; --control=nolog (the log emptied
+ ## before it is read) -> LOG, SUM and VIEW red. Verdict "MORALECAUSE: all N passed" / "MORALECAUSE: k FAILED". SHARED hold.
+ 
+@@ -41,9 +42,8 @@ func _initialize() -> void:
+ 		if String(a).begins_with("--control="):
+ 			control = String(a).substr(10)
+ 	print("--- tests/v51 -- MORALECAUSE: one cruiser lost shows -8 on its own, with its cause (R-P50-9)%s ---" % ("" if control == "" else "  [SELF-TEST: %s]" % control))
+-	var base: Dictionary = _run_bench(true)
+-	var off: Dictionary = _run_bench(false)
+-	_prepare(true)
++	var base: Dictionary = _run_bench()
++	_prepare()
+ 	var table := float((MoraleLossV50.doc().get("by_class", {}) as Dictionary).get("cruiser", -1.0))
+ 	_ok("SCALE", absf(float(base["scale"]) - 1.0) < 1e-9, "the bench built from data/scenarios/x7i3_morale_bench.json runs x7_morale_scale %.2f (real rates; V50's bench was 10)" % float(base["scale"]))
+ 	var drop: float = float(base["m0"]) - float(base["m1"])
+@@ -67,8 +67,6 @@ func _initialize() -> void:
+ 	var why := String(base["why"])
+ 	_ok("WORDS", why.find(str(base["victim"])) >= 0 and why.find("lost") >= 0 and why.find("-%d" % int(table)) >= 0 and why.find("per minute") < 0,
+ 		"the loss tick's words: \"%s\"" % why)
+-	_ok("OFF", (off["drops"] as Array).is_empty() and String(off["why"]).find("losses") >= 0 and absf(float(off["m1"]) - float(base["m1"])) <= 0.05,
+-		"morale_cause_v51 off: %d entries, words \"%s\", morale %.3f (on: %.3f): the switch only records" % [(off["drops"] as Array).size(), off["why"], float(off["m1"]), float(base["m1"])])
+ 	MoraleCauseV51.reset()
+ 	MoraleLossV50.reset()
+ 	MoraleFloorsV49.reset()
+@@ -82,7 +80,7 @@ func _initialize() -> void:
+ 	quit(0 if fails.is_empty() else 1)
+ 
+ 
+-func _prepare(cause_on: bool) -> void:
++func _prepare() -> void:
+ 	FleetData.reset()
+ 	OwnerData.reset()
+ 	LeaderData.reset()
+@@ -90,12 +88,11 @@ func _prepare(cause_on: bool) -> void:
+ 	MoraleLossV50.reset()
+ 	MoraleCauseV51.reset()
+ 	MoraleLossV50.force(true)
+-	MoraleCauseV51.force(cause_on)
+ 
+ 
+ ## Build the real bench, kill the first Acclamator through the damage door, step, and read everything the gauge checks.
+-func _run_bench(cause_on: bool) -> Dictionary:
+-	_prepare(cause_on)
++func _run_bench() -> Dictionary:
++	_prepare()
+ 	var sim: BattleSim = ShipData.build_named("x7i3_morale_bench")
+ 	_step(sim, 0.5)
+ 	if control == "x10":
+diff --git a/tests/v70fold3/red/morale_cause_v51.patch b/tests/v70fold3/red/morale_cause_v51.patch
+new file mode 100644
+index 00000000..142ed92a
+--- /dev/null
++++ b/tests/v70fold3/red/morale_cause_v51.patch
+@@ -0,0 +1,12 @@
++diff --git a/sim/operational/admirals/morale_cause/loader.gd b/sim/operational/admirals/morale_cause/loader.gd
++--- a/sim/operational/admirals/morale_cause/loader.gd
+++++ b/sim/operational/admirals/morale_cause/loader.gd
++@@ -60,7 +60,7 @@
++ 
++ ## Record the drops the loss module just applied (its `pend` = {"drop", "uids"}). Call after MoraleLossV50.apply.
++ static func note_losses(sim, cmd, book: Dictionary, pend: Dictionary, tm: float, scale: float) -> int:
++-	if pend.is_empty():
+++	if true:   # RED: nothing recorded (V50)
++ 		return 0
++ 	var uids: Array = pend.get("uids", [])
++ 	if uids.is_empty():
+diff --git a/tools/golden.txt b/tools/golden.txt
+index 3eb43f76..c45d3e60 100644
+--- a/tools/golden.txt
++++ b/tools/golden.txt
+@@ -90,7 +90,7 @@
+ #   live, traffic, fleets and econ_hash never moved.
+ # V51 (S-2026-10-23-V51, build 1 of 4) — RE-RECORDED ONCE AFTER THE SWITCH WALK (tools/v51_switch_walk.sh, docs/notes/v51/hashes_walk*.raw.txt;
+ #   Handoff Documents/V51_HASH_EVENTS.md). STEP 0 (every V51 switch off) EQUALS V50's golden on all ten. Step 9 (as shipped) equals the B9b snapshot.
+-#   No movement: save_meta_v51, front_door_x23 + tests_menu_v51 + faction_quotes_v51, wreck_zoom_v51, hierophant_shield_v51, morale_cause_v51 (client/save),
++#   No movement: save_meta_v51, front_door_x23 + tests_menu_v51 + faction_quotes_v51, wreck_zoom_v51, hierophant_shield_v51 (client/save),
+ #   ship_table_v51 (TABLESAME: the table holds today's numbers, hull_scale unread), tugs_home_v51 + tug_route_v51 (no fixture salvages),
+ #   cruise_100k_v51 + trip_legs_v51 (no fixture cruises), targeting_v51 (R-T8-1, firepower score; the goldens' guns all reach every target), and the
+ #   data-only fighters' wings in the three Tests benches, the Hierophant's bays and the UNSC constructor bind (no golden fixture carries them).
+diff --git a/tools/v51_switch_walk.sh b/tools/v51_switch_walk.sh
+index 29dc6806..34858074 100644
+--- a/tools/v51_switch_walk.sh
++++ b/tools/v51_switch_walk.sh
+@@ -20,7 +20,7 @@ only=-1; serial=0
+ while [[ $# -gt 0 ]]; do case "$1" in --only) only="$2"; shift 2;; --serial) serial=1; shift;; *) shift;; esac; done
+ # n | tag | env assignments that turn this group ON | label
+ STEPS=(
+-  "1|client|REACH_SAVE_META_V51=on REACH_FRONT_DOOR_X23=on REACH_TESTS_MENU_V51=on REACH_FACTION_QUOTES_V51=on REACH_WRECK_ZOOM_V51=on REACH_HIEROPHANT_SHIELD_V51=on REACH_MORALE_CAUSE_V51=on|SAVEBUG save metadata, MENU front door/tests/quotes, DEATHS wreck zoom, COMBAT Hierophant shield, BINDS morale cause log (expected: none)"
++  "1|client|REACH_SAVE_META_V51=on REACH_FRONT_DOOR_X23=on REACH_TESTS_MENU_V51=on REACH_FACTION_QUOTES_V51=on REACH_WRECK_ZOOM_V51=on REACH_HIEROPHANT_SHIELD_V51=on|SAVEBUG save metadata, MENU front door/tests/quotes, DEATHS wreck zoom, COMBAT Hierophant shield, BINDS morale cause log (expected: none)"
+   "2|table|REACH_SHIP_TABLE_V51=on|L8 the master ship table, hull_scale unread (R-T8-11; expected: none, TABLESAME)"
+   "3|salvage|REACH_TUGS_HOME_V51=on REACH_TUG_ROUTE_V51=on|L3 tugs home + tug routing (R-T7-9, R-P50-6; expected: none, no fixture salvages)"
+   "4|cruise|REACH_CRUISE_100K_V51=on REACH_TRIP_LEGS_V51=on|L2 cruise 100,000 u/s + the tow on every leg (R-T7-5; expected: none, no fixture cruises)"
+@@ -30,7 +30,7 @@ STEPS=(
+   "8|e_matrix|REACH_DAMAGE_MATRIX_V51=on|E-MATRIX the T08 damage-type matrix (V50 strike 6; expected: main screen siege tyrant venator)"
+   "9|e_env03|REACH_SYSTEM_ART_ENV03=on|E-ENV03 ENV-03 system art (D22 item 19; expected: traffic)"
+ )
+-OFFS="REACH_SAVE_META_V51=off REACH_FRONT_DOOR_X23=off REACH_TESTS_MENU_V51=off REACH_FACTION_QUOTES_V51=off REACH_WRECK_ZOOM_V51=off REACH_HIEROPHANT_SHIELD_V51=off REACH_MORALE_CAUSE_V51=off REACH_SHIP_TABLE_V51=off REACH_TUGS_HOME_V51=off REACH_TUG_ROUTE_V51=off REACH_CRUISE_100K_V51=off REACH_TRIP_LEGS_V51=off REACH_TRIP_PACE_V51=off REACH_CRUISE_LAG_V51=off REACH_CIS_FRACTURES_CIS02=off REACH_CIS_FX03_V51=off REACH_SWING_LATE_V51=off REACH_TARGETING_V51=off REACH_DAMAGE_MATRIX_V51=off REACH_SYSTEM_ART_ENV03=off REACH_DEMO_MAP_X19=off"
++OFFS="REACH_SAVE_META_V51=off REACH_FRONT_DOOR_X23=off REACH_TESTS_MENU_V51=off REACH_FACTION_QUOTES_V51=off REACH_WRECK_ZOOM_V51=off REACH_HIEROPHANT_SHIELD_V51=off REACH_SHIP_TABLE_V51=off REACH_TUGS_HOME_V51=off REACH_TUG_ROUTE_V51=off REACH_CRUISE_100K_V51=off REACH_TRIP_LEGS_V51=off REACH_TRIP_PACE_V51=off REACH_CRUISE_LAG_V51=off REACH_CIS_FRACTURES_CIS02=off REACH_CIS_FX03_V51=off REACH_SWING_LATE_V51=off REACH_TARGETING_V51=off REACH_DAMAGE_MATRIX_V51=off REACH_SYSTEM_ART_ENV03=off REACH_DEMO_MAP_X19=off"
+ pat="^  (main|duel|screen|siege|tyrant|venator|live) |econ_hash|TIER 3|SCRIPT ERROR|Parse Error|TRAFFICDET:|PATROL:|this run"
+ run_step() {   # $1 n, $2 tag, $3 env string (the cumulative assignments)
+   ( env $3 bash tools/v51_hashes.sh "walk$1_$2" > "logs/walk$1_$2.out" 2>&1 )

@@ -1,0 +1,1 @@
+17:23Z skyskip_v70 DONE: ON + PLAY_SAFE (REACH_SKYSKIP_V70=off); gauge PASS / red (margin 0) FAIL 3/3; survival builds 266 vs 951; goldens 5/6 same, boot_world -15 tiles (intended, PC re-record); diff sha 58da3f47 (after tilecap)
