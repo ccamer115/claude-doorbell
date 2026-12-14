@@ -21,6 +21,7 @@ Version 3, written 20:15Z on 14 Dec (date -u); it replaces v2 (16:46Z, on fec5a4
   - a gauge with a **red control** (switch off or a planted fault) that was seen failing.
 - A switch may stay OFF only with a written reason plus an ON date or the PC row that decides it.
 - A dead flag (code never reads it, or a fold pinned it) is **removed**, not left OFF.
+- **Reviewer trap (removals):** the V58-family loaders (fps/v58/loader.gd, sim/v58/loader_sim.gd) read a MISSING flag as ON, so removing only a flag line can turn its code on. Each removal diff removes the reader too, or proves none is left (e.g. raider_retask_v58, CRV04/D/OFF/raider_retask_v58). A name-grep 'dead flag' scan also misses flags read from data rows ("flag" fields in data/v66/ffx02/ffx02.json and data/v58/req.json cards).
 
 ## 3. Switch burn-down today
 Source: CRV04/D/OFF_BACKLOG.md (refreshed 19:33Z). It started at 14:12Z with 138 OFF flags (every false bool in a data flags table on fec5a422); later scans added rows, giving 144.
@@ -72,3 +73,15 @@ Each row's folder is CRV04/D/OFF/<switch>/. It holds STATUS.md (first line dated
   - GUNLOOK-BINDS look/feel, Tue 15 Dec
   - real-art error sweep
 - Cloud logs carry missing-art noise from stand-in models. A cloud PASS on a look or feel row is not a verdict.
+
+## 7. Review focus by risk (merged 20:17Z from the FF2 thread's v2 of 20:16Z)
+| area | what to read | where | risk |
+|---|---|---|---|
+| LAN host authority | U3 audit: 30 host handlers tabled, 10 gaps closed ON (rosteronly hellorate orderrate viewcap vfirecheck vhitbudget vboombudget geardead strikepay inputclamp) + squadowner_v70 | Q14R5/U3 | HIGH: unchecked joiner packet fields |
+| Malformed packets | R2E fuzz: 2,000 packets each to host and joiner, no crash/hang; red = an unchecked index in survnet | QUEUE_NEXT/R2E | HIGH |
+| Rejoin / seats | ff3mfix carry_by_name + carry_marines (Q6, R2F); U4 seat race 10/10 + real-ENet 6/6, c12safe_v70 | QUEUE_NEXT/Q6, R2F; Q14R5/U4 | HIGH |
+| Respawn authority | CRV04 A rig fix 307e3b99; PC REALFALL still FAILs (joiner put back where he died) | CRV04/A; Q14R5/PC3 | MED |
+| Memory | growcap_v70 (15 caps); R2H +38 MB/min in ENDLESS, needs Titan Beetles, OPEN | Q14R4/T2; QUEUE_NEXT/R2H | MED |
+| Flight / crash | stallpair (Trebuchet 150/40, Ballista 180/40), scrapecrash, gearlow, fallguard, spawnslide | QUEUE_NEXT/Q20, Q28, FALLGUARD; Q14R5/U1 | MED |
+| World | rockall ON; #95 crash-site rear bay ON (pelsite wreck95/open95/rear95, PEL95 gauge); desfarcache ON | CRV04/D/OFF/<switch> | LOW |
+| Cleanup | dead symbols (R3_1), warnings (V8), test-skip lint (T9), perf68 typed-array guard (T8), npc60 get_meta guard (R2D) | QUEUE_NEXT/R3_1, R2D; Q14R6/V8; Q14R4/T8, T9 | LOW |
