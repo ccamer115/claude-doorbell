@@ -1,0 +1,1 @@
+tacmapreal_v69: OFF until the PC row in OFF_REASON.md (cloud can't render the splat) | DATE (T10 2026-12-14T17:58Z): deciding PC row (OFF_REASON.md, windowed, R1-R4) on Tue 15 Dec with the PC batch; ON in the 15 Dec cut if green, else remove the arm Wed 16 Dec

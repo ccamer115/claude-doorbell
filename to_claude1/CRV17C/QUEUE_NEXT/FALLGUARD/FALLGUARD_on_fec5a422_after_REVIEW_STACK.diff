@@ -207,3 +207,129 @@ index 00000000..81d2b7fb
 +	print("FALLGUARD: %s (%d fail rows)" % ["PASS" if fails == 0 else "FAIL", fails])
 +	v.queue_free()
 +	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70fallguard/rim_drive.gd b/tests/v70fallguard/rim_drive.gd
+new file mode 100644
+index 00000000..4803c580
+--- /dev/null
++++ b/tests/v70fallguard/rim_drive.gd
+@@ -0,0 +1,120 @@
++extends SceneTree
++## V70 FALLGUARD Rim row (Claude2 cloud, 14 Dec 2026). Test code only. Fiction: a video game.
++## Run with REACH_SURVIVAL_V67=off (survival puts the motor pool away) and --fixed-fps 60. The desert map on the REAL Rim v4 height file (data/v67/desertrim/height_2m.r16, sha 57fd7601; the cloud tree otherwise has a
++## flat placeholder). Takes the game's own vehicles (game.veh58), prints their spawn heights, puts the player and one vehicle in a low Rim
++## basin (FG_X, FG_Z; default -2920, 2420: ground -47.7 m, flat to 0.4 m over 14 m, 3.8 km from the firebase), lets it settle, then keeps it
++## there for FG_S seconds with its guard running every physics frame (cloud stand-in models carry no seats, so the probe calls _guard()). Row FG-RIM: PASS when the vehicle is never sent home (invalid_recoveries unchanged, ends
++## within 60 m of the basin spot, on the ground). Red: REACH_FALLGUARD_V70=off -> it is sent home -> FAIL. Exit 0 PASS / 1 FAIL / 2 setup.
++## FG_UNDER=1: row FG-RIM-UNDER instead: the vehicle starts 15 m under the basin floor and PASSes only when it is sent home (> 1 km away).
++const T := preload("res://sim/v66/desert/terrain.gd")
++var demo: Node3D
++
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(1200.0).timeout.connect(func(): print("FGRIM watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++
++func _frames(n: int) -> void:
++	for i in n:
++		await physics_frame
++		_unpause()
++
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 900000:
++		await process_frame
++	_unpause()
++	await _frames(60)
++	print("FGRIM dropin: ", await load("res://tests/v67surv/dropin_wait.gd").clear(self, demo))   # the player starts in the drop-in ship
++	await _frames(60)
++	var vs: Array = []
++	for v in (demo.get("veh58") if demo.get("veh58") is Array else []):
++		if is_instance_valid(v) and v.get("spawn_pose") != null:
++			vs.append(v)
++	for v in vs:
++		print("FGRIM vehicle %s spawn y %.2f now y %.2f" % [str(v.get("display_name")), (v.spawn_pose as Transform3D).origin.y, v.global_position.y])
++	if vs.is_empty():
++		print("FGRIM: no vehicle_v58 in game.veh58 (setup)")
++		quit(2)
++		return
++	var v = null
++	for c in vs:
++		if c.has_method("_guard") and String(c.get("vtype")) == "wheeled":
++			v = c
++			break
++	if v == null:
++		print("FGRIM: no wheeled vehicle_v58 (setup)")
++		quit(2)
++		return
++	var x := float(OS.get_environment("FG_X")) if OS.get_environment("FG_X") != "" else -2920.0
++	var z := float(OS.get_environment("FG_Z")) if OS.get_environment("FG_Z") != "" else 2420.0
++	var g := T.height_at(x, z)
++	print("FGRIM switch %s, map n %d, basin (%.0f, %.0f) ground %.2f m; %s spawn y %.2f -> old line %.2f" % [str(load("res://fps/v70/fallguard/fallguard.gd").on()), T.n, x, z, g, str(v.get("display_name")), (v.spawn_pose as Transform3D).origin.y, (v.spawn_pose as Transform3D).origin.y - 45.0])
++	demo.player.global_position = Vector3(x + 12.0, g + 2.0, z)
++	demo.player.reset_physics_interpolation()
++	var hit := {}
++	for k in 40:   # the desert's collision tiles stream in around the player: wait until a ray finds the basin floor
++		await _frames(15)
++		demo.player.global_position = Vector3(x + 12.0, g + 2.0, z)
++		hit = demo.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(x, g + 20.0, z), Vector3(x, g - 20.0, z)))
++		if not hit.is_empty():
++			break
++	print("FGRIM ground collision under the basin spot: %s" % ("y %.2f" % float(hit.position.y) if not hit.is_empty() else "NONE"))
++	if hit.is_empty():
++		quit(2)
++		return
++	if v.has_meta("survclear_v67"):   # survival put the parked rows away; restore() is the game's own path for a pad buy
++		load("res://fps/v67/survpad/survpad.gd").restore(v)
++	var rec0 := int(v.invalid_recoveries)
++	var under := OS.get_environment("FG_UNDER") == "1"   # the other arm: pushed 15 m under the basin floor (fell through) -> must be sent home
++	v.global_transform = Transform3D(Basis(), Vector3(x, g + (-15.0 if under else 1.5), z))
++	v.linear_velocity = Vector3.ZERO
++	v.reset_physics_interpolation()
++	var stand_in := not bool(v.get("drivable"))
++	print("FGRIM vehicle %s drivable %s%s" % [str(v.get("display_name")), str(v.get("drivable")), " (stand-in model: no seat nodes, so the game skips its tick; the probe calls its real _guard() every physics frame instead)" if stand_in else ""])
++	var secs := float(OS.get_environment("FG_S")) if OS.get_environment("FG_S") != "" else 8.0
++	var resets := 0
++	var miny := INF
++	for i in int(secs * 60.0):
++		await physics_frame
++		_unpause()
++		if stand_in:
++			v._guard()   # the same call vehicle_v58.tick makes every physics frame
++		if i % 120 == 0 and OS.get_environment("FG_DIAG") == "1":
++			print("FGRIM diag f %d pos %s vel %s freeze %s sleeping %s pm %d paused %s tree_paused %s occupied %s mode %s vpaused %s drivable %s fgstats %s" % [i, str(v.global_position.round()), str(v.linear_velocity.round()), str(v.freeze), str(v.sleeping), v.process_mode, str(demo.get("paused")), str(paused), str(v.get("occupied")), str(demo.possession.mode), str(v.get("paused")), str(v.get("drivable")), str(load("res://fps/v70/fallguard/fallguard.gd").stats)])
++		if bool(v.get("reset_pending")):
++			resets += 1
++		miny = minf(miny, v.global_position.y)
++	var p: Vector3 = v.global_position
++	var d := Vector2(p.x - x, p.z - z).length()
++	var gap := p.y - T.height_at(p.x, p.z)
++	var rec := int(v.invalid_recoveries) - rec0
++	var ok := (rec >= 1 and d > 1000.0) if under else (rec == 0 and d < 60.0 and gap > -2.0 and gap < 6.0)
++	print("FGRIM row %s: %s (sent-home %d, reset ticks %d; ends %.1f m from the basin spot at y %.2f, %.2f m over the ground; lowest y %.2f)" % ["FG-RIM-UNDER" if under else "FG-RIM", "PASS" if ok else "FAIL", rec, resets, d, p.y, gap, miny])
++	print("FGRIM: %s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)

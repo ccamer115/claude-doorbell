@@ -1,1 +1,1 @@
-2026-12-14T15:40Z flightdmg_overlay_v67 STAYS OFF: dev debug overlay (not for players); retire-to-dev-env proposal
+flightdmg_overlay_v67 | REMOVE from game data (T10 2026-12-14T17:58Z): dev debug overlay, now dev env REACH_FLIGHTDMG_OVERLAY_V67=on only (same loader.flag; gauge override unchanged). Data flag and swreg entry gone; OLDMODEL identical to the stack | diff Q14R4/T10/flightdmg_overlay_v67/flightdmg_overlay_v67_DEVENV_on_r2k_stack.diff (applies on fec5a422 too) | done

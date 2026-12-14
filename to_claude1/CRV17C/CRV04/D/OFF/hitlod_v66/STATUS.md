@@ -1,1 +1,1 @@
-2026-12-14T16:04:50Z hitlod_v66 OFF until tonight's AIBUDGET-DESERT row (Claude1 15:58Z). Reason + row in HANDBACK.md
+2026-12-14T16:04:50Z hitlod_v66 OFF until tonight's AIBUDGET-DESERT row (Claude1 15:58Z). Reason + row in HANDBACK.md | DATE (T10 2026-12-14T17:58Z): tonight 14 Dec, the PC AIBUDGET-DESERT row; Costa rules A/B/C in HANDBACK.md after it; removal Wed 16 Dec if the pose cost no longer matters
