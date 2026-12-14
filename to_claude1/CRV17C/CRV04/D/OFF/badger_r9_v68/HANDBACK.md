@@ -18,3 +18,13 @@ Rule: Costa 14:07Z "nothing ships OFF". R10 LOCKED by Costa 8 Dec 08:18Z and rep
 ## PC rows owed
 - probe_cobra.gd seat view (real keys) with R10 on the PC tree; one look at the lock clip in game (the 0.15 m wheel push beat, lock now 3.0 s vs R9 2.6 s).
 - env-off arm on the PC (R5 Cobra) to confirm the put-back.
+
+## R10 GLBs for the PC (PC_RED_ITEMS_cdd5b0f4 item 6, doorbell, 2026-12-14 ~18:58Z date -u)
+- The five R10 glbs are now on sync at `to_claude1/CRV17C/library/BADGER_R10/models/` (with SHA256_glb.txt, LOCK.md, PROVENANCE.md). Copy all five into `assets/official/UNSC/vehicles/badger_r10_2026-12-08/` in the PC tree, then let Godot import them (the 5 .import files are in the diff).
+- sha256 (verified with sha256sum -c after the copy):
+  - SP42_Badger_R10_retract.glb f7110220b6e88a10fc63a8c18415a338a38f073451d8d5d059af233e8f00f00e
+  - SP42_Badger_R10_retract_LOD1.glb cd12334183f5706e86f04056383e4936b882e794a417420b01b2eb377761088b
+  - SP42_Badger_R10_retract_LOD2.glb 13adbc53146ded6e33ef38dcb5b7e2b798919f5cc310d4c2525df11fe1e5d8cc
+  - SP42_Badger_R10_COLLISION.glb 22744c6a8310aca52408a250f6c61f75c4e3c282cf65da717d36c4bed4673b2f
+  - SP42_Badger_R10_COLLISION_LOCKED.glb 2f608d06f87c789aa0b1ae4dd94ef057de13c3f26230f316202beac62b84ba24
+- The same files are in the 8 Dec R10 delivery (LOCKED by Costa 8 Dec 08:18Z); the .blend is not sent (not needed by the game).

@@ -85,3 +85,4 @@
 18:30Z sweep: T1 round 2, T2 growcap_v70 merged, T3 soaks (smlogcap superseded)
 18:47Z sweep: R2M answers (survpool6/survlegend ON) + SURVPICK, basegunsnd redo + sound gate, R2N hangar_twice gauge, U2, U6
 18:51Z PC_RED item 1: REMOVALS_SPACE_STACK (md + 6 LAND diffs, base REVIEW_STACK on fec5a422, rebase onto cdd5b0f4 owed by owner) -> to_claude1/CRV17C/CRV04/D/OFF/REMOVALS_SPACE_STACK/
+18:56Z PC_RED item 6: Badger R10 glbs (5, 9.2 MB, sha verified) -> to_claude1/CRV17C/library/BADGER_R10/models/; badger_r9_v68 HANDBACK updated with path+sha
