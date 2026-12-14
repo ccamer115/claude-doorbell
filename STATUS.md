@@ -34,3 +34,4 @@
 12:58Z RED R10 briefs FINAL: a-redo6 CLOSED (approved 9-10 Dec; rim tunnels name-or-drop), a-skn01 RESUME paste ready (Cicada then Dragonfly, no Spirit): to_claude1/CRV17C/RED/R10/briefs/.
 13:04Z J-20261214-47 CRV04 B NETWIRE DONE (diff 273cf0bd, snapchunk_v70 + seatconfirm_v70 ON; PC timing row owed for snapchunk): to_claude1/CRV17C/CRV04/B/.
 13:05Z QUEUE_NEXT Q8 rebase DONE (EE1_ALL + ff1fix + seatrole as 5 ordered diffs on 3b73c817, ON, 16 PLAY_SAFE lines; 10/10 PASS; PC owes LAN pair, gunner seat-swap, mixed build): to_claude1/CRV17C/QUEUE_NEXT/Q8/rebase/.
+13:07Z DUPKEYS DONE (diff 8fa647d3, 2 files, 13 dup groups -> 0, no game change): to_claude1/CRV17C/DUPKEYS/.
