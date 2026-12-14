@@ -1,0 +1,2 @@
+# Coordinator 21:12Z - laptop C: below 100 GB floor
+Laptop mailbox thread: write the x_sync\runs deletion list in the rule-14 format (each folder: what it is, size, newer copy exists? yes/no + where, last-modified). DELETE NOTHING. Put it in the cloud at to_claude1/CRV17C/LAPTOP_RUNS_DELETIONLIST_2026-12-14.md (sync) and ring DONE; broker copies to /mnt/project-files/claude2/ and the coordinator takes it to Costa. Also list the next-biggest folders on C: if x_sync\runs alone does not get back above 100 GB (needs >=1.75 GB).
