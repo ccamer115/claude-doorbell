@@ -1,0 +1,176 @@
+diff --git a/tests/v70hawkfloat/probe_hawkfloat.gd b/tests/v70hawkfloat/probe_hawkfloat.gd
+index 48cf2558..c4f4a762 100644
+--- a/tests/v70hawkfloat/probe_hawkfloat.gd
++++ b/tests/v70hawkfloat/probe_hawkfloat.gd
+@@ -66,10 +66,42 @@ func _frames(n: int) -> void:
+ 		await physics_frame
+ 
+ 
++var _c = null   ## the bought craft (FAIL diagnostics)
++var _run_started := false
++var _focus_unpauses := 0
++
++
++## laptop 14 Dec 15:42Z: demo.gd pauses the game on NOTIFICATION_APPLICATION_FOCUS_OUT (a windowed probe loses focus as soon as anything else is
++## clicked), and every row after the pause then ran on a stopped world. Once the run has started, a pause the probe did not ask for is undone at
++## once (the same unpause as the load wait: the world AND the Esc menu), counted, and printed in the verdict line.
++func _process(_dt: float) -> bool:
++	if _run_started and game != null and bool(game.get("paused")) and OS.get_environment("HFL_FOCUS_NOUNPAUSE") != "1":   # red of this guard: HFL_FOCUS_NOUNPAUSE=1
++		load("res://tests/v66common/unpause_v66.gd").unpause(game)
++		_focus_unpauses += 1
++		print("  (focus/pause: the game paused itself; unpaused by the probe, %d so far)" % _focus_unpauses)
++	return false
++
++
+ func _judge(g: String, ok: bool, text: String) -> void:
+ 	print("  %s %s: %s" % [g, "PASS" if ok else "FAIL", text])
+ 	if not ok:
+ 		fails[g] = true
++		_diag(g)
++
++
++## laptop/cloud triage: on a FAIL, the craft's own state (the float stands down when airdmg != ok) and the live Amalgam soldiers near it
++func _diag(g: String) -> void:
++	if _c == null or not is_instance_valid(_c):
++		return
++	var c = _c
++	var near := 0
++	var d = game.get("soldiers") if game != null else null
++	if d != null and d.get("soldiers") != null:
++		for sd in d.soldiers:
++			if is_instance_valid(sd) and sd.alive and String(sd.team) != "unsc" and (sd as Node3D).global_position.distance_to((c as Node3D).global_position) < 400.0:
++				near += 1
++	print("    DIAG %s: airdmg '%s' hp %.0f%%, flight_state %s, landed %s, support %d, float %s, at %s, hostiles within 400 m %d" % [g, String(load("res://fps/v66/crash/airdmg.gd").state(c)), _hp(c),
++		String(c.flight_state), str(c.landed), c.support_count(), str(load("res://fps/v70/hawkfloat/hawkfloat.gd").state(c)), str((c as Node3D).global_position.snapped(Vector3.ONE * 0.1)), near])
+ 
+ 
+ func _block(cls: String) -> Array:
+@@ -178,6 +210,44 @@ func _gap(c: Node3D) -> float:
+ 	return c.global_position.y + _hmin(c) - g if is_finite(g) else INF
+ 
+ 
++var _spot := Vector3.INF
++
++
++## the flattest spot 150-300 m from `from` (12 headings x 4 radii): the smallest height spread of Terrain.floor_at over a 40 x 40 m square
++## (the crescent is 21 x 19 m); printed with its spread. Fallback: the old +300/+300 m.
++func _flat_spot(from: Vector3) -> Vector3:
++	var best := from + Vector3(300, 0, 300)
++	var best_s := INF
++	for r in [150.0, 200.0, 250.0, 300.0]:
++		for k in 12:
++			var a := float(k) * TAU / 12.0
++			var p := from + Vector3(cos(a) * r, 0.0, sin(a) * r)
++			var lo := INF
++			var hi := -INF
++			for i in 5:
++				for j in 5:
++					var h := float(Terrain.floor_at(p.x - 20.0 + i * 10.0, p.z - 20.0 + j * 10.0))
++					lo = minf(lo, h)
++					hi = maxf(hi, h)
++			if hi - lo < best_s:
++				best_s = hi - lo
++				best = p
++	print("  (spot: %s, height spread %.2f m over 40 x 40 m)" % [str(best.snapped(Vector3.ONE)), best_s])
++	return best
++
++
++## put the craft over the spot (parked pose, 3 m up) and wait until its ground rays hit (the ground tiles stream round watched bodies)
++func _to_spot(c: Node3D, why: String) -> void:
++	c.global_position = Vector3(_spot.x, c.global_position.y, _spot.z)
++	_put(c, 0.0, 3.0 + _hmin(c), Vector3.ZERO)
++	for i in 120:
++		await physics_frame
++		if is_finite(_gap(c)):
++			return
++	print("  (to spot for %s: no ground under the craft after 120 ticks)" % why)
++	_diag("SPOT-" + why)
++
++
+ func _let_go(c: Node3D, gap: float, vel: Vector3, throttle: float) -> void:
+ 	_put(c, 0.0, gap - _hmin(c), vel)
+ 	c.set("throttle", throttle)
+@@ -215,13 +285,24 @@ func _press(c: Node3D, gap: float, v: float) -> Array:
+ func _run() -> void:
+ 	await _frames(600)
+ 	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	_run_started = true
+ 	print("HAWKFLOAT dropin (setup): ", await load("res://tests/v67surv/dropin_wait.gd").clear(self, game))
+ 	await _out_on_foot()
+ 	var c = await _buy()
++	_c = c
+ 	if c == null:
+ 		_judge("HFL-PAD", false, "no craft bought")
+ 		quit(1)
+ 		return
++	# HFL-WIRE (laptop triage 14 Dec 15:05Z: a tree without the flight_plane hook fails SETTLE..PRESS with PAD still passing)
++	var fp_src := FileAccess.get_file_as_string("res://fps/vehicles/flight_plane.gd")
++	var ct_src := FileAccess.get_file_as_string("res://fps/actors/dropship/controller.gd")
++	var wire := {"flight_plane tick": fp_src.count("HawkFloatV70.tick(c,dt)"), "controller drop": ct_src.count("HawkFloatV70.drop(self,collision)"),
++		"controller feet": ct_src.count("HawkFloatV70.feet(self,collision)"), "controller attach": ct_src.count("HawkFloatV70.attach(self)"), "controller support": ct_src.count("HawkFloatV70.support(self)")}
++	var wire_ok := true
++	for k in wire:
++		wire_ok = wire_ok and int(wire[k]) == 1
++	_judge("HFL-WIRE", wire_ok, "hook lines (each must be 1): %s" % str(wire))
+ 	# HFL-NOFEET
+ 	var feetboxes := 0
+ 	for ch in c.get_children():
+@@ -235,9 +316,12 @@ func _run() -> void:
+ 	await _frames(240)
+ 	var g_pad := _gap(c)
+ 	_judge("HFL-PAD", String(c.flight_state) == "parked" and absf(g_pad - ride) <= 0.05, "4 s after the buy on pad: %s, hull %.2f m over the pad (ride %.2f)" % [String(c.flight_state), g_pad, ride])
+-	# move it off the pads onto open sand 300 m away
+-	var away: Vector3 = (c as Node3D).global_position + Vector3(300, 0, 300)
+-	(c as Node3D).global_position = Vector3(away.x, (c as Node3D).global_position.y, away.z)
++	if OS.get_environment("HFL_FOCUS_TEST") == "1":   # the window losing focus, through demo.gd's own notification handler
++		game.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
++		print("  (focus test: sent NOTIFICATION_APPLICATION_FOCUS_OUT, game paused %s)" % str(game.get("paused")))
++	# move it off the pads onto the flattest open ground 150-300 m away (laptop 14 Dec: the fixed +300/+300 m spot had no ground under the later rows)
++	_spot = _flat_spot((c as Node3D).global_position)
++	await _to_spot(c, "SETTLE")
+ 	# HFL-SETTLE
+ 	_let_go(c, 3.2, Vector3.ZERO, 0.0)
+ 	var gaps := []
+@@ -288,6 +372,7 @@ func _run() -> void:
+ 	await _frames(90)
+ 	var hidden_high := node == null or not node.visible
+ 	_judge("HFL-LIGHTS", lights_ok and hidden_high and node != null, "parked: node %s, lit %d/480 frames, lights %d, brightness %.2f..%.2f; 1 km up flying: hidden %s" % [str(node != null), lit_frames, nl, lmin, lmax, str(hidden_high)])
++	await _to_spot(c, "THRUST")   # back over the checked ground (the LIGHTS row flew it 1 km up and away)
+ 	# HFL-THRUST
+ 	_let_go(c, 2.0, Vector3(0, 0, -3.0).rotated(Vector3.UP, (c as Node3D).global_rotation.y), 0.5)
+ 	var thrust_caught := false
+@@ -301,6 +386,9 @@ func _run() -> void:
+ 	_let_go(c, 1.5, Vector3.ZERO, 0.0)
+ 	await _frames(240)
+ 	# HFL-EXIT
++	var dgx = game.get_node_or_null("DesertGame")
++	var colx = dgx.get("collide") if dgx != null else null
++	print("  (exit where: craft %s, player %s (%.0f m away), craft watched by the ground tiles %s, tiles live %s, gap %.2f)" % [str((c as Node3D).global_position.snapped(Vector3.ONE)), str(game.player.global_position.snapped(Vector3.ONE)), game.player.global_position.distance_to((c as Node3D).global_position), str(colx.watched.has(c)) if colx != null else "?", str((colx.tiles as Dictionary).size()) if colx != null else "?", _gap(c)])
+ 	var ce: bool = c.can_exit()
+ 	print("  (exit pre: landed %s support %d vel %.2f up %.4f plane_mode %s state %s airdmg '%s' hp %.0f)" % [str(c.landed), c.support_count(), (c.velocity as Vector3).length(), (c as Node3D).global_basis.y.dot(Vector3.UP), str(c.plane_mode()), String(c.flight_state), String(load("res://fps/v66/crash/airdmg.gd").state(c)), _hp(c)])
+ 	var ground_y := float(Terrain.floor_at((c as Node3D).global_position.x, (c as Node3D).global_position.z))
+@@ -332,7 +420,7 @@ func _run() -> void:
+ 		await physics_frame
+ 		pt += Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS)
+ 	print("  HFL-COST INFO: float tick + support_count %.1f usec per call (on=%s); physics frame parked, seated, mean %.3f ms over 300 ticks" % [per, str(HFL.on()), pt / 300.0 * 1000.0])
+-	# HFL-TAKEOFF: Space from floating parked
++	# HFL-TAKEOFF: Space from floating parked (the EXIT row left it parked on the spot)
+ 	var y0: float = (c as Node3D).global_position.y
+ 	var peak := y0
+ 	var went_flight := false
+@@ -346,6 +434,7 @@ func _run() -> void:
+ 		if String(c.flight_state) == "flight":
+ 			went_flight = true
+ 	_judge("HFL-TAKEOFF", went_flight and peak - y0 >= 3.5, "Space: rose %.1f m, flight %s (state %s)" % [peak - y0, str(went_flight), String(c.flight_state)])
++	await _to_spot(c, "LAND")   # over the checked ground again (the TAKEOFF row left it flying)
+ 	# HFL-LAND: level 30 m up at 40 m/s, Space
+ 	_let_go(c, 30.0, -(c as Node3D).global_basis.z * 40.0, 0.2)
+ 	c.set("plane_speed", 40.0)
+@@ -382,6 +471,7 @@ func _run() -> void:
+ 		r70 = await _press(c, 30.0, 70.0)
+ 	var ok70: bool = float(r70[0]) >= 40.0 or bool(r70[1])
+ 	_judge("HFL-PRESS", ok20 and ok70, "falling 20 m/s: hit closing %.1f m/s, blown up %s, caught before the hit %s, hull %.0f -> %.0f %%; 70 m/s: closing %.1f, blown up %s, hull -> %.0f %%" % [float(r20[0]), str(r20[1]), str(r20[2]), hp0, float(r20[3]), float(r70[0]), str(r70[1]), float(r70[3])])
++	print("HAWKFLOAT focus/pause unpauses during the run: %d" % _focus_unpauses)
+ 	var ks: Array = fails.keys()
+ 	if not HFL.on():
+ 		var want_red := ["HFL-NOFEET", "HFL-PAD", "HFL-SETTLE", "HFL-PULSE", "HFL-LIGHTS"]
