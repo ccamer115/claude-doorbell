@@ -1,0 +1,99 @@
+diff --git a/tests/v70cc1/b6_fakeproxy.gd b/tests/v70cc1/b6_fakeproxy.gd
+new file mode 100644
+index 00000000..61a4b5fb
+--- /dev/null
++++ b/tests/v70cc1/b6_fakeproxy.gd
+@@ -0,0 +1,4 @@
++## b6_ownstrike_6f gauge: a joiner proxy body (team). Fiction: a video game.
++extends CharacterBody3D
++
++var team := "unsc"
+diff --git a/tests/v70cc1/b6_ownstrike_6f.gd b/tests/v70cc1/b6_ownstrike_6f.gd
+new file mode 100644
+index 00000000..9145d340
+--- /dev/null
++++ b/tests/v70cc1/b6_ownstrike_6f.gd
+@@ -0,0 +1,83 @@
++## L8 v2 (refill 19 add-on): V2_b's B6 gap ("a joiner killed by its OWN orbital strike at full host hp is refused") on cut + Step 6f + V2_b v2.
++## With 6f-7b the joiner's strike runs on the HOST (SURV OP_STRIKE 14; the joiner's own _hurt returns at once) and 6f-6's Damage.splash puts the
++## burst on the joiners' proxies -> world.on_proxy_hit -> respawnproof.note_hit. So the joiner's own strike now marks it on the host, and its
++## T_RESPAWN is taken. Fiction: a video game. Test code only.
++##   godot --headless --path . -s res://tests/v70cc1/b6_ownstrike_6f.gd      PASS = "B6F PASS"
++## Arms: HIT  the joiner's own missile at 10 m: host hp record falls, rp_hurt set, refuse_why = "" (taken)
++##       KILL the joiner's own missile at 1 m (lethal): the host's death path runs (hp back to full, deaths 1), refuse_why = "" (taken)
++##       CTRL no strike, full hp: refused (V2_b still refuses a free respawn)
++##       WIRE strike/node.gd _hurt returns on a joiner and calls Damage.splash with the strike's falloff
++## Red: REACH_RESPAWNPROOF_V70=on with REACH_NET_V67=off (Damage.splash is host-only: nothing marks the joiner = the pre-6f gap) -> HIT/KILL FAIL.
++extends SceneTree
++
++const D := preload("res://fps/combat/damage.gd")
++const Strike := preload("res://fps/v69/strike/strike.gd")
++const RP := preload("res://fps/v70/respawnproof/respawnproof.gd")
++var bad := 0
++
++
++class Dir:
++	extends Node
++	var by_id := {}
++
++
++func _row(id: String, ok: bool, msg: String) -> void:
++	if not ok:
++		bad += 1
++	print("B6F %-5s %s -> %s" % [id, msg, "PASS" if ok else "FAIL"])
++
++
++func _world():
++	var w = load("res://fps/v67/net/world.gd").new()
++	w.role = "host"
++	var game := Node3D.new()
++	root.add_child(game)
++	w.game = game
++	var dir := Dir.new()
++	game.add_child(dir)
++	w.proxy_dir = dir
++	var px := CharacterBody3D.new()
++	px.set_script(load("res://tests/v70cc1/b6_fakeproxy.gd"))
++	dir.add_child(px)
++	dir.by_id[3] = px
++	w.remotes[77] = {"name": "Friend", "net_id": 3, "hp": 100.0, "body": px}
++	load("res://fps/v67/net/boot.gd").world = w
++	return [w, px, game]
++
++
++func _strike(at: Vector3) -> int:
++	return D.splash(null, at, Strike.tnum("missile", "radius_m", 12.0), func(dj: float, _c: Vector3) -> float: return Strike.damage_at("missile", dj), -2003, "", false)
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	await process_frame
++	OS.set_environment("REACH_RESPAWNPROOF_V70", "on")
++	if OS.get_environment("REACH_NET_V67") == "":
++		OS.set_environment("REACH_NET_V67", "host")
++	# HIT
++	var a = _world()
++	var r: Dictionary = a[0].remotes[77]
++	var n := _strike((a[1] as Node3D).global_position + Vector3(10, 1, 0))
++	var why: String = RP.refuse_why(r)
++	_row("HIT", n == 1 and float(r.hp) < 100.0 and r.has("rp_hurt_ms") and why == "", "own missile at 10 m: hits %d, host hp %.1f, rp_hurt %s, refuse_why '%s'" % [n, float(r.hp), str(r.has("rp_hurt_ms")), why])
++	(a[2] as Node).queue_free()
++	# KILL
++	var b = _world()
++	var r2: Dictionary = b[0].remotes[77]
++	var n2 := _strike((b[1] as Node3D).global_position + Vector3(1, 1, 0))
++	var why2: String = RP.refuse_why(r2)
++	_row("KILL", n2 == 1 and int(r2.get("deaths", 0)) == 1 and r2.has("rp_hurt_ms") and why2 == "", "own missile at 1 m: hits %d, deaths %d, hp now %.0f, refuse_why '%s'" % [n2, int(r2.get("deaths", 0)), float(r2.hp), why2])
++	(b[2] as Node).queue_free()
++	# CTRL
++	var c = _world()
++	var why3: String = RP.refuse_why(c[0].remotes[77])
++	_row("CTRL", why3 != "", "no strike, full hp: refuse_why '%s' (want refused)" % why3)
++	(c[2] as Node).queue_free()
++	var src := FileAccess.get_file_as_string("res://fps/v69/strike/node.gd")
++	_row("WIRE", src.contains("if preload(\"res://fps/combat/damage.gd\").joiner():\n\t\treturn") and src.contains("damage.gd\").splash(game, at, R, func(dj: float, _c: Vector3) -> float: return Strike.damage_at(k, dj), int(src.id)"), "strike _hurt: joiner draws only; host splashes joiners")
++	print("B6F %s (%d bad) net '%s'" % ["PASS" if bad == 0 else "FAIL", bad, OS.get_environment("REACH_NET_V67")])
++	quit(0 if bad == 0 else 1)

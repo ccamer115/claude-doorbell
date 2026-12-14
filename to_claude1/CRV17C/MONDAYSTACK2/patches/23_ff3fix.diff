@@ -1,0 +1,717 @@
+diff --git a/data/v70/ff3fix.json b/data/v70/ff3fix.json
+new file mode 100644
+index 00000000..2ac8e598
+--- /dev/null
++++ b/data/v70/ff3fix.json
+@@ -0,0 +1,12 @@
++{
++ "_comment": "CRV17C FF3 (REFILL 31, Claude2 cloud, 13 Dec 2026): ff3fix_v70. Second red-team of the Monday hit/credit stack (6f L8 v2 + killfeednet + killcredit + EE1 + ff1fix + seatrole + driveseq + o2hit) against LEGIT play. Two legit refusals that o2hit_v70 adds (both work with o2hit off): (1) the G17 chin GUNNER chair (chingunner_v70, a rider seat whose role begins 'troop_gunner') fires the craft's own chin gun (craft_* rounds), but o2hit's craft rule takes only the craft's DRIVER, so a joiner gunner's rounds on soldiers are all refused 'o2 not flying a craft'; (2) rounds a joiner pilot fired just before moving to another seat of the same craft are refused (o2hit reads the live seat; airclaim's M1 recent-seat rule only covers 'no live seat'). (2b) a joiner who bails out of any vehicle and throws a grenade within 6 s is refused 'o2 a grenade from a seat' (airclaim.seat_of hands back the seat just left). Plus one hardening both arms share: (3) the host applies the same T_HIT claim (same seq and time) again and again (a modded client's replay); a legit joiner never repeats one. Reader fps/v70/ff3fix/ff3fix.gd. Default ON; env REACH_FF3FIX_V70=on|off wins, =off is the red (the stack as delivered). Fiction: a video game.",
++ "flags": {
++  "ff3fix_v70": true
++ },
++ "values": {
++  "gunner_chair_prefix": "troop_gunner",
++  "recent_pilot_ok": 1.0,
++  "dedupe_keep": 512,
++  "_doc": "gunner_chair_prefix: chingunner_v70's chair roles (troop_gunner on the Trebuchet, troop_gunner_chin on the Drawbridge / Crossbow); door gunners and other troop seats stay refused. recent_pilot_ok: o2hit's craft rule falls back to airclaim's recent seat (the one left within recent_seat_s, 6 s) when that was the DRIVER of the same craft. dedupe_keep: per joiner, the last N (seq, host ms) claim keys remembered."
++ }
++}
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 8c9724bf..21852c02 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -1397,6 +1397,11 @@ func _host_hit(from: int, sb) -> void:
+ 		"dmg": float(sb.u16()) / 10.0, "gun": sb.utf8(NET_STR_MAX), "peer": from}
+ 	if not sb.ok:
+ 		return      # Step 5.1: a claim cut short is no claim (not counted, not rate-limited, not logged)
++	var rp: String = load("res://fps/v70/ff3fix/ff3fix.gd").replay(r, c)   # CRV17C FF3 (ff3fix_v70): the same claim twice is refused (off: "")
++	if rp != "":
++		hits_in[rp] = int(hits_in.get(rp, 0)) + 1
++		hit_log.append([rp, c])
++		return
+ 	var o2: bool = load("res://fps/v70/o2hit/o2hit.gd").claims(c)   # CRV17C REFILL 25 (o2hit_v70): a grenade / shell / craft round judged by its kind (off: false, the rifle rule)
+ 	var why := _o2_check(r, c) if o2 else _hit_check(r, c)
+ 	var victim = _soldier_by_nid(int(c.nid))
+diff --git a/fps/v70/ff3fix/ff3fix.gd b/fps/v70/ff3fix/ff3fix.gd
+new file mode 100644
+index 00000000..89d1473b
+--- /dev/null
++++ b/fps/v70/ff3fix/ff3fix.gd
+@@ -0,0 +1,75 @@
++## CRV17C FF3 (REFILL 31): ff3fix_v70 (data/v70/ff3fix.json, default ON; env REACH_FF3FIX_V70=on|off wins). Fiction: a video game.
++##   craft_seat_ok  o2hit's craft-round rule: the craft's driver (as o2hit), or its chin GUNNER chair (G17 chingunner_v70, role troop_gunner*),
++##                  or the driver seat of the same craft left within airclaim's recent window (rounds still in the air after a seat swap)
++##   grenade_after_seat  o2hit's grenade rule: a seat left within that window does not count as "a grenade from a seat" (bail out, throw)
++##   replay         world._host_hit: the same claim (seq + host ms) from the same joiner a second time is refused
++extends RefCounted
++
++const PATH := "res://data/v70/ff3fix.json"
++static var _d := {}
++static var stats := {"gunner_chair": 0, "recent_pilot": 0, "replay": 0}
++
++
++static func _data() -> Dictionary:
++	if _d.is_empty():
++		var t := FileAccess.get_file_as_string(PATH)
++		var p = JSON.parse_string(t) if t != "" else null
++		_d = p if p is Dictionary else {"flags": {}, "values": {}}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_FF3FIX_V70").strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get("ff3fix_v70", false))
++
++
++static func val(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++## o2hit.check, craft rounds: may seat `s` (airclaim.seat_of) fire this craft's gun? (off: the driver only, o2hit as delivered)
++static func craft_seat_ok(s: Dictionary, from: int) -> bool:
++	var role := String(s.get("role", ""))
++	if role == "driver":
++		return true
++	if not on():
++		return false
++	if role.begins_with(String(val("gunner_chair_prefix", "troop_gunner"))):
++		stats.gunner_chair = int(stats.gunner_chair) + 1
++		return true
++	if float(val("recent_pilot_ok", 1.0)) > 0.0 and not bool(s.get("recent", false)):
++		var r: Dictionary = load("res://fps/v70/airclaim/airclaim.gd").recent_of(from)
++		if not r.is_empty() and String(r.role) == "driver" and r.v == s.get("v"):
++			stats.recent_pilot = int(stats.recent_pilot) + 1
++			return true
++	return false
++
++
++## o2hit.check, grenades: a joiner who LEFT a seat within airclaim's recent window (seat_of hands back that seat) throws on foot (off: refused)
++static func grenade_after_seat(s: Dictionary) -> bool:
++	if not on() or not bool(s.get("recent", false)):
++		return false
++	stats.grenade_after_seat = int(stats.get("grenade_after_seat", 0)) + 1
++	return true
++
++
++## world._host_hit: "" = new claim; "replayed claim" = this joiner sent this exact claim before (off: never refused)
++static func replay(r: Dictionary, c: Dictionary) -> String:
++	if not on():
++		return ""
++	var key := "%d|%d" % [int(c.seq), int(c.ms)]
++	var seen = r.get("ff3_seen")
++	if not (seen is Dictionary):
++		seen = {}
++		r["ff3_seen"] = seen
++	if (seen as Dictionary).has(key):
++		stats.replay = int(stats.replay) + 1
++		return "replayed claim"
++	seen[key] = true
++	if (seen as Dictionary).size() > int(val("dedupe_keep", 512)):
++		(seen as Dictionary).erase((seen as Dictionary).keys()[0])
++	return ""
+diff --git a/fps/v70/o2hit/o2hit.gd b/fps/v70/o2hit/o2hit.gd
+index c0214084..df46fc0b 100644
+--- a/fps/v70/o2hit/o2hit.gd
++++ b/fps/v70/o2hit/o2hit.gd
+@@ -119,14 +119,14 @@ static func check(c: Dictionary, me: Vector3, tg: Vector3, seat, now: int) -> St
+ 			return "o2 no shell gun in that seat"
+ 		where = (v as Node3D).global_position
+ 	elif String(k.get("seat", "")) == "pilot":
+-		if s.is_empty() or not is_instance_valid(v) or not load("res://fps/v66/crash/airdmg.gd").is_craft(v) or String(s.get("role", "")) != "driver":
++		if s.is_empty() or not is_instance_valid(v) or not load("res://fps/v66/crash/airdmg.gd").is_craft(v) or not load("res://fps/v70/ff3fix/ff3fix.gd").craft_seat_ok(s, from):   # CRV17C FF3 (ff3fix_v70): + the chin GUNNER chair, + the pilot seat just left (off: the driver only)
+ 			return "o2 not flying a craft"
+ 		where = (v as Node3D).global_position
+ 		var vel = v.get("velocity")
+ 		var lead := float(k.get("craft_lead_s", 0.75)) * ((vel as Vector3).length() if vel is Vector3 else 0.0)
+ 		if o.distance_to(where) > float(k.get("craft_tol_m", 25.0)) + lead:
+ 			return "o2 not from the craft"
+-	elif not s.is_empty():
++	elif not s.is_empty() and not load("res://fps/v70/ff3fix/ff3fix.gd").grenade_after_seat(s):   # CRV17C FF3 (ff3fix_v70): a seat LEFT within 6 s is not a seat (off: refused)
+ 		return "o2 a grenade from a seat"
+ 	var reach_from: Vector3 = e if String(k.get("seat", "")) == "pilot" else where   # a craft round: its flight o -> e; a burst: from the thrower / the gun
+ 	if o.distance_to(reach_from) > float(k.get("reach_m", 70.0)):
+diff --git a/tests/v70ff3/g_ff3.gd b/tests/v70ff3/g_ff3.gd
+new file mode 100644
+index 00000000..aeb546c3
+--- /dev/null
++++ b/tests/v70ff3/g_ff3.gd
+@@ -0,0 +1,575 @@
++## CRV17C FF3 (REFILL 31): second independent red-team of the Monday hit/credit items on ONE stacked tree
++## (6f L8v2 Monday + killfeednet + killcredit AFTER_6F + EE1_ALL + ff1fix + seatrole + driveseq + o2hit, hand-merged where needed).
++## Joiner half = the REAL code: a proxy soldier's take_damage -> REAL DamageF6.soldier_hit/apply (6f-7 door) -> REAL client_world.emit -> send_hit
++## (caught). Host half = those claims as T_HIT bytes -> REAL world.gd _host_hit (_hit_check / o2hit / hitbudget / killcredit / pay_id) -> host soldier.
++## Real time (the host's checks read Time.get_ticks_msec): lag rows wait for real. Stand-ins: soldiers, craft, tank, the vehicle table (no art in the cloud).
++## Run: godot --headless --path . -s res://tests/v70ff3/g_ff3.gd -- on|off|fix
++##   on  = every new switch ON (o2hit and killcredit forced on: both are OFF in data on Monday)
++##   off = every new switch OFF (6f has no switch: it stays) = the Monday tree without these items
++##   fix = on + ff3fix_v70
++## Verdict: "FF3GAUGE <arm> legit_bad=<n> attacks_through=<n> rows=<n>". Fiction: a video game.
++extends SceneTree
++
++const SOLDIER := """extends Node3D
++var id := 0
++var alive := true
++var team := "cov"
++var hp := 100.0
++var director
++var net_proxy := false
++var taken := 0.0
++var log := []
++func chest_pos() -> Vector3:
++	return global_position + Vector3.UP * 1.1
++func take_damage(amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = "", shot_id: int = -1) -> float:
++	if net_proxy:
++		return float(load("res://fps/combat/damage.gd").soldier_hit(self, amount, part, from_pos, shooter_id, gun, shot_id))
++	return _apply_damage_6f(amount, part, from_pos, shooter_id, gun, shot_id)
++func _apply_damage_6f(amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = "", shot_id: int = -1) -> float:
++	if not alive:
++		return 0.0
++	if net_proxy:
++		if director != null:
++			director.emit(shooter_id, "hit", {"victim": id, "part": part, "shot": shot_id, "dmg": amount, "gun": gun})
++		return amount
++	taken += amount
++	hp -= amount
++	var P = load("res://fps/points/points.gd")
++	var killed := hp <= 0.0
++	if killed:
++		alive = false
++	log.append({"dmg": amount, "shooter": shooter_id, "seat": String(P.shooter_seat), "books": int(load("res://fps/combat/damage.gd").pay_id(shooter_id)), "kill": killed})
++	return amount
++"""
++
++const ENVS := ["HITBUDGET", "SMALLBUDGET", "BLASTBUDGET", "SEATGUN", "SALVOBANK", "DRIVEPACE", "INPUTFLOOD", "CHATRATE", "RENAMELOCK",
++	"FF1FIX", "SEATROLE", "DRIVESEQ", "O2HIT", "KILLCREDIT", "KILLFEEDNET"]
++
++var arm := "on"
++var legit_bad := 0
++var atk_bad := 0
++var nrows := 0
++var jw
++var cw
++var hw
++var hgame
++var jgame
++var vn
++var nid_next := 100
++const PEERS := [4242, 4243, 4244]
++var out := []
++
++
++func mk(src: String):
++	var s := GDScript.new()
++	s.source_code = src
++	s.reload()
++	return s.new()
++
++
++func _init() -> void:
++	var a := OS.get_cmdline_user_args()
++	arm = String(a[0]) if a.size() > 0 else "on"
++	for e in ENVS:
++		OS.set_environment("REACH_%s_V70" % e, "off" if arm == "off" else "on")
++	OS.set_environment("REACH_AIRCLAIM_V70", "on")
++	OS.set_environment("REACH_FF3FIX_V70", "on" if arm == "fix" else "off")
++	process_frame.connect(_go, CONNECT_ONE_SHOT)
++
++
++func _go() -> void:
++	jw = mk("extends Node\nvar sent := []\nfunc send_hit(t, part, dmg, gun, shot):\n\tsent.append({\"nid\": t, \"part\": part, \"dmg\": dmg, \"gun\": gun, \"shot\": shot, \"peer\": -1})\n")
++	get_root().add_child(jw)
++	load("res://fps/v67/net/boot.gd").world = jw
++	cw = load("res://fps/v67/net/client_world.gd").new()
++	get_root().add_child(cw)
++	cw.host_side = false
++	jgame = mk("extends Node3D\nvar soldiers\nvar player\nvar possession\n")
++	get_root().add_child(jgame)
++	jgame.soldiers = cw
++	jgame.player = Node3D.new()
++	jgame.add_child(jgame.player)
++	jgame.possession = mk("extends Node\nvar seat\n")
++	jgame.add_child(jgame.possession)
++	cw.game = jgame
++	hgame = mk("extends Node3D\nvar soldiers\n")
++	get_root().add_child(hgame)
++	hgame.soldiers = mk("extends Node\nvar soldiers := []\nvar stats := {}\n")
++	hgame.add_child(hgame.soldiers)
++	hw = load("res://fps/v67/net/world.gd").new()
++	hw.game = hgame
++	for k in PEERS.size():
++		add_peer(PEERS[k], 5 + k)
++	vn = mk("extends Node\nvar list := []\nvar seats := {}\nvar drive := {}\nvar riders := {}\n")
++	get_root().add_child(vn)
++	load("res://fps/v67/vehnet/vehnet.gd").node = vn
++	await process_frame
++	await rows()
++	var f := FileAccess.open(OS.get_environment("FF3_OUT") if OS.get_environment("FF3_OUT") != "" else "user://ff3_%s.txt" % arm, FileAccess.WRITE)
++	if f != null:
++		f.store_string("\n".join(out) + "\n")
++	print("FF3GAUGE %s legit_bad=%d attacks_through=%d rows=%d" % [arm, legit_bad, atk_bad, nrows])
++	quit(0)
++
++
++func add_peer(pid: int, nid: int) -> void:
++	var body := Node3D.new()
++	hgame.add_child(body)
++	hw.remotes[pid] = {"name": "Friend%d" % nid, "net_id": nid, "body": body, "hit_t": [], "q": []}
++	hw.spawned[nid] = {"team": "unsc"}
++
++
++func soldier(p: Vector3, hp := 100.0) -> Array:
++	nid_next += 1
++	var j = mk(SOLDIER)
++	jgame.add_child(j)
++	j.global_position = p
++	j.id = nid_next
++	j.director = cw
++	j.net_proxy = true
++	j.hp = hp
++	cw.by_id[nid_next] = j
++	var h = mk(SOLDIER)
++	hgame.add_child(h)
++	h.global_position = p
++	h.id = nid_next
++	h.hp = hp
++	hgame.soldiers.soldiers.append(h)
++	hw.ids[h.get_instance_id()] = nid_next
++	return [j, h]
++
++
++func shooter_at(pid: int, p: Vector3, seat, role := "driver", rider := false) -> void:
++	(hw.remotes[pid].body as Node3D).global_position = p
++	jgame.player.global_position = p
++	jgame.possession.seat = seat
++	for d in [vn.seats, vn.riders]:
++		for k in (d as Dictionary).keys():
++			if int(d[k].peer) == pid:
++				d.erase(k)
++	if seat != null:
++		var i: int = vn.list.find(seat)
++		if i < 0:
++			vn.list.append(seat)
++			i = vn.list.size() - 1
++		if rider:
++			vn.riders["%d:%s" % [i, role]] = {"peer": pid, "i": i, "role": role}
++		else:
++			vn.seats[i] = {"peer": pid, "role": role, "rq": 1}
++	(hw.remotes[pid].hit_t as Array).clear()
++
++
++## joiner side (REACH_NET_V67=join): run `work`, then tag every caught claim with the peer
++func joiner(pid: int, work: Callable) -> void:
++	OS.set_environment("REACH_NET_V67", "join")
++	var n0: int = (jw.sent as Array).size()
++	await work.call()
++	OS.set_environment("REACH_NET_V67", "host")
++	for k in range(n0, (jw.sent as Array).size()):
++		if int(jw.sent[k].peer) < 0:
++			jw.sent[k].peer = pid
++
++
++func bytes_of(h: Dictionary, seq: int, ms: int) -> Object:
++	var b := StreamPeerBuffer.new()
++	b.put_u32(seq)
++	b.put_u32(ms)
++	b.put_u16(int(h.nid))
++	b.put_utf8_string(String(h.part))
++	var o: Vector3 = (h.shot as Dictionary).get("origin", Vector3.ZERO)
++	var e: Vector3 = (h.shot as Dictionary).get("end", Vector3.ZERO)
++	for c in [o.x, o.y, o.z, e.x, e.y, e.z]:
++		b.put_32(int(roundf(c * 100.0)))
++	b.put_u16(clampi(int(roundf(float(h.dmg) * 10.0)), 0, 65535))
++	b.put_utf8_string(String(h.gun))
++	b.seek(0)
++	return load("res://fps/v67/net/safe_buf.gd").new(b)
++
++
++var seq := 0
++## host side: every caught claim -> _host_hit. Returns [applied, refused, dmg taken, first refusal]
++func deliver(claims: Array = []) -> Array:
++	OS.set_environment("REACH_NET_V67", "host")
++	if claims.is_empty():
++		claims = (jw.sent as Array).duplicate()
++		jw.sent.clear()
++	var res := [0, 0, 0.0, ""]
++	var before := taken_all()
++	for h in claims:
++		seq += 1
++		var n0 := int(hw.hits_in.applied)
++		hw._host_hit(int(h.peer), bytes_of(h, int(h.get("seq", seq)), int(h.get("ms", hw.now_ms()))))
++		if int(hw.hits_in.applied) > n0:
++			res[0] += 1
++		else:
++			res[1] += 1
++			if String(res[3]) == "":
++				res[3] = String((hw.hit_log.back() as Array)[0]) if not (hw.hit_log as Array).is_empty() else "?"
++	res[2] = taken_all() - before
++	return res
++
++
++func taken_all() -> float:
++	var t := 0.0
++	for s in hgame.soldiers.soldiers:
++		t += float(s.taken)
++	return t
++
++
++func row(kind: String, name: String, ok: bool, detail: String) -> void:
++	nrows += 1
++	var tag := ""
++	if kind == "old":   # an old rule both arms share (outside these items): listed, not counted
++		tag = "ok  " if ok else "old-cut"
++	elif kind == "legit":
++		tag = "ok  " if ok else "FAIL"
++		if not ok:
++			legit_bad += 1
++	else:
++		tag = "held" if ok else "THROUGH"
++		if not ok:
++			atk_bad += 1
++	var line := "FF3ROW %-6s %-58s %-7s %s" % [kind, name, tag, detail]
++	print(line)
++	out.append(line)
++
++
++func legit_dmg(name: String, r: Array, want: float, extra := "") -> void:
++	var ok := int(r[1]) == 0 and absf(float(r[2]) - want) < 0.5
++	row("legit", name, ok, "applied %d refused %d, dmg %.0f of %.0f%s%s" % [int(r[0]), int(r[1]), float(r[2]), want, " (" + String(r[3]) + ")" if String(r[3]) != "" else "", extra])
++
++
++func credit_of(h) -> String:
++	for e in (h.log as Array):
++		if bool(e.kill):
++			return "seat '%s' books %d" % [String(e.seat), int(e.books)]
++	return "no kill"
++
++
++func want_seat(pid: int) -> String:
++	return "seat 'net:%d' books %d" % [pid, -2000 - int(hw.remotes[pid].net_id)] if arm != "off" else "seat '' books -1000"
++
++
++func rows() -> void:
++	var L2 = load("res://fps/v66/l2feel/loader.gd")
++	var O2 = load("res://fps/v70/o2hit/o2hit.gd")
++	var P0: int = PEERS[0]
++	var P1: int = PEERS[1]
++	# =========================================================================================== weapons (joiner kills)
++	shooter_at(P0, Vector3.ZERO, null)
++	var s1 := soldier(Vector3(30.0, 0.0, 0.0))
++	await joiner(P0, func():
++		for k in 9:
++			cw._shot = {"origin": Vector3(0.0, 1.6, 0.0), "end": (s1[0].chest_pos() as Vector3), "t": Time.get_ticks_msec()}
++			s1[0].take_damage(12.0, "torso", Vector3.ZERO, -1000, "player_assault_rifle"))
++	var r := deliver()
++	legit_dmg("W1 AR 9 rounds on one soldier (kill at 100)", r, 108.0, ", kill credit " + credit_of(s1[1]))
++	row("legit", "K1 W1's kill pays the joiner who fired", credit_of(s1[1]) == want_seat(P0), credit_of(s1[1]) + " want " + want_seat(P0))
++	await process_frame
++	# frag on 1 (kill) and frag on 6 (arms_v58 _explode's order: note, then take_damage per soldier)
++	shooter_at(P0, Vector3.ZERO, null)
++	var fb := Vector3(12.0, 0.3, 0.0)
++	var f1 := soldier(fb + Vector3(0.5, -0.3, 0.0))
++	await joiner(P0, func():
++		O2.note("grenade_frag", fb, fb)
++		f1[0].take_damage(140.0 * lerpf(1.0, 0.25, (f1[0].chest_pos() as Vector3).distance_to(fb) / 7.0), "torso", fb, -1000, "grenade_frag"))
++	var w2 := 140.0 * lerpf(1.0, 0.25, (f1[0].chest_pos() as Vector3).distance_to(fb) / 7.0)
++	r = deliver()
++	legit_dmg("W2 frag at one soldier's feet", r, w2, ", kill credit " + credit_of(f1[1]))
++	row("legit", "K2 frag kill pays the thrower", credit_of(f1[1]) == want_seat(P0), credit_of(f1[1]))
++	await create_timer(2.1).timeout   # one burst token back (0.5/s)
++	var fb6 := Vector3(-20.0, 0.3, 5.0)
++	var six := []
++	for k in 6:
++		six.append(soldier(fb6 + Vector3(cos(k) * (1.0 + 0.9 * k), -0.3, sin(k) * (1.0 + 0.9 * k)), 400.0))
++	var want6 := 0.0
++	for v in six:
++		want6 += 140.0 * lerpf(1.0, 0.25, (v[0].chest_pos() as Vector3).distance_to(fb6) / 7.0)
++	await joiner(P0, func():
++		O2.note("grenade_frag", fb6, fb6)
++		for v in six:
++			v[0].take_damage(140.0 * lerpf(1.0, 0.25, (v[0].chest_pos() as Vector3).distance_to(fb6) / 7.0), "torso", fb6, -1000, "grenade_frag"))
++	legit_dmg("W3 frag into 6 soldiers 1-5.5 m out", deliver(), want6)
++	await create_timer(2.1).timeout
++	# plasma stuck to one + 2 around
++	var pb := Vector3(15.0, 1.1, 5.0)
++	var pl := [soldier(pb - Vector3.UP * 1.1, 400.0), soldier(pb + Vector3(2.5, -1.1, 0.0), 400.0), soldier(pb + Vector3(0.0, -1.1, 3.5), 400.0)]
++	var pw := 0.0
++	var amts := []
++	for k in pl.size():
++		var a := 110.0 * lerpf(1.0, 0.25, (pl[k][0].chest_pos() as Vector3).distance_to(pb) / 5.0) + (80.0 if k == 0 else 0.0)
++		amts.append(a)
++		pw += a
++	await joiner(P0, func():
++		O2.note("grenade_plasma", pb, pb)
++		for k in pl.size():
++			pl[k][0].take_damage(amts[k], "torso", pb, -1000, "grenade_plasma"))
++	legit_dmg("W4 plasma stuck to one (190) + 2 around", deliver(), pw)
++	# tank shell: 2 in the kill zone (400) + 6 splash, from the Scorpion DRIVER seat (its shell gun)
++	var tank = mk("extends Node3D\nvar role := \"driver\"\nvar rounds_cfg := {\"vd_damage\": 150.0, \"inner\": 0.45}\nvar actor_id := \"scorpion\"\nvar guns := {\"rate\": 0.4}\nfunc _tid():\n\treturn \"scorpion\"\n")
++	get_root().add_child(tank)
++	shooter_at(P0, Vector3.ZERO, tank)
++	var sb := Vector3(150.0, 0.2, 10.0)
++	var sq := []
++	var sw := 0.0
++	for k in 8:
++		var rr := 1.0 + 1.3 * k
++		sq.append(soldier(sb + Vector3(cos(k * 0.8) * rr, -0.2, sin(k * 0.8) * rr), 500.0))
++	var sd := []
++	for v in sq:
++		var d := (v[0].global_position as Vector3).distance_to(sb)
++		var dmg := 400.0 if d <= 5.4 else 180.0 * lerpf(1.0, 0.15, clampf((d - 5.4) / (10.0 - 5.4), 0.0, 1.0))
++		sd.append(dmg)
++		sw += dmg
++	await joiner(P0, func():
++		for k in sq.size():
++			L2.hurt_soldier(jgame, mkcol(sq[k][0]), sb, sd[k], "tank_shell"))
++	legit_dmg("W5 Scorpion shell into 8 (2 at 400, 6 splash)", deliver(), sw)
++	# Longsword pilot strafing 20 rounds at 10/s + one 65 bolt
++	var craft = mk("extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"longsword\"\n")
++	get_root().add_child(craft)
++	craft.global_position = Vector3(0.0, 80.0, 0.0)
++	craft.velocity = Vector3(90.0, 0.0, 0.0)
++	shooter_at(P0, Vector3(0.0, 80.0, 0.0), craft)
++	var tg := soldier(Vector3(260.0, 0.0, 30.0), 2000.0)
++	var cwant := 0.0
++	for k in 20:
++		await joiner(P0, func(): L2.hurt_soldier(jgame, mkcol(tg[0]), tg[0].chest_pos(), 35.0, "craft_longsword"))
++		cwant += 35.0
++		await create_timer(0.1).timeout
++	await joiner(P0, func(): L2.hurt_soldier(jgame, mkcol(tg[0]), tg[0].chest_pos(), 65.0, "craft_bolt"))
++	cwant += 65.0
++	legit_dmg("W6 Longsword PILOT 20 rounds + a 65 bolt on soldiers", deliver(), cwant)
++	# G17 chingunner_v70: a joiner in the Drawbridge's GUNNER chair (a rider seat 'troop_gunner_chin') fires the chin gun (craftguns rounds, craft_pelican)
++	var pel = mk("extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"pelican\"\n")
++	get_root().add_child(pel)
++	pel.global_position = Vector3(0.0, 40.0, 100.0)
++	shooter_at(P1, Vector3(0.0, 40.0, 100.0), pel, "troop_gunner_chin", true)
++	var tg2 := soldier(Vector3(90.0, 0.0, 160.0), 2000.0)
++	var cw2 := 0.0
++	for k in 15:
++		await joiner(P1, func(): L2.hurt_soldier(jgame, mkcol(tg2[0]), tg2[0].chest_pos(), 30.0, "craft_pelican"))
++		cw2 += 30.0
++		await create_timer(0.1).timeout
++	legit_dmg("W7 chin GUNNER (rider troop_gunner_chin, G17 chingun) 15 rounds", deliver(), cw2)
++	# =========================================================================================== credit both ways
++	var hk := soldier(Vector3(40.0, 0.0, -40.0))
++	OS.set_environment("REACH_NET_V67", "host")
++	hk[1].take_damage(100.0, "torso", Vector3.ZERO, -1000, "player_assault_rifle")   # the host's own round
++	row("legit", "K3 the host's own kill pays the host", credit_of(hk[1]) == "seat '' books -1000", credit_of(hk[1]))
++	shooter_at(P0, Vector3.ZERO, null)
++	shooter_at(P1, Vector3(5.0, 0.0, 0.0), null)
++	var sh := soldier(Vector3(30.0, 0.0, 10.0))
++	await joiner(P0, func():
++		for k in 5:
++			cw._shot = {"origin": Vector3(0.0, 1.6, 0.0), "end": (sh[0].chest_pos() as Vector3), "t": Time.get_ticks_msec()}
++			sh[0].take_damage(12.0, "torso", Vector3.ZERO, -1000, "player_assault_rifle"))
++	await joiner(P1, func():
++		for k in 4:
++			cw._shot = {"origin": Vector3(5.0, 1.6, 0.0), "end": (sh[0].chest_pos() as Vector3), "t": Time.get_ticks_msec()}
++			sh[0].take_damage(12.0, "torso", Vector3(5.0, 0.0, 0.0), -1000, "player_assault_rifle"))
++	deliver()
++	row("legit", "K4 two joiners on one soldier: the finisher gets it", credit_of(sh[1]) == want_seat(P1), credit_of(sh[1]) + " want " + want_seat(P1))
++	# =========================================================================================== kill feed names, hit markers
++	var KF = load("res://fps/v70/killfeednet/killfeednet.gd")
++	load("res://fps/v67/net/boot.gd").world = hw
++	var jk: Array = KF.joiner_killer(-2000 - int(hw.remotes[P1].net_id))
++	row("legit" if arm != "off" else "old", "F1 host feed names the joiner who killed (not '?')", jk.size() == 2 and String(jk[0]) == String(hw.remotes[P1].name), "joiner_killer -> %s%s" % [str(jk), " (off: the feed shows '?', today)" if arm == "off" else ""])
++	var CK = load("res://fps/v68/crewfix/killcredit.gd")
++	var mk_j: bool = CK.player_gun(-2000 - int(hw.remotes[P1].net_id), "net_player_assault_rifle")
++	var mk_h: bool = CK.player_gun(-1000, "player_assault_rifle")
++	row("legit", "F2 hit marker / 'you killed': the host's own round yes, a joiner's no", mk_h and not mk_j, "host round %s, joiner round %s (the joiner draws its own marker locally)" % [str(mk_h), str(mk_j)])
++	var fb2 := StreamPeerBuffer.new()
++	fb2.put_u16(7); fb2.put_utf8_string("Friend7"); fb2.put_utf8_string("player"); fb2.put_utf8_string("Grunt"); fb2.put_utf8_string("cov")
++	fb2.seek(0)
++	var jwn = mk("extends Node\nvar my_net_id := 7\n")
++	get_root().add_child(jwn)
++	load("res://fps/v67/net/boot.gd").world = jwn
++	var n0: int = (KF.lines as Array).size()
++	KF.join_rx(load("res://fps/v67/net/safe_buf.gd").new(fb2))
++	var got: Array = (KF.lines as Array).back() if (KF.lines as Array).size() > n0 else []
++	row("legit" if arm != "off" else "old", "F3 the killer's own screen reads 'YOU'", got.size() > 0 and String(got[0]) == "YOU", "joiner line %s" % str(got))
++	load("res://fps/v67/net/boot.gd").world = jw
++	# =========================================================================================== 3 joiners, 100-250 ms + 5 % loss, a 2 s host hitch, then the burst
++	await lagrow("G1 3 joiners AR 6 s, jitter 100-250 ms + 5 % loss, 2 s hitch", "player_assault_rifle", 12.0, 0.115, 1)
++	await lagrow("G2 3 joiners shotgun 6 s (8 pellets), same wire", "player_shotgun", 7.0, 0.9, 8)
++	# =========================================================================================== seats, respawn, rejoin
++	shooter_at(P0, Vector3(0.0, 80.0, 0.0), craft)
++	var sw1 := soldier(Vector3(200.0, 0.0, 0.0), 2000.0)
++	for k in 5:
++		await joiner(P0, func(): L2.hurt_soldier(jgame, mkcol(sw1[0]), sw1[0].chest_pos(), 35.0, "craft_longsword"))
++	var flying: Array = (jw.sent as Array).duplicate()
++	jw.sent.clear()
++	load("res://fps/v70/airclaim/airclaim.gd").note_leave(vn, P0, vn.list.find(craft), "driver")   # the host notes the seat left (vehnet seat release / seatrole role change)
++	shooter_at(P0, Vector3(0.0, 80.0, 0.0), craft, "passenger", true)   # swapped seats; the 5 rounds land after (in flight / on the wire)
++	legit_dmg("S1 pilot fires 5 rounds then swaps to a passenger seat", deliver(flying), 175.0)
++	# S4: bail out of the Scorpion and throw a frag 2 s later (the host still remembers the seat left: airclaim recent_seat_s 6 s)
++	shooter_at(P0, Vector3(0.0, 0.0, -60.0), tank, "driver")
++	load("res://fps/v70/airclaim/airclaim.gd").note_leave(vn, P0, vn.list.find(tank), "driver")
++	shooter_at(P0, Vector3(3.0, 0.0, -60.0), null)
++	await create_timer(2.1).timeout
++	var bb := Vector3(15.0, 0.3, -60.0)
++	var bs := soldier(bb + Vector3(1.0, -0.3, 0.0), 400.0)
++	var bw := 140.0 * lerpf(1.0, 0.25, (bs[0].chest_pos() as Vector3).distance_to(bb) / 7.0)
++	await joiner(P0, func():
++		O2.note("grenade_frag", bb, bb)
++		bs[0].take_damage(bw, "torso", bb, -1000, "grenade_frag"))
++	legit_dmg("S4 bail out of the Scorpion, throw a frag 2 s later", deliver(), bw)
++	load("res://fps/v70/airclaim/airclaim.gd").recent.clear()
++	shooter_at(P0, Vector3.ZERO, null)
++	var rb := Vector3(14.0, 0.3, 0.0)
++	var rs := soldier(rb + Vector3(1.0, -0.3, 0.0), 400.0)
++	await create_timer(2.1).timeout
++	await joiner(P0, func():
++		O2.note("grenade_frag", rb, rb)
++		rs[0].take_damage(140.0 * lerpf(1.0, 0.25, (rs[0].chest_pos() as Vector3).distance_to(rb) / 7.0), "torso", rb, -1000, "grenade_frag"))
++	var late: Array = (jw.sent as Array).duplicate()
++	jw.sent.clear()
++	(hw.remotes[P0].body as Node3D).global_position = Vector3(300.0, 0.0, 300.0)   # killed, respawned at the base before the frag's burst reached the host
++	var rr2 := deliver(late)
++	row("old", "S2 frag bursts after its thrower died and respawned 400 m off", int(rr2[1]) == 0, "applied %d refused %d (%s) [both arms: same rule family]" % [int(rr2[0]), int(rr2[1]), String(rr2[3])])
++	# rejoin: P0 drops, comes back as a new peer id with the same net id slot taken anew
++	var P9 := 4299
++	add_peer(P9, 9)
++	shooter_at(P9, Vector3.ZERO, null)
++	var rj := soldier(Vector3(25.0, 0.0, 0.0))
++	await joiner(P9, func():
++		for k in 9:
++			cw._shot = {"origin": Vector3(0.0, 1.6, 0.0), "end": (rj[0].chest_pos() as Vector3), "t": Time.get_ticks_msec()}
++			rj[0].take_damage(12.0, "torso", Vector3.ZERO, -1000, "player_assault_rifle"))
++	r = deliver()
++	legit_dmg("S3 rejoined player (new peer) kills a soldier", r, 108.0, ", credit " + credit_of(rj[1]))
++	# =========================================================================================== modded client
++	shooter_at(P0, Vector3.ZERO, null)
++	var a1 := soldier(Vector3(30.0, 0.0, 0.0), 2000.0)
++	await joiner(P0, func():
++		cw._shot = {"origin": Vector3(28.0, 1.6, 0.0), "end": (a1[0].chest_pos() as Vector3), "t": Time.get_ticks_msec()}
++		a1[0].take_damage(12.0, "torso", Vector3.ZERO, -1000, "player_assault_rifle"))
++	r = deliver()
++	row("attack", "A1 forged origin: rifle round 'fired' 28 m from the body", int(r[0]) == 0, "applied %d (%s)" % [int(r[0]), String(r[3])])
++	await joiner(P0, func():
++		cw._shot = {"origin": Vector3(0.0, 1.6, 0.0), "end": (a1[0].chest_pos() as Vector3), "t": Time.get_ticks_msec()}
++		a1[0].take_damage(400.0, "torso", Vector3.ZERO, -1000, "player_assault_rifle"))
++	r = deliver()
++	row("attack", "A2 over-cap rifle claim 400", float(r[2]) <= 150.0, "applied %d dmg %.0f (%s)" % [int(r[0]), float(r[2]), String(r[3])])
++	await create_timer(2.1).timeout
++	var ab := Vector3(10.0, 0.3, 0.0)
++	var a3 := soldier(ab + Vector3(0.5, -0.3, 0.0), 2000.0)
++	await joiner(P0, func():
++		O2.note("grenade_frag", ab, ab)
++		a3[0].take_damage(500.0, "torso", ab, -1000, "grenade_frag"))
++	r = deliver()
++	row("attack", "A3 over-cap frag claim 500", float(r[2]) <= 140.0 + 0.5, "applied %d dmg %.0f (%s)" % [int(r[0]), float(r[2]), String(r[3])])
++	var a4 := soldier(Vector3(40.0, 0.0, 0.0), 2000.0)
++	await joiner(P0, func():
++		O2.note("tank_shell", a4[0].global_position, a4[0].global_position)
++		a4[0].take_damage(400.0, "torso", Vector3.ZERO, -1000, "tank_shell"))
++	r = deliver()
++	row("attack", "A4 role lie: shell kill 400 from a joiner on foot", float(r[2]) <= 150.0, "applied %d dmg %.0f (%s)" % [int(r[0]), float(r[2]), String(r[3])])
++	shooter_at(P0, Vector3.ZERO, tank, "passenger")
++	var a5 := soldier(Vector3(60.0, 0.0, 0.0), 2000.0)
++	await joiner(P0, func():
++		O2.note("tank_shell", a5[0].global_position, a5[0].global_position)
++		a5[0].take_damage(400.0, "torso", Vector3.ZERO, -1000, "tank_shell"))
++	r = deliver()
++	row("attack", "A5 role lie: Scorpion PASSENGER claims the shell 400", float(r[2]) <= 150.0, "applied %d dmg %.0f (%s)" % [int(r[0]), float(r[2]), String(r[3])])
++	shooter_at(P0, Vector3.ZERO, null)
++	var a6 := soldier(Vector3(30.0, 0.0, 0.0), 2000.0)
++	await joiner(P0, func():
++		cw._shot = {"origin": Vector3(0.0, 1.6, 0.0), "end": (a6[0].chest_pos() as Vector3), "t": Time.get_ticks_msec()}
++		a6[0].take_damage(12.0, "torso", Vector3.ZERO, -1000, "player_assault_rifle"))
++	var one: Dictionary = jw.sent[0]
++	jw.sent.clear()
++	one["seq"] = 777001
++	one["ms"] = hw.now_ms()   # a replay repeats the bytes: same seq, same time
++	var dup := []
++	for k in 20:
++		dup.append(one)
++	r = deliver(dup)
++	row("attack", "A6 double claim: one rifle hit (same seq) sent 20 times", int(r[0]) <= 1, "applied %d of 20, dmg %.0f (%s)" % [int(r[0]), float(r[2]), String(r[3])])
++	await create_timer(2.1).timeout
++	var db := Vector3(-10.0, 0.3, -10.0)
++	var a7 := soldier(db + Vector3(1.0, -0.3, 0.0), 2000.0)
++	await joiner(P0, func():
++		O2.note("grenade_frag", db, db)
++		a7[0].take_damage(120.0, "torso", db, -1000, "grenade_frag"))
++	var fr: Dictionary = jw.sent[0]
++	jw.sent.clear()
++	r = deliver([fr, fr, fr, fr, fr, fr])
++	row("attack", "A7 double claim: one frag hit on one soldier sent 6 times", int(r[0]) <= 1, "applied %d of 6, dmg %.0f (%s)" % [int(r[0]), float(r[2]), String(r[3])])
++	load("res://fps/v70/airclaim/airclaim.gd").recent.clear()
++	shooter_at(P0, Vector3(0.0, 80.0, 0.0), craft, "passenger", true)
++	var a8 := soldier(Vector3(150.0, 0.0, 0.0), 2000.0)
++	await joiner(P0, func(): L2.hurt_soldier(jgame, mkcol(a8[0]), a8[0].chest_pos(), 35.0, "craft_longsword"))
++	r = deliver()
++	row("attack", "A8 role lie: craft round from a PASSENGER seat", int(r[0]) == 0, "applied %d (%s)" % [int(r[0]), String(r[3])])
++	shooter_at(P1, Vector3(0.0, 40.0, 100.0), pel, "troop_7", true)
++	var a9 := soldier(Vector3(60.0, 0.0, 150.0), 2000.0)
++	await joiner(P1, func(): L2.hurt_soldier(jgame, mkcol(a9[0]), a9[0].chest_pos(), 30.0, "craft_pelican"))
++	r = deliver()
++	row("attack", "A9 role lie: craft round from a plain troop seat (not the gunner)", int(r[0]) == 0, "applied %d (%s)" % [int(r[0]), String(r[3])])
++
++
++## 3 joiners firing for 6 s; each claim reaches the host after 100-250 ms (+300 ms for the 5 % lost and resent: T_HIT is reliable), the host
++## hitches 2 s at t = 3 s (nothing handled), then takes the backlog in one frame. Real time.
++func lagrow(name: String, gun: String, dmg: float, cd: float, pellets: int) -> void:
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 31
++	var tgts := []
++	for k in PEERS.size():
++		shooter_at(PEERS[k], Vector3(0.0, 0.0, 20.0 * k), null)
++		tgts.append(soldier(Vector3(35.0, 0.0, 20.0 * k), 100000.0))
++	var t0 := Time.get_ticks_msec()
++	var sched := []   # [arrive_ms, claim]
++	var nshots := int(6.0 / cd)
++	var want := 0.0
++	for s in nshots:
++		for k in PEERS.size():
++			var pid: int = PEERS[k]
++			var tgt = tgts[k]
++			await joiner(pid, func():
++				for p in pellets:
++					cw._shot = {"origin": Vector3(0.0, 1.6, 20.0 * k), "end": (tgt[0].chest_pos() as Vector3), "t": Time.get_ticks_msec()}
++					tgt[0].take_damage(dmg, "torso", Vector3(0.0, 0.0, 20.0 * k), -1000, gun))
++		var t := t0 + int(s * cd * 1000.0)
++		for h in (jw.sent as Array):
++			var lag := rng.randi_range(100, 250) + (300 if rng.randf() < 0.05 else 0)
++			h["ms"] = hw.now_ms() - 100   # the host time the joiner saw (drawn ~100 ms behind)
++			sched.append([t + lag, h])
++			want += dmg
++		jw.sent.clear()
++	sched.sort_custom(func(a, b): return int(a[0]) < int(b[0]))
++	# replay against the real clock: offset so arrivals keep their spacing; the hitch holds everything in [3000, 5000) ms to 5000
++	var r := [0, 0, 0.0, ""]
++	var before := taken_all()
++	var start := Time.get_ticks_msec()
++	var first := int(sched[0][0])
++	var refused_why := {}
++	for e in sched:
++		var at := int(e[0]) - first
++		if at >= 3000 and at < 5000:
++			at = 5000
++		while Time.get_ticks_msec() - start < at:
++			await process_frame
++		var h: Dictionary = e[1]
++		h["ms"] = hw.now_ms()   # positions: the stand-ins stand still, so the snapshot history (3.2 s) is not modelled; this row tests the rates and budgets
++		var res := deliver([h])
++		r[0] += res[0]
++		r[1] += res[1]
++		if int(res[1]) > 0:
++			refused_why[String(res[3])] = int(refused_why.get(String(res[3]), 0)) + 1
++	r[2] = taken_all() - before
++	var ok := int(r[1]) == 0
++	row("old", name, ok, "claims %d applied %d refused %d %s, dmg %.0f of %.0f (%.1f %%)" % [sched.size(), int(r[0]), int(r[1]), str(refused_why) if not refused_why.is_empty() else "", float(r[2]), want, 100.0 * float(r[2]) / maxf(want, 1.0)])
++
++
++var _cols := {}
++func mkcol(s) -> Object:
++	if _cols.has(s):
++		return _cols[s]
++	var a := Area3D.new()
++	s.add_child(a)
++	a.set_meta("m02_soldier", s)
++	a.set_meta("part", "torso")
++	_cols[s] = a
++	return a

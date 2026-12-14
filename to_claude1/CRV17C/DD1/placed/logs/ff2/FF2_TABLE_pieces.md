@@ -1,0 +1,11 @@
+| arm | rocks | LOD0 tris, all instances | MultiMesh nodes | anvil_pad_N | anvil_pad_SE | ring_mid_E_in | ring_edge_SW_in | anvil_overview_NE | sum draws (vis+shadow) | sum tris (vis+shadow) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| today | 27357 | 34.05 M | 244 | 41 d / 0.30 M t (sh 0 / 0.00 M) / 6 m | 52 d / 0.78 M t (sh 1 / 0.05 M) / 6 m | 55 d / 0.44 M t (sh 2 / 0.11 M) / 6 m | 68 d / 2.18 M t (sh 16 / 5.92 M) / 9 m | 40 d / 0.30 M t (sh 0 / 0.00 M) / 6 m | 275 | 10.09 M |
+| ALL | 29471 | 40.60 M | 289 | 49 d / 1.76 M t (sh 46 / 5.74 M) / 6 m **[+8 d, +1.47 M t, sh +46 / +5.74 M]** | 57 d / 3.99 M t (sh 41 / 11.66 M) / 6 m **[+5 d, +3.21 M t, sh +40 / +11.61 M]** | 77 d / 5.66 M t (sh 60 / 12.84 M) / 6 m **[+22 d, +5.22 M t, sh +58 / +12.73 M]** | 86 d / 7.08 M t (sh 72 / 12.69 M) / 9 m **[+18 d, +4.89 M t, sh +56 / +6.76 M]** | 50 d / 3.11 M t (sh 54 / 11.64 M) / 6 m **[+10 d, +2.81 M t, sh +54 / +11.64 M]** | 592 (+317) | 76.18 M (+66.09 M) |
+| ALLP | 29471 | 40.86 M | 304 | 50 d / 1.77 M t (sh 46 / 5.74 M) / 6 m **[+9 d, +1.47 M t, sh +46 / +5.74 M]** | 63 d / 4.11 M t (sh 41 / 11.66 M) / 9 m **[+11 d, +3.33 M t, sh +40 / +11.61 M]** | 85 d / 5.78 M t (sh 60 / 12.84 M) / 9 m **[+30 d, +5.35 M t, sh +58 / +12.73 M]** | 97 d / 7.24 M t (sh 73 / 12.73 M) / 9 m **[+29 d, +5.05 M t, sh +57 / +6.80 M]** | 52 d / 3.13 M t (sh 54 / 11.64 M) / 6 m **[+12 d, +2.83 M t, sh +54 / +11.64 M]** | 621 (+346) | 76.65 M (+66.56 M) |
+| P | 27357 | 34.27 M | 256 | 42 d / 0.30 M t (sh 0 / 0.00 M) / 6 m **[+1 d, +0.01 M t, sh +0 / +0.00 M]** | 57 d / 0.88 M t (sh 1 / 0.05 M) / 9 m **[+5 d, +0.10 M t, sh +0 / +0.00 M]** | 62 d / 0.55 M t (sh 2 / 0.11 M) / 9 m **[+7 d, +0.11 M t, sh +0 / +0.00 M]** | 76 d / 2.30 M t (sh 16 / 5.92 M) / 9 m **[+8 d, +0.11 M t, sh +0 / +0.00 M]** | 41 d / 0.31 M t (sh 0 / 0.00 M) / 6 m **[+1 d, +0.01 M t, sh +0 / +0.00 M]** | 297 (+22) | 10.43 M (+0.34 M) |
+
+Ranking (single switches at today's 2,048 m cells; worst camera, visible + shadow):
+- (set) ALL: worst camera +17.95 M tris, +80 draws; sum +66.09 M tris, +317 draws
+- (set) ALLP: worst camera +18.08 M tris, +88 draws; sum +66.56 M tris, +346 draws
+- (set) P: worst camera +0.11 M tris, +8 draws; sum +0.34 M tris, +22 draws

@@ -1,0 +1,235 @@
+diff --git a/data/v70/respawnsync.json b/data/v70/respawnsync.json
+index a3f6ecb3..78c6fa0d 100644
+--- a/data/v70/respawnsync.json
++++ b/data/v70/respawnsync.json
+@@ -2,13 +2,15 @@
+  "_comment": "V70 RESPAWNSYNC (CRV17C B2, tracker n20: a LAN joiner snaps back after a respawn and its rifle hits are refused 'not from the body'). A joiner whose OWN game respawned it (a death the host did not cause: a hard landing, its own strike, a wreck while seated, local health under the host's) tells the host where it now stands; the host moves its copy there if that spot is near the base respawn target or the game start. Reader fps/v70/respawnsync/respawnsync.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_RESPAWNSYNC_V70=off. Env wins. Fiction: a video game.",
+  "flags": {
+   "respawnsync_v70": true,
+-  "respawnhold_v70": true
++  "respawnhold_v70": true,
++  "respawnonce_v70": true
+  },
+  "values": {
+   "accept_m": 30.0,
+   "hp_hold_s": 2.0,
+   "_doc": "accept_m (GUESS): the claimed spot must be within this of BaseRespawn.target or review_starts demo (baserespawn rings reach 14 m + ok_radius 8 m). hp_hold_s: after its own respawn the joiner reads no hit point DROP from the host until the host's record is back to full, at most this long (an older snapshot still carries the pre-death hp).",
+   "confirm_s": 3.0,
+-  "_doc_respawnhold": "CRV17C M4 respawnhold_v70 (MONDAY): after its own respawn the joiner ignores host answers that put it more than accept_m from the respawn spot, until one puts it near (T_RESPAWN applied) or confirm_s passes. PLAY_SAFE: set REACH_RESPAWNHOLD_V70=off."
++  "_doc_respawnhold": "CRV17C M4 respawnhold_v70 (MONDAY): after its own respawn the joiner ignores host answers that put it more than accept_m from the respawn spot, until one puts it near (T_RESPAWN applied) or confirm_s passes. PLAY_SAFE: set REACH_RESPAWNHOLD_V70=off.",
++  "_doc_respawnonce": "CRV17C PAIRSOAK respawnfix respawnonce_v70 (MONDAY): with lifecount_v70 on, the host no longer adds a death to the counter when a joiner's T_RESPAWN finds its copy wounded (the joiner had already died in its own game; the extra count killed it again 0.1 s after the respawn). PLAY_SAFE: set REACH_RESPAWNONCE_V70=off."
+  }
+ }
+diff --git a/fps/v70/respawnsync/respawnsync.gd b/fps/v70/respawnsync/respawnsync.gd
+index 210427e7..1f64cc27 100644
+--- a/fps/v70/respawnsync/respawnsync.gd
++++ b/fps/v70/respawnsync/respawnsync.gd
+@@ -16,8 +16,9 @@ const PATH := "res://data/v70/respawnsync.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+ static var _v := -1
+ static var _doc: Dictionary = {}
+-static var stats := {"sent": 0, "applied": 0, "refused": 0, "hp_held": 0, "last_refused": "", "reconcile_held": 0}
++static var stats := {"sent": 0, "applied": 0, "refused": 0, "hp_held": 0, "last_refused": "", "reconcile_held": 0, "once_skipped": 0}
+ static var _hv := -1
++static var _ov := -1   ## respawnonce_v70 (CRV17C PAIRSOAK respawnfix), -1 = not read yet
+ 
+ 
+ static func _data() -> Dictionary:
+@@ -64,6 +65,24 @@ static func hold_on() -> bool:
+ 	return _hv == 1
+ 
+ 
++## CRV17C PAIRSOAK respawnfix RESPAWNONCE (respawnonce_v70, MONDAY): with lifecount_v70 on, host_respawn added a death to the counter whenever the
++## copy's hp was under full when T_RESPAWN came in. The joiner reads every counter change as a new death, and it had already died in its own game,
++## so it died a second time about 0.1 s after respawning. Seen in PAIRSOAK: two overlapping strikes; the host had already counted the kill, then the
++## second salvo kept wounding the copy at the courtyard, so the copy was under full hp when T_RESPAWN arrived. A joiner's own death (a fall, its own
++## strike) with a wounded copy hits the same line. On: no count in host_respawn while lifecount is on (the counter stays "deaths the host caused",
++## which is how the joiner reads it). Lifecount off: no change (the counter is not sent). Env REACH_RESPAWNONCE_V70=on|off wins, then data
++## flags.respawnonce_v70 (ON). OFF = exactly the code before.
++static func once_on() -> bool:
++	if _ov < 0:
++		var env := OS.get_environment("REACH_RESPAWNONCE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_ov = 1
++		elif env in ["off", "0", "false"]:
++			_ov = 0
++		else:
++			_ov = 1 if bool((_data().get("flags", {}) as Dictionary).get("respawnonce_v70", false)) else 0
++	return _ov == 1
++
+ ## world._reconcile, after the acked predictions are dropped: true = do not correct the body by this host answer
+ static func skip_reconcile(w, host_pos: Vector3) -> bool:
+ 	if not w.has_meta("respawnsync_spawn"):
+@@ -79,6 +98,7 @@ static func skip_reconcile(w, host_pos: Vector3) -> bool:
+ 
+ static func reset() -> void:
+ 	_hv = -1
++	_ov = -1
+ 	_v = -1
+ 	override = -1
+ 
+@@ -170,8 +190,10 @@ static func host_respawn(w, from: int, r) -> void:
+ 			keep.append(inp)
+ 	rm.q = keep
+ 	rm.last_seq = maxi(int(rm.last_seq), seq)    # an older input still in flight is dropped by T_INPUT (seq <= last)
+-	if float(rm.get("hp", 100.0)) < 99.9:
++	if float(rm.get("hp", 100.0)) < 99.9 and not (once_on() and load("res://fps/v70/lifecount/lifecount.gd").on()):   # CRV17C RESPAWNONCE: the joiner already died this death
+ 		rm["deaths"] = int(rm.get("deaths", 0)) + 1
++	elif float(rm.get("hp", 100.0)) < 99.9:
++		stats.once_skipped = int(stats.once_skipped) + 1
+ 	rm.hp = 100.0
+ 	rm.frozen = false
+ 	stats.applied = int(stats.applied) + 1
+diff --git a/tests/v70respawnonce/ro_pair.gd b/tests/v70respawnonce/ro_pair.gd
+new file mode 100644
+index 00000000..17876c92
+--- /dev/null
++++ b/tests/v70respawnonce/ro_pair.gd
+@@ -0,0 +1,119 @@
++extends SceneTree
++## CRV17C PAIRSOAK respawnfix (respawnonce_v70) gauge, Claude2 cloud 14 Dec 2026. Test code only. Fiction: a video game.
++## The two-salvo case of the PAIRSOAK bug, made exact: host + one joiner on 127.0.0.1 (ro_pair.sh). Role by env RO_ROLE = host | join.
++## Salvo 1: the host's copy of the joiner takes a killing hit (on_proxy_hit 200, the path an NPC round or a missile takes on a joiner's copy).
++## Salvo 2 overlaps it: the copy, back at the respawn spot (Command's courtyard), keeps taking small hits (4 hp every 0.5 s for 6 s, 48 hp in all,
++## never a kill, over before the respawn) while the joiner's own game is dead, so the copy is wounded when its T_RESPAWN reaches the host (~7 s).
++## The joiner counts its own deaths for 25 s after the first: respawnonce on = 1, off (red) = 2 (the second about 0.1 s after the respawn).
++## Prints ROH / ROJ lines; the joiner's verdict line is "ROJ SUM deaths <n> respawns <n>".
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++var role := "host"
++var tag := "ROH"
++var deaths := 0
++var respawns := 0
++var _alive_prev := true
++var _watch := false
++
++func _initialize() -> void:
++	role = OS.get_environment("RO_ROLE")
++	tag = "ROH" if role == "host" else "ROJ"
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(900.0).timeout.connect(func(): print("%s SUM watchdog deaths %d respawns %d" % [tag, deaths, respawns]); quit(2))
++	process_frame.connect(_frame)
++	_run.call_deferred()
++
++func _frame() -> void:
++	if role == "host" or not _watch or demo.get("player") == null:
++		return
++	var v = demo.get("vitals")
++	var alive: bool = v == null or float(v.get("health")) > 0.0
++	if alive != _alive_prev:
++		if alive:
++			respawns += 1
++		else:
++			deaths += 1
++		print("%s %s t %d" % [tag, "RESPAWN" if alive else "DEATH", Time.get_ticks_msec()])
++	_alive_prev = alive
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 600000:
++		await process_frame
++	_unpause()
++	demo.qa_mode = true
++	var RS = load("res://fps/v70/respawnsync/respawnsync.gd")
++	print("%s loaded (respawnsync %s respawnhold %s respawnonce %s lifecount %s)" % [tag, str(RS.on()), str(RS.hold_on()), str(RS.once_on()), str(load("res://fps/v70/lifecount/lifecount.gd").on())])
++	if role == "host":
++		await _host()
++	else:
++		await _join()
++
++func _host() -> void:
++	var s = B.session
++	while s.roster.size() < 2:
++		await _secs(1.0)
++		_unpause()
++	s.start_game()
++	var w = null
++	while w == null or (w.remotes as Dictionary).is_empty():
++		await _secs(1.0)
++		_unpause()
++		w = B.world
++	await _secs(20.0)   # the joiner settles (it starts its death watch after 10 s in)
++	var r: Dictionary = (w.remotes as Dictionary).values()[0]
++	var nid := int(r.net_id)
++	print("%s salvo 1: kill the copy of %s (net id %d, hp %.0f)" % [tag, String(r.name), nid, float(r.get("hp", 100.0))])
++	w.on_proxy_hit(nid, 200.0, -1)
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < 6000:   # salvo 2 still landing on the courtyard
++		await _secs(0.5)
++		_unpause()
++		w.on_proxy_hit(nid, 4.0, -1)
++	print("%s salvo 2 over: copy hp %.0f deaths %d (respawnsync applied %d)" % [tag, float(r.get("hp", 100.0)), int(r.get("deaths", 0)), int(load("res://fps/v70/respawnsync/respawnsync.gd").stats.get("applied", 0))])
++	await _secs(30.0)
++	print("%s SUM done" % tag)
++	quit(0)
++
++func _join() -> void:
++	var w = null
++	var t0 := Time.get_ticks_msec()
++	while (w == null or int(w.get("c_latest")) <= 0) and Time.get_ticks_msec() - t0 < 600000:
++		await _secs(1.0)
++		_unpause()
++		w = B.world
++	await _secs(10.0)
++	_alive_prev = true
++	_watch = true
++	print("%s watching (net id %d)" % [tag, int(w.my_net_id)])
++	while deaths == 0 and Time.get_ticks_msec() - t0 < 600000:
++		await _secs(0.25)
++		_unpause()
++	await _secs(25.0)
++	print("%s SUM deaths %d respawns %d" % [tag, deaths, respawns])
++	quit(0)
+diff --git a/tests/v70respawnonce/ro_pair.sh b/tests/v70respawnonce/ro_pair.sh
+new file mode 100755
+index 00000000..46ca88ca
+--- /dev/null
++++ b/tests/v70respawnonce/ro_pair.sh
+@@ -0,0 +1,22 @@
++#!/usr/bin/env bash
++# ro_pair.sh <tag> <port> [ENV=val ...]: respawnonce_v70 gauge (CRV17C PAIRSOAK respawnfix), host + one joiner on 127.0.0.1. GODOT=path.
++# PASS for the data defaults = "ROJ SUM deaths 1"; the red REACH_RESPAWNONCE_V70=off gives "deaths 2". Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++tag="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"; O=logs/ro_$tag; rm -rf $O; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++env | grep -E "^REACH_[A-Z0-9_]+_V70=" | sort > $O/env_v70.txt
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++F='^RO|LCDBG|^RESPAWNSYNC|^NETRESPAWN|SCRIPT ERROR'
++run() { local nm=$1; shift; ( export "$@"; exec timeout 900 "$G" --headless --path . --script res://tests/v70respawnonce/ro_pair.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> "$O/$nm.txt" & }
++run host RO_ROLE=host REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++for i in $(seq 1 900); do grep -q "ROH loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++run join RO_ROLE=join REACH_SETTINGS_DIR=$sd/j REACH_SAVES_ROOT_V53=$sd/js REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port REACH_NET_NAME_V67=FriendA
++wait
++n=$(grep -ao "ROJ SUM deaths [0-9]*" $O/join.txt | awk '{print $4}')
++echo "RO $tag deaths ${n:-none} ($*)" | tee $O/verdict.txt

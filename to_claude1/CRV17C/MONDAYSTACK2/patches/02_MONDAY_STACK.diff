@@ -1,0 +1,2740 @@
+diff --git a/client/save/save_ui.gd b/client/save/save_ui.gd
+index f5858331..32084815 100644
+--- a/client/save/save_ui.gd
++++ b/client/save/save_ui.gd
+@@ -18,6 +18,7 @@ extends Node
+ ## the next mark carried past a load. Nothing here runs with the switch off.
+ 
+ const SaveFile := preload("res://sim/save/save_file.gd")
++const SaveFallbackV70 := preload("res://fps/v70/savefallback/savefallback.gd")   ## V70 SAVEFALLBACK (savefallback_v70, CRV17C K6, MONDAY)
+ const SaveData := preload("res://sim/save/loader.gd")
+ const Style := preload("res://client/hud/style.gd")
+ const X2Ui := preload("res://client/hud/x2_ui.gd")
+@@ -279,6 +280,11 @@ static func load_save(v, path: String = "") -> String:   # V49 lane UI: `path` =
+ 		return ""
+ 	if control_ignore_path:
+ 		path = ""   # SAVEROUND49's negative control only: the LOAD row's file is ignored (never set in the game)
++	if path == "":
++		var fb_v70: String = SaveFallbackV70.path()   # V70 SAVEFALLBACK: save.json missing (cut off between the roll and the rename): load save.1.json
++		if fb_v70 != "":
++			say("The last save was cut off; loading the one before (%s)" % fb_v70.get_file(), false)
++			path = fb_v70
+ 	if SaveData.galaxy_on():   # V50 lane SAVE (R-P49-7): a galaxy file loads from any screen; a lone-battle file does not load into a galaxy
+ 		var gline := load_galaxy_or_refuse(path)
+ 		if gline != "~":
+@@ -356,6 +362,8 @@ static func load_row_text() -> String:
+ 	var p: String = ProjectSettings.globalize_path(SaveFile.save_path())
+ 	if not FileAccess.file_exists(p):
+ 		_row_mtime = -1
++		if SaveFallbackV70.path() != "":   # V70 SAVEFALLBACK
++			return "LOAD (last save cut off: the one before)"
+ 		return "LOAD (no save yet)"
+ 	var mt: int = FileAccess.get_modified_time(p)
+ 	if mt == _row_mtime and _row_text != "":
+diff --git a/data/v70/airclaim.json b/data/v70/airclaim.json
+new file mode 100644
+index 00000000..10208ea3
+--- /dev/null
++++ b/data/v70/airclaim.json
+@@ -0,0 +1,10 @@
++{"_comment": "CRV17C M1 AIRCLAIM (airclaim_v70; K7 review of E2: a joiner names its own damage class, so a lying joiner could label every claim 'heavy' and claim up to 1170, 8 times a second). The host now checks a joiner's claimed hit on a craft against the gun seat the HOST has that joiner in (vehnet drive / seats / riders): 'heavy' only from a seat whose vehicle has a shell or rocket gun, capped at that gun's own damage x the target craft's SHELLAIR multiplier, and no faster on one craft than that gun fires (x rate_slack). A 'heavy' or 'medium' claim from a joiner on foot, in a door-gun seat, or in a vehicle without a heavy gun is paid as 'small' at the small cap (clamped, not refused). small, blast, missile, plasma: unchanged (E2's caps and rates). Host only; no packet change. Env REACH_AIRCLAIM_V70=on|off wins; off = E2 exactly (the red). Reader fps/v70/airclaim/airclaim.gd; gauge tests/v70airclaim/ri_airclaim.gd. Fiction: a video game.",
++ "flags": {"airclaim_v70": true},
++ "values": {
++  "_doc": "rate_slack: a heavy gun's claims on ONE craft may come this many times faster than the gun fires (twin barrels, packets bunched by lag). rate_floor: never below this many heavy claims per second on one craft. heavy_rate_default: rounds/s for a heavy gun with no rate in its row. cap_tol: float slack on the damage cap.",
++  "rate_slack": 2.0,
++  "rate_floor": 3.0,
++  "heavy_rate_default": 2.0,
++  "cap_tol": 0.001
++ }
++}
+diff --git a/data/v70/lifecount.json b/data/v70/lifecount.json
+new file mode 100644
+index 00000000..9facb9f0
+--- /dev/null
++++ b/data/v70/lifecount.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 LIFECOUNT (CRV17C M3 = J10, MONDAY): the host puts each joiner's death count (mod 8) and a 'counter present' bit in the spare flag bits of that joiner's player record, so a host-side kill from full hit points inside one snapshot (hp 100 > 0 > 100) is still seen by the joiner. Reader fps/v70/lifecount/lifecount.gd. Default ON; PLAY_SAFE.bat sets REACH_LIFECOUNT_V70=off (records byte-identical to before, joiner reads hp as before). Env wins. Fiction: a video game.",
++ "flags": {
++  "lifecount_v70": true
++ }
++}
+diff --git a/data/v70/respawnsync.json b/data/v70/respawnsync.json
+index a160ac00..a3f6ecb3 100644
+--- a/data/v70/respawnsync.json
++++ b/data/v70/respawnsync.json
+@@ -1,11 +1,14 @@
+ {
+  "_comment": "V70 RESPAWNSYNC (CRV17C B2, tracker n20: a LAN joiner snaps back after a respawn and its rifle hits are refused 'not from the body'). A joiner whose OWN game respawned it (a death the host did not cause: a hard landing, its own strike, a wreck while seated, local health under the host's) tells the host where it now stands; the host moves its copy there if that spot is near the base respawn target or the game start. Reader fps/v70/respawnsync/respawnsync.gd. Default ON (Claude1 ruling 13 Dec 16:56Z); PLAY_SAFE.bat sets REACH_RESPAWNSYNC_V70=off. Env wins. Fiction: a video game.",
+  "flags": {
+-  "respawnsync_v70": true
++  "respawnsync_v70": true,
++  "respawnhold_v70": true
+  },
+  "values": {
+   "accept_m": 30.0,
+   "hp_hold_s": 2.0,
+-  "_doc": "accept_m (GUESS): the claimed spot must be within this of BaseRespawn.target or review_starts demo (baserespawn rings reach 14 m + ok_radius 8 m). hp_hold_s: after its own respawn the joiner reads no hit point DROP from the host until the host's record is back to full, at most this long (an older snapshot still carries the pre-death hp)."
++  "_doc": "accept_m (GUESS): the claimed spot must be within this of BaseRespawn.target or review_starts demo (baserespawn rings reach 14 m + ok_radius 8 m). hp_hold_s: after its own respawn the joiner reads no hit point DROP from the host until the host's record is back to full, at most this long (an older snapshot still carries the pre-death hp).",
++  "confirm_s": 3.0,
++  "_doc_respawnhold": "CRV17C M4 respawnhold_v70 (MONDAY): after its own respawn the joiner ignores host answers that put it more than accept_m from the respawn spot, until one puts it near (T_RESPAWN applied) or confirm_s passes. PLAY_SAFE: set REACH_RESPAWNHOLD_V70=off."
+  }
+ }
+diff --git a/data/v70/rockfade.json b/data/v70/rockfade.json
+new file mode 100644
+index 00000000..4ec0763a
+--- /dev/null
++++ b/data/v70/rockfade.json
+@@ -0,0 +1,11 @@
++{
++ "_comment": "V70 ROCKFADE (CRV17C N2, L4 option a, MONDAY): boulders in 256 m cells, draw range end = 900 m + half the cell diagonal (no boulder within 900 m of the camera is culled), the far edge fades (fade mode SELF) over fade_margin_m. Big rocks unchanged. Reader fps/v70/rockfade/rockfade.gd. Default ON; PLAY_SAFE.bat sets REACH_ROCKFADE_V70=off (= the old 2,048 m cells, byte-identical). Env wins. Values GUESS, unratified (Costa's eye on the PC). Fiction: a video game.",
++ "flags": {
++  "rockfade_v70": true
++ },
++ "values": {
++  "cell_m": 256.0,
++  "base_end_m": 900.0,
++  "fade_margin_m": 100.0
++ }
++}
+diff --git a/data/v70/rockvary.json b/data/v70/rockvary.json
+new file mode 100644
+index 00000000..d865e0d7
+--- /dev/null
++++ b/data/v70/rockvary.json
+@@ -0,0 +1,20 @@
++{
++ "_comment": "V70 ROCKVARY (CRV17C M7, MONDAY; terrain feel from L5 audit + MAPSTUDY-2 Boulder Beach numbers). On: each desert boulder gets its own size, height-to-width shape (normal / slab / tall), tilt and a sink, plus one 'hero' boulder in some 16 m clumps (largest allowed size, the rest of that clump smaller) = a size hierarchy. Same meshes, same MultiMesh per cell (draw calls unchanged), same x/z (nav walk grids unchanged: horizontal growth is capped at grow_cap_m per side, inside the bake's footprint pad). Collision follows the drawn rock (rockfit height field or the box scaled and tilted the same way). Outcrops and cliffs are left as they are. Reader fps/v70/rockvary/rockvary.gd. Default ON (MONDAY); env REACH_ROCKVARY_V70=off = byte-identical to base and is the red. lane_clear_m 0 = not used (see CRV17C/M7/README). Fiction: a video game.",
++ "flags": {"rockvary_v70": true},
++ "values": {
++  "scale_min": 0.72,
++  "scale_max": 1.2,
++  "grow_cap_m": 0.5,
++  "height_max": 1.3,
++  "tilt_max_deg": 8.0,
++  "share_slab": 0.25,
++  "share_tall": 0.2,
++  "slab_h": 1.12, "slab_y": 0.68,
++  "tall_h": 0.84, "tall_y": 1.25,
++  "hero_cell_m": 16.0,
++  "hero_share": 0.18,
++  "hero_mates_max": 0.92,
++  "big_m": 8.0,
++  "lane_clear_m": 0.0
++ }
++}
+diff --git a/data/v70/salvoclaim.json b/data/v70/salvoclaim.json
+new file mode 100644
+index 00000000..188fcc49
+--- /dev/null
++++ b/data/v70/salvoclaim.json
+@@ -0,0 +1,5 @@
++{
++  "_doc": "CRV17C M2 salvoclaim_v70 (survnet _host_airhit): a joiner's legal rocket salvo is never refused as 'too many heavy claims'. Each rocket that bursts makes one 'heavy' claim per craft in its burst (gunlook/salvo.gd -> vehdmg shell_hit -> AirDmg -> survnet claim_air), so a 12-tube salvo (salvo_12, 0.11 s apart) puts 10 claims on one craft inside 1 s and 20 with two craft in the burst, against the CRV17C E2 limit of 8 heavy claims/s per joiner. On: 'heavy' claims are counted per craft (the most tubes of any gunlook salvo profile, floor per_craft_min) and per joiner (that x craft_per_burst), and no longer against the general 30/s airhit limit; blast/missile keep the 8/s limit. Off (env REACH_SALVOCLAIM_V70=off): the E2 8/s heavy limit as before.",
++  "flags": {"salvoclaim_v70": true},
++  "values": {"per_craft_min": 8, "craft_per_burst": 3}
++}
+diff --git a/data/v70/savefallback.json b/data/v70/savefallback.json
+new file mode 100644
+index 00000000..1e67892c
+--- /dev/null
++++ b/data/v70/savefallback.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 SAVEFALLBACK (CRV17C K6 fix, MONDAY): save.json missing after a crash between the roll and the final rename -> LOAD offers save.1.json. Reader fps/v70/savefallback/savefallback.gd. Default ON; env REACH_SAVEFALLBACK_V70=off = the X16 code (red). PLAY_SAFE: set \"REACH_SAVEFALLBACK_V70=off\". Fiction: a video game.",
++ "flags": {
++  "savefallback_v70": true
++ }
++}
+diff --git a/data/v70/stormq.json b/data/v70/stormq.json
+new file mode 100644
+index 00000000..f7b1c87e
+--- /dev/null
++++ b/data/v70/stormq.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 STORMQ (stormq_v70, CRV17C M6, MONDAY): survival log/stat only. stats.storm_wait counts table ships whose launch waited for the sandstorm (stats.held still counts only cap holds); one STORM WAIT log line when a storm wait starts; at 20:00 one line with the count of table ships the endless filter stands down (stats.endless_dropped). No gameplay change. Env REACH_STORMQ_V70=on|off wins. Reader: fps/v70/stormq/stormq.gd. Fiction: a video game.",
++ "flags": {
++  "stormq_v70": true
++ }
++}
+diff --git a/fps/actors/dropship/controller.gd b/fps/actors/dropship/controller.gd
+index 23a2fb94..2e453d77 100644
+--- a/fps/actors/dropship/controller.gd
++++ b/fps/actors/dropship/controller.gd
+@@ -579,7 +579,7 @@ func rotate_local_safe(axis: Vector3, angle: float) -> bool:
+ 		return false
+ 	var unit_axis := axis.normalized()
+ 	var steps := maxi(1,ceili(absf(angle)/deg_to_rad(0.25)))
+-	if steps>1 and steps<=60 and cp66_flying() and CrvF6.on("crv17c_f6_sweepfast") and cp66_clear(0.0,global_transform):   # CRV17C F6 (crv17c_f6_sweepfast): a turn of <= 15 deg in open air whose start and end are open: every 0.25 deg pose between is open too (the open-air test keeps a 4 m margin round the hull box; a 15 deg turn bows a 20 m hull at most 0.17 m off its ends), so the same poses and answer with 2 tests, not N (off: test each step)
++	if steps>1 and steps<=60 and cp66_flying() and CrvF6.on("crv17c_f6_sweepfast") and FCTL67.lag_on() and cp66_clear(0.0,global_transform):   # CRV17C F6 (crv17c_f6_sweepfast): a turn of <= 15 deg in open air whose start and end are open: every 0.25 deg pose between is open too (the open-air test keeps a 4 m margin round the hull box; a 15 deg turn bows a 20 m hull at most 0.17 m off its ends), so the same poses and answer with 2 tests, not N (off: test each step). CRV17C M5 (K7 F6 note 1): only with bombardlag_v67 ON; off, cp66_clear is the old two rays, whose clear ends say nothing about the poses between, so every step is tested. Needs bombardlag margin_m >= ~2.5 m (a 15 deg turn moves a 16 m-radius hull point <= 2.1 m)
+ 		var end_pose := global_transform
+ 		for i in range(steps):
+ 			end_pose.basis = (end_pose.basis*Basis(unit_axis,angle/steps)).orthonormalized()
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index 0b8602b6..0324b6f6 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -8,8 +8,10 @@ const View := preload("res://fps/v66/desert/terrain_view.gd")
+ const Collide := preload("res://fps/v66/desert/terrain_collide.gd")
+ const Demo := preload("res://fps/v66/desert/demo_desert.gd")
+ const Loader := preload("res://sim/v66/desert/loader.gd")
++const RockVaryV70 := preload("res://fps/v70/rockvary/rockvary.gd")   # V70 ROCKVARY (rockvary_v70, CRV17C M7)
+ const SpawnHitchV66 := preload("res://fps/v66/spawnhitch/spawnhitch.gd")   # SPAWNHITCH (spawnstagger_v66, unpausecap_v66): waves made one soldier at a time; the unpause catch-up capped
+ const DrawBudget := preload("res://fps/v66/desert/drawbudget.gd")
++const RockFadeV70 := preload("res://fps/v70/rockfade/rockfade.gd")   # V70 ROCKFADE (N2, MONDAY)
+ const LiveMerge := preload("res://fps/v66/drawmerge/livemerge.gd")   # J-95 livemerge_v66: a flown, driven or moving vehicle drawn as merged rigid groups
+ const DrawMerge := preload("res://fps/v66/desert/drawmerge.gd")   # desmerge_v66: rigid groups drawn as one mesh per material   # desdraw_v66: draw distances, shadow range, soldier cards
+ const DgTickV66 := preload("res://fps/v66/desert/dgtick.gd")   # DGTICK_V66 (J-127): far parked craft looked at every 6th tick
+@@ -521,6 +523,9 @@ func _rocks() -> void:
+ 		mm.instance_count = rows.size()
+ 		for i in rows.size():
+ 			var r: Dictionary = rows[i]
++			if RockVaryV70.on():   # V70 ROCKVARY (rockvary_v70, CRV17C M7): per-rock size, shape, tilt and sink; off: the line below as before
++				mm.set_instance_transform(i, RockVaryV70.xform(r, Vector3.ZERO) * src.transform)
++				continue
+ 			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"]))) * src.transform)
+ 		var mmi := MultiMeshInstance3D.new()
+ 		mmi.multimesh = mm
+@@ -539,6 +544,9 @@ func _rock_cells(src: MeshInstance3D, rows: Array) -> void:
+ 		cell = float(OS.get_environment("CITYM_ROCKCELL"))
+ 	var ab := src.mesh.get_aabb()
+ 	var small := maxf(ab.size.x, maxf(ab.size.y, ab.size.z)) < float(Loader.value("rock_small_m", 8.0))
++	var fade70: bool = small and RockFadeV70.on()   # V70 ROCKFADE (N2, MONDAY): boulders in small cells, the range from the rock's side, a faded edge
++	if fade70:
++		cell = RockFadeV70.cell_m()
+ 	var cells := {}
+ 	for r in rows:
+ 		var k := Vector2i(floori(float(r["x"]) / cell), floori(float(r["z"]) / cell))
+@@ -556,13 +564,27 @@ func _rock_cells(src: MeshInstance3D, rows: Array) -> void:
+ 		mm.instance_count = list.size()
+ 		for i in list.size():
+ 			var r: Dictionary = list[i]
++			if RockVaryV70.on():   # V70 ROCKVARY (rockvary_v70, CRV17C M7): same cell, the rock's own size, shape, tilt and sink; off: as before
++				mm.set_instance_transform(i, RockVaryV70.xform(r, org) * src.transform)
++				continue
+ 			mm.set_instance_transform(i, Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"])) - org) * src.transform)
++		var box70 := AABB()   # V70 ROCKFADE: the batch's box (cell-local) from the rocks' spots, each grown by the mesh's full diagonal (covers any yaw, tilt or
++		if fade70:            # per-rock size another switch gives it); worked out here, the same on every renderer
++			var rad := ab.size.length()
++			for j in list.size():
++				var o := Vector3(float(list[j]["x"]), float(list[j]["y"]), float(list[j]["z"])) - org
++				var ib := AABB(o - Vector3(rad, rad, rad), Vector3(rad, rad, rad) * 2.0)
++				box70 = ib if j == 0 else box70.merge(ib)
+ 		var mmi := MultiMeshInstance3D.new()
+ 		mmi.name = "RockCell_%s_%d_%d" % [String(src.mesh.resource_name).left(12), k.x, k.y]
+ 		mmi.multimesh = mm
+ 		mmi.material_override = src.get_active_material(0)
+ 		mmi.position = org
+-		if small:
++		if fade70:   # V70 ROCKFADE: end = base_end_m + half this batch's box diagonal + the margin; fade SELF over the margin
++			mmi.visibility_range_end = RockFadeV70.end_for(box70)
++			mmi.visibility_range_end_margin = RockFadeV70.margin_m()
++			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
++		elif small:
+ 			mmi.visibility_range_end = float(Loader.value("rock_small_end_m", 900.0))
+ 			mmi.visibility_range_end_margin = 50.0
+ 		add_child(mmi)
+@@ -586,8 +608,13 @@ func _rock_bodies() -> void:
+ 			add_child(b)
+ 			b.position = Vector3(float(r["x"]), float(r["y"]), float(r["z"]))
+ 			b.rotation.y = float(r["yaw"])
++			var rv70 := RockVaryV70.on()   # V70 ROCKVARY (rockvary_v70, CRV17C M7): the body takes the drawn rock's yaw + tilt + sink, the shape its size
++			if rv70:
++				b.transform = RockVaryV70.body_xform(r)
+ 			var rf68 = load("res://fps/v68/rockfit/rockfit.gd").shape_node(String(r["mesh"]))   # V68 ROCKFIT (rockfit_v68): the drawn rock's top, not one tall box (off: null)
+ 			if rf68 != null:
++				if rv70:
++					RockVaryV70.fit_shape(r, rf68)
+ 				b.add_child(rf68)
+ 				rock_bodies[i] = b
+ 				continue
+@@ -597,6 +624,8 @@ func _rock_bodies() -> void:
+ 			bx.size = Vector3(float(dm[0]) * 0.85, float(dm[1]), float(dm[2]) * 0.85)
+ 			cs.shape = bx
+ 			cs.position = Vector3(0, float(dm[1]) * 0.5, 0)
++			if rv70:
++				RockVaryV70.fit_shape(r, cs)
+ 			b.add_child(cs)
+ 			rock_bodies[i] = b
+ 	for i in rock_bodies.keys():
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index 40095115..f0cb3926 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -195,6 +195,8 @@ func pump() -> void:
+ 	if peer == null or _pumping:
+ 		return
+ 	_pumping = true
++	if not _rel_q.is_empty():   # CRV17C M4 TEST HOOK: held reliable sends whose resend time has come
++		_rel_flush()
+ 	peer.poll()
+ 	_pump_packets()
+ 	_pumping = false
+@@ -234,9 +236,52 @@ func _pump_packets() -> void:
+ 
+ 
+ ## to: a peer id, 0 = everyone (host) / the host (client), -n = everyone but n
++## CRV17C J8 TEST HOOK: env REACH_NETLOSS_TEST_PCT=<0..100> drops that share of this machine's UNRELIABLE sends (ENet resends reliable ones,
++## so only their delay would change on a real lossy link). Unset (the game, every bat) = 0: send() is exactly as before. Seeded (REACH_NETLOSS_TEST_SEED).
++var _loss_pct := clampf(float(OS.get_environment("REACH_NETLOSS_TEST_PCT")) if OS.get_environment("REACH_NETLOSS_TEST_PCT") != "" else 0.0, 0.0, 100.0)
++var _loss_rng := _mk_loss_rng()
++var loss_dropped := 0
++
++
++static func _mk_loss_rng() -> RandomNumberGenerator:
++	var r := RandomNumberGenerator.new()
++	r.seed = int(OS.get_environment("REACH_NETLOSS_TEST_SEED")) if OS.get_environment("REACH_NETLOSS_TEST_SEED") != "" else 7
++	return r
++
++
++## CRV17C M4 TEST HOOK (same rules as J8, test only): env REACH_NETLOSS_TEST_RELDELAY_MS=<ms> holds a RELIABLE send that the loss roll hits for that
++## long, as ENet does when it resends a lost reliable packet; later reliable sends queue behind it (in order). REACH_NETLOSS_TEST_RELTYPE=<type byte>
++## holds every reliable packet of that type instead of rolling. Unset = 0: send() is exactly as before.
++var _rel_delay_ms := int(OS.get_environment("REACH_NETLOSS_TEST_RELDELAY_MS")) if OS.get_environment("REACH_NETLOSS_TEST_RELDELAY_MS") != "" else 0
++var _rel_type := int(OS.get_environment("REACH_NETLOSS_TEST_RELTYPE")) if OS.get_environment("REACH_NETLOSS_TEST_RELTYPE") != "" else -1
++var _rel_q: Array = []
++var _rel_flushing := false
++var loss_delayed := 0
++
++
++func _rel_flush() -> void:
++	_rel_flushing = true
++	while not _rel_q.is_empty() and Time.get_ticks_msec() >= int(_rel_q[0][0]):
++		var e: Array = _rel_q.pop_front()
++		send(int(e[1]), e[2], int(e[3]), true)
++	_rel_flushing = false
++
++
+ func send(to: int, bytes: PackedByteArray, channel: int, reliable: bool) -> bool:
+ 	if peer == null or not connected:
+ 		return false
++	if reliable and _rel_delay_ms > 0 and not _rel_flushing and bytes.size() > 0:   # CRV17C M4 TEST HOOK (env only, unset in the game)
++		var hit := (int(bytes[0]) == _rel_type) if _rel_type >= 0 else (_loss_pct > 0.0 and _loss_rng.randf() * 100.0 < _loss_pct)
++		if hit or not _rel_q.is_empty():
++			var due := Time.get_ticks_msec() + (_rel_delay_ms if hit else 0)
++			if not _rel_q.is_empty():
++				due = maxi(due, int(_rel_q[-1][0]))
++			_rel_q.append([due, to, bytes, channel])
++			loss_delayed += 1
++			return true
++	if not reliable and _loss_pct > 0.0 and _loss_rng.randf() * 100.0 < _loss_pct:   # CRV17C J8 TEST HOOK (env REACH_NETLOSS_TEST_PCT, unset in the game): an unreliable packet lost on the wire
++		loss_dropped += 1
++		return true
+ 	peer.transfer_channel = channel
+ 	peer.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE if reliable else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE   # not ORDERED: ENet sequenced delivery lost runs of 11+ inputs in the cloud gauge; every packet carries its own seq and old ones are dropped here
+ 	peer.set_target_peer(1 if role == "join" else to)
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 3c883d26..26d44093 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -127,6 +127,7 @@ var shots_rx_n := 0                   ## joiner: every SHOT drawn (= shots_rx.si
+ var _rx_order: Array = []             ## joiner, ring on: shots_rx's ids in arrival order (oldest dropped first)
+ var hits_out := 0                     ## joiner: HIT claims sent
+ var my_hp := -1.0                     ## joiner: the host's last word on my hit points (-1: none yet)
++var my_lives := -1                    ## joiner, V70 LIFECOUNT (M3): the host's death counter in my record (-1: none yet)
+ var deaths_seen := 0                   ## joiner: deaths the host reported (hp back to full)
+ var dmg_taken := 0.0                  ## joiner: damage the host's rounds did to me (applied to the game's own vitals)
+ var _srv_tick := 0                    ## joiner: the host tick of the newest snapshot, and when it came (to age a bolt)
+@@ -658,7 +659,7 @@ func _capture() -> Dictionary:
+ 	for pid in remotes:
+ 		var r: Dictionary = remotes[pid]
+ 		if is_instance_valid(r.body):
+-			w[int(r.net_id)] = _rec_player(r.body, float(r.get("hp", 100.0)))
++			w[int(r.net_id)] = _rec_player(r.body, float(r.get("hp", 100.0)), load("res://fps/v70/lifecount/lifecount.gd").bits(int(r.get("deaths", 0))))   # V70 LIFECOUNT (M3): + the death counter bits (0 when off)
+ 	for nm in held:
+ 		if is_instance_valid(held[nm].body):
+ 			w[int(held[nm].nid)] = _rec_player(held[nm].body, float(held[nm].hp))      # a held body stays in the world (it stands where it was)
+@@ -713,8 +714,8 @@ static func _gun_of(s: Node) -> String:
+ 	return "assault_rifle"
+ 
+ 
+-func _rec_player(p: CharacterBody3D, hp := 100.0) -> PackedInt32Array:
+-	var f := C.F_ALIVE | (C.F_CROUCH if bool(p.get("crouched")) else 0) | (0 if p.is_on_floor() else C.F_AIRBORNE)
++func _rec_player(p: CharacterBody3D, hp := 100.0, lbits := 0) -> PackedInt32Array:
++	var f := lbits | C.F_ALIVE | (C.F_CROUCH if bool(p.get("crouched")) else 0) | (0 if p.is_on_floor() else C.F_AIRBORNE)
+ 	var pitch: float = p.eye.rotation.x if p.get("eye") != null else 0.0
+ 	return C.make(p.global_position, p.rotation.y, pitch, p.velocity, hp, 0, f)
+ 
+@@ -994,7 +995,7 @@ func _client_snap(r) -> void:
+ 		var rec: PackedInt32Array = w[nid]
+ 		if int(nid) == own:
+ 			_reconcile(rec, ack_in)
+-			_own_hp(float(rec[C.R_HP]))
++			_own_hp(float(rec[C.R_HP]), load("res://fps/v70/lifecount/lifecount.gd").read(int(rec[C.R_FLG])))   # V70 LIFECOUNT (M3): + the host's death counter (-1: none)
+ 			continue
+ 		var seen_rec: PackedInt32Array = (_c_noted.get(nid, PackedInt32Array()) as PackedInt32Array) if netlast else (base.get(nid, PackedInt32Array()) as PackedInt32Array)   # V70 A6FIX netlast_v70 (Astra #8)
+ 		if netlast:
+@@ -1034,6 +1035,8 @@ func _reconcile(r: PackedInt32Array, ack_in: int) -> void:
+ 	for k in pending.keys():
+ 		if int(k) <= ack_in:
+ 			pending.erase(k)
++	if has_meta("respawnsync_spawn") and load("res://fps/v70/respawnsync/respawnsync.gd").skip_reconcile(self, host_pos):   # CRV17C M4 RESPAWNHOLD: the host has not applied my respawn yet
++		return
+ 	if pe.pos == Vector3.INF:
+ 		return
+ 	var off: Vector3 = host_pos - (pe.pos as Vector3)
+@@ -1462,14 +1465,23 @@ func _hit_check(r: Dictionary, c: Dictionary) -> String:
+ 
+ 
+ ## joiner: the host's word on my hit points: a drop is damage to the game's own vitals (its own death and return to the start, as for any hit)
+-func _own_hp(hp: float) -> void:
++func _own_hp(hp: float, lives := -1) -> void:
++	if lives >= 0:   # V70 LIFECOUNT (M3): the host's death counter decides host-side deaths (a kill from full hp inside one snapshot included)
++		var was := my_lives
++		my_lives = lives
++		if was >= 0 and lives != was and game.get("vitals") != null:
++			dmg_taken += maxf(my_hp, 0.0)
++			deaths_seen += 1
++			my_hp = hp
++			game.vitals.damage(100000.0, "Enemy fire")
++			return
+ 	if load("res://fps/v70/respawnsync/respawnsync.gd").hold_hp(self, hp):   # V70 RESPAWNSYNC: after my own respawn, no hp drop until the host's record is full again
+ 		return
+ 	if my_hp >= 0.0 and hp < my_hp - 0.01 and game.get("vitals") != null:
+ 		var d := my_hp - hp
+ 		dmg_taken += d
+ 		game.vitals.damage(d, "Enemy fire")
+-	elif my_hp >= 0.0 and my_hp < 99.9 and hp >= 99.9 and game.get("vitals") != null:
++	elif lives < 0 and my_hp >= 0.0 and my_hp < 99.9 and hp >= 99.9 and game.get("vitals") != null:   # V70 LIFECOUNT: with the counter, full hp again is a heal, not a death
+ 		# the host's copy of my body died (its hp is back to full, the body at the start): my own game dies the same death, so both stand at the start
+ 		dmg_taken += my_hp
+ 		deaths_seen += 1
+@@ -1490,6 +1502,7 @@ func _client_relink() -> void:
+ 	host_ack_in = 0
+ 	clock_off = INF
+ 	my_hp = -1.0
++	my_lives = -1   # V70 LIFECOUNT (M3)
+ 	_srv_tick = 0
+ 
+ 
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index 63fdac36..713c8bd7 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -531,7 +531,9 @@ func _launch_queue() -> void:
+ 	if OS.get_environment("REACH_SURVIVAL_NOSHIPS") == "on":   # pkg_3j bisect gauge: no dropship launches (the pool stays parked)
+ 		return
+ 	if load("res://fps/v67/stormrun/stormrun.gd").holds(self):   # V67 C10 STORMRUN (stormrun_v67): the storm grounds aircraft: launches wait at the Spire
++		load("res://fps/v70/stormq/stormq.gd").storm_wait(self)   # V70 STORMQ (stormq_v70, MONDAY): count storm waits (stats.storm_wait), one log line per wait (off: nothing)
+ 		return
++	load("res://fps/v70/stormq/stormq.gd").storm_clear(self)   # V70 STORMQ: a storm wait is over (off: nothing)
+ 	if clock - last_launch < float(val("launch_gap_s", 6.0)):
+ 		return
+ 	var e: Dictionary = queue[0]
+@@ -570,7 +572,9 @@ func _endless() -> void:
+ 			return
+ 		endless_on = true
+ 		endless_at = clock
++		var q_before: Array = queue.duplicate()   # V70 STORMQ (stormq_v70, MONDAY): what stands down is counted and logged (off: nothing)
+ 		queue = queue.filter(func(q): return bool(q.get("endless", false)))   # the table's leftovers stand down: the heavy wave owns the sky
++		load("res://fps/v70/stormq/stormq.gd").stand_down(self, q_before, queue)   # V70 STORMQ
+ 		say("SURVIVAL %s ENDLESS starts (at %.2f s; the run ends only on a loss)" % [mmss(clock), clock])
+ 		next_cycle = clock
+ 	if clock < next_cycle:
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 6a366df1..067f333d 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -1240,13 +1240,16 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 		why = "no body for that joiner"
+ 	elif (r.body as Node3D).global_position.distance_to((craft as Node3D).global_position) > float(val("airhit_reach_m", 600.0)) + _speed(craft) * 0.5:
+ 		why = "too far"
+-	elif not _rate(from, "airhit", float(val("airhit_rate", 30))):
+-		why = "too many claims"
++	else:
++		why = _airhit_rate_why(from, cls, i)   # CRV17C M2 (salvoclaim_v70): the claim-rate checks, in one place a gauge can drive
+ 	var cap := float(val("airhit_raw_max", 200.0))
+-	if why == "" and load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit"):   # CRV17C E2 (crv17c_e2_airhit): the cap and the rate by class (off: one 200 cap, one rate)
++	if why == "" and load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit"):   # CRV17C E2 (crv17c_e2_airhit): the cap by class (off: one 200 cap)
+ 		cap = airhit_cap(cls)
+-		if cls in ["heavy", "blast", "missile"] and not _rate(from, "airhit_" + cls, float(val("airhit_rate_heavy", 8.0))):
+-			why = "too many heavy claims"
++	if why == "" and load("res://fps/v70/airclaim/airclaim.gd").on():   # CRV17C M1 AIRCLAIM (airclaim_v70): the class checked against the gun seat this host has the joiner in (off: the joiner's word)
++		var ac: Dictionary = load("res://fps/v70/airclaim/airclaim.gd").check(self, vn, from, craft, raw, cls, cap)
++		cls = String(ac.cls)
++		cap = float(ac.cap)
++		why = String(ac.why)
+ 	if why != "":
+ 		stats.airhit_refused = int(stats.airhit_refused) + 1
+ 		_refuse("craft hit", from, why)
+@@ -1258,6 +1261,28 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 	AirDmg.damage(game, craft, minf(raw, cap), cls, {"team": "unsc", "id": -2000 - nid, "label": label}, zone, lp if has_l else Vector3.INF)
+ 
+ 
++## The claim-rate checks of _host_airhit: "" = within the limits, else the refusal's reason. Craft index `i` (vehnet's list).
++## Old (and salvoclaim_v70 off): every claim counts against airhit_rate (30/s); with CRV17C E2 on, heavy/blast/missile also against 8/s per joiner.
++## CRV17C M2 (salvoclaim_v70, data/v70/salvoclaim.json, env REACH_SALVOCLAIM_V70): a rocket makes one "heavy" claim per craft in its burst, so a legal
++## 12-tube salvo (salvo_12, 0.11 s apart) is 10 claims a second on one craft, more with two craft in the burst: 8/s dropped rockets. On (with E2 on),
++## "heavy" counts per craft (the most tubes of any salvo profile, 12) and per joiner (x craft_per_burst 3 = 36), not against the 30/s general limit;
++## a forged flood on one craft is still held to 12/s. blast/missile keep 8/s.
++func _airhit_rate_why(from: int, cls: String, i: int) -> String:
++	var e2: bool = load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit")
++	var SC = load("res://fps/v70/salvoclaim/salvoclaim.gd")
++	if e2 and cls == "heavy" and SC.on():
++		if not _rate(from, "airhit_heavy@%d" % i, SC.per_craft()):
++			return "too many heavy claims on one craft"
++		if not _rate(from, "airhit_heavy_all", SC.per_joiner()):
++			return "too many heavy claims"
++		return ""
++	if not _rate(from, "airhit", float(val("airhit_rate", 30))):
++		return "too many claims"
++	if e2 and cls in ["heavy", "blast", "missile"] and not _rate(from, "airhit_" + cls, float(val("airhit_rate_heavy", 8.0))):
++		return "too many heavy claims"
++	return ""
++
++
+ ## CRV17C E2 (crv17c_e2_airhit): the most a joiner's claimed hit of class `cls` can be, from what a player can legally fire (data values win).
+ ## The old single cap (200) let a rifle claim 16x a rifle round, and cut a SHELLAIR shell (Bull 160 x craft_heavy_x 4.5 = 720) to 200.
+ ## small: vehicle/player guns (largest legal 90: dmg_raw / vehicle_raw rows; rifles 8-16). heavy: the largest shell/rocket on the shell path
+diff --git a/fps/v70/airclaim/airclaim.gd b/fps/v70/airclaim/airclaim.gd
+new file mode 100644
+index 00000000..1e19c0b8
+--- /dev/null
++++ b/fps/v70/airclaim/airclaim.gd
+@@ -0,0 +1,123 @@
++## CRV17C M1 AIRCLAIM (airclaim_v70): weapon-aware joiner claims on craft (host side of survnet._host_airhit). Fiction: a video game.
++## A joiner's OP_AIRHIT names its own class (small / medium / heavy / blast / missile / plasma). E2 capped each class, but the class itself was the
++## joiner's word: "heavy" paid up to 260 x 4.5 = 1170 from a joiner on foot. Here the host asks its OWN record of where that joiner sits
++## (vehnet drive / seats / riders) what heavy gun that seat really has:
++##   heavy  : only from a gun seat (driver / gunner, not a troop_ door row) of a vehicle with a shell or rocket gun. Cap = that gun's damage
++##            (VehDmg.shell_spec / vd_damage, the rover's rocket row, a bound salvo profile, the Vulture's missile) x SHELLAIR's multiplier for the
++##            craft hit (the same x the shooter's machine used). Rate on one craft <= the gun's rounds/s x rate_slack (a shell meets a craft once).
++##   heavy from anywhere else, and "medium" (no joiner path sends it): paid as "small" at the small cap (clamped, counted in stats.forged).
++##   small / blast / missile / plasma: unchanged (E2).
++## Switch airclaim_v70 (data/v70/airclaim.json, ON); env REACH_AIRCLAIM_V70=on|off wins (read on every call). Red: env off = E2 exactly.
++extends RefCounted
++
++const PATH := "res://data/v70/airclaim.json"
++const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")
++static var _d = null
++static var stats := {"checked": 0, "forged": 0, "capped": 0, "rate_refused": 0}
++
++
++static func _read() -> Dictionary:
++	if _d == null:
++		var t := FileAccess.get_file_as_string(PATH) if FileAccess.file_exists(PATH) else ""
++		var v = JSON.parse_string(t) if t != "" else null
++		_d = v if v is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_AIRCLAIM_V70").strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_read().get("flags", {}) as Dictionary).get("airclaim_v70", false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_read().get("values", {}) as Dictionary).get(k, d))
++
++
++## The vehicle the host has joiner `from` in, and the role: {"v": Node, "role": String}; {} = on foot (or no vehicle table).
++static func seat_of(vn, from: int) -> Dictionary:
++	if vn == null:
++		return {}
++	var list = vn.get("list")
++	if not (list is Array):
++		return {}
++	for key in ["drive", "seats"]:
++		var d = vn.get(key)
++		if d is Dictionary:
++			for i in d:
++				var row = d[i]
++				if row is Dictionary and int(row.get("peer", -1)) == from and int(i) >= 0 and int(i) < (list as Array).size() and is_instance_valid(list[int(i)]):
++					return {"v": list[int(i)], "role": String(row.get("role", "driver"))}
++	var rd = vn.get("riders")
++	if rd is Dictionary:
++		for k in rd:
++			var row = rd[k]
++			if row is Dictionary and int(row.get("peer", -1)) == from:
++				var i := int(row.get("i", -1))
++				if i >= 0 and i < (list as Array).size() and is_instance_valid(list[i]):
++					return {"v": list[i], "role": String(row.get("role", ""))}
++	return {}
++
++
++## The heavy guns on vehicle v that a joiner in `role` fires: {"raw": the largest damage one round can send (before the craft multiplier), "rate": rounds/s}.
++## raw 0 = no heavy gun there (a door row, a gun-less vehicle, a craft with bolts only).
++static func heavy_gun(v, role: String) -> Dictionary:
++	var raw := 0.0
++	var rate := 0.0
++	if v == null or not is_instance_valid(v) or role.begins_with("troop_"):
++		return {"raw": 0.0, "rate": 0.0}
++	var rc = v.get("rounds_cfg")   # vehicle_v58: a shell gun on an arc (Scorpion, Wraith, Cobra ...)
++	if rc is Dictionary and not (rc as Dictionary).is_empty():
++		var tid: String = String(v._tid()) if v.has_method("_tid") else String(v.get("actor_id"))
++		raw = maxf(raw, float(VehDmg.shell_spec(tid).get("damage", 0.0)))
++		raw = maxf(raw, float((rc as Dictionary).get("vd_damage", 0.0)))
++		var g = v.get("guns")
++		rate = maxf(rate, float((g as Dictionary).get("rate", 0.0)) if g is Dictionary else 0.0)
++	var hog = v.get("hog")   # rover_v58: a variant's turret weapon row (rocket burst damage)
++	if hog != null and is_instance_valid(hog) and hog.get("weapon") is Dictionary and not (hog.get("weapon") as Dictionary).is_empty():
++		var w: Dictionary = hog.get("weapon")
++		raw = maxf(raw, float(w.get("damage", 120.0)))
++		rate = maxf(rate, float(w.get("rate", 0.0)))
++	if ResourceLoader.exists("res://fps/v66/gunlook/salvo.gd"):   # J-97 a bound rocket salvo (none bound today)
++		var p: Dictionary = load("res://fps/v66/gunlook/salvo.gd").profile(v)
++		if not p.is_empty():
++			raw = maxf(raw, float(p.get("damage", 160.0)))
++			rate = maxf(rate, 1.0 / maxf(float(p.get("interval_s", 0.11)), 0.01))
++	if ResourceLoader.exists("res://fps/v66/vulghost/vulguns.gd"):   # the Vulture's bay missiles (heavy shell_hit)
++		var VG = load("res://fps/v66/vulghost/vulguns.gd")
++		if VG.on() and VG.handles(v):
++			raw = maxf(raw, VG.v("missile_damage"))
++			rate = maxf(rate, 2.0 / maxf(VG.v("missile_cd_s"), 0.1))   # two bays
++	if raw > 0.0 and rate <= 0.0:
++		rate = val("heavy_rate_default", 2.0)
++	return {"raw": raw, "rate": rate}
++
++
++## survnet._host_airhit, after E2's class cap. Returns {"cls", "cap", "why"} (why != "" = refuse). sn = the survnet node (its _rate buckets).
++static func check(sn, vn, from: int, craft, raw: float, cls: String, cap: float) -> Dictionary:
++	stats.checked = int(stats.checked) + 1
++	var out := {"cls": cls, "cap": cap, "why": ""}
++	if cls != "heavy" and cls != "medium":
++		return out
++	var s := seat_of(vn, from)
++	var g := heavy_gun(s.get("v"), String(s.get("role", ""))) if not s.is_empty() else {"raw": 0.0, "rate": 0.0}
++	if cls == "medium" or float(g.raw) <= 0.0:
++		stats.forged = int(stats.forged) + 1
++		out.cls = "small"
++		out.cap = minf(cap, float(load("res://fps/v68/survnet/survnet.gd").airhit_cap("small")))
++		print("AIRCLAIM host: joiner %d claimed '%s' %.0f with no heavy gun (%s): paid as small, cap %.0f" % [from, cls, raw, "on foot" if s.is_empty() else String(s.role), float(out.cap)])
++		return out
++	var x := 1.0
++	if ResourceLoader.exists("res://fps/v70/shellair/shellair.gd"):
++		x = float(load("res://fps/v70/shellair/shellair.gd").x(craft))
++	out.cap = minf(cap, float(g.raw) * x * (1.0 + val("cap_tol", 0.001)))
++	if raw > float(out.cap):
++		stats.capped = int(stats.capped) + 1
++	var per_s := maxf(val("rate_floor", 3.0), ceilf(float(g.rate) * val("rate_slack", 2.0)))
++	if sn != null and sn.has_method("_rate") and not sn._rate(from, "airclaim_heavy_%d" % (craft as Object).get_instance_id(), per_s):
++		stats.rate_refused = int(stats.rate_refused) + 1
++		out.why = "heavy claims faster than the seat's gun fires"
++	return out
+diff --git a/fps/v70/lifecount/lifecount.gd b/fps/v70/lifecount/lifecount.gd
+new file mode 100644
+index 00000000..f7292083
+--- /dev/null
++++ b/fps/v70/lifecount/lifecount.gd
+@@ -0,0 +1,59 @@
++## V70 LIFECOUNT (lifecount_v70, CRV17C M3; J10 finding, B2 leftover). MONDAY item, not for the 13 Dec cut.
++## Before: the host keeps a joiner's hit points; a kill sets them back to 100 and moves the host's copy to the respawn spot in the same tick. The
++## joiner learns hp only from snapshots and spots a host-side death only as "my hp was under 99.9 and is now full", so a kill from FULL hp inside
++## one snapshot (one big hit, or several rounds between two snapshots, or a lost wound snapshot) is never seen: no death on the joiner's screen,
++## no death count, and reconcile drags its body to the respawn spot.
++## On: the host writes, in that joiner's player record flags, bit 7 = "counter present" and bits 4-6 = its death count mod 8 (bits 0-3 are
++## F_ALIVE/F_CROUCH/F_TRIGGER/F_AIRBORNE; proxies read flags by mask). The flags byte rides the snapshot delta against the acked snapshot, so a
++## lost packet is re-sent until acked: +1 byte per death per client, 0 in steady state, no new message type. The joiner treats a changed counter
++## as the host's word that it died, and no longer guesses a death from "hp back to full" when the counter is present.
++## Mixed builds: a host without the counter sends bit 7 clear (the joiner keeps the old hp guess); a joiner without it ignores the bits.
++## OFF (either side) = exactly the old records / the old reading. Default ON in data/v70/lifecount.json; env REACH_LIFECOUNT_V70=off wins.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/lifecount.json"
++const F_LIVES_ON := 128      ## record flag bit 7: the counter below is present
++const LIVES_SHIFT := 4       ## record flag bits 4-6: deaths mod 8
++static var override := -1    ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_LIFECOUNT_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("lifecount_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++
++
++## host: the flag bits for a joiner's record (0 when off: the record is byte-identical to before)
++static func bits(deaths: int) -> int:
++	if not on():
++		return 0
++	return F_LIVES_ON | ((deaths & 7) << LIVES_SHIFT)
++
++
++## joiner: the counter in my own record, or -1 when the host sent none (or this side is off)
++static func read(flags: int) -> int:
++	if not on() or (flags & F_LIVES_ON) == 0:
++		return -1
++	return (flags >> LIVES_SHIFT) & 7
+diff --git a/fps/v70/respawnsync/respawnsync.gd b/fps/v70/respawnsync/respawnsync.gd
+index 56cfb0ad..835aef9f 100644
+--- a/fps/v70/respawnsync/respawnsync.gd
++++ b/fps/v70/respawnsync/respawnsync.gd
+@@ -16,7 +16,8 @@ const PATH := "res://data/v70/respawnsync.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+ static var _v := -1
+ static var _doc: Dictionary = {}
+-static var stats := {"sent": 0, "applied": 0, "refused": 0, "hp_held": 0, "last_refused": ""}
++static var stats := {"sent": 0, "applied": 0, "refused": 0, "hp_held": 0, "last_refused": "", "reconcile_held": 0}
++static var _hv := -1
+ 
+ 
+ static func _data() -> Dictionary:
+@@ -44,7 +45,40 @@ static func on() -> bool:
+ 	return _v == 1
+ 
+ 
++## CRV17C M4 RESPAWNHOLD (respawnhold_v70, MONDAY): under packet loss the reliable T_RESPAWN can reach the host after inputs the joiner sent from
++## its new spot. The host applies those to its copy at the death spot and acks them, and the joiner's reconcile snapped it back there until
++## T_RESPAWN landed (measured: 751 m for 19 frames with T_RESPAWN 300 ms late). On: after its own respawn the joiner ignores host answers that put
++## its body more than accept_m from the respawn spot, until one puts it near (the host has applied T_RESPAWN) or confirm_s passes. Needs respawnsync_v70.
++## Env REACH_RESPAWNHOLD_V70=on|off wins, then data flags.respawnhold_v70 (ON). OFF = exactly the B2 code.
++static func hold_on() -> bool:
++	if not on():
++		return false
++	if _hv < 0:
++		var env := OS.get_environment("REACH_RESPAWNHOLD_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_hv = 1
++		elif env in ["off", "0", "false"]:
++			_hv = 0
++		else:
++			_hv = 1 if bool((_data().get("flags", {}) as Dictionary).get("respawnhold_v70", false)) else 0
++	return _hv == 1
++
++
++## world._reconcile, after the acked predictions are dropped: true = do not correct the body by this host answer
++static func skip_reconcile(w, host_pos: Vector3) -> bool:
++	if not w.has_meta("respawnsync_spawn"):
++		return false
++	var spawn: Vector3 = w.get_meta("respawnsync_spawn")
++	if Time.get_ticks_msec() > int(w.get_meta("respawnsync_confirm_ms")) or host_pos.distance_to(spawn) <= float(value("accept_m", 30.0)):
++		w.remove_meta("respawnsync_spawn")
++		w.remove_meta("respawnsync_confirm_ms")
++		return false
++	stats.reconcile_held = int(stats.reconcile_held) + 1
++	return true
++
++
+ static func reset() -> void:
++	_hv = -1
+ 	_v = -1
+ 	override = -1
+ 
+@@ -64,6 +98,9 @@ static func after_respawn(game) -> void:
+ 	(w.pending as Dictionary).clear()       # predictions made before the respawn: their host answers are from the old place
+ 	w.set_meta("respawnsync_hold_ms", Time.get_ticks_msec() + int(float(value("hp_hold_s", 2.0)) * 1000.0))
+ 	w.my_hp = 100.0
++	if hold_on():   # CRV17C M4 RESPAWNHOLD
++		w.set_meta("respawnsync_spawn", pos)
++		w.set_meta("respawnsync_confirm_ms", Time.get_ticks_msec() + int(float(value("confirm_s", 3.0)) * 1000.0))
+ 	var b: StreamPeerBuffer = load("res://fps/v67/net/session.gd").buf(T_RESPAWN)
+ 	b.put_u32(seq)
+ 	b.put_float(pos.x)
+diff --git a/fps/v70/rockfade/rockfade.gd b/fps/v70/rockfade/rockfade.gd
+new file mode 100644
+index 00000000..53268d39
+--- /dev/null
++++ b/fps/v70/rockfade/rockfade.gd
+@@ -0,0 +1,62 @@
++## V70 ROCKFADE (rockfade_v70, CRV17C N2 = L4 option a). MONDAY item, not for the 13 Dec cut.
++## Before (rockcell_v66): the small rocks (boulders under rock_small_m) are drawn in 2,048 m map cells, one MultiMesh per kind per cell, with a hard
++## 900 m draw range. Godot 4.7.2 measures a draw range from the centre of the node's box, so a whole cell (median 224 boulders) switches on in one frame,
++## its nearest boulder as close as 3 m, and about a third of the boulders within 50 m of the player are not drawn at all (L4). Mesh LOD is picked per
++## MultiMesh from the distance to its whole box, so inside your own cell every boulder out to ~2.9 km draws at full detail.
++## On: boulder kinds get their own small cells (cell_m, 256 m); the range end is base_end_m (900) + half the cell diagonal, so no boulder within
++## base_end_m of the camera is ever culled; the far edge fades out over fade_margin_m (fade mode SELF) instead of switching. Big outcrops and
++## cliffs keep the old cells and no range. Rock count, placement and the collision bodies (_rock_bodies, built from props.json) are unchanged.
++## OFF = exactly the old cells (byte-identical scene). Default ON in data/v70/rockfade.json; env REACH_ROCKFADE_V70=off wins.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/rockfade.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_ROCKFADE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("rockfade_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++static func value(key: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(key, d))
++
++
++## the boulder cell size (m)
++static func cell_m() -> float:
++	return value("cell_m", 256.0)
++
++
++## the range end for a boulder batch whose box is `box`: Godot 4.7.2 measures from the box centre, and no boulder is farther from it than half the
++## box diagonal, so base_end_m + half the diagonal + the fade margin keeps every boulder within base_end_m of the camera fully drawn (fade starts past it)
++static func end_for(box: AABB) -> float:
++	return value("base_end_m", 900.0) + box.size.length() * 0.5 + margin_m()
++
++
++static func margin_m() -> float:
++	return value("fade_margin_m", 100.0)
+diff --git a/fps/v70/rockvary/rockvary.gd b/fps/v70/rockvary/rockvary.gd
+new file mode 100644
+index 00000000..0e6f3820
+--- /dev/null
++++ b/fps/v70/rockvary/rockvary.gd
+@@ -0,0 +1,154 @@
++## V70 ROCKVARY (switch rockvary_v70, CRV17C M7, MONDAY). Costa 13 Dec: the desert rocks "are identical and repeat in patterns".
++## L5 audit (CRV17C/L5): 97.6 % of the 27,527 Rim rocks are 3 boulder meshes, always scale 1.0 and upright (yaw only); 40 % have a same-mesh
++## twin within 10 m; no tiling. MAPSTUDY-2 (Boulder Beach, measured): 19 rock models in 2 sizes, unique yaw each, clumps of ~3 around a bigger one.
++## On: every boulder (longest side < big_m) gets a per-rock size, a shape family (normal / slab = wider+lower / tall = narrower+higher), a tilt
++## up to tilt_max_deg about a random level axis, and a sink so the lifted edge stays in the sand. In hero_share of the 16 m clumps one boulder is
++## the hero (largest allowed size) and its mates are kept smaller (size hierarchy). All values are a hash of the rock's x/z: same on every machine
++## and every boot, nothing stored. Never moves x/z and never grows a rock by more than grow_cap_m per side, so the baked walk grids (footprint
++## + half-cell pad, bake_nav.py) still hold; the MultiMesh cells and draw calls are unchanged (same meshes, same cell keys).
++## Collision follows the drawn rock: the body gets the same yaw+tilt, the rockfit height field is scaled the same (one shape per mesh and
++## height/width ratio), the old box is scaled the same. Outcrops and cliffs: untouched. Off = the base code path, byte for byte.
++## Env REACH_ROCKVARY_V70=on|off wins over data/v70/rockvary.json. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/rockvary.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _vals: Dictionary = {}
++static var _hf: Dictionary = {}   ## rockfit shapes per mesh + height ratio
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_ROCKVARY_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = _data()
++			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("rockvary_v70", false)) else 0
++	return _v == 1
++
++
++static func _data():
++	return JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++
++
++static func val(k: String, dflt: float) -> float:
++	if _vals.is_empty():
++		var d = _data()
++		_vals = d.get("values", {}) if d is Dictionary else {}
++		if _vals.is_empty():
++			_vals = {"_none": true}
++	return float(_vals.get(k, dflt))
++
++
++## 0..1 from the rock's x/z and a salt (integer mix; no engine hash, so the same on every build)
++static func _u(x: float, z: float, salt: int) -> float:
++	var h: int = (int(round(x * 8.0)) * 73856093) ^ (int(round(z * 8.0)) * 19349663) ^ (salt * 83492791)
++	h = (h ^ (h >> 13)) * 1274126177
++	h = h ^ (h >> 16)
++	return float(h & 0xFFFFFF) / 16777216.0
++
++
++## The look of one rock: {"h": horizontal scale, "y": height scale, "axis": tilt axis (level), "tilt": rad, "sink": m}. {} = leave it as base.
++static func pick(r: Dictionary) -> Dictionary:
++	var dm: Array = r.get("dim", [1.0, 1.0, 1.0])
++	var w := minf(float(dm[0]), float(dm[2]))
++	if maxf(float(dm[0]), maxf(float(dm[1]), float(dm[2]))) >= val("big_m", 8.0):
++		return {}
++	var x := float(r["x"])
++	var z := float(r["z"])
++	var lo := val("scale_min", 0.72)
++	var cap := minf(val("scale_max", 1.2), 1.0 + 2.0 * val("grow_cap_m", 0.5) / maxf(float(dm[0]), float(dm[2])))
++	var s := lo + (cap - lo) * _u(x, z, 1)
++	# hero clumps: one boulder per chosen 16 m cell is the biggest, its mates smaller
++	var cm := val("hero_cell_m", 16.0)
++	var cx := floori(x / cm)
++	var cz := floori(z / cm)
++	if _u(float(cx) * 7.0, float(cz) * 7.0, 9) < val("hero_share", 0.18):
++		var hero_pick := _u(float(cx) * 7.0, float(cz) * 7.0, 11)
++		var me := _u(x, z, 12)
++		if absf(me - hero_pick) < 0.12:
++			s = cap
++		else:
++			s = minf(s, val("hero_mates_max", 0.92))
++	var sh := s
++	var sy := s
++	var f := _u(x, z, 2)
++	if f < val("share_slab", 0.25):
++		sh = minf(s * val("slab_h", 1.12), cap)
++		sy = s * val("slab_y", 0.68)
++	elif f < val("share_slab", 0.25) + val("share_tall", 0.2):
++		sh = s * val("tall_h", 0.84)
++		sy = minf(s * val("tall_y", 1.25), val("height_max", 1.3))
++	# tilt leans the top sideways (height x sin): keep growth + lean inside grow_cap_m per side, so the walk grids still hold
++	var half := 0.5 * maxf(float(dm[0]), float(dm[2]))
++	var room := val("grow_cap_m", 0.5) - maxf(0.0, sh - 1.0) * half
++	var tmax := deg_to_rad(val("tilt_max_deg", 8.0))
++	if room <= 0.0:
++		tmax = 0.0
++	else:
++		tmax = minf(tmax, asin(clampf(room / maxf(0.01, sy * float(dm[1])), 0.0, 1.0)))
++	var tilt := tmax * _u(x, z, 3)
++	var ang := TAU * _u(x, z, 4)
++	var axis := Vector3(cos(ang), 0.0, sin(ang))
++	var sink := 0.5 * w * sh * sin(tilt)
++	return {"h": sh, "y": sy, "axis": axis, "tilt": tilt, "sink": sink}
++
++
++## The rock's own transform (before the mesh's src transform), at world position minus org. Off / big rocks: the base expression.
++static func xform(r: Dictionary, org: Vector3) -> Transform3D:
++	var pos := Vector3(float(r["x"]), float(r["y"]), float(r["z"])) - org
++	var base := Basis(Vector3.UP, float(r["yaw"]))
++	if not on():
++		return Transform3D(base, pos)
++	var k := pick(r)
++	if k.is_empty():
++		return Transform3D(base, pos)
++	var b := Basis(k.axis, k.tilt) * base * Basis.from_scale(Vector3(k.h, k.y, k.h))
++	return Transform3D(b, pos - Vector3(0.0, k.sink, 0.0))
++
++
++## The collision body's transform (no scale on a body: yaw + tilt + sink); the shape gets the scale (shape_scale).
++static func body_xform(r: Dictionary) -> Transform3D:
++	var pos := Vector3(float(r["x"]), float(r["y"]), float(r["z"]))
++	var base := Basis(Vector3.UP, float(r["yaw"]))
++	var k := pick(r) if on() else {}
++	if k.is_empty():
++		return Transform3D(base, pos)
++	return Transform3D(Basis(k.axis, k.tilt) * base, pos - Vector3(0.0, k.sink, 0.0))
++
++
++## Scale one rock body's collision shape node like the drawn rock. rockfit height field: uniform node scale x h, heights x (y / h) in a
++## shared shape per (mesh, ratio); box: size and lift scaled. Returns the node (same object).
++static func fit_shape(r: Dictionary, cs: CollisionShape3D) -> CollisionShape3D:
++	var k := pick(r) if on() else {}
++	if k.is_empty() or cs == null:
++		return cs
++	var sh := float(k.h)
++	var ratio := snappedf(float(k.y) / sh, 0.02)
++	if cs.shape is HeightMapShape3D:
++		var key := "%s|%.2f" % [String(r["mesh"]), ratio]
++		if not _hf.has(key):
++			var src := cs.shape as HeightMapShape3D
++			var hm := HeightMapShape3D.new()
++			hm.map_width = src.map_width
++			hm.map_depth = src.map_depth
++			var d := src.map_data.duplicate()
++			for i in d.size():
++				d[i] = d[i] * ratio
++			hm.map_data = d
++			_hf[key] = hm
++		cs.shape = _hf[key]
++		cs.scale = cs.scale * sh
++		cs.position = Vector3(cs.position.x * sh, cs.position.y * sh * ratio, cs.position.z * sh)
++	elif cs.shape is BoxShape3D:
++		var bx := (cs.shape as BoxShape3D).duplicate() as BoxShape3D
++		bx.size = Vector3(bx.size.x * sh, bx.size.y * float(k.y), bx.size.z * sh)
++		cs.shape = bx
++		cs.position = Vector3(cs.position.x * sh, cs.position.y * float(k.y), cs.position.z * sh)
++	return cs
+diff --git a/fps/v70/salvoclaim/salvoclaim.gd b/fps/v70/salvoclaim/salvoclaim.gd
+new file mode 100644
+index 00000000..4b367dbf
+--- /dev/null
++++ b/fps/v70/salvoclaim/salvoclaim.gd
+@@ -0,0 +1,52 @@
++## CRV17C M2 salvoclaim_v70 reader (data/v70/salvoclaim.json; env REACH_SALVOCLAIM_V70=on|off wins). Fiction: a video game.
++## The legal heavy-claim budget a joiner's rocket salvo needs on the host (fps/v68/survnet/survnet.gd _airhit_rate_why).
++extends RefCounted
++
++const PATH := "res://data/v70/salvoclaim.json"
++const GUNLOOK := "res://data/v66/gunlook.json"
++static var _d = null
++static var _tubes := -1
++
++
++static func _read() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_SALVOCLAIM_V70").strip_edges().to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	var f = _read().get("flags")
++	return bool((f as Dictionary).get("salvoclaim_v70", false)) if f is Dictionary else false
++
++
++static func _val(k: String, d: float) -> float:
++	var v = _read().get("values")
++	return float((v as Dictionary).get(k, d)) if v is Dictionary else d
++
++
++## The most tubes of any salvo profile in data/v66/gunlook.json (12 = salvo_12): the most rockets one launcher can put on one craft
++## before its reload (reload_wait_s >= 1.6 s, so no second ripple lands inside the same 1 s window).
++static func max_tubes() -> int:
++	if _tubes < 0:
++		_tubes = 0
++		var g = JSON.parse_string(FileAccess.get_file_as_string(GUNLOOK)) if FileAccess.file_exists(GUNLOOK) else null
++		var s = g.get("salvo") if g is Dictionary else null
++		if s is Dictionary:
++			for k in s:
++				if s[k] is Dictionary and (s[k] as Dictionary).has("tubes"):
++					_tubes = maxi(_tubes, int(s[k].tubes))
++	return _tubes
++
++
++## Heavy claims a joiner may make on ONE craft in any 1 s.
++static func per_craft() -> float:
++	return maxf(_val("per_craft_min", 8.0), float(max_tubes()))
++
++
++## Heavy claims a joiner may make on all craft together in any 1 s (one rocket's burst can catch several craft).
++static func per_joiner() -> float:
++	return per_craft() * maxf(1.0, _val("craft_per_burst", 3.0))
+diff --git a/fps/v70/savefallback/savefallback.gd b/fps/v70/savefallback/savefallback.gd
+new file mode 100644
+index 00000000..0a40bc3f
+--- /dev/null
++++ b/fps/v70/savefallback/savefallback.gd
+@@ -0,0 +1,37 @@
++## V70 SAVEFALLBACK (savefallback_v70, CRV17C K6 fix, MONDAY). Fiction: a video game.
++## SaveFile.write_bytes rolls save.json to save.1.json and only then renames save.json.tmp to save.json. A crash between those two renames
++## leaves no save.json, and LOAD said "No save yet" although save.1.json is a good save (K6 drill, stage after_roll).
++## On: when save.json is missing and save.1.json exists, LOAD offers save.1.json ("the last save was cut off; loading the one before").
++## Only the missing-file case changes; a present save.json (good or refused) is handled exactly as before.
++## Env REACH_SAVEFALLBACK_V70=on|off wins, then data/v70/savefallback.json flags.savefallback_v70 (ON). OFF = the X16 code exactly.
++extends RefCounted
++
++const SaveFile := preload("res://sim/save/save_file.gd")
++const PATH := "res://data/v70/savefallback.json"
++static var _flag := -1
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_SAVEFALLBACK_V70").strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	if _flag < 0:
++		_flag = 0
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("savefallback_v70", false)):
++			_flag = 1
++	return _flag == 1
++
++
++static func reset() -> void:
++	_flag = -1
++
++
++## the rolled copy to load instead of a missing save.json, or "" (switch off, save.json present, or no save.1.json)
++static func path() -> String:
++	if not on() or SaveFile.exists():
++		return ""
++	var p: String = SaveFile.save_path(SaveFile.rolled_name(1))
++	return p if FileAccess.file_exists(p) else ""
+diff --git a/fps/v70/stormq/stormq.gd b/fps/v70/stormq/stormq.gd
+new file mode 100644
+index 00000000..f6988601
+--- /dev/null
++++ b/fps/v70/stormq/stormq.gd
+@@ -0,0 +1,66 @@
++## V70 STORMQ (stormq_v70, CRV17C M6, MONDAY): two log/stat hooks in fps/v67/survival/surv.gd. No gameplay change: the queue, the launches and the
++## 20:00 filter run exactly as before; this only counts and says what they did.
++##   storm_wait(sv): _launch_queue() returned on the storm hold. Every queued table ship gets counted once (stats.storm_wait), and one STORM WAIT line
++##                   is logged when a storm wait starts (not every tick).
++##   stand_down(sv, before, after): _endless() just filtered the queue at 20:00. stats.endless_dropped = how many table ships stood down, one line
++##                   with their wave.ship ids.
++## OFF = no new stats keys, no new lines (byte-identical logs and summary()). Data: data/v70/stormq.json; env REACH_STORMQ_V70=on|off wins.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/stormq.json"
++static var _flag := -1
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_STORMQ_V70").to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	if _flag < 0:
++		_flag = 0
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("stormq_v70", false)):
++			_flag = 1
++	return _flag == 1
++
++
++static func reset() -> void:
++	_flag = -1
++
++
++static func storm_wait(sv) -> void:
++	if not on() or sv == null:
++		return
++	var fresh := 0
++	for e in sv.queue:
++		if e is Dictionary and not bool(e.get("endless", false)) and not bool(e.get("storm_wait", false)):
++			e["storm_wait"] = true
++			fresh += 1
++	if fresh > 0:
++		sv.stats["storm_wait"] = int(sv.stats.get("storm_wait", 0)) + fresh
++	var was := bool(sv.get_meta("stormq_waiting", false))
++	sv.set_meta("stormq_waiting", true)
++	sv.set_meta("stormq_last_wait", float(sv.clock))
++	if not was:
++		sv.say("SURVIVAL %s STORM WAIT: the sandstorm grounds launches, %d ship(s) queued (storm_wait %d)" % [sv.mmss(sv.clock), (sv.queue as Array).size(), int(sv.stats.get("storm_wait", 0))])
++
++
++## _launch_queue() got past the storm check: a running storm wait is over (the next storm wait logs a new line).
++static func storm_clear(sv) -> void:
++	if not on() or sv == null or not bool(sv.get_meta("stormq_waiting", false)):
++		return
++	sv.set_meta("stormq_waiting", false)
++	sv.say("SURVIVAL %s STORM WAIT over: %d ship(s) queued" % [sv.mmss(sv.clock), (sv.queue as Array).size()])
++
++
++static func stand_down(sv, before: Array, after: Array) -> void:
++	if not on() or sv == null:
++		return
++	var ids: PackedStringArray = []
++	for e in before:
++		if e is Dictionary and not after.has(e):
++			ids.append("%d.%d" % [int(e.get("wave", 0)), int(e.get("k", 0)) + 1])
++	sv.stats["endless_dropped"] = ids.size()
++	sv.say("SURVIVAL %s ENDLESS stand-down: %d table ship(s) still queued dropped%s" % [sv.mmss(sv.clock), ids.size(), (" (" + ", ".join(ids) + ")") if ids.size() > 0 else ""])
+diff --git a/tests/crv17c/e2_airhit.gd b/tests/crv17c/e2_airhit.gd
+index ddc01725..07f6c710 100644
+--- a/tests/crv17c/e2_airhit.gd
++++ b/tests/crv17c/e2_airhit.gd
+@@ -71,6 +71,10 @@ func _check(name: String, ok: bool, info: String) -> void:
+ 
+ func _initialize() -> void:
+ 	OS.set_environment("REACH_AIRBAL_V68", "on")
++	if OS.get_environment("REACH_AIRCLAIM_V70") == "":   # CRV17C M1: this gauge's joiner is on foot; it measures E2's class caps alone (M1's own gauge: tests/v70airclaim)
++		OS.set_environment("REACH_AIRCLAIM_V70", "off")
++	if OS.get_environment("REACH_SALVOCLAIM_V70") == "":   # CRV17C M2 (N4 plan): M2's per-craft salvo bucket (12) replaces E2's 8/s heavy bucket; this gauge measures E2's own rate (M2's gauge: tests/v70salvoclaim)
++		OS.set_environment("REACH_SALVOCLAIM_V70", "off")
+ 	if OS.get_environment("REACH_SHELLAIR_V70") == "":
+ 		OS.set_environment("REACH_SHELLAIR_V70", "on")
+ 	_run.call_deferred()
+diff --git a/tests/crv17c/m5_f6guard.gd b/tests/crv17c/m5_f6guard.gd
+new file mode 100644
+index 00000000..48d934c4
+--- /dev/null
++++ b/tests/crv17c/m5_f6guard.gd
+@@ -0,0 +1,79 @@
++## CRV17C M5 gauge: the F6 open-air shortcut (controller.gd rotate_local_safe, crv17c_f6_sweepfast) runs only while bombardlag_v67 is ON.
++## Same flight lab and 600 turns as tests/crv17c/f6_sweepfast.gd (300 m, 30 m, 6 m, 4 m from a wall), run twice: bombardlag ON and bombardlag OFF
++## (REACH_BOMBARDLAG_V67, flightctl.gd reset between arms). Each turn: full sweep (F6 off) vs F6 on, from the same saved pose.
++## PASS = both arms: 0 different answers, poses within 1e-5; bombardlag ON: shortcut used > 0; bombardlag OFF: shortcut used == 0.
++## Red: the same gauge on the tree without the M5 guard -> bombardlag OFF arm uses the shortcut -> FAIL.
++## Run: godot --headless --path . -s tests/crv17c/m5_f6guard.gd   Fiction: a video game.
++extends SceneTree
++
++const FCTL67 := preload("res://fps/v67/flightctl/flightctl.gd")
++var game: Node3D
++
++
++func _initialize() -> void:
++	load("res://fps/v65/dropmode/loader.gd").override["bay_flight"] = true
++	game = Node3D.new()
++	game.set_script(load("res://tests/v68moth/flylab_game.gd"))
++	game.craft_ids = ["banshee"]
++	root.add_child(game)
++	_go.call_deferred()
++
++
++func _turn(c, xf: Transform3D, axis: Vector3, ang: float, mode: String) -> Array:
++	OS.set_environment("REACH_CRV17C_F6_SWEEPFAST", mode)
++	c.global_transform = xf
++	var ok: bool = c.rotate_local_safe(axis, ang)
++	return [ok, c.global_transform]
++
++
++func _arm(c, lag: String) -> Array:
++	OS.set_environment("REACH_BOMBARDLAG_V67", lag)
++	FCTL67.reset()
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 1213
++	var diff_ok := 0
++	var max_d := 0.0
++	var f0: int = int(c.sweep_fast_n)
++	for place in [Vector3(0, 300, 0), Vector3(0, 30, 0), Vector3(0, 6, 0), Vector3(4, 12, 0)]:
++		for k in 150:
++			var xf := Transform3D(Basis.from_euler(Vector3(rng.randf_range(-0.6, 0.6), rng.randf_range(-PI, PI), rng.randf_range(-0.8, 0.8))), place)
++			c.flight_state = "flight"
++			c.landed = false
++			c.velocity = -xf.basis.z * rng.randf_range(20.0, 90.0)
++			var axis: Vector3 = [Vector3.UP, Vector3.RIGHT, Vector3.BACK][k % 3]
++			var ang := deg_to_rad(rng.randf_range(0.3, 12.0)) * (1.0 if rng.randf() < 0.5 else -1.0)
++			var a := _turn(c, xf, axis, ang, "off")
++			var b := _turn(c, xf, axis, ang, "on")
++			var d := 0.0
++			for col in 3:
++				d = maxf(d, ((a[1] as Transform3D).basis[col] - (b[1] as Transform3D).basis[col]).length())
++			d = maxf(d, ((a[1] as Transform3D).origin - (b[1] as Transform3D).origin).length())
++			max_d = maxf(max_d, d)
++			if a[0] != b[0]:
++				diff_ok += 1
++	var used: int = int(c.sweep_fast_n) - f0
++	print("M5 bombardlag %s (lag_on %s): turns 600, different answers %d, max pose diff %.8f, shortcut used %d" % [lag, FCTL67.lag_on(), diff_ok, max_d, used])
++	return [diff_ok, max_d, used]
++
++
++func _go() -> void:
++	for i in 30:
++		await physics_frame
++	var c = game.craft if game.get("craft") != null else game.aircraft[0]
++	var wall := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(2, 40, 40)
++	cs.shape = bx
++	wall.add_child(cs)
++	root.add_child(wall)
++	wall.global_position = Vector3(8, 20, 0)
++	await physics_frame
++	var on_r := _arm(c, "on")
++	var off_r := _arm(c, "off")
++	var ok_on: bool = on_r[0] == 0 and on_r[1] <= 1e-5 and on_r[2] > 0
++	var ok_off: bool = off_r[0] == 0 and off_r[1] <= 1e-5 and off_r[2] == 0
++	print("M5-LAGON %s  shortcut used %d (> 0), same answers" % ["PASS" if ok_on else "FAIL", on_r[2]])
++	print("M5-LAGOFF %s  shortcut used %d (must be 0), same answers" % ["PASS" if ok_off else "FAIL", off_r[2]])
++	print("M5_RESULT %s" % ("PASS" if ok_on and ok_off else "FAIL"))
++	quit(0 if ok_on and ok_off else 1)
+diff --git a/tests/v68rockfit/rockfit_gauge.gd b/tests/v68rockfit/rockfit_gauge.gd
+index 1ba95a0e..1559c0d9 100644
+--- a/tests/v68rockfit/rockfit_gauge.gd
++++ b/tests/v68rockfit/rockfit_gauge.gd
+@@ -144,6 +144,8 @@ func _run() -> void:
+ 			await _frames(3)
+ 			var src := _src(mn)
+ 			var xf := Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(x, float(r["y"]), z)) * src.transform
++			if load("res://fps/v70/rockvary/rockvary.gd").on():   # V70 ROCKVARY (CRV17C M7): lay the rock as the game draws it (its own size, shape, tilt, sink)
++				xf = load("res://fps/v70/rockvary/rockvary.gd").xform(r, Vector3.ZERO) * src.transform
+ 			var ref := StaticBody3D.new()
+ 			ref.collision_layer = DRAWN_LAYER
+ 			ref.collision_mask = 0
+diff --git a/tests/v70airclaim/ri_airclaim.gd b/tests/v70airclaim/ri_airclaim.gd
+new file mode 100644
+index 00000000..ac642818
+--- /dev/null
++++ b/tests/v70airclaim/ri_airclaim.gd
+@@ -0,0 +1,160 @@
++## CRV17C M1 AIRCLAIM gauge: survnet._host_airhit with the weapon-aware class check. Claim buffers are built byte for byte like claim_air() and fed
++## into the real _host_airhit of a survnet node; only _vn (vehicle table with drive / riders) and _world (joiner bodies) are stood in.
++## Target: Trebuchet "vulture" craft, airbal + SHELLAIR on. Joiners: 5 on foot, 6 driving a Scorpion stand-in (vehicle_v58 fields rounds_cfg/guns/_tid,
++## real VehDmg.shell_spec damage), 7 in a troop_gunner door row of that Scorpion.
++## Legal play (must be the same ON and OFF): rifle (small 12 on foot), tank_shell (Scorpion shell x SHELLAIR on the craft), legal_rate (6 shells at the gun's rate).
++## Forged (ON clamps, OFF pays the lie): foot_forged / door_forged / medium_forged (paid as small, cap 90), tank_forged (cap = the Scorpion shell x SHELLAIR),
++## burst (20 heavy claims at once from the tank: <= ceil(rate x 2)).
++## Red: REACH_AIRCLAIM_V70=off -> FAIL. Run: godot --headless --path . -s tests/v70airclaim/ri_airclaim.gd (exit 0 = PASS). Fiction: a video game.
++extends SceneTree
++
++const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
++const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")
++const SN := "res://fps/v68/survnet/survnet.gd"
++const GUN_RATE := 3.2   # the vehicle row's own rounds/s (vehicle_v58 'the row's own 3.2')
++var fails: Array = []
++
++
++class FakeVN extends RefCounted:
++	var list: Array = []
++	var applying := false
++	var drive := {}
++	var seats := {}
++	var riders := {}
++
++
++class FakeWorld extends RefCounted:
++	var remotes := {}
++
++
++func _craft(aid: String, size: Vector3) -> CharacterBody3D:
++	var s := GDScript.new()
++	s.source_code = "extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"%s\"\n" % aid
++	s.reload()
++	var c := CharacterBody3D.new()
++	c.set_script(s)
++	var cs := CollisionShape3D.new()
++	var b := BoxShape3D.new()
++	b.size = size
++	cs.shape = b
++	c.add_child(cs)
++	root.add_child(c)
++	return c
++
++
++func _tank() -> Node3D:
++	var s := GDScript.new()
++	s.source_code = "extends Node3D\nvar actor_id := \"scorpion\"\nvar rounds_cfg := {\"speed\": 100.0}\nvar guns := {\"rate\": %s}\nfunc _tid():\n\treturn actor_id\n" % str(GUN_RATE)
++	s.reload()
++	var t := Node3D.new()
++	t.set_script(s)
++	root.add_child(t)
++	return t
++
++
++func _node(vn, w) -> Node:
++	var s := GDScript.new()
++	s.source_code = "extends \"%s\"\nvar t_vn\nvar t_w\nfunc _vn():\n\treturn t_vn\nfunc _world():\n\treturn t_w\n" % SN
++	s.reload()
++	var n: Node = Node.new()
++	n.set_script(s)
++	n.set("t_vn", vn)
++	n.set("t_w", w)
++	return n
++
++
++func _claim(n: Node, from: int, raw: float, cls: String) -> void:
++	var b := StreamPeerBuffer.new()
++	b.put_u16(0)
++	b.put_float(raw)
++	b.put_utf8_string(cls)
++	b.put_utf8_string("")
++	b.put_u8(0)
++	b.put_float(0.0); b.put_float(0.0); b.put_float(0.0)
++	b.put_utf8_string("gauge")
++	b.seek(0)
++	n._host_airhit(from, b)
++
++
++func _check(name: String, ok: bool, info: String) -> void:
++	print("AIRCLAIM_ROW %-13s %s %s" % [name, "OK" if ok else "FAIL", info])
++	if not ok:
++		fails.append(name)
++
++
++func _initialize() -> void:
++	OS.set_environment("REACH_AIRBAL_V68", "on")
++	if OS.get_environment("REACH_SHELLAIR_V70") == "":
++		OS.set_environment("REACH_SHELLAIR_V70", "on")
++	_run.call_deferred()
++
++
++func _taken(n: Node, c, from: int, raw: float, cls: String) -> float:
++	AirDmg.st(c).hp = 1e9
++	var before := float(AirDmg.st(c).hp)
++	_claim(n, from, raw, cls)
++	return before - float(AirDmg.st(c).hp)
++
++
++func _near(a: float, b: float) -> bool:
++	return absf(a - b) <= maxf(0.01, absf(b) * 0.002)
++
++
++func _run() -> void:
++	var AC = load("res://fps/v70/airclaim/airclaim.gd")
++	var c := _craft("vulture", Vector3(12, 5, 18))
++	c.global_position = Vector3(0, 30, 0)
++	var tank := _tank()
++	tank.global_position = Vector3(30, 0, 0)
++	var vn := FakeVN.new()
++	vn.list = [c, tank]
++	vn.drive = {1: {"peer": 6}}
++	vn.seats = {1: {"peer": 6, "role": "driver"}}
++	vn.riders = {"1|7": {"i": 1, "peer": 7, "role": "troop_gunner_l"}}
++	var w := FakeWorld.new()
++	for pid in [5, 6, 7]:
++		var body := Node3D.new()
++		root.add_child(body)
++		body.global_position = Vector3(30, 0, 0)
++		w.remotes[pid] = {"body": body, "net_id": pid}
++	var n := _node(vn, w)
++	root.add_child(n)
++	await process_frame
++	var hx := float(AirDmg.row(c).get("heavy", 1.0))
++	var sx := float(AirDmg.row(c).get("small", 1.0))
++	var x := float(load("res://fps/v70/shellair/shellair.gd").x(c))
++	var shell := float(VehDmg.shell_spec("scorpion").get("damage", 0.0))
++	print("AIRCLAIM switch airclaim_v70=%s; vulture heavy row %.2f small row %.2f, SHELLAIR x %.2f, Scorpion shell %.1f (legal max %.1f)" % [AC.on(), hx, sx, x, shell, shell * x])
++	var t := _taken(n, c, 5, 12.0, "small")
++	_check("rifle", _near(t, 12.0 * sx), "took %.1f (12 x small %.2f)" % [t, sx])
++	t = _taken(n, c, 6, shell * x, "heavy")
++	_check("tank_shell", _near(t, shell * x * hx), "took %.1f (want %.1f = shell %.0f x %.2f x heavy %.2f)" % [t, shell * x * hx, shell, x, hx])
++	t = _taken(n, c, 5, 5000.0, "heavy")
++	_check("foot_forged", _near(t, 90.0 * sx), "took %.1f (want small cap 90 x %.2f = %.1f; E2 alone pays %.1f)" % [t, sx, 90.0 * sx, 1170.0 * hx])
++	t = _taken(n, c, 7, 5000.0, "heavy")
++	_check("door_forged", _near(t, 90.0 * sx), "took %.1f (want %.1f)" % [t, 90.0 * sx])
++	t = _taken(n, c, 5, 200.0, "medium")
++	_check("medium_forged", _near(t, 90.0 * sx), "took %.1f (want %.1f; E2 alone pays %.1f)" % [t, 90.0 * sx, 200.0 * sx])
++	t = _taken(n, c, 6, 5000.0, "heavy")
++	_check("tank_forged", t <= shell * x * hx * 1.002 + 0.01, "took %.1f (want <= %.1f, the Scorpion's own shell; E2 alone pays %.1f)" % [t, shell * x * hx, 1170.0 * hx])
++	await create_timer(1.2).timeout
++	var paid := 0
++	for i in 6:
++		var before := float(AirDmg.st(c).hp)
++		_claim(n, 6, shell * x, "heavy")
++		if float(AirDmg.st(c).hp) < before:
++			paid += 1
++		await create_timer(1.0 / GUN_RATE).timeout
++	_check("legal_rate", paid == 6, "paid %d of 6 shells at the gun's %.1f rounds/s" % [paid, GUN_RATE])
++	await create_timer(1.2).timeout
++	paid = 0
++	for i in 20:
++		var before := float(AirDmg.st(c).hp)
++		_claim(n, 6, 50.0, "heavy")
++		if float(AirDmg.st(c).hp) < before:
++			paid += 1
++	var want := int(ceilf(GUN_RATE * 2.0))
++	_check("burst", paid <= want, "paid %d of 20 heavy claims at once on one craft (want <= %d = ceil(rate x slack 2); E2 alone pays 8)" % [paid, want])
++	print("AIRCLAIM stats %s" % str(AC.stats))
++	print("AIRCLAIM_RESULT %s %s" % ["PASS" if fails.is_empty() else "FAIL", str(fails)])
++	quit(0 if fails.is_empty() else 1)
+diff --git a/tests/v70fullkill/ri_fullkill.gd b/tests/v70fullkill/ri_fullkill.gd
+new file mode 100644
+index 00000000..80d78575
+--- /dev/null
++++ b/tests/v70fullkill/ri_fullkill.gd
+@@ -0,0 +1,184 @@
++extends SceneTree
++## CRV17C J10 repro gauge (B2 leftover): a host-side kill of a joiner from FULL hit points inside one snapshot is never seen by the joiner. Two processes on one
++## machine, the game's real scene (fps/systems/demo.gd, hangar row as tests/v67net_core/net_core.gd: a flat floor under everything, no art), real
++## ENet, a host and a joiner.
++## Fiction: a video game. Test code only.
++## Rows (the joiner leads, the host answers in chat; every row starts at full hp at the hangar start, "#home" between rows):
++##   TWOSNAP   control: the host wounds 60, the joiner sees it (1 s), the host kills. The joiner must die once (today: OK, this is B2's HOSTKILL path).
++##   FULLONE   the host kills from full hp in one hit (5000). The joiner must die once.                       today: FAIL (the repro)
++##   SPLITONE  the host lands 60 + 60 in the same frame from full hp (two rounds inside one snapshot). Must die once.  today: FAIL (the repro)
++## Each row also reports where the joiner stands 3 s later: in the failing rows the host's copy went to the respawn spot, the joiner's game
++## never died, and reconcile drags the joiner there with no death (no death screen, no death count, hp never dropped).
++## Run: tests/v70fullkill/run_pair.sh [off]. Exit 0 = PASS (all rows OK). On v3 without M3: FAIL FULLONE, SPLITONE; TWOSNAP OK.
++## M3 (lifecount_v70): ON = PASS; red REACH_LIFECOUNT_V70=off = FAIL FULLONE, SPLITONE. Mixed builds (LC_HOST=off or LC_JOIN=off): TWOSNAP must stay OK.
++const K := preload("res://tests/v67net/keys.gd")
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++var lines_rx: Array = []
++var fails: Array = []
++
++
++func _initialize() -> void:
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	var fl := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(3000, 1, 3000)
++	cs.shape = bx
++	fl.add_child(cs)
++	fl.position = Vector3(0, -0.5, 0)
++	fl.collision_layer = 1
++	root.add_child(fl)
++	# the base respawn spot in the cloud (no desert, no terrain: s4g's courtyard spot is (0, floor_at = -50, 4)): a floor there too, the same on
++	# both machines, so the respawn stands on something ~750 m from the hangar start where the gauge dies
++	var fl2 := StaticBody3D.new()
++	var cs2 := CollisionShape3D.new()
++	var bx2 := BoxShape3D.new()
++	bx2.size = Vector3(200, 1, 200)
++	cs2.shape = bx2
++	fl2.add_child(cs2)
++	fl2.position = Vector3(0, -50.5, 4)
++	fl2.collision_layer = 1
++	root.add_child(fl2)
++	create_timer(300.0).timeout.connect(func(): print("FULLKILL watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await physics_frame
++
++
++func _wait_line(prefix: String, max_s: float) -> String:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(max_s * 1000.0):
++		for l in lines_rx:
++			if String(l).begins_with(prefix):
++				lines_rx.erase(l)
++				return String(l)
++		await process_frame
++	return ""
++
++
++func _run() -> void:
++	await K.frames(self, 60)
++	for v in (demo.get("vehicles") if demo.get("vehicles") != null else []):
++		if is_instance_valid(v) and (v as Node3D).global_position.distance_to(demo.player.global_position) < 40.0:
++			v.process_mode = Node.PROCESS_MODE_DISABLED
++			if v is CollisionObject3D:
++				(v as CollisionObject3D).collision_layer = 0
++				(v as CollisionObject3D).collision_mask = 0
++	var s = B.session
++	if s == null:
++		print("FULLKILL RESULT FAIL: net is off")
++		quit(1)
++		return
++	s.chat_line.connect(func(l): if not bool(l.mine) and String(l.text).begins_with("#"): lines_rx.append(String(l.text)))
++	var w = B.world
++	var RS = load("res://fps/v70/respawnsync/respawnsync.gd")
++	print("FULLKILL %s up: respawnsync %s, lifecount %s" % [L.mode(), "on" if RS.on() else "off", "on" if load("res://fps/v70/lifecount/lifecount.gd").on() else "off"])
++	if L.is_host():
++		var th := Time.get_ticks_msec()
++		while (s.roster.size() < 2 or w.remotes.is_empty()) and Time.get_ticks_msec() - th < 120000:
++			await K.frames(self, 2)
++		await K.frames(self, 30)
++		s.start_game()
++		await _secs(2.0)
++		load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++		await _host(s, w)
++	else:
++		await _join(s, w)
++	await K.frames(self, 30)
++	quit(0 if fails.is_empty() else 1)
++
++
++func _host(s, w) -> void:
++	while true:
++		var l := await _wait_line("#", 200.0)
++		if l == "" or l == "#done":
++			return
++		var r: Dictionary = w.remotes.values()[0]
++		if l == "#where":
++			var p: Vector3 = (r.body as Node3D).global_position
++			s.send_chat("#at %f %f %f %d %f" % [p.x, p.y, p.z, int(r.get("deaths", 0)), float(r.get("hp", 100.0))])
++		elif l == "#home":
++			(r.body as Node3D).global_position = demo.player.global_position + Vector3(0, 0, 5)
++			(r.body as CharacterBody3D).velocity = Vector3.ZERO
++			r.hp = 100.0
++			s.send_chat("#home")
++		elif l == "#hurt":
++			w.on_proxy_hit(int(r.net_id), 60.0, -1)
++			s.send_chat("#hurt")
++		elif l == "#kill":
++			w.on_proxy_hit(int(r.net_id), 5000.0, -1)
++			s.send_chat("#killed")
++		elif l == "#split":
++			w.on_proxy_hit(int(r.net_id), 60.0, -1)   # two rounds in the same frame: one snapshot carries only the end state
++			w.on_proxy_hit(int(r.net_id), 60.0, -1)
++			s.send_chat("#killed")
++
++
++func _died(d0: int, max_s: float) -> bool:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(max_s * 1000.0):
++		if int(demo.vitals.deaths) > d0:
++			return true
++		await physics_frame
++	return false
++
++
++func _alive() -> void:   # the last row's death camera must be over: alive, on foot, full health
++	var tw := Time.get_ticks_msec()
++	while (float(demo.vitals.health) < 99.0 or String(demo.possession.mode) != "ON_FOOT") and Time.get_ticks_msec() - tw < 30000:
++		await physics_frame
++	await _secs(1.0)
++
++
++func _row(nm: String, s, w, how: String) -> void:
++	await _alive()
++	var p0: Vector3 = demo.player.global_position
++	var hp_seen := float(demo.vitals.health)
++	if how == "two":
++		s.send_chat("#hurt")
++		await _wait_line("#hurt", 20.0)
++		await _secs(1.0)
++		hp_seen = float(demo.vitals.health)
++	var d0 := int(demo.vitals.deaths)
++	var mh0: float = float(w.my_hp)
++	s.send_chat("#split" if how == "split" else "#kill")
++	await _wait_line("#killed", 20.0)
++	var died := await _died(d0, 4.0)
++	await _secs(2.0)
++	var now: Vector3 = demo.player.global_position
++	s.send_chat("#where")
++	var l := await _wait_line("#at", 15.0)
++	var hd := -1
++	if l != "":
++		hd = int(l.split(" ")[4])
++	var deaths := int(demo.vitals.deaths) - d0
++	var ok := died and deaths == 1
++	if not ok:
++		fails.append(nm)
++	print("FULLKILL %s %s: hp before the kill %.0f (net my_hp %.0f), joiner deaths +%d, host counts %d, the joiner moved %.1f m (%s)" % [nm, "OK" if ok else "FAIL", hp_seen, mh0, deaths, hd, now.distance_to(p0), "a death" if died else "NO death: dragged by reconcile"])
++
++
++func _join(s, w) -> void:
++	var t0 := Time.get_ticks_msec()
++	while (s.my_id == 0 or not w.have_body or not s.is_started) and Time.get_ticks_msec() - t0 < 120000:
++		await K.frames(self, 2)
++	await _secs(3.0)
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	await _secs(1.0)
++	for row in [["TWOSNAP", "two"], ["FULLONE", "one"], ["SPLITONE", "split"]]:
++		await _row(row[0], s, w, row[1])
++		await _alive()
++		s.send_chat("#home")
++		await _wait_line("#home", 20.0)
++		await _secs(3.0)
++	s.send_chat("#done")
++	print("FULLKILL RESULT %s" % ("PASS" if fails.is_empty() else "FAIL " + ", ".join(fails)))
+diff --git a/tests/v70fullkill/run_pair.sh b/tests/v70fullkill/run_pair.sh
+new file mode 100644
+index 00000000..997b124f
+--- /dev/null
++++ b/tests/v70fullkill/run_pair.sh
+@@ -0,0 +1,15 @@
++#!/usr/bin/env bash
++# V70 FULLKILL pair: host + joiner on localhost (headless). CRV17C J10 repro, M3 gauge for lifecount_v70.
++# Arg "off" = red control (REACH_LIFECOUNT_V70=off on both). Mixed builds: LC_HOST=off or LC_JOIN=off sets the switch on one side only. Fiction: a video game.
++G=${GODOT:-godot}; cd "$(dirname "$0")/../.."
++PORT=${RS_PORT:-24910}
++if [ "$1" = "off" ]; then LC_HOST=off; LC_JOIN=off; fi
++
++REACH_LIFECOUNT_V70=${LC_HOST:-} REACH_NET_V67=host REACH_NET_PORT_V67=$PORT REACH_NET_NAME_V67=Host timeout 320 $G --headless --path . -s res://tests/v70fullkill/ri_fullkill.gd > /tmp/fk_host.log 2>&1 &
++HP=$!
++sleep 8
++REACH_LIFECOUNT_V70=${LC_JOIN:-} REACH_NET_V67=join REACH_NET_PORT_V67=$PORT REACH_NET_CODE_V67=127.0.0.1:$PORT REACH_NET_NAME_V67=Joiner timeout 320 $G --headless --path . -s res://tests/v70fullkill/ri_fullkill.gd > /tmp/fk_join.log 2>&1
++JR=$?
++wait $HP
++grep -h "^FULLKILL" /tmp/fk_host.log /tmp/fk_join.log
++exit $JR
+diff --git a/tests/v70netloss/netloss_pair.gd b/tests/v70netloss/netloss_pair.gd
+new file mode 100644
+index 00000000..5d6e16e2
+--- /dev/null
++++ b/tests/v70netloss/netloss_pair.gd
+@@ -0,0 +1,42 @@
++extends "res://tests/v70netpair/c2_pair.gd"
++## CRV17C J8: the CRV17B 16 survival pair (TARGET = survremote, VSTATE = vstate) under injected loss of every UNRELIABLE packet both machines
++## send (session.gd test hook REACH_NETLOSS_TEST_PCT), plus a health sample each second:
++##   host:   per joiner, snapshot ack lag (snap_seq - acked), input seq progress, frozen flag; remotewatch tiles round joiners if the module is loaded
++##   joiner: snapshot seq progress (c_latest), age of the newest snapshot (ms), my hp as the host last said, vehnet drawn vehicles
++## NETLOSS lines every 5 s; the runner (netloss_pair.sh) reads the last 30 s: a sync that is stale and never catches up is a FAIL.
++## Fiction: a video game. Test code only.
++
++func _initialize() -> void:
++	super._initialize()
++	_sample.call_deferred()
++
++
++func _sample() -> void:
++	var t0 := Time.get_ticks_msec()
++	var last_in := {}
++	var last_c := -1
++	while true:
++		await create_timer(1.0).timeout
++		var w = load("res://fps/v67/net/boot.gd").world
++		var s = load("res://fps/v67/net/boot.gd").session
++		if w == null or s == null or not is_instance_valid(w):
++			continue
++		var t := (Time.get_ticks_msec() - t0) / 1000.0
++		if String(w.role) == "host":
++			for pid in w.remotes:
++				var r: Dictionary = w.remotes[pid]
++				var lag: int = int(w.snap_seq) - int(r.acked)
++				var ins: int = int(r.last_seq)
++				var din: int = ins - int(last_in.get(pid, ins))
++				last_in[pid] = ins
++				if int(t) % 5 == 0:
++					print("NETLOSS host t=%d peer=%d acklag=%d in_per_s=%d frozen=%s dropped=%d snap_seq=%d" % [int(t), int(pid), lag, din, str(r.get("frozen", false)), int(s.loss_dropped), int(w.snap_seq)])
++		elif String(w.role) == "join":
++			var c := int(w.c_latest)
++			var dc := c - last_c if last_c >= 0 else 0
++			last_c = c
++			var age: int = int(Time.get_ticks_msec()) - int(w._srv_tick_at) if int(w._srv_tick_at) > 0 else -1
++			var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++			var nb: int = vn.buf.size() if vn != null else -1
++			if int(t) % 5 == 0:
++				print("NETLOSS join t=%d snaps_per_s=%d snap_age_ms=%d hp=%.0f veh_drawn=%d dropped=%d have_body=%s" % [int(t), dc, age, float(w.my_hp), nb, int(s.loss_dropped), str(w.have_body)])
+diff --git a/tests/v70netloss/netloss_pair.sh b/tests/v70netloss/netloss_pair.sh
+new file mode 100644
+index 00000000..06c24b64
+--- /dev/null
++++ b/tests/v70netloss/netloss_pair.sh
+@@ -0,0 +1,24 @@
++#!/usr/bin/env bash
++# c2_pair.sh <label> <port> [KEY=VAL ...]: host + headless joiner on 127.0.0.1 with the SURVIVAL_JOIN.bat env; extra KEY=VAL go to both. Logs logs/<label>_host.txt, _join.txt
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70netloss/netloss_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "C2PAIR host loaded" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70netloss/netloss_pair.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp $jp
++grep -h "^C2PAIR" "logs/${label}_host.txt" "logs/${label}_join.txt"
+diff --git a/tests/v70respawnsync/ri_respawnsync.gd b/tests/v70respawnsync/ri_respawnsync.gd
+index b2f63b7b..53de605f 100644
+--- a/tests/v70respawnsync/ri_respawnsync.gd
++++ b/tests/v70respawnsync/ri_respawnsync.gd
+@@ -139,6 +139,24 @@ func _row(nm: String, s, w, kill_local: bool) -> void:
+ 	var walked := 0.0
+ 	var died_at: Vector3 = demo.player.global_position
+ 	var d0 := int(demo.vitals.deaths)
++	# CRV17C M4 SNAPBACK: every physics frame for 4 s after the respawn, how far the joiner's body is from where its game respawned it
++	# (the 3 s end point below cannot see a snap to the death spot and back in between)
++	var sb := {"spawn": Vector3.INF, "t0": 0, "max": 0.0, "far": 0, "done": false}
++	var sb_cb := func():
++		if sb.done:
++			return
++		if sb.spawn == Vector3.INF:
++			if int(demo.vitals.deaths) > d0 and float(demo.vitals.health) > 0.0:
++				sb.spawn = demo.player.global_position
++				sb.t0 = Time.get_ticks_msec()
++			return
++		var dd: float = demo.player.global_position.distance_to(sb.spawn)
++		sb.max = maxf(float(sb.max), dd)
++		if dd > 5.0:
++			sb.far = int(sb.far) + 1
++		if Time.get_ticks_msec() - int(sb.t0) > 4000:
++			sb.done = true
++	physics_frame.connect(sb_cb)
+ 	if kill_local:
+ 		demo.vitals.damage(5000.0, "Hard landing")
+ 	else:
+@@ -169,7 +187,13 @@ func _row(nm: String, s, w, kill_local: bool) -> void:
+ 	var h_off := Vector2(hp.x - now.x, hp.z - now.z).length() if hp.is_finite() else INF
+ 	var claim := "kept" if h_off <= 2.0 else "refused 'not from the body'"
+ 	var deaths := int(demo.vitals.deaths) - d0
+-	var ok := j_off < 1.0 and h_off <= 2.0 and deaths == 1 and at.distance_to(died_at) > 8.0
++	var t_sb := Time.get_ticks_msec()
++	while not bool(sb.done) and Time.get_ticks_msec() - t_sb < 6000:
++		await physics_frame
++	physics_frame.disconnect(sb_cb)
++	var sess = w.session
++	print("RESPAWNSYNC %s SNAPBACK %s: max %.1f m from the respawn spot in the 4 s after it, %d frames over 5 m (reliable sends held by the test hook: %d)" % [nm, "OK" if float(sb.max) <= 5.0 else "FAIL", float(sb.max), int(sb.far), int(sess.get("loss_delayed")) if sess != null and sess.get("loss_delayed") != null else 0])
++	var ok := j_off < 1.0 and h_off <= 2.0 and deaths == 1 and at.distance_to(died_at) > 8.0 and float(sb.max) <= 5.0
+ 	if not ok:
+ 		fails.append(nm)
+ 	print("RESPAWNSYNC %s %s: (walked %.1f m) died at %s, my game put me at %s (%.1f m from the death), 3 s later I am %.2f m from there; the host's copy %.2f m from me (a rifle claim: %s); deaths +%d, host counts %d; snaps %d (switch %s)" % [nm, "OK" if ok else "FAIL", walked, str(died_at.snapped(Vector3.ONE * 0.1)), str(at.snapped(Vector3.ONE * 0.1)), at.distance_to(died_at), j_off, h_off, claim, deaths, hd, int(w.corrections.snap), "on" if load("res://fps/v70/respawnsync/respawnsync.gd").on() else "off"])
+diff --git a/tests/v70rockfade/ri_rockfade.gd b/tests/v70rockfade/ri_rockfade.gd
+new file mode 100644
+index 00000000..556e81fd
+--- /dev/null
++++ b/tests/v70rockfade/ri_rockfade.gd
+@@ -0,0 +1,138 @@
++extends SceneTree
++## CRV17C N2 gauge: rockfade_v70 (L4 option a). Builds the desert's rock batches with the game's own _rock_cells (fps/v66/desert/desert_game_node.gd) from
++## the shipped placement (data/v66/desert/props.json), each rock kind's mesh a box of its manifest size (the cloud has no rock art; only the boxes
++## matter here). Then, at 300 player spots on the rock field (seeded), it applies Godot 4.7.2's draw-range rule (renderer_scene_cull.cpp: the camera's
++## distance to the CENTRE of each batch's box; FADE_DISABLED: the batch is shown inside end - margin; FADE_SELF: fully drawn inside end - margin,
++## fading out to end + margin) and reports:
++##   ROCKS     instances in all batches = rocks placed (no rock lost or doubled)
++##   NEAREST   the nearest boulder that is NOT fully drawn, over all spots (want >= 900 m)
++##   MISS50    boulders within 50 m of the player not fully drawn (want 0)
++##   LOD0      mesh LOD is picked per batch from the distance to its whole box: the farthest boulder in a batch whose box holds the camera (= drawn at
++##             full detail), mean over spots (want <= 400 m)
++##   DRAWS     batches in range (drawn or fading) per spot, mean, by ring of the batch centre's distance; the frustum is not modelled (all directions)
++## PASS = ROCKS equal, NEAREST >= 900, MISS50 = 0, LOD0 <= 400, DRAWS mean <= 250. Red: REACH_ROCKFADE_V70=off (the 2,048 m cells: FAIL NEAREST/MISS50/LOD0).
++## godot --headless --path . -s res://tests/v70rockfade/ri_rockfade.gd. Fiction: a video game.
++
++const DIMS := {"dfb_rock_boulder_cleat_R1": Vector3(2.5, 1.4, 2.0), "dfb_rock_boulder_sail_R1": Vector3(4.0, 3.0, 2.5), "dfb_rock_boulder_table_R1": Vector3(5.5, 2.3, 4.0),
++	"dfb_rock_outcrop_keel_R1": Vector3(10, 3.8, 5), "dfb_rock_outcrop_saddle_R1": Vector3(15, 5.5, 8), "dfb_rock_outcrop_stair_R1": Vector3(20, 7, 9),
++	"dfb_rock_cliff_brow_R1": Vector3(25, 11.9, 13.3), "dfb_rock_cliff_flute_R1": Vector3(30, 11.5, 14.2), "dfb_rock_cliff_ramp_R1": Vector3(35, 11.8, 14.0)}
++
++
++func _initialize() -> void:
++	var on: bool = load("res://fps/v70/rockfade/rockfade.gd").on()
++	var host: Node3D = load("res://fps/v66/desert/desert_game_node.gd").new()
++	var pj = JSON.parse_string(FileAccess.get_file_as_string("res://data/v66/desert/props.json"))
++	var by_mesh := {}
++	var placed := 0
++	var boulders: Array = []
++	for p in pj["props"]:
++		if p["nav"] and String(p["mesh"]) != "" and DIMS.has(String(p["mesh"])):
++			placed += 1
++			if not by_mesh.has(p["mesh"]):
++				by_mesh[p["mesh"]] = []
++			by_mesh[p["mesh"]].append(p)
++			if (DIMS[p["mesh"]] as Vector3)[(DIMS[p["mesh"]] as Vector3).max_axis_index()] < 8.0:
++				boulders.append(Vector3(float(p["x"]), float(p["y"]), float(p["z"])))
++	# the batches: built one rock kind at a time with the game's own _rock_cells; each batch's rocks are found again from its position (its cell's centre) and the
++	# cell size that kind was built with (the headless renderer keeps no MultiMesh instance transforms, so they are not read back)
++	var RF = load("res://fps/v70/rockfade/rockfade.gd")
++	var batches: Array = []
++	var inst := 0
++	for m in by_mesh:
++		var src := MeshInstance3D.new()
++		var bm := BoxMesh.new()
++		bm.size = DIMS[m]
++		src.mesh = bm
++		src.transform = Transform3D(Basis.IDENTITY, Vector3(0, (DIMS[m] as Vector3).y * 0.5, 0))
++		var before := host.get_child_count()
++		host._rock_cells(src, by_mesh[m])
++		var dm: Vector3 = DIMS[m]
++		var small: bool = dm[dm.max_axis_index()] < 8.0
++		var cell: float = RF.cell_m() if (small and RF.on()) else float(load("res://sim/v66/desert/loader.gd").value("rockcell_m", 512.0))
++		var rows_by := {}
++		for r in by_mesh[m]:
++			var k := Vector2i(floori(float(r["x"]) / cell), floori(float(r["z"]) / cell))
++			if not rows_by.has(k):
++				rows_by[k] = []
++			rows_by[k].append(r)
++		for ci in range(before, host.get_child_count()):
++			var mmi := host.get_child(ci) as MultiMeshInstance3D
++			if mmi == null:
++				continue
++			inst += mmi.multimesh.instance_count
++			var k := Vector2i(floori(mmi.position.x / cell), floori(mmi.position.z / cell))   # the batch sits at its cell's centre
++			var box := AABB()
++			var pts: Array = []
++			var i := 0
++			for r in rows_by.get(k, []):
++				var o := Vector3(float(r["x"]), float(r["y"]), float(r["z"]))
++				var ib := AABB(o - Vector3(dm.x * 0.5, 0, dm.z * 0.5), dm)
++				box = ib if i == 0 else box.merge(ib)
++				pts.append(o)
++				i += 1
++			if pts.size() != mmi.multimesh.instance_count:
++				print("ROCKFADE batch %s: %d rocks found again, %d in the batch" % [mmi.name, pts.size(), mmi.multimesh.instance_count])
++			batches.append({"c": box.get_center(), "box": box, "end": mmi.visibility_range_end, "mg": mmi.visibility_range_end_margin,
++				"fade": mmi.visibility_range_fade_mode != GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED, "pts": pts})
++		src.free()
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 7
++	var nearest := INF
++	var miss50 := 0
++	var near50 := 0
++	var lod0 := 0.0
++	var rings := {500: 0.0, 1000: 0.0, 1500: 0.0, 3000: 0.0, 99999: 0.0}
++	var draws := 0.0
++	var S := 300
++	for s in S:
++		var b: Vector3 = boulders[rng.randi() % boulders.size()]
++		var a := rng.randf() * TAU
++		var cam := b + Vector3(30.0 * cos(a), 1.7, 30.0 * sin(a))
++		var lod_far := 0.0
++		for bt in batches:
++			var d: float = cam.distance_to(bt.c)
++			var end: float = bt.end
++			var full: bool = end <= 0.0 or d < end - float(bt.mg)
++			var shown: bool = full or (bool(bt.fade) and d < end + float(bt.mg))
++			if shown and end > 0.0:
++				draws += 1.0
++				for r in rings:
++					if d < float(r):
++						rings[r] += 1.0
++						break
++			if end > 0.0 and not full:
++				for p in bt.pts:
++					var dp: float = Vector2(p.x - cam.x, p.z - cam.z).length()
++					nearest = minf(nearest, dp)
++					if dp < 50.0:
++						miss50 += 1
++			if end > 0.0:
++				for p in bt.pts:
++					if Vector2(p.x - cam.x, p.z - cam.z).length() < 50.0:
++						near50 += 1
++			if end > 0.0 and (bt.box as AABB).grow(0.01).has_point(Vector3(cam.x, (bt.box as AABB).get_center().y, cam.z)):
++				for p in bt.pts:
++					lod_far = maxf(lod_far, Vector2(p.x - cam.x, p.z - cam.z).length())
++		lod0 += lod_far
++	lod0 /= float(S)
++	var dmean := draws / float(S)
++	var ring_txt := ""
++	var lo := 0
++	for r in rings:
++		ring_txt += "%d-%d m %.1f, " % [lo, r, float(rings[r]) / float(S)]
++		lo = r
++	var ok_n := inst == placed
++	var ok_near := nearest >= 900.0
++	var ok_m := miss50 == 0
++	var ok_l := lod0 <= 400.0
++	var ok_d := dmean <= 250.0
++	print("ROCKFADE switch %s: %d boulder/rock batches" % ["on" if on else "off", batches.size()])
++	print("ROCKFADE ROCKS   %s: %d instances, %d placed" % ["OK" if ok_n else "FAIL", inst, placed])
++	print("ROCKFADE NEAREST %s: nearest boulder not fully drawn %.0f m (want >= 900)" % ["OK" if ok_near else "FAIL", nearest])
++	print("ROCKFADE MISS50  %s: %d of %d boulders within 50 m not fully drawn (want 0)" % ["OK" if ok_m else "FAIL", miss50, near50])
++	print("ROCKFADE LOD0    %s: farthest boulder drawn at full detail (in the batch holding the camera) %.0f m mean (want <= 400)" % ["OK" if ok_l else "FAIL", lod0])
++	print("ROCKFADE DRAWS   %s: %.1f ranged batches in range per spot (want <= 250); by batch-centre ring: %s" % ["OK" if ok_d else "FAIL", dmean, ring_txt.trim_suffix(", ")])
++	var ok := ok_n and ok_near and ok_m and ok_l and ok_d
++	print("ROCKFADE RESULT %s" % ("PASS" if ok else "FAIL"))
++	host.free()
++	quit(0 if ok else 1)
+diff --git a/tests/v70rockvary/rockvary_fit_gauge.gd b/tests/v70rockvary/rockvary_fit_gauge.gd
+new file mode 100644
+index 00000000..efebd514
+--- /dev/null
++++ b/tests/v70rockvary/rockvary_fit_gauge.gd
+@@ -0,0 +1,267 @@
++## V70 ROCKVARY collision-vs-drawn gauge (CRV17C M7, Claude1 check 18:35Z). Fiction: a video game.
++## The rockfit_gauge.gd method (tests/v68rockfit) at node level: the REAL desert_game_node.gd builds its rock MultiMeshes (_rocks) and its
++## near-player rock bodies (_rock_bodies) with the switches as the game has them; the DRAWN rock is laid as a triangle body on a spare layer
++## from the MultiMesh's own instance transform (what the GPU draws, not a recomputed one); straight-down rays every 0.25 m over each rock's
++## footprint (+1 m) compare the collision top (layer 1) with the drawn top. The rock's bedding height (props y) stands in for the sand.
++## Why node level: the full desert boot needs the vehicle/soldier art and .so files the cloud lacks; this builds the same nodes with the same code.
++## Rows (boulders + outcrops; cliffs reported):
++##   FIT-SHELF  collision standing above anything drawn: worst <= 0.30 m on every tested rock (the V68_2 invisible-rock fault was 1.2-6.4 m)
++##   FIT-MISS   drawn rock above the collision: worst <= 0.30 m
++##   FIT-SCALED with rockvary on, the tested rocks really are scaled/tilted (else the row proves nothing)
++## Part 3 (L4 follow-up), POP rows: 200 player spots on the rock field; bodies the game builds (rock_bodies, 300 m) vs rocks drawn under
++## Godot 4.7.2's visibility rule for these batches (camera to the batch AABB centre < range end; 850-950 m = hysteresis band, counted apart).
++## Arms: FIT_ARM=on (default, switches as data) | off (REACH_ROCKVARY_V70=off) | red_unitbody (draw with rockvary, bodies built unit scale = the RED).
++## Rim ground: REACH_DESERTRIM_V67=on unless set (the demo ground).
++extends SceneTree
++
++const RV := preload("res://fps/v70/rockvary/rockvary.gd")
++const DRAWN_LAYER := 1 << 19
++var fails := 0
++var arm := "on"
++
++
++func _gate(name: String, ok: bool, detail: String) -> void:
++	print("%s %s  %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		fails += 1
++
++
++func _initialize() -> void:
++	arm = OS.get_environment("FIT_ARM") if OS.get_environment("FIT_ARM") != "" else "on"
++	if OS.get_environment("REACH_DESERTRIM_V67") == "":
++		OS.set_environment("REACH_DESERTRIM_V67", "on")
++	if arm == "off":
++		OS.set_environment("REACH_ROCKVARY_V70", "off")
++	_run.call_deferred()
++
++
++func _frames(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _run() -> void:
++	var fake := GDScript.new()
++	fake.source_code = "extends Node\nvar player: Node3D\n"
++	fake.reload()
++	var game: Node = fake.new()
++	var pl := CharacterBody3D.new()
++	root.add_child(pl)
++	game.player = pl
++	root.add_child(game)
++	var dg = load("res://fps/v66/desert/desert_game_node.gd").new()
++	dg.game = game
++	if arm == "red_unitbody":
++		RV.override = 1
++	dg._rocks()
++	print("FIT arm %s | rockvary on() %s | rockfit %s | rocks %d" % [arm, RV.on(), load("res://fps/v68/rockfit/rockfit.gd").on(), dg.rock_list.size()])
++	if arm == "red_unitbody":
++		RV.override = 0   # the RED: the bodies are built the old way (unit scale, upright) under rocks drawn with rockvary
++	# index the drawn instances: (mesh, x, z) -> global transform, and rock -> its batch
++	var mesh_kind := {}
++	for mn in ["dfb_rock_boulder_cleat_R1", "dfb_rock_boulder_sail_R1", "dfb_rock_boulder_table_R1", "dfb_rock_outcrop_keel_R1", "dfb_rock_outcrop_saddle_R1", "dfb_rock_outcrop_stair_R1", "dfb_rock_cliff_brow_R1", "dfb_rock_cliff_flute_R1", "dfb_rock_cliff_ramp_R1"]:
++		var path := "res://assets/candidates/astra/dfb01_r1/%s.glb" % mn
++		if ResourceLoader.exists(path):
++			var inst: Node = (load(path) as PackedScene).instantiate()
++			var mi := inst.find_children("*", "MeshInstance3D", true, false)[0] as MeshInstance3D
++			mesh_kind[mi.mesh] = [mn, mi.mesh]
++			inst.free()
++	var drawn := {}
++	var batch_of := {}
++	var batches := []
++	for c in dg.get_children():
++		if c is MultiMeshInstance3D:
++			var mmi := c as MultiMeshInstance3D
++			var mm := mmi.multimesh
++			if not mesh_kind.has(mm.mesh):
++				continue
++			var mn: String = mesh_kind[mm.mesh][0]
++			batches.append(mmi)
++			for k in mm.instance_count:
++				var g: Transform3D = mmi.transform * mm.get_instance_transform(k)
++				var key := "%s|%d|%d" % [mn, int(round(g.origin.x * 4.0)), int(round(g.origin.z * 4.0))]
++				drawn[key] = g
++				batch_of[key] = mmi
++	print("FIT drawn instances %d in %d batches" % [drawn.size(), batches.size()])
++	var world := Node3D.new()
++	root.add_child(world)
++	var per := int(OS.get_environment("FIT_PER")) if OS.get_environment("FIT_PER") != "" else 6
++	var rl: Array = dg.rock_list
++	var by_kind := {}
++	for i in rl.size():
++		var r: Dictionary = rl[i]
++		var mn := String(r["mesh"])
++		if (by_kind.get(mn, []) as Array).size() >= per:
++			continue
++		var x := float(r["x"]); var z := float(r["z"])
++		var lonely := true
++		var gk := Vector2i(int(floor(x / 100.0)), int(floor(z / 100.0)))
++		for gx in range(gk.x - 1, gk.x + 2):
++			for gz in range(gk.y - 1, gk.y + 2):
++				for j in dg.rock_grid.get(Vector2i(gx, gz), []):
++					if j != i and Vector2(float(rl[j]["x"]) - x, float(rl[j]["z"]) - z).length() < 12.0 + 0.5 * float((r["dim"] as Array)[0]):
++						lonely = false
++		if lonely:
++			if not by_kind.has(mn):
++				by_kind[mn] = []
++			by_kind[mn].append(i)
++	var worst_shelf := 0.0
++	var worst_miss := 0.0
++	var worst_at := ""
++	var cliff_worst := 0.0
++	var n_scaled := 0
++	var n_rocks := 0
++	var kinds := by_kind.keys()
++	kinds.sort()
++	var space := pl.get_world_3d().direct_space_state
++	for mn in kinds:
++		var k_shelf := 0.0
++		var k_miss := 0.0
++		for i in by_kind[mn]:
++			var r: Dictionary = rl[i]
++			var x := float(r["x"]); var z := float(r["z"]); var y0 := float(r["y"])
++			pl.global_position = Vector3(x + 40.0, y0 + 2.0, z)
++			for b in world.get_children():
++				b.queue_free()
++			dg.rock_bodies.clear()
++			dg._rock_bodies()
++			for b in dg.get_children():
++				if b is StaticBody3D:
++					dg.remove_child(b)
++					world.add_child(b)
++			# find this rock's drawn instance (same mesh, same x/z to 0.25 m)
++			var key := "%s|%d|%d" % [mn, int(round(x * 4.0)), int(round(z * 4.0))]
++			if not drawn.has(key):
++				print("FIT no drawn instance for %s #%d" % [mn, i])
++				fails += 1
++				continue
++			var xf: Transform3D = drawn[key] * Transform3D()
++			if absf(xf.basis.x.length() - 1.0) > 0.01 or absf(xf.basis.y.length() - 1.0) > 0.01 or xf.basis.y.normalized().dot(Vector3.UP) < 0.9995:
++				n_scaled += 1
++			var ref := StaticBody3D.new()
++			ref.collision_layer = DRAWN_LAYER
++			ref.collision_mask = 0
++			var cs := CollisionShape3D.new()
++			var cp := ConcavePolygonShape3D.new()
++			cp.set_faces(((batch_of[key] as MultiMeshInstance3D).multimesh.mesh as Mesh).get_faces())
++			cp.backface_collision = true
++			cs.shape = cp
++			ref.add_child(cs)
++			world.add_child(ref)
++			ref.global_transform = xf
++			await _frames(2)
++			if OS.get_environment("FIT_DEBUG") != "":
++				var bb = dg.rock_bodies.get(i)
++				print("DBG ", mn, " drawn ", xf, " body ", (bb as Node3D).global_transform if bb != null else null, " shape ", ((bb as Node).get_child(0) as Node3D).transform if bb != null else null)
++			var dm: Array = r["dim"]
++			var ext := 0.5 * maxf(float(dm[0]), float(dm[2])) + 1.0
++			var q := PhysicsRayQueryParameters3D.new()
++			q.collide_with_areas = false
++			q.exclude = [pl.get_rid()]
++			var r_shelf := 0.0
++			var r_miss := 0.0
++			var u := -ext
++			while u <= ext:
++				var v := -ext
++				while v <= ext:
++					q.from = Vector3(x + u, y0 + float(dm[1]) * 1.6 + 3.0, z + v)
++					q.to = Vector3(x + u, y0 - 3.0, z + v)
++					q.collision_mask = 1
++					var hc := space.intersect_ray(q)
++					q.collision_mask = DRAWN_LAYER
++					var hd := space.intersect_ray(q)
++					var cy: float = maxf((hc.position as Vector3).y, y0) if not hc.is_empty() else y0
++					var dy: float = maxf((hd.position as Vector3).y, y0) if not hd.is_empty() else y0
++					r_shelf = maxf(r_shelf, cy - dy)
++					r_miss = maxf(r_miss, dy - cy)
++					v += 0.25
++				u += 0.25
++			ref.queue_free()
++			n_rocks += 1
++			k_shelf = maxf(k_shelf, r_shelf)
++			k_miss = maxf(k_miss, r_miss)
++			if mn.contains("cliff"):
++				cliff_worst = maxf(cliff_worst, maxf(r_shelf, r_miss))
++			else:
++				if r_shelf > worst_shelf:
++					worst_at = "%s #%d" % [mn, i]
++				worst_shelf = maxf(worst_shelf, r_shelf)
++				worst_miss = maxf(worst_miss, r_miss)
++		print("FIT kind %-28s rocks %d  worst collision above drawn %.3f m | worst drawn above collision %.3f m" % [mn, (by_kind[mn] as Array).size(), k_shelf, k_miss])
++	_gate("FIT-SHELF", worst_shelf <= 0.30, "boulders+outcrops: worst collision above the drawn rock %.3f m (at %s), %d rocks tested" % [worst_shelf, worst_at, n_rocks])
++	_gate("FIT-MISS", worst_miss <= 0.30, "boulders+outcrops: worst drawn rock above its collision %.3f m (cliffs, reported: %.3f m)" % [worst_miss, cliff_worst])
++	if arm != "off":
++		_gate("FIT-SCALED", n_scaled >= n_rocks / 3, "tested rocks drawn scaled or tilted: %d of %d" % [n_scaled, n_rocks])
++	await _pop(dg, pl, world, drawn, batch_of)
++	print("ROCKVARY_FIT %s (%d failed) arm %s" % ["PASS" if fails == 0 else "FAIL", fails, arm])
++	quit(0 if fails == 0 else 1)
++
++
++## Part 3: bodies vs drawn (L4 follow-up). Not a pass/fail row on M7 (it is the same with rockvary off); printed with numbers.
++func _pop(dg, pl: Node3D, world: Node3D, drawn: Dictionary, batch_of: Dictionary) -> void:
++	var rl: Array = dg.rock_list
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 4242
++	var spots := int(OS.get_environment("FIT_SPOTS")) if OS.get_environment("FIT_SPOTS") != "" else 200
++	var bodies_total := 0
++	var bodies_hidden := 0
++	var bodies_band := 0
++	var near_drawn := 0
++	var near_drawn_nobody := 0
++	var mid_drawn_nobody := 0
++	var spots_with_hidden := 0
++	var hidden_within_50 := 0
++	var hidden_lowboulder := 0
++	for s in spots:
++		var r0: Dictionary = rl[rng.randi_range(0, rl.size() - 1)]
++		var p := Vector3(float(r0["x"]) + rng.randf_range(-60, 60), float(r0["y"]) + 1.7, float(r0["z"]) + rng.randf_range(-60, 60))
++		pl.global_position = p
++		for b in dg.get_children():
++			if b is StaticBody3D:
++				b.free()
++		dg.rock_bodies.clear()
++		dg._rock_bodies()
++		var any_hidden := false
++		var g0 := Vector2i(int(floor(p.x / 100.0)), int(floor(p.z / 100.0)))
++		for gx in range(g0.x - 10, g0.x + 11):
++			for gz in range(g0.y - 10, g0.y + 11):
++				for i in dg.rock_grid.get(Vector2i(gx, gz), []):
++					var r: Dictionary = rl[i]
++					var d2 := Vector2(float(r["x"]) - p.x, float(r["z"]) - p.z).length()
++					if d2 > 900.0:
++						continue
++					var key := "%s|%d|%d" % [String(r["mesh"]), int(round(float(r["x"]) * 4.0)), int(round(float(r["z"]) * 4.0))]
++					var vis := 2   # 2 sure drawn, 1 band, 0 sure hidden
++					if batch_of.has(key):
++						var mmi: MultiMeshInstance3D = batch_of[key]
++						if mmi.visibility_range_end > 0.0:
++							var c: Vector3 = mmi.transform * mmi.get_aabb().get_center()
++							var dc := c.distance_to(p)
++							vis = 0 if dc > mmi.visibility_range_end + mmi.visibility_range_end_margin else (1 if dc > mmi.visibility_range_end - mmi.visibility_range_end_margin else 2)
++					else:
++						vis = 0
++					var has_body: bool = dg.rock_bodies.has(i)
++					if has_body:
++						bodies_total += 1
++						if vis == 0:
++							bodies_hidden += 1
++							any_hidden = true
++							if d2 < 50.0:
++								hidden_within_50 += 1
++							if float((r["dim"] as Array)[1]) < 2.0:
++								hidden_lowboulder += 1
++						elif vis == 1:
++							bodies_band += 1
++					if vis == 2 and d2 < 300.0:
++						near_drawn += 1
++						if not has_body:
++							near_drawn_nobody += 1
++					if vis == 2 and d2 >= 300.0 and not has_body:
++						mid_drawn_nobody += 1
++		if any_hidden:
++			spots_with_hidden += 1
++	for b in dg.get_children():
++		if b is StaticBody3D:
++			b.free()
++	print("POP spots %d | bodies built %d, of them NOT drawn %d (%.1f %%), in the 850-950 m flicker band %d | not-drawn bodies within 50 m of the player %d, under 2 m tall %d | spots with >= 1 invisible body %d (%.0f %%)" % [spots, bodies_total, bodies_hidden, 100.0 * bodies_hidden / maxf(1, bodies_total), bodies_band, hidden_within_50, hidden_lowboulder, spots_with_hidden, 100.0 * spots_with_hidden / maxf(1, spots)])
++	print("POP drawn rocks within 300 m %d, with no body %d | drawn rocks 300-900 m with no body %d (only AI vehicles far from the player could meet these)" % [near_drawn, near_drawn_nobody, mid_drawn_nobody])
+diff --git a/tests/v70rockvary/rockvary_gauge.gd b/tests/v70rockvary/rockvary_gauge.gd
+new file mode 100644
+index 00000000..cd74078e
+--- /dev/null
++++ b/tests/v70rockvary/rockvary_gauge.gd
+@@ -0,0 +1,143 @@
++## V70 ROCKVARY gauge (CRV17C M7). Run: godot --headless --path . -s tests/v70rockvary/rockvary_gauge.gd
++## Reads the props the game draws (Rim data/v67/desertrim and old data/v66/desert), builds every rock's transform with the SAME functions
++## desert_game_node.gd calls, and checks:
++##  RV-1 variety: distinct (mesh, size, height, tilt) buckets >= 200 (base = one per mesh = 9); same-mesh-same-look twins within 10 m drop
++##  RV-2 draws: x/z of every rock unchanged -> the same rockcell keys per mesh -> the same MultiMesh count (draw calls) as off
++##  RV-3 walk grids: no rock grows (size + tilt lean) by more than grow_cap_m per side; no x/z move
++##  RV-4 collision = drawn: box and rockfit height field scaled like the drawn rock (size and height within 2 %), body tilt = drawn tilt
++##  RV-5 off identity: override off gives exactly the base expression for every rock
++## Uses the env/data switch for RV-1..4 (so REACH_ROCKVARY_V70=off is the red: RV-1 fails). Fiction: a video game.
++extends SceneTree
++
++const RV := preload("res://fps/v70/rockvary/rockvary.gd")
++const RF := preload("res://fps/v68/rockfit/rockfit.gd")
++
++var fails := 0
++
++
++func _check(id: String, ok: bool, msg: String) -> void:
++	print("%s %s  %s" % [id, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++func _rocks(dir: String) -> Array:
++	var pj = JSON.parse_string(FileAccess.get_file_as_string(dir + "props.json"))
++	var out := []
++	for p in pj["props"]:
++		if p["nav"] and String(p["mesh"]) != "":
++			out.append(p)
++	return out
++
++
++func _init() -> void:
++	print("ROCKVARY switch on() = %s (env REACH_ROCKVARY_V70='%s')" % [RV.on(), OS.get_environment("REACH_ROCKVARY_V70")])
++	for dir in ["res://data/v67/desertrim/", "res://data/v66/desert/"]:
++		_one(dir)
++	print("ROCKVARY GAUGE %s (%d fails)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
++
++
++func _one(dir: String) -> void:
++	var rocks := _rocks(dir)
++	print("== %s  rocks %d" % [dir, rocks.size()])
++	var buckets := {}
++	var cells_on := {}
++	var cells_off := {}
++	var moved := 0
++	var worst_grow := 0.0
++	var cap := RV.val("grow_cap_m", 0.5)
++	var cell := 2048.0
++	var looks := []   # [x, z, key]
++	var tilted := 0
++	var varied := 0
++	for r in rocks:
++		var t: Transform3D = RV.xform(r, Vector3.ZERO)
++		var b := t.basis
++		var sx := b.x.length()
++		var sy := b.y.length()
++		var tilt := rad_to_deg(acos(clampf(b.y.normalized().dot(Vector3.UP), -1.0, 1.0)))
++		var key := "%s|%.2f|%.2f|%d" % [r["mesh"], snappedf(sx, 0.05), snappedf(sy, 0.05), int(round(tilt / 2.0))]
++		buckets[key] = true
++		looks.append([float(r["x"]), float(r["z"]), key])
++		if tilt > 0.5:
++			tilted += 1
++		if absf(sx - 1.0) > 0.01 or absf(sy - 1.0) > 0.01:
++			varied += 1
++		var e0 := Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"])))   # base origin (float32 like the game)
++		if t.origin.x != e0.origin.x or t.origin.z != e0.origin.z:
++			moved += 1
++		var dm: Array = r["dim"]
++		var half := 0.5 * maxf(float(dm[0]), float(dm[2]))
++		var grow := (sx - 1.0) * half + sy * float(dm[1]) * sin(deg_to_rad(tilt))
++		worst_grow = maxf(worst_grow, grow)
++		var kk := "%s|%d|%d" % [r["mesh"], floori(float(r["x"]) / cell), floori(float(r["z"]) / cell)]
++		cells_on[kk] = true
++		cells_off[kk] = true
++	# same-look twins within 10 m (grid hash)
++	var grid := {}
++	for i in looks.size():
++		var g := Vector2i(floori(looks[i][0] / 10.0), floori(looks[i][1] / 10.0))
++		if not grid.has(g):
++			grid[g] = []
++		grid[g].append(i)
++	var twins := 0
++	for i in looks.size():
++		var g := Vector2i(floori(looks[i][0] / 10.0), floori(looks[i][1] / 10.0))
++		var found := false
++		for dx in [-1, 0, 1]:
++			for dz in [-1, 0, 1]:
++				for j in grid.get(g + Vector2i(dx, dz), []):
++					if j != i and looks[j][2] == looks[i][2] and Vector2(looks[j][0] - looks[i][0], looks[j][1] - looks[i][1]).length() < 10.0:
++						found = true
++		if found:
++			twins += 1
++	_check("RV-1", buckets.size() >= 200, "distinct mesh/size/height/tilt buckets %d (base 9); varied %d, tilted %d of %d; same-look twin within 10 m %.1f %% (L5 base: 40 %% same mesh)" % [buckets.size(), varied, tilted, rocks.size(), 100.0 * twins / maxf(1, rocks.size())])
++	_check("RV-2", moved == 0 and cells_on.size() == cells_off.size(), "rocks moved in x/z %d; MultiMesh cells (rockcell 2048 m) on %d = off %d" % [moved, cells_on.size(), cells_off.size()])
++	_check("RV-3", worst_grow <= cap + 0.005, "worst growth per side (size + tilt lean) %.3f m <= cap %.2f m" % [worst_grow, cap])
++	# RV-4 collision follows the drawn rock (sample every 97th rock)
++	var bad := 0
++	var n := 0
++	for i in range(0, rocks.size(), 97):
++		var r: Dictionary = rocks[i]
++		var t: Transform3D = RV.xform(r, Vector3.ZERO)
++		var bt: Transform3D = RV.body_xform(r)
++		var dm: Array = r["dim"]
++		var cs := CollisionShape3D.new()
++		var bx := BoxShape3D.new()
++		bx.size = Vector3(float(dm[0]) * 0.85, float(dm[1]), float(dm[2]) * 0.85)
++		cs.shape = bx
++		cs.position = Vector3(0, float(dm[1]) * 0.5, 0)
++		RV.fit_shape(r, cs)
++		var sx := t.basis.x.length()
++		var sy := t.basis.y.length()
++		var got: Vector3 = (cs.shape as BoxShape3D).size
++		if absf(got.x / (float(dm[0]) * 0.85) - sx) > 0.02 * sx or absf(got.y / float(dm[1]) - sy) > 0.02 * sy:
++			bad += 1
++		if (bt.basis.y.normalized() - t.basis.y.normalized()).length() > 1e-3 or (bt.origin - t.origin).length() > 1e-4:
++			bad += 1
++		var hf: CollisionShape3D = RF.shape_node(String(r["mesh"]))
++		if hf != null:
++			var s0 := hf.scale.x
++			var h0: float = (hf.shape as HeightMapShape3D).map_data[(hf.shape as HeightMapShape3D).map_data.size() / 2]
++			RV.fit_shape(r, hf)
++			var h1: float = (hf.shape as HeightMapShape3D).map_data[(hf.shape as HeightMapShape3D).map_data.size() / 2]
++			if absf(hf.scale.x / s0 - sx) > 0.02 * sx or (absf(h0) > 1e-4 and absf((h1 * hf.scale.x) / (h0 * s0) - sy) > 0.02 * sy + 0.02):
++				bad += 1
++		cs.free()
++		if hf != null:
++			hf.free()
++		n += 1
++	_check("RV-4", bad == 0, "collision vs drawn mismatches %d of %d sampled rocks (box + rockfit height field, body tilt)" % [bad, n])
++	# RV-5 off identity
++	var keep := RV.override
++	RV.override = 0
++	var diff := 0
++	for r in rocks:
++		var org := Vector3(1024.0, 0.0, -1024.0)
++		var a: Transform3D = RV.xform(r, org)
++		var e := Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"])) - org)
++		if a != e or RV.body_xform(r) != Transform3D(Basis(Vector3.UP, float(r["yaw"])), Vector3(float(r["x"]), float(r["y"]), float(r["z"]))):
++			diff += 1
++	RV.override = keep
++	_check("RV-5", diff == 0, "off path differs from the base expression on %d rocks" % diff)
+diff --git a/tests/v70salvoclaim/fakeclock_sn.gd b/tests/v70salvoclaim/fakeclock_sn.gd
+new file mode 100644
+index 00000000..5185aa34
+--- /dev/null
++++ b/tests/v70salvoclaim/fakeclock_sn.gd
+@@ -0,0 +1,8 @@
++## CRV17C M2 gauge helper: survnet with a fake clock (no tree, no session). Fiction: a video game.
++extends "res://fps/v68/survnet/survnet.gd"
++
++var t_ms := 100000
++
++
++func now_ms() -> int:
++	return t_ms
+diff --git a/tests/v70salvoclaim/g_salvoclaim.gd b/tests/v70salvoclaim/g_salvoclaim.gd
+new file mode 100644
+index 00000000..4aa9bd25
+--- /dev/null
++++ b/tests/v70salvoclaim/g_salvoclaim.gd
+@@ -0,0 +1,70 @@
++## CRV17C M2 salvoclaim_v70 gauge (headless): drives survnet._airhit_rate_why with a fake clock. Fiction: a video game.
++## Run: godot --headless --path . -s res://tests/v70salvoclaim/g_salvoclaim.gd   (red: REACH_SALVOCLAIM_V70=off must FAIL)
++## Arms (each on a fresh survnet, joiner peer 2):
++##   S12_ONE   a 12-rocket salvo (salvo_12: 0.11 s apart) on one craft: 12 heavy claims, all must pass
++##   S12_TWO   the same salvo with two craft in every burst: 24 claims, all must pass
++##   S6_THREE  salvo_6_heavy (0.2 s apart) with three craft in every burst: 18 claims, all must pass
++##   S12_MIX   S12_TWO plus the joiner's coax (small) at 20/s for the same 1.3 s: all must pass
++##   FLOOD     a forged 30/s heavy stream on one craft for 2 s: some must be refused (<= 12 in any 1 s)
++##   FLOODALL  a forged heavy stream on 6 craft x 12 at once: some must be refused (joiner total)
++##   BLAST     blast claims still held to 8/s (20 at once: 12 refused)
++extends SceneTree
++
++var bad := 0
++
++
++func _arm(name: String, events: Array, want_all: bool, want_refused_min := 1) -> void:
++	var sn = load("res://tests/v70salvoclaim/fakeclock_sn.gd").new()
++	var ok := 0
++	var no := 0
++	var whys := {}
++	for e in events:
++		sn.t_ms = 100000 + int(e[0])
++		var why: String = sn._airhit_rate_why(2, String(e[1]), int(e[2]))
++		if why == "":
++			ok += 1
++		else:
++			no += 1
++			whys[why] = int(whys.get(why, 0)) + 1
++	var pass_: bool = (no == 0) if want_all else (no >= want_refused_min)
++	if not pass_:
++		bad += 1
++	print("SALVOCLAIM %-9s claims %3d ok %3d refused %3d %s -> %s" % [name, events.size(), ok, no, str(whys), "PASS" if pass_ else "FAIL"])
++	sn.free()
++
++
++func _salvo(tubes: int, gap_s: float, craft: Array, t0_ms := 0) -> Array:
++	var out := []
++	for k in tubes:
++		for c in craft:
++			out.append([t0_ms + int(round(k * gap_s * 1000.0)), "heavy", c])
++	return out
++
++
++func _init() -> void:
++	var SC = load("res://fps/v70/salvoclaim/salvoclaim.gd")
++	print("SALVOCLAIM switch on=%s e2=%s per_craft=%.0f per_joiner=%.0f max_tubes=%d" % [SC.on(), load("res://fps/v70/crv/crv.gd").on("crv17c_e2_airhit"), SC.per_craft(), SC.per_joiner(), SC.max_tubes()])
++	_arm("S12_ONE", _salvo(12, 0.11, [4]), true)
++	_arm("S12_TWO", _salvo(12, 0.11, [4, 7]), true)
++	_arm("S6_THREE", _salvo(6, 0.2, [4, 7, 9]), true)
++	var mix := _salvo(12, 0.11, [4, 7])
++	for k in 26:
++		mix.append([k * 50, "small", 4])
++	mix.sort_custom(func(a, b): return int(a[0]) < int(b[0]))
++	_arm("S12_MIX", mix, true)
++	var flood := []
++	for k in 60:
++		flood.append([int(k * 1000.0 / 30.0), "heavy", 4])
++	_arm("FLOOD", flood, false, 20)
++	var fall := []
++	for c in [1, 2, 3, 4, 5, 6]:
++		for k in 12:
++			fall.append([k * 10, "heavy", c])
++	fall.sort_custom(func(a, b): return int(a[0]) < int(b[0]))
++	_arm("FLOODALL", fall, false, 30)
++	var bl := []
++	for k in 20:
++		bl.append([k * 10, "blast", 4])
++	_arm("BLAST", bl, false, 12)
++	print("SALVOCLAIM %s %d bad" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)
+diff --git a/tests/v70savedrill/run_drill.py b/tests/v70savedrill/run_drill.py
+new file mode 100644
+index 00000000..6b1be562
+--- /dev/null
++++ b/tests/v70savedrill/run_drill.py
+@@ -0,0 +1,51 @@
++#!/usr/bin/env python3
++"""K6 save crash drill runner (Linux). Fiction: a video game.
++run_drill.py <label> <trials> [writer args...]   (env GODOT = the Godot binary; run from anywhere)
++Each trial: a fresh save folder; savedrill.gd --mode=writer makes 3 good saves, then saves back to back. This runner waits for the
++file step of a save to START (save.json.tmp appears; with --control=inplace: save.json is truncated), then sleeps a random 0-K6_MAX_MS ms (default 4: a 6 MB save file step takes ~2-5 ms here)
++and sends SIGKILL, so the kill lands in the bytes / roll / rename window (or just after it). A fresh process then loads
++(--mode=check). One K6CHECK line per trial in /tmp/k6/<label>.txt, plus how far the file step got when the kill landed."""
++import os, random, signal, subprocess, sys, time, glob, shutil
++G = os.environ["GODOT"]; ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++label, n, extra = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
++inplace = "--control=inplace" in extra
++UD = sorted(glob.glob(os.path.expanduser("~/.local/share/godot/app_userdata/*/")))[0]
++os.makedirs("/tmp/k6", exist_ok=True)
++out = open(f"/tmp/k6/{label}.txt", "w")
++for i in range(1, n + 1):
++    d = f"k6_{label}_{i}"; p = os.path.join(UD, d); shutil.rmtree(p, ignore_errors=True)
++    w = subprocess.Popen([G, "--headless", "--path", ROOT, "--script", "res://tests/v70savedrill/savedrill.gd", "--",
++                          "--mode=writer", f"--dir=user://{d}"] + extra, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++    log = os.path.join(p, "drill_log.txt"); live = os.path.join(p, "save.json"); tmp = live + ".tmp"
++    t0 = time.time()
++    while time.time() - t0 < 120 and not (os.path.exists(log) and "ready" in open(log).read()):
++        time.sleep(0.05)
++    skip = random.randint(0, 2)          # let 0-2 whole saves land first
++    seen = 0; prev = os.path.getsize(live) if os.path.exists(live) else 0; deadline = time.time() + 60
++    while time.time() < deadline:
++        if inplace:
++            sz = os.path.getsize(live) if os.path.exists(live) else 0
++            hit = sz < prev; prev = sz
++        else:
++            hit = os.path.exists(tmp)
++        if hit:
++            if seen >= skip:
++                break
++            seen += 1
++            while (os.path.exists(tmp) if not inplace else False):
++                time.sleep(0.0002)
++            if inplace:
++                time.sleep(0.05)
++        time.sleep(0.0002)
++    delay_ms = random.uniform(0, float(os.environ.get("K6_MAX_MS", "4")))
++    time.sleep(delay_ms / 1000.0)
++    state = "tmp" if os.path.exists(tmp) else "no_tmp"
++    w.send_signal(signal.SIGKILL); w.wait()
++    lines = open(log).read().split("\n") if os.path.exists(log) else []
++    done_n = sum(1 for l in lines if l.startswith("done")); last = [l for l in lines if l][-1].split(" ")[0] if lines else "-"
++    files = " ".join(sorted(f for f in os.listdir(p) if f.startswith("save")))
++    r = subprocess.run([G, "--headless", "--path", ROOT, "--script", "res://tests/v70savedrill/savedrill.gd", "--", "--mode=check",
++                        f"--dir=user://{d}"], capture_output=True, text=True).stdout
++    chk = next((l for l in r.split("\n") if l.startswith("K6CHECK")), "K6CHECK missing")
++    out.write(f"trial={i} delay_ms={delay_ms:.1f} at_kill={state} saves_done={done_n} last_log={last} files=[{files}] {chk}\n"); out.flush()
++    shutil.rmtree(p, ignore_errors=True)
+diff --git a/tests/v70savedrill/savedrill.gd b/tests/v70savedrill/savedrill.gd
+new file mode 100644
+index 00000000..444368ae
+--- /dev/null
++++ b/tests/v70savedrill/savedrill.gd
+@@ -0,0 +1,152 @@
++extends SceneTree
++
++## CRV17C K6 SAVE CRASH DRILL (13 Dec 2026). Fiction: a video game. A real process is killed (SIGKILL / TerminateProcess) while it writes the
++## save, then a FRESH process loads the way the game does. The save code under test is the real one: sim/save/save_file.gd (tmp + rename,
++## rolling save.1-3.json) and the CRV17C E9 blob check sum (saveblobsha_v70).
++##
++##   --mode=writer --dir=<user dir>             3 good saves, then saves back to back for ever (the drill kills it at a random moment)
++##   --mode=writer --dir=<d> --stage=<s>        3 good saves, then ONE save done step by step with the real calls, killing itself at <s>:
++##                                              tmp_half   half the bytes in save.json.tmp, file still open
++##                                              tmp_done   tmp written and closed, nothing rolled yet
++##                                              after_roll SaveFile._roll ran (save.json -> save.1.json), the rename tmp -> save.json not yet
++##                                              after_rename the save landed
++##   --mode=check --dir=<d>                     what the game does on the next start (client/save/save_ui.gd load_save with no path: save.json
++##                                              only), then every rolled copy. Prints one K6CHECK line.
++##   --control=inplace (writer)                 red: SaveFile.control_write_in_place (no tmp, no rename): a kill tears save.json
++## Every loaded save's state hash is checked against the hashes the writer logged (drill_log.txt, flushed after each step), so a torn file that
++## still loads would show up as FOREIGN.
++
++const SaveFile := preload("res://sim/save/save_file.gd")
++const SaveData := preload("res://sim/save/loader.gd")
++const HB := preload("res://tools/headless_battle.gd")
++const DT := 1.0 / 60.0
++const FIXTURE := "main"
++
++var _log: FileAccess = null
++
++
++func _arg(name: String, dflt: String) -> String:
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("--%s=" % name):
++			return String(a).trim_prefix("--%s=" % name)
++	return dflt
++
++
++func _initialize() -> void:
++	SaveData.dir_override = _arg("dir", "user://k6drill")
++	SaveData.force(true)
++	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(SaveData.dir_override))
++	if _arg("mode", "check") == "writer":
++		_writer()
++	else:
++		_check()
++	quit(0)
++
++
++func _note(line: String) -> void:
++	if _log == null:
++		var p: String = SaveData.dir_override.path_join("drill_log.txt")
++		_log = FileAccess.open(p, FileAccess.READ_WRITE if FileAccess.file_exists(p) else FileAccess.WRITE)
++		_log.seek_end()
++	_log.store_line(line)
++	_log.flush()
++
++
++func _die() -> void:
++	OS.kill(OS.get_process_id())   # a real kill: no close, no flush, no rename
++
++
++func _meta(sim: BattleSim) -> Dictionary:
++	return {"kind": "battle", "scenario": FIXTURE, "time": sim.time, "seed": 0, "by": "player", "name": "k6"}
++
++
++func _writer() -> void:
++	if _arg("control", "") == "inplace":
++		SaveFile.control_write_in_place = true
++	var sim: BattleSim = ShipData.build_named(FIXTURE)
++	for i in range(3):
++		for k in range(120):
++			sim.step(DT)
++		var w: Dictionary = SaveFile.write(sim, _meta(sim))
++		_note("good %s %d" % [HB.state_hash(sim), int(w["bytes"])])
++	var stage: String = _arg("stage", "")
++	if stage == "":
++		_note("ready")
++		print("K6WRITER ready")
++		var seq := 0
++		while true:
++			sim.step(DT)
++			seq += 1
++			var h: String = HB.state_hash(sim)
++			_note("begin %s" % h)
++			SaveFile.write(sim, _meta(sim))
++			_note("done %s" % h)
++		return
++	# one save, step by step with the real calls (the same order as SaveFile.write_bytes)
++	for k in range(120):
++		sim.step(DT)
++	var h2: String = HB.state_hash(sim)
++	SaveFile.write(sim, _meta(sim), "k6_bytes.json")   # the exact bytes write() makes, parked in a side file
++	var bytes: PackedByteArray = FileAccess.get_file_as_bytes(SaveFile.save_path("k6_bytes.json"))
++	DirAccess.remove_absolute(ProjectSettings.globalize_path(SaveFile.save_path("k6_bytes.json")))
++	_note("begin %s" % h2)
++	var final_path: String = SaveFile.save_path()
++	var tmp_path: String = final_path + SaveFile.TMP_SUFFIX
++	var f := FileAccess.open(tmp_path, FileAccess.WRITE)
++	if stage == "tmp_half":
++		f.store_buffer(bytes.slice(0, bytes.size() / 2))
++		_die()
++		return
++	f.store_buffer(bytes)
++	f.close()
++	if stage == "tmp_done":
++		_die()
++		return
++	SaveFile._roll("")
++	if stage == "after_roll":
++		_die()
++		return
++	DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp_path), ProjectSettings.globalize_path(final_path))
++	_note("done %s" % h2)
++	_die()
++
++
++func _known() -> Dictionary:
++	var out := {}
++	var p: String = SaveData.dir_override.path_join("drill_log.txt")
++	if not FileAccess.file_exists(p):
++		return out
++	for line in FileAccess.get_file_as_string(p).split("\n"):
++		var parts: PackedStringArray = line.split(" ")
++		if parts.size() >= 2 and parts[0] in ["good", "begin", "done"]:
++			out[parts[1]] = true
++	return out
++
++
++func _try(path: String, known: Dictionary) -> String:
++	if not FileAccess.file_exists(ProjectSettings.globalize_path(path)):
++		return "none"
++	var r: Dictionary = SaveFile.load_root(path, ShipData.build_named(FIXTURE))
++	if not bool(r["ok"]):
++		return "refused(%s)" % String(r["error"]).left(60).replace(" ", "_")
++	var h: String = HB.state_hash(r["root"])
++	return "ok" if known.has(h) else "FOREIGN"
++
++
++func _check() -> void:
++	var known: Dictionary = _known()
++	# the game's own path: save_ui.load_save("") reads save.json only ("No save yet" when it is missing)
++	var game: String = "no_save" if not SaveFile.exists() else _try(SaveFile.save_path(), known)
++	var fb: String = load("res://fps/v70/savefallback/savefallback.gd").path()   # V70 SAVEFALLBACK (K6 fix): the game's LOAD offers save.1.json when save.json is missing
++	if game == "no_save" and fb != "":
++		game = _try(fb, known) + "(fallback " + fb.get_file() + ")"
++	var copies: Array = []
++	var best := ""
++	for k in range(0, SaveData.rolling_copies() + 1):
++		var p: String = SaveFile.save_path() if k == 0 else SaveFile.save_path(SaveFile.rolled_name(k))
++		var res: String = _try(p, known)
++		copies.append("%s=%s" % [p.get_file(), res])
++		if best == "" and res == "ok":
++			best = p.get_file()
++	var tmp: bool = FileAccess.file_exists(SaveFile.save_path() + SaveFile.TMP_SUFFIX)
++	print("K6CHECK game=%s best=%s tmp_left=%s %s" % [game, best if best != "" else "NONE", str(tmp), " ".join(copies)])
+diff --git a/tests/v70stormq/stormq.gd b/tests/v70stormq/stormq.gd
+new file mode 100644
+index 00000000..9ab01786
+--- /dev/null
++++ b/tests/v70stormq/stormq.gd
+@@ -0,0 +1,102 @@
++## V70 STORMQ gauge (stormq_v70, CRV17C M6). Fiction: a video game.
++##   godot --headless --path . --script res://tests/v70stormq/stormq.gd          -> ON (data default): every row PASS, exit 0
++##   REACH_STORMQ_V70=off ... same command                                       -> red: WAIT, DROP, REAL FAIL, exit 1 (OFF row passes either way)
++## rows
++##   WAIT  a stand-in survival node, storm hold for 3 ticks with 2 table ships + 1 endless ship queued: storm_wait 2 and ONE wait line; a ship queued
++##         mid-storm: storm_wait 3, still one line; storm over: one "over" line; a second storm: a new line.
++##   DROP  the 20:00 filter keeps 1 endless ship of 4: endless_dropped 3 and one line naming 7.3, 8.1, 8.2.
++##   REAL  the real fps/v67/survival/surv.gd _endless() at clock 20:00.1 with 2 table ships + 1 endless ship queued: the line and stats.endless_dropped 2,
++##         and the queue after it is exactly what the plain filter leaves (no gameplay change).
++##   OFF   with the switch forced off: no new stats keys, no new lines, same queue.
++extends SceneTree
++
++const SQ := preload("res://fps/v70/stormq/stormq.gd")
++
++class Stand extends Node:
++	var queue: Array = []
++	var stats := {"held": 0}
++	var clock := 0.0
++	var rows: PackedStringArray = []
++	func say(s: String) -> void:
++		rows.append(s)
++	static func mmss(t: float) -> String:
++		var s := int(floor(t))
++		return "%d:%02d" % [s / 60, s % 60]
++
++var fails := 0
++
++
++func row(name: String, ok: bool, txt: String) -> void:
++	print("STORMQ-%s: %s %s" % [name, "PASS" if ok else "FAIL", txt])
++	if not ok:
++		fails += 1
++
++
++func _ship(w: int, k: int, endless := false) -> Dictionary:
++	return {"t": 0.0, "kind": "ship", "wave": w, "k": k, "n": 3, "endless": endless}
++
++
++func _initialize() -> void:
++	var env_off := OS.get_environment("REACH_STORMQ_V70").to_lower() == "off"
++	print("STORMQ switch on() = %s (env '%s')" % [str(SQ.on()), OS.get_environment("REACH_STORMQ_V70")])
++	# WAIT
++	var a := Stand.new()
++	a.queue = [_ship(7, 2), _ship(8, 0), _ship(1000, 0, true)]
++	a.clock = 690.0
++	for i in 3:
++		SQ.storm_wait(a)
++	var w1 := int(a.stats.get("storm_wait", -1))
++	var l1 := a.rows.size()
++	a.queue.append(_ship(8, 1))
++	SQ.storm_wait(a)
++	var w2 := int(a.stats.get("storm_wait", -1))
++	var l2 := a.rows.size()
++	a.clock = 925.0
++	SQ.storm_clear(a)
++	var l3 := a.rows.size()
++	SQ.storm_clear(a)
++	SQ.storm_wait(a)
++	var l4 := a.rows.size()
++	row("WAIT", w1 == 2 and l1 == 1 and w2 == 3 and l2 == 1 and l3 == 2 and l4 == 3 and a.stats.held == 0,
++		"storm_wait %d -> %d, lines %d/%d/%d/%d, held %d | %s" % [w1, w2, l1, l2, l3, l4, int(a.stats.held), " / ".join(a.rows)])
++	# DROP
++	var b := Stand.new()
++	b.clock = 1200.0
++	var before: Array = [_ship(7, 2), _ship(8, 0), _ship(8, 1), _ship(2001, 0, true)]
++	var after := before.filter(func(q): return bool(q.get("endless", false)))
++	SQ.stand_down(b, before, after)
++	var line := b.rows[0] if b.rows.size() > 0 else ""
++	row("DROP", int(b.stats.get("endless_dropped", -1)) == 3 and b.rows.size() == 1 and line.contains("7.3, 8.1, 8.2"), "dropped %d | %s" % [int(b.stats.get("endless_dropped", -1)), line])
++	# REAL
++	var Surv = load("res://fps/v67/survival/surv.gd")
++	var sv = Surv.new()
++	sv.clock = Surv.t_of(Surv.sec("endless").get("at", "20:00")) + 0.1
++	sv.next_cycle = INF   # set by _endless() itself on the first call; the cycle (game-side spawns) is not under test
++	var keep := _ship(2001, 0, true)
++	sv.queue = [_ship(10, 1), _ship(10, 2), keep]
++	OS.set_environment("REACH_SURVIVAL_CONTROL", "noendless")
++	var rows0: int = sv.log_rows.size()
++	sv.call("_endless")
++	var new_rows: PackedStringArray = []
++	for i in range(rows0, sv.log_rows.size()):
++		new_rows.append(String(sv.log_rows[i]))
++	var sd := ""
++	for r in new_rows:
++		if r.contains("stand-down"):
++			sd = r
++	var q_ok: bool = sv.queue.size() == 1 and sv.queue[0] == keep
++	row("REAL", sd != "" and int(sv.stats.get("endless_dropped", -1)) == 2 and q_ok, "endless_on %s, queue after %d (endless kept %s), dropped %d | %s" % [str(sv.endless_on), sv.queue.size(), str(q_ok), int(sv.stats.get("endless_dropped", -1)), " / ".join(new_rows)])
++	sv.free()
++	# OFF
++	OS.set_environment("REACH_STORMQ_V70", "off")
++	var c := Stand.new()
++	c.queue = [_ship(7, 2)]
++	SQ.storm_wait(c)
++	SQ.storm_clear(c)
++	SQ.stand_down(c, [_ship(7, 2)], [])
++	row("OFF", c.rows.is_empty() and not c.stats.has("storm_wait") and not c.stats.has("endless_dropped") and c.queue.size() == 1 and not c.queue[0].has("storm_wait"), "lines %d, keys %s" % [c.rows.size(), str(c.stats.keys())])
++	if env_off:
++		OS.set_environment("REACH_STORMQ_V70", "off")
++	a.free(); b.free(); c.free()
++	print("STORMQ: %s (%d row(s) failed)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)

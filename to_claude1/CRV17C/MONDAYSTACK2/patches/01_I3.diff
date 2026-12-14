@@ -1,0 +1,197 @@
+diff --git a/tests/crv17c/i3_envgate.py b/tests/crv17c/i3_envgate.py
+new file mode 100644
+index 00000000..6f36e212
+--- /dev/null
++++ b/tests/crv17c/i3_envgate.py
+@@ -0,0 +1,52 @@
++#!/usr/bin/env python3
++"""CRV17C I3 gauge for tools/v70/cut/envgate.py. Builds two tiny trees:
++clean: code reads REACH_A_V70 (literal) and flag b_v70 by name (crv.on("b_v70")), a prefix read "REACH_P_" + key, a data row naming flag c_v70;
++       bats set REACH_A_V70, REACH_B_V70, REACH_P_GAIN_V70 -> PASS.
++bad:   the same plus a bat typo REACH_AA_V70 and a data flag d_v70 nothing reads -> FAIL naming exactly those two.
++Red: REACH_CRV17C_I3_ENVGATE=off makes the bad tree pass -> gauge FAIL. Run: python3 tests/crv17c/i3_envgate.py (exit 0 = PASS). Fiction: a video game.
++"""
++import json, os, subprocess, sys, tempfile
++
++ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
++TOOL = os.path.join(ROOT, "tools", "v70", "cut", "envgate.py")
++
++
++def tree(bad):
++    t = tempfile.mkdtemp(prefix="i3_")
++    os.makedirs(os.path.join(t, "fps"), exist_ok=True)
++    os.makedirs(os.path.join(t, "data"), exist_ok=True)
++    os.makedirs(os.path.join(t, "bats"), exist_ok=True)
++    open(os.path.join(t, "fps", "a.gd"), "w").write(
++        'extends Node\nfunc f():\n\tvar e := OS.get_environment("REACH_A_V70")\n\tvar g := load("res://x.gd").on("b_v70")\n'
++        '\tvar p := OS.get_environment("REACH_P_" + "gain_v70".to_upper())\n')
++    flags = {"a_v70": True, "b_v70": True, "c_v70": True}
++    if bad:
++        flags["d_v70"] = True
++    json.dump({"flags": flags, "rows": [{"flag": "c_v70"}]}, open(os.path.join(t, "data", "x.json"), "w"))
++    lines = ['set "REACH_A_V70=off"', 'set "REACH_B_V70=off"', 'set "REACH_P_GAIN_V70=2"']
++    if bad:
++        lines.append('set "REACH_AA_V70=off"')
++    open(os.path.join(t, "bats", "PLAY_SAFE.bat"), "w").write("\r\n".join(lines) + "\r\n")
++    return t
++
++
++def run(t):
++    r = subprocess.run([sys.executable, TOOL, "--root", t, "--bats", os.path.join(t, "bats")], capture_output=True, text=True)
++    return r.returncode, r.stdout
++
++
++def main():
++    rc_c, out_c = run(tree(False))
++    rc_b, out_b = run(tree(True))
++    fails_b = [l for l in out_b.splitlines() if l.startswith("ENVGATE FAIL ") and "scope=" not in l]
++    ok_clean = rc_c == 0
++    ok_bad = rc_b == 1 and len(fails_b) == 2 and any("REACH_AA_V70" in l and "nearest: REACH_A_V70" in l for l in fails_b) and any("REACH_D_V70" in l and "flag_unread" in l for l in fails_b)
++    print("I3 clean rc=%d | %s" % (rc_c, out_c.strip().splitlines()[-1] if out_c.strip() else "-"))
++    print("I3 bad   rc=%d | %s" % (rc_b, " || ".join(fails_b) if fails_b else (out_b.strip().splitlines()[-1] if out_b.strip() else "-")))
++    ok = ok_clean and ok_bad
++    print("I3 %s" % ("PASS" if ok else "FAIL"))
++    return 0 if ok else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tools/v70/cut/envgate.py b/tools/v70/cut/envgate.py
+new file mode 100644
+index 00000000..7b44e611
+--- /dev/null
++++ b/tools/v70/cut/envgate.py
+@@ -0,0 +1,133 @@
++#!/usr/bin/env python3
++"""CRV17B/C I3 (13 Dec 2026): env-name typo gate. Lists switch names that exist in only one place, so a bat line that sets a misspelt env (and turns
++nothing off) or a data flag nothing reads is caught before a cut.
++
++Sources (root = the game tree):
++  code   every literal REACH_<NAME> in a .gd, plus every switch read by name through a dynamic loader (X.on("name"), X.flag("name"),
++         X.flag_on("name"), crv.on("name"), any quoted lower-case name that equals a data flag) -> REACH_<NAME upper>
++  data   every key of a "flags" dict in data/**/*.json -> REACH_<KEY upper>
++         (a prefix read, "REACH_DESLIGHT_" + key, covers every bat name under it; a flag named as a string value in a data row counts as read)
++  bats   every `set REACH_X=` / `export REACH_X=` / `REACH_X=` line in the --bats files or folders (.bat .cmd .sh)
++Findings (exit 1 if any FAIL row):
++  FAIL bat_unknown   a bat sets REACH_X that no code reads and no data flag names (typo: nearest code name shown)
++  FAIL flag_unread   a data flag (in scope) whose name appears nowhere in code (literal "name" or REACH_NAME): it can't switch anything
++  WARN code_only     code reads REACH_X (in scope) with no data flag and no bat line (an env-only switch; fine for test/red env, listed)
++Scope: --scope v70 (default: names ending _V70 plus the crv* switches) or --scope all. Names ending _CONTROL, test-only env (REACH_TEST*, REACH_GOLDEN*)
++are never FAIL. Switch: REACH_CRV17C_I3_ENVGATE=off = print nothing, exit 0 (the red control).
++Usage: python3 tools/v70/cut/envgate.py --root . [--bats <file|dir> ...] [--scope v70|all]. Fiction: a video game.
++"""
++import argparse, difflib, glob, json, os, re, sys
++
++LIT = re.compile(r"REACH_[A-Z0-9_]+")
++CALL = re.compile(r"\.(?:on|flag|flag_on|is_on|enabled)\(\s*\"([a-z0-9_]+)\"")
++QUOTED = re.compile(r"\"([a-z][a-z0-9_]{2,})\"")
++PREFIX = re.compile(r"\"(REACH_[A-Z0-9_]+_)\"\s*\+")
++BATSET = re.compile(r"(?:^|\s)(?:set\s+|export\s+)?\"?(REACH_[A-Z0-9_]+)=", re.I | re.M)
++
++
++def in_scope(name, scope):
++    if scope == "all":
++        return True
++    return name.endswith("_V70") or name.startswith("REACH_CRV")
++
++
++def exempt(name):
++    return name.endswith("_CONTROL") or name.startswith("REACH_TEST") or name.startswith("REACH_GOLDEN")
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--root", required=True)
++    ap.add_argument("--bats", nargs="*", default=[])
++    ap.add_argument("--scope", default="v70")
++    a = ap.parse_args()
++    if os.environ.get("REACH_CRV17C_I3_ENVGATE", "").strip().lower() == "off":
++        print("ENVGATE off (REACH_CRV17C_I3_ENVGATE=off)")
++        return 0
++    root = os.path.abspath(a.root)
++    flags = {}
++    for f in glob.glob(os.path.join(root, "data", "**", "*.json"), recursive=True):
++        try:
++            d = json.load(open(f, encoding="utf-8"))
++        except Exception:
++            continue
++        stack = [d]
++        while stack:
++            o = stack.pop()
++            if isinstance(o, dict):
++                for k, v in o.items():
++                    if k == "flags" and isinstance(v, dict):
++                        for fk in v:
++                            if not fk.startswith("_"):
++                                flags.setdefault("REACH_" + fk.upper(), (fk, os.path.relpath(f, root)))
++                    stack.append(v)
++            elif isinstance(o, list):
++                stack.extend(o)
++    code, code_where, quoted, prefixes = set(), {}, set(), set()
++    data_strings = set()   # a flag named in a data row ("flag": "buyold_v70") is read by the row's loader
++    for f in glob.glob(os.path.join(root, "data", "**", "*.json"), recursive=True):
++        try:
++            d = json.load(open(f, encoding="utf-8"))
++        except Exception:
++            continue
++        stack = [d]
++        while stack:
++            o = stack.pop()
++            if isinstance(o, dict):
++                for k, v in o.items():
++                    if isinstance(v, str) and not k.startswith("_"):
++                        data_strings.add(v)
++                    else:
++                        stack.append(v)
++            elif isinstance(o, list):
++                stack.extend(o)
++    for f in glob.glob(os.path.join(root, "**", "*.gd"), recursive=True):
++        if "/.godot/" in f:
++            continue
++        t = open(f, encoding="utf-8", errors="replace").read()
++        rel = os.path.relpath(f, root)
++        for m in LIT.findall(t):
++            if m != "REACH_":
++                code.add(m); code_where.setdefault(m, rel)
++        prefixes.update(PREFIX.findall(t))
++        for m in CALL.findall(t):
++            code.add("REACH_" + m.upper()); code_where.setdefault("REACH_" + m.upper(), rel)
++        quoted.update(QUOTED.findall(t))
++    for env, (fk, _) in flags.items():
++        if fk in quoted or fk in data_strings:
++            code.add(env); code_where.setdefault(env, "(quoted name)")
++    bats = {}
++    files = []
++    for b in a.bats:
++        if os.path.isdir(b):
++            for ext in ("*.bat", "*.cmd", "*.sh"):
++                files += glob.glob(os.path.join(b, "**", ext), recursive=True)
++        elif os.path.isfile(b):
++            files.append(b)
++    for f in files:
++        for m in BATSET.findall(open(f, encoding="utf-8", errors="replace").read()):
++            bats.setdefault(m.upper(), set()).add(os.path.basename(f))
++    rows = []
++    known = code | set(flags)
++    for env in sorted(bats):
++        if env in known or exempt(env) or not in_scope(env, a.scope) or any(env.startswith(p) for p in prefixes):
++            continue
++        near = difflib.get_close_matches(env, sorted(known), n=1, cutoff=0.8)
++        rows.append(("FAIL", "bat_unknown", env, "set in %s; nothing reads it%s" % (",".join(sorted(bats[env])), ("; nearest: " + near[0]) if near else "")))
++    for env, (fk, f) in sorted(flags.items()):
++        if not in_scope(env, a.scope) or env in code:
++            continue
++        rows.append(("FAIL", "flag_unread", env, "flag %s in %s: the name appears nowhere in code" % (fk, f)))
++    for env in sorted(code):
++        if not in_scope(env, a.scope) or exempt(env) or env in flags or env in bats:
++            continue
++        rows.append(("WARN", "code_only", env, "read in %s; no data flag, no bat line" % code_where.get(env, "?")))
++    for r in rows:
++        print("ENVGATE %s %-11s %s  %s" % r)
++    nfail = sum(1 for r in rows if r[0] == "FAIL")
++    print("ENVGATE %s scope=%s code=%d flags=%d bat_names=%d (%d files) fails=%d warns=%d" % ("FAIL" if nfail else "PASS", a.scope, len(code), len(flags), len(bats), len(files), nfail, len(rows) - nfail))
++    return 1 if nfail else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())

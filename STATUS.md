@@ -1,0 +1,11 @@
+2026-12-13 22:16Z REFILL 30 ringshape 3.1.1 DONE (diff 6509907f) -> to_claude1/CRV17C/REFILL30/
+2026-12-13 22:17Z REFILL 31 FF3 DONE (ff3fix 0dede2ce, stack ea3f2fc8) -> to_claude1/CRV17C/FF3/
+2026-12-13 22:18Z REFILL 33 FBV01 v2 DONE (diff 45c6e343, ON = +17 nodes) -> to_claude1/CRV17C/FBV01/
+2026-12-13 22:42Z LAN REHEARSAL DONE (nothing blocks the dry run) -> to_claude1/CRV17C/LANREHEARSAL/ + LANROWS/ (6620e1a3)
+2026-12-13 22:42Z L0 v3 rows batch 2 (zip 88abd479) -> to_claude1/CRV17C/W1/laptop/ + L7/laptop/
+2026-12-13 22:43Z REFILL 32 rockcell2 DONE (ROCKSTACK_ALL 2e5b875d) -> to_claude1/CRV17C/FF2/rockcell2/
+2026-12-13 22:55Z REFILL 20 MONDAYSTACK2 DONE through patch 23 (24eb0663) -> to_claude1/CRV17C/MONDAYSTACK2/
+2026-12-13 23:11Z REFILL 27 DD1 placed re-run (b6791866) -> to_claude1/CRV17C/DD1/placed/
+2026-12-14 00:00Z RESPAWNFIX DONE (respawnonce_v70, def24615) -> to_claude1/CRV17C/PAIRSOAK/respawnfix/
+2026-12-14 01:04Z PAIRSOAK re-run DONE (double death fixed; host frame count unexplained, PC perf row asked) -> to_claude1/CRV17C/PAIRSOAK/
+2026-12-14 11:45Z GitHub auth restored; all of the above pushed in one commit. ORDER_2026-12-14 jobs dispatched (NOSPIRIT, CRV03, BASTION, AIR01).

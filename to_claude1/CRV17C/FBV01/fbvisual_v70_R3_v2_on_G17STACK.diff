@@ -93,10 +93,10 @@ index f495a11c..298477e5 100644
  	_still(intact)
 diff --git a/fps/v70/fbvisual/finish.gd b/fps/v70/fbvisual/finish.gd
 new file mode 100644
-index 00000000..96c0226a
+index 00000000..6cf25666
 --- /dev/null
 +++ b/fps/v70/fbvisual/finish.gd
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,111 @@
 +# gpt-6.3-astra | Reasoning: high
 +extends RefCounted
 +
@@ -105,6 +105,11 @@ index 00000000..96c0226a
 +static var config: Dictionary = {}
 +
 +static func enabled() -> bool:
++	var env := OS.get_environment("REACH_FBVISUAL_V70").strip_edges().to_lower()   # CRV rule (Claude1 22:17Z): env on/off wins over the file; =off is the red and the PLAY_SAFE line
++	if env == "off" or env == "0" or env == "false":
++		return false
++	if env == "on" or env == "1" or env == "true":
++		return true
 +	if config.is_empty():
 +		var data = JSON.parse_string(FileAccess.get_file_as_string(FILE)) if FileAccess.file_exists(FILE) else null
 +		config = data if data is Dictionary else {"fbvisual_v70": false}
@@ -212,30 +217,30 @@ index 00000000..910827f3
 +uid://d2fuyft6fwn8x
 diff --git a/fps/v70/fbvisual/promptfit.gd b/fps/v70/fbvisual/promptfit.gd
 new file mode 100644
-index 00000000..0143a43e
+index 00000000..89a6ddd1
 --- /dev/null
 +++ b/fps/v70/fbvisual/promptfit.gd
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,85 @@
 +## FBV-01 R3 buy prompt fit (fbvisual_v70, data/v70/fbvisual.json; no env switch of its own). Fiction: a video game.
 +## Astra's note: at the end of the 73 deg walk into the flight office the floating REQUISITION prompt over the flight desk (ReqTerminal_airpad's
 +## plain Label3D, pixel_size 0.0024 with the flag on) runs off the top of the screen. offset.y = -96 is the smallest tested step that fits all
 +## three lines. This node applies it ONLY while the near view clips and puts 0.0 back on exit (out of reach, behind the camera, or the node leaves).
-+## The clip test always uses the label's offset-0 geometry (its AABB top minus the current offset), so the fitted state cannot feed back into its own test.
++## The clip test always uses the label's offset-0 geometry (from the font, see text_top0), so the fitted state cannot feed back into its own test.
 +## Hysteresis: fit when the offset-0 top is above the screen top (clip > 0 px); unfit when it is HYST_PX inside it, so head bob does not flicker.
 +## Visual only (Label3D.offset), no collision, no physics, no text/font/scale/anchor change.
-+extends Node
++## Runs AS the prompt's own Label3D (attach() gives that label this script; text, font, size and anchor stay): no extra node, so boot_world ON = +17 nodes.
++extends Label3D
 +
 +const OFFSET_Y := -96.0
 +const HYST_PX := 24.0
 +const REACH_M := 6.0
 +
-+var label: Label3D = null
 +var fitted := false
 +var toggles := 0       ## gauge sensor
 +var last_clip_px := 0.0
 +
 +
-+## Called from desert_game_node's FBV block (flag on only) for the flight desk holder. Returns the node or null.
++## Called from desert_game_node's FBV block (flag on only) for the flight desk holder. Returns the prompt label (now running this script) or null.
 +static func attach(holder: Node3D) -> Node:
 +	if holder == null:
 +		return null
@@ -246,12 +251,10 @@ index 00000000..0143a43e
 +			break
 +	if cue == null:
 +		return null
-+	var n = load("res://fps/v70/fbvisual/promptfit.gd").new()
-+	n.name = "FBV_PromptFit"
-+	n.label = cue
 +	cue.offset.y = 0.0
-+	holder.add_child(n)
-+	return n
++	cue.set_script(load("res://fps/v70/fbvisual/promptfit.gd"))   # a Label3D keeps its text/font/size/position through set_script
++	cue.set_process(true)
++	return cue
 +
 +
 +## Label-local top of the text at offset 0, metres. From the font, not get_aabb(): a billboard Label3D's AABB is padded to cover every
@@ -270,13 +273,13 @@ index 00000000..0143a43e
 +
 +## Pixels the offset-0 text top sits ABOVE the top of the screen (> 0 = clipped). -INF = not in the near view.
 +func clip_px(cam: Camera3D) -> float:
-+	if label == null or not is_instance_valid(label) or cam == null or not label.is_inside_tree():
++	if cam == null or not is_inside_tree():
 +		return -INF
-+	var a := label.global_position
++	var a := global_position
 +	if cam.global_position.distance_to(a) > REACH_M or cam.is_position_behind(a):
 +		return -INF
-+	var top0 := text_top0(label)
-+	var up := cam.global_basis.y.normalized() * top0 * label.global_basis.get_scale().y   # billboard: the label's up is the camera's up
++	var top0 := text_top0(self)
++	var up := cam.global_basis.y.normalized() * top0 * global_basis.get_scale().y   # billboard: the label's up is the camera's up
 +	return -cam.unproject_position(a + up).y
 +
 +
@@ -293,7 +296,7 @@ index 00000000..0143a43e
 +	if want != fitted:
 +		fitted = want
 +		toggles += 1
-+		label.offset.y = OFFSET_Y if fitted else 0.0
++		offset.y = OFFSET_Y if fitted else 0.0
 +
 +
 +func _process(_dt: float) -> void:
@@ -301,8 +304,7 @@ index 00000000..0143a43e
 +
 +
 +func _exit_tree() -> void:
-+	if label != null and is_instance_valid(label):
-+		label.offset.y = 0.0
++	offset.y = 0.0
 +	fitted = false
 diff --git a/fps/v70/fbvisual/promptfit.gd.uid b/fps/v70/fbvisual/promptfit.gd.uid
 new file mode 100644
@@ -313,10 +315,10 @@ index 00000000..5f4b64a8
 +uid://43keaomxa0lu
 diff --git a/tests/v70fbvisual/g_promptfit.gd b/tests/v70fbvisual/g_promptfit.gd
 new file mode 100644
-index 00000000..c292c995
+index 00000000..b26b0d15
 --- /dev/null
 +++ b/tests/v70fbvisual/g_promptfit.gd
-@@ -0,0 +1,148 @@
+@@ -0,0 +1,149 @@
 +## FBV-01 R3 prompt fit gauge (CRV17C FBV01). Fiction: a video game. Headless, no render needed (Camera3D projection math only).
 +## Stand-in of the flight desk exactly as req.gd + reqinside build it (Label3D font 36, outline 8, billboard, anchor +2.4 m, reqinside label_key text,
 +## FBV pixel_size 0.0024), the terminal at the air pad's local (27.5, 19.2, 18.5) facing +Z, door at z 21.75. Player eye = infantry camera
@@ -362,6 +364,7 @@ index 00000000..c292c995
 +	sign.text = "AIRCRAFT REQUISITION\nterminal inside"
 +	holder.add_child(sign)
 +	var fit = PF.attach(holder)
++	label = fit
 +	var cam := Camera3D.new()
 +	cam.fov = 75
 +	cam.keep_aspect = Camera3D.KEEP_HEIGHT
@@ -597,4 +600,25 @@ index 00000000..543e1d49
 +	var f := FileAccess.open(OS.get_environment("FBVCOL_OUT"), FileAccess.WRITE)
 +	if f != null:
 +		f.store_string("\n".join(bodies) + "\n----\n" + "\n".join(shapes))
++	quit(0)
+diff --git a/tests/v70fbvisual/p_fitattached.gd b/tests/v70fbvisual/p_fitattached.gd
+new file mode 100644
+index 00000000..7a2173c6
+--- /dev/null
++++ b/tests/v70fbvisual/p_fitattached.gd
+@@ -0,0 +1,15 @@
++## FBV-01: in the real desert boot with the flag on in memory, is the flight desk prompt running promptfit.gd (and processing)? Prints FBVFIT.
++extends "res://tests/v70fbvisual/on_boot_world.gd"
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	await RI.tap(self, KEY_ESCAPE, 4)
++	await RI.frames(self, 30)
++	var hs := root.find_children("ReqTerminal_airpad", "", true, false)
++	for h in hs:
++		for c in h.get_children():
++			if c is Label3D:
++				var sc = c.get_script()
++				print("FBVFIT %s script=%s processing=%s text_lines=%d offset=%.0f" % [c.name, sc.resource_path if sc != null else "none", str(c.is_processing()), String(c.text).split("\n").size(), c.offset.y])
++	print("FBVFIT holders %d" % hs.size())
 +	quit(0)
