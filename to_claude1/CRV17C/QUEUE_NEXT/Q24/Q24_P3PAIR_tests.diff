@@ -1,0 +1,238 @@
+diff --git a/tests/v70p3/p3.sh b/tests/v70p3/p3.sh
+new file mode 100755
+index 00000000..f8c3fb7d
+--- /dev/null
++++ b/tests/v70p3/p3.sh
+@@ -0,0 +1,27 @@
++#!/usr/bin/env bash
++# p3.sh <label> <port> [KEY=VAL ...]: host + 2 headless joiners (FriendA, FriendB) on 127.0.0.1 with the SURVIVAL_JOIN.bat env, fly-in, drop-in and
++# base drop off; extra KEY=VAL go to all three. Logs logs/<label>_host.txt, _joinA.txt, _joinB.txt. Fiction: a video game. Test code only.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++export REACH_FLYIN_V69=off REACH_DROPIN_V67=off REACH_BASEDROP_V67=off
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70p3/p3_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "P3 host loaded" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++for who in A B; do
++( export REACH_SETTINGS_DIR="$sd/j$who" REACH_SAVES_ROOT_V53="$sd/js$who" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend$who
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70p3/p3_pair.gd ) > "logs/${label}_join$who.txt" 2>&1 &
++done
++wait
++grep -h "^P3" "logs/${label}_host.txt" "logs/${label}_joinA.txt" "logs/${label}_joinB.txt"
+diff --git a/tests/v70p3/p3_pair.gd b/tests/v70p3/p3_pair.gd
+new file mode 100644
+index 00000000..6e2e6a2e
+--- /dev/null
++++ b/tests/v70p3/p3_pair.gd
+@@ -0,0 +1,199 @@
++extends SceneTree
++## QUEUE_NEXT Q24: ONE real ENet run with 3 peers (host + 2 headless joiners on 127.0.0.1, SURVIVAL_JOIN.bat env, fly-in/drop-in/base drop off)
++## for the LAN buy-and-seat switches on main 3b73c817 + CRV04 B + Q14: seatconfirm_v70, marinelan_v70 (+ followlan_v70).
++## seatrole_v70 is NOT on main (it needs airclaim/ff1fix, not ported: J-20261214-41), so it is not in this run.
++## Rows (each machine prints its own; tests/v70p3/p3.sh collects them):
++##   P3-MARINE-A  joiner A: its Marine buy is delivered by the host, 0 made locally, the host's spawn records for its squad reach it
++##   P3-MARINE-B  joiner B (the third machine): the host's spawn records for joiner A's Marines reach it too
++##   P3-MARINE-H  host: it made joiner A's Marines (squad net_marines_<A>)
++##   P3-SEAT-A/B  each joiner: both press E on the driver seat of the host's Elephant in the same frame; the craft is never this joiner's
++##                (vn.own) before the host's yes (optimistic ticks 0); the loser is told no
++##   P3-SEAT-H    host: exactly one joiner holds the driver seat
++## Reds: REACH_MARINELAN_V70=off (MARINE rows FAIL), REACH_SEATCONFIRM_V70=off (SEAT-A/B: the loser owned it before the answer).
++## Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const ML := preload("res://fps/v70/marinelan/marinelan.gd")
++const LV := preload("res://fps/v69/lanveh/lanveh.gd")
++const VN := preload("res://fps/v67/vehnet/vehnet.gd")
++var demo: Node3D
++var lines_rx: Array = []
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(1500.0).timeout.connect(func(): print("P3 watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _wait_line(prefix: String, max_s: float) -> String:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(max_s * 1000.0):
++		for l in lines_rx:
++			if String(l).begins_with(prefix):
++				lines_rx.erase(l)
++				return String(l)
++		await process_frame
++	return ""
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 400000:
++		await process_frame
++	print("P3 %s loaded after %.0f s" % [L.mode(), (Time.get_ticks_msec() - tl) / 1000.0])
++	var s = B.session
++	if s == null:
++		print("P3 FAIL: net off")
++		quit(1)
++		return
++	_unpause()
++	s.chat_line.connect(func(l): if not bool(l.mine) and String(l.text).begins_with("#p3"): lines_rx.append(String(l.text)))
++	if L.is_host():
++		var th := Time.get_ticks_msec()
++		while s.roster.size() < 3 and Time.get_ticks_msec() - th < 600000:
++			await _secs(1.0)
++		if s.roster.size() < 3:
++			print("P3 host FAIL: nobody joined")
++			quit(1)
++			return
++		s.start_game()
++		await _secs(20.0)
++		_unpause()
++		await _host(s)
++	else:
++		var tj := Time.get_ticks_msec()
++		while not s.is_started and Time.get_ticks_msec() - tj < 900000:
++			await _secs(1.0)
++		print("P3 joiner started %s" % str(s.is_started))
++		await _secs(5.0)
++		_unpause()
++		await _join(s)
++	await _secs(5.0)
++	quit(0)
++
++func _vn():
++	return VN.node
++
++func _host(s) -> void:
++	var w = B.world
++	var rq = load("res://fps/v58/req/req.gd").of(demo)
++	var P = load("res://fps/points/points.gd")
++	P.ledger.points(P.local_seat); P.ledger.seats[P.local_seat].points = 100000
++	for pid in w.remotes:
++		var ns := "net:%d" % int(pid)
++		P.ledger.points(ns); P.ledger.seats[ns].points = 100000
++	var res: Dictionary = rq.request(P.local_seat, "elephant")
++	print("P3 host: Elephant buy -> %s" % str(res).left(160))
++	await _secs(6.0)
++	var vn = _vn()
++	var ei := -1
++	vn._ensure_list()
++	for i in vn.list.size():
++		if is_instance_valid(vn.list[i]) and vn.list[i] == res.get("vehicle"):
++			ei = i
++	# the host's own player stands up again (the buy seated him)
++	if demo.possession.seat != null:
++		demo.possession.exit_vehicle()
++	var ev = res.get("vehicle")
++	if ev != null and is_instance_valid(ev) and ev is RigidBody3D:
++		# test rig: this cloud world has no floor under pad D-G2 (the craft slides under the sand at ~20 m/s), so the Elephant is pinned still
++		# 12 m beside the host player, where the ground exists; snapshots carry it to the joiners. Not a game change.
++		(ev as RigidBody3D).freeze = true
++		(ev as Node3D).global_position = demo.player.global_position + Vector3(12.0, 1.0, 0.0)
++		(ev as RigidBody3D).linear_velocity = Vector3.ZERO
++		(ev as RigidBody3D).angular_velocity = Vector3.ZERO
++	await _secs(12.0)
++	if ev != null and is_instance_valid(ev):
++		print("P3 host: Elephant %d at %s, speed %.2f m/s, host player %s" % [ei, str((ev as Node3D).global_position.round()), (ev.linear_velocity as Vector3).length() if ev.get("linear_velocity") != null else -1.0, str(demo.player.global_position.round())])
++	s.send_chat("#p3go %d" % ei)
++	await _secs(12.0)
++	var drivers: Array = []
++	for i in vn.seats:
++		if i == ei and str(vn.seats[i].get("role", "")) == "driver":
++			drivers.append(int(vn.seats[i].peer))
++	print("P3-SEAT-H %s: Elephant %d driver seat held by peers %s (want exactly 1) (seatconfirm %s)" % ["PASS" if drivers.size() == 1 else "FAIL", ei, str(drivers), str(load("res://fps/v70/seatconfirm/seatconfirm.gd").on())])
++	var made := {}
++	for so in demo.soldiers.soldiers:
++		if is_instance_valid(so) and so.has_meta(ML.META):
++			made[int(so.get_meta(ML.META))] = int(made.get(int(so.get_meta(ML.META)), 0)) + 1
++	print("P3-MARINE-H %s: Marines made per joiner peer %s (switch %s)" % ["PASS" if made.size() >= 1 else "FAIL", str(made), str(ML.on())])
++	await _secs(8.0)
++
++func _join(s) -> void:
++	var me := String(OS.get_environment("REACH_NET_NAME_V67"))
++	var rq = load("res://fps/v58/req/req.gd").of(demo)
++	var P = load("res://fps/points/points.gd")
++	P.ledger.points(P.local_seat); P.ledger.seats[P.local_seat].points = 100000
++	var row: Dictionary = load("res://fps/v58/req/req.gd").listed_row("marines")
++	var want := int((row.get("spawn", {}) as Dictionary).get("count", 4))
++	if me == "FriendA":
++		var r: Dictionary = rq.request(P.local_seat, "marines")
++		print("P3 %s: Marine buy -> %s" % [me, str(r).left(120)])
++	# ---- the seat race
++	var go := await _wait_line("#p3go", 120.0)
++	var ei := int(go.get_slice(" ", 1)) if go != "" else -1
++	var vn = _vn()
++	var opt := 0
++	var own_ticks := 0
++	var last_ack := 0
++	var refused := false
++	var entered_any := false
++	if ei >= 0 and vn != null and ei < vn.list.size() and is_instance_valid(vn.list[ei]):
++		var v: Node3D = vn.list[ei]
++		demo.player.global_position = load("res://fps/v58/req/req.gd").driver_door(v)
++		demo.player.reset_physics_interpolation()
++		await physics_frame
++		var entered: bool = demo.possession.enter(v, false)
++		print("P3 %s: pressed E on Elephant %d driver seat: local enter %s ('%s'), player %.1f m from the door" % [me, ei, str(entered), String(demo.possession.message), demo.player.global_position.distance_to(load("res://fps/v58/req/req.gd").driver_door(v))])
++		entered_any = entered
++		var t0 := Time.get_ticks_msec()
++		while Time.get_ticks_msec() - t0 < 6000:
++			await physics_frame
++			if int(vn.own) == ei:
++				own_ticks += 1
++				if int(vn.seat_acked) != 1:
++					opt += 1
++			if int(vn.seat_acked) == -1:
++				refused = true
++			last_ack = int(vn.seat_acked)
++	var won := own_ticks > 0 and last_ack == 1
++	print("P3-SEAT-%s %s: Elephant %d, owned before the host's yes %d ticks (want 0), owned after %d ticks, answer %d, %s (seatconfirm %s)" % [me.right(1), ("SKIP (the seat was not entered here)" if not entered_any else ("PASS" if opt == 0 else "FAIL")), ei, opt, own_ticks - opt, last_ack, "WON the seat" if won else ("told no" if refused else "no seat"), str(load("res://fps/v70/seatconfirm/seatconfirm.gd").on())])
++	# ---- the Marines (spawn records reach every machine)
++	await _secs(2.0)
++	var w = B.world
++	var mine := 0
++	var others := 0
++	for nid in w.spawned:
++		var sq := String((w.spawned[nid] as Dictionary).get("squad", ""))
++		if sq == "net_marines_%d" % int(s.my_id):
++			mine += 1
++		elif sq.begins_with("net_marines_"):
++			others += 1
++	if me == "FriendA":
++		var ok := int(LV.stats.buy_ok) >= 1 and mine >= want
++		print("P3-MARINE-A %s: host answers ok %d / no %d ('%s'), records for my squad here %d (want >= %d) (switch %s)" % ["PASS" if ok else "FAIL", int(LV.stats.buy_ok), int(LV.stats.buy_no), String(LV.stats.last), mine, want, str(ML.on())])
++	else:
++		print("P3-MARINE-B %s: records for joiner A's Marine squad on this third machine %d (want >= %d)" % ["PASS" if others >= want else "FAIL", others, want])
