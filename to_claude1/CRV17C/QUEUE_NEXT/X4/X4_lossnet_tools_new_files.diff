@@ -1,0 +1,115 @@
+diff --git a/tests/v70lossnet/lossproxy.py b/tests/v70lossnet/lossproxy.py
+new file mode 100644
+index 0000000..3554d75
+--- /dev/null
++++ b/tests/v70lossnet/lossproxy.py
+@@ -0,0 +1,61 @@
++#!/usr/bin/env python3
++"""X4 lossy UDP relay for LAN rows (test tool, not game code). Fiction: a video game.
++lossproxy.py <listen_port> <host_port> <loss 0..1> [delay_ms] [jitter_ms] [stats_file]; env LOSS_OUTAGE=period_s:dur_s cuts the link
++Every datagram in either direction is dropped with probability <loss>, else delivered after delay +- jitter (so order can change).
++Each client address gets its own upstream socket (as ENet sees a distinct peer). Writes counts to stats_file every 5 s."""
++import asyncio, random, sys, time, json
++lp, hp, loss = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
++delay = float(sys.argv[4]) / 1000 if len(sys.argv) > 4 else 0.0
++jit = float(sys.argv[5]) / 1000 if len(sys.argv) > 5 else 0.0
++statf = sys.argv[6] if len(sys.argv) > 6 else None
++st = {"up": 0, "up_drop": 0, "down": 0, "down_drop": 0, "clients": 0}
++loop = None
++import os
++HOSTIP = os.environ.get("LOSS_HOST_IP", "127.0.0.1")
++OUT = [float(x) for x in os.environ.get("LOSS_OUTAGE", "0:0").split(":")]   # "period_s:dur_s": every period, drop everything for dur (a link cut)
++T0 = time.time()
++def cut():
++    return OUT[0] > 0 and ((time.time() - T0) % OUT[0]) < OUT[1]
++
++def later(fn):
++    d = max(0.0, delay + random.uniform(-jit, jit))
++    loop.call_later(d, fn) if d > 0 else fn()
++
++class Up(asyncio.DatagramProtocol):
++    def __init__(s, front, caddr): s.front, s.caddr = front, caddr
++    def connection_made(s, t): s.t = t
++    def datagram_received(s, data, addr):
++        st["down"] += 1
++        if cut() or random.random() < loss: st["down_drop"] += 1; return
++        later(lambda: s.front.t.sendto(data, s.caddr))
++
++class Front(asyncio.DatagramProtocol):
++    def __init__(s): s.ups = {}
++    def connection_made(s, t): s.t = t
++    def datagram_received(s, data, addr):
++        st["up"] += 1
++        u = s.ups.get(addr)
++        if u is None:
++            st["clients"] += 1
++            s.ups[addr] = u = {"q": [data], "p": None}
++            async def mk():
++                tr, pr = await loop.create_datagram_endpoint(lambda: Up(s, addr), remote_addr=(HOSTIP, hp))
++                u["p"] = tr
++                for d in u["q"]: tr.sendto(d)
++                u["q"] = []
++            loop.create_task(mk()); return
++        if cut() or random.random() < loss: st["up_drop"] += 1; return
++        def go():
++            if u["p"] is None: u["q"].append(data)
++            else: u["p"].sendto(data)
++        later(go)
++
++async def main():
++    global loop
++    loop = asyncio.get_running_loop()
++    await loop.create_datagram_endpoint(Front, local_addr=("0.0.0.0", lp))
++    while True:
++        await asyncio.sleep(5)
++        if statf:
++            open(statf, "w").write(json.dumps(dict(st, t=time.time())) + "\n")
++asyncio.run(main())
+diff --git a/tests/v70lossnet/rj_loss.sh b/tests/v70lossnet/rj_loss.sh
+new file mode 100644
+index 0000000..16e2a24
+--- /dev/null
++++ b/tests/v70lossnet/rj_loss.sh
+@@ -0,0 +1,42 @@
++#!/usr/bin/env bash
++# rj_loss.sh <on|safe> <port> [cycles] (X4: rj_soak.sh with each joiner behind its own lossy UDP relay, tests/v70lossnet/lossproxy.py;
++#   RJ_LOSS 0..1 (default 0.15), RJ_DELAY_MS 30, RJ_JITTER_MS 20)
++# rj_soak.sh <on|safe> <port> [cycles]: CRV17C R2F joiner drop/rejoin soak. Host + 3 joiners (Rj1..Rj3) on 127.0.0.1; each joiner
++# joins, plays a short plan back to back (PS_FAST), leaves (Rj1 seated in the Scorpion, Rj2 seated in the Warthog), waits and rejoins,
++# <cycles> times (default 20). Waits alternate: odd cycles 8 s (inside the 30 s hold: _rejoin path), even cycles 40 s (after the hold:
++# new body). Host prints PSH LEAK every 20 s (seats / riders / drive held for gone peers, Marines per peer, points book seats,
++# roster tokens, held bodies, spawned player bodies, ff3mfix.left, node/object counts). GODOT=path. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++arm="$1"; port="$2"; CY="${3:-20}"
++G="${GODOT:?GODOT=path}"; O=logs/rjl_${RJ_TAG:-$arm}; rm -rf $O; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++if [ "$arm" = safe ]; then for s in FF3MFIX HELDTOKEN KILLCREDIT JOINHIT DRIVESEQ KILLFEEDNET RESPAWNONCE TOKENKICK; do export REACH_${s}_V70=off; done; fi
++env | grep -E "^REACH_[A-Z0-9_]+_V70=" | sort > $O/env_v70.txt
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port" PS_HOST_ROSTER=2
++sd=$(mktemp -d)
++F='^PS|^NETREJOIN|HELDTOKEN|FF3MFIX|^NET host|^MARINELAN|SCRIPT ERROR|^VEHNET|^NETCHAT|KILLCREDIT'
++note() { echo "PSSH $(date -u +%H:%M:%S) $*" | tee -a $O/script.txt; }
++( export PS_ROLE=host REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host PS_FIGHT_S=${RJ_FIGHT_S:-7200}
++  exec timeout 9000 "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> $O/host.txt &
++for i in $(seq 1 900); do grep -q "PSH loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++PX=()
++for n in 1 2 3; do python3 tests/v70lossnet/lossproxy.py $((port+10+n)) $port ${RJ_LOSS:-0.15} ${RJ_DELAY_MS:-30} ${RJ_JITTER_MS:-20} $O/proxy$n.json & PX+=($!); done
++peer() { local n=$1 plan=$2 sit=$3; for c in $(seq 1 $CY); do
++    note "Rj$n cycle $c join"
++    ( export PS_ROLE=B PS_FAST=1 REACH_SETTINGS_DIR=$sd/r$n REACH_SAVES_ROOT_V53=$sd/rs$n REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$((port+10+n)) REACH_NET_NAME_V67=Rj$n PS_PLAN=$plan PS_SIT=$sit
++      exec timeout 600 "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" | sed -u "s/^/[c$c] /" >> $O/Rj$n.txt
++    note "Rj$n cycle $c left"
++    grep -q "PSH SUM" $O/host.txt && return
++    if [ $((c % 2)) = 1 ]; then sleep 8; else sleep 40; fi
++  done; }
++peer 1 rifle,marines,sit,leave scorpion & p1=$!; sleep 20
++peer 2 rifle,sit,marines,leave warthog_rocket & p2=$!; sleep 20
++peer 3 marines,rifle,grenade,leave scorpion & p3=$!
++wait $p1 $p2 $p3
++note "all peers done"; sleep 30
++grep "PSH LEAK" $O/host.txt | tail -1 > $O/final_leak.txt
++for p in $(pgrep -f ps_soak.gd); do grep -qa "REACH_NET_PORT_V67=$port" /proc/$p/environ 2>/dev/null && kill $p; done; kill ${PX[@]} 2>/dev/null; sleep 2
++cat $O/final_leak.txt

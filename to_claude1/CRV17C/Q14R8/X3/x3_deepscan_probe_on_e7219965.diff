@@ -1,0 +1,165 @@
+diff --git a/tests/v70memx3/deepscan.gd b/tests/v70memx3/deepscan.gd
+new file mode 100644
+index 00000000..13827e3c
+--- /dev/null
++++ b/tests/v70memx3/deepscan.gd
+@@ -0,0 +1,108 @@
++## X3 MEMORY RESIDUAL deep scan (refill 8 X3, Claude2 cloud, 14 Dec 2026). Test code only. Fiction: a video game.
++## snap(root) -> {key: size}: every Array / Dictionary / Packed* member of every node in the tree (key "script.gd:var", summed over instances), every
++## static var of every script those nodes use or preload (key "script.gd::var"), plus engine counts (objects, resources, nodes, orphans,
++## physics/render objects). ps_soak (PS_DEEPSCAN=1) prints the top growers between the first and each later snap: the owner of a slow leak is the
++## row that only climbs. Bytes are not claimed (no timing or size claims): counts only, MEMORY_STATIC beside them.
++extends RefCounted
++
++static var first := {}
++
++
++static func _sz(v) -> int:
++	match typeof(v):
++		TYPE_ARRAY, TYPE_DICTIONARY, TYPE_PACKED_BYTE_ARRAY, TYPE_PACKED_INT32_ARRAY, TYPE_PACKED_INT64_ARRAY, TYPE_PACKED_FLOAT32_ARRAY, \
++		TYPE_PACKED_FLOAT64_ARRAY, TYPE_PACKED_STRING_ARRAY, TYPE_PACKED_VECTOR2_ARRAY, TYPE_PACKED_VECTOR3_ARRAY, TYPE_PACKED_COLOR_ARRAY, TYPE_PACKED_VECTOR4_ARRAY:
++			return v.size()
++	return -1
++
++
++static func _nested(v, depth: int) -> int:   # a dictionary of arrays/dictionaries counts its inner rows too (one level)
++	var n := _sz(v)
++	if n < 0:
++		return -1
++	if depth > 0 and typeof(v) == TYPE_DICTIONARY and n < 5000:
++		for k in v:
++			var m := _sz(v[k])
++			if m > 0:
++				n += m
++	return n
++
++
++static func _script_statics(scr: Script, out: Dictionary, seen: Dictionary) -> void:
++	if scr == null or seen.has(scr):
++		return
++	seen[scr] = true
++	var path := scr.resource_path.get_file()
++	for p in scr.get_property_list():
++		if int(p.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE:
++			var n := _nested(scr.get(p.name), 1)
++			if n > 0:
++				out[path + "::" + String(p.name)] = int(out.get(path + "::" + String(p.name), 0)) + n
++	for c in scr.get_script_constant_map().values():
++		if c is Script:
++			_script_statics(c, out, seen)
++	var b := scr.get_base_script()
++	if b != null:
++		_script_statics(b, out, seen)
++
++
++## a node name without its digits ("Grunt17" -> "Grunt#", "@MeshInstance3D@123" -> "@MeshInstance3D@#"): nodes of one kind count together
++static func _stem(nm: String) -> String:
++	var o := ""
++	var last_digit := false
++	for ch in nm:
++		var dig := ch >= "0" and ch <= "9"
++		if dig and not last_digit:
++			o += "#"
++		elif not dig:
++			o += ch
++		last_digit = dig
++	return o.left(40)
++
++
++static func snap(root: Node) -> Dictionary:
++	var out := {}
++	var seen := {}
++	var stack: Array = [root]
++	var nodes := 0
++	while not stack.is_empty():
++		var n: Node = stack.pop_back()
++		nodes += 1
++		var scr = n.get_script()
++		if scr is Script:
++			_script_statics(scr, out, seen)
++			var path: String = (scr as Script).resource_path.get_file()
++			for p in (scr as Script).get_script_property_list():
++				if int(p.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE:
++					var sz := _nested(n.get(p.name), 1)
++					if sz > 0:
++						out[path + ":" + String(p.name)] = int(out.get(path + ":" + String(p.name), 0)) + sz
++		var nk := "@" + (String((scr as Script).resource_path.get_file()) if scr is Script else n.get_class()) + "/" + _stem(String(n.name))
++		out[nk] = int(out.get(nk, 0)) + 1
++		for ch in n.get_children(true):
++			stack.append(ch)
++	out["#nodes_walked"] = nodes
++	out["#objects"] = int(Performance.get_monitor(Performance.OBJECT_COUNT))
++	out["#resources"] = int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT))
++	out["#nodes"] = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
++	out["#orphans"] = int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
++	out["#phys3d_active"] = int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS))
++	out["#mem_static_kb"] = int(Performance.get_monitor(Performance.MEMORY_STATIC) / 1024.0)
++	return out
++
++
++## One line: the top rows by growth since the first snap (rows that shrank or held are left out).
++static func report(now: Dictionary, top: int = 30) -> String:
++	if first.is_empty():
++		first = now.duplicate()
++		return "first snap: %d rows" % now.size()
++	var g: Array = []
++	for k in now:
++		var d := int(now[k]) - int(first.get(k, 0))
++		if d > 0:
++			g.append([d, k, int(now[k])])
++	g.sort_custom(func(a, b): return a[0] > b[0])
++	var parts: PackedStringArray = []
++	for i in mini(top, g.size()):
++		parts.append("%s +%d (=%d)" % [g[i][1], g[i][0], g[i][2]])
++	return " | ".join(parts)
+diff --git a/tests/v70memx3/x3_pair.sh b/tests/v70memx3/x3_pair.sh
+new file mode 100755
+index 00000000..3b2369e0
+--- /dev/null
++++ b/tests/v70memx3/x3_pair.sh
+@@ -0,0 +1,22 @@
++#!/usr/bin/env bash
++# gc_pair.sh <on|off> <port>: V70 X3 MEMORY RESIDUAL deep scan (refill 8 X3), host + 1 steady joiner on 127.0.0.1, survival (SURVIVAL_JOIN.bat env), 600 s of fight,
++# MEMORY_STATIC every 20 s (PSH LEAK mem_mb) and the growcap census (PSH GROWCAP: sizes of the twelve bounded collections).
++# Both arms sharecap_v70, tilecap_v70 ON (caps_v70 is merged into growcap_v70); the arm sets REACH_GROWCAP_V70. GODOT=path. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++arm="$1"; port="$2"
++G="${GODOT:?GODOT=path}"; O=logs/x3_$arm; rm -rf $O; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++export REACH_STRIKE_V69=on REACH_SHARECAP_V70=on REACH_TILECAP_V70=on REACH_GROWCAP_V70=$arm
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++F='^PS|SCRIPT ERROR'
++run() { local nm=$1; shift; ( export "$@"; exec timeout 1500 "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> "$O/$nm.txt" & }
++run host PS_ROLE=host PS_HOST_ROSTER=2 PS_GROWCAP=1 PS_DEEPSCAN=1 PS_FIGHT_S=${PS_FIGHT_S:-600} REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++for i in $(seq 1 900); do grep -q "PSH loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++run A PS_ROLE=A REACH_SETTINGS_DIR=$sd/a REACH_SAVES_ROOT_V53=$sd/as REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port REACH_NET_NAME_V67=FriendA PS_PLAN=rifle,grenade,rifle,rifle,grenade,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle
++for i in $(seq 1 1500); do grep -q "PSH SUM" $O/host.txt 2>/dev/null && break; sleep 1; done
++sleep 10; pkill -f "REACH_NET_PORT_V67=$port" 2>/dev/null
++echo "GROWCAPPAIR $arm done $(date -u +%H:%M:%S)"
+diff --git a/tests/v70pairsoak/ps_soak.gd b/tests/v70pairsoak/ps_soak.gd
+index d86702df..adffeb89 100644
+--- a/tests/v70pairsoak/ps_soak.gd
++++ b/tests/v70pairsoak/ps_soak.gd
+@@ -13,6 +13,7 @@ const L := preload("res://fps/v67/net/loader.gd")
+ const B := preload("res://fps/v67/net/boot.gd")
+ const KF := preload("res://fps/v70/killfeednet/killfeednet.gd")
+ const D6 := preload("res://fps/combat/damage.gd")
++var _ds_last := -1000.0   # X3 DEEPSCAN: host seconds of the last deep snap
+ var demo: Node3D
+ var role := "host"
+ var tag := "PSH"
+@@ -638,6 +639,10 @@ func _leaks(w) -> void:   # R2F: what the host still holds for peers, gone or he
+ 		int(Performance.get_monitor(Performance.OBJECT_COUNT)), Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0])
+ 	if OS.get_environment("PS_GROWCAP") != "":   # T2 GROWCAP (tests only): sizes of what growcap_v70 bounds, by G row
+ 		print("PSH GROWCAP t %.0f %s" % [_hs(), str(load("res://fps/v70/growcap/growcap.gd").census(demo))])
++	if OS.get_environment("PS_DEEPSCAN") != "" and _hs() - _ds_last >= float(OS.get_environment("PS_DEEPSCAN_S") if OS.get_environment("PS_DEEPSCAN_S") != "" else "120"):
++		_ds_last = _hs()   # X3 MEMORY RESIDUAL (tests only): every member/static collection and engine count, growth since the first snap
++		var DS = load("res://tests/v70memx3/deepscan.gd")
++		print("PSH DEEPSCAN t %.0f mem_mb %.0f %s" % [_hs(), Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, DS.report(DS.snap(get_root()))])
+ 
+ func _do_buy() -> void:
+ 	var rq = demo.get("req_v58")

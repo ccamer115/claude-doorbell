@@ -46,9 +46,9 @@ Delta conflicts on e7219965:
 The netauth2 covmap switch-map header was re-added on e7219965, because the PC copy of g_netauth2.gd lacks it. It rode in with commit 88c53965.
 
 ## Not in v3 (reason)
-- Arrived after the 21:00Z freeze; they go in v4: Y6 squadwatch_v70 (965a0ba1), Z3 survadmit ON + beetlelines gate (8d1300c0). The MON_1 splits come later.
+- Arrived after the 21:00Z freeze; they go in v4: X3 deepscan probe, test only (Q14R8/X3, 8941ad85), Y6 squadwatch_v70 (965a0ba1), Z3 survadmit ON + beetlelines gate (8d1300c0). The MON_1 splits come later.
 - X4 tokenname_v70 (QUEUE_NEXT/X4, f936424b): it conflicts with W4 netred2 in fps/v67/net/session.gd and swreg. Its owner must rebase it on v3; it lands as v3 + 1.
-- millishield_v70 (Q14R5/V9) is HELD until Costa picks V9 A. X6 item 03 (its reds) waits with it.
+- millishield_v70 (V9 A): DROPPED. Costa ruled at 20:53Z for rider damage by line of sight from the impact point (Z1); the replacement comes in v4.
 - W6: 8 ON diffs, HELD for Tue 15 Dec PC/laptop rows.
 - X1 fans: dropped (Claude1 20:37Z; the PC ports them).
 - PC holds kept: badger_r9, ffx02_movers, tacmapreal. rockpal is now ON (coordinator 20:15Z).

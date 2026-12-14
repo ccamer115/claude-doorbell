@@ -1,0 +1,63 @@
+diff --git a/fps/v70/mon5/mon5.gd b/fps/v70/mon5/mon5.gd
+index e55fa7b9..a3fe0172 100644
+--- a/fps/v70/mon5/mon5.gd
++++ b/fps/v70/mon5/mon5.gd
+@@ -5,7 +5,7 @@
+ ##  rampwall_v70    (n54) the black wall after the ramp you could walk through.
+ ##  stormvol_v70    (n59) storm dust as world-anchored volumes instead of camera-glued sheets.
+ ##  hoverground_v70 (n71) Crossbow hover bob far from base.
+-##  (beetlelines: survey only, no switch: tools/v70mon5/beetle_lines.py)
++##  (beetlelines: no switch; closed by beetlewalk_v70 (feet stand on boulders <= 3 m). Gate: tools/v70mon5/beetle_lines.py <tree> <out> --check)
+ ## Env REACH_<NAME> (e.g. REACH_PADSEAM_V70) = on | off wins over data; off is the red control and the PLAY_SAFE line.
+ ## Fiction: a video game.
+ extends RefCounted
+diff --git a/tools/v70mon5/beetle_lines.py b/tools/v70mon5/beetle_lines.py
+index 3a9af392..f74de1dd 100644
+--- a/tools/v70mon5/beetle_lines.py
++++ b/tools/v70mon5/beetle_lines.py
+@@ -2,7 +2,12 @@
+ # spawn_r_m ring at base +- spread x (0.5 + 0.5 frac(idx x 0.618)), straight at the firebase, stop at standoff_m) against the desert rocks
+ # (data/v66/desert/props.json: kind rock + cover_boulder). A rock is walked THROUGH when it stands in the legs' swath (|lateral| <= LEGS m, rock
+ # top >= MIN_H m) or under the body (|lateral| <= BODY m, top >= belly). Prints one row per rock hit, grouped into places. Fiction: a video game.
++# Z3 (14 Dec, refill 10): --check = gate BW-1 (beetlewalk_v70 handback): beetlewalk_v70 (ON) lets the Beetle's feet stand on boulders, and its
++# course test crossed rows of up to 9 boulders of <= 3.0 m mesh height. So every rock in a Beetle swath must be <= WALK_H m tall (mesh dim y) and a
++# place (rocks within 40 m) may hold at most WALK_N of them; else RED (exit 1) and the line must be re-aimed or the rock cleared. Usage:
++#   python3 tools/v70mon5/beetle_lines.py <tree> <out.json> [--check]   (exit 0 GREEN, 1 RED)
+ import json, math, sys
++WALK_H, WALK_N = 3.0, 9
+ T = sys.argv[1]
+ w = json.load(open(T + '/data/v67/survival_waves.json'))['values']
+ B = w['endless']['beetles']
+@@ -33,7 +38,7 @@ for i, a, p in lines:
+         body = lat - rad <= BODY and top >= BELLY
+         if legs or body:
+             k = (round(r['x'], 1), round(r['z'], 1))
+-            h = hits.setdefault(k, {'mesh': r.get('mesh'), 'kind': r['kind'], 'top': round(top, 1), 'wide': round(2 * rad, 1), 'beetles': [], 'under_body': False, 'lat': []})
++            h = hits.setdefault(k, {'mesh': r.get('mesh'), 'kind': r['kind'], 'top': round(top, 1), 'h': float(dim[1]), 'wide': round(2 * rad, 1), 'beetles': [], 'under_body': False, 'lat': []})
+             h['beetles'].append(i); h['lat'].append(round(lat, 1)); h['under_body'] |= body
+ print('BEETLELINES %d lines (spawn r %.0f m, spread %.0f deg, standoff %.0f m), %d rocks checked, %d rocks in a Beetle swath' % (N, R, math.degrees(SPREAD), STAND, len(rocks), len(hits)))
+ # places: rocks within 40 m of each other
+@@ -54,3 +59,23 @@ for n, pl in enumerate(places):
+     out.append(row)
+     print('PLACE %2d (%.0f, %.0f) %4.0f m out, angle %3.0f: %d rocks, %d of %d Beetle lines, tallest %s %.1f m%s' % (n + 1, pl['x'], pl['z'], d, brg, len(pl['rocks']), len(pl['beetles']), N, hits[biggest]['mesh'], pl['maxtop'], ' (under the body)' if row['under_body'] else ''))
+ json.dump({'lines': [{'beetle': i, 'angle_deg': round(math.degrees(a) % 360, 2), 'spawn': [round(p[0], 1), round(p[1], 1)]} for i, a, p in lines], 'places': out}, open(sys.argv[2], 'w'), indent=1)
++if '--check' in sys.argv:
++    import os, glob
++    bw_on = False
++    for f in glob.glob(T + '/data/v70/beetlewalk*.json'):
++        bw_on = bw_on or bool(json.load(open(f)).get('flags', {}).get('beetlewalk_v70', False))
++    if os.environ.get('REACH_BEETLEWALK_V70', '') in ('off', 'on'):
++        bw_on = os.environ['REACH_BEETLEWALK_V70'] == 'on'
++    if not bw_on and hits:
++        print('BEETLELINES CHECK RED: beetlewalk_v70 is off, so the Beetle walks THROUGH the %d rocks in its swaths' % len(hits))
++        sys.exit(1)
++    bad = [(k, hits[k]['mesh'], hits[k]['h']) for k in hits if hits[k]['h'] > WALK_H]
++    dense = [row for row in out if row['rocks'] > WALK_N]
++    for k, m, h in bad:
++        print('BEETLELINES RED rock %s %s %.1f m tall > %.1f m: the Beetle cannot walk over it (re-aim the line or clear it)' % (str(k), m, h, WALK_H))
++    for row in dense:
++        print('BEETLELINES RED place %d (%.0f, %.0f): %d rocks > %d (denser than the beetlewalk course that crosses)' % (row['place'], row['x'], row['z'], row['rocks'], WALK_N))
++    if bad or dense:
++        print('BEETLELINES CHECK RED (%d too tall, %d too dense)' % (len(bad), len(dense)))
++        sys.exit(1)
++    print('BEETLELINES CHECK GREEN: %d rocks in Beetle swaths, all <= %.1f m and <= %d per place (beetlewalk_v70 walks over them)' % (len(hits), WALK_H, WALK_N))
