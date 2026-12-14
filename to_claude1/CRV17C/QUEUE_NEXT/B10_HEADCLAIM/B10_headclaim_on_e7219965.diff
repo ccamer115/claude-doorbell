@@ -1,0 +1,237 @@
+diff --git a/data/v70/headclaim.json b/data/v70/headclaim.json
+new file mode 100644
+index 00000000..b09b8180
+--- /dev/null
++++ b/data/v70/headclaim.json
+@@ -0,0 +1,9 @@
++{
++	"_doc": "B10 headclaim_v70 (Gemini CRV-03 area 18 'T_HIT trusts client headshots'). The host keeps a joiner's 'head' part only when the claimed hit point is at the victim's head height (its own eye height now, crouch included, at the host's record of where the victim stood at the claim's time, minus head_drop_m). Otherwise the hit is paid as 'torso' (x1.0, not x3.0). Env REACH_HEADCLAIM_V70=on|off wins; off = the claim's part as sent.",
++	"flags": {
++		"headclaim_v70": true
++	},
++	"values": {
++		"head_drop_m": 0.3
++	}
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c547fdde..0b0143fd 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -8924,6 +8924,18 @@
+    "files": [
+     "data/v70/survpick.json"
+    ]
++  },
++  "headclaim_v70": {
++   "owner": "Claude2 (B10 Gemini reds; cloud thread Harden LAN against join spam and replays)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/headclaim.json",
++    "fps/v70/headclaim/headclaim.gd",
++    "fps/v67/net/world.gd",
++    "tests/v70headclaim/g_headclaim.gd"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 394aa040..a49feada 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -1507,6 +1507,7 @@ func _host_hit(from: int, sb) -> void:
+ 	var victim = _soldier_by_nid(int(c.nid))
+ 	if why == "" and victim != null:
+ 		var part := String(c.part) if String(c.part) in ["head", "torso", "arm", "leg"] else "torso"
++		part = load("res://fps/v70/headclaim/headclaim.gd").part(part, c.e, victim, _host_pos_at(int(c.nid), float(c.ms)))   # B10 headclaim_v70: "head" only when the hit point is at the victim's head height (off: the part as sent)
+ 		var hdmg: float = minf(float(c.dmg), load("res://fps/v70/joinhit/joinhit.gd").cap_of(c)) if jh else minf(float(c.dmg), float(DamageF6.claim_row(String(c.gun)).dmg_max))   # MON_2 joinhit_v70: its own per-kind caps (off: 6f's per-gun cap)
+ 		if not jh:
+ 			hdmg = load("res://fps/v70/hitbudget/hitbudget.gd").pay(from, hdmg, now_ms())   # CRV17C EE1 (hitbudget_v70): a per-joiner damage bucket on the rifle path (off: as claimed). Q8 rebase on 3b73c817: joinhit claims (shell splash, craft/door rounds) keep joinhit's own per-kind buckets instead
+diff --git a/fps/v70/headclaim/headclaim.gd b/fps/v70/headclaim/headclaim.gd
+new file mode 100644
+index 00000000..9329bcf1
+--- /dev/null
++++ b/fps/v70/headclaim/headclaim.gd
+@@ -0,0 +1,49 @@
++## V70 HEADCLAIM (headclaim_v70, B10; Gemini CRV-03 area 18: "T_HIT trusts client headshots"). Fiction: a video game.
++## A joiner's T_HIT names the body part it hit, and the host paid that part's multiplier (head x3.0) on the joiner's word: a forged client
++## could tag every body shot "head". On: the host keeps "head" only when the claimed hit point is at head height on the host's own copy:
++## the victim's eye height now (crouch included, merge02 soldier.head_pos()), measured from where the host recorded the victim at the
++## claim's time (world._host_pos_at; the victim's position now when there is no record), less head_drop_m (0.3: the head box reaches about
++## 0.15 m under the eye; the rest is lag and crouch blending). A lower point is paid as "torso". Other parts pass as sent (they pay less).
++## data/v70/headclaim.json flags.headclaim_v70 (default ON); env REACH_HEADCLAIM_V70=on|off wins (read on every call; off = the old code).
++extends RefCounted
++
++const PATH := "res://data/v70/headclaim.json"
++const NAME := "headclaim_v70"
++static var _d = null
++static var stats := {"kept": 0, "lowered": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++## the part the host pays: part as sent, or "torso" for a "head" claim whose hit point e is under the victim's head.
++## at: the host's record of the victim's feet at the claim's time (null = the victim's position now).
++static func part(part_in: String, e: Vector3, victim, at) -> String:
++	if part_in != "head" or not on() or victim == null or not (victim is Node3D):
++		return part_in
++	var feet: Vector3 = at if at is Vector3 else (victim as Node3D).global_position
++	var head_up: float = 1.4
++	if victim.has_method("head_pos"):
++		head_up = (victim.head_pos() as Vector3).y - (victim as Node3D).global_position.y
++	if e.y >= feet.y + head_up - val("head_drop_m", 0.3):
++		stats.kept = int(stats.kept) + 1
++		return "head"
++	stats.lowered = int(stats.lowered) + 1
++	return "torso"
+diff --git a/tests/v70headclaim/g_headclaim.gd b/tests/v70headclaim/g_headclaim.gd
+new file mode 100644
+index 00000000..456ee4be
+--- /dev/null
++++ b/tests/v70headclaim/g_headclaim.gd
+@@ -0,0 +1,108 @@
++## B10 headclaim_v70 gauge (Gemini CRV-03 area 18 "T_HIT trusts client headshots"). Fiction: a video game.
++## Host side end to end: a joiner's T_HIT bytes (the wire layout of world.gd _put_hit) -> the REAL world.gd _host_hit (_hit_check, hitbudget,
++## killcredit, headclaim) -> the part the stand-in soldier's take_damage is paid with. Stand-ins: the soldiers and the joiner's body (no art).
++## Run: godot --headless --path . -s res://tests/v70headclaim/g_headclaim.gd [-- red]   (red = REACH_HEADCLAIM_V70=off: HC2 and HC4b must FAIL)
++## Verdict "HEADCLAIM PASS|FAIL bad=<n>"; exit 1 on FAIL.
++extends SceneTree
++
++const SOLDIER := "extends Node3D\nvar alive := true\nvar team := \"cov\"\nvar def := {\"height_m\": 1.83, \"eye_m\": 1.7, \"crouch_eye_m\": 1.12}\nvar crouch := 0.0\nvar parts: Array = []\nfunc head_pos() -> Vector3:\n\treturn global_position + Vector3(0.0, lerpf(1.7, 1.12, crouch), 0.0)\nfunc chest_pos() -> Vector3:\n\treturn global_position + Vector3.UP * 1.2\nfunc take_damage(a, part, from = Vector3.ZERO, by = 0, gun = \"\"):\n\tparts.append(part)\n"
++const PEER := 4242
++var red := false
++var bad := 0
++var hw
++var hgame
++var nid_next := 100
++var seq := 0
++
++
++func mk(src: String):
++	var s := GDScript.new()
++	s.source_code = src
++	s.reload()
++	return s.new()
++
++
++func _init() -> void:
++	red = "red" in OS.get_cmdline_user_args()
++	OS.set_environment("REACH_HEADCLAIM_V70", "off" if red else "on")
++	process_frame.connect(_go, CONNECT_ONE_SHOT)
++
++
++func _go() -> void:
++	hgame = mk("extends Node3D\nvar soldiers\n")
++	get_root().add_child(hgame)
++	hgame.soldiers = mk("extends Node\nvar soldiers := []\nvar stats := {}\n")
++	hgame.add_child(hgame.soldiers)
++	hw = load("res://fps/v67/net/world.gd").new()
++	hw.game = hgame
++	var body := Node3D.new()
++	hgame.add_child(body)
++	hw.remotes[PEER] = {"name": "Friend", "net_id": 5, "body": body, "hit_t": [], "q": []}
++	hw.spawned[5] = {"team": "unsc"}
++	await process_frame
++	var src := FileAccess.get_file_as_string("res://fps/v67/net/world.gd")
++	row("HC0 world.gd _host_hit asks headclaim for the part", src.contains("fps/v70/headclaim/headclaim.gd\").part(part, c.e, victim"), "wired", "not wired")
++	var s1 = soldier(Vector3(20, 0, 0))
++	claim(s1, "head", 1.72)
++	want("HC1 standing, head claim at 1.72 m (the head): head", s1, "head")
++	claim(s1, "head", 1.15)
++	want("HC2 standing, head claim at 1.15 m (the chest): torso", s1, "torso")
++	s1.crouch = 1.0
++	claim(s1, "head", 1.05)
++	want("HC3 crouched (eye 1.12 m), head claim at 1.05 m: head", s1, "head")
++	var s2 = soldier(Vector3(30, 5, 0))
++	claim(s2, "head", 6.7)
++	want("HC4a on a 5 m ledge, head claim at 6.7 m: head", s2, "head")
++	claim(s2, "head", 5.3)
++	want("HC4b on a 5 m ledge, head claim at 5.3 m (his shins + 1.7 m ground eye): torso", s2, "torso")
++	claim(s1, "arm", 0.9)
++	want("HC5 an arm claim passes as sent", s1, "arm")
++	claim(s1, "torso", 1.0)
++	want("HC6 a torso claim passes as sent", s1, "torso")
++	print("HEADCLAIM %s bad=%d mode=%s kept=%d lowered=%d" % ["PASS" if bad == 0 else "FAIL", bad, "red" if red else "on", int(load("res://fps/v70/headclaim/headclaim.gd").stats.kept), int(load("res://fps/v70/headclaim/headclaim.gd").stats.lowered)])
++	quit(0 if bad == 0 else 1)
++
++
++func soldier(p: Vector3):
++	nid_next += 1
++	var h = mk(SOLDIER)
++	hgame.add_child(h)
++	h.global_position = p
++	hgame.soldiers.soldiers.append(h)
++	hw.ids[h.get_instance_id()] = nid_next
++	h.set_meta("nid", nid_next)
++	return h
++
++
++## a rifle round from the joiner 10 m off, at chest height, to the point (victim x, y_hit, victim z)
++func claim(v, part: String, y_hit: float) -> void:
++	var tg: Vector3 = (v as Node3D).global_position
++	var me: Vector3 = tg + Vector3(-10.0, 0.0, 0.0)
++	(hw.remotes[PEER].body as Node3D).global_position = me
++	(hw.remotes[PEER].hit_t as Array).clear()
++	seq += 1
++	var b := StreamPeerBuffer.new()
++	b.put_u32(seq)
++	b.put_u32(int(hw.now_ms()))
++	b.put_u16(int(v.get_meta("nid")))
++	b.put_utf8_string(part)
++	var o := me + Vector3.UP * 1.5
++	var e := Vector3(tg.x - 0.2, y_hit, tg.z)
++	for c in [o.x, o.y, o.z, e.x, e.y, e.z]:
++		b.put_32(int(roundf(c * 100.0)))
++	b.put_u16(120)
++	b.put_utf8_string("rifle")
++	b.seek(0)
++	hw._host_hit(PEER, load("res://fps/v67/net/safe_buf.gd").new(b))
++
++
++func want(name: String, v, part: String) -> void:
++	var got: String = String((v.parts as Array).back()) if not (v.parts as Array).is_empty() else "(not paid: %s)" % String((hw.hit_log.back() as Array)[0])
++	v.parts.clear()
++	row(name, got == part, got, got)
++
++
++func row(name: String, ok: bool, got_ok: String, got_bad: String) -> void:
++	if not ok:
++		bad += 1
++	print("HCROW %-72s %s  %s" % [name, "ok  " if ok else "FAIL", got_ok if ok else got_bad])
+diff --git a/tests/v70headclaim/run.sh b/tests/v70headclaim/run.sh
+new file mode 100755
+index 00000000..c3b1eecc
+--- /dev/null
++++ b/tests/v70headclaim/run.sh
+@@ -0,0 +1,12 @@
++#!/usr/bin/env bash
++# B10 headclaim_v70 gauge: ON must PASS; the red (REACH_HEADCLAIM_V70=off) must FAIL. Usage: GODOT=godot tests/v70headclaim/run.sh
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++G="${GODOT:-godot}"
++"$G" --headless --path . -s res://tests/v70headclaim/g_headclaim.gd 2>&1 | grep -e '^HCROW' -e '^HEADCLAIM' -e 'SCRIPT ERROR'
++on=${PIPESTATUS[0]}
++out=$("$G" --headless --path . -s res://tests/v70headclaim/g_headclaim.gd -- red 2>&1 | grep -e '^HCROW' -e '^HEADCLAIM')
++echo "$out" | sed 's/^/RED /'
++redfail=0; echo "$out" | grep -q '^HEADCLAIM FAIL' && redfail=1
++[ "$on" = 0 ] && [ "$redfail" = 1 ] && { echo "HEADCLAIM GAUGE GREEN"; exit 0; }   # TESTSKIP-OK: exit 0 only when the on run passed and the red failed (the FAIL text above is the red arm)
++echo "HEADCLAIM GAUGE RED (on rc $on, red failed $redfail)"; exit 1

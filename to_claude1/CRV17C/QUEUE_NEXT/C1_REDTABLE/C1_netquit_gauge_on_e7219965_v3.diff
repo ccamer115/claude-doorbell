@@ -1,0 +1,122 @@
+diff --git a/tests/v70netquit/nq.gd b/tests/v70netquit/nq.gd
+new file mode 100644
+index 00000000..912e6983
+--- /dev/null
++++ b/tests/v70netquit/nq.gd
+@@ -0,0 +1,53 @@
++extends SceneTree
++## R5 x-netquit gauge (C2 14 Dec): the LAN host's 0xC0000005 at quit (D11, NET1_r7d..r7g; fixed on main by "crash fixes 1.1b":
++## fps/systems/quit_clear.gd + fps/v67/net/boot.gd shutdown()). Boots the survival host with the shipped SURVIVAL_JOIN.bat env
++## (nobody joins = the r7e "nojoin" arm, the smallest case that crashed on the PC), waits NQ_HOLD_S, then quits the way --quit does.
++## Verdict = the PROCESS EXIT CODE (nq.sh): 0 clean; 139 (SIGSEGV, Linux) / 3221225477 (Windows) = the crash.
++## Red (nq.sh red): a scratch tree with the 1.1b clears taken out (tests/v70netquit/red_noclear.patch) must crash.
++## Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(900.0).timeout.connect(func(): print("NQ watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 400000:
++		await process_frame
++	var s = B.session
++	var d = load("res://fps/merge02/director.gd")
++	print("NQ %s loaded after %.0f s, session %s, net_shot_hook set %s" % [L.mode(), (Time.get_ticks_msec() - tl) / 1000.0, str(s != null), str(not (d.net_shot_hook as Callable).is_null())])
++	if s == null:
++		print("NQ FAIL: net off")
++		quit(1)
++		return
++	root.tree_exiting.connect(func(): print("NQ tree_exiting: quit_clear emptied %d statics, net_shot_hook set %s" % [int(load("res://fps/systems/quit_clear.gd").cleared), str(not (d.net_shot_hook as Callable).is_null())]))
++	if OS.get_environment("NQ_START") == "1":   # host starts the match alone (the "fight" arm)
++		s.start_game()
++	await _secs(float(OS.get_environment("NQ_HOLD_S")) if OS.get_environment("NQ_HOLD_S") != "" else 10.0)
++	print("NQ quitting (roster %d, started %s)" % [s.roster.size(), str(s.is_started)])
++	quit(0)
+diff --git a/tests/v70netquit/nq.sh b/tests/v70netquit/nq.sh
+new file mode 100755
+index 00000000..990ec708
+--- /dev/null
++++ b/tests/v70netquit/nq.sh
+@@ -0,0 +1,25 @@
++#!/usr/bin/env bash
++# nq.sh <label> <runs> [KEY=VAL ...]: R5 x-netquit gauge. Boots the LAN survival host alone (SURVIVAL_JOIN.bat env, REACH_NET_V67=host),
++# quits, and records the exit code per run. PASS = every run exits 0. Logs logs/nq_<label>_<i>.txt. GODOT=path. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; runs="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++export REACH_NOGRAB=1 REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host REACH_NET_PORT_V67=$((24000 + RANDOM % 1000))
++ok=0; bad=0; codes=""
++for i in $(seq 1 "$runs"); do
++  sd=$(mktemp -d)
++  REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" timeout 1000 "$G" --headless --path . --script res://tests/v70netquit/nq.gd > "logs/nq_${label}_${i}.txt" 2>&1
++  rc=$?
++  rm -rf "$sd"
++  codes="$codes $rc"
++  if [ "$rc" = 0 ] && grep -q "^NQ quitting" "logs/nq_${label}_${i}.txt"; then ok=$((ok+1)); else bad=$((bad+1)); fi
++done
++v=PASS; [ "$bad" -gt 0 ] && v=FAIL
++echo "NETQUIT $label $v clean $ok/$runs exit codes:$codes"
+diff --git a/tests/v70netquit/red_noclear.patch b/tests/v70netquit/red_noclear.patch
+new file mode 100644
+index 00000000..dbae49d4
+--- /dev/null
++++ b/tests/v70netquit/red_noclear.patch
+@@ -0,0 +1,26 @@
++diff --git a/fps/systems/quit_clear.gd b/fps/systems/quit_clear.gd
++index f2308074..a1a1e24f 100644
++--- a/fps/systems/quit_clear.gd
+++++ b/fps/systems/quit_clear.gd
++@@ -30,6 +30,8 @@ static var cleared := 0   ## gauge: how many statics the last clear emptied
++ 
++ ## Connect the clear to the root's tree_exiting once per process. Cheap; call it from anything that boots a game.
++ static func hook() -> void:
+++	if true:   # NETQUIT RED: never hook the clear
+++		return
++ 	if _hooked:
++ 		return
++ 	var tree := Engine.get_main_loop() as SceneTree
++diff --git a/fps/v67/net/boot.gd b/fps/v67/net/boot.gd
++index 6725ad59..d9d7d9d5 100644
++--- a/fps/v67/net/boot.gd
+++++ b/fps/v67/net/boot.gd
++@@ -104,7 +104,7 @@ static func shutdown() -> void:
++ 	world = null
++ 	# crash fixes 1.1b: world.gd parked a lambda of its own in the director's static net_shot_hook (host only); a static Callable that
++ 	# outlives its script is read after free at shutdown (the host's 0xC0000005 at every quit). See fps/systems/quit_clear.gd.
++-	load("res://fps/merge02/director.gd").net_shot_hook = Callable()
+++	pass # NETQUIT RED: load("res://fps/merge02/director.gd").net_shot_hook = Callable()
++ 
++ 
++ static func eats(_game: Node, event: InputEvent) -> bool:

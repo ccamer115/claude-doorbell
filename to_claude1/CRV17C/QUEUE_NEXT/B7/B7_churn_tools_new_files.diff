@@ -1,0 +1,99 @@
+diff --git a/tests/v70churn/ch_host.gd b/tests/v70churn/ch_host.gd
+new file mode 100644
+index 0000000..fe8f83b
+--- /dev/null
++++ b/tests/v70churn/ch_host.gd
+@@ -0,0 +1,38 @@
++extends "res://tests/v70pairsoak/ps_soak.gd"
++## B7 churn host (Claude2 cloud, 14 Dec 2026). Test code only. Fiction: a video game.
++## The pair-soak host, plus CH_FILL (default 128): every 3 s it tops the fight up to that many live soldiers with REAL fighting AI
++## (director.spawn: Amalgam grunts and elites 80-220 m out, Marines 20-60 m from the host), because the cloud's survival waves alone
++## reach ~30. Prints "PSH FILL alive N (+made)" every 30 s.
++var ch_last := 0
++
++func _initialize() -> void:
++	super()
++	_ch_fill_loop.call_deferred()
++
++func _ch_fill_loop() -> void:
++	var want := int(OS.get_environment("CH_FILL")) if OS.get_environment("CH_FILL") != "" else 128
++	while true:
++		await create_timer(3.0).timeout
++		if demo == null or not is_instance_valid(demo) or demo.get("soldiers") == null or demo.get("player") == null:
++			continue
++		var d = demo.soldiers
++		var alive := 0
++		for s in d.soldiers:
++			if is_instance_valid(s) and bool(s.alive):
++				alive += 1
++		var made := 0
++		var at: Vector3 = (demo.player as Node3D).global_position
++		while alive + made < want and made < 12:
++			var cov := (made % 3) != 2
++			var ang := randf() * TAU
++			var r := randf_range(80.0, 220.0) if cov else randf_range(20.0, 60.0)
++			var tid := ("cov_elite" if randf() < 0.2 else "cov_grunt") if cov else "unsc_marine"
++			var lo: Array = {"cov_elite": ["plasma_rifle", "carbine"], "cov_grunt": ["plasma_pistol", "plasma_rifle"], "unsc_marine": ["assault_rifle", "battle_rifle"]}[tid]
++			var s = d.spawn(tid, String(lo[randi() % lo.size()]), at + Vector3(cos(ang) * r, 0.0, sin(ang) * r), ang + PI, "chfill_%s" % ("cov" if cov else "unsc"))
++			made += 1
++			if s == null:
++				break
++		var now := Time.get_ticks_msec()
++		if now - ch_last > 30000:
++			ch_last = now
++			print("PSH FILL alive %d (+%d)" % [alive, made])
+diff --git a/tests/v70churn/ch_soak.sh b/tests/v70churn/ch_soak.sh
+new file mode 100755
+index 0000000..dccd34b
+--- /dev/null
++++ b/tests/v70churn/ch_soak.sh
+@@ -0,0 +1,49 @@
++#!/usr/bin/env bash
++# ch_soak.sh <tag> <port> [cycles] [KEY=VAL ...]: B7 fuzz round 6 - join/leave/seat churn with 6 joiners (the full max_players) and a
++# 128-soldier survival cap (REACH_SURVIVAL_CAP=128, START_S 1140 = the big waves). Host = pair-soak host (PSH LEAK every 20 s);
++# host fills to CH_FILL (128) live soldiers with real AI (tests/v70churn/ch_host.gd, the waves alone reach ~30 in the cloud);
++# joiners Cj1..Cj6 = the Y7 fuzz joiner (pair-soak joiner + "fuzz" step), each joins, plays a short plan, leaves, waits 8 s (inside the
++# 30 s hold) or 40 s (after it), <cycles> times. Seat contention on purpose: Cj1+Cj3 want the Scorpion, Cj2+Cj4 the Warthog.
++# Cj6 fuzzes for 20 s each cycle. A 7th joiner (Cj7) tries once mid-run: must be refused "full". GODOT=path. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++tag="$1"; port="$2"; CY="${3:-4}"; shift 3 || shift $#
++G="${GODOT:?GODOT=path}"; O=logs/ch_$tag; rm -rf $O; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++export REACH_SURVIVAL_CAP=${CH_CAP:-128} REACH_SURVIVAL_START_S=${CH_START_S:-1140}
++env | grep -E "^REACH_" | sort > $O/env.txt
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port" PS_HOST_ROSTER=2
++sd=$(mktemp -d)
++F='^PS|^NETREJOIN|HELDTOKEN|FF3MFIX|^NET host|^NET join|^MARINELAN|SCRIPT ERROR|^ +at: |^ +\[[0-9]+\] |^VEHNET|^NETCHAT|KILLCREDIT|^NETRED|refus'
++note() { echo "PSSH $(date -u +%H:%M:%S) $*" | tee -a $O/script.txt; }
++( export PS_ROLE=host REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host PS_FIGHT_S=${CH_FIGHT_S:-3000}
++  exec timeout 4000 "$G" --headless --path . --script res://tests/v70churn/ch_host.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> $O/host.txt &
++for i in $(seq 1 900); do grep -q "PSH loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++J="REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port"
++peer() { local n=$1 plan=$2 sit=$3; for c in $(seq 1 $CY); do
++    note "Cj$n cycle $c join"
++    ( export PS_ROLE=B PS_FAST=1 REACH_SETTINGS_DIR=$sd/r$n REACH_SAVES_ROOT_V53=$sd/rs$n $J REACH_NET_NAME_V67=Cj$n PS_PLAN=$plan PS_SIT=$sit FZ_S=20 FZ_SKIP=1 FZ_SEED=$((n*100+c))
++      exec timeout 600 "$G" --headless --path . --script res://tests/v70netfuzz/fz_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" | sed -u "s/^/[c$c] /" >> $O/Cj$n.txt
++    note "Cj$n cycle $c left"
++    grep -q "PSH SUM" $O/host.txt && return
++    if [ $((c % 2)) = 1 ]; then sleep 8; else sleep 40; fi
++  done; }
++peer 1 rifle,sit,marines,leave scorpion & P=($!); sleep 12
++peer 2 rifle,sit,leave warthog_rocket & P+=($!); sleep 12
++peer 3 sit,rifle,leave scorpion & P+=($!); sleep 12
++peer 4 marines,sit,leave warthog_rocket & P+=($!); sleep 12
++peer 5 rifle,marines,grenade,chat,leave scorpion & P+=($!); sleep 12
++peer 6 fuzz,rifle,leave scorpion & P+=($!)
++sleep 150
++note "Cj7 (7th player) join"
++( export PS_ROLE=B PS_FAST=1 REACH_SETTINGS_DIR=$sd/r7 REACH_SAVES_ROOT_V53=$sd/rs7 $J REACH_NET_NAME_V67=Cj7 PS_PLAN=rifle,leave
++  exec timeout 240 "$G" --headless --path . --script res://tests/v70netfuzz/fz_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F|REFUSE|full" >> $O/Cj7.txt
++note "Cj7 done"
++wait ${P[@]}
++note "all peers done"; sleep 30
++grep "PSH LEAK" $O/host.txt | tail -1 > $O/final_leak.txt
++for p in $(pgrep -f "ps_soak.gd|fz_soak.gd"); do grep -qa "REACH_NET_PORT_V67=$port" /proc/$p/environ 2>/dev/null && kill $p; done; sleep 2
++cat $O/final_leak.txt
