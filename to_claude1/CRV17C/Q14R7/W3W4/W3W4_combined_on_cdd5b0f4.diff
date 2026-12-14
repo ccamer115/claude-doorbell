@@ -248,7 +248,7 @@ index 4ce79e45..7767c4c5 100644
  		var ord: int = r.u8()
  		var lp: Vector3 = r.v3_f32()
 diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
-index c0abef10..0e507d63 100644
+index c0abef10..b457f94a 100644
 --- a/fps/v67/net/session.gd
 +++ b/fps/v67/net/session.gd
 @@ -9,6 +9,7 @@ const L := preload("res://fps/v67/net/loader.gd")
@@ -308,13 +308,17 @@ index c0abef10..0e507d63 100644
  			var tok := ""
  			if HeldToken.on() and r.avail() > 0:
  				tok = r.utf8(64)       # V70 HELDTOKEN: optional; a HELLO without it (joiner switch off) is "" and keeps the old name rule
-@@ -447,6 +468,17 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+@@ -447,6 +468,21 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
  				return
  			if tok != "" and HeldToken.on() and load("res://fps/v70/tokenkick/tokenkick.gd").on():
  				_kick_stale_twin(from, tok)   # CRV17C J9: the same machine back on a new link while its old, dead link is still on the 120 s load-time timeout
 +			var nr2_addr := lb_pp.get_remote_address() if lb_pp != null else ""
 +			var nr2_new := not roster.has(from)
-+			var nr2_why: String = NetRed2.join_refuse(nr2_addr, not nr2_new, now_ms())   # W4 joinrate_v70: one address is welcomed at most 8 times a minute (off: "")
++			var nr2_back := false   # W4 joinrate_v70: a machine taking back its own held body (same name + token) is not a new join
++			if HeldToken.on() and tok != "" and held_view.is_valid():
++				var nr2_hv: Dictionary = held_view.call()
++				nr2_back = nr2_hv.has(nm) and HeldToken.owns(nr2_hv[nm], tok)
++			var nr2_why: String = NetRed2.join_refuse(nr2_addr, not nr2_new or nr2_back, now_ms())   # W4 joinrate_v70: one address is welcomed at most 8 times a minute (off: "")
 +			if nr2_why != "":
 +				var nr2_rb := buf(T_REFUSE)
 +				nr2_rb.put_utf8_string(nr2_why)
@@ -326,7 +330,7 @@ index c0abef10..0e507d63 100644
  			var cap := max_players_cap()
  			if not roster.has(from) and roster.size() >= cap:
  				var rf := buf(T_REFUSE)
-@@ -460,6 +492,8 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+@@ -460,6 +496,8 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
  			else:
  				nm = _unique_name(nm, from, tok)   # 12 Dec: two machines with the same name get "Name 2" (a rejoin under a free name still finds its body)
  			roster[from] = {"name": nm, "token": tok} if HeldToken.on() else {"name": nm}
@@ -335,6 +339,15 @@ index c0abef10..0e507d63 100644
  			var w := buf(T_WELCOME)
  			w.put_u32(from)
  			w.put_utf8_string(host_name)
+@@ -495,7 +533,7 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				return
+ 			say("NET join: refused: " + why)
+ 			# A connection timeout alone is no evidence of a previous seat.
+-			if early_on() and not is_started and _had_welcome and early_rejoins > 0 and why.begins_with("game is full"):
++			if early_on() and not is_started and _had_welcome and early_rejoins > 0 and (why.begins_with("game is full") or why.begins_with("joining too fast")):   # W4 joinrate_v70: a joiner retrying through a long host load waits its turn instead of giving up
+ 				if early_rejoins < int(L.value("early_rejoin_max", 20)) and join_text != "":
+ 					_early_retry(why)
+ 					return
 diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
 index 2dea7d13..377b06c4 100644
 --- a/fps/v67/net/world.gd
@@ -728,10 +741,10 @@ index 00000000..33507094
 +	return clampf(p, -m, m)
 diff --git a/fps/v70/netred2/netred2.gd b/fps/v70/netred2/netred2.gd
 new file mode 100644
-index 00000000..57582f7f
+index 00000000..11432861
 --- /dev/null
 +++ b/fps/v70/netred2/netred2.gd
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,180 @@
 +## W4 NETRED2 (QUEUE_NEXT refill 7 item W4, Claude2 cloud, 14 Dec 2026): net red-team round 2. Five host-side limits on what a joiner (or a
 +## forged client on the LAN) can make the host do by joining and leaving, by sending huge or very many packets, and by streaming pad buys.
 +## One switch per limit, all default ON in data/v70/netred2.json; env REACH_<SWITCH>=on|off wins (read on every call; =off is that limit's red and
@@ -870,6 +883,8 @@ index 00000000..57582f7f
 +		while not lst.is_empty() and now - int(lst[0]) > win:
 +			lst.pop_front()
 +		_big[peer] = lst
++		if lst.size() == 1:
++			print("NETRED2 host: peer %d sent a %d-byte packet (cap %d): dropped unread" % [peer, size, int(val("pkt_max_bytes", 4096.0))])
 +		if lst.size() >= int(val("kick_oversize", 20.0)):
 +			count("pkt_kick")
 +			_big.erase(peer)
@@ -884,6 +899,9 @@ index 00000000..57582f7f
 +		_bk[peer] = b
 +		if float(b.tok) < 1.0:
 +			count("pkt_flood_drop")
++			if now - int(b.get("said", -100000)) > 5000:   # one line per peer per 5 s (a PC/LAN row greps it: an honest joiner must never print it)
++				b["said"] = now
++				print("NETRED2 host: peer %d over its packet budget (%d/s): dropping (%d dropped so far)" % [peer, int(rate), int(stats.get("pkt_flood_drop", 0))])
 +			return "drop"
 +		b.tok = float(b.tok) - 1.0
 +	return ""
@@ -1217,7 +1235,7 @@ index 00000000..77d6411a
 +echo "NETAUTH2 GAUGE RED (on rc $on, reds not failing $bad)"; exit 1
 diff --git a/tests/v70netpair/run_all.sh b/tests/v70netpair/run_all.sh
 new file mode 100755
-index 00000000..acb5d24e
+index 00000000..f1ece21a
 --- /dev/null
 +++ b/tests/v70netpair/run_all.sh
 @@ -0,0 +1,35 @@
@@ -1237,7 +1255,7 @@ index 00000000..acb5d24e
 +[ $ra_off != 0 ] && row "A1 respawnauth red fails" ok || row "A1 respawnauth red DID NOT FAIL" FAIL
 +# --- CRV04 A2 cmdbudget
 +"$G" --headless --path . -s res://tests/v70cmdbudget/g_cmdbudget.gd > /tmp/np_cb_on.txt 2>&1; cb_on=$?
-+REACH_CMDBUDGET_V70=off "$G" --headless --path . -s res://tests/v70cmdbudget/g_cmdbudget.gd > /tmp/np_cb_off.txt 2>&1; cb_off=$?
++"$G" --headless --path . -s res://tests/v70cmdbudget/g_cmdbudget.gd -- red > /tmp/np_cb_off.txt 2>&1; cb_off=$?
 +[ $cb_on = 0 ] && row "A2 cmdbudget ON" ok || row "A2 cmdbudget ON rc=$cb_on" FAIL
 +[ $cb_off != 0 ] && row "A2 cmdbudget red fails" ok || row "A2 cmdbudget red DID NOT FAIL" FAIL
 +# --- CRV04 A4 lanbind (pair)
@@ -1247,7 +1265,7 @@ index 00000000..acb5d24e
 +[ $lb_off != 0 ] && row "A4 lanbind red fails" ok || row "A4 lanbind red DID NOT FAIL" FAIL
 +# --- CRV04 A5 opseq
 +"$G" --headless --path . -s res://tests/v70opseq/g_opseq.gd > /tmp/np_os_on.txt 2>&1; os_on=$?
-+REACH_OPSEQ_V70=off "$G" --headless --path . -s res://tests/v70opseq/g_opseq.gd > /tmp/np_os_off.txt 2>&1; os_off=$?
++"$G" --headless --path . -s res://tests/v70opseq/g_opseq.gd -- red > /tmp/np_os_off.txt 2>&1; os_off=$?
 +[ $os_on = 0 ] && row "A5 opseq ON" ok || row "A5 opseq ON rc=$os_on" FAIL
 +[ $os_off != 0 ] && row "A5 opseq red fails" ok || row "A5 opseq red DID NOT FAIL" FAIL
 +# --- U3 netauth2 (12 switches incl. squadowner + strikerange), own ON + reds
@@ -1258,10 +1276,10 @@ index 00000000..acb5d24e
 +echo "NETPAIR RED ($bad)"; exit 1
 diff --git a/tests/v70netred2/g_netred2.gd b/tests/v70netred2/g_netred2.gd
 new file mode 100644
-index 00000000..43381886
+index 00000000..6ef2ce3a
 --- /dev/null
 +++ b/tests/v70netred2/g_netred2.gd
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,269 @@
 +extends SceneTree
 +## W4 NETRED2 gauge (QUEUE_NEXT refill 7 item W4: net red-team round 2). Run: godot --headless --path . -s res://tests/v70netred2/g_netred2.gd [-- red=<switch>|red=all]
 +## One process. The REAL handlers (fps/v67/net/session.gd HELLO + pump, world.gd _on_peer_left + _apply_order, fps/v69/lanveh/lanveh.gd apply)
@@ -1274,6 +1292,7 @@ index 00000000..43381886
 +##   NR5 buycap     10 REQBUY orders (new ids) from one joiner: 6 reach the spawn door, 4 refused "vehicles out"
 +## Closed rows (already safe on cdd5b0f4, no new switch; they must pass in every arm):
 +##   NR6 buyreplay  the same REQBUY id 3 times reaches the spawn door once (cached answer); a lower id is "stale vehicle order"
++##   NR1b heldback  past the join limit, the machine whose body is held under its name (same token) still gets back in; another token is refused
 +##   NR7 dupname    a new link asking for a live player's name gets "J 2"; the live link asking for a new name keeps "J" (renamelock); roster size right
 +## Verdict "NETRED2 PASS|FAIL bad=<n>". Fiction: a video game.
 +const NR := preload("res://fps/v70/netred2/netred2.gd")
@@ -1297,6 +1316,7 @@ index 00000000..43381886
 +	OS.set_environment("REACH_NET_V67", "host")
 +	OS.set_environment("REACH_LANBIND_V70", "off")   # one machine: bind every card (lanbind is CRV04 A's own gauge)
 +	OS.set_environment("REACH_NET_MAX_PLAYERS", "32")
++	OS.set_environment("REACH_HELDTOKEN_V70", "on")
 +	_go.call_deferred()
 +
 +
@@ -1350,6 +1370,26 @@ index 00000000..43381886
 +			welcomed += 1
 +			s._on_peer_disconnected(pid)
 +	_row("NR1 joinrate", welcomed == 8, "12 join+leave from one address: %d welcomed, %d refused" % [welcomed, int(NR.stats.get("join_refused", 0))])
++	# NR1b (every arm): past the limit, the machine whose body is held under that name (same token) still gets back in; another token does not
++	var tk := "0123456789abcdef"
++	s.held_view = func(): return {"Spam0": {"token": tk}}
++	var hb := _pk(1)
++	hb.put_u16(s.wire_proto())
++	hb.put_utf8_string("Spam0")
++	hb.put_utf8_string(tk)
++	s._dispatch(40, 1, _rd(hb))
++	var back_in: bool = s.roster.has(40)
++	var hx := _pk(1)
++	hx.put_u16(s.wire_proto())
++	hx.put_utf8_string("Spam0")
++	hx.put_utf8_string("fedcba9876543210")
++	s._dispatch(41, 1, _rd(hx))
++	var other_in: bool = s.roster.has(41)
++	var limit_on: bool = not (red == "joinrate" or red == "all")
++	_row("NR1b heldback", back_in and other_in == not limit_on, "past the limit: own held body back in %s; another machine under that name in %s" % [str(back_in), str(other_in)])
++	s._on_peer_disconnected(40)
++	s._on_peer_disconnected(41)
++	s.held_view = Callable()
 +	# ---- NR7 dupname (closed): new link asks for a live name; the live link asks for another
 +	NA.reset()
 +	s.roster = {1: {"name": "H"}, 2: {"name": "J"}}

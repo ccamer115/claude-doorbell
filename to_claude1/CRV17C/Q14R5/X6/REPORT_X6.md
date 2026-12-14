@@ -26,3 +26,6 @@ Method: scanner x6_scan.py (exit code vs verdict, pipes without pipefail, `|| tr
 Flown stallpair rows (10 game runs), pair gauges (LAN), hookcost bench. Each needs one PC or cloud run to confirm the new exit codes: expect PASS = 0, FAIL = 1, SKIP = 3.
 
 Diffs: 01 on cdd5b0f4 (git apply --check OK; 9 files), 02 on the stack (U4 file), 03 on HELD millishield A.
+
+## Rebased on e7219965 (20:45Z)
+01_x6_honesty_on_e7219965.diff: 5 files (ri_flight, c2_pair.sh, pb.sh, stallpair run.sh, flagdoc). e7219965 already has Q14R4 T9's same fixes for hookcost, lanflags, perfload run.sh/run_t4.sh (kept theirs). 02 and 03 unchanged.

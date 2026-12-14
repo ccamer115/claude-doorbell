@@ -1,0 +1,75 @@
+diff --git a/tests/v68/ri_flight/ri_flight.gd b/tests/v68/ri_flight/ri_flight.gd
+index 1b55e9bd..07af792c 100644
+--- a/tests/v68/ri_flight/ri_flight.gd
++++ b/tests/v68/ri_flight/ri_flight.gd
+@@ -196,7 +196,7 @@ func _finish(verdict: String, text: String) -> void:
+ 	extra += " keyguard=edges %d/repress %d/unpause %d/focus_out %d/dropped %d/paused_frames %d" % [g_edges, g_repress, g_unpause, g_focus_out, g_dropped, g_paused_frames]
+ 	if not notes.is_empty(): extra += " | notes: " + "; ".join(notes)
+ 	print("RIFLIGHT-%s: %s %s%s" % [row.to_upper(), verdict, text, extra])
+-	quit(0 if verdict != "FAIL" else 1)
++	quit(0 if verdict == "PASS" else (3 if verdict == "SKIP" else 1))   # X6 test honesty: the exit code is the verdict: SKIP = 3, not a pass (was 0)
+ 
+ 
+ func _log(s: String) -> void:
+diff --git a/tests/v70netpair/c2_pair.sh b/tests/v70netpair/c2_pair.sh
+index 930ecaec..7a579941 100755
+--- a/tests/v70netpair/c2_pair.sh
++++ b/tests/v70netpair/c2_pair.sh
+@@ -22,3 +22,7 @@ for i in $(seq 1 600); do grep -q "C2PAIR host loaded" "logs/${label}_host.txt"
+ jp=$!
+ wait $hp $jp
+ grep -h "^C2PAIR" "logs/${label}_host.txt" "logs/${label}_join.txt"
++o=$(grep -h "^C2PAIR" "logs/${label}_host.txt" "logs/${label}_join.txt")
++if echo "$o" | grep -q "FAIL\|watchdog"; then exit 1; fi   # X6 test honesty: the exit code is the verdict: any FAIL/watchdog = 1
++if [ -z "$o" ] || echo "$o" | grep -q "SKIP"; then exit 3; fi   # X6: no rows or an inconclusive SKIP row = 3 (not a pass)
++exit 0
+diff --git a/tests/v70padbuy/pb.sh b/tests/v70padbuy/pb.sh
+index b6455dbf..50e9e903 100755
+--- a/tests/v70padbuy/pb.sh
++++ b/tests/v70padbuy/pb.sh
+@@ -22,3 +22,7 @@ for i in $(seq 1 600); do grep -q "PB host loaded" "logs/${label}_host.txt" 2>/d
+ jp=$!
+ wait $hp $jp
+ grep -h "^PB" "logs/${label}_host.txt" "logs/${label}_join.txt"
++o=$(grep -h "^PB" "logs/${label}_host.txt" "logs/${label}_join.txt")
++if echo "$o" | grep -q "FAIL\|watchdog"; then exit 1; fi   # X6 test honesty: the exit code is the verdict: any FAIL/watchdog = 1
++if [ -z "$o" ] || echo "$o" | grep -q "SKIP"; then exit 3; fi   # X6: no rows or an inconclusive SKIP row = 3 (not a pass)
++exit 0
+diff --git a/tests/v70stallpair/run.sh b/tests/v70stallpair/run.sh
+index 20225509..3a4dfcba 100644
+--- a/tests/v70stallpair/run.sh
++++ b/tests/v70stallpair/run.sh
+@@ -2,10 +2,17 @@
+ # Q20 STALLPAIR rows: the static gauge, then the flown rows on the game's own controller (tests/v69stallflight/stallflight.gd), ON and red off.
+ # Needs data/v66/desert/height_2m.r16 (a stand-in is fine) for the nostop arm. Fiction: a video game.
+ cd "$(dirname "$0")/../.."
++set -o pipefail   # X6 test honesty: the exit code is the verdict
++G=${GODOT:-godot}; bad=0
+ for e in on off; do
+-  REACH_STALLPAIR_V70=$e godot --headless --path . --script res://tests/v70stallpair/g_stallpair.gd 2>&1 | grep -E "^STALLPAIR"
++  REACH_STALLPAIR_V70=$e "$G" --headless --path . --script res://tests/v70stallpair/g_stallpair.gd 2>&1 | grep -E "^STALLPAIR"; rc=$?
++  if [ $e = on ] && [ $rc != 0 ]; then echo "X6 static gauge ON FAIL (rc $rc)"; bad=1; fi
++  if [ $e = off ] && [ $rc = 0 ]; then echo "X6 static gauge red PASSED (blind)"; bad=1; fi
+   for c in trebuchet hawk; do for a in topspeed nostop; do
+     echo "-- $e $c $a"
+-    REACH_STALLPAIR_V70=$e godot --headless --fixed-fps 60 --path . --script res://tests/v69stallflight/stallflight.gd -- --arm=$a --craft=$c 2>&1 | grep -E "^\[|^STALLFLIGHT-"
++    REACH_STALLPAIR_V70=$e "$G" --headless --fixed-fps 60 --path . --script res://tests/v69stallflight/stallflight.gd -- --arm=$a --craft=$c 2>&1 | grep -E "^\[|^STALLFLIGHT-"; rc=$?
++    if [ $e = on ] && [ $rc != 0 ]; then echo "X6 flown $c $a ON FAIL (rc $rc)"; bad=1; fi
+   done; done
+ done
++echo "STALLPAIR RUN $([ $bad = 0 ] && echo PASS || echo FAIL)"
++exit $bad
+diff --git a/tools/v70/flagdoc/flagdoc.py b/tools/v70/flagdoc/flagdoc.py
+index 21878077..853ee3ef 100644
+--- a/tools/v70/flagdoc/flagdoc.py
++++ b/tools/v70/flagdoc/flagdoc.py
+@@ -158,6 +158,9 @@ def main(a):
+     allow_path = os.path.join(here, "allow.json")
+     allow = json.load(open(allow_path)).get("allow", {}) if os.path.exists(allow_path) else {}
+     rows = scan(tree, allow)
++    if not rows:   # X6 test honesty: a wrong tree path (e.g. "flagdoc.py check .") scanned 0 flags and said GREEN
++        print("flagdoc: 0 flags under %s/data/v70 -> not a game tree (usage error, not GREEN)" % tree)
++        return 2
+     head, table = md(rows)
+     print(head)
+     for r in rows:

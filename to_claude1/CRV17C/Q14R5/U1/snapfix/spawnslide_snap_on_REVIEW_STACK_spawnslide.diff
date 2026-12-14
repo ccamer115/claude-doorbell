@@ -1,0 +1,94 @@
+diff --git a/data/v70/spawnslide.json b/data/v70/spawnslide.json
+index 870840a..be15f16 100644
+--- a/data/v70/spawnslide.json
++++ b/data/v70/spawnslide.json
+@@ -2,5 +2,9 @@
+  "_comment": "V70 SPAWNSLIDE (Q14R5 U1, Claude2 cloud, 14 Dec 2026): the player's Marines were made beside him while his craft was still skidding after touchdown, and the skid crushed all four (REVIEW_STACK 30-min LAN soak). On: the squad waits while the player stands inside a still-skidding craft and is made once it settles; nothing is made immune. Reader fps/v70/spawnslide/spawnslide.gd. DEFAULT ON. PLAY_SAFE: set REACH_SPAWNSLIDE_V70=off. Gauge tests/v70spawnslide/g_spawnslide.gd (red: -- off). Fiction: a video game.",
+  "flags": {
+   "spawnslide_v70": true
++ },
++ "values": {
++  "snap_max_m": 8.0,
++  "_doc": "SOAK2 (14 Dec): spawn_squad keeps a Marine's ring spot when nav nearest_free moves it more than snap_max_m flat (a far cell kept the player's height and started the Marine under the desert floor)."
+  }
+ }
+diff --git a/fps/v58/squad_v58.gd b/fps/v58/squad_v58.gd
+index 046ba4c..2af182e 100644
+--- a/fps/v58/squad_v58.gd
++++ b/fps/v58/squad_v58.gd
+@@ -469,7 +469,7 @@ func spawn_squad(at: Vector3, yaw: float) -> Array:
+ 		var a := TAU * float(i) / float(maxi(n, 1))
+ 		var p: Vector3 = centre + Vector3(cos(a), 0.0, sin(a)) * ring
+ 		if d.nav != null and d.nav.built:
+-			p = d.nav.nearest_free(p)
++			p = load("res://fps/v70/spawnslide/spawnslide.gd").spot(p, d.nav.nearest_free(p))   # V70 SPAWNSLIDE (SOAK2): a snap over 8 m keeps the ring spot (the far cell got the player's height: under the floor); off: the snap
+ 		if not bay_v69.is_empty():   # V69 BAYEXIT
+ 			p = bay_v69[i]
+ 		var s: Node = d.spawn(String(val("soldier_type", "unsc_marine")), String(lo[i % lo.size()]), Vector3(p.x, at.y + 0.05, p.z), yaw, String(val("squad_id", "player_squad")), false)
+diff --git a/fps/v70/spawnslide/spawnslide.gd b/fps/v70/spawnslide/spawnslide.gd
+index 8fcdaef..31d7ea4 100644
+--- a/fps/v70/spawnslide/spawnslide.gd
++++ b/fps/v70/spawnslide/spawnslide.gd
+@@ -10,7 +10,7 @@ extends RefCounted
+ const PATH := "res://data/v70/spawnslide.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+ static var _v := -1
+-static var stats := {"waits": 0}
++static var stats := {"waits": 0, "far_snaps": 0}
+ 
+ 
+ static func on() -> bool:
+@@ -32,6 +32,7 @@ static func reset() -> void:
+ 	_v = -1
+ 	override = -1
+ 	stats.waits = 0
++	stats.far_snaps = 0
+ 
+ 
+ ## squad_v58 _maybe_spawn: true = do not make the squad this tick (the player stands inside a craft that is still skidding). off: false
+@@ -51,3 +52,19 @@ static func wait(g, at: Vector3) -> bool:
+ 			stats.waits = int(stats.waits) + 1
+ 			return true
+ 	return false
++
++
++## squad_v58 spawn_squad: a Marine's spot after the nav snap. SOAK2 (14 Dec): after a fly-in crash put the player in the courtyard, nearest_free
++## answered ~1 km away; the Marine kept that x/z but the player's height (at.y), so it started under the desert floor and fell forever.
++## On: a snap that moves the spot more than snap_max_m (8 m, flat) is not taken; the ring spot on the player's own floor is. Off: the snap as before.
++static func spot(want: Vector3, snapped: Vector3) -> Vector3:
++	if not on():
++		return snapped
++	var lim := 8.0
++	var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++	if d is Dictionary:
++		lim = float((d.get("values", {}) as Dictionary).get("snap_max_m", 8.0))
++	if Vector2(snapped.x - want.x, snapped.z - want.z).length() > lim:
++		stats.far_snaps = int(stats.far_snaps) + 1
++		return want
++	return snapped
+diff --git a/tests/v70spawnslide/g_spawnslide.gd b/tests/v70spawnslide/g_spawnslide.gd
+index 69c9e2d..c36c5c6 100644
+--- a/tests/v70spawnslide/g_spawnslide.gd
++++ b/tests/v70spawnslide/g_spawnslide.gd
+@@ -1,7 +1,8 @@
+ ## V70 SPAWNSLIDE gauge (Q14R5 U1). godot --headless --path . --script res://tests/v70spawnslide/g_spawnslide.gd [-- off]
+ ## Rows: W1 the player inside a craft that is still skidding: the squad waits; W2 the same craft settled: made at once; W3 the player 40 m from
+ ## the skidding craft: made at once; W4 squad_v58 _maybe_spawn asks spawnslide.wait before spawn_squad; W5 the real crash/mgr _crush still kills
+-## a soldier standing in the skidding craft's box (nothing made immune). Red: -- off (W1 fails: made inside the skid).
++## a soldier standing in the skidding craft's box (nothing made immune); W6 a nav snap 1 km away keeps the ring spot (SOAK2 fall); W7 the hook.
++## Red: -- off (W1 fails: made inside the skid; W6 fails: the far snap is taken).
+ ## In game: the soak rows U1-5 / U1-15 (tests/v70spawnslide/u1_soak.sh, host + 2 joiners, Marines alive 5 and 15 min after they are made).
+ ## Fiction: a video game. Test code only.
+ extends SceneTree
+@@ -66,5 +67,11 @@ func _run() -> void:
+ 	m.game = g2
+ 	m._crush(craft)
+ 	row("W5 crash/mgr _crush still kills a soldier in the skidding box (no immunity)", not bool(sd.alive) and (sd.hits as Array).size() == 1, "hits %s" % str(sd.hits))
++	var want := Vector3(0, -50, 1)
++	var far: Vector3 = SS.spot(want, Vector3(1050, -50, -139))
++	var near: Vector3 = SS.spot(want, Vector3(2, -50, 3))
++	row("W6 a nav snap 1 km away keeps the ring spot; a 3 m snap is taken", far == want and near == Vector3(2, -50, 3), "far -> %s, near -> %s" % [str(far), str(near)])
++	var j0 := src.find("func spawn_squad(")
++	row("W7 squad_v58 spawn_squad passes nearest_free through spawnslide.spot", src.substr(j0, 1800).contains("spawnslide.gd\").spot(p, d.nav.nearest_free(p))"), "")
+ 	print("SPAWNSLIDE RESULT %s (%d bad, arm %s)" % ["PASS" if bad == 0 else "FAIL", bad, "off" if off else "on"])
+ 	quit(0 if bad == 0 else 1)

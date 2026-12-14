@@ -95,3 +95,4 @@
 20:34Z sweep: W7 warnings, W9 perf suspects, W10 reds, X5 OFF dates, X6 honesty, X7 PC rows Tue 15 Dec -> to_claude1/CRV17C/
 20:52Z sweep: X2 longfn, X2_ROCKVAR rockvar ON, X8 seatcap+nativestamp (all on e7219965), SOAK2 -> to_claude1/CRV17C/
 21:06Z DONE REVIEW_STACK v3 on e7219965: diff d00250ba, 251 files, gates 17 GREEN, golden 6/6 SAME -> to_claude1/CRV17C/REVIEW_STACK/v3/
+21:06Z v3 source self-check: added T6, T7, U7, V8 folders + refreshed W3W4, X6, U1, W8 (all v3 STACK_ORDER sources now on sync)
