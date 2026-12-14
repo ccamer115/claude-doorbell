@@ -1,0 +1,1 @@
+- 13:35Z R2C DONE: 10 unit gauges (bisoncam farsafe holdwalk hoverground joinspawn lancerow loadgate2 padspawn tortfix wreckdig), 10/10 PASS on 3b73c817, 10/10 reds bite. Tests only. Files CRV17C/QUEUE_NEXT/R2C/.

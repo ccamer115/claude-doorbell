@@ -1,0 +1,417 @@
+diff --git a/tests/v70gauge10/common.gd b/tests/v70gauge10/common.gd
+new file mode 100644
+index 00000000..aee77736
+--- /dev/null
++++ b/tests/v70gauge10/common.gd
+@@ -0,0 +1,17 @@
++extends RefCounted
++## R2C gauge10 helper (same style as tests/v70gauge5/common.gd): row table + verdict print. Test code only. Fiction: a video game.
++var tag := ""
++var rows: Array = []
++func _init(t: String) -> void:
++	tag = t
++func row(name: String, ok: bool, note: String) -> void:
++	rows.append([name, ok, note])
++func finish(switch_on: bool) -> int:
++	var bad := []
++	for o in rows:
++		print("%s %s %s: %s" % [tag, o[0], "OK" if o[1] else "FAIL", o[2]])
++		if not o[1]:
++			bad.append(String(o[0]).split(" ")[0])
++	print("%s switch %s" % [tag, "on" if switch_on else "off"])
++	print("%s RESULT %s" % [tag, "PASS" if bad.is_empty() else "FAIL " + ", ".join(bad)])
++	return 0 if bad.is_empty() else 1
+diff --git a/tests/v70gauge10/ri_bisoncam.gd b/tests/v70gauge10/ri_bisoncam.gd
+new file mode 100644
+index 00000000..13c9a554
+--- /dev/null
++++ b/tests/v70gauge10/ri_bisoncam.gd
+@@ -0,0 +1,33 @@
++extends SceneTree
++## R2C gauge10: bisoncam_v70 (the Bull/Bison = actor grizzly gets its own tank camera row, and its sight sits on the middle of its two muzzles).
++## REAL fps/v70/bisoncam row / muzzle_local with a stand-in vehicle carrying two muzzle nodes.
++## Rows: BC-1 tankcam gets the grizzly row (up_m, arm_m, barrel_centre) ; BC-2 muzzle_local = the mean of both muzzles in the barrel frame ;
++## BC-3 a row without barrel_centre keeps tankcam's own (null).
++## Red: REACH_BISONCAM_V70=off (BC-1, BC-2 fail: {} row, so tankcam's single muzzle). Test code only. Fiction: a video game.
++const C := preload("res://tests/v70gauge10/common.gd")
++const B := preload("res://fps/v70/bisoncam/bisoncam.gd")
++func _initialize() -> void:
++	_run.call_deferred()   # nodes are in the tree only after _initialize
++
++func _run() -> void:
++	var g := C.new("RI-BISONCAM")
++	var r := B.row("grizzly")
++	g.row("BC-1 Bison row", r.has("up_m") and r.has("arm_m") and bool(r.get("barrel_centre", false)), "grizzly row %s" % str(r).left(160))
++	var s := GDScript.new()
++	s.source_code = "extends Node3D\nvar muzzle_nodes: Array = []\n"
++	s.reload()
++	var v := Node3D.new()
++	v.set_script(s)
++	root.add_child(v)
++	var m1 := Node3D.new()
++	var m2 := Node3D.new()
++	v.add_child(m1)
++	v.add_child(m2)
++	m1.global_position = Vector3(-0.6, 2.0, 5.0)
++	m2.global_position = Vector3(0.6, 2.0, 5.0)
++	v.muzzle_nodes = [m1, m2]
++	var bx := Transform3D(Basis.IDENTITY, Vector3(0, 2.0, 1.0))
++	var ml = B.muzzle_local(v, r, bx)
++	g.row("BC-2 sight between the muzzles", ml is Vector3 and (ml as Vector3).is_equal_approx(Vector3(0, 0, 4.0)), "muzzle_local %s (want (0, 0, 4))" % str(ml))
++	g.row("BC-3 no centre keeps tankcam", B.muzzle_local(v, {"up_m": 3.0}, bx) == null, "row without barrel_centre -> null")
++	quit(g.finish(B.on()))
+diff --git a/tests/v70gauge10/ri_farsafe.gd b/tests/v70gauge10/ri_farsafe.gd
+new file mode 100644
+index 00000000..20608a6b
+--- /dev/null
++++ b/tests/v70gauge10/ri_farsafe.gd
+@@ -0,0 +1,16 @@
++extends SceneTree
++## R2C gauge10: farsafe_v70 (a missing or short far_16m.r16 turns the far field off ONCE instead of an out-of-bounds read on every far height).
++## REAL fps/v70/farsafe checked_n, as sim/v66/desert/terrain.gd load_map() calls it.
++## Rows: FS-1 a short grid (far_n 1001, 0 bytes) -> far_n 0 and caught 1 ; FS-2 a good grid (far_n 3, 18 bytes) is untouched ; FS-3 far_n 0 stays 0.
++## Red: REACH_FARSAFE_V70=off (FS-1 fails: far_n stays 1001, the error flood). Test code only. Fiction: a video game.
++const C := preload("res://tests/v70gauge10/common.gd")
++const F := preload("res://fps/v70/farsafe/farsafe.gd")
++func _initialize() -> void:
++	var g := C.new("RI-FARSAFE")
++	var short := F.checked_n(1001, PackedByteArray())
++	g.row("FS-1 short grid -> far field off", short == 0 and F.caught == 1, "far_n 1001 with 0 bytes -> %d (caught %d)" % [short, F.caught])
++	var good := PackedByteArray()
++	good.resize(3 * 3 * 2)
++	g.row("FS-2 good grid untouched", F.checked_n(3, good) == 3, "far_n 3 with 18 bytes -> %d" % F.checked_n(3, good))
++	g.row("FS-3 no far field stays", F.checked_n(0, PackedByteArray()) == 0, "far_n 0 -> 0")
++	quit(g.finish(F.on()))
+diff --git a/tests/v70gauge10/ri_holdwalk.gd b/tests/v70gauge10/ri_holdwalk.gd
+new file mode 100644
+index 00000000..94da6399
+--- /dev/null
++++ b/tests/v70gauge10/ri_holdwalk.gd
+@@ -0,0 +1,28 @@
++extends SceneTree
++## R2C gauge10: holdwalk_v70 (a joiner held through the base drop walks, never sinks below the held height, and counts as a target). REAL fps/v70/holdwalk.
++## Rows: HW-1 keep_up puts a body that dropped 30 m back at the held height and stops its fall ; HW-2 a body that climbed is left alone ;
++## HW-3 walking() reports it as a target (survremote reads this) ; HW-4 clear() forgets it.
++## Red: REACH_HOLDWALK_V70=off (HW-3 fails: the walking body is not a target). Test code only. Fiction: a video game.
++const C := preload("res://tests/v70gauge10/common.gd")
++const H := preload("res://fps/v70/holdwalk/holdwalk.gd")
++func _initialize() -> void:
++	_run.call_deferred()   # nodes are in the tree only after _initialize
++
++func _run() -> void:
++	var g := C.new("RI-HOLDWALK")
++	var b := CharacterBody3D.new()
++	root.add_child(b)
++	b.global_position = Vector3(0, 900, 0)
++	var r := {}
++	H.floor_y(r, b)
++	b.global_position.y = 870.0
++	b.velocity = Vector3(1, -20, 0)
++	H.keep_up(r, b)
++	g.row("HW-1 no sink", is_equal_approx(b.global_position.y, 900.0) and b.velocity.y == 0.0 and b.velocity.x == 1.0, "y %.1f, vy %.1f" % [b.global_position.y, b.velocity.y])
++	b.global_position.y = 903.0
++	H.keep_up(r, b)
++	g.row("HW-2 climb kept", is_equal_approx(b.global_position.y, 903.0), "y %.1f" % b.global_position.y)
++	g.row("HW-3 counts as a target", H.walking(r), "walking %s" % str(H.walking(r)))
++	H.clear(r)
++	g.row("HW-4 cleared", not H.walking(r) and not r.has("hold_y"), "after clear: %s" % str(r))
++	quit(g.finish(H.on()))
+diff --git a/tests/v70gauge10/ri_hoverground.gd b/tests/v70gauge10/ri_hoverground.gd
+new file mode 100644
+index 00000000..fbc8300e
+--- /dev/null
++++ b/tests/v70gauge10/ri_hoverground.gd
+@@ -0,0 +1,28 @@
++extends SceneTree
++## R2C gauge10: hoverground_v70 (HOVER craft brushing a rising slope: the slide's upward throw is held to what the pilot had). REAL fps/v70/mon5 hover_ground,
++## as fps/vehicles/flight_hover.gd calls it right after the HOVER move_and_slide.
++## Rows: HG-1 a slide that turned 9 m/s of slope speed into +9 m/s climb (pilot had 0) is held to 0 ; HG-2 a pilot climbing at +4 keeps +4 (not cut) ;
++## HG-3 the slope may still stop a sink (-3 -> +2 becomes 0: lifted this tick, not launched) ; HG-4 sideways speed untouched.
++## Red: REACH_HOVERGROUND_V70=off (HG-1, HG-3 fail: the craft is launched). Test code only. Fiction: a video game.
++const C := preload("res://tests/v70gauge10/common.gd")
++const M := preload("res://fps/v70/mon5/mon5.gd")
++func _initialize() -> void:
++	_run.call_deferred()   # nodes are in the tree only after _initialize
++
++func _run() -> void:
++	var g := C.new("RI-HOVERGROUND")
++	var c := CharacterBody3D.new()
++	root.add_child(c)
++	c.velocity = Vector3(30, 9, 5)
++	M.hover_ground(c, Vector3(30, 0, 5))
++	g.row("HG-1 no launch", is_equal_approx(c.velocity.y, 0.0), "vy after slide 9 -> %.2f (pilot had 0)" % c.velocity.y)
++	c.velocity = Vector3(30, 4, 0)
++	M.hover_ground(c, Vector3(30, 4, 0))
++	g.row("HG-2 pilot climb kept", is_equal_approx(c.velocity.y, 4.0), "vy %.2f" % c.velocity.y)
++	c.velocity = Vector3(10, 2, 0)
++	M.hover_ground(c, Vector3(10, -3, 0))
++	g.row("HG-3 sink stopped, not thrown", is_equal_approx(c.velocity.y, 0.0), "pilot -3, slide +2 -> %.2f" % c.velocity.y)
++	c.velocity = Vector3(12, 9, -7)
++	M.hover_ground(c, Vector3(12, 0, -7))
++	g.row("HG-4 sideways kept", is_equal_approx(c.velocity.x, 12.0) and is_equal_approx(c.velocity.z, -7.0), "v %s" % str(c.velocity))
++	quit(g.finish(M.on("hoverground_v70")))
+diff --git a/tests/v70gauge10/ri_joinspawn.gd b/tests/v70gauge10/ri_joinspawn.gd
+new file mode 100644
+index 00000000..d59731b1
+--- /dev/null
++++ b/tests/v70gauge10/ri_joinspawn.gd
+@@ -0,0 +1,50 @@
++extends SceneTree
++## R2C gauge10: joinspawn_v70 (a frozen new joiner whose floor rays keep missing moves to the fallback spawn after wait_s). REAL fps/v70/joinspawn.
++## Rows: JS-1 the first miss only starts the clock ; JS-2 after wait_s of consecutive misses the body moves to the drop-in spawn + its join offset ;
++## JS-3 a gap in the misses (> 0.5 s) restarts the clock (no move).
++## Red: REACH_JOINSPAWN_V70=off (JS-2 fails: the body stays frozen where it was). Test code only. Fiction: a video game.
++const C := preload("res://tests/v70gauge10/common.gd")
++const J := preload("res://fps/v70/joinspawn/joinspawn.gd")
++func _wait_ms(ms: int) -> void:
++	var t := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t < ms:
++		await process_frame
++func _initialize() -> void:
++	_run.call_deferred()
++func _run() -> void:
++	var g := C.new("RI-JOINSPAWN")
++	J._wait = 0.0
++	J._doc()
++	J._wait = 0.6   # the gauge's own short wait (the game's is values.wait_s)
++	var dn := Node3D.new()
++	dn.name = "DropInV67"
++	var s := GDScript.new()
++	s.source_code = "extends Node3D\nvar spawn_at := Vector3(100, 5, -40)\n"
++	s.reload()
++	dn.set_script(s)
++	root.add_child(dn)
++	var game := Node3D.new()
++	root.add_child(game)
++	var b := CharacterBody3D.new()
++	root.add_child(b)
++	b.global_position = Vector3(0, 3000, 0)
++	var r := {"net_id": 7}
++	var off := Vector3(2, 0, 0)
++	var m1 := J.miss(r, b, game, off)
++	g.row("JS-1 first miss waits", not m1 and b.global_position.y == 3000.0, "moved %s" % str(m1))
++	var moved := false
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < 1500 and not moved:
++		await _wait_ms(100)
++		moved = J.miss(r, b, game, off)
++	var want := Vector3(102, 5.3, -40)
++	g.row("JS-2 moved to the fallback", moved and b.global_position.distance_to(want) < 0.01, "moved %s, at %s (want %s)" % [str(moved), str(b.global_position), str(want)])
++	var r2 := {"net_id": 8}
++	var b2 := CharacterBody3D.new()
++	root.add_child(b2)
++	b2.global_position = Vector3(0, 3000, 0)
++	J.miss(r2, b2, game, off)
++	await _wait_ms(800)   # a gap: the next miss restarts the clock
++	var m3 := J.miss(r2, b2, game, off)
++	g.row("JS-3 gap restarts", not m3 and b2.global_position.y == 3000.0, "moved %s" % str(m3))
++	quit(g.finish(J.on()))
+diff --git a/tests/v70gauge10/ri_lancerow.gd b/tests/v70gauge10/ri_lancerow.gd
+new file mode 100644
+index 00000000..fbfd8f2c
+--- /dev/null
++++ b/tests/v70gauge10/ri_lancerow.gd
+@@ -0,0 +1,22 @@
++extends SceneTree
++## R2C gauge10: lancerow_v70 (the Lance = actor sabre flies on its own wing row: stall 75 m/s, induced 1.2, high-altitude push 0.9 g).
++## REAL fps/v69/stallflight val_for / own_stall_mps, read for the sabre and for the falcon (another craft: unchanged).
++## Rows: LR-1 sabre stall 75 ; LR-2 sabre induced 1.2 and alt_static_g 0.9 ; LR-3 the falcon's row is not touched by the Lance row.
++## Red: REACH_LANCEROW_V70=off (LR-1, LR-2 fail: the old shared row). Test code only. Fiction: a video game.
++const C := preload("res://tests/v70gauge10/common.gd")
++const SF := preload("res://fps/v69/stallflight/stallflight.gd")
++const G19 := preload("res://fps/v70/g19fix/g19fix.gd")
++func _initialize() -> void:
++	var g := C.new("RI-LANCEROW")
++	var row: Dictionary = (((SF.data().get("values", {}) as Dictionary).get("craft", {}) as Dictionary).get("sabre", {}) as Dictionary).get("lancerow_v70", {})
++	var st := SF.val_for("sabre", "stall_mps", 0.0)
++	g.row("LR-1 Lance stall", is_equal_approx(st, float(row.get("stall_mps", -1.0))), "sabre stall_mps %.1f (Lance row %s)" % [st, str(row.get("stall_mps", "-"))])
++	var ind := SF.val_for("sabre", "induced", -1.0)
++	var alt := SF.val_for("sabre", "alt_static_g", -1.0)
++	g.row("LR-2 Lance wing", is_equal_approx(ind, float(row.get("induced", -9.0))) and is_equal_approx(alt, float(row.get("alt_static_g", -9.0))), "induced %.2f, alt_static_g %.2f" % [ind, alt])
++	var f_on := SF.val_for("falcon", "stall_mps", 0.0)
++	G19.override["lancerow_v70"] = false
++	var f_off := SF.val_for("falcon", "stall_mps", 0.0)
++	G19.override.erase("lancerow_v70")
++	g.row("LR-3 other craft untouched", is_equal_approx(f_on, f_off), "falcon stall %.1f (with the Lance row forced off %.1f)" % [f_on, f_off])
++	quit(g.finish(G19.flag("lancerow_v70")))
+diff --git a/tests/v70gauge10/ri_loadgate2.gd b/tests/v70gauge10/ri_loadgate2.gd
+new file mode 100644
+index 00000000..f9dbe947
+--- /dev/null
++++ b/tests/v70gauge10/ri_loadgate2.gd
+@@ -0,0 +1,34 @@
++extends SceneTree
++## R2C gauge10: loadgate2_v70 (the load screen's stall signature carries the real preload progress; a worker-thread load in progress = busy).
++## REAL fps/v70/loadgate2 with a stand-in preload node and a REAL ResourceLoader threaded load.
++## Rows: LG-1 extra() carries the preload stats + todo list sizes (changes while it works) ; LG-2 busy() is true while a threaded load is in progress
++## (or the load finished before the probe: then SKIP-as-OK with a note) ; LG-3 busy_stall_ms() is the data's 60 s.
++## Red: REACH_LOADGATE2_V70=off (LG-1 fails: [] ; LG-2 false). Test code only. Fiction: a video game.
++const C := preload("res://tests/v70gauge10/common.gd")
++const LG := preload("res://fps/v70/loadgate2/loadgate2.gd")
++func _initialize() -> void:
++	var g := C.new("RI-LOADGATE2")
++	var s := GDScript.new()
++	s.source_code = "extends Node\nvar todo_scripts: Array = [1, 2]\nvar todo_threaded: Array = []\nvar todo_draw: Array = [1]\nvar live: Array = []\nstatic var stats := {\"loaded\": 5, \"failed\": 0, \"drawn\": 3, \"mats\": 7, \"sounds\": 2}\n"
++	s.reload()
++	var pre := Node.new()
++	pre.set_script(s)
++	root.add_child(pre)
++	var ex := LG.extra(pre, s, null, null)
++	g.row("LG-1 progress signature", ex.size() >= 10 and int(ex[0]) == 5 and int(ex[5]) == 2, "extra %s" % str(ex))
++	var big := ""
++	for d in ["res://fps/v66/crash/mgr.gd", "res://fps/v67/net/world.gd", "res://fps/systems/demo.gd"]:
++		if ResourceLoader.exists(d):
++			big = d
++			break
++	ResourceLoader.load_threaded_request(big, "", false, ResourceLoader.CACHE_MODE_IGNORE)
++	pre.todo_threaded = [big]
++	var st := ResourceLoader.load_threaded_get_status(big)
++	var b := LG.busy(pre)
++	if st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
++		g.row("LG-2 busy while loading", b, "status in progress, busy %s" % str(b))
++	else:
++		g.row("LG-2 busy while loading", LG.on(), "SKIP: the load finished before the probe (status %d); busy %s" % [st, str(b)])
++	g.row("LG-3 busy stall window", LG.busy_stall_ms() == 60000, "busy_stall_ms %d" % LG.busy_stall_ms())
++	ResourceLoader.load_threaded_get(big)
++	quit(g.finish(LG.on()))
+diff --git a/tests/v70gauge10/ri_padspawn.gd b/tests/v70gauge10/ri_padspawn.gd
+new file mode 100644
+index 00000000..f76c301f
+--- /dev/null
++++ b/tests/v70gauge10/ri_padspawn.gd
+@@ -0,0 +1,37 @@
++extends SceneTree
++## R2C gauge10: padspawn_v70 (a buy whose pads are all blocked: ground rows take the nearest free level spot around the pad, flyers start 1 km up over
++## the nearest air pad; a LAN joiner's craft is refused as before). REAL fps/v70/padspawn alt_pad with a stand-in req whose blocker() says the pads
++## themselves are taken (the "a HULL on pad A-X1" case) and the desert survival pad rule on (env REACH_S4GPADS_V67=on REACH_SURVIVAL_V67=on).
++## Rows: PS-1 ground row -> a spot around the pad, marked padspawn_ground, not on the blocked pad ; PS-2 air row -> the nearest air pad marked
++## padspawn_air ; PS-3 air row for a LAN joiner ("net") -> {} (refused as before) ; PS-4 launch() refuses a pad without the air mark.
++## Red: REACH_PADSPAWN_V70=off (PS-1, PS-2 fail: {} = "No free pad"). Test code only. Fiction: a video game.
++const C := preload("res://tests/v70gauge10/common.gd")
++const P := preload("res://fps/v70/padspawn/padspawn.gd")
++func _initialize() -> void:
++	_run.call_deferred()   # nodes are in the tree only after _initialize
++
++func _run() -> void:
++	var g := C.new("RI-PADSPAWN")
++	var Cfg = load("res://fps/v58/req/cfg.gd")
++	Cfg.current = {"pads": [{"id": "D-L1", "class": "large", "pos": [-74.0, 117.5], "size": [8.0, 12.0]},
++		{"id": "A-X1", "class": "air_xl", "pos": [95.0, -265.0], "size": [30.0, 30.0]}, {"id": "A-X2", "class": "air_xl", "pos": [900.0, -265.0], "size": [30.0, 30.0]}]}
++	var rs := GDScript.new()
++	rs.source_code = "extends Node\nfunc blocker(p: Dictionary, _need: Vector3, _asker) -> String:\n\treturn \"a HULL on pad %s\" % p.id if not String(p.id).contains(\"+\") else \"\"\n"
++	rs.reload()
++	var req := Node.new()
++	req.set_script(rs)
++	root.add_child(req)
++	var from := Vector3(-60, 0, 100)
++	var ground := {"pad_class": "large", "spawn": {}}
++	var a := P.alt_pad(req, ground, Vector3(4, 3, 8), from, null, "player")
++	var d := Vector2(float(a.pos[0]) + 74.0, float(a.pos[1]) - 117.5).length() if a.has("pos") else -1.0
++	g.row("PS-1 ground spot", bool(a.get("padspawn_ground", false)) and String(a.get("id", "")).begins_with("D-L1+") and d > 1.0, "pad %s at %s, %.1f m from D-L1" % [String(a.get("id", "-")), str(a.get("pos", "-")), d])
++	var air := {"pad_class": "air_xl", "spawn": {"craft": "factory_air"}}
++	var b := P.alt_pad(req, air, Vector3(20, 6, 30), Vector3(100, 0, -200), null, "player")
++	g.row("PS-2 air start pad", bool(b.get("padspawn_air", false)) and String(b.get("id", "")) == "A-X1", "pad %s air %s" % [String(b.get("id", "-")), str(b.get("padspawn_air", false))])
++	var n := P.alt_pad(req, air, Vector3(20, 6, 30), Vector3(100, 0, -200), null, "net")
++	g.row("PS-3 LAN joiner refused", n.is_empty(), "net buyer -> %s" % str(n))
++	var v := Node3D.new()
++	root.add_child(v)
++	g.row("PS-4 no mark no launch", not P.launch(req, v, {"id": "D-L1"}, {"kind": "player"}), "launch on an unmarked pad refused")
++	quit(g.finish(P.on()))
+diff --git a/tests/v70gauge10/ri_tortfix.gd b/tests/v70gauge10/ri_tortfix.gd
+new file mode 100644
+index 00000000..819ce352
+--- /dev/null
++++ b/tests/v70gauge10/ri_tortfix.gd
+@@ -0,0 +1,30 @@
++extends SceneTree
++## R2C gauge10: tortfix_v70 (Tortoise = actor elephant: gunner-only gun, the Bull's camera row, feet stepped clear of the hull). REAL fps/v70/tortfix.
++## Rows: TF-1 elephant is gunner_only (the Shadow rule list) ; TF-2 tankcam gets the elephant row ; TF-3 a foot inside an 18.47 m hull's footprint is
++## stepped out past half-width + foot_clear_m + half the foot, on the side it was on ; TF-4 a foot already clear is left where it was.
++## Red: REACH_TORTFIX_V70=off (TF-1..3 fail). Run: godot --headless --path . -s res://tests/v70gauge10/ri_tortfix.gd. Test code only. Fiction: a video game.
++const C := preload("res://tests/v70gauge10/common.gd")
++const T := preload("res://fps/v70/tortfix/tortfix.gd")
++func _initialize() -> void:
++	_run.call_deferred()   # nodes are in the tree only after _initialize
++
++func _run() -> void:
++	var g := C.new("RI-TORTFIX")
++	g.row("TF-1 gunner_only", T.gunner_only("elephant") and not T.gunner_only("scorpion"), "elephant %s, scorpion %s" % [str(T.gunner_only("elephant")), str(T.gunner_only("scorpion"))])
++	var r := T.row("elephant")
++	g.row("TF-2 camera row", not r.is_empty(), "elephant row keys %s" % str(r.keys()))
++	var v := Node3D.new()
++	v.set_meta("x", 1)
++	var s := GDScript.new()
++	s.source_code = "extends Node3D\nvar row := {\"width\": 18.47}\nvar hover_pts: Array = []\nvar foot_aabb := AABB()\n"
++	s.reload()
++	v.set_script(s)
++	root.add_child(v)
++	var foot := Vector3(2.2, 2.2, 2.2)
++	var p_in := Vector3(-9.2, 0.0, 4.0)
++	var out := T.clear_footprint(v, p_in, foot)
++	var want := 18.47 * 0.5 + float(T.value("foot_clear_m", 0.3)) + 1.1
++	g.row("TF-3 foot stepped out", absf(out.x) >= want - 0.01 and out.x < 0.0 and is_equal_approx(out.z, 4.0), "in %s -> %s (needs |x| >= %.2f, same side)" % [str(p_in), str(out), want])
++	var p_ok := Vector3(12.0, 0.0, 0.0)
++	g.row("TF-4 clear foot kept", T.clear_footprint(v, p_ok, foot) == p_ok, "%s kept" % str(p_ok))
++	quit(g.finish(T.on()))
+diff --git a/tests/v70gauge10/ri_wreckdig.gd b/tests/v70gauge10/ri_wreckdig.gd
+new file mode 100644
+index 00000000..ca36f373
+--- /dev/null
++++ b/tests/v70gauge10/ri_wreckdig.gd
+@@ -0,0 +1,34 @@
++extends SceneTree
++## R2C gauge10: wreckdig_v70 (shot-down craft dig in and stay: class rows replace the crash manager's roll numbers; the settled hull sinks by its
++## hardest slam). REAL fps/v70/wreckdig hooks, as fps/v66/crash/mgr.gd calls them.
++## Rows: WD-1 a tagged hull reads the class row's hop_k, not the manager's 0.35 ; WD-2 an untagged entry keeps the manager's own number ;
++## WD-3 slam() keeps the hardest fall and settle() sinks the hull by fall x dig_per_mps, capped at dig_max_m.
++## Red: REACH_WRECKDIG_V70=off (WD-1, WD-3 fail: the old hop and no dig). Test code only. Fiction: a video game.
++const C := preload("res://tests/v70gauge10/common.gd")
++const W := preload("res://fps/v70/wreckdig/wreckdig.gd")
++func _initialize() -> void:
++	_run.call_deferred()   # nodes are in the tree only after _initialize
++
++func _run() -> void:
++	var g := C.new("RI-WRECKDIG")
++	var craft := Node3D.new()   # tag() reads the craft's size class from AirDmg's table (actor id; a Node3D with none reads "pelican")
++	root.add_child(craft)
++	var e := {}
++	W.tag(e, craft)
++	var cls := String(e.get("wd_cls", load("res://fps/v66/crash/airdmg.gd").size_class(craft)))
++	var row: Dictionary = (W._vals().get(cls, {}) as Dictionary).get("roll", {})
++	var want := float(row.get("hop_k", -1.0))
++	var got := W.n(e, "hop_k", 0.35)
++	g.row("WD-1 class hop_k", want >= 0.0 and want != 0.35 and is_equal_approx(got, want), "%s hull (tagged %s) hop_k %.3f (class row %.3f, manager 0.35)" % [cls, str(e.has("wd_cls")), got, want])
++	g.row("WD-2 untagged keeps", is_equal_approx(W.n({}, "hop_k", 0.35), 0.35), "untagged %.3f" % W.n({}, "hop_k", 0.35))
++	W.slam(e, 12.0)
++	W.slam(e, 30.0)
++	W.slam(e, 8.0)
++	var w := Node3D.new()
++	root.add_child(w)
++	w.global_position = Vector3(0, 10, 0)
++	var dug := W.settle(e, w)
++	var lr: Dictionary = W._vals().get(cls, {})
++	var want_dig := clampf(30.0 * float(lr.get("dig_per_mps", 0.0)), 0.0, float(lr.get("dig_max_m", 0.0)))
++	g.row("WD-3 digs in", want_dig > 0.0 and is_equal_approx(dug, want_dig) and is_equal_approx(w.global_position.y, 10.0 - want_dig), "hardest slam 30 m/s -> sank %.2f m (want %.2f), y %.2f" % [dug, want_dig, w.global_position.y])
++	quit(g.finish(W.on()))
+diff --git a/tests/v70gauge10/run.sh b/tests/v70gauge10/run.sh
+new file mode 100755
+index 00000000..0a3972b4
+--- /dev/null
++++ b/tests/v70gauge10/run.sh
+@@ -0,0 +1,16 @@
++#!/usr/bin/env bash
++# run.sh: R2C gauge10. Each ri_<name>.gd runs twice: as shipped (must exit 0 = PASS) and with REACH_<NAME>_V70=off (must exit non-0 = the red
++# bites). Prints one line per switch and a total. GODOT=path. Logs logs/g10_<name>_on.txt / _off.txt. Fiction: a video game. Test code only.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++G="${GODOT:?GODOT=path}"; mkdir -p logs; bad=0; n=0
++extra_padspawn="REACH_S4GPADS_V67=on REACH_SURVIVAL_V67=on"
++for f in tests/v70gauge10/ri_*.gd; do
++  nm=$(basename "$f" .gd); nm=${nm#ri_}; up=$(echo "$nm" | tr a-z A-Z); n=$((n+1))
++  ex=""; [ "$nm" = padspawn ] && ex="$extra_padspawn"
++  env $ex timeout 300 "$G" --headless --path . -s "res://$f" > "logs/g10_${nm}_on.txt" 2>&1; on=$?
++  env $ex "REACH_${up}_V70=off" timeout 300 "$G" --headless --path . -s "res://$f" > "logs/g10_${nm}_off.txt" 2>&1; off=$?
++  v=OK; { [ $on -ne 0 ] || [ $off -eq 0 ]; } && { v=BAD; bad=$((bad+1)); }
++  echo "G10 ${nm}_v70 on=$on off=$off $v | $(grep -h "RESULT" logs/g10_${nm}_on.txt | tail -1) | red: $(grep -h "RESULT" logs/g10_${nm}_off.txt | tail -1)"
++done
++echo "G10 TOTAL $n switches, $bad bad"

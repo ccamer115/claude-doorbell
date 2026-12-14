@@ -48,3 +48,4 @@
 13:27Z RED R1/R2/R4 DONE (HANDBACK_R1_R2_R4.md; R4 i109 enginehold ON, i71/i93/i94 PC owed, i41 QUESTION) + Q18 enginehud_v70 ON, Q22 Spirit audit (propose only), Q23 snapsize gauge: to_claude1/CRV17C/RED/, QUEUE_NEXT/Q18,Q22,Q23.
 13:29Z QUEUE_NEXT Q27 PC-row packaging DONE: one PC checklist, 52 rows: to_claude1/CRV17C/QUEUE_NEXT/Q27/PC_ROWS_2026-12-14.md.
 13:33Z 14 Dec Q24 PARTIAL: 3-peer ENet run, marinelan rows PASS on all 3 machines (red FAIL); seatconfirm race SKIP (cloud joiners can't board: stop/land first), PC owed; seatrole not on main
+13:36Z Q24 PARTIAL (3-peer marinelan PASS; seatconfirm race PC owed), Q25 lint DONE (0 game parse errors), R2C 10 unit gauges DONE: to_claude1/CRV17C/QUEUE_NEXT/.

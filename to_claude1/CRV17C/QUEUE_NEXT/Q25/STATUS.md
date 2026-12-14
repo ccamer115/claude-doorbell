@@ -1,0 +1,1 @@
+- 13:30Z Q25 lint DONE: 4,215 scripts on 3b73c817+Q8, 0 game parse errors; 2 test/tool parse errors fixed; 2 stale tools + 2 cloud-only reported; red bites. Files CRV17C/QUEUE_NEXT/Q25/.
