@@ -1,0 +1,791 @@
+diff --git a/data/v70/seatconfirm.json b/data/v70/seatconfirm.json
+new file mode 100644
+index 00000000..d800d8c6
+--- /dev/null
++++ b/data/v70/seatconfirm.json
+@@ -0,0 +1,2 @@
++{"_comment": "SEATCONFIRM_V70 (CRV04 B extra; Gemini risk #7, fps/v67/vehnet/vehnet.gd:1018-1054 at G19): a joiner who boarded took the vehicle at once (own = seat, local physics on, its drive states sent) before the host answered the seat claim; when two players boarded the same vehicle the loser had already lifted or driven off and was then dumped mid-air by the refusal. On: the joiner drives only after the host's seat yes (seat_acked == 1); until then the vehicle stays drawn from the host's snapshots. Reader fps/v70/seatconfirm/seatconfirm.gd. Default ON; env REACH_SEATCONFIRM_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {"seatconfirm_v70": true}}
+diff --git a/data/v70/snapchunk.json b/data/v70/snapchunk.json
+new file mode 100644
+index 00000000..fd229830
+--- /dev/null
++++ b/data/v70/snapchunk.json
+@@ -0,0 +1,3 @@
++{"_comment": "SNAPCHUNK_V70 (CRV04 B item 1; Gemini risk #5, world.gd:728-774 at G19, codec.gd:97-110): the world snapshot T_SNAP went out as ONE unreliable packet (~2.5-6.2 KB at 200 soldiers), so ENet split it and one lost piece lost the whole frame. On: things are cut into buckets (net id mod buckets); each bucket keeps its own delta base and the joiner acks each bucket (T_SNAPACK 48); buckets are packed into T_SNAPPART (47) datagrams of at most max_bytes, each one decodable alone. A lost datagram only holds back its own buckets. Reader fps/v70/snapchunk/snapchunk.gd. Default ON; env REACH_SNAPCHUNK_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {"snapchunk_v70": true},
++ "values": {"buckets": 16, "max_bytes": 1200, "_doc": "buckets: fixed id buckets (net id mod buckets), each with its own delta base; 16 keeps a bucket's full body ~0.6 KB at 200 soldiers. max_bytes: the largest T_SNAPPART datagram (1,200 B stays under one 1,280 B IPv6 / ENet piece). A single bucket over max_bytes still goes alone (counted in over_parts)."}}
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 5dc83457..3e5a0f6a 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -252,6 +252,9 @@ func note_cmd(cmd: Dictionary) -> void:
+ 		b.put_u16(int(roundf(fposmod(float(r.yaw), TAU) / TAU * 65535.0)))
+ 		b.put_16(clampi(int(roundf(float(r.pitch) * 10000.0)), -32767, 32767))
+ 	session.send(1, b.data_array, S.CH_SNAP, false)
++	var sca := SnapChunkV70.client_ack(self)   # CRV04 B1 SNAPCHUNK: every bucket's newest snapshot (empty until a T_SNAPPART came in)
++	if not sca.is_empty():
++		session.send(1, sca, S.CH_SNAP, false)
+ 	if OS.get_environment("NET_PRED_DUMP") == "1" and in_seq % 5 == 0:
+ 		print("CSEND seq %d t %d frame %d" % [in_seq, now_ms(), Engine.get_physics_frames()])
+ 
+@@ -773,6 +776,12 @@ func _host_snapshot() -> void:
+ 		hist.erase(snap_seq - keep)
+ 		hist_ms.erase(snap_seq - keep)
+ 	var nodelta := L.control() in ["nodelta", "fullworld"]
++	if SnapChunkV70.on():   # CRV04 B1 SNAPCHUNK (Gemini risk #5): buckets with their own delta base, packed into <= 1,200 B T_SNAPPART datagrams
++		things_sent += SnapChunkV70.host_send(self, cur, nodelta)
++		host_cost_ms.append((Time.get_ticks_usec() - t0) / 1000.0)
++		if host_cost_ms.size() > 4000:
++			host_cost_ms.pop_front()
++		return
+ 	var counts := []
+ 	var once: Dictionary = {} if load("res://fps/v70/crv/crv.gd").on("crv17c_e7_snaponce") else {"off": true}   # CRV17C E7 (crv17c_e7_snaponce): one world body per base snapshot, shared by every peer acked on it (off: encoded per peer)
+ 	for pid in remotes:
+@@ -836,11 +845,12 @@ const INPUT_REC_BYTES := 11           ## seq u32, mx i8, my i8, buttons u8, yaw
+ const VIEW_REC_BYTES := 21            ## nid u16, cat u8, host ms u32, delay u16, drawn 3 x i32 cm
+ const NET_STR_MAX := 256              ## names, squads, order kinds, reasons, hit parts: far longer than any the game makes
+ const DamageF6 := preload("res://fps/combat/damage.gd")   # Step 6f: the one damage call
++const SnapChunkV70 := preload("res://fps/v70/snapchunk/snapchunk.gd")   # CRV04 B1 SNAPCHUNK
+ 
+ 
+ ## Step 5.1: every packet is read through SafeBuf (size-checked); a short or malformed one is dropped whole before it changes anything.
+ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+-	if not (t in _WORLD_TYPES) and not (t == 45 and load("res://fps/v70/respawnsync/respawnsync.gd").on()):   # V70 RESPAWNSYNC: + 45 T_RESPAWN (c->h)
++	if not (t in _WORLD_TYPES) and not (t == 45 and load("res://fps/v70/respawnsync/respawnsync.gd").on()) and not (t == SnapChunkV70.T_SNAPPART or t == SnapChunkV70.T_SNAPACK):   # + CRV04 B1 SNAPCHUNK 47/48   # V70 RESPAWNSYNC: + 45 T_RESPAWN (c->h)
+ 		return
+ 	b.seek(1)      # right after the type byte, whoever read the buffer before us
+ 	var r = SafeBuf.new(b)
+@@ -891,6 +901,9 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				orders_q.append({"peer": from, "rx": now_ms(), "id": oid0, "squad": squad, "kind": kind, "at": at, "who": String(session.roster.get(from, {}).get("name", "?"))})
+ 			T_HIT:
+ 				_host_hit(from, r)
++			48:   # CRV04 B1 SNAPCHUNK T_SNAPACK: the joiner's newest snapshot per bucket
++				if remotes.has(from):
++					SnapChunkV70.host_ack(self, remotes[from], r)
+ 			45:   # V70 RESPAWNSYNC T_RESPAWN (fps/v70/respawnsync/respawnsync.gd): the joiner's own game respawned it
+ 				load("res://fps/v70/respawnsync/respawnsync.gd").host_respawn(self, from, r)
+ 			T_VIEW:
+@@ -958,6 +971,8 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				cw.note_despawn(nid2)
+ 		T_SNAP:
+ 			_client_snap(r)
++		47:   # CRV04 B1 SNAPCHUNK T_SNAPPART: some buckets of one snapshot, decoded alone
++			_client_part(r)
+ 		T_SHOT:
+ 			_client_shot(r)
+ 		T_SHOTS:
+@@ -1023,6 +1038,10 @@ func _client_snap(r) -> void:
+ 	for k in c_hist.keys():
+ 		if int(k) < seq - int(L.value("hist", 64)):
+ 			c_hist.erase(k)
++	_client_apply(w, base, srv_ms, srv_tick, own, ack_in, -1)
++
++
++func _client_clock(srv_ms: int, srv_tick: int, own: int) -> void:
+ 	# the host's clock: host ms at the capture + half the round trip = now
+ 	var sample: float = float(srv_ms) + session.rtt_ms(1) * 0.5 - float(now_ms())
+ 	# the least-delayed snapshot tells the truth (a late one only arrived late): follow the largest sample, let it sink 0.05 ms a snapshot (1 ms/s:
+@@ -1034,6 +1053,32 @@ func _client_snap(r) -> void:
+ 	my_net_id = own
+ 	_srv_tick = srv_tick
+ 	_srv_tick_at = now_ms()
++
++
++## CRV04 B1 SNAPCHUNK: one T_SNAPPART (some buckets of one snapshot); each bucket goes through the same apply as a whole snapshot
++func _client_part(r) -> void:
++	var res: Array = SnapChunkV70.client_part(self, r)
++	snaps_in += 1
++	if res.is_empty():
++		snaps_dropped += 1
++		return
++	var seq := int(res[0])
++	if (res[5] as Array).is_empty():
++		snaps_dropped += 1      # every section late or baseless
++		return
++	var first := seq > c_latest   # the clock follows one sample per snapshot (the first part of it), as with one T_SNAP
++	if first:
++		c_latest = seq
++		c_acked = seq
++	for sec in res[5]:
++		_client_apply(sec[0], sec[1], int(res[2]), int(res[1]), int(res[4]), int(res[3]), int(sec[2]), first)
++		first = false
++
++
++## the clock, the own body and the proxies from one decoded world (bucket -1: the whole world; else only that bucket's things)
++func _client_apply(w: Dictionary, base: Dictionary, srv_ms: int, srv_tick: int, own: int, ack_in: int, bucket: int, clock := true) -> void:
++	if clock:
++		_client_clock(srv_ms, srv_tick, own)
+ 	var ts := (float(srv_ms) - clock_off) / 1000.0      # the capture time on THIS machine's clock (seconds): the motion layer draws behind it
+ 	var netlast: bool = load("res://fps/v70/a6fix/a6fix.gd").on("netlast_v70")   # V70 A6FIX netlast_v70 (Astra #8): compare with what the proxy last got, not the delta base
+ 	var noted_now: Dictionary = {}
+@@ -1053,7 +1098,14 @@ func _client_snap(r) -> void:
+ 				"al": rec[C.R_FLG] & C.F_ALIVE != 0, "cr": 1.0 if rec[C.R_FLG] & C.F_CROUCH != 0 else 0.0, "ts": ts, "sp": Vector2(v.x, v.z).length(),
+ 				"lk": yaw, "tr": 1 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0, "av": 1 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0, "rs": 1.0 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0.0})
+ 				# (soldier.apply_net_state reads the walk velocity "v" and the gun pose only with "lk": the proxy walks and raises its gun as the host's does)
+-	if netlast:
++	if netlast and bucket >= 0:   # CRV04 B1 SNAPCHUNK: replace only this bucket's things (a removed id of the bucket drops out)
++		var nbk := SnapChunkV70.nb()
++		for nid in _c_noted.keys():
++			if int(nid) % nbk == bucket and not noted_now.has(nid):
++				_c_noted.erase(nid)
++		for nid in noted_now:
++			_c_noted[nid] = noted_now[nid]
++	elif netlast:
+ 		_c_noted = noted_now   # only the things in this snapshot (a removed id drops out)
+ 
+ 
+@@ -1592,6 +1644,7 @@ func _client_relink() -> void:
+ 	c_hist.clear()
+ 	c_latest = 0
+ 	c_acked = 0
++	SnapChunkV70.client_reset(self)   # CRV04 B1 SNAPCHUNK
+ 	pending.clear()
+ 	sent_inputs.clear()
+ 	host_ack_in = 0
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index 2469be72..fd04b62c 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -1050,7 +1050,7 @@ func _join_tick(dt: float) -> void:
+ 			print("VEHNET join: I boarded %s as %s" % [_rid(v), my_role])
+ 	# the seat's role settles a tick after boarding (vehicle_v58 sets it in its own tick): the driver's seat makes it mine to drive
+ 	var seat_role = list[my_seat].get("role") if my_seat >= 0 and my_seat < list.size() else null   # LAN15b: a craft (dropship controller) has no seat role: String(null) here threw a SCRIPT ERROR every tick (7,790 on the laptop, 12 Dec) and stopped this whole tick: no drive states sent, no other vehicle drawn
+-	if my_seat >= 0 and own != my_seat and my_seat < list.size() and (seat_role == null or (str(seat_role) == "driver" and list[my_seat].get("occupied") == true)) and not my_role.begins_with("troop_") and not (list[my_seat] as Object).has_meta(DS_META):   # LAN15: a rider never takes the craft; a craft's pilot owns it at once
++	if my_seat >= 0 and own != my_seat and my_seat < list.size() and (seat_role == null or (str(seat_role) == "driver" and list[my_seat].get("occupied") == true)) and not my_role.begins_with("troop_") and not (list[my_seat] as Object).has_meta(DS_META) and load("res://fps/v70/seatconfirm/seatconfirm.gd").may_take(seat_acked):   # LAN15: a rider never takes the craft; a craft's pilot owns it at once. CRV04 SEATCONFIRM: only after the host's yes
+ 		my_role = "driver"
+ 		own = my_seat
+ 		_kinematic(list[own], false)
+diff --git a/fps/v70/seatconfirm/seatconfirm.gd b/fps/v70/seatconfirm/seatconfirm.gd
+new file mode 100644
+index 00000000..36d141ea
+--- /dev/null
++++ b/fps/v70/seatconfirm/seatconfirm.gd
+@@ -0,0 +1,38 @@
++## V70 SEATCONFIRM (seatconfirm_v70, CRV04 B extra; Gemini risk #7, fps/v67/vehnet/vehnet.gd:1018-1054 at G19).
++## A joiner that boarded took its vehicle in the same tick (own = seat, local physics on, VDRIVE states out) while its seat claim was still on
++## the way to the host. If the host gave the seat to someone else, the loser had already lifted or driven off and the refusal threw it out
++## mid-air (vehnet _force_out). On: the joiner owns the vehicle only after the host's yes (seat_acked == 1, one LAN round trip, ~5-50 ms);
++## until then the vehicle stays kinematic and drawn from the host's snapshots, so a refusal finds it where it stood.
++## OFF = the old optimistic take. data/v70/seatconfirm.json flags.seatconfirm_v70 (default ON); env REACH_SEATCONFIRM_V70=on|off wins
++## (=off = red). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/seatconfirm.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var waits := 0       ## ticks a boarded joiner waited for the host's yes (gauge sensor)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SEATCONFIRM_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("seatconfirm_v70", false)) else 0
++	return _v == 1
++
++
++## may this joiner take the vehicle it sits in now? (seat_acked: 0 waiting, 1 yes, -1 no)
++static func may_take(seat_acked: int) -> bool:
++	if not on():
++		return true
++	if seat_acked != 1:
++		waits += 1
++		return false
++	return true
+diff --git a/fps/v70/snapchunk/snapchunk.gd b/fps/v70/snapchunk/snapchunk.gd
+new file mode 100644
+index 00000000..733f6a15
+--- /dev/null
++++ b/fps/v70/snapchunk/snapchunk.gd
+@@ -0,0 +1,232 @@
++## V70 SNAPCHUNK (snapchunk_v70, CRV04 B item 1; Gemini risk #5, fps/v67/net/world.gd:728-774 + codec.gd:97-110 at G19).
++## The host sent each joiner the whole world snapshot (T_SNAP) as ONE unreliable packet: ~2.5-6.2 KB at 200 soldiers. ENet cuts an unreliable
++## packet over the MTU into pieces and drops the whole packet when any piece is lost, so at 5 % loss a 5-piece snapshot is lost ~23 % of the
++## time, the joiner's ack falls behind, and once the acked base ages out of the 64-snapshot history the host sends full snapshots (base 0).
++## On: things go into fixed buckets (net id mod buckets). Each bucket is its own delta stream: the host keeps, per joiner, the last snapshot
++## seq the joiner acked FOR THAT BUCKET and encodes the bucket against it (codec.encode_world on the bucket's things only). The bucket bodies
++## are packed into T_SNAPPART datagrams of at most max_bytes; every datagram carries the full snapshot header, so each one is decoded alone.
++## The joiner keeps a history per bucket and acks every bucket's newest seq in T_SNAPACK (sent with each input). A lost datagram only holds
++## back the buckets inside it; the others keep their newer bases.
++## OFF = the old single T_SNAP path, byte for byte. data/v70/snapchunk.json flags.snapchunk_v70 (default ON); env REACH_SNAPCHUNK_V70=on|off
++## wins (=off = red). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/snapchunk.json"
++const T_SNAPPART := 47   ## h->c: u32 seq, u32 tick, u32 host ms, u32 ack_in, u16 own, u8 n, n x (u8 bucket, u32 base seq, u16 len, body)
++const T_SNAPACK := 48    ## c->h: u8 n, n x (u8 bucket, u32 newest seq)
++const HDR := 20          ## type + 4 x u32 + u16 + u8
++const SEC := 7           ## bucket u8 + base u32 + len u16
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++## gauge sensors (host side)
++static var parts_sent := 0
++static var over_parts := 0     ## datagrams over max_bytes (one bucket alone bigger than the limit)
++static var max_dgram := 0
++static var full_buckets := 0   ## bucket bodies sent on base 0 while the bucket had things (the full resend)
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SNAPCHUNK_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("snapchunk_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	parts_sent = 0
++	over_parts = 0
++	max_dgram = 0
++	full_buckets = 0
++
++
++static func nb() -> int:
++	return clampi(int((_data().get("values", {}) as Dictionary).get("buckets", 16)), 1, 255)
++
++
++static func limit() -> int:
++	return maxi(256, int((_data().get("values", {}) as Dictionary).get("max_bytes", 1200)))
++
++
++## one capture -> an Array of nb() dictionaries (bucket k holds the ids with id % nb == k)
++static func split(cur: Dictionary) -> Array:
++	var n := nb()
++	var out: Array = []
++	for k in n:
++		out.append({})
++	for id in cur:
++		(out[int(id) % n] as Dictionary)[id] = cur[id]
++	return out
++
++
++## HOST: one snapshot to every joiner. w = the net world (hist, remotes, session, snap_seq, tick_n, hist_ms); cur = this capture.
++## Returns things sent (for the world's NET-DELTA counter).
++static func host_send(w, cur: Dictionary, nodelta: bool) -> int:
++	var parts: Array = split(cur)
++	w.set_meta("sc_hist_%d" % int(w.snap_seq), parts)
++	var keep := int(w.L.value("hist", 64))
++	if w.has_meta("sc_hist_%d" % (int(w.snap_seq) - keep)):
++		w.remove_meta("sc_hist_%d" % (int(w.snap_seq) - keep))
++	var n := parts.size()
++	var lim := limit()
++	var sent_things := 0
++	var cache: Dictionary = {}   # "k:base" -> [bytes, things]: shared by joiners on the same base
++	for pid in w.remotes:
++		var r: Dictionary = w.remotes[pid]
++		var acked: Dictionary = r.get("sc_acked", {})
++		var secs: Array = []   # [k, base, bytes]
++		for k in n:
++			var base_seq := int(acked.get(k, 0))
++			if nodelta or base_seq == 0 or not w.has_meta("sc_hist_%d" % base_seq):
++				base_seq = 0
++			var key := "%d:%d" % [k, base_seq]
++			if not cache.has(key):
++				var base: Dictionary = {} if base_seq == 0 else (w.get_meta("sc_hist_%d" % base_seq) as Array)[k]
++				var wb := StreamPeerBuffer.new()
++				var wc := []
++				w.C.encode_world(base, parts[k], wb, wc)
++				cache[key] = [wb.data_array, int(wc[0])]
++			if base_seq == 0 and not (parts[k] as Dictionary).is_empty():
++				full_buckets += 1
++			sent_things += int(cache[key][1])
++			secs.append([k, base_seq, cache[key][0]])
++		# pack: fill a datagram while the next section fits; a section bigger than one datagram still goes, alone
++		var i := 0
++		while i < secs.size():
++			var b := StreamPeerBuffer.new()
++			b.put_u8(T_SNAPPART)
++			b.put_u32(int(w.snap_seq))
++			b.put_u32(int(w.tick_n))
++			b.put_u32(int(w.hist_ms[w.snap_seq]))
++			b.put_u32(int(r.last_seq))
++			b.put_u16(int(r.net_id))
++			var cnt_pos := b.get_position()
++			b.put_u8(0)
++			var cnt := 0
++			var size := HDR
++			while i < secs.size():
++				var body: PackedByteArray = secs[i][2]
++				if cnt > 0 and size + SEC + body.size() > lim:
++					break
++				b.put_u8(int(secs[i][0]))
++				b.put_u32(int(secs[i][1]))
++				b.put_u16(body.size())
++				b.put_data(body)
++				size += SEC + body.size()
++				cnt += 1
++				i += 1
++			var end := b.get_position()
++			b.seek(cnt_pos)
++			b.put_u8(cnt)
++			b.seek(end)
++			parts_sent += 1
++			max_dgram = maxi(max_dgram, b.data_array.size())
++			if b.data_array.size() > lim:
++				over_parts += 1
++			w.session.send(int(pid), b.data_array, w.S.CH_SNAP, false)
++	return sent_things
++
++
++## HOST: a joiner's per-bucket acks
++static func host_ack(w, rm: Dictionary, r) -> void:
++	var cnt: int = r.count_u8(5, 255)
++	if not r.ok:
++		return
++	var acked: Dictionary = rm.get("sc_acked", {})
++	var got: Array = []
++	for i in cnt:
++		got.append([r.u8(), r.u32()])
++	if not r.ok:
++		return
++	for g in got:
++		var k := int(g[0])
++		var s := int(g[1])
++		if s > int(acked.get(k, 0)) and s <= int(w.snap_seq) and w.has_meta("sc_hist_%d" % s):
++			acked[k] = s
++	rm["sc_acked"] = acked
++
++
++## JOINER: one T_SNAPPART. Each section is decoded on its own bucket's base; a section older than its bucket's newest is skipped.
++## Returns [seq, tick, host ms, ack_in, own, Array of [bucket world, bucket base, bucket]] or [] when the header is short.
++static func client_part(w, r) -> Array:
++	var seq: int = r.u32()
++	var srv_tick: int = r.u32()
++	var srv_ms: int = r.u32()
++	var ack_in: int = r.u32()
++	var own: int = r.u16()
++	var cnt: int = r.count_u8(SEC, 255)
++	if not r.ok:
++		return []
++	var bh: Dictionary = w.get_meta("sc_bh", {})     # bucket -> {seq: world}
++	var latest: Dictionary = w.get_meta("sc_latest", {})   # bucket -> newest seq
++	var out: Array = []
++	var keep := int(w.L.value("hist", 64))
++	for i in cnt:
++		var k: int = r.u8()
++		var base_seq: int = r.u32()
++		var ln: int = r.u16()
++		if not r.ok or ln > r.b.get_available_bytes():
++			break
++		var body: PackedByteArray = r.b.get_data(ln)[1]
++		if seq <= int(latest.get(k, 0)):
++			continue
++		var hk: Dictionary = bh.get(k, {})
++		var base: Dictionary = {}
++		if base_seq != 0:
++			if not hk.has(base_seq):
++				continue
++			base = hk[base_seq]
++		var sb := StreamPeerBuffer.new()
++		sb.data_array = body
++		var bw: Dictionary = w.C.decode_world(base, sb)
++		if bw.has("__broken"):
++			continue
++		hk[seq] = bw
++		for s in hk.keys():
++			if int(s) < seq - keep:
++				hk.erase(s)
++		bh[k] = hk
++		latest[k] = seq
++		out.append([bw, base, k])
++	w.set_meta("sc_bh", bh)
++	w.set_meta("sc_latest", latest)
++	return [seq, srv_tick, srv_ms, ack_in, own, out]
++
++
++## JOINER: every bucket's newest seq (sent with each input once a part came in)
++static func client_ack(w) -> PackedByteArray:
++	var latest: Dictionary = w.get_meta("sc_latest", {})
++	if latest.is_empty():
++		return PackedByteArray()
++	var b := StreamPeerBuffer.new()
++	b.put_u8(T_SNAPACK)
++	b.put_u8(mini(latest.size(), 255))
++	var i := 0
++	for k in latest:
++		if i >= 255:
++			break
++		b.put_u8(int(k))
++		b.put_u32(int(latest[k]))
++		i += 1
++	return b.data_array
++
++
++static func client_reset(w) -> void:
++	for m in ["sc_bh", "sc_latest"]:
++		if w.has_meta(m):
++			w.remove_meta(m)
+diff --git a/tests/v70seatconfirm/g_seatconfirm.gd b/tests/v70seatconfirm/g_seatconfirm.gd
+new file mode 100644
+index 00000000..3c4cdbfe
+--- /dev/null
++++ b/tests/v70seatconfirm/g_seatconfirm.gd
+@@ -0,0 +1,119 @@
++extends SceneTree
++## V70 SEATCONFIRM gauge (seatconfirm_v70, CRV04 B extra; Gemini risk #7). Run: godot --headless --path . -s res://tests/v70seatconfirm/g_seatconfirm.gd [-- red]
++## The REAL vehnet.gd joiner tick (_join_tick) and seat answer (_join_ack) on stand-ins: a RigidBody3D craft (driver seat) in the vehicle table,
++## a possession that sits the joiner in it, and a session that catches every packet. The pilot holds "up" from the first tick: each tick the
++## joiner owns the craft (vn.own == its index) it climbs 0.5 m (the local lift). The host answers the seat claim 6 ticks (100 ms) later.
++##   W1 WAIT  6 ticks before the answer: the joiner does not own the craft, sends 0 drive states, the craft climbs 0 m
++##   W2 YES   the host says yes: the next tick the joiner owns it and drive states go out
++##   W3 NO    stand up, board again, the host says no (someone else won the seat): the joiner is put out with the craft still at its
++##            boarding height (climb 0 m before the refusal)
++## Red (-- red: seatconfirm off): W1 and W3 FAIL (owns it at once, climbs 3 m, dumped mid-air). Verdict "SEATCONFIRM PASS|FAIL bad=<n>".
++## Fiction: a video game.
++const SCF := preload("res://fps/v70/seatconfirm/seatconfirm.gd")
++const SESSION := "extends Node\nvar out: Array = []\nvar role := \"join\"\nvar my_id := 2\nvar roster := {}\nfunc send(to, bytes, ch, rel):\n\tout.append(bytes)\n\treturn true\nfunc rtt_ms(p := 1):\n\treturn 20.0\n"
++const POS := "extends Node\nvar mode := \"ON_FOOT\"\nvar seat = null\nvar message := \"\"\nvar outs := 0\nfunc exit_vehicle():\n\touts += 1\n\tmode = \"ON_FOOT\"\n\tseat = null\n\treturn true\nfunc release():\n\touts += 1\n\tmode = \"ON_FOOT\"\n\tseat = null\n"
++const GAME := "extends Node\nvar vehicles: Array = []\nvar possession\nvar player\n"
++const CRAFT := "extends RigidBody3D\nvar role := \"driver\"\nvar occupied := false\n"
++const WORLD := "extends Node\nvar clock_off := INF\n"
++var bad := 0
++
++
++func _mk(src: String):
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g.new()
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("SEATCONFIRM %-7s %s  %s" % [n, "ok  " if ok else "FAIL", what])
++
++
++func _drives(ses) -> int:
++	var n := 0
++	for b in ses.out:
++		if (b as PackedByteArray)[0] == load("res://fps/v67/vehnet/vehnet.gd").T_VDRIVE:
++			n += 1
++	return n
++
++
++func _initialize() -> void:
++	var red := "red" in OS.get_cmdline_user_args()
++	SCF.override = 0 if red else 1
++	_go.call_deferred()
++
++
++func _ack(vn, ok: bool) -> void:
++	var b := StreamPeerBuffer.new()
++	b.put_u32(int(vn.req_id))
++	b.put_u8(1 if ok else 0)
++	b.put_utf8_string("" if ok else "Seat taken")
++	b.seek(0)
++	vn._join_ack(b)
++
++
++## n ticks of the joiner; the pilot lifts while it owns the craft
++func _ticks(vn, craft, n: int) -> float:
++	var climbed := 0.0
++	for i in n:
++		await physics_frame
++		vn._join_tick(1.0 / 60.0)
++		if int(vn.own) == 0 and not craft.freeze:
++			craft.position.y += 0.5
++			climbed += 0.5
++	return climbed
++
++
++func _go() -> void:
++	var boot = load("res://fps/v67/net/boot.gd")
++	var wd = _mk(WORLD)
++	get_root().add_child(wd)
++	boot.world = wd
++	var game = _mk(GAME)
++	get_root().add_child(game)
++	game.player = Node3D.new()
++	game.add_child(game.player)
++	game.possession = _mk(POS)
++	game.add_child(game.possession)
++	var craft = _mk(CRAFT)
++	craft.gravity_scale = 0.0
++	game.add_child(craft)
++	craft.position = Vector3(0, 2, 0)
++	game.vehicles = [craft]
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").new()
++	vn.game = game
++	vn.session = _mk(SESSION)
++	get_root().add_child(vn.session)
++	vn.list = [craft]
++	vn._kinematic(craft, true)
++	# W1: board
++	game.possession.mode = "VEHICLE"
++	game.possession.seat = craft
++	craft.occupied = true
++	var up: float = await _ticks(vn, craft, 6)
++	var d1 := _drives(vn.session)
++	_row("W1 WAIT", int(vn.own) == -1 and d1 == 0 and up == 0.0, "before the host's answer: own %d, drive states %d, climbed %.1f m (want -1, 0, 0)" % [int(vn.own), d1, up])
++	# W2: yes
++	_ack(vn, true)
++	vn.session.out.clear()
++	await _ticks(vn, craft, 2)
++	var d2 := _drives(vn.session)
++	_row("W2 YES", int(vn.own) == 0 and d2 > 0, "after the yes: own %d, drive states %d" % [int(vn.own), d2])
++	# W3: stand up, board again, the host says no
++	game.possession.mode = "ON_FOOT"
++	game.possession.seat = null
++	await _ticks(vn, craft, 2)
++	vn._kinematic(craft, true)
++	craft.position = Vector3(0, 2, 0)
++	game.possession.mode = "VEHICLE"
++	game.possession.seat = craft
++	var outs0 := int(game.possession.outs)
++	var up3: float = await _ticks(vn, craft, 6)
++	_ack(vn, false)
++	var y_out: float = craft.position.y
++	_row("W3 NO", int(game.possession.outs) > outs0 and up3 == 0.0 and absf(y_out - 2.0) < 0.01, "refused: put out %s, climbed %.1f m before the refusal, craft at y %.2f (board 2.00)" % [str(int(game.possession.outs) > outs0), up3, y_out])
++	print("SEATCONFIRM waits %d ticks" % SCF.waits)
++	print("SEATCONFIRM %s bad=%d" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)
+diff --git a/tests/v70snapchunk/g_snapchunk.gd b/tests/v70snapchunk/g_snapchunk.gd
+new file mode 100644
+index 00000000..75695a78
+--- /dev/null
++++ b/tests/v70snapchunk/g_snapchunk.gd
+@@ -0,0 +1,220 @@
++extends SceneTree
++## V70 SNAPCHUNK gauge (snapchunk_v70, CRV04 B item 1). Run: godot --headless --path . -s res://tests/v70snapchunk/g_snapchunk.gd [-- red]
++## One process, two REAL net worlds (fps/v67/net/world.gd): a host (role host, _host_snapshot) with 200 stand-in soldiers that walk, take
++## damage and churn (5 die + 5 spawn every 2 s), and a joiner (role join, _on_packet). A stand-in session catches every datagram; the link
++## loses each datagram with p = 1 - (1 - LOSS)^ceil(bytes / 1200) (ENet cuts an unreliable packet into ~1,200 B pieces and drops the whole
++## packet when one piece is lost) and brings the joiner's acks back 3 snapshots later (150 ms round trip). 60 s of 20 Hz snapshots per arm.
++## Rows (ON):
++##   SC1 MTU        largest snapshot datagram <= 1,200 B
++##   SC2 TRUTH      after the run (2 s clean tail) the joiner's world == the host's last capture, every thing
++##   SC3 FRESH      at 5 % loss, things whose joiner record is > 3 snapshots old, averaged over the run: <= the off arm's
++##   SC4 OUTAGE     a 4 s total outage (longer than the 64-snapshot history): after it, the joiner is whole again within 1 s
++## Also printed (measured, no pass line): full resends per minute (off: T_SNAP on base 0; on: bucket bodies on base 0, / buckets), bytes/s,
++## host send ms per snapshot (median), snapshot loss %.
++## Red (-- red: snapchunk off): SC1 FAIL. Verdict "SNAPCHUNK PASS|FAIL bad=<n>". Fiction: a video game.
++const SC := preload("res://fps/v70/snapchunk/snapchunk.gd")
++const W := "res://fps/v67/net/world.gd"
++const SESSION := "extends Node\nvar out: Array = []\nvar roster := {}\nvar my_id := 1\nvar my_name := \"H\"\nvar is_started := true\nvar wide := {}\nfunc send(to, bytes, ch, rel):\n\tout.append([to, bytes, rel])\n\treturn true\nfunc rtt_ms(p := 1):\n\treturn 100.0\n"
++const SOLDIER := "extends Node3D\nvar alive := true\nvar hp := 100.0\nvar shield := 0.0\nvar velocity := Vector3.ZERO\nvar crouch := 0.0\nvar trigger := false\nvar type_id := \"grunt\"\nvar team := \"amalgam\"\nvar squad := \"a\"\nvar gun_id := \"plasma\"\n"
++const GAME := "extends Node\nvar player\nvar soldiers\nvar vehicles: Array = []\nvar possession = null\n"
++const DIR := "extends Node\nvar soldiers: Array = []\n"
++const PLAYER := "extends CharacterBody3D\nvar eye := Node3D.new()\nvar crouched := false\nfunc _init():\n\tadd_child(eye)\n"
++const PROXY := "extends Node\nvar by_id := {}\nvar got := 0\nfunc note_state(a, b):\n\tby_id[a] = b\n\tgot += 1\nfunc note_spawn(a, b):\n\tpass\nfunc note_despawn(a):\n\tby_id.erase(a)\n"
++const LOSS := 0.05
++const N := 200
++var bad := 0
++var red := false
++
++
++func _initialize() -> void:
++	red = "red" in OS.get_cmdline_user_args()
++	_go.call_deferred()
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("SNAPCHUNK %-8s %s  %s" % [n, "ok  " if ok else "FAIL", what])
++
++
++func _mk(src: String):
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g.new()
++
++
++func _ack_bytes(jw, chunk: bool) -> Array:   # [type, bytes]
++	if chunk:
++		var a: PackedByteArray = SC.client_ack(jw)
++		return [] if a.is_empty() else [48, a]
++	return [0, int(jw.c_acked)]
++
++
++func _arm(chunk: bool, seed_v: int, outage: bool) -> Dictionary:
++	SC.reset()
++	SC.override = 1 if chunk else 0
++	var rng := RandomNumberGenerator.new()
++	rng.seed = seed_v
++	var game = _mk(GAME)
++	get_root().add_child(game)
++	game.player = _mk(PLAYER)
++	game.add_child(game.player)
++	game.soldiers = _mk(DIR)
++	game.add_child(game.soldiers)
++	for i in N:
++		var s = _mk(SOLDIER)
++		game.add_child(s)
++		s.position = Vector3(rng.randf_range(-300, 300), 0, rng.randf_range(-300, 300))
++		game.soldiers.soldiers.append(s)
++	var hw = load(W).new()
++	hw.role = "host"
++	hw.game = game
++	hw.session = _mk(SESSION)
++	hw.tick_n = 1
++	hw.remotes = {2: {"name": "F", "net_id": 2, "body": null, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 100.0, "hit_t": [], "frozen": false}}
++	var jw = load(W).new()
++	jw.role = "join"
++	jw.session = _mk(SESSION)
++	jw.cw = _mk(PROXY)
++	var acks: Array = []   # [due snapshot, payload]
++	var stale_sum := 0.0
++	var samples := 0
++	var lost := 0
++	var dgrams := 0
++	var bytes := 0
++	var full_snaps := 0
++	var maxd := 0
++	var cost: Array = []
++	var seen_at: Dictionary = {}   # nid -> snapshot seq of the joiner's newest record of it
++	var total := 60 * 20
++	var tail := 2 * 20
++	var out_from := -1
++	var out_to := -1
++	if outage:
++		out_from = 10 * 20
++		out_to = 14 * 20
++	var whole_after := -1
++	for f in total + tail:
++		# the fight moves: everyone walks, some take hits, churn every 2 s
++		for s in game.soldiers.soldiers:
++			s.position += Vector3(rng.randf_range(-0.4, 0.4), 0, rng.randf_range(-0.4, 0.4))
++			s.rotation.y = fmod(s.rotation.y + 0.05, TAU)
++			s.velocity = Vector3(rng.randf_range(-4, 4), 0, rng.randf_range(-4, 4))
++			if rng.randf() < 0.02:
++				s.hp = maxf(1.0, s.hp - 10.0)
++		if f % 40 == 0 and f > 0 and f < total:
++			for i in 5:
++				var old = game.soldiers.soldiers.pop_front()
++				old.queue_free()
++				var s = _mk(SOLDIER)
++				game.add_child(s)
++				s.position = Vector3(rng.randf_range(-300, 300), 0, rng.randf_range(-300, 300))
++				game.soldiers.soldiers.append(s)
++		hw.session.out.clear()
++		var t0 := Time.get_ticks_usec()
++		hw._host_snapshot()
++		cost.append(float(Time.get_ticks_usec() - t0) / 1000.0)
++		var clean := f >= total
++		for o in hw.session.out:
++			var by: PackedByteArray = o[1]
++			if bool(o[2]):   # reliable (spawn / despawn): always lands
++				var rb := StreamPeerBuffer.new()
++				rb.data_array = by
++				jw._on_packet(1, by[0], rb)
++				continue
++			dgrams += 1
++			bytes += by.size()
++			maxd = maxi(maxd, by.size())
++			if by[0] == 40:
++				var hb := StreamPeerBuffer.new()
++				hb.data_array = by
++				hb.seek(5)
++				if hb.get_u32() == 0:
++					full_snaps += 1
++			var p_lose := 1.0 - pow(1.0 - LOSS, ceil(float(by.size()) / 1200.0))
++			if (f >= out_from and f < out_to) or (not clean and rng.randf() < p_lose):
++				lost += 1
++				continue
++			var b := StreamPeerBuffer.new()
++			b.data_array = by
++			jw._on_packet(1, by[0], b)
++		# what the joiner holds now: per thing, its newest record seq
++		var latest: Dictionary = jw.get_meta("sc_latest", {}) if chunk else {}
++		var nbk := SC.nb()
++		var live := 0
++		var stale := 0
++		for s in game.soldiers.soldiers:
++			var nid: int = hw.ids.get(s.get_instance_id(), 0)
++			if nid == 0:
++				continue
++			live += 1
++			var sq: int = int(latest.get(nid % nbk, 0)) if chunk else int(jw.c_latest)
++			if hw.snap_seq - sq > 3:
++				stale += 1
++		if f < total and f > 40:
++			stale_sum += float(stale) / float(maxi(1, live))
++			samples += 1
++		if outage and f >= out_to and whole_after < 0 and stale == 0:
++			whole_after = f - out_to
++		# acks come back 3 snapshots later (small packets: 5 % loss each)
++		var a := _ack_bytes(jw, chunk)
++		if not a.is_empty() and (clean or rng.randf() >= LOSS) and not (f >= out_from and f < out_to):
++			acks.append([f + 3, a])
++		while not acks.is_empty() and int(acks[0][0]) <= f:
++			var x: Array = acks.pop_front()[1]
++			if int(x[0]) == 48:
++				var ab := StreamPeerBuffer.new()
++				ab.data_array = x[1]
++				hw._on_packet(2, 48, ab)
++			else:
++				var rm: Dictionary = hw.remotes[2]
++				if int(x[1]) > int(rm.acked) and hw.hist.has(int(x[1])):
++					rm.acked = int(x[1])
++	# SC2 truth: the joiner's world of every thing == the host's last capture
++	var cur: Dictionary = hw._capture()
++	var mism := 0
++	var jworld: Dictionary = {}
++	if chunk:
++		var bh: Dictionary = jw.get_meta("sc_bh", {})
++		var latest2: Dictionary = jw.get_meta("sc_latest", {})
++		for k in latest2:
++			var d: Dictionary = (bh[k] as Dictionary)[latest2[k]]
++			for id in d:
++				jworld[id] = d[id]
++	else:
++		jworld = jw.c_hist.get(jw.c_latest, {})
++	for id in cur:
++		if not jworld.has(id) or jworld[id] != cur[id]:
++			mism += 1
++	for id in jworld:
++		if not cur.has(id):
++			mism += 1
++	cost.sort()
++	var res := {"max": maxd, "stale": stale_sum / maxf(1.0, float(samples)), "lost_pct": 100.0 * float(lost) / maxf(1.0, float(dgrams)),
++		"full_min": (float(SC.full_buckets) / float(SC.nb()) if chunk else float(full_snaps)) / float(total + tail) * 1200.0, "Bps": float(bytes) / (float(total + tail) / 20.0),
++		"cost_med": cost[cost.size() / 2], "mism": mism, "things": cur.size(), "whole_after": whole_after, "over": SC.over_parts}
++	hw.session.free()
++	jw.session.free()
++	hw.free()
++	jw.cw.free()
++	jw.free()
++	game.free()
++	return res
++
++
++func _go() -> void:
++	OS.set_environment("REACH_REMOTEWATCH_V70", "off")
++	var on := not red
++	var a := await _arm(on, 7, false)
++	var b := await _arm(not on, 7, false)
++	print("SNAPCHUNK arm %s: max dgram %d B (over %d)  stale things %.2f %%  datagram loss %.1f %%  full resends %.2f /min  %.0f B/s  host send %.3f ms  joiner mismatches %d/%d" % ["ON" if on else "OFF", a.max, a.over, a.stale * 100.0, a.lost_pct, a.full_min, a.Bps, a.cost_med, a.mism, a.things])
++	print("SNAPCHUNK arm %s: max dgram %d B  stale things %.2f %%  datagram loss %.1f %%  full resends %.2f /min  %.0f B/s  host send %.3f ms  joiner mismatches %d/%d" % ["OFF" if on else "ON", b.max, b.stale * 100.0, b.lost_pct, b.full_min, b.Bps, b.cost_med, b.mism, b.things])
++	var c := await _arm(on, 11, true)
++	print("SNAPCHUNK outage arm %s: whole again %d snapshots after a 4 s outage, full resends %.2f /min" % ["ON" if on else "OFF", c.whole_after, c.full_min])
++	_row("SC1 MTU", a.max > 0 and a.max <= 1200, "largest snapshot datagram %d B (<= 1200)" % a.max)
++	_row("SC2 TRUTH", a.mism == 0, "joiner world vs host after a clean tail: %d of %d differ" % [a.mism, a.things])
++	_row("SC3 FRESH", a.stale <= b.stale + 0.0001, "things > 3 snapshots old %.2f %% vs other arm %.2f %%" % [a.stale * 100.0, b.stale * 100.0])
++	_row("SC4 OUTAGE", c.whole_after >= 0 and c.whole_after <= 20, "whole again %d snapshots after the outage (<= 20)" % c.whole_after)
++	print("SNAPCHUNK %s bad=%d" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)

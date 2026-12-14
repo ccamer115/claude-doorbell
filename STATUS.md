@@ -32,3 +32,4 @@
 12:55Z 14 Dec Q14 batch 1 DONE: marinelan_v70 ON (joiner Marine buy through the host), diff 62a770e1 on main 3b73c817, gauge 9/9 + real LAN pair PASS, reds FAIL; to_claude1/CRV17C/Q14/
 12:53Z RED R10 briefs: a-skn01 nearly ready (3 checks), a-redo6 outline (inputs asked): to_claude1/CRV17C/RED/R10/briefs/.
 12:58Z RED R10 briefs FINAL: a-redo6 CLOSED (approved 9-10 Dec; rim tunnels name-or-drop), a-skn01 RESUME paste ready (Cicada then Dragonfly, no Spirit): to_claude1/CRV17C/RED/R10/briefs/.
+13:04Z J-20261214-47 CRV04 B NETWIRE DONE (diff 273cf0bd, snapchunk_v70 + seatconfirm_v70 ON; PC timing row owed for snapchunk): to_claude1/CRV17C/CRV04/B/.
