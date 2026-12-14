@@ -1,0 +1,229 @@
+diff -ruN a/data/v70/caps.json b/data/v70/caps.json
+--- a/data/v70/caps.json	1970-01-01 00:00:00.000000000 +0000
++++ b/data/v70/caps.json	2026-12-14 16:52:28.071092771 +0000
+@@ -0,0 +1,10 @@
++{
++ "_comment": "V70 CAPS (R3_17 HOSTMEM follow-up, Claude2 cloud, 14 Dec 2026): squad_v58 tracks keeps the newest tracks_keep rows (only test plots read it); surv _stale_mark erases entries of FREED soldiers every stale_prune_s (a freed id never comes back, so the stale check answers the same). effects particles is already capped (MAX_PARTICLES 1100). Reader fps/v70/caps/caps.gd. DEFAULT ON. PLAY_SAFE: set REACH_CAPS_V70=off. Gauge tests/v70caps/g_caps.gd (red: -- off). Fiction: a video game.",
++ "flags": {
++  "caps_v70": true
++ },
++ "values": {
++  "tracks_keep": 20000,
++  "stale_prune_s": 10.0
++ }
++}
+diff -ruN a/fps/v58/squad_v58.gd b/fps/v58/squad_v58.gd
+--- a/fps/v58/squad_v58.gd	2026-12-14 16:52:28.016964377 +0000
++++ b/fps/v58/squad_v58.gd	2026-12-14 16:52:28.027125936 +0000
+@@ -437,6 +437,7 @@
+ 				continue
+ 			tracks.append({"t": d.clock, "sid": int(id), "p": s.global_position, "mode": mode, "state": String(s.brain.state) if s.brain != null else "",
+ 				"riding": CrewV58.riding(s), "leader": int(id) == lid, "alive": bool(s.alive)})
++		load("res://fps/v70/caps/caps.gd").trim_tracks(tracks)   # V70 CAPS (caps_v70, R3_17): keep the newest tracks_keep rows (off: grows all match)
+ 
+ 
+ func _maybe_spawn() -> void:
+diff -ruN a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+--- a/fps/v67/survival/surv.gd	2026-12-14 16:52:28.044964378 +0000
++++ b/fps/v67/survival/surv.gd	2026-12-14 16:52:28.050160771 +0000
+@@ -416,6 +416,7 @@
+ 	var stale_on: bool = load("res://fps/v70/crv/crv.gd").on("crv17c_f1_stalecap")   # CRV17C F1 (crv17c_f1_stalecap): a stuck far soldier stops holding the waves (off: every live one counts)
+ 	var eyes: Array = _player_points() if stale_on else []
+ 	var stale := 0
++	_stale_prune_at = load("res://fps/v70/caps/caps.gd").prune_marks(_stale_mark, clock, _stale_prune_at)   # V70 CAPS (caps_v70, R3_17): erase marks of freed soldiers (off: never)
+ 	for s in d.soldiers:
+ 		if is_instance_valid(s) and s.alive and String(s.team) == "cov":
+ 			if stale_on and _stale(s, eyes) and stale < int(val("stale_max", 20)):   # at most stale_max uncounted: the live total stays within cap + stale_max (perf)
+@@ -434,6 +435,7 @@
+ ## so one wedged squad cannot hold every later ship at the Spire for the rest of the run. At most stale_max (20) go uncounted, so the live
+ ## total stays within cap_alive + 20 (perf). Values (data values, defaults here): stale_s 90, stale_move_m 3, stale_far_m 250, stale_max 20.
+ var _stale_mark := {}   ## soldier instance id -> [last position that counted as movement, run clock then]
++var _stale_prune_at := -1.0e9   ## V70 CAPS: run clock of the last freed-soldier prune of _stale_mark
+ 
+ 
+ func _stale(s: Node3D, eyes: Array) -> bool:
+diff -ruN a/fps/v70/caps/caps.gd b/fps/v70/caps/caps.gd
+--- a/fps/v70/caps/caps.gd	1970-01-01 00:00:00.000000000 +0000
++++ b/fps/v70/caps/caps.gd	2026-12-14 16:52:28.059096131 +0000
+@@ -0,0 +1,81 @@
++## V70 CAPS (caps_v70, R3_17 HOSTMEM follow-up, Claude2 cloud, 14 Dec 2026). Two slow host memory growers found by the R3_17 deep scan
++## (tests/v70pairsoak/ps_soak.gd PS_MEMSCAN=2) in a 10-minute host + joiner survival run, after sharecap_v70 fixed the big one:
++##  1. squad_v58.gd tracks: one row per squad member every 0.25 s for the Rule 11 path plots, cleared only when the squad respawns
++##     (+39,528 rows in 8 min on the cloud host). Only test harnesses read it (tests/v58/test_squad.gd, tests/v59/test_feelb2.gd,
++##     tests/v61/look2_lib.gd), and only their short scenario rounds. On: the list keeps the newest tracks_keep rows (20,000 = 83 min
++##     of a 4-man squad); it is trimmed in one slice when it passes tracks_keep * 1.25, so the cost is amortised.
++##  2. surv.gd _stale_mark: soldier instance id -> [position, clock] for the CRV17C F1 stale check, one entry per Amalgam soldier ever
++##     seen alive, never erased (+774 in 8 min). On: every stale_prune_s of run clock, entries whose soldier object was FREED are erased.
++##     A freed object's id never comes back (Godot object ids carry a sequence), so no lookup can ever hit an erased entry again:
++##     the stale check answers exactly as before.
++## Checked and NOT capped (bounded already): effects.gd particles (hard MAX_PARTICLES 1100, pop_front; the scan counted dict keys too),
++## effects.gd history (erased when the craft or trail ends).
++## OFF = exactly the old code. Default ON in data/v70/caps.json; env REACH_CAPS_V70=on|off wins (PLAY_SAFE: off).
++## Gauge tests/v70caps/g_caps.gd (red: -- off). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/caps.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _cfg := {}
++static var stats := {"tracks_trims": 0, "tracks_dropped": 0, "marks_prunes": 0, "marks_dropped": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_CAPS_V70").strip_edges().to_lower()
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_cfg = (d.get("values", {}) as Dictionary) if d is Dictionary else {}
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("caps_v70", false)) else 0
++	return _v == 1
++
++
++static func val(key: String, dflt):
++	on()
++	return _cfg.get(key, dflt)
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	for k in stats:
++		stats[k] = 0
++
++
++## squad_v58.gd, right after a tracks row batch is appended: keep the newest tracks_keep rows (off: the list grows for the whole match)
++static func trim_tracks(tracks: Array) -> void:
++	if not on():
++		return
++	var keep: int = maxi(1, int(val("tracks_keep", 20000)))
++	if tracks.size() <= keep + keep / 4:
++		return
++	var drop: int = tracks.size() - keep
++	var kept: Array = tracks.slice(drop)
++	tracks.clear()
++	tracks.append_array(kept)
++	stats.tracks_trims = int(stats.tracks_trims) + 1
++	stats.tracks_dropped = int(stats.tracks_dropped) + drop
++
++
++## surv.gd, once per cap pass: erase stale marks of FREED soldiers, at most once every stale_prune_s of run clock (off: never erased)
++static func prune_marks(marks: Dictionary, clock: float, last: float) -> float:
++	if not on():
++		return last
++	if clock - last < float(val("stale_prune_s", 10.0)) and clock >= last:
++		return last
++	var gone: Array = []
++	for id in marks:
++		if not is_instance_id_valid(int(id)):
++			gone.append(id)
++	for id in gone:
++		marks.erase(id)
++	stats.marks_prunes = int(stats.marks_prunes) + 1
++	stats.marks_dropped = int(stats.marks_dropped) + gone.size()
++	return clock
+diff -ruN a/tests/v70caps/caps_pair.sh b/tests/v70caps/caps_pair.sh
+--- a/tests/v70caps/caps_pair.sh	1970-01-01 00:00:00.000000000 +0000
++++ b/tests/v70caps/caps_pair.sh	2026-12-14 16:52:28.098004530 +0000
+@@ -0,0 +1,22 @@
++#!/usr/bin/env bash
++# caps_pair.sh <on|off> <port>: V70 CAPS A/B, host + 1 steady joiner on 127.0.0.1, survival (SURVIVAL_JOIN.bat env), 600 s of fight,
++# MEMORY_STATIC every 20 s (PSH LEAK mem_mb) and the deep scan every 120 s (PSH DEEP: squad_v58.gd.tracks, surv.gd._stale_mark).
++# Both arms sharecap_v70 ON; the arm sets REACH_CAPS_V70. GODOT=path. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++arm="$1"; port="$2"
++G="${GODOT:?GODOT=path}"; O=logs/caps_$arm; rm -rf $O; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++export REACH_STRIKE_V69=on REACH_SHARECAP_V70=on REACH_CAPS_V70=$arm
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++F='^PS|SCRIPT ERROR'
++run() { local nm=$1; shift; ( export "$@"; exec timeout 1500 "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> "$O/$nm.txt" & }
++run host PS_ROLE=host PS_HOST_ROSTER=2 PS_MEMSCAN=2 PS_FIGHT_S=${PS_FIGHT_S:-600} REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++for i in $(seq 1 900); do grep -q "PSH loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++run A PS_ROLE=A REACH_SETTINGS_DIR=$sd/a REACH_SAVES_ROOT_V53=$sd/as REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port REACH_NET_NAME_V67=FriendA PS_PLAN=rifle,grenade,rifle,rifle,grenade,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle
++for i in $(seq 1 1500); do grep -q "PSH SUM" $O/host.txt 2>/dev/null && break; sleep 1; done
++sleep 10; pkill -f "REACH_NET_PORT_V67=$port" 2>/dev/null
++echo "CAPSPAIR $arm done $(date -u +%H:%M:%S)"
+diff -ruN a/tests/v70caps/g_caps.gd b/tests/v70caps/g_caps.gd
+--- a/tests/v70caps/g_caps.gd	1970-01-01 00:00:00.000000000 +0000
++++ b/tests/v70caps/g_caps.gd	2026-12-14 16:52:28.083055016 +0000
+@@ -0,0 +1,70 @@
++## V70 CAPS gauge (R3_17 HOSTMEM follow-up). godot --headless --path . --script res://tests/v70caps/g_caps.gd [-- off]
++## Rows: T1 a 30,000-row tracks list is trimmed to the newest 20,000 (oldest row kept = row 10,000); T2 a list under the trim line
++## (24,000) is untouched; T3 squad_v58.gd calls trim_tracks after each row batch; M1 the stale marks of FREED soldiers are erased, a
++## live one is kept; M2 the real surv.gd _stale answers the same 400-step sequence for a live soldier with the prune running every
++## step as with no prune (F1 behaviour identical); M3 surv.gd calls prune_marks in the cap pass. Red: -- off (T1 keeps 30,000, M1 keeps
++## the freed marks). Fiction: a video game. Test code only.
++extends SceneTree
++const Caps := preload("res://fps/v70/caps/caps.gd")
++var bad := 0
++
++func row(name: String, ok: bool, detail: String) -> void:
++	print("CAPS %-66s %s  %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		bad += 1
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _run() -> void:
++	await process_frame
++	var off := "off" in OS.get_cmdline_user_args()
++	Caps.override = 0 if off else 1
++	var tr: Array = []
++	for i in 30000:
++		tr.append({"t": float(i) * 0.25, "sid": i % 4})
++	Caps.trim_tracks(tr)
++	row("T1 tracks: 30,000 rows trimmed to the newest 20,000", tr.size() == 20000 and float(tr[0].t) == 2500.0 and float(tr[-1].t) == 29999 * 0.25,
++		"size %d (want 20000), first t %.2f (want 2500.00)" % [tr.size(), float(tr[0].t)])
++	var tr2: Array = []
++	for i in 24000:
++		tr2.append({"t": float(i)})
++	Caps.trim_tracks(tr2)
++	row("T2 tracks under the trim line (24,000 <= 25,000) untouched", tr2.size() == 24000 and float(tr2[0].t) == 0.0, "size %d" % tr2.size())
++	var src := FileAccess.get_file_as_string("res://fps/v58/squad_v58.gd")
++	row("T3 squad_v58.gd trims after each tracks batch", src.contains("caps.gd\").trim_tracks(tracks)"), "")
++	var live := Node3D.new()
++	var dead := Node3D.new()
++	var dead_id := dead.get_instance_id()
++	dead.free()
++	var marks := {live.get_instance_id(): [Vector3.ZERO, 1.0], dead_id: [Vector3.ONE, 2.0]}
++	Caps.prune_marks(marks, 100.0, -1.0e9)
++	row("M1 marks: freed soldier erased, live one kept", marks.size() == 1 and marks.has(live.get_instance_id()), "left %d (want 1), freed kept %s" % [marks.size(), str(marks.has(dead_id))])
++	var answers := []
++	for arm in [0, 1]:
++		var sv = load("res://fps/v67/survival/surv.gd").new()
++		var s := Node3D.new()
++		get_root().add_child(s)
++		await process_frame
++		var out := ""
++		for k in 400:
++			sv.clock = float(k)
++			s.position = Vector3(0, 0, 0) if (k / 120) % 2 == 0 else Vector3(10, 0, 0)
++			if arm == 1:
++				for j in 5:   # freed neighbours come and go
++					var g := Node3D.new()
++					sv._stale_mark[g.get_instance_id()] = [Vector3.ZERO, 0.0]
++					g.free()
++				sv._stale_prune_at = Caps.prune_marks(sv._stale_mark, sv.clock, -1.0e9)
++			out += "1" if sv._stale(s, [Vector3(1000, 0, 0)]) else "0"
++		answers.append(out)
++		s.queue_free()
++		if sv is Node:
++			sv.free()
++	row("M2 surv._stale answers identical with the prune every step (400 steps)", answers[0] == answers[1] and answers[0].contains("1"),
++		"no prune %d stale answers, prune %d, same %s" % [answers[0].count("1"), answers[1].count("1"), str(answers[0] == answers[1])])
++	var ss := FileAccess.get_file_as_string("res://fps/v67/survival/surv.gd")
++	row("M3 surv.gd prunes _stale_mark in the cap pass", ss.contains("caps.gd\").prune_marks(_stale_mark, clock, _stale_prune_at)"), "")
++	live.free()
++	print("CAPS RESULT %s (%d bad, arm %s, stats %s)" % ["PASS" if bad == 0 else "FAIL", bad, "off" if off else "on", str(Caps.stats)])
++	quit(0 if bad == 0 else 1)

@@ -1,0 +1,198 @@
+diff -ruN a/tests/v70memwhy/mem_why.gd b/tests/v70memwhy/mem_why.gd
+--- a/tests/v70memwhy/mem_why.gd	1970-01-01 00:00:00.000000000 +0000
++++ b/tests/v70memwhy/mem_why.gd	2026-12-14 17:04:38.452087388 +0000
+@@ -0,0 +1,194 @@
++## V70 MEMWHY probe (R3_17 residual item 3): why does the PC build sit at ~2.27 GB static after load when the cloud shows ~800 MB?
++## Boots the desert game (v66_desert_play_medium env + whatever REACH_* env is set, e.g. SURVIVAL_JOIN.bat lines), waits for the load
++## screen to lift + MW_SETTLE_S (default 30 s), then prints:
++##  MW MON   MEMORY_STATIC, OBJECT/RESOURCE/NODE counts, VRAM texture/buffer/total (RenderingServer), video adapter
++##  MW TYPE  per resource class: count + estimated CPU bytes (unique resources reachable from the tree: meshes, textures, images,
++##           audio, shapes, materials, animations, ...). Estimates: mesh = arrays, texture = w*h*bpp (+mips) when CPU image kept, audio =
++##           stream data, shape = faces/map data. Untracked = MEMORY_STATIC minus the sum (engine, scripts, nav, physics, driver mirrors)
++##  MW TOP   the 40 biggest single resources (class, bytes, path)
++##  MW SCRIPT the 25 biggest script Array/Dictionary/Packed vars (ps_soak deep-scan rule), in elements
++## godot --path . --script res://tests/v70memwhy/mem_why.gd   (PC: WITH the renderer, as the player runs it; cloud: --headless)
++## Fiction: a video game. Test code only.
++extends SceneTree
++var demo: Node
++var seen := {}
++var by_type := {}
++var items: Array = []
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	print("MW boot static %.1f MB" % _mb())
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	_run.call_deferred()
++
++func _mb() -> float:
++	return Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _run() -> void:
++	var t0 := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - t0 < 900000:
++		await process_frame
++	print("MW loaded after %.0f s static %.1f MB" % [(Time.get_ticks_msec() - t0) / 1000.0, _mb()])
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	var settle := float(OS.get_environment("MW_SETTLE_S")) if OS.get_environment("MW_SETTLE_S") != "" else 30.0
++	var t1 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t1 < int(settle * 1000.0):
++		await process_frame
++	_report()
++	quit(0)
++
++var _owner := ""
++
++func _add(r: Resource, bytes: int) -> void:
++	var c := r.get_class()
++	var e: Array = by_type.get(c, [0, 0])
++	e[0] += 1
++	e[1] += bytes
++	by_type[c] = e
++	var info := ""
++	if r is Texture2D:
++		info = " %dx%d" % [(r as Texture2D).get_width(), (r as Texture2D).get_height()]
++	elif r is Image:
++		info = " %dx%d fmt %d mips %s" % [(r as Image).get_width(), (r as Image).get_height(), (r as Image).get_format(), str((r as Image).has_mipmaps())]
++	items.append([bytes, c, (r.resource_path if r.resource_path != "" else "(built-in)") + info + " @ " + _owner])
++
++func _img_bytes(img: Image) -> int:
++	return img.get_data_size() if img != null else 0
++
++func _res_bytes(r: Resource) -> int:
++	if r is ArrayMesh or r is PrimitiveMesh or r is ImporterMesh:
++		var b := 0
++		var m := r as Mesh
++		if m != null:
++			for i in m.get_surface_count():
++				var a: Array = m.surface_get_arrays(i)
++				for x in a:
++					if x is PackedVector3Array: b += x.size() * 12
++					elif x is PackedVector2Array: b += x.size() * 8
++					elif x is PackedColorArray: b += x.size() * 16
++					elif x is PackedFloat32Array: b += x.size() * 4
++					elif x is PackedInt32Array: b += x.size() * 4
++					elif x is PackedByteArray: b += x.size()
++		return b
++	if r is ImageTexture and OS.get_environment("MW_TEXREAD") != "":
++		var im := (r as ImageTexture).get_image()
++		return im.get_data_size() if im != null else 0
++	if r is ImageTexture or r is CompressedTexture2D or r is Texture2D:
++		var t := r as Texture2D
++		var w := t.get_width()
++		var h := t.get_height()
++		return int(w * h * 4 * 1.33)   # RGBA8 + mips upper bound (VRAM copy; a CPU copy only if the image is kept)
++	if r is Image:
++		return _img_bytes(r)
++	if r is AudioStreamWAV:
++		return (r as AudioStreamWAV).data.size()
++	if r is AudioStreamOggVorbis:
++		var ps = (r as AudioStreamOggVorbis).packet_sequence
++		var b2 := 0
++		if ps != null:
++			for p in ps.packet_data:
++				for q in p:
++					b2 += (q as PackedByteArray).size()
++		return b2
++	if r is AudioStreamMP3:
++		return (r as AudioStreamMP3).data.size()
++	if r is ConcavePolygonShape3D:
++		return (r as ConcavePolygonShape3D).get_faces().size() * 12
++	if r is HeightMapShape3D:
++		return (r as HeightMapShape3D).map_data.size() * 4
++	if r is ConvexPolygonShape3D:
++		return (r as ConvexPolygonShape3D).points.size() * 12
++	if r is Animation:
++		var a2 := r as Animation
++		var k := 0
++		for i in a2.get_track_count():
++			k += a2.track_get_key_count(i)
++		return k * 32
++	if r is NavigationMesh:
++		return (r as NavigationMesh).get_vertices().size() * 12
++	return 0
++
++func _walk_res(r: Resource, depth: int) -> void:
++	if r == null or seen.has(r) or depth > 4:
++		return
++	seen[r] = true
++	_add(r, _res_bytes(r))
++	for pr in r.get_property_list():
++		var t := int(pr.type)
++		if t == TYPE_OBJECT:
++			var v = r.get(pr.name)
++			if v is Resource:
++				_walk_res(v, depth + 1)
++		elif t == TYPE_ARRAY:
++			var arr = r.get(pr.name)
++			if arr is Array and arr.size() < 4096:
++				for x in arr:
++					if x is Resource:
++						_walk_res(x, depth + 1)
++
++func _report() -> void:
++	var st := _mb()
++	print("MW MON static %.1f MB  objects %d  resources %d  nodes %d  orphans %d  vram_tex %.1f MB  vram_buf %.1f MB  vram_total %.1f MB  adapter %s / %s" % [st,
++		int(Performance.get_monitor(Performance.OBJECT_COUNT)), int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
++		int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT)),
++		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TEXTURE_MEM_USED) / 1048576.0,
++		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_BUFFER_MEM_USED) / 1048576.0,
++		RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED) / 1048576.0,
++		RenderingServer.get_video_adapter_name(), OS.get_name()])
++	var stack: Array = [root]
++	var sagg := {}
++	while not stack.is_empty():
++		var nd: Node = stack.pop_back()
++		for ch in nd.get_children(true):
++			stack.append(ch)
++		_owner = String(nd.get_path()).right(70) + ":" + (nd.get_script().resource_path.get_file() if nd.get_script() != null else nd.get_class())
++		for pr in nd.get_property_list():
++			var t := int(pr.type)
++			if t == TYPE_OBJECT:
++				var v = nd.get(pr.name)
++				if v is Resource:
++					_owner = String(nd.get_path()).right(60) + "." + String(pr.name)
++					_walk_res(v, 0)
++			elif (t == TYPE_ARRAY or t == TYPE_DICTIONARY or (t >= TYPE_PACKED_BYTE_ARRAY and t <= TYPE_PACKED_VECTOR4_ARRAY)) and int(pr.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE != 0:
++				var v2 = nd.get(pr.name)
++				if v2 != null:
++					var sc = nd.get_script()
++					var key: String = (sc.resource_path.get_file() if sc != null else nd.get_class()) + "." + String(pr.name)
++					sagg[key] = int(sagg.get(key, 0)) + int(v2.size())
++				if v2 is Array and v2.size() < 4096:
++					for x in v2:
++						if x is Resource:
++							_walk_res(x, 0)
++	var sum := 0
++	var rows: Array = []
++	for c in by_type:
++		sum += int(by_type[c][1])
++		rows.append([int(by_type[c][1]), c, int(by_type[c][0])])
++	rows.sort_custom(func(a, b): return a[0] > b[0])
++	for r in rows.slice(0, 30):
++		print("MW TYPE %-28s count %6d  est %9.1f MB" % [r[1], r[2], r[0] / 1048576.0])
++	print("MW TYPE sum of estimates %.1f MB (textures count their full RGBA+mips size, usually VRAM, not static) ; static %.1f MB" % [sum / 1048576.0, st])
++	items.sort_custom(func(a, b): return a[0] > b[0])
++	for it in items.slice(0, 40):
++		print("MW TOP %-24s %9.2f MB  %s" % [it[1], it[0] / 1048576.0, it[2]])
++	var srows: Array = []
++	for k in sagg:
++		srows.append([int(sagg[k]), k])
++	srows.sort_custom(func(a, b): return a[0] > b[0])
++	for r in srows.slice(0, 25):
++		print("MW SCRIPT %-50s %d elements" % [r[1], r[0]])
++	print("MW DONE")
