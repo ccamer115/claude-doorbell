@@ -1,0 +1,167 @@
+diff --git a/data/v66/heli2.json b/data/v66/heli2.json
+index f2390e15..a38736e0 100644
+--- a/data/v66/heli2.json
++++ b/data/v66/heli2.json
+@@ -1,8 +1,6 @@
+ {
+   "_doc": "PT1412 #87 (Costa via Claude1 01:32Z/01:36Z/01:38Z): the hover/VTOL scheme v2 for every hover aircraft (bfflight hover_aircraft list: Pelican/Drawbridge, Falcon/Crossbow, Hawk/Ballista, Vulture/Mangonel, the Amalgam dropships). Jets are not touched. Env REACH_HELISCHEME_V2_V66=on|off. Numbers are GUESSES until Costa flies it. Fiction: a video game.",
+-  "flags": {
+-    "helischeme_v2_v66": false
+-  },
++  "_retired": "helischeme_v2_v66 RETIRED 14 Dec (OFF backlog, Claude1 ruling 14:59Z): the live hover path already flies the ruled scheme (W/S pitch, A/D roll, mouse X yaw, mouse Y moves the craft not at all, Alt free look; probe tests/v70offrows/ri_hoveraxes.gd on a seated Drawbridge). The data flag was never read (heli2.gd on() hard-wired false by the Step 6d fold, 12 Dec). The values below stay for heli2.gd tests.",
+   "values": {
+     "accel_ms2": 12.0,
+     "_accel_doc": "W/S/A/D thrust along the level heading (m/s2). Drag = drag_lin x v + a quadratic term sized so full thrust settles at the craft's hover_top (bfflight air table). Drag is the only thing that slows it (no brake, no spring): hands off it coasts down in a few seconds (1/e in ~4 s at low speed; from top speed ~12 m/s2 at first).",
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index fc84976a..bbf16d2a 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -3803,15 +3803,6 @@
+     "data/v70/heli2once.json"
+    ]
+   },
+-  "helischeme_v2_v66": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 66,
+-   "default": false,
+-   "expires": 69,
+-   "files": [
+-    "data/v66/heli2.json"
+-   ]
+-  },
+   "hexgrid_v69": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 69,
+diff --git a/tests/v70offrows/ri_hoveraxes.gd b/tests/v70offrows/ri_hoveraxes.gd
+new file mode 100644
+index 00000000..75a970e8
+--- /dev/null
++++ b/tests/v70offrows/ri_hoveraxes.gd
+@@ -0,0 +1,127 @@
++## helischeme_v2 ruling probe (14 Dec): what does the LIVE hover path do today on a seated Drawbridge? Same boot as tests/golden/g_flight_tape.gd
++## (plain desert, the Drawbridge parked, possession.enter = the E call), then real input only (tools/realinput/ri.gd). After a 3 s Space climb and a
++## 2 s settle, each input alone for 60 ticks after a 90-tick rest, minus the drift of the 60 hands-off ticks just before it (momentum left by the last input): W, S, A, D, mouse X, mouse Y, Alt + mouse X. Per input: the
++## change in craft pitch / yaw / roll (deg, basis Euler x / y / z), climb (m), the camera's yaw and pitch relative to the craft (deg).
++## Costa's scheme (#87 ruling): W/S pitch, A/D roll, mouse X yaw, mouse Y nothing, camera locked to the craft, Alt = free look.
++## Prints one "HOVERAXES <input> ..." line each and "HOVERAXES VERDICT ..." per bar. Fiction: a video game. Test code only.
++extends SceneTree
++
++const RI := preload("res://tools/realinput/ri.gd")
++var game: Node
++var craft: Node3D
++
++
++func _initialize() -> void:
++	for k in ["REACH_DESERTGAME_V66", "REACH_AIRDMG_V66", "REACH_ENGINEDMG_V66", "REACH_FLIGHTDMG_V67", "REACH_CRAFTW1_ROSTER_V66", "REACH_CRAFTW1_V66", "REACH_CRAFTW1_ZONES_V66", "REACH_CRAFTW1_WALK_V66"]:
++		OS.set_environment(k, "on")
++	OS.set_environment("REACH_DESERT_SOLDIERS", "4")
++	for k in ["REACH_SURVIVAL_V67", "REACH_SURVCLEAR_V67", "REACH_DROPIN_V67", "REACH_BASEDROP_V67", "REACH_FLYIN_V69", "REACH_S4GSTART_V67"]:
++		OS.set_environment(k, "off")
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(500.0).timeout.connect(func(): print("HOVERAXES watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _st() -> Dictionary:
++	var e: Vector3 = craft.global_basis.get_euler()
++	var cam := root.get_viewport().get_camera_3d()
++	var rel := Vector3.ZERO
++	if cam != null:
++		var cb: Basis = craft.global_basis.inverse() * cam.global_basis
++		rel = cb.get_euler()
++	return {"e": e, "y": craft.global_position.y, "cam": rel}
++
++
++func _d(a: Dictionary, b: Dictionary) -> Dictionary:
++	var de: Vector3 = (b.e as Vector3) - (a.e as Vector3)
++	for i in 3:
++		de[i] = rad_to_deg(wrapf(de[i], -PI, PI))
++	var dc: Vector3 = (b.cam as Vector3) - (a.cam as Vector3)
++	return {"pitch": de.x, "yaw": de.y, "roll": de.z, "climb": float(b.y) - float(a.y), "cam_yaw": rad_to_deg(wrapf(dc.y, -PI, PI)), "cam_pitch": rad_to_deg(wrapf(dc.x, -PI, PI))}
++
++
++func _line(name: String, d: Dictionary) -> void:
++	print("HOVERAXES %-8s pitch %+7.2f  yaw %+7.2f  roll %+7.2f  climb %+6.2f m  camera-vs-craft yaw %+7.2f pitch %+7.2f" % [name, d.pitch, d.yaw, d.roll, d.climb, d.cam_yaw, d.cam_pitch])
++
++
++## the drift of a hands-off window just before an input (momentum left by the last one): subtracted from the input's own window
++func _idle() -> Dictionary:
++	await RI.frames(self, 90)
++	var a := _st()
++	await RI.frames(self, 60)
++	return _d(a, _st())
++
++
++func _minus(d: Dictionary, base: Dictionary) -> Dictionary:
++	var o := {}
++	for k in d:
++		o[k] = float(d[k]) - float(base[k])
++	return o
++
++
++func _key(code: int) -> Dictionary:
++	var base: Dictionary = await _idle()
++	var a := _st()
++	RI.key(code, true)
++	await RI.frames(self, 60)
++	RI.key(code, false)
++	var b := _st()
++	return _minus(_d(a, b), base)
++
++
++func _mouse(rel: Vector2, alt: bool) -> Dictionary:
++	var base: Dictionary = await _idle()
++	var a := _st()
++	if alt:
++		RI.key(KEY_ALT, true)
++	for i in 60:
++		RI.look(rel)
++		await RI.frames(self, 1)
++	var b := _st()
++	if alt:
++		RI.key(KEY_ALT, false)
++	return _minus(_d(a, b), base)
++
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	await RI.tap(self, KEY_ESCAPE, 4)
++	await RI.frames(self, 120)
++	craft = game.dropship if game.get("dropship") != null else null
++	if craft == null or not bool(game.possession.enter(craft, false)):
++		print("HOVERAXES FAIL not seated")
++		quit(1)
++		return
++	await RI.frames(self, 20)
++	print("HOVERAXES seated %s in %s, mode %s, heli2 on %s" % [String(craft.get("actor_id")), String(craft.name), String(game.possession.mode), load("res://fps/v66/heli2/heli2.gd").on()])
++	RI.key(KEY_SPACE, true)
++	await RI.frames(self, 180)
++	RI.key(KEY_SPACE, false)
++	await RI.frames(self, 120)
++	print("HOVERAXES airborne: y %.1f m, flight_state %s" % [craft.global_position.y, str(craft.get("flight_state"))])
++	var r := {}
++	r["W"] = await _key(KEY_W); _line("W", r["W"])
++	r["S"] = await _key(KEY_S); _line("S", r["S"])
++	r["A"] = await _key(KEY_A); _line("A", r["A"])
++	r["D"] = await _key(KEY_D); _line("D", r["D"])
++	r["altX"] = await _mouse(Vector2(4, 0), true); _line("Alt+mX", r["altX"])   # first of the mouse rows: no yaw momentum left before it
++	r["mouseX"] = await _mouse(Vector2(4, 0), false); _line("mouseX", r["mouseX"])
++	r["mouseY"] = await _mouse(Vector2(0, 4), false); _line("mouseY", r["mouseY"])
++	var bars := {
++		"W/S pitch": absf(r.W.pitch) > 2.0 and absf(r.S.pitch) > 2.0 and signf(r.W.pitch) != signf(r.S.pitch),
++		"A/D roll": absf(r.A.roll) > 2.0 and absf(r.D.roll) > 2.0 and signf(r.A.roll) != signf(r.D.roll),
++		"mouse X yaw": absf(r.mouseX.yaw) > 2.0,
++		"mouse Y moves the craft not at all": absf(r.mouseY.pitch) < 1.0 and absf(r.mouseY.roll) < 1.0 and absf(r.mouseY.yaw) < 2.0,
++		"mouse Y moves the camera not at all": absf(r.mouseY.cam_pitch) < 2.0,
++		"camera follows craft pitch (W/S)": absf(r.W.cam_pitch) < 2.0 and absf(r.S.cam_pitch) < 2.0,
++		"camera follows craft yaw (mouse X)": absf(r.mouseX.cam_yaw) < 2.0,
++		"Alt free look": absf(r.altX.cam_yaw) > 2.0 and absf(r.altX.yaw) < 2.0,
++	}
++	var all := true
++	for k in bars:
++		print("HOVERAXES VERDICT %-26s %s" % [k, "YES" if bars[k] else "NO"])
++		all = all and bars[k]
++	print("HOVERAXES LIVE PATH = COSTA SCHEME: %s" % ("YES" if all else "NO"))
++	quit(0)

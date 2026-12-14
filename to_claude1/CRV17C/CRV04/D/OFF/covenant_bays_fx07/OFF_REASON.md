@@ -1,0 +1,7 @@
+# covenant_bays_fx07: STAYS OFF, with a written reason (gap V49-HULLS-G4) (2026-12-14T15:18:48Z, Claude2 cloud thread "Harden network play")
+- What it is: in the operational (space) layer, sim/operational/combat/cov_armed_fx07/loader.gd gives the RCS hull its two r5 hangar bays and a borrowed wing (the wing's makeup is a guess). Its partner covenant_armed_fx07 is already ON.
+- Why OFF (data/combat/covenant_armed_fx07.json _bays_off_note, D-V49-HULLS-07): with it ON, the DATA check "every hull file is complete and resolvable" goes red on cov_rcs ("has production but no sections to disable it"). A hangar must sit on a hull with damage sections that can take it offline, and the RCS has none. The mechanism itself is green (the COVARMED BAYS arm forces it on and passes).
+- Not dead: 3 code reads, plus the test_old_model PUTBACK row and tests/v49/test_covarmed.gd.
+- Not in the desert demo: nothing under fps/ loads sim/operational (grep for sim/operational and HullLoader under fps/ finds 0 files). So it does not change the 26 Dec Desert Firebase demo either way.
+- What would flip it ON: give the RCS damage sections (gap V49-HULLS-G4, an art and design job on a space hull), then set data true, with PLAY_SAFE REACH_COVENANT_BAYS_FX07=off and the COVARMED red.
+- ON date: none before the demo, because the space layer is out of the demo. Costa's call whether G4 is ever done; otherwise retire it with the operational layer.

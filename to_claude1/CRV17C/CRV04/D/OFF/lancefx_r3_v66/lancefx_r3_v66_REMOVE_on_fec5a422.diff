@@ -1,0 +1,175 @@
+diff --git a/data/v66/lance.json b/data/v66/lance.json
+index 11e55858..ad7adc8c 100644
+--- a/data/v66/lance.json
++++ b/data/v66/lance.json
+@@ -4,9 +4,7 @@
+   "lance_air01_v66": true,
+   "_lance_air01_v66_doc": "The Lance wears the approved AIR-01 Round 3 art: LOD0/1/2 + MAP, the 20-hull collision, SURFACES clips, engine FX on the FX_THRUST sockets. OFF = the placeholder model as in build 1412.",
+   "lanceguns_v66": true,
+-  "_lanceguns_v66_doc": "#82: the Lance fires its own twin cannons on LMB (fast small rounds, every 4th a tracer, drawn by the shared 3D round renderer) instead of the borrowed repeating plasma bolt. Works on either model. In space the old gun stays (it is the one the capital-ship damage path knows).",
+-  "lancefx_r3_v66": false,
+-  "_lancefx_r3_v66_doc": "With lance_air01_v66 on: the Round 3 engine study draws the four nozzles (core, sheath, shock cells, heat haze, nozzle lamps, nav lights) driven by the craft's throttle, speed and boost. OFF = the game's own plumes at the four nozzle sockets."
++  "_lanceguns_v66_doc": "#82: the Lance fires its own twin cannons on LMB (fast small rounds, every 4th a tracer, drawn by the shared 3D round renderer) instead of the borrowed repeating plasma bolt. Works on either model. In space the old gun stays (it is the one the capital-ship damage path knows)."
+  },
+  "guns": {
+   "_doc": "GUESS unless noted. muzzle_mps + the craft's own speed along the shot (Costa's table: about 1,000 m/s plus craft velocity). rps_per_gun 15 and tracer_every 4 are Costa's table. core_d_m 0.06 / glow_d_m 0.15 / streak 8-12 m are Costa's table. Damage keeps the old gun's rate of damage (65 every 0.3 s = 217 a second; 30 rounds a second x 7 = 210). converge_m and the aim line are the HUD pip's own (data/v58/aim.json guns.sabre, combat.aircraft_muzzle), so the rounds land on the one reticle (#74/#81).",
+@@ -84,7 +82,7 @@
+   "surf_smooth_hz": 6.0
+  },
+  "engines": {
+-  "_doc": "thrust_sockets: where the game's own craft plumes and trails (fps/systems/effects.gd, the look Costa likes) start on the Round 3 art. The Round 3 four-nozzle engine study (assets/v66/lance/fx/reference.gd, 51 draws and 4 lamps a craft) is bound by lancefx_r3_v66, OFF: a question for Claude1.",
++  "_doc": "thrust_sockets: where the game's own craft plumes and trails (fps/systems/effects.gd, the look Costa likes) start on the Round 3 art. The Round 3 four-nozzle engine study (assets/v66/lance/fx/reference.gd, 51 draws and 4 lamps a craft) was bound by lancefx_r3_v66; that arm was REMOVED 14 Dec 2026 (Costa 1 Dec: the thrusters, \"don't change\"); the study files stay as sealed art, unreferenced.",
+   "thrust_sockets": [
+    "FX_THRUST_MAIN_L",
+    "FX_THRUST_MAIN_R",
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5da7d212..8002ce7d 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -4685,15 +4685,6 @@
+     "data/v66/lance.json"
+    ]
+   },
+-  "lancefx_r3_v66": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 66,
+-   "default": false,
+-   "expires": 69,
+-   "files": [
+-    "data/v66/lance.json"
+-   ]
+-  },
+   "lanceguns_v66": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 66,
+diff --git a/fps/v66/lance/bind.gd b/fps/v66/lance/bind.gd
+index 8d02b4ad..23fe4dca 100644
+--- a/fps/v66/lance/bind.gd
++++ b/fps/v66/lance/bind.gd
+@@ -80,18 +80,13 @@ static func attach(craft) -> void:
+ 	n.name = "LanceClipsV66"
+ 	n.craft = craft
+ 	craft.add_child(n)
+-	if L.flag("lancefx_r3_v66"):
+-		var e: Node = load("res://fps/v66/lance/engines.gd").new()
+-		e.name = "LanceEnginesV66"
+-		e.craft = craft
+-		craft.add_child(e)
+ 	attached += 1
+ 
+ 
+-## effects.gd sockets_for(): [] = not the Round 3 Lance (the caller goes on to its own tables). With the Round 3 engine study on, the
+-## game's own plumes are not drawn twice: no sockets.
++## effects.gd sockets_for(): [] = not the Round 3 Lance (the caller goes on to its own tables). The game's own plumes always draw here:
++## the Round 3 engine study arm (lancefx_r3_v66) was REMOVED 14 Dec 2026 (Costa 1 Dec: the Lance's thrusters, "don't change").
+ static func sockets(craft) -> Array:
+-	if not is_lance(craft) or L.flag("lancefx_r3_v66"):
++	if not is_lance(craft):
+ 		return []
+ 	var out: Array = []
+ 	var m: Dictionary = collision().get("markers", {})
+diff --git a/fps/v66/lance/engines.gd b/fps/v66/lance/engines.gd
+deleted file mode 100644
+index c9c6e6e8..00000000
+--- a/fps/v66/lance/engines.gd
++++ /dev/null
+@@ -1,40 +0,0 @@
+-## Lance (AIR-01) integration: Round 3's four-nozzle engine study in play (switch lancefx_r3_v66, OFF). Fiction: a video game.
+-## The study (assets/v66/lance/fx/reference.gd, a copy of the sealed fx/reference.gd with its res:// paths re-rooted) is used as its
+-## own notes say: auto_preview off, bind_airframe(host), set_drive(throttle, speed share, boost held, dt), sample_at(clock).
+-## Measured by Round 3 in its own fixture: 51 draws (59 in the boost kick) and 4 lamps a craft. Reads the craft; changes nothing in it.
+-extends Node
+-
+-const L := preload("res://fps/v66/lance/loader.gd")
+-
+-var craft: Node3D = null
+-var fx: Node3D = null
+-var clock := 0.0
+-
+-
+-func _ready() -> void:
+-	var m = craft.get("model") if craft != null else null
+-	if m == null or not m.has_method("socket") or (m.levels as Array).is_empty():
+-		return
+-	fx = (load("res://assets/v66/lance/fx/reference.gd") as GDScript).new()
+-	fx.auto_preview = false
+-	fx.family = 0
+-	fx.top_level = true
+-	add_child(fx)
+-	fx.bind_airframe(m.levels[0].root)
+-
+-
+-func _process(dt: float) -> void:
+-	if fx == null or not is_instance_valid(craft):
+-		return
+-	clock += dt
+-	var parked: bool = (String(craft.get("flight_state")) == "parked" and not bool(craft.get("occupied"))) or load("res://fps/v70/engoff/engoff.gd").off(craft)   # V70 ENGOFF (engoff_v70): engines shut off on the ground = the parked flame-out (off: never)
+-	var thr := 0.0 if parked else clampf(absf(float(craft.get("throttle")) if craft.get("throttle") != null else 0.0), 0.05, 1.0)
+-	var vel: Vector3 = craft.get("velocity") if craft.get("velocity") is Vector3 else Vector3.ZERO
+-	fx.set_drive(thr, vel.length() / maxf(1.0, float(L.value("engines", "speed_full_mps", 450.0))), bool(craft.get("boost_active")) and not parked, dt)
+-	fx.sample_at(clock)
+-	if parked:   # engines off on an empty parked craft: the study's idle flame would burn on the pad
+-		for piece in (fx.pool as Dictionary).values():
+-			if String((piece as Node).name).begins_with("jet"):
+-				(piece as Node3D).visible = false
+-		for lamp in (fx.lights as Dictionary).values():
+-			(lamp as Node3D).visible = false
+diff --git a/fps/v66/lance/engines.gd.uid b/fps/v66/lance/engines.gd.uid
+deleted file mode 100644
+index 665d2890..00000000
+--- a/fps/v66/lance/engines.gd.uid
++++ /dev/null
+@@ -1 +0,0 @@
+-uid://dp8jfhreasv3d
+diff --git a/tests/v66lance/clip_lance.gd b/tests/v66lance/clip_lance.gd
+index 1b3fd440..7f978e4a 100644
+--- a/tests/v66lance/clip_lance.gd
++++ b/tests/v66lance/clip_lance.gd
+@@ -165,9 +165,9 @@ func _next() -> void:
+ 		"before": label.text = "BEFORE  ·  Round 3 test values: 43 m/s, 3 rounds a second per gun\nfrom directly behind"
+ 		"behind": label.text = "NEW  ·  1,000 m/s + craft speed, 15 rounds a second per gun, every 4th a tracer\nfrom directly behind"
+ 		"side": label.text = "NEW  ·  from the side\n6 cm core in a 15 cm glow, 8 to 12 m long"
+-		"eng_behind": label.text = "ROUND 3 ENGINE FX (switch lancefx_r3_v66)  ·  from behind  ·  test range"
+-		"eng_rear": label.text = "ROUND 3 ENGINE FX  ·  rear quarter, close"
+-		"eng_side": label.text = "ROUND 3 ENGINE FX  ·  from the side"
++		"eng_behind": label.text = "ENGINE FX (the game's plumes; Round 3 study arm removed 14 Dec)  ·  from behind  ·  test range"
++		"eng_rear": label.text = "ENGINE FX  ·  rear quarter, close"
++		"eng_side": label.text = "ENGINE FX  ·  from the side"
+ 		"close": label.text = "NEW  ·  the two cannons close up"
+ 		"above": label.text = "NEW  ·  from above"
+ 		"target": label.text = "NEW  ·  from beside the target, looking back up the run"
+diff --git a/tests/v66lance/probe_lance.gd b/tests/v66lance/probe_lance.gd
+index 98faa786..d70dbc32 100644
+--- a/tests/v66lance/probe_lance.gd
++++ b/tests/v66lance/probe_lance.gd
+@@ -29,7 +29,7 @@ func _initialize() -> void:
+ 	for a in OS.get_cmdline_user_args():
+ 		if String(a).begins_with("--only="):
+ 			only = Array(String(a).substr(7).split(","))
+-	print("LANCE switches: lance_air01=%s lanceguns=%s r3engines=%s control=%s gunlook_control=%s" % [L.flag("lance_air01_v66"), L.flag("lanceguns_v66"), L.flag("lancefx_r3_v66"), L.control(), OS.get_environment("REACH_GUNLOOK_CONTROL")])
++	print("LANCE switches: lance_air01=%s lanceguns=%s control=%s gunlook_control=%s" % [L.flag("lance_air01_v66"), L.flag("lanceguns_v66"), L.control(), OS.get_environment("REACH_GUNLOOK_CONTROL")])
+ 	create_timer(300.0).timeout.connect(func():
+ 		print("[FAIL] WATCHDOG")
+ 		quit(3))
+diff --git a/tests/v66lance/probe_lance_game.gd b/tests/v66lance/probe_lance_game.gd
+index abfa8c0e..85b6017f 100644
+--- a/tests/v66lance/probe_lance_game.gd
++++ b/tests/v66lance/probe_lance_game.gd
+@@ -38,7 +38,7 @@ func _initialize() -> void:
+ 			OS.set_environment(k, str(env[k]))
+ 	OS.set_environment("REACH_DESERT_ARM", "nowaves")
+ 	L.reset()
+-	print("LANCEGAME switches: lance_air01_v66=%s lanceguns_v66=%s lancefx_r3_v66=%s control='%s'" % [L.flag("lance_air01_v66"), L.flag("lanceguns_v66"), L.flag("lancefx_r3_v66"), L.control()])
++	print("LANCEGAME switches: lance_air01_v66=%s lanceguns_v66=%s control='%s'" % [L.flag("lance_air01_v66"), L.flag("lanceguns_v66"), L.control()])
+ 	if DisplayServer.get_name() == "headless":
+ 		root.size = Vector2i(1280, 720)
+ 	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
+@@ -120,7 +120,7 @@ func _run() -> void:
+ 			if ch is CollisionShape3D:
+ 				hulls += 1
+ 		var socks: Array = Bind.sockets(craft)
+-		_check("G-BOUND", lance and levels.size() == 4 and worst <= 20 and hulls >= 20 and (socks.size() == 4 or L.flag("lancefx_r3_v66")),
++		_check("G-BOUND", lance and levels.size() == 4 and worst <= 20 and hulls >= 20 and socks.size() == 4,
+ 			"is_lance %s, %d levels, most meshes drawn at one level %d (<= 20), %d collision shapes (>= 20), %d thruster sockets, model built in %s ms" % [lance, levels.size(), worst, hulls, socks.size(), str(model.get("last_build_ms")) if model != null else "-"])
+ 		# NODES (2 Dec, P11b census): every Lance on the map, counted under its model's Flip
+ 		var lances := 0

@@ -1,0 +1,1 @@
+hourtwo_v58 DEAD-KEPT 2026-12-14T15:07Z (date -u): hourtwo.gd on()/sw() hard-wired false (proof gauge ri_hourtwo_dead: env on -> still false); flags kept because V58 loaders read a missing flag as ON; code-arm deletion needs Costa OK.

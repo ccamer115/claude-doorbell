@@ -1,0 +1,101 @@
+diff --git a/data/v66/drawmerge/livemerge.json b/data/v66/drawmerge/livemerge.json
+index 894093bf..978fd7ae 100644
+--- a/data/v66/drawmerge/livemerge.json
++++ b/data/v66/drawmerge/livemerge.json
+@@ -7,7 +7,7 @@
+   "_dessplit2_doc": "The desert sun casts with 2 shadow splits (was 4) out to split2_shadow_m. Measured J-91: 2 splits at 300 m took 383 draws off at the Pelican spot.",
+   "tilefast_v66": true,
+   "_tilefast_doc": "J-107 queue (perf #5): the desert ground collision tile (64 x 64 cells, 128 m) samples 4,225 heights; each sample called load() on the far-ground script (farground_v66 hook). Looked up once per tile instead; same heights. Measured: a 128 m tile crossing cost one ~52 ms frame every 128 m travelled (BURSTS gate).",
+-  "interpvis_v66": false,
++  "interpvis_v66": true,
+   "_interpvis_doc": "J-110 queue: with physics interpolation on (bfinterp_v66), the desert world is hidden and shown once as the load screen lifts: the renderer drew ~700 extra objects for a world built under interpolation (1,552 vs 816 draws on foot; one hide/show -> 841).",
+   "manualinterp_v66": true,
+   "_manualinterp_doc": "J-110 L4: with bfinterp_v66 OFF, only the possessed seat's model is drawn between its last two physics poses and the camera follows that pose (the engine-wide interpolation pass costs +2 ms a frame on foot)."
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 92501276..204593e7 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -4380,9 +4380,9 @@
+    ]
+   },
+   "interpvis_v66": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
++   "owner": "Claude2 (J-110 queue; OFF backlog flip 14 Dec)",
+    "born": 66,
+-   "default": false,
++   "default": true,
+    "expires": 69,
+    "files": [
+     "data/v66/drawmerge/livemerge.json"
+diff --git a/fps/v66/desert/desload.gd b/fps/v66/desert/desload.gd
+index 817833a3..c407a5c5 100644
+--- a/fps/v66/desert/desload.gd
++++ b/fps/v66/desert/desload.gd
+@@ -101,7 +101,7 @@ func _process(_dt: float) -> void:
+ 		Ledger.close("done" if calm >= 30 else why)
+ 		print("DESLOAD lifted after %.1f s (%s; deswarm %s, wfxwarm %s, fleet baked %s)" % [waited / 1000.0, "done" if calm >= 30 else why, str(des_done), str(wfx_done), str(baked)])
+ 		set_process(false)
+-		if host is Node3D and get_tree().physics_interpolation and load("res://fps/v66/drawmerge/loader.gd").flag("interpvis_v66"):   # J-110 queue (interpvis_v66)
++		if interp_redraw_wanted(get_tree(), host):   # J-110 queue (interpvis_v66)
+ 			_interp_redraw()
+ 
+ 
+@@ -109,6 +109,10 @@ func _process(_dt: float) -> void:
+ ## built, the renderer draws ~700 more objects in the main view than the same scene built without it (measured: 1,449 vs 751 visible objects, identical
+ ## node state; a live toggle of interpolation changes nothing). Hiding and showing the desert world once rebuilds those instances and the surplus goes
+ ## (1,552 -> 841 draws). Done here, as the load screen lifts. Off = as it was.
++static func interp_redraw_wanted(tree: SceneTree, world: Node) -> bool:   # interpvis_v66 gate (gauge tests/v70interpvis): only when the world was built under physics interpolation (destick30/bfinterp)
++	return world is Node3D and tree.physics_interpolation and load("res://fps/v66/drawmerge/loader.gd").flag("interpvis_v66")
++
++
+ func _interp_redraw() -> void:
+ 	(host as Node3D).visible = false
+ 	await get_tree().process_frame
+diff --git a/tests/v70interpvis/ri_interpvis.gd b/tests/v70interpvis/ri_interpvis.gd
+new file mode 100644
+index 00000000..4c10ccba
+--- /dev/null
++++ b/tests/v70interpvis/ri_interpvis.gd
+@@ -0,0 +1,42 @@
++extends SceneTree
++## INTERPVIS unit gauge (Claude2, 14 Dec 2026, OFF backlog row interpvis_v66, J-110 queue). Fiction: a video game. Test-only.
++## The REAL fps/v66/desert/desload.gd gate (interp_redraw_wanted) and the REAL _interp_redraw on a stand-in desert world node.
++##   DEFAULT  physics interpolation off (normal play: destick30_v66 and bfinterp_v66 are OFF in data): the gate is shut, so the switch changes nothing.
++##   INTERP   physics interpolation on (the J-110 case, 1,552 vs 841 draws on foot): the gate opens.   Red: REACH_INTERPVIS_V66=off -> shut (FAIL).
++##   REDRAW   _interp_redraw hides the world once and shows it again (2 visibility changes, ends visible).
++## The draw-count effect itself needs a GPU (PC row: the J-110 on-foot draw count with REACH_BFINTERP_V66=on, interpvis on vs off).
++## Verdict "INTERPVIS PASS|FAIL". Run: godot --headless --path . -s res://tests/v70interpvis/ri_interpvis.gd
++const DesLoad := preload("res://fps/v66/desert/desload.gd")
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _run() -> void:
++	var bad := 0
++	var world := Node3D.new()
++	root.add_child(world)
++	var data_interp: bool = load("res://fps/v66/bfflight/loader.gd").flag("bfinterp_v66") or load("res://sim/v66/desert/loader.gd").flag("destick30_v66")
++	physics_interpolation = false
++	var shut := not DesLoad.interp_redraw_wanted(self, world)
++	print("INTERPVIS DEFAULT interpolation off (data bfinterp/destick30 on: %s): gate shut %s -> %s" % [str(data_interp), str(shut), "PASS" if shut and not data_interp else "FAIL"])
++	if not shut or data_interp:
++		bad += 1
++	physics_interpolation = true
++	var open := DesLoad.interp_redraw_wanted(self, world)
++	print("INTERPVIS INTERP interpolation on: gate open %s -> %s" % [str(open), "PASS" if open else "FAIL"])
++	if not open:
++		bad += 1
++	physics_interpolation = false
++	var dl = DesLoad.new()
++	dl.host = world
++	root.add_child(dl)
++	dl.set_process(false)
++	var changes := [0]
++	world.visibility_changed.connect(func() -> void: changes[0] += 1)
++	await dl._interp_redraw()
++	var redraw_ok: bool = changes[0] == 2 and world.visible
++	print("INTERPVIS REDRAW visibility changes %d, visible %s -> %s" % [changes[0], str(world.visible), "PASS" if redraw_ok else "FAIL"])
++	if not redraw_ok:
++		bad += 1
++	print("INTERPVIS %s (%d bad)" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)

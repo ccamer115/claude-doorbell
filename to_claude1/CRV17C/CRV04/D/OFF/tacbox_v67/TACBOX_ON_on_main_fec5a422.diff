@@ -1,0 +1,75 @@
+diff --git a/data/v67/s4fix.json b/data/v67/s4fix.json
+index 73ad680c..0168bdd2 100644
+--- a/data/v67/s4fix.json
++++ b/data/v67/s4fix.json
+@@ -7,7 +7,7 @@
+     "_tankvol_v67_doc": "#112 tank shot volume follows target distance (regression from J-100 tankreport_v66: the impact cue is heard from where the shell lands, so your own shot at a far target is quieter). On: a shot fired within 40 m of the listener (your own tank) keeps the shooter's gain for its impact cue; other tanks' shots keep J-100's landing rule. Off: V67S4c. Diagnosis from the code (not listened to).",
+     "bullrange_v67": true,
+     "_bullrange_v67_doc": "#114 Bull long-range shots never register. Cause (code): the desert ground has collision only around watched bodies (fps/v66/desert/terrain_collide.gd), so a shell landing 1-2 km out hit nothing and expired at life 9 s; the cross's ray (guns.range 600) found nothing past 600 m. On (desert game only): a shell that crosses the height map bursts there; the cross finds the ground out to 2000 m. Off: V67S4c.",
+-    "tacbox_v67": false,
++    "tacbox_v67": true,
+     "_tacbox_v67_doc": "#117 giant green tank on the tacmap near Anvil. Suspected cause (code, to be confirmed by probe_tacbox): tacmap3d's _visual_box sizes a fill model from every visible mesh under the vehicle, including top-level children that fly away (the Bull's shells are top_level MeshInstances added to the vehicle); measured once and cached, so one shell in flight makes a giant model. On: top-level children are skipped. Off: V67S4c.",
+     "hoverdrop_v67": true,
+     "_hoverdrop_v67_doc": "#111 killed while hovering slowly plays the fast forward crash. Cause (code): fps/v66/crash/deadstick.gd path model gives every disabled craft the glide (speed to glide_frac x top, nose 12-38 deg down). On: a hover-mode craft under 12 m/s drops (drift bleeds 2.5 m/s2, sink to 30 m/s, nose near level). Off: V67S4c.",
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index e58fc04e..afcd4106 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -7738,9 +7738,9 @@
+    ]
+   },
+   "tacbox_v67": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
++   "owner": "Claude2 (V67S4e #117; OFF backlog flip 14 Dec)",
+    "born": 67,
+-   "default": false,
++   "default": true,
+    "expires": 70,
+    "files": [
+     "data/v67/s4fix.json"
+diff --git a/tests/v70tacbox/ri_tacbox.gd b/tests/v70tacbox/ri_tacbox.gd
+new file mode 100644
+index 00000000..b03a5338
+--- /dev/null
++++ b/tests/v70tacbox/ri_tacbox.gd
+@@ -0,0 +1,40 @@
++extends SceneTree
++## TACBOX unit gauge (Claude2, 14 Dec 2026, OFF backlog row tacbox_v67, #117 "giant green tank on the tacmap near Anvil"). Fiction: a video game. Test-only.
++## The REAL fps/v66/desert/tacmap3d.gd _visual_box() on a stand-in vehicle: a 5 m body mesh plus a top_level shell mesh 300 m out in front
++## (what the Bull's shell in flight is: a top-level MeshInstance added to the vehicle). The tacmap sizes its fill model from this box.
++##   TACBOX  box length with the shell <= 1.5 x the box without it.   Red: REACH_TACBOX_V67=off (the box takes the shell: ~300 m) must FAIL.
++## (The desert row probe tests/v67s4_fix/probe_tacbox.gd hits its 500 s watchdog in the cloud rig; this row calls the same function.)
++## Verdict "TACBOX-UNIT PASS|FAIL". Run: godot --headless --path . -s res://tests/v70tacbox/ri_tacbox.gd
++const TM := preload("res://fps/v66/desert/tacmap3d.gd")
++
++func _box_mesh(size: Vector3) -> MeshInstance3D:
++	var mi := MeshInstance3D.new()
++	var bm := BoxMesh.new()
++	bm.size = size
++	mi.mesh = bm
++	return mi
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _run() -> void:
++	var v := Node3D.new()
++	root.add_child(v)
++	v.add_child(_box_mesh(Vector3(3.0, 2.0, 5.0)))
++	var tm = TM.new()
++	await process_frame
++	var l0: float = (tm._visual_box(v) as AABB).get_longest_axis_size()
++	var shell := _box_mesh(Vector3(0.3, 0.3, 1.0))
++	v.add_child(shell)
++	shell.top_level = true
++	shell.global_position = v.global_position + Vector3(0, 0, -300.0)
++	await process_frame
++	tm._samples = {}
++	var l1: float = (tm._visual_box(v) as AABB).get_longest_axis_size()
++	var on: bool = load("res://fps/v67/s4fix/s4fix.gd").flag("tacbox_v67")
++	var ok := l1 <= l0 * 1.5
++	print("TACBOX-UNIT %s body box %.1f m, with a top-level shell 300 m out %.1f m (bar <= 1.5x); switch %s" % ["PASS" if ok else "FAIL", l0, l1, str(on)])
++	if tm is Node:
++		tm.free()
++	v.free()
++	quit(0 if ok else 1)

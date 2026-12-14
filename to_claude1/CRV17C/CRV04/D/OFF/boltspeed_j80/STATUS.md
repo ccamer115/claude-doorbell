@@ -1,1 +1,1 @@
-2026-12-14T15:01:40Z DECIDED boltspeed_j80 stays OFF pending Costa's pick (feel numbers, his call); decide Tue 15 Dec, default remove arm if no answer by V70 lock 17 Dec. HANDBACK in boltspeed_j80/
+2026-12-14T15:21:57Z boltspeed_j80 stays OFF: craft-only (not soldiers); Costa's yes 15:13Z was 'only soldiers'; question sent; default off + arm removed post-demo if no answer by 17 Dec. HANDBACK in boltspeed_j80/

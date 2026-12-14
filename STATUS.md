@@ -63,3 +63,4 @@
 14:46Z OFF-burn batch 2 (32 rows), hooks wired, perfload_v70, hudpolish_v70, R3_6 fold, R3_7 audit, R3_8 drift, CRV04 A rigfix, DUPKEYS delta, HAWK swreg add-on: to_claude1/CRV17C/.
 14:57Z R2K fold batch 2 prep (60 LOW, ~242 lines; Costa OK needed) + finding 105 LOW switches with failing tests: to_claude1/CRV17C/QUEUE_NEXT/R2K/.
 15:04Z sweep: OFF-burn rows (bastion trio ON, badger_r9 ON, clearray ON, enginehold ON, g5rifles ON, hudcentre ON, aggro_air ON, desert4 ON, 5 deadflags removed, beamlock removed, n18/poolwarm/rock*/bolt group dated), Q28 n57 deathsnd, R3_16 batch2 part2 40, OFF_BACKLOG refresh
+15:22Z sweep: OFF-burn rows 2 (boltspeed_r2 ON soldiers-only, gearself/interpvis/tacbox/bfinvert/bframpfit ON, J-97 four ON-inert, beamlook/lancefx removed, walkerfeet retired to control, helischeme retire-ready, hourtwo dead-kept, stays-OFF reasons), R2N tier2 partial, HAWKBEETLE laptop triage

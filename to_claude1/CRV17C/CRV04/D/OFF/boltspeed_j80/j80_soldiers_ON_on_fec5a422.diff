@@ -1,0 +1,81 @@
+diff --git a/data/v65/vfx2/vfx2.json b/data/v65/vfx2/vfx2.json
+index f17f73f6..4f947af1 100644
+--- a/data/v65/vfx2/vfx2.json
++++ b/data/v65/vfx2/vfx2.json
+@@ -3,7 +3,7 @@
+  "flags": {
+   "vfx2_v65": true,
+   "boltspeed_j80": false,
+-  "boltspeed_r2": false,
++  "boltspeed_r2": true,
+   "lightbolt_j80": false,
+   "firerate_r2": false,
+   "fuelrod_r3": true
+diff --git a/tests/j80/g_j80_soldiers.gd b/tests/j80/g_j80_soldiers.gd
+new file mode 100644
+index 00000000..1da26ac0
+--- /dev/null
++++ b/tests/j80/g_j80_soldiers.gd
+@@ -0,0 +1,62 @@
++## J-80 soldiers-only gauge (14 Dec 2026, Costa 15:11-15:13Z: "Yeah let's try the change. But that's only soldiers yeah" /
++## "As long as the titan beetles don't change I am good."). No game boot. Fiction: a video game.
++##   godot --headless --path . -s res://tests/j80/g_j80_soldiers.gd [-- --arm=data|allon]
++## arm data  (default): the shipped data. boltspeed_r2 ON: foot plasma rifle 120 / pistol 100 m/s (game 55 / 50); damage and rate unchanged;
++##                      the craft switches (boltspeed_j80, lightbolt_j80, firerate_r2) OFF: no craft gun changes.
++## arm allon: env forces all four J-80 switches on (what a later craft decision would ship): the BEETLE rows must still PASS.
++## BEETLE rows (every arm): the Titan Beetle ('scarab') main / secondary bolt speed, damage and rate read exactly the data/v67/beetleguns.json
++## numbers; no J-80 rate scale or light-bolt path takes it; beetleguns.gd has no J-80 hook.
++## RED: REACH_BOLTSPEED_R2=off -> INF rows FAIL. Final line J80SOLDIERS: PASS|FAIL (n).
++extends SceneTree
++
++var fails := 0
++
++func _say(name: String, ok: bool, msg: String) -> void:
++	print("%s: %s (%s)" % [name, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++func _init() -> void:
++	var arm := "data"
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--arm="):
++			arm = a.trim_prefix("--arm=")
++	if arm == "allon":
++		for k in ["BOLTSPEED_J80", "BOLTSPEED_R2", "LIGHTBOLT_J80", "FIRERATE_R2"]:
++			OS.set_environment("REACH_" + k, "on")
++	var L = load("res://fps/v65/vfx2/loader.gd")
++	var BS = load("res://fps/v65/vfx2/boltspeed.gd")
++	var LB = load("res://fps/v65/vfx2/lightbolt.gd")
++	print("J80SOLDIERS arm %s: boltspeed_j80=%s boltspeed_r2=%s lightbolt_j80=%s firerate_r2=%s" % [arm, L.flag("boltspeed_j80"), L.flag("boltspeed_r2"), L.flag("lightbolt_j80"), L.flag("firerate_r2")])
++	# soldiers: the foot guns' speed (fps/merge02/weapon.gd _one_shot reads BS.infantry_mps)
++	var guns: Dictionary = (JSON.parse_string(FileAccess.get_file_as_string("res://data/merge02/soldiers.json")) as Dictionary).get("guns", {})
++	var want := {"plasma_rifle": 120.0, "plasma_pistol": 100.0}
++	for g in want:
++		var was := float((guns.get(g, {}) as Dictionary).get("speed_mps", 0.0))
++		var now := float(BS.infantry_mps(g, was))
++		_say("INF-" + g.to_upper(), is_equal_approx(now, want[g]), "%s bolt %.0f m/s (was %.0f, want %.0f); damage %s and rate %s come from the data row, not J-80" % [g, now, was, want[g], str(guns[g].get("damage")), str(guns[g].get("rate"))])
++	var other := float(BS.infantry_mps("assault_rifle", 400.0))
++	_say("INF-OTHERS", is_equal_approx(other, 400.0), "a gun not listed keeps its own speed (%.0f)" % other)
++	if arm == "data":
++		_say("CRAFT-OFF", not BS.on() and not LB.on() and not L.flag("firerate_r2"), "vehicle-speed model %s, light bolt %s, fire-rate scale %s (all must be off: soldiers only)" % [BS.on(), LB.on(), L.flag("firerate_r2")])
++		var sc := []
++		for id in ["ghost", "banshee", "space_banshee", "seraph"]:
++			sc.append(float(BS.rate_scale(id)))
++		_say("CRAFT-RATE", sc == [1.0, 1.0, 1.0, 1.0], "ghost/banshee/space_banshee/seraph rate scale %s (want 1.0 each)" % str(sc))
++	# Titan Beetle
++	var B = load("res://fps/v67/beetleguns/beetleguns.gd")
++	var rows := []
++	for k in ["main", "secondary"]:
++		var v: Dictionary = B.val(k)
++		rows.append("%s %s m/s, rate %s, dmg %s/%s/%s" % [k, str(v.get("bolt_mps")), str(v.get("rate")), str(v.get("dmg_vehicle")), str(v.get("dmg_soldier")), str(v.get("dmg_player"))])
++	## Expected = beetleguns.val() on PC main fec5a422 with every J-80 switch OFF (measured 14 Dec, cloud; beetleslow/beetlefix scaling included).
++	var want_b := ["main 30.0 m/s, rate 0.9, dmg 63.0/49.0/24.5", "secondary 37.5 m/s, rate 5.0, dmg 28.0/12.6/4.2"]
++	_say("BEETLE-NUMBERS", rows == want_b, "; ".join(rows) + " (want " + "; ".join(want_b) + ")")
++	var scarab_rate := float(BS.rate_scale("scarab"))
++	var takes := bool(LB.crew_takes("scarab", {"kind": "hitscan"}))
++	_say("BEETLE-NOHOOK", is_equal_approx(scarab_rate, 1.0) and not takes, "rate scale for 'scarab' %.2f (want 1.0), light-bolt path takes it %s (want false)" % [scarab_rate, takes])
++	var src := FileAccess.get_file_as_string("res://fps/v67/beetleguns/beetleguns.gd")
++	var hooked := src.contains("boltspeed") or src.contains("lightbolt") or src.contains("infantry_mps")
++	_say("BEETLE-SOURCE", not hooked, "beetleguns.gd J-80 references: %s (want none)" % hooked)
++	print("J80SOLDIERS: %s" % ("PASS" if fails == 0 else "FAIL (%d)" % fails))
++	quit(0 if fails == 0 else 1)

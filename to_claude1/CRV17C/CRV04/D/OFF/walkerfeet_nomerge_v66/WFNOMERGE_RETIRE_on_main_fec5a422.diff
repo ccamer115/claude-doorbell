@@ -1,0 +1,144 @@
+diff --git a/data/v65/walker/switches.json b/data/v65/walker/switches.json
+index 8f91570e..d213042e 100644
+--- a/data/v65/walker/switches.json
++++ b/data/v65/walker/switches.json
+@@ -3,7 +3,6 @@
+  "_comment": "V65 lane WALKER switches (S-2026-11-25-V65). Fiction: a video game. Read only by fps/v65/walker/walker.gd. env REACH_<NAME>=on|off overrides. walker_v65 off = no leg_walker row spawns (= the VEH0 tree, = V64 for walkers). Per-walker gait numbers live in each package (data/v65/vehicles/<id>.json drive.walker).",
+  "flags": {
+   "walker_v65": true,
+-  "walkerfeet_v66": true,
+-  "walkerfeet_nomerge_v66": false
++  "walkerfeet_v66": true
+  }
+ }
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5da7d212..ff559cd3 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -8972,15 +8972,6 @@
+     "data/v65/walker/switches.json"
+    ]
+   },
+-  "walkerfeet_nomerge_v66": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 66,
+-   "default": false,
+-   "expires": 69,
+-   "files": [
+-    "data/v65/walker/switches.json"
+-   ]
+-  },
+   "walkerfeet_v66": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 66,
+diff --git a/fps/v66/desert/walkermerge.gd b/fps/v66/desert/walkermerge.gd
+index 1e05d28d..576b21f9 100644
+--- a/fps/v66/desert/walkermerge.gd
++++ b/fps/v66/desert/walkermerge.gd
+@@ -9,9 +9,10 @@
+ ##                 the air or waiting, not walking, pose unchanged 10 ticks), so never from the spawn pose and never during the menu. A bake remembers
+ ##                 the rig's pose_serial; when the legs move again (it walks, it is boarded, a foot is fixed) the bake is dropped at once (parts draw,
+ ##                 the merged mesh is freed) and re-made after the next settle. Draw calls stay as low as desmerge made them while it is parked.
+-##   nomerge arm   walkerfeet_nomerge_v66 ON as well: walkers are never merged (their parts always draw). A comparison arm for the draw-call cost.
++##   nomerge arm   control = "nomerge" (gauge only; was the walkerfeet_nomerge_v66 data switch, retired 14 Dec, Claude1 14:49Z): walkers are never merged
++##                 (their parts always draw). A comparison arm for the draw-call cost, never a game setting.
+ ## Switch OFF = desmerge exactly as before (hold() returns false for everything).
+-## Gauge control only: control = "restbake" makes hold() return false (the old menu-time bake) with the switch ON; the probe's DRAWN arm must read red.
++## Gauge control only (static, set by probes, never in play): control = "nomerge" (above); control = "restbake" makes hold() return false (the old menu-time bake) with the switch ON; the probe's DRAWN arm must read red.
+ extends RefCounted
+ 
+ const W := preload("res://fps/v65/walker/walker.gd")
+@@ -45,7 +46,7 @@ static func hold(v: Node3D, draw_merge) -> bool:
+ 	if not _is_walker(v) or not W.flag("walkerfeet_v66") or control == "restbake":
+ 		return false
+ 	var baked: bool = draw_merge.baked(v)
+-	if W.flag("walkerfeet_nomerge_v66"):
++	if control == "nomerge":   # gauge arm only (walkerfeet_nomerge_v66 retired to this control, 14 Dec)
+ 		if baked:
+ 			drop(v, draw_merge)
+ 		return true
+diff --git a/tests/v66walkerfeet/probe_desert_drawn.gd b/tests/v66walkerfeet/probe_desert_drawn.gd
+index 8034a9a4..d49eb7bf 100644
+--- a/tests/v66walkerfeet/probe_desert_drawn.gd
++++ b/tests/v66walkerfeet/probe_desert_drawn.gd
+@@ -8,7 +8,7 @@ extends SceneTree
+ ## walker-frame signs of x and z, and per corner the LOWEST point above the sand (vertex y minus sim/v66/desert/terrain.gd height_at, the grid the
+ ## ground is drawn from). + = floating, - = sunk.
+ ##   godot --headless --fixed-fps 60 --path . --script res://tests/v66walkerfeet/probe_desert_drawn.gd -- --arm=off|on|nomerge|restbake [--frames=500]
+-## Arms: off = walkerfeet_v66 OFF (the build Costa played); on = the switch ON (settled bake); nomerge = ON + walkerfeet_nomerge_v66 (walkers never
++## Arms: off = walkerfeet_v66 OFF (the build Costa played); on = the switch ON (settled bake); nomerge = ON + walkermerge.control "nomerge" (walkers never
+ ## merged); restbake = RED CONTROL: switch ON but walkers baked from their menu-time rest pose (walkermerge.gd control): DRAWN must read FAIL if the
+ ## menu-bake cause is real. (If restbake reads PASS, the cause is not the menu bake: say so, do not widen anything.)
+ ## Samples at 1, 30, 90, 150, 300 and the last frame after the menu closes: per walker, the corners' lowest drawn points, what is drawn (merged or
+@@ -49,9 +49,8 @@ func _initialize() -> void:
+ 	for k in env:
+ 		OS.set_environment(String(k), String(env[k]))
+ 	OS.set_environment("REACH_WALKERFEET_V66", "off" if arm == "off" else "on")
+-	OS.set_environment("REACH_WALKERFEET_NOMERGE_V66", "on" if arm == "nomerge" else "off")
+-	if arm == "restbake":
+-		load("res://fps/v66/desert/walkermerge.gd").control = "restbake"
++	if arm == "restbake" or arm == "nomerge":   # gauge controls (walkerfeet_nomerge_v66 retired to the "nomerge" control, 14 Dec)
++		load("res://fps/v66/desert/walkermerge.gd").control = arm
+ 	print("[INFO] play row %s: %d switches set: %s" % [ROW, env.size(), ", ".join(env.keys())])
+ 	W.reset()
+ 	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
+diff --git a/tests/v70wfnomerge/ri_wfnomerge.gd b/tests/v70wfnomerge/ri_wfnomerge.gd
+new file mode 100644
+index 00000000..72001a5a
+--- /dev/null
++++ b/tests/v70wfnomerge/ri_wfnomerge.gd
+@@ -0,0 +1,54 @@
++extends SceneTree
++## WFNOMERGE (Claude2, 14 Dec 2026, OFF backlog): walkerfeet_nomerge_v66 retired from data to the gauge-only control walkermerge.control = "nomerge".
++## Checks on a stand-in walker (vtype leg_walker) and a stand-in draw_merge that reports "baked":
++##   CTRL    control "nomerge": hold() returns true and drops the bake (the comparison arm still works, nothing in data needed)
++##   PLAY    control "" (play): hold() never takes the nomerge branch (no drop call)
++##   DATA    no data/v65/walker/switches.json flag named walkerfeet_nomerge_v66 (retired, not hidden)
++## Red: --red sets control "nomerge" for the PLAY row too -> PLAY FAIL. Verdict "WFNOMERGE PASS|FAIL". Fiction: a video game. Test-only.
++const WM := preload("res://fps/v66/desert/walkermerge.gd")
++const W := preload("res://fps/v65/walker/walker.gd")
++
++class DM:
++	extends RefCounted
++	var drops := 0
++	func baked(_v) -> bool:
++		return true
++	func vehicle_parts(_v) -> void:
++		drops += 1
++
++class WalkerStub:
++	extends Node3D
++	var vtype := "leg_walker"
++
++func _row(ctl: String) -> Dictionary:
++	var stub := WalkerStub.new()
++	stub.set_meta("desmerge_state_v66", {"baked": true})
++	var dm := DM.new()
++	WM.control = ctl
++	var held: bool = WM.hold(stub, dm)
++	var r := {"held": held, "drops": dm.drops}
++	stub.free()
++	return r
++
++func _initialize() -> void:
++	var red := OS.get_cmdline_user_args().has("--red")
++	var bad := 0
++	OS.set_environment("REACH_WALKERFEET_V66", "on")
++	W.reset()
++	var a := _row("nomerge")
++	var ok_ctl: bool = a.held and a.drops == 1
++	print("WFNOMERGE CTRL: %s (hold %s, drops %d)" % ["PASS" if ok_ctl else "FAIL", str(a.held), a.drops])
++	bad += 0 if ok_ctl else 1
++	var play_ctl := "nomerge" if red else ""
++	var src := FileAccess.get_file_as_string("res://fps/v66/desert/walkermerge.gd")
++	var gated := src.contains("if control == \"nomerge\":") and not src.contains("W.flag(\"walkerfeet_nomerge_v66\")")
++	var ok_play: bool = gated and play_ctl != "nomerge"
++	print("WFNOMERGE PLAY: %s (nomerge branch keyed on the gauge control only: %s; play control '%s')" % ["PASS" if ok_play else "FAIL", str(gated), play_ctl])
++	bad += 0 if ok_play else 1
++	var d = JSON.parse_string(FileAccess.get_file_as_string("res://data/v65/walker/switches.json"))
++	var ok_data: bool = d is Dictionary and not ((d as Dictionary).get("flags", {}) as Dictionary).has("walkerfeet_nomerge_v66")
++	print("WFNOMERGE DATA: %s" % ("PASS" if ok_data else "FAIL"))
++	bad += 0 if ok_data else 1
++	WM.control = ""
++	print("WFNOMERGE %s bad=%d%s" % ["PASS" if bad == 0 else "FAIL", bad, " (red)" if red else ""])
++	quit(0 if bad == 0 else 1)

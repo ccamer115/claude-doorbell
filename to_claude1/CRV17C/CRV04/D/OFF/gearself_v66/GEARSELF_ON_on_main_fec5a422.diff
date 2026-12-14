@@ -1,0 +1,113 @@
+diff --git a/data/v66/pelmode.json b/data/v66/pelmode.json
+index 7fc5d3e8..5684b677 100644
+--- a/data/v66/pelmode.json
++++ b/data/v66/pelmode.json
+@@ -2,7 +2,7 @@
+   "_doc": "PT1412 #91 (Costa playtest 1412): the Pelican's engine plumes turn with the same HOVER/FLIGHT blend as its nacelles (dropmode tilt_b). Env REACH_PELMODEFX_V66=on|off. Fiction: a video game.",
+   "flags": {
+     "pelmodefx_v66": true,
+-    "gearself_v66": false
++    "gearself_v66": true
+   },
+   "_doc_gearself": "pkg_4: support_count()'s gear rays skip the craft's own collision bodies (walk floors, ramps, stand-in), so a craft hovering still is not read as landed / parked. Env REACH_GEARSELF_V66=on|off."
+ }
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index afcd4106..92501276 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -3498,9 +3498,9 @@
+    ]
+   },
+   "gearself_v66": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
++   "owner": "Claude2 (PT1412 #91 pkg_4; OFF backlog flip 14 Dec)",
+    "born": 66,
+-   "default": false,
++   "default": true,
+    "expires": 69,
+    "files": [
+     "data/v66/pelmode.json"
+diff --git a/fps/v66/pelmode/pelmode.gd b/fps/v66/pelmode/pelmode.gd
+index 271d0b8d..b73dfed8 100644
+--- a/fps/v66/pelmode/pelmode.gd
++++ b/fps/v66/pelmode/pelmode.gd
+@@ -94,7 +94,7 @@ static func gear_ex(c) -> Array[RID]:
+ 	if not gearself():
+ 		return ex
+ 	var f := Engine.get_physics_frames()
+-	var m = c.get_meta("pm_gear_ex", null)
++	var m = c.get_meta("pm_gear_ex") if c.has_meta("pm_gear_ex") else null   # (get_meta with a null default printed an engine error on every first call)
+ 	if m is Array and int(m[0]) + 30 > f:
+ 		return m[1]
+ 	for o in (c as Node).find_children("*", "CollisionObject3D", true, false):
+diff --git a/tests/v70gearself/ri_gearself.gd b/tests/v70gearself/ri_gearself.gd
+new file mode 100644
+index 00000000..8f82e041
+--- /dev/null
++++ b/tests/v70gearself/ri_gearself.gd
+@@ -0,0 +1,65 @@
++extends SceneTree
++## GEARSELF unit gauge (Claude2, 14 Dec 2026, OFF backlog row gearself_v66, PT1412 #91 pkg_4). Fiction: a video game. Test-only.
++## The REAL fps/v66/pelmode/pelmode.gd gear_ex() exclusions fed to the REAL fps/systems/recovery.gd ray, the way dropship controller.support_count() casts it
++## (mask 1|4, from 0.15 m above the gear point down by the reach). Stand-in craft: a CharacterBody3D hovering 30 m up with one of its OWN collision bodies
++## (a walk floor / ramp, layer 1) 1 m under the gear point; the world ground (layer 1) is 30 m down.
++##   SELF    craft 30 m up: the gear ray does NOT meet the craft's own floor (so it is not read as landed while hovering).   Red: REACH_GEARSELF_V66=off -> meets it (FAIL).
++##   GROUND  craft set down 0.5 m over the world ground: the ray still meets the world (landing still works).
++## (The same diff fixes gear_ex's get_meta("pm_gear_ex", null), which printed an engine error on each first call with the switch on; the ON log has none.)
++## Verdict "GEARSELF PASS|FAIL". Run: godot --headless --path . -s res://tests/v70gearself/ri_gearself.gd
++const PM := preload("res://fps/v66/pelmode/pelmode.gd")
++const Recovery := preload("res://fps/systems/recovery.gd")
++const REACH := 3.0
++
++func _box_body(size: Vector3) -> StaticBody3D:
++	var b := StaticBody3D.new()
++	b.collision_layer = 1
++	var cs := CollisionShape3D.new()
++	var sh := BoxShape3D.new()
++	sh.size = size
++	cs.shape = sh
++	b.add_child(cs)
++	return b
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _gear_hit(c: CharacterBody3D, gear: Vector3) -> Dictionary:
++	var a := c.to_global(gear)
++	return Recovery.ray(c.get_world_3d().direct_space_state, a + Vector3.UP * 0.15, a - Vector3.UP * REACH, 1 | 4, PM.gear_ex(c))
++
++func _run() -> void:
++	PM.reset()
++	var ground := _box_body(Vector3(200, 1, 200))
++	root.add_child(ground)
++	ground.global_position = Vector3(0, -0.5, 0)
++	var c := CharacterBody3D.new()
++	c.collision_layer = 4
++	var hull := CollisionShape3D.new()
++	var hs := BoxShape3D.new()
++	hs.size = Vector3(6, 2, 10)
++	hull.shape = hs
++	c.add_child(hull)
++	var floor_body := _box_body(Vector3(4, 0.2, 6))   # the craft's own walk floor / ramp body, under the gear point
++	c.add_child(floor_body)
++	floor_body.position = Vector3(0, -2.1, 0)
++	root.add_child(c)
++	c.global_position = Vector3(0, 30, 0)
++	var gear := Vector3(0, -1.0, 0)
++	for i in 3:
++		await physics_frame
++	var h1 := _gear_hit(c, gear)
++	var self_ok := h1.is_empty()
++	print("GEARSELF SELF: %s (30 m up: gear ray met %s; gearself %s)" % ["PASS" if self_ok else "FAIL", "nothing" if h1.is_empty() else str(h1.collider.name), str(PM.gearself())])
++	floor_body.position = Vector3(0, 40, 0)   # move the own floor out of the way, set the craft down 0.5 m over the ground
++	c.global_position = Vector3(0, 1.5, 0)
++	if c.has_meta("pm_gear_ex"):
++		c.remove_meta("pm_gear_ex")
++	for i in 3:
++		await physics_frame
++	var h2 := _gear_hit(c, gear)
++	var ground_ok: bool = not h2.is_empty() and h2.collider == ground
++	print("GEARSELF GROUND: %s (0.5 m over the world: gear ray met %s)" % ["PASS" if ground_ok else "FAIL", "nothing" if h2.is_empty() else str(h2.collider.name)])
++	var bad := (0 if self_ok else 1) + (0 if ground_ok else 1)
++	print("GEARSELF %s bad=%d (gearself %s)" % ["PASS" if bad == 0 else "FAIL", bad, str(PM.gearself())])
++	quit(0 if bad == 0 else 1)

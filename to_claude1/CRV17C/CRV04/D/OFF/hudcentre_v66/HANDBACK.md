@@ -12,7 +12,7 @@ Why ON now: the fix is already on main: V67 BORECACHE (fps/v66/hudc/hudc.gd aim_
 - probe_borecache.gd: FAIL in cloud only because cloud vehicles have 0 collision objects (stand-in trees), so cache 49.8 us vs walk 46.9 us cannot show the 4x; same hits true, cache used (1500 hits / 5 builds). Cloud artifact; the real number is a PC row.
 
 ## PLAY_SAFE
-- set "REACH_HUDCENTRE_V66=off": already in R2B/PLAY_SAFE_MONDAYSTACK2_plus_36.bat line 8.
+- set "REACH_HUDCENTRE_V66=off": already in GATES_fec5a422/PLAY_SAFE_fec5a422_full.bat line 8.
 - TRAP: per 4 Dec notes the PC's normal PLAY bats ALSO set REACH_HUDCENTRE_V66=off. That line must come OUT of the normal PLAY bat (keep it only in PLAY_SAFE) or the ON ships as OFF.
 
 ## PC rows owed (deciding)

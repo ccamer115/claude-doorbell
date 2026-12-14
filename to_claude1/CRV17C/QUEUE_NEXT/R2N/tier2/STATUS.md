@@ -1,0 +1,1 @@
+2026-12-14 15:19Z R2N tier2 PARTIAL (diff+gauge+red done, boot_world/waves/flight_tape dumps byte-identical; 7 scripts deleted, 13/38 call sites dead+removed, 25 kept: not dead (onebuilder_v59 OFF arm / SOFCANON hooks), SAMEHANGAR needs Costa call) -> to_claude1/CRV17C/QUEUE_NEXT/R2N/tier2/
