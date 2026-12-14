@@ -4,3 +4,8 @@
 - Gauges: the DESNAV-SAME / DESNAV-FRESH rows (existing) are unchanged.
 - Red: PLAY_SAFE env off is overridden by demo_desert.gd's force. That is intended: the desert can't walk without it. The PLAY_SAFE line is documentation only.
 - PC row: none needed (no behaviour change).
+
+## PLAY_SAFE check (14:54Z 14 Dec, date -u; asked by the 6f bat check)
+- I ran the desert under the full PLAY_SAFE_fec5a422_full.bat (415 env lines) plus REACH_DESERT_V66/DESNAV_V66/DESWALK_V66=off: it loads and plays (90 s, 16 soldiers, fps 127 on the cloud CPU).
+- boot_world with only those three off is byte-identical to ON. demo_desert.gd:28-29 forces DESNAV/DESWALK on at runtime, and desert_v66 only gates the Tests map scene.
+- The off lines do nothing, so they are DROPPED from PLAY_SAFE: these three are not kill switches for the game.
