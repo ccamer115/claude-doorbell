@@ -1,0 +1,17 @@
+# Claude 2 job: CRV-03 code review quick wins (14 Dec 2026). Fiction: a video game.
+Costa 14 Dec 01:39Z (end of the G19 play): "Number one thing to fix next. Definitely the Spirit of Fire. Let's get those low-hanging fruit. Priority is to get a better code review score." The Spirit of Fire removal is its own job (C2_JOB_DESERT_NO_SPIRIT_2026-12-14.md) and comes FIRST; this job is the quick wins after it (or in parallel if it doesn't touch the same files: demo.gd is shared, so coordinate).
+Source of the findings: CRV-03 at G19 (da2ae5e8): Astra 100/190, Gemini 85/190. Results page https://claude.ai/artifact/UTD3uTtM7ZjmsDSCQP1BYh; drops PC Astra Drops\CRV-03-Astra\ and Gemini Drops\CRV-03\, copy /mnt/project-files/reviews/crv03/. Read the exact finding text and file:line there before each fix; the lines below are summaries.
+Model: Opus. Base: current main. Rules: each fix behind its own switch where it changes behaviour (data ON once green, PLAY_SAFE off), diagnose before fixing (reproduce each finding first), every gauge seen red once, tests stay honest, no hidden reds, golden 6/6 (moves need a written reason). Land through the PC queue. Order = cheapest score gain first.
+
+## The quick wins
+1. **Stale reach_sight DLL** (Gemini, perf): G19 ships reach_sight 1.0 DLL that does not match the source. Rebuild from native/ at main, add a gate that compares the DLL's build stamp/sha to the source (rule_checks native), red on mismatch.
+2. **Perf gate skipped** (Gemini, measuring/perf): the build loop's perf gate did not run for the cut. Make reach_build.py fail the cut (not skip) when the perf gate didn't run or was INVALID, with an explicit, written, per-cut exemption only.
+3. **Joiner vehicle buy skips the credit check** (Gemini, net/cheat; fps/v58/req/req.gd:464, REQBUY): the host must check the joiner's credits/kill points before granting. Gauge: a joiner with 0 credits asks -> refused; red off -> granted.
+4. **Settings save wipes HUD sections** (Gemini, save; demo.gd save_settings wipes [feel] and other sections): save merges into the existing file instead of rewriting it. Gauge: write [feel]/HUD keys, change a graphics setting, save -> keys kept.
+5. **raw_bundle.pck has no checksum** (Gemini, files/security; FriendPackV58 loads it without verification): ship a sha256 sidecar at the cut, verify before load_resource_pack, refuse on mismatch or missing (dev env override documented). Also the REACH_RAW_BUNDLE_PCK path and --scene allowlist from the V68_2 review if cheap.
+6. **Bastion buy skips the host request** (Astra, networking; fps/v58/req/req.gd:454, the walk-in buy path): on a joiner, the walk-in Bastion buy must go through the same host request/forwarding as the other buys. Gauge: LAN pair, joiner buys Bastion -> host spawns it, both see it.
+7. **Six-seat cap counts the host** (both reviewers' #1 risk, scale): the 6-player cap counts the host as a joiner (5 joiners max instead of 5+host=6, or the opposite: read the finding), fix the count and add the LAN gauge at 6/6.
+For each: finding -> reproduce (red) -> fix -> gauge green -> note which rubric line it should move. Report a table (item, switch, red/green lines, files) to thread "Triage tonight's G19 playtest notes" via the broker/coordinator, plus the PC landing request. Then a CRV-04 re-score is the coordinator's call.
+
+
+ORDER #2 (after NOSPIRIT); may run in parallel with NOSPIRIT if it stays out of demo.gd. See to_claude2/ORDER_2026-12-14.md. Write STATUS.md at sync root after each finish; report real live COUNT.
