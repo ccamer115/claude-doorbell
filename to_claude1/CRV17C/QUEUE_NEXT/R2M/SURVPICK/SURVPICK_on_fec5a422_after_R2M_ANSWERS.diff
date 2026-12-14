@@ -1,0 +1,335 @@
+diff --git a/data/v70/survpick.json b/data/v70/survpick.json
+new file mode 100644
+index 00000000..629aaccc
+--- /dev/null
++++ b/data/v70/survpick.json
+@@ -0,0 +1,4 @@
++{
++ "_comment": "V70 SURVPICK (coordinator review gap 18:36Z 14 Dec: Legend could only be picked with a launch setting). The host's LAN lobby gets a difficulty picker beside Start: Standard / Hard / Legend (the names data/v67/survival_waves.json values.difficulty holds; legend comes from survlegend_v70). A pick re-lays the table and rebuilds the wave plan before the run clock starts. Reader fps/v70/survpick/survpick.gd (fps/v67/net/lobby.gd). Default ON; PLAY_SAFE.bat: REACH_SURVPICK_V70=off (no picker). Env wins. Gauge tests/v70survpick/g_survpick.gd. Fiction: a video game.",
++ "flags": {"survpick_v70": true}
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 23ae329f..c37a1530 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -8992,6 +8992,15 @@
+     "data/v70/survr2m.json"
+    ]
+   },
++  "survpick_v70": {
++   "owner": "Claude2 (CRV17C QUEUE_NEXT R2M review gap)",
++   "born": 70,
++   "default": true,
++   "expires": 72,
++   "files": [
++    "data/v70/survpick.json"
++   ]
++  },
+   "aidiff_v70": {
+    "owner": "Claude2 (CRV17C Q13)",
+    "born": 70,
+diff --git a/fps/v67/net/lobby.gd b/fps/v67/net/lobby.gd
+index 67ada6df..b58513d1 100644
+--- a/fps/v67/net/lobby.gd
++++ b/fps/v67/net/lobby.gd
+@@ -15,6 +15,7 @@ var roster_label: Label = null
+ var log_label: RichTextLabel = null
+ var line: LineEdit = null
+ var start_btn: Button = null
++var survpick: OptionButton = null   ## V70 SURVPICK: the host's difficulty picker (null when off or no survival)
+ var status: Label = null
+ var mini: Label = null
+ var lobby_open := true
+@@ -85,6 +86,7 @@ func _build() -> void:
+ 	h.add_child(start_btn)
+ 	status = Label.new()
+ 	h.add_child(status)
++	survpick = load("res://fps/v70/survpick/survpick.gd").add_to_lobby(self, h)   # V70 SURVPICK (survpick_v70): Standard / Hard / Legend beside Start (off: null)
+ 	mini = Label.new()
+ 	mini.anchor_top = 1.0
+ 	mini.anchor_bottom = 1.0
+@@ -107,8 +109,12 @@ func _refresh() -> void:
+ 		code_label.text = s.code
+ 		line.placeholder_text = "Type and press Enter"
+ 		start_btn.visible = not s.is_started
++		if survpick != null:
++			survpick.visible = not s.is_started
+ 	else:
+ 		start_btn.visible = false
++		if survpick != null:
++			survpick.visible = false
+ 		if s.connected and s.my_id != 0:
+ 			title.text = "Lobby: %s's game" % s.host_name
+ 			code_label.text = ""
+@@ -160,6 +166,8 @@ func _mini_refresh() -> void:
+ 
+ func _on_started() -> void:
+ 	lobby_open = false
++	if survpick != null:
++		survpick.visible = false
+ 	typing = false
+ 	panel.visible = false
+ 	line.release_focus()
+diff --git a/fps/v70/survpick/survpick.gd b/fps/v70/survpick/survpick.gd
+new file mode 100644
+index 00000000..8316efc7
+--- /dev/null
++++ b/fps/v70/survpick/survpick.gd
+@@ -0,0 +1,104 @@
++## V70 SURVPICK (survpick_v70; coordinator review gap 18:36Z 14 Dec, after R2M Q2 gave Legend its own table): the host picks the survival
++## difficulty in the LAN lobby, next to Start: Standard / Hard / Legend. Until now every difficulty was a launch setting only
++## (REACH_SURVIVAL_DIFFICULTY). Fiction: a video game.
++## The pick lays the chosen table over the survival data again (surv.gd's own doc() + _apply_difficulty, same as the launch setting) and
++## rebuilds the director's wave plan. Only before the run clock starts (the lobby is up); after that a pick is refused. The AI tier
++## (aidiff_v70) follows survival's pick by itself. The list shows the names values.difficulty holds (legend needs survlegend_v70).
++## Joiners see no picker (the host runs the director). Solo play has no lobby: the launch setting stays the way there.
++## Env REACH_SURVPICK_V70=on|off wins, then data/v70/survpick.json; PLAY_SAFE sets off (off: no picker, the lobby as before).
++## Gauge tests/v70survpick/g_survpick.gd.
++extends RefCounted
++
++const PATH := "res://data/v70/survpick.json"
++const SURV := "res://fps/v67/survival/surv.gd"
++const ORDER := ["standard", "hard", "legend"]
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SURVPICK_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var t := FileAccess.get_file_as_string(PATH)
++			var j = JSON.parse_string(t) if t != "" else null
++			_v = 1 if j is Dictionary and bool((j.get("flags", {}) as Dictionary).get("survpick_v70", false)) else 0
++	return _v == 1
++
++
++## the difficulty names the survival data offers, in menu order (Standard, Hard, Legend); [] when off or survival is off
++static func options() -> Array:
++	var Surv = load(SURV)
++	if not on() or not Surv.on():
++		return []
++	var dd = (Surv.doc().get("values", {}) as Dictionary).get("difficulty", {})
++	var out: Array = []
++	for n in ORDER:
++		if dd is Dictionary and (dd as Dictionary).has(n):
++			out.append(n)
++	return out
++
++
++## the director under the scene (one survival run at a time)
++static func director(from: Node) -> Node:
++	if from == null or not from.is_inside_tree():
++		return null
++	return from.get_tree().root.find_child("SurvivalV67", true, false)
++
++
++## lay pick over the data and rebuild sv's plan. false (nothing changed) when off, unknown, or the run clock already started.
++static func pick(sv: Node, name: String) -> bool:
++	if not on() or not (name in options()):
++		return false
++	if sv != null and (bool(sv.get("started")) or float(sv.get("clock")) > 0.0 or int(sv.get("plan_i")) > 0):
++		return false
++	var Surv = load(SURV)
++	OS.set_environment("REACH_SURVIVAL_DIFFICULTY", name)
++	Surv._read = false
++	Surv._doc = {}
++	Surv.doc()
++	if sv != null:
++		sv.queue.clear()
++		sv.plan_i = 0
++		sv._build_plan()
++		sv.say("SURVIVAL: difficulty %s (lobby pick, %d launches in the table)" % [Surv.difficulty, sv.plan.size()])
++	return String(Surv.difficulty) == name
++
++
++## the lobby's row: an OptionButton beside Start (host only, before Start). null when off.
++static func add_to_lobby(lobby: CanvasLayer, row: HBoxContainer) -> OptionButton:
++	if options().is_empty():
++		return null
++	var ob := OptionButton.new()
++	ob.name = "SurvPickV70"
++	ob.focus_mode = Control.FOCUS_NONE
++	ob.tooltip_text = "Survival difficulty"
++	var cur := String(load(SURV).difficulty)
++	for i in options().size():
++		var n: String = options()[i]
++		ob.add_item("Difficulty: " + n.capitalize(), i)
++		ob.set_item_metadata(i, n)
++		if n == cur:
++			ob.select(i)
++	ob.item_selected.connect(func(i: int):
++		var n2 := String(ob.get_item_metadata(i))
++		if not pick(director(lobby), n2):
++			var now := String(load(SURV).difficulty)
++			for j in ob.item_count:
++				if String(ob.get_item_metadata(j)) == now:
++					ob.select(j)
++	)
++	row.add_child(ob)
++	row.move_child(ob, 0)
++	return ob
++
++
++static func reset() -> void:
++	override = -1
++	_v = -1
+diff --git a/tests/v70survpick/g_survpick.gd b/tests/v70survpick/g_survpick.gd
+new file mode 100644
+index 00000000..bb1fe674
+--- /dev/null
++++ b/tests/v70survpick/g_survpick.gd
+@@ -0,0 +1,147 @@
++## V70 SURVPICK gauge (survpick_v70): the host's LAN lobby offers Standard / Hard / Legend beside Start, and a pick re-lays the survival table
++## on the real director (fps/v67/survival/surv.gd) before the run clock starts. Test code only. Fiction: a video game.
++## Headless: godot --headless --path . --script res://tests/v70survpick/g_survpick.gd
++## Rows: SP1 the host lobby has the picker with exactly Standard, Hard, Legend | SP2 Legend: survival difficulty legend, Legend's first wave
++## (3 Highborn + 2 Hedgers), aidiff tier legend | SP3 Hard: Hard's first wave (4 Highborn) | SP4 back to Standard = the plan as booted |
++## SP5 once the run clock started a pick is refused and the picker snaps back | SP6 joiner lobby: no picker; host after Start: hidden.
++## Red: REACH_SURVPICK_V70=off (no picker: SP1 fails, exit 1).
++extends SceneTree
++
++const SURV := "res://fps/v67/survival/surv.gd"
++
++
++class StubSession extends Node:
++	signal chat_line(l)
++	signal roster_changed
++	signal joined
++	signal failed(why)
++	signal started
++	var role := "host"
++	var code := "RCH-TEST-0001"
++	var is_started := false
++	var connected := true
++	var my_id := 1
++	var host_name := "Host"
++	var roster := {1: {"name": "Host"}}
++	var chat_log: Array = []
++
++	func start_game() -> void:
++		is_started = true
++		started.emit()
++
++	## the lobby connects to these; the gauge never fires them (kept used so the warning gate stays quiet)
++	func _quiet() -> void:
++		chat_line.emit({})
++		roster_changed.emit()
++		joined.emit()
++		failed.emit("")
++
++
++class StubGame extends Node:
++	var soldiers = null
++	var player: Node3D = null
++	var paused := true
++
++
++var fails: Array = []
++var _ran := false
++
++
++func _process(_dt: float) -> bool:
++	if _ran:
++		return true
++	_ran = true
++	_run()
++	return true
++
++
++func _row(id: String, ok: bool, msg: String) -> void:
++	print("%s %s  %s" % [id, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails.append(id)
++
++
++## the first ship's load with whole numbers (JSON numbers are floats)
++func _first_load(sv) -> Dictionary:
++	for e in sv.plan:
++		if String(e.kind) == "ship":
++			var out := {}
++			for k in e.load:
++				out[String(k)] = int(e.load[k])
++			return out
++	return {}
++
++
++func _run() -> void:
++	OS.set_environment("REACH_SURVIVAL_V67", "on")
++	OS.set_environment("REACH_SURVIVAL_DIFFICULTY", "")
++	OS.set_environment("REACH_AI_DIFFICULTY", "")
++	var Surv = load(SURV)
++	Surv.reset()
++	Surv.doc()
++	var Pick = load("res://fps/v70/survpick/survpick.gd")
++	Pick.reset()
++	print("SURVPICK V70 gauge, survpick_v70 %s" % ("on" if Pick.on() else "off"))
++	# the director, as the desert builds it before Start (no physics: the gauge only reads its plan)
++	var gm := StubGame.new()
++	root.add_child(gm)
++	var sv := Node.new()
++	sv.set_script(load(SURV))
++	sv.name = "SurvivalV67"
++	sv.process_mode = Node.PROCESS_MODE_DISABLED
++	sv.game = gm
++	sv.cap = 80
++	gm.add_child(sv)
++	sv._build_plan()
++	var boot_plan := str(sv.plan)
++	# host lobby
++	var ses := StubSession.new()
++	root.add_child(ses)
++	var lob = load("res://fps/v67/net/lobby.gd").new()
++	lob.setup(ses)
++	root.add_child(lob)
++	var ob: OptionButton = lob.survpick
++	var names: Array = []
++	if ob != null:
++		for i in ob.item_count:
++			names.append(ob.get_item_text(i))
++	_row("SP1", ob != null and names == ["Difficulty: Standard", "Difficulty: Hard", "Difficulty: Legend"] and ob.visible and ob.get_parent() == lob.start_btn.get_parent(),
++		"host lobby picker %s beside Start" % (str(names) if ob != null else "MISSING"))
++	if ob == null:
++		_end()
++		return
++	ob.select(2)
++	ob.item_selected.emit(2)
++	var lv: String = load("res://fps/v70/aidiff/aidiff.gd").level()
++	var fl := _first_load(sv)
++	_row("SP2", String(Surv.difficulty) == "legend" and fl == {"cov_elite": 3, "cov_jackal": 2} and lv == "legend",
++		"Legend: difficulty %s, first wave %s, %d launches, aidiff tier %s" % [Surv.difficulty, str(fl), sv.plan.size(), lv])
++	ob.select(1)
++	ob.item_selected.emit(1)
++	fl = _first_load(sv)
++	_row("SP3", String(Surv.difficulty) == "hard" and fl == {"cov_elite": 4}, "Hard: difficulty %s, first wave %s" % [Surv.difficulty, str(fl)])
++	ob.select(0)
++	ob.item_selected.emit(0)
++	_row("SP4", String(Surv.difficulty) == "standard" and str(sv.plan) == boot_plan, "Standard again: plan equals the booted plan (%d launches)" % sv.plan.size())
++	sv.clock = 5.0
++	sv.started = true
++	ob.select(2)
++	ob.item_selected.emit(2)
++	_row("SP5", String(Surv.difficulty) == "standard" and ob.selected == 0, "after the clock started: Legend refused, difficulty %s, picker shows item %d" % [Surv.difficulty, ob.selected])
++	ses.start_game()
++	var host_hidden := not ob.visible
++	var ses2 := StubSession.new()
++	ses2.role = "join"
++	ses2.my_id = 2
++	root.add_child(ses2)
++	var lob2 = load("res://fps/v67/net/lobby.gd").new()
++	lob2.setup(ses2)
++	root.add_child(lob2)
++	var join_ok: bool = lob2.survpick == null or not lob2.survpick.visible
++	_row("SP6", host_hidden and join_ok, "host picker hidden after Start %s, joiner picker hidden %s" % [host_hidden, join_ok])
++	_end()
++
++
++func _end() -> void:
++	print("SURVPICK SUMMARY %s (%d fails %s)" % ["PASS" if fails.is_empty() else "FAIL", fails.size(), str(fails)])
++	quit(0 if fails.is_empty() else 1)

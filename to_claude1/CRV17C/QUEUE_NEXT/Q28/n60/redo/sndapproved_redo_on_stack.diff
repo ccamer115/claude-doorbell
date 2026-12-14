@@ -1,0 +1,1095 @@
+diff --git a/data/v70/basegunsnd.json b/data/v70/basegunsnd.json
+index ff18360b..151f43ed 100644
+--- a/data/v70/basegunsnd.json
++++ b/data/v70/basegunsnd.json
+@@ -1,5 +1,6 @@
+ {
+  "_comment": "V70 BASEGUNSND (Q28 n60; Costa G19 note n60: 'Flying a Moth very far from the base, I can hear the base guns fire like I'm next to the base.'). Cause (measured): every base gun (fortress CTR-01 turrets fps/v68/fortturret, Firebase Command roof/AA guns fps/v67/s4g/autoturret, Bastion main gun fps/v70/bastion/aa, the FORTWEAP big bursts fps/v69/fortweap) called combat.play_sound, a 2D AudioStreamPlayer at -18 dB: the same level at 0 m and at 5 km. On: those calls go through combat.play_sound_at(id, where), an AudioStreamPlayer3D at the muzzle / burst (inverse distance, unit_m, hard cut at hear_m, never louder than base_db). Off = the 2D sound as before. Same file (the approved combat sound), no new audio. Env REACH_BASEGUNSND_V70=on|off wins. Reader fps/v70/basegunsnd/basegunsnd.gd. Gauge tests/v70basegunsnd/g_basegunsnd.gd. Numbers are UNRATIFIED (copied from the tank report law, data/v66/tankreport.json: unit 25 m, heard to 1500 m) for Costa's ear. Fiction: a video game.",
++ "_redo_n60": "Q28 n60 REDO (PC refused 14 Dec 17:35Z: the 'hit' stream was the Starsector rip snd04_hull_kinetic_light_B, not on Costa's approved list). bgs_sounds = the sound each base-gun slot plays while this switch is on, from Costa's approved list only (tools/rules/approved_sounds.json, gate tools/rules/v70_sound_approved.py): 'lib:SNS24-nnnn' = res://assets/approvedsnd/SNS24-nnnn.wav, 's4g:<pick>' = his mapping pick in res://assets/s4g/snd/. shot = s4g:br_c (his battle-rifle pick; what the base guns already played through approvedsnd_v70; stand-in until he picks a base-gun sound, NEEDS_COSTA), hit = FORTWEAP's big shell/missile burst = lib:SNS24-0146 'Medium realistic explosion 15' (approved; the same file as the hull-destroyed row and the Trebuchet barrage impact). A missing file is silence, never the old rip. An id with no slot keeps combat.gd's sound. Off = the old 2D sound and stream.",
+  "flags": {
+   "basegunsnd_v70": true
+  },
+@@ -7,6 +8,10 @@
+   "unit_m": 25.0,
+   "hear_m": 1500.0,
+   "base_db": -18.0,
+-  "voices": 8
++  "voices": 8,
++  "bgs_sounds": {
++   "shot": "s4g:br_c",
++   "hit": "lib:SNS24-0146"
++  }
+  }
+ }
+diff --git a/data/v70/craftgunsnd.json b/data/v70/craftgunsnd.json
+index 1a284943..f84f4699 100644
+--- a/data/v70/craftgunsnd.json
++++ b/data/v70/craftgunsnd.json
+@@ -1,5 +1,6 @@
+ {
+  "_comment": "V70 CRAFTGUNSND (Q28 craftgunsnd, follow-up of n60 / basegunsnd_v70). Cause (read in code, measured in the gauge): every craft gun shot went through combat.play_sound, a 2D AudioStreamPlayer at -18 dB, so an AI or LAN-ghost craft's shots were heard at the same level at 0 m and at 5 km: fps/v66/l2feel/craftguns.gd _round + net_ghost (nose/chin/door guns; _round is also fired by the AI chin gunner fps/v70/chingun ai_tick and the AI door gunner fps/v66/doorgun ai_tick), fps/v66/vulghost/vulguns.gd _round + net_ghost, fps/v66/lance/guns.gd net_ghost, and combat.gd spawn_projectile / impact (Spirit of Fire turret fired by an AI chair gunner fps/v59/feelb1/chairgun, LAN ghost Seraph/Banshee/Sabre bolts and their hits). On: a shot from a craft that is NOT the one the player sits in (game.possession.seat) plays the same stream on an AudioStreamPlayer3D at the muzzle / hit (inverse distance, unit_m, silent past hear_m, max_db = base_db so never louder than before). The player's own craft guns (and the turret he fires himself) keep the 2D sound, exactly as before. Off = 2D for all, as before. Env REACH_CRAFTGUNSND_V70=on|off wins. Reader fps/v70/craftgunsnd/craftgunsnd.gd. Gauge tests/v70craftgunsnd/g_craftgunsnd.gd. Numbers UNRATIFIED (the basegunsnd_v70 / tank-report law: unit 25 m, heard to 1500 m) for Costa's ear. Same approved combat sounds, no new audio. Fiction: a video game.",
++ "_redo_n60": "Q28 n60 REDO: cgs_sounds = the sound each craft-gun slot plays while this switch is on (the player's own craft too), Costa's approved list only (see data/v70/basegunsnd.json bgs_sounds; gate tools/rules/v70_sound_approved.py). shot = s4g:br_c (what craft guns already played through approvedsnd_v70; stand-in, NEEDS_COSTA), hit = a craft round's impact = lib:SNS24-0469 'Oil barrel hammer hit, take 2' (approved, Impact / hit; approvedsnd's metal-impact row) instead of the Starsector rip snd04_hull_kinetic_light_B. A missing file is silence. Off = the old sounds.",
+  "flags": {
+   "craftgunsnd_v70": true
+  },
+@@ -7,6 +8,10 @@
+   "unit_m": 25.0,
+   "hear_m": 1500.0,
+   "base_db": -18.0,
+-  "voices": 8
++  "voices": 8,
++  "cgs_sounds": {
++   "shot": "s4g:br_c",
++   "hit": "lib:SNS24-0469"
++  }
+  }
+ }
+diff --git a/fps/systems/combat.gd b/fps/systems/combat.gd
+index 7e347082..d9be8ba1 100644
+--- a/fps/systems/combat.gd
++++ b/fps/systems/combat.gd
+@@ -696,34 +696,45 @@ func update_effects(dt: float) -> void:
+ 				mat.albedo_color = color
+ 
+ func play_sound(id: String) -> void:
+-	if voices.is_empty() or paused or sounds.get(id) == null:   # APPROVEDSND: a silent key plays nothing
++	_play_2d(sounds.get(id), -10 if id=="nuke" else -18)
++
++## the 2D voice play of play_sound for a given stream (Q28 n60 REDO: basegunsnd / craftgunsnd pass their approved slot stream)
++func _play_2d(st: AudioStream, db: float) -> void:
++	if voices.is_empty() or paused or st == null:   # APPROVEDSND: a silent key plays nothing
+ 		return
+ 	var voice: AudioStreamPlayer = WfxVoices.pick(voices, voice_cursor, WfxVoices.make.bind(self, false, 0.0, 0.0))   # V64 WFX (sndtail_v64; off = the ring)
+ 	voice_cursor += 1
+-	voice.stream = sounds[id]
+-	voice.volume_db = -10 if id=="nuke" else -18
++	voice.stream = st
++	voice.volume_db = db
+ 	voice.play()
+ 	WfxVoices.started(voice, voice.stream)   # V64 WFX
+ 
+ ## V70 BASEGUNSND (basegunsnd_v70, Q28 n60): a base gun's shot / burst heard from where it happens (3D, fades with distance); off = play_sound (2D, same level everywhere)
+ func play_sound_at(id: String, where: Vector3) -> void:
+ 	if BaseGunSndV70.on() and is_inside_tree():
+-		if paused or sounds.get(id) == null:   # as play_sound: paused / a silent key plays nothing
++		var st: AudioStream = BaseGunSndV70.slot_stream(id, sounds.get(id))   # Q28 n60 REDO: the slot's approved file (data/v70/basegunsnd.json bgs_sounds)
++		if paused or st == null:   # as play_sound: paused / a silent key plays nothing
+ 			return
+-		if BaseGunSndV70.play(self, sounds[id], where) != null:
++		if BaseGunSndV70.play(self, st, where) != null:
+ 			return
++		_play_2d(st, -10 if id=="nuke" else -18)
++		return
+ 	play_sound(id)
+ 
+ ## V70 CRAFTGUNSND (craftgunsnd_v70, Q28 craftgunsnd): a craft gun's shot / hit. own (the craft the player sits in, the turret he fires) = play_sound, 2D, as before;
+ ## another craft's (AI, AI gunner, LAN ghost) = 3D at `where`, fading with distance. Off = play_sound for all.
+ func play_craft_sound(id: String, where: Vector3, own: bool) -> void:
+-	if not own and CraftGunSndV70.on() and is_inside_tree():
+-		if paused or sounds.get(id) == null:   # as play_sound: paused / a silent key plays nothing
+-			return
+-		if CraftGunSndV70.play(self, sounds[id], where) != null:
+-			return
+-	elif own and CraftGunSndV70.on():
+-		CraftGunSndV70.stats.own_2d = int(CraftGunSndV70.stats.own_2d) + 1
++	if CraftGunSndV70.on():
++		var st: AudioStream = CraftGunSndV70.slot_stream(id, sounds.get(id))   # Q28 n60 REDO: the slot's approved file (data/v70/craftgunsnd.json cgs_sounds), own craft too
++		if not own and is_inside_tree():
++			if paused or st == null:   # as play_sound: paused / a silent key plays nothing
++				return
++			if CraftGunSndV70.play(self, st, where) != null:
++				return
++		elif own:
++			CraftGunSndV70.stats.own_2d = int(CraftGunSndV70.stats.own_2d) + 1
++		_play_2d(st, -10 if id=="nuke" else -18)
++		return
+ 	play_sound(id)
+ 
+ func notify(message: String,duration := 2.0) -> void:
+diff --git a/fps/v70/basegunsnd/basegunsnd.gd b/fps/v70/basegunsnd/basegunsnd.gd
+index 7c4ffddc..17928db6 100644
+--- a/fps/v70/basegunsnd/basegunsnd.gd
++++ b/fps/v70/basegunsnd/basegunsnd.gd
+@@ -39,6 +39,46 @@ static func on() -> bool:
+ 	return _v == 1
+ 
+ 
++## Q28 n60 REDO (PC refused 14 Dec: the "hit" stream was a Starsector rip, not on Costa's approved list). The approved file each slot plays while the
++## switch is on: values.bgs_sounds[id] ("lib:SNS24-nnnn" / "s4g:<pick>", approved list only; gate tools/rules/v70_sound_approved.py).
++## has_slot false = an id with no approved pick yet: the caller keeps combat.gd's sound (NEEDS_COSTA).
++static var _slot_snd := {}   ## id -> AudioStream or null (silence: the approved file is not copied in; never the old rip)
++
++
++static func _slots() -> Dictionary:
++	var s = (_data().get("values", {}) as Dictionary).get("bgs_sounds", {})
++	return s if s is Dictionary else {}
++
++
++static func has_slot(id: String) -> bool:
++	return _slots().has(id)
++
++
++## the res:// path slot `id` plays ("" = silence, or no slot)
++static func slot_path(id: String) -> String:
++	var v := String(_slots().get(id, ""))
++	if v.begins_with("lib:"):
++		return "res://assets/approvedsnd/" + v.substr(4) + ".wav"
++	if v.begins_with("s4g:"):
++		return "res://assets/s4g/snd/" + v.substr(4) + ".wav"
++	return ""   # only approved-list references are honoured: anything else plays nothing
++
++
++## the stream for `id` while the switch is on: the slot's approved file (null = silence), or `old` (combat.gd's stream) when the id has no slot
++static func slot_stream(id: String, old: AudioStream) -> AudioStream:
++	if not has_slot(id):
++		return old
++	if not _slot_snd.has(id):
++		var p := slot_path(id)
++		var st: AudioStream = load("res://fps/v70/approvedsnd/approvedsnd.gd").load_any(p) if p != "" else null
++		if st != null:
++			st.set_meta("approvedsnd_src", p)   # the gauges read which file played
++		elif p != "":
++			push_warning("BASEGUNSND: %s not copied in yet; slot '%s' is silent" % [p, id])
++		_slot_snd[id] = st
++	return _slot_snd[id]
++
++
+ static func _make(host: Node) -> Node:
+ 	var v = WfxVoices.make(host, true, value("unit_m", 25.0), value("hear_m", 1500.0))
+ 	if v is AudioStreamPlayer3D:
+diff --git a/fps/v70/craftgunsnd/craftgunsnd.gd b/fps/v70/craftgunsnd/craftgunsnd.gd
+index 1ed27760..e3de97d3 100644
+--- a/fps/v70/craftgunsnd/craftgunsnd.gd
++++ b/fps/v70/craftgunsnd/craftgunsnd.gd
+@@ -41,6 +41,46 @@ static func on() -> bool:
+ 	return _v == 1
+ 
+ 
++## Q28 n60 REDO (PC refused 14 Dec: the "hit" stream was a Starsector rip, not on Costa's approved list). The approved file each slot plays while the
++## switch is on: values.cgs_sounds[id] ("lib:SNS24-nnnn" / "s4g:<pick>", approved list only; gate tools/rules/v70_sound_approved.py).
++## has_slot false = an id with no approved pick yet: the caller keeps combat.gd's sound (NEEDS_COSTA).
++static var _slot_snd := {}   ## id -> AudioStream or null (silence: the approved file is not copied in; never the old rip)
++
++
++static func _slots() -> Dictionary:
++	var s = (_data().get("values", {}) as Dictionary).get("cgs_sounds", {})
++	return s if s is Dictionary else {}
++
++
++static func has_slot(id: String) -> bool:
++	return _slots().has(id)
++
++
++## the res:// path slot `id` plays ("" = silence, or no slot)
++static func slot_path(id: String) -> String:
++	var v := String(_slots().get(id, ""))
++	if v.begins_with("lib:"):
++		return "res://assets/approvedsnd/" + v.substr(4) + ".wav"
++	if v.begins_with("s4g:"):
++		return "res://assets/s4g/snd/" + v.substr(4) + ".wav"
++	return ""   # only approved-list references are honoured: anything else plays nothing
++
++
++## the stream for `id` while the switch is on: the slot's approved file (null = silence), or `old` (combat.gd's stream) when the id has no slot
++static func slot_stream(id: String, old: AudioStream) -> AudioStream:
++	if not has_slot(id):
++		return old
++	if not _slot_snd.has(id):
++		var p := slot_path(id)
++		var st: AudioStream = load("res://fps/v70/approvedsnd/approvedsnd.gd").load_any(p) if p != "" else null
++		if st != null:
++			st.set_meta("approvedsnd_src", p)   # the gauges read which file played
++		elif p != "":
++			push_warning("CRAFTGUNSND: %s not copied in yet; slot '%s' is silent" % [p, id])
++		_slot_snd[id] = st
++	return _slot_snd[id]
++
++
+ ## True when `craft` is the craft the local player sits in (pilot, gunner or passenger: game.possession.seat). Unknown (no game / possession / craft)
+ ## counts as own, so the shot keeps its old 2D sound.
+ static func own(combat, craft) -> bool:
+diff --git a/tests/v70basegunsnd/g_basegunsnd.gd b/tests/v70basegunsnd/g_basegunsnd.gd
+index 9aa33e6f..f62c205a 100644
+--- a/tests/v70basegunsnd/g_basegunsnd.gd
++++ b/tests/v70basegunsnd/g_basegunsnd.gd
+@@ -9,9 +9,11 @@ extends SceneTree
+ ##   BGS-HIT    FORTWEAP's big burst sound plays on a 3D voice
+ ##   BGS-NEAR   heard at 0 m >= -24 dB (still heard at the base) and never louder than the old -18 dB
+ ##   BGS-FAR    heard at 500 m at least 20 dB under 0 m; silent at 2000 m and 5000 m (n60: a Moth far away)
++##   BGS-APPROVED (n60 REDO) the shot and the burst played a file on Costa's approved list (shot s4g:br_c, burst lib:SNS24-0146); off = the old "hit" rip: FAIL
+ ## Red: REACH_BASEGUNSND_V70=off -> the 2D voice: -18 dB at every distance, BGS-FAR FAILS.
+ ##   godot --headless --audio-driver Dummy --path . --script res://tests/v70basegunsnd/g_basegunsnd.gd
+ const BGS := preload("res://fps/v70/basegunsnd/basegunsnd.gd")
++const AS := preload("res://tests/v70sndgate/approved_src.gd")   # Q28 n60 REDO: approved-list lookup
+ var game
+ var fails := 0
+ 
+@@ -56,10 +58,14 @@ func _run() -> void:
+ 	if (combat.voices as Array).is_empty():
+ 		combat.voices.append(v2d)
+ 	var stand := []
+-	for k in ["shot", "hit"]:   # cloud tree: the approved files are not copied in (silent keys); a blank in-memory stream stands in so the voice path runs (nothing audible, headless)
++	var cs = load("res://fps/v58/loader.gd").value("world", "combat_sounds", {})
++	for k in ["shot", "hit"]:   # cloud tree: the approved files are not copied in (silent keys); a blank in-memory stream, named as the file the PC plays, stands in so the voice path runs (nothing audible, headless)
+ 		if combat.sounds.get(k) == null:
+-			combat.sounds[k] = AudioStreamWAV.new()
++			combat.sounds[k] = AS.standin(AS.pc_src(String(cs.get(k, ""))))
+ 			stand.append(k)
++		if BGS.has_slot(k) and BGS.slot_stream(k, null) == null and BGS.slot_path(k) != "":   # Q28 n60 REDO: the slot's approved file, same stand-in
++			BGS._slot_snd[k] = AS.standin(BGS.slot_path(k))
++			stand.append("slot " + k)
+ 	print("BASEGUNSND stand-in blank streams for ", stand)
+ 	print("BASEGUNSND switch %s, combat paused %s, sounds shot %s hit %s" % [str(BGS.on()), str(combat.paused), str(combat.sounds.get("shot")), str(combat.sounds.get("hit"))])
+ 	# Cloud tree: Firebase Command's and CTR-01's glbs are .import stubs only, so the base guns did not fire in the run (first gauge cut: a Grub 160 m before the roof for 40 s, no base-gun voice played).
+@@ -98,7 +104,7 @@ func _run() -> void:
+ 				found = v
+ 		if found == null and v2d.stream != null:
+ 			found = v2d
+-		voices.append([which, found])
++		voices.append([which, found, AS.src_of(found.stream) if found != null else ""])   # n60 REDO: the file it played (read now: the next fire clears the streams)
+ 	var voice: Node = voices[0][1]
+ 	var muzzle := gun_at + Vector3(0, 0.3, 1).normalized() * 0.6
+ 	var vdesc := "none"
+@@ -116,6 +122,13 @@ func _run() -> void:
+ 			var h := BGS.heard_db(vv, at + Vector3(d, 0, 0)) if vv != null else NAN
+ 			row.append("%.0fm=%s" % [d, "SILENT" if is_inf(h) else "%.1f" % h])
+ 		print("BASEGUNSND sound '%s' on %s: %s" % [pair[0], ("3D" if vv is AudioStreamPlayer3D else ("2D" if vv != null else "none")), ", ".join(row)])
++	var srcs := []
++	var ok_a := true
++	for pair in voices:   # Q28 n60 REDO: every stream a base gun played is on Costa's approved list (the PC refused the Starsector "hit" rip)
++		var sp: String = pair[2]
++		ok_a = ok_a and pair[1] != null and AS.approved(sp)
++		srcs.append("%s=%s %s" % [pair[0], sp.get_file(), "approved" if AS.approved(sp) else "NOT APPROVED"])
++	_check("BGS-APPROVED", ok_a, ", ".join(srcs))
+ 	if voices[1][1] == null:
+ 		_check("BGS-HIT", false, "the FORTWEAP burst played no voice")
+ 	elif BGS.on():
+diff --git a/tests/v70craftgunsnd/g_craftgunsnd.gd b/tests/v70craftgunsnd/g_craftgunsnd.gd
+index 5dcc12c5..3474e660 100644
+--- a/tests/v70craftgunsnd/g_craftgunsnd.gd
++++ b/tests/v70craftgunsnd/g_craftgunsnd.gd
+@@ -9,14 +9,18 @@ extends SceneTree
+ ##   CGS-VUL    Vulture chin cannon round by an AI gunner (vulguns._round, chingun ai_tick path): same law
+ ##   CGS-GHOST  LAN ghost shots (craftguns / lance net_ghost, combat.net_ghost_aircraft_bolt shot): same law at 2000 m (silent)
+ ##   CGS-OWN    the same craft as the player's seat (game.possession.seat): craftguns._round plays the old 2D voice, -18 dB at 0 and 5000 m (unchanged)
++##   CGS-HIT    (n60 REDO) another craft's round hitting: same law
++##   CGS-APPROVED (n60 REDO) every stream played (shots, hits, own craft too) is on Costa's approved list (shot s4g:br_c, hit lib:SNS24-0469)
+ ## Red: REACH_CRAFTGUNSND_V70=off -> AI / ghost shots on the 2D voice, -18 dB at 5000 m: CGS-AI, CGS-VUL, CGS-GHOST FAIL; CGS-OWN still PASS.
+ ##   godot --headless --audio-driver Dummy --path . --script res://tests/v70craftgunsnd/g_craftgunsnd.gd
+ const CGS := preload("res://fps/v70/craftgunsnd/craftgunsnd.gd")
+ const BGS := preload("res://fps/v70/basegunsnd/basegunsnd.gd")
++const AS := preload("res://tests/v70sndgate/approved_src.gd")   # Q28 n60 REDO: approved-list lookup
+ var game
+ var combat
+ var v2d: AudioStreamPlayer
+ var fails := 0
++var played := []   # n60 REDO: the file every found voice played
+ 
+ 
+ func _initialize() -> void:
+@@ -55,6 +59,8 @@ func _found() -> Node:
+ 		for v in (combat.voices as Array):
+ 			if v.stream != null:
+ 				found = v
++	if found != null:
++		played.append(AS.src_of(found.stream))
+ 	return found
+ 
+ 
+@@ -104,10 +110,14 @@ func _run() -> void:
+ 	if (combat.voices as Array).is_empty():
+ 		combat.voices.append(v2d)
+ 	var stand := []
+-	for k in ["shot", "hit"]:   # cloud tree: the approved files are not copied in (silent keys); a blank in-memory stream stands in so the voice path runs
++	var cs = load("res://fps/v58/loader.gd").value("world", "combat_sounds", {})
++	for k in ["shot", "hit"]:   # cloud tree: the approved files are not copied in (silent keys); a blank in-memory stream, named as the file the PC plays, stands in so the voice path runs
+ 		if combat.sounds.get(k) == null:
+-			combat.sounds[k] = AudioStreamWAV.new()
++			combat.sounds[k] = AS.standin(AS.pc_src(String(cs.get(k, ""))))
+ 			stand.append(k)
++		if CGS.has_slot(k) and CGS.slot_stream(k, null) == null and CGS.slot_path(k) != "":   # Q28 n60 REDO: the slot's approved file, same stand-in
++			CGS._slot_snd[k] = AS.standin(CGS.slot_path(k))
++			stand.append("slot " + k)
+ 	print("CRAFTGUNSND stand-in blank streams for ", stand, "; switch ", CGS.on(), "; combat paused ", combat.paused)
+ 	# an AI craft: any aircraft of the game that is not the player's seat (else a fresh CharacterBody stand-in under the game)
+ 	var craft: PhysicsBody3D = null
+@@ -167,6 +177,12 @@ func _run() -> void:
+ 	ok_g = ok_g and _positional_ok(v, d)
+ 	ghost.append(_desc("ghost combat.net_ghost_aircraft_bolt shot", v, d))
+ 	_check("CGS-GHOST", ok_g, " | ".join(ghost))
++	# Q28 n60 REDO: another craft's round hitting (combat.gd impact / spawn hit: play_craft_sound("hit", hit.position, not cgs_other))
++	_clear()
++	combat.play_craft_sound("hit", at, false)
++	v = _found()
++	d = _levels(v, at)
++	_check("CGS-HIT", _positional_ok(v, d), _desc("AI craft round hit (combat.play_craft_sound hit)", v, d))
+ 	# the player's own craft: the same craft as game.possession.seat -> the old 2D voice, -18 dB everywhere (as today)
+ 	var seat0 = game.possession.seat
+ 	game.possession.seat = craft
+@@ -177,6 +193,26 @@ func _run() -> void:
+ 	game.possession.seat = seat0
+ 	_check("CGS-OWN", v is AudioStreamPlayer and not (v is AudioStreamPlayer3D) and absf(float(d[0.0]) + 18.0) < 0.01 and absf(float(d[5000.0]) + 18.0) < 0.01,
+ 		_desc("player's own craftguns._round shot", v, d))
++	# Q28 n60 REDO: the player's own craft round hitting: the approved slot too (2D, as before)
++	game.possession.seat = craft
++	_clear()
++	combat.play_craft_sound("hit", at, true)
++	_found()
++	game.possession.seat = seat0
++	var bad := []
++	for p in played:
++		if not AS.approved(String(p)):
++			bad.append(String(p).get_file())
++	_check("CGS-APPROVED", not played.is_empty() and bad.is_empty(), "%d plays, files %s, not approved %s" % [played.size(), str(_uniq(played)), str(_uniq(bad))])
+ 	print("CRAFTGUNSND stats ", CGS.stats)
+ 	print("CRAFTGUNSND: %s (%d fail rows)" % ["PASS" if fails == 0 else "FAIL", fails])
+ 	quit(0 if fails == 0 else 1)
++
++
++func _uniq(a: Array) -> Array:
++	var o := []
++	for x in a:
++		var n := String(x).get_file()
++		if not o.has(n):
++			o.append(n)
++	return o
+diff --git a/tests/v70sndgate/approved_src.gd b/tests/v70sndgate/approved_src.gd
+new file mode 100644
+index 00000000..b1569a91
+--- /dev/null
++++ b/tests/v70sndgate/approved_src.gd
+@@ -0,0 +1,47 @@
++## Q28 n60 REDO helper for the basegunsnd / craftgunsnd gauges: which file a played stream is, and whether it is on Costa's approved list
++## (tools/rules/approved_sounds.json, built from his export by tools/rules/v70_sound_approved.py --sync). Fiction: a video game.
++extends RefCounted
++
++const LIST := "res://tools/rules/approved_sounds.json"
++const LIB := "res://assets/approvedsnd/"
++const S4G := "res://assets/s4g/snd/"
++static var _l = null
++
++
++static func _list() -> Dictionary:
++	if _l == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(LIST)) if FileAccess.file_exists(LIST) else null
++		_l = d if d is Dictionary else {}
++	return _l
++
++
++## the res:// file a stream plays (approvedsnd / slot meta, else its resource_path, else "?")
++static func src_of(st) -> String:
++	if st == null:
++		return ""
++	if (st as Resource).has_meta("approvedsnd_src"):
++		return String((st as Resource).get_meta("approvedsnd_src"))
++	return (st as Resource).resource_path if (st as Resource).resource_path != "" else "?"
++
++
++static func approved(p: String) -> bool:
++	if p.begins_with(LIB):
++		return (_list().get("sns_approved", []) as Array).has(p.get_file().get_basename())
++	if p.begins_with(S4G):
++		return (_list().get("picks", {}) as Dictionary).has(p.get_file().get_basename())
++	return false
++
++
++## the file combat.gd's table key plays on the PC (approvedsnd_v70 on, its file copied in): for a cloud stand-in's name
++static func pc_src(world_path: String) -> String:
++	var A = load("res://fps/v70/approvedsnd/approvedsnd.gd")
++	if not A.cut(world_path):
++		return world_path
++	return String(A._res(String((A._map()[world_path] as Dictionary).get("to", ""))))
++
++
++## a blank stream named as `p` (the cloud tree has no .wav files; nothing audible, headless)
++static func standin(p: String) -> AudioStream:
++	var w := AudioStreamWAV.new()
++	w.set_meta("approvedsnd_src", p)
++	return w
+diff --git a/tests/v70sndgate/approved_src.gd.uid b/tests/v70sndgate/approved_src.gd.uid
+new file mode 100644
+index 00000000..143a423b
+--- /dev/null
++++ b/tests/v70sndgate/approved_src.gd.uid
+@@ -0,0 +1 @@
++uid://c8byiny84h81g
+diff --git a/tools/rules/approved_sounds.json b/tools/rules/approved_sounds.json
+new file mode 100644
+index 00000000..0a7705af
+--- /dev/null
++++ b/tools/rules/approved_sounds.json
+@@ -0,0 +1,335 @@
++{
++ "_comment": "Costa's approved sounds for tools/rules/v70_sound_approved.py and the basegunsnd/craftgunsnd gauges: sns_approved = Sound Review 1 verdict 'approved' (Sonniss GDC 2024, royalty-free); picks = his recorded mapping picks whose sources are all approved (files in res://assets/s4g/snd/). Built by --sync from the export below; do not edit by hand. Fiction: a video game.",
++ "source": "J06_APPROVED_SOUNDS.json",
++ "source_sha256": "578d6fa125e1f0eb17abd38822cfe187ab167200f08730c4038ae2cca3e637dd",
++ "sns_approved": [
++  "SNS24-0001",
++  "SNS24-0002",
++  "SNS24-0003",
++  "SNS24-0004",
++  "SNS24-0005",
++  "SNS24-0006",
++  "SNS24-0007",
++  "SNS24-0008",
++  "SNS24-0009",
++  "SNS24-0010",
++  "SNS24-0012",
++  "SNS24-0015",
++  "SNS24-0016",
++  "SNS24-0017",
++  "SNS24-0018",
++  "SNS24-0019",
++  "SNS24-0020",
++  "SNS24-0021",
++  "SNS24-0022",
++  "SNS24-0023",
++  "SNS24-0024",
++  "SNS24-0025",
++  "SNS24-0026",
++  "SNS24-0027",
++  "SNS24-0029",
++  "SNS24-0030",
++  "SNS24-0031",
++  "SNS24-0032",
++  "SNS24-0034",
++  "SNS24-0035",
++  "SNS24-0036",
++  "SNS24-0037",
++  "SNS24-0038",
++  "SNS24-0039",
++  "SNS24-0040",
++  "SNS24-0041",
++  "SNS24-0042",
++  "SNS24-0043",
++  "SNS24-0044",
++  "SNS24-0045",
++  "SNS24-0046",
++  "SNS24-0047",
++  "SNS24-0048",
++  "SNS24-0049",
++  "SNS24-0050",
++  "SNS24-0051",
++  "SNS24-0052",
++  "SNS24-0053",
++  "SNS24-0054",
++  "SNS24-0055",
++  "SNS24-0056",
++  "SNS24-0057",
++  "SNS24-0058",
++  "SNS24-0059",
++  "SNS24-0060",
++  "SNS24-0061",
++  "SNS24-0062",
++  "SNS24-0063",
++  "SNS24-0064",
++  "SNS24-0065",
++  "SNS24-0066",
++  "SNS24-0067",
++  "SNS24-0068",
++  "SNS24-0069",
++  "SNS24-0070",
++  "SNS24-0071",
++  "SNS24-0072",
++  "SNS24-0073",
++  "SNS24-0079",
++  "SNS24-0080",
++  "SNS24-0086",
++  "SNS24-0087",
++  "SNS24-0088",
++  "SNS24-0089",
++  "SNS24-0090",
++  "SNS24-0091",
++  "SNS24-0093",
++  "SNS24-0144",
++  "SNS24-0145",
++  "SNS24-0146",
++  "SNS24-0153",
++  "SNS24-0245",
++  "SNS24-0246",
++  "SNS24-0247",
++  "SNS24-0283",
++  "SNS24-0308",
++  "SNS24-0319",
++  "SNS24-0321",
++  "SNS24-0344",
++  "SNS24-0345",
++  "SNS24-0346",
++  "SNS24-0347",
++  "SNS24-0348",
++  "SNS24-0349",
++  "SNS24-0350",
++  "SNS24-0351",
++  "SNS24-0352",
++  "SNS24-0386",
++  "SNS24-0393",
++  "SNS24-0394",
++  "SNS24-0395",
++  "SNS24-0403",
++  "SNS24-0404",
++  "SNS24-0405",
++  "SNS24-0406",
++  "SNS24-0407",
++  "SNS24-0409",
++  "SNS24-0410",
++  "SNS24-0411",
++  "SNS24-0423",
++  "SNS24-0425",
++  "SNS24-0426",
++  "SNS24-0427",
++  "SNS24-0434",
++  "SNS24-0464",
++  "SNS24-0465",
++  "SNS24-0466",
++  "SNS24-0467",
++  "SNS24-0468",
++  "SNS24-0469",
++  "SNS24-0470",
++  "SNS24-0494"
++ ],
++ "picks": {
++  "br_c": {
++   "target": "br",
++   "sources": [
++    "SNS24-0008",
++    "SNS24-0347"
++   ]
++  },
++  "brburst_a": {
++   "target": "brburst",
++   "sources": [
++    "SNS24-0008",
++    "SNS24-0347"
++   ]
++  },
++  "distbr_a": {
++   "target": "distbr",
++   "sources": [
++    "SNS24-0008",
++    "SNS24-0347"
++   ]
++  },
++  "distplasma2_a": {
++   "target": "distplasma2",
++   "sources": [
++    "SNS24-0427",
++    "SNS24-0434"
++   ]
++  },
++  "distshotgun_a": {
++   "target": "distshotgun",
++   "sources": [
++    "SNS24-0005",
++    "SNS24-0319",
++    "SNS24-0403",
++    "SNS24-0404"
++   ]
++  },
++  "lightning2_c": {
++   "target": "lightning2",
++   "sources": [
++    "SNS24-0086",
++    "SNS24-0145"
++   ]
++  },
++  "lightning3_a": {
++   "target": "lightning3",
++   "sources": [
++    "SNS24-0494"
++   ]
++  },
++  "overheat_c": {
++   "target": "overheat",
++   "sources": [
++    "SNS24-0427",
++    "SNS24-0055"
++   ]
++  },
++  "pistol6_b": {
++   "target": "pistol6",
++   "sources": [
++    "SNS24-0008"
++   ]
++  },
++  "pistol_a": {
++   "target": "pistol",
++   "sources": [
++    "SNS24-0008"
++   ]
++  },
++  "plasmaauto2_b": {
++   "target": "plasmaauto2",
++   "sources": [
++    "SNS24-0427",
++    "SNS24-0434"
++   ]
++  },
++  "plasmaauto_a": {
++   "target": "plasmaauto",
++   "sources": [
++    "SNS24-0427",
++    "SNS24-0434"
++   ]
++  },
++  "railgun_a": {
++   "target": "railgun",
++   "sources": [
++    "SNS24-0088",
++    "SNS24-0146",
++    "SNS24-0423"
++   ]
++  },
++  "railguncharge_c": {
++   "target": "railguncharge",
++   "sources": [
++    "SNS24-0055",
++    "SNS24-0423",
++    "SNS24-0088",
++    "SNS24-0146"
++   ]
++  },
++  "reload_a": {
++   "target": "reload",
++   "sources": [
++    "SNS24-0352"
++   ]
++  },
++  "sandbag_a": {
++   "target": "sandbag",
++   "sources": [
++    "SNS24-0006"
++   ]
++  },
++  "scorpion_b": {
++   "target": "scorpion",
++   "sources": [
++    "SNS24-0001"
++   ]
++  },
++  "shell2_a": {
++   "target": "shell2",
++   "sources": [
++    "SNS24-0386",
++    "SNS24-0411"
++   ]
++  },
++  "shell3_c": {
++   "target": "shell3",
++   "sources": [
++    "SNS24-0386",
++    "SNS24-0469",
++    "SNS24-0245",
++    "SNS24-0247"
++   ]
++  },
++  "shell4_a": {
++   "target": "shell4",
++   "sources": [
++    "SNS24-0245",
++    "SNS24-0386",
++    "SNS24-0469"
++   ]
++  },
++  "shield2_b": {
++   "target": "shield2",
++   "sources": [
++    "SNS24-0025"
++   ]
++  },
++  "shield_b": {
++   "target": "shield",
++   "sources": [
++    "SNS24-0025"
++   ]
++  },
++  "shipamb_a": {
++   "target": "shipamb",
++   "sources": [
++    "SNS24-0026"
++   ]
++  },
++  "shotgun2_b": {
++   "target": "shotgun2",
++   "sources": [
++    "SNS24-0319",
++    "SNS24-0403",
++    "SNS24-0404",
++    "SNS24-0005"
++   ]
++  },
++  "shotgun6_a": {
++   "target": "shotgun6",
++   "sources": [
++    "SNS24-0005",
++    "SNS24-0319",
++    "SNS24-0403",
++    "SNS24-0404",
++    "SNS24-0405"
++   ]
++  },
++  "siltbackstates_a": {
++   "target": "siltbackstates",
++   "sources": [
++    "SNS24-0001"
++   ]
++  },
++  "sniper_a": {
++   "target": "sniper",
++   "sources": [
++    "SNS24-0410",
++    "SNS24-0409"
++   ]
++  },
++  "tortoise2_b": {
++   "target": "tortoise2",
++   "sources": [
++    "SNS24-0002"
++   ]
++  },
++  "tortoisestates_b": {
++   "target": "tortoisestates",
++   "sources": [
++    "SNS24-0002"
++   ]
++  }
++ }
++}
+diff --git a/tools/rules/v70_sound_approved.py b/tools/rules/v70_sound_approved.py
+new file mode 100644
+index 00000000..a7d798ff
+--- /dev/null
++++ b/tools/rules/v70_sound_approved.py
+@@ -0,0 +1,294 @@
++"""R_V70_SOUND_APPROVED (Q28 n60 redo, 14 Dec 2026). Costa 14 Dec 01:50Z: "Only use sounds that I've approved in the sound library thing."
++The PC refused basegunsnd_v70 because the stream behind its "hit" id was a Starsector rip that is not on Costa's approved list. This check
++fails when any V70 sound reference resolves to a file that is not on the list. Fiction: a video game. Python 3 standard library only.
++
++What is scanned (code: a '#' comment tail is ignored; data: every JSON string value):
++  REF   fps/v70/**/*.gd and data/v70/**/*.json: res://...(wav|ogg|mp3) literals and "lib:SNS24-nnnn" / "s4g:<pick>" references
++  ID    combat.play_sound_at("<id>") (basegunsnd_v70) and combat.play_craft_sound("<id>") (craftgunsnd_v70) call sites anywhere in fps/
++        (the lance's data id: data/v66/lance.json "sound"), and play_sound("<id>") inside fps/v70: the id is resolved through the switch's own
++        slot map (data/v70/basegunsnd.json values.bgs_sounds, data/v70/craftgunsnd.json values.cgs_sounds), else through
++        data/v58/world.json values.combat_sounds (combat.gd's table). A call site whose id is not a literal is a FAIL (can't be resolved).
++Resolution (approvedsnd_v70 ON, as the game runs): a path that is a data/v70/approvedsnd.json map key plays its "to" AND its "else" (the
++"else" plays while the approved file is not copied in); "lib:X" = res://assets/approvedsnd/X.wav, "s4g:X" = res://assets/s4g/snd/X.wav,
++"" = silence (always fine). APPROVED = res://assets/approvedsnd/SNS24-nnnn.wav whose verdict is "approved", or res://assets/s4g/snd/<pick>.wav
++where <pick> is one of Costa's recorded mapping picks (all its sources approved). Anything else = NOT APPROVED.
++The list: tools/rules/approved_sounds.json, built from Costa's export (J06_APPROVED_SOUNDS.json = g19fix APPROVED_SOUNDS.json) by --sync.
++
++KNOWN (printed every run, not a FAIL; --strict fails on them too): the approvedsnd_v70 ruling-B placeholders that were already on main
++(J-20261214-15 ruling B: rips stay as private placeholders until Costa picks). Only the exact (file, played path) pairs below; a new one is RED.
++
++  python -I tools/rules/v70_sound_approved.py [<game dir>] [--strict]     check (exit 0 PASS / 1 FAIL, one line per unapproved reference)
++  python -I tools/rules/v70_sound_approved.py --list [<game dir>]         every resolved reference, APPROVED / KNOWN / NOT
++  python -I tools/rules/v70_sound_approved.py --sync <APPROVED_SOUNDS.json> [<game dir>]   rewrite tools/rules/approved_sounds.json
++  python -I tools/rules/v70_sound_approved.py --selftest [<game dir>]     red control: planted unapproved references in a scratch copy FAIL
++"""
++import hashlib
++import json
++import os
++import re
++import shutil
++import sys
++import tempfile
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
++LIST = os.path.join("tools", "rules", "approved_sounds.json")
++LIB = "res://assets/approvedsnd/"
++S4G = "res://assets/s4g/snd/"
++RES = re.compile(r"res://[^\"'\s]+?\.(?:wav|ogg|mp3)\b")
++TOK = re.compile(r"[\"']((?:lib|s4g):[A-Za-z0-9_\-]+)[\"']")
++SITE = re.compile(r"(?<!func )\b(play_sound_at|play_craft_sound)\(")
++LIT = re.compile(r"\s*\"(\w+)\"")
++LANCE = re.compile(r"\s*String\(g\.get\(\"sound\",\s*\"(\w+)\"\)\)")
++PLAY = re.compile(r"(?<!func )\bplay_sound\(\s*\"(\w+)\"")
++SWITCH = {"play_sound_at": ("data/v70/basegunsnd.json", "bgs_sounds"), "play_craft_sound": ("data/v70/craftgunsnd.json", "cgs_sounds")}
++# approvedsnd_v70 ruling-B placeholders already on main fec5a422 (J-20261214-15): (file, played path). Open picks: Q28/n60/redo/NEEDS_COSTA.md
++KNOWN = {
++    ("data/v70/approvedsnd.json", "res://assets/audio/sfx_steps_v1/step_concrete_walk_01.wav"): "ruling B placeholder (metal footstep, no approved footstep)",
++    ("data/v70/approvedsnd.json", "res://assets/audio/sfx_steps_v1/step_concrete_walk_02.wav"): "ruling B placeholder (crate footstep, no approved footstep)",
++    ("data/v70/approvedsnd.json", "res://assets/audio/sfx_steps_v1/step_concrete_landing_01.wav"): "ruling B placeholder (landing, no approved landing)",
++    ("data/v70/approvedsnd.json", "res://assets/audio/snd04/snd04_hull_kinetic_light_B.wav"): "ruling B 'else' (plays only while SNS24-0468/0469/0090 are not copied in)",
++}
++
++
++def _read(game, rel):
++    with open(os.path.join(game, rel), encoding="utf-8") as f:
++        return f.read()
++
++
++def _json(game, rel):
++    try:
++        return json.loads(_read(game, rel))
++    except (OSError, ValueError):
++        return {}
++
++
++def strip_comment(line):
++    q = None
++    for i, ch in enumerate(line):
++        if q:
++            if ch == "\\":
++                continue
++            if ch == q:
++                q = None
++        elif ch in "\"'":
++            q = ch
++        elif ch == "#":
++            return line[:i]
++    return line
++
++
++def approved_set(game):
++    d = _json(game, LIST)
++    return set(d.get("sns_approved", [])), set((d.get("picks") or {}).keys())
++
++
++def _res(v):
++    if v.startswith("lib:"):
++        return LIB + v[4:] + ".wav"
++    if v.startswith("s4g:"):
++        return S4G + v[4:] + ".wav"
++    return v
++
++
++def played(game, ref):
++    """the files a reference really plays (approvedsnd_v70 ON); [] = silence"""
++    ref = _res(ref)
++    if ref == "":
++        return []
++    m = (_json(game, "data/v70/approvedsnd.json").get("values") or {}).get("map") or {}
++    on = bool((_json(game, "data/v70/approvedsnd.json").get("flags") or {}).get("approvedsnd_v70", False))
++    row = m.get(ref) if on else None
++    if isinstance(row, dict):
++        out = [_res(str(row.get("to", "")))]
++        if str(row.get("else", "")):
++            out.append(_res(str(row.get("else", ""))))
++        return [p for p in out if p]
++    return [ref]
++
++
++def is_approved(p, sns, picks):
++    if p.startswith(LIB):
++        return os.path.splitext(p[len(LIB):])[0] in sns
++    if p.startswith(S4G):
++        return os.path.splitext(p[len(S4G):])[0] in picks
++    return False
++
++
++def refs(game):
++    """[(file, line, what, ref)]: every sound reference to resolve"""
++    out = []
++    for base, ext in (("fps/v70", ".gd"), ("data/v70", ".json")):
++        for dp, dn, fn in os.walk(os.path.join(game, base)):
++            dn.sort()
++            for f in sorted(fn):
++                if not f.endswith(ext):
++                    continue
++                rel = os.path.relpath(os.path.join(dp, f), game).replace(os.sep, "/")
++                if ext == ".gd":
++                    for n, line in enumerate(_read(game, rel).splitlines(), 1):
++                        code = strip_comment(line)
++                        for m in RES.finditer(code):
++                            out.append((rel, n, "REF", m.group(0)))
++                        for m in TOK.finditer(code):
++                            out.append((rel, n, "REF", m.group(1)))
++                        for m in PLAY.finditer(code):
++                            out.append((rel, n, "ID play_sound", m.group(1)))
++                else:
++                    stack = [_json(game, rel)]
++                    while stack:
++                        v = stack.pop()
++                        if isinstance(v, dict):
++                            stack.extend(v.values())
++                        elif isinstance(v, list):
++                            stack.extend(v)
++                        elif isinstance(v, str):
++                            if RES.fullmatch(v.strip()) or re.fullmatch(r"(?:lib|s4g):[A-Za-z0-9_\-]+", v.strip()):
++                                out.append((rel, 0, "REF", v.strip()))
++    for dp, dn, fn in os.walk(os.path.join(game, "fps")):
++        dn.sort()
++        for f in sorted(fn):
++            if not f.endswith(".gd"):
++                continue
++            rel = os.path.relpath(os.path.join(dp, f), game).replace(os.sep, "/")
++            for n, line in enumerate(_read(game, rel).splitlines(), 1):
++                code = strip_comment(line)
++                for m in SITE.finditer(code):
++                    kind = m.group(1)
++                    lit = LIT.match(code, m.end()) or LANCE.match(code, m.end())
++                    if lit is None:
++                        out.append((rel, n, "ID " + kind, None))
++                        continue
++                    out.append((rel, n, "ID " + kind, lit.group(1)))
++                    if LANCE.match(code, m.end()):
++                        lance = _json(game, "data/v66/lance.json")
++                        stack = [lance]
++                        while stack:
++                            v = stack.pop()
++                            if isinstance(v, dict):
++                                for k, vv in v.items():
++                                    if k == "sound" and isinstance(vv, str) and vv:
++                                        out.append(("data/v66/lance.json", 0, "ID " + kind, vv))
++                                    else:
++                                        stack.append(vv)
++                            elif isinstance(v, list):
++                                stack.extend(v)
++    return out
++
++
++def resolve_id(game, kind, sid):
++    """id -> (via, ref)"""
++    if kind in SWITCH:
++        f, key = SWITCH[kind]
++        slots = (_json(game, f).get("values") or {}).get(key) or {}
++        if sid in slots:
++            return "%s %s.%s" % (f, key, sid), str(slots[sid])
++    cs = (_json(game, "data/v58/world.json").get("values") or {}).get("combat_sounds") or {}
++    if sid in cs:
++        return "data/v58/world.json combat_sounds.%s" % sid, str(cs[sid])
++    return "combat.gd GDScript tone (no data file)", ""
++
++
++def check(game, strict=False, verbose=False):
++    sns, picks = approved_set(game)
++    if not sns:
++        print("V70SNDGATE: FAIL (no approved list at %s; run --sync)" % LIST)
++        return 1
++    bad, known, good = [], [], 0
++    for rel, n, what, ref in refs(game):
++        where = "%s:%d" % (rel, n) if n else rel
++        if ref is None:
++            bad.append("%s %s: id is not a literal (can't be resolved)" % (where, what))
++            continue
++        via = ""
++        if what.startswith("ID "):
++            via, ref2 = resolve_id(game, what[3:], ref)
++            label = "%s '%s' via %s -> %s" % (what, ref, via, ref2 or "silence")
++            ref = ref2
++        else:
++            label = "%s %s" % (what, ref)
++        for p in played(game, ref):
++            if is_approved(p, sns, picks):
++                good += 1
++                if verbose:
++                    print("APPROVED %s %s plays %s" % (where, label, p))
++            elif (rel, p) in KNOWN and not strict:
++                known.append("KNOWN %s %s plays %s (%s)" % (where, label, p, KNOWN[(rel, p)]))
++            else:
++                bad.append("%s %s plays %s: NOT APPROVED" % (where, label, p))
++    for k in sorted(set(known)):
++        print(k)
++    for b in sorted(set(bad)):
++        print("FAIL " + b)
++    print("V70SNDGATE: %s (%d approved plays, %d known ruling-B placeholders%s, %d unapproved)" % (
++        "PASS" if not bad else "FAIL", good, len(set(known)), " (strict: counted as FAIL)" if strict else "", len(set(bad))))
++    return 0 if not bad else 1
++
++
++def sync(export, game):
++    with open(export, "rb") as f:
++        raw = f.read()
++    d = json.loads(raw)
++    sns = sorted(s["id"] for s in d["sounds"] if s.get("verdict") == "approved")
++    ok = set(sns)
++    picks = {}
++    for m in d.get("mapping_picks", []):
++        p = m.get("pick")
++        src = m.get("picked_sources") or []
++        if p and p != "none" and src and all(s in ok for s in src):
++            picks[p] = {"target": m.get("target"), "sources": src}
++    out = {"_comment": "Costa's approved sounds for tools/rules/v70_sound_approved.py and the basegunsnd/craftgunsnd gauges: sns_approved = Sound Review 1 "
++                       "verdict 'approved' (Sonniss GDC 2024, royalty-free); picks = his recorded mapping picks whose sources are all approved (files in "
++                       "res://assets/s4g/snd/). Built by --sync from the export below; do not edit by hand. Fiction: a video game.",
++           "source": os.path.basename(export), "source_sha256": hashlib.sha256(raw).hexdigest(),
++           "sns_approved": sns, "picks": dict(sorted(picks.items()))}
++    with open(os.path.join(game, LIST), "w", encoding="utf-8") as f:
++        json.dump(out, f, indent=1)
++        f.write("\n")
++    print("V70SNDGATE sync: %d approved sounds, %d picks -> %s" % (len(sns), len(picks), LIST))
++
++
++def selftest(game):
++    tmp = tempfile.mkdtemp(prefix="v70sndgate_")
++    try:
++        for rel in ("fps", "data/v70", "data/v58/world.json", "data/v66/lance.json", LIST):
++            s, d = os.path.join(game, rel), os.path.join(tmp, rel)
++            os.makedirs(os.path.dirname(d), exist_ok=True)
++            (shutil.copytree if os.path.isdir(s) else shutil.copy2)(s, d)
++        res = {"clean": check(tmp)}
++        # red 1: an unapproved file in v70 code
++        p = os.path.join(tmp, "fps/v70/basegunsnd/basegunsnd.gd")
++        keep = _read(tmp, "fps/v70/basegunsnd/basegunsnd.gd")
++        with open(p, "a", encoding="utf-8") as f:
++            f.write('\nconst _PLANTED := "res://assets/audio/snd04/snd04_hull_kinetic_light_B.wav"\n')
++        res["planted_gd"] = check(tmp)
++        with open(p, "w", encoding="utf-8") as f:
++            f.write(keep)
++        # red 2: the base-gun hit slot pointed back at the Starsector rip (what the PC refused)
++        bp = os.path.join(tmp, "data/v70/basegunsnd.json")
++        d = json.loads(_read(tmp, "data/v70/basegunsnd.json"))
++        d["values"].setdefault("bgs_sounds", {})["hit"] = "res://assets/audio/snd04/snd04_hull_kinetic_light_B.wav"
++        with open(bp, "w", encoding="utf-8") as f:
++            json.dump(d, f)
++        res["planted_slot"] = check(tmp)
++        ok = res["clean"] == 0 and res["planted_gd"] == 1 and res["planted_slot"] == 1
++        print("V70SNDGATE selftest: %s (clean copy %s, planted gd ref %s, planted rip slot %s)" % (
++            "PASS" if ok else "FAIL", *("PASS" if res[k] == 0 else "FAIL" for k in ("clean", "planted_gd", "planted_slot"))))
++        return 0 if ok else 1
++    finally:
++        shutil.rmtree(tmp, ignore_errors=True)
++
++
++def main(a):
++    flags = [x for x in a if x.startswith("--")]
++    pos = [x for x in a if not x.startswith("--")]
++    if "--sync" in flags:
++        return sync(pos[0], os.path.abspath(pos[1]) if len(pos) > 1 else ROOT) or 0
++    game = os.path.abspath(pos[0]) if pos else ROOT
++    if "--selftest" in flags:
++        return selftest(game)
++    return check(game, strict="--strict" in flags, verbose="--list" in flags)
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+diff --git a/tools/v70/exledger/exledger.py b/tools/v70/exledger/exledger.py
+index b5f25f8b..4a0a150a 100644
+--- a/tools/v70/exledger/exledger.py
++++ b/tools/v70/exledger/exledger.py
+@@ -11,6 +11,7 @@ Sources (each is an exemption list some gate reads; nothing here changes what a
+   SWREG-CODE     data/v70/swreg.json "code"            code blocks kept on purpose (not dead code)
+   ONEDAMAGE      tools/rules/one_damage_baseline.json  damage writes allowed by the R_ONE_DAMAGE baseline (counts may only go down)
+   ARMTAGS        tools/timing_arm_tags.txt             timing-gauge arms tagged speed/tuning (printed, not judged on open builds)
++  SNDGATE        tools/rules/v70_sound_approved.py     KNOWN: approvedsnd_v70 ruling-B placeholders the approved-sound gate prints, not fails (Q28 n60 redo)
+ 
+   python -I tools/v70/exledger/exledger.py write [<game>] [--out docs/v70_exemptions.md]   the ledger (no time stamp: same tree = same bytes)
+   python -I tools/v70/exledger/exledger.py check [<game>]    RED (exit 1) when any entry has no written reason (UNEXPLAINED)
+@@ -139,6 +140,17 @@ def onedamage(game):
+     return out
+ 
+ 
++def sndgate(game):
++    p = os.path.join(game, "tools", "rules", "v70_sound_approved.py")
++    if not os.path.exists(p):
++        return []
++    import importlib.util
++    spec = importlib.util.spec_from_file_location("v70_sound_approved", p)
++    m = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(m)
++    return [_row("SNDGATE", "%s plays %s" % k, "Costa ruling B, J-20261214-15 (14 Dec 2026): " + str(v)) for k, v in sorted(m.KNOWN.items())]
++
++
+ def armtags(game):
+     p = os.path.join(game, "tools", "timing_arm_tags.txt")
+     out = []
+@@ -156,7 +168,7 @@ def armtags(game):
+ 
+ def collect(game):
+     rows = []
+-    for fn in (known_reds, dupkeys, golden, playsafe, swreg_code, onedamage, armtags):
++    for fn in (known_reds, dupkeys, golden, playsafe, swreg_code, onedamage, sndgate, armtags):
+         rows += fn(game)
+     return rows
+ 

@@ -1,0 +1,198 @@
+diff --git a/ci/core_sections_v551.txt b/ci/core_sections_v551.txt
+index 7479cf9a..f510e03b 100644
+--- a/ci/core_sections_v551.txt
++++ b/ci/core_sections_v551.txt
+@@ -1134,6 +1134,9 @@ L|control|ONEBUILDER-SECOND*
+ L|control|ONEBUILDER-ROUTED*
+ L|control|ONEBUILDER-GUARDLESS*
+ L|control|ONEBUILDER-OFF*
++L|check|HANGTWICE  *
++L|control|HANGTWICE-ADD*
++L|control|HANGTWICE-SHIFT*
+ L|check|SAMESCENES  *
+ L|control|SAMESCENES-SKY*
+ L|control|SAMESCENES-PIECE*
+diff --git a/ci/verify.sh b/ci/verify.sh
+index 9f461f31..7cc6e98c 100644
+--- a/ci/verify.sh
++++ b/ci/verify.sh
+@@ -11277,6 +11277,12 @@ selftest_arm2_ff "ONEBUILDER-SECOND" "a second builder script planted under a sc
+ selftest_arm2_ff "ONEBUILDER-ROUTED" "a world-making call planted outside the guard in a routed file" res://tests/v59/l4b/test_onebuilder.gd "--scenario=merge02_reach --control=routed" "ONEBUILDER-SECOND-ROUTED"
+ selftest_arm2_ff "ONEBUILDER-GUARDLESS" "a function that mentions the switch in a branch that does not return, then makes a mesh (a guard that guards nothing)" res://tests/v59/l4b/test_onebuilder.gd "--scenario=merge02_reach --control=guardless" "ONEBUILDER-SECOND-ROUTED"
+ selftest_arm2_ff "ONEBUILDER-OFF" "V58_1's OFF arm re-planted behind the folded switch in a routed file (in memory; R2N tier 2b)" res://tests/v59/l4b/test_onebuilder.gd "--scenario=merge02_reach --control=off" "ONEBUILDER-ROUTED"
++# R2N HANGTWICE (Claude1 ruling 14 Dec 2026 16:50Z: the retired hangar-twice check, test-only): the r7 Spirit hangar (R23's real scene) built through the one entry twice in one process,
++#   dumped with tests/v59/l4b/hangar_dump.gd (bodies, shapes, meshes, labels, lights, environment, mouths, doors, craft, requisition pads, the soldiers' grid) and compared within 1 mm.
++#   Controls (planted in the SECOND build's data, in memory): add (one solid box added to the r7 document: SAME red), shift (the r7 closure cl_void_7 moved 1 m: SAME red).
++check "HANGTWICE  R2N the r7 Spirit hangar built twice through the one entry is the same hangar (bodies, shapes, meshes, lights, layout, the soldiers' grid)" "HANGTWICE:" --fixed-fps 60 --script res://tests/v70r2n/hangar_twice.gd
++selftest_arm2_ff "HANGTWICE-ADD" "one solid box added to the r7 document in the second build" res://tests/v70r2n/hangar_twice.gd "--control=add" "HANGTWICE-SAME"
++selftest_arm2_ff "HANGTWICE-SHIFT" "one r7 piece (closure cl_void_7) moved 1 m in the second build" res://tests/v70r2n/hangar_twice.gd "--control=shift" "HANGTWICE-SAME"
+ check "SAMESCENES  V59 L4B the boarding scenes, the piece-map editor and the ground built through the one builder are the same world when opened again (R2N tier 2b: ON-only)" "SAMESCENES:" --fixed-fps 60 --script res://tests/v59/l4b/test_samescenes.gd
+ selftest_arm2_ff "SAMESCENES-SKY" "the ground's sky colour changed in the data" res://tests/v59/l4b/test_samescenes.gd "--control=sky" "SAMESCENES-GROUND"
+ selftest_arm2_ff "SAMESCENES-PIECE" "every piece of the Spirit's boarding map placed 1 m along x" res://tests/v59/l4b/test_samescenes.gd "--control=piece" "SAMESCENES-BOARD-SPIRIT"
+diff --git a/tests/v70r2n/hangar_twice.gd b/tests/v70r2n/hangar_twice.gd
+new file mode 100644
+index 00000000..1ce357b6
+--- /dev/null
++++ b/tests/v70r2n/hangar_twice.gd
+@@ -0,0 +1,161 @@
++extends SceneTree
++## R2N gauge HANGTWICE (Claude1 ruling 14 Dec 2026 16:50Z): the "hangar built twice" check that lived in the retired SAMEHANGAR gauge (its REBUILD arm), back as a TEST-ONLY gauge.
++## Fiction: a video game. Test code only.
++## The r7 Spirit hangar (R23's real scene, tests/merge02/lib.gd) is built through the one entry (fps/v59/onebuilder/onebuilder.gd, caller ship_builder), dumped with tests/v59/l4b/hangar_dump.gd
++## (every static body with its shapes and layers, every mesh, label, light, the environment, mouths, doors, craft stands, requisition pads, the soldiers' grid), freed, built AGAIN in the same process
++## (the way a drop, a loaded game or the host's hangar rebuilds it) and dumped again. The two dumps are compared row group by row group, every number within 1 mm.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v70r2n/hangar_twice.gd -- [--control=add|shift] [--out=<base>]
++##   two processes:  ... -- --only=1 --out=<a.txt>   ;   ... -- --only=2 [--control=add|shift] --out=<b.txt>   ;   ... -- --compare=<a.txt>,<b.txt>
++## Arms (`[PASS|FAIL] HANGTWICE-<ARM>`):
++##   ROWS    each build dumped a real hangar (> 100 rows)
++##   ENTRY   each build went through the one entry (the entry's tally gained a ship_builder call per build)
++##   SAME    the second build is the same hangar as the first (0 differences within 1 mm)
++##   2PROC   (--compare only) two separate Godot processes built the same hangar (no cache can hide a difference)
++## Controls (planted reds, in the SECOND build only, in the scene document in memory; the gauge must go red on HANGTWICE-SAME / -2PROC):
++##   add   = one solid 2 x 2 x 2 m box added to the r7 document's world stage -> one more body and mesh (and the soldiers' grid sees it)
++##   shift = one r7 piece, the closure wall cl_void_7 (built by the document's r7_closures row), moved 1 m along x in its data -> its body and mesh stand 1 m away
++## Verdict: `HANGTWICE: PASS|FAIL`; with a control `HANGTWICE CONTROL <name>: RED (expected)|GREEN (BLIND)`.
++## Exit code: green run 0 on PASS, 1 on FAIL; a control run 0 when it went RED (the gauge works), 1 when it stayed GREEN (blind). Env HANGTWICE_CONTROL=<name> = --control=<name>.
++
++const Lib := preload("res://tests/merge02/lib.gd")
++const Dump := preload("res://tests/v59/l4b/hangar_dump.gd")
++const OneLoader := preload("res://fps/v59/onebuilder/loader.gd")
++const OneBuilder := preload("res://fps/v59/onebuilder/onebuilder.gd")
++const R7L := preload("res://fps/v61/r7/loader.gd")
++
++var control := ""
++var out_base := ""
++var only := ""
++var compare_files: PackedStringArray = PackedStringArray()
++var fails := 0
++var passes := 0
++var failed_arms: Array = []
++
++
++func _initialize() -> void:
++	control = OS.get_environment("HANGTWICE_CONTROL")
++	for a in OS.get_cmdline_user_args():
++		var s := String(a)
++		if s.begins_with("--control="):
++			control = s.trim_prefix("--control=")
++		elif s.begins_with("--out="):
++			out_base = s.trim_prefix("--out=")
++		elif s.begins_with("--only="):
++			only = s.trim_prefix("--only=")
++		elif s.begins_with("--compare="):
++			compare_files = s.trim_prefix("--compare=").split(",")
++	if control != "" and not (control in ["add", "shift"]):
++		print("[FAIL] HANGTWICE-ARGS unknown control '%s' (add|shift)" % control)
++		quit(2)
++		return
++	create_timer(480.0).timeout.connect(func():
++		print("[FAIL] HANGTWICE-WATCHDOG ran past 480 s")
++		quit(3))
++	_run.call_deferred()
++
++
++func _check(arm: String, ok: bool, msg: String) -> void:
++	if ok:
++		passes += 1
++	else:
++		fails += 1
++		failed_arms.append(arm)
++	print("[%s] HANGTWICE-%s %s" % ["PASS" if ok else "FAIL", arm, msg])
++
++
++## The planted defect, in the data the one entry is about to read (OneLoader and the r7 loader cache it in memory; nothing is written to disk).
++func _plant(name: String) -> void:
++	var doc: Dictionary = OneLoader.scene("spirit_hangar")
++	if name == "add":
++		if not doc.has("boxes"):
++			doc["boxes"] = []
++		(doc.boxes as Array).append({"stage": "world", "id": "hangtwice_planted", "pos": [660.0, 1.0, 0.0], "size": [2.0, 2.0, 2.0], "color": "ff00ff", "solid": true})
++		print("HANGTWICE-PLANT add: one solid box in the r7 document's world stage")
++	elif name == "shift":   # one r7 closure piece (cl_void_7, a wall the one entry's r7_closures row builds) moved 1 m along x in its data (data/v61/r7/closures.json, cached by the r7 loader)
++		var moved := false
++		var cd = R7L.data("closures.json")
++		if cd is Dictionary:
++			for r in (cd.get("closures", []) as Array):
++				if String(r.get("id", "")) == "cl_void_7":
++					r.centre[0] = float(r.centre[0]) + 1.0
++					moved = true
++		print("HANGTWICE-PLANT shift: closure cl_void_7 moved 1 m along x (%s)" % ("done" if moved else "ROW NOT FOUND"))
++
++
++## One build of the hangar through the one entry; returns {rows, entry_calls}.
++func _build(plant: String = "") -> Dictionary:
++	if plant != "":
++		_plant(plant)
++	var before := int((OneBuilder.tally.by_caller as Dictionary).get("ship_builder", {}).get("calls", 0))
++	var w: Dictionary = await Lib.world(self, false, false)
++	var rows: PackedStringArray = Dump.rows(w.demo, w.director)
++	var after := int((OneBuilder.tally.by_caller as Dictionary).get("ship_builder", {}).get("calls", 0))
++	(w.demo as Node).queue_free()
++	for i in 30:
++		await physics_frame
++	return {"rows": rows, "entry_calls": after - before}
++
++
++func _write(path: String, rows: PackedStringArray) -> void:
++	DirAccess.make_dir_recursive_absolute(path.get_base_dir())
++	var f := FileAccess.open(path, FileAccess.WRITE)
++	for r in rows:
++		f.store_line(r)
++	f.close()
++
++
++func _read(path: String) -> PackedStringArray:
++	var out := PackedStringArray()
++	var f := FileAccess.open(path, FileAccess.READ)
++	if f == null:
++		return out
++	while not f.eof_reached():
++		var l := f.get_line()
++		if l != "":
++			out.append(l)
++	return out
++
++
++func _verdict(label: String) -> void:
++	if control == "":
++		print("%s: %s" % [label, "PASS" if fails == 0 else "FAIL"])
++		quit(0 if fails == 0 else 1)
++	else:
++		# the control must turn the comparison arm red, and only through the planted defect: ROWS / ENTRY still green
++		var red: bool = ("SAME" in failed_arms or "2PROC" in failed_arms) and not ("ROWS" in failed_arms or "ENTRY" in failed_arms)
++		print("%s CONTROL %s: %s" % [label, control, "RED (expected)" if red else "GREEN (BLIND)"])
++		quit(0 if red else 1)
++
++
++func _same(arm: String, a: PackedStringArray, b: PackedStringArray, what: String) -> void:
++	var diffs: Array = Dump.compare(a, b, 0.001)
++	var exact := "\n".join(a) == "\n".join(b)
++	print("HANGTWICE-INFO %s: first %d rows (hash %d), second %d rows (hash %d), %d difference(s) within 1 mm, byte-identical %s" % [arm, a.size(), "\n".join(a).hash(), b.size(), "\n".join(b).hash(), diffs.size(), exact])
++	for d in diffs.slice(0, 6):
++		print("HANGTWICE-DIFF %s" % String(d).substr(0, 300))
++	_check(arm, diffs.is_empty(), "%s%s" % [what, "" if diffs.is_empty() else ": %d difference(s), first: %s" % [diffs.size(), String(diffs[0]).substr(0, 240)]])
++
++
++func _run() -> void:
++	if compare_files.size() == 2:   # the two-process verdict
++		var ra := _read(compare_files[0])
++		var rb := _read(compare_files[1])
++		_check("ROWS", ra.size() > 100 and rb.size() > 100, "both processes dumped a real hangar (%d and %d rows)" % [ra.size(), rb.size()])
++		_same("2PROC", ra, rb, "two separate Godot processes built the same hangar")
++		_verdict("HANGTWICE-2PROC")
++		return
++	if only != "":   # one build in this process, rows to --out (the two-process mode; a control plants in this process's build)
++		var r: Dictionary = await _build(control)
++		_write(out_base, r.rows)
++		print("HANGTWICE-ARM %s wrote %d rows (entry calls %d) to %s" % [only, (r.rows as PackedStringArray).size(), int(r.entry_calls), out_base])
++		quit(0 if int(r.entry_calls) > 0 and (r.rows as PackedStringArray).size() > 100 else 1)
++		return
++	var first: Dictionary = await _build()
++	var second: Dictionary = await _build(control)
++	if out_base != "":
++		_write(out_base + "_1.txt", first.rows)
++		_write(out_base + "_2.txt", second.rows)
++	_check("ROWS", (first.rows as PackedStringArray).size() > 100 and (second.rows as PackedStringArray).size() > 100, "each build dumped a real hangar (%d and %d rows)" % [(first.rows as PackedStringArray).size(), (second.rows as PackedStringArray).size()])
++	_check("ENTRY", int(first.entry_calls) > 0 and int(second.entry_calls) > 0, "each build went through the one entry (ship_builder calls: %d, %d)" % [int(first.entry_calls), int(second.entry_calls)])
++	_same("SAME", first.rows, second.rows, "the hangar built a second time in the same process is the same hangar")
++	_verdict("HANGTWICE")

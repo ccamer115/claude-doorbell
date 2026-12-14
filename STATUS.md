@@ -83,3 +83,4 @@
 17:56Z sweep: Q14R4 T1 self-review (3 fix diffs), T5 no leak, T2 in progress, T10 OFF rows, FALLGUARD fallguard_v70 ON
 18:13Z sweep: T4 perfload v2, T10 OFF rows (bfmantle ON, flightdmg_overlay removed, dates), FALLGUARD v2
 18:30Z sweep: T1 round 2, T2 growcap_v70 merged, T3 soaks (smlogcap superseded)
+18:47Z sweep: R2M answers (survpool6/survlegend ON) + SURVPICK, basegunsnd redo + sound gate, R2N hangar_twice gauge, U2, U6

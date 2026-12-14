@@ -1,0 +1,85 @@
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5a21fae9..e6f3e931 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -10185,7 +10185,7 @@
+    "files": [
+     "fps/v70/airclaim/airclaim.gd"
+    ],
+-   "note": "red arm (never set in the game): salvoseat = the old salvo seat rule (any bound salvo for the driver); tests/v70seatrole/g_seatrole.gd A1/L5 must FAIL with it"
++   "note": "red arm (never set in the game): salvoseat = the old salvo seat rule (any bound salvo for the driver); tests/v70seatrole/g_seatrole.gd A1/L5 must FAIL with it. U2 (14 Dec): hogsalvo = only the vehicle_v58 salvo counts (the Rocket Warthog hog salvo capped at its own rocket); row L6 FAILs"
+   },
+   "REACH_SKYSKIP_CONTROL": {
+    "owner": "Claude2 (T1 self-review, 14 Dec)",
+diff --git a/fps/v70/airclaim/airclaim.gd b/fps/v70/airclaim/airclaim.gd
+index 098702f7..27e317dc 100644
+--- a/fps/v70/airclaim/airclaim.gd
++++ b/fps/v70/airclaim/airclaim.gd
+@@ -100,8 +100,9 @@ static func heavy_gun(v, role: String) -> Dictionary:
+ 		var w: Dictionary = hog.get("weapon")
+ 		raw = maxf(raw, float(w.get("damage", 120.0)))
+ 		rate = maxf(rate, float(w.get("rate", 0.0)))
+-	if ResourceLoader.exists("res://fps/v66/gunlook/salvo.gd") and _salvo_seat(v, role):   # J-97 a bound rocket salvo (bound 14 Dec 16:38Z: warthog_rocket, wolverine)
+-		var p: Dictionary = load("res://fps/v66/gunlook/salvo.gd").profile(v)
++	var sg = _salvo_gun(v, role) if ResourceLoader.exists("res://fps/v66/gunlook/salvo.gd") else null
++	if sg != null:   # J-97 a bound rocket salvo (bound 14 Dec 16:38Z: warthog_rocket, wolverine)
++		var p: Dictionary = load("res://fps/v66/gunlook/salvo.gd").profile(sg)
+ 		if not p.is_empty():
+ 			raw = maxf(raw, float(p.get("damage", 160.0)))
+ 			rate = maxf(rate, 1.0 / maxf(float(p.get("interval_s", 0.11)), 0.01))
+@@ -119,11 +120,23 @@ static func heavy_gun(v, role: String) -> Dictionary:
+ ## _ray, salvo.gd line 10), and that block is the driver's (when the driver fires) or the gunner's. A rover (the Rocket Warthog is the rover controller)
+ ## never calls it, so its salvo bind cannot fire and must not raise the seat's heavy gun (that let a lone Warthog DRIVER claim heavy rocket damage
+ ## on a craft: seatrole gauge A1). Off (salvoseat control = the stack as delivered): the old rule, any bound salvo for the "pilot" (driver) seat.
+-static func _salvo_seat(v, role: String) -> bool:
++## The node whose bound salvo the joiner in `role` fires, or null. salvo.gd runs on a body with _ray(): a vehicle_v58 (Wolverine; its
++## armed seat) or, since hogsalvo 04, a Warthog variant's hog_v58 child (Rocket Warthog; the rocket seat, as the hog's own rocket row above).
++## U2 self-review (14 Dec): before, only the vehicle_v58 case counted, so a joiner's Rocket Warthog salvo (260 a rocket) on a craft was
++## capped at the hog's own rocket (120). Red: REACH_AIRCLAIM_CONTROL=hogsalvo (the vehicle_v58 case only).
++static func _salvo_gun(v, role: String):
+ 	var SG = load("res://fps/v70/seatgun/seatgun.gd")
+-	if OS.get_environment("REACH_AIRCLAIM_CONTROL") == "salvoseat":
+-		return SG.fires(role, "pilot")
+-	return v != null and is_instance_valid(v) and v.has_method("_ray") and SG.fires(role, "shell")
++	var ctl := OS.get_environment("REACH_AIRCLAIM_CONTROL")
++	if ctl == "salvoseat":
++		return v if SG.fires(role, "pilot") else null
++	if v == null or not is_instance_valid(v):
++		return null
++	if v.has_method("_ray") and SG.fires(role, "shell"):
++		return v
++	var hog = v.get("hog")
++	if ctl != "hogsalvo" and hog != null and is_instance_valid(hog) and hog.has_method("_ray") and (SG.fires(role, "rocket") or load("res://fps/v70/ff1fix/ff1fix.gd").rocket_driver(v, role)):
++		return hog
++	return null
+ 
+ 
+ ## survnet._host_airhit, after E2's class cap. Returns {"cls", "cap", "why"} (why != "" = refuse). sn = the survnet node (its _rate buckets).
+diff --git a/tests/v70seatrole/g_seatrole.gd b/tests/v70seatrole/g_seatrole.gd
+index ffb4c948..75e911a9 100644
+--- a/tests/v70seatrole/g_seatrole.gd
++++ b/tests/v70seatrole/g_seatrole.gd
+@@ -105,5 +105,23 @@ func _init() -> void:
+ 	var c6: Dictionary = AC.check(null, vn, peer, craft, 150.0, "heavy", 1000.0)
+ 	chk("L5 Wolverine gunner's bound salvo on a craft: heavy", c6.cls, "heavy")
+ 	vn.seats.erase(2)
++	# --- 6. U2 self-review (14 Dec): since hogsalvo 04 the Rocket Warthog's salvo fires from its hog_v58 child (which has _ray). The gunner's
++	# 260-a-rocket salvo on a craft must not be capped at the hog's own rocket (120). The DRIVER still claims nothing heavy (A1 above).
++	var hog2 = mk("extends Node\nvar weapon := {\"kind\": \"rocket\", \"rate\": 1.4, \"damage\": 120.0}\nvar role := \"gunner\"\nvar candidate := \"gunner\"\nvar actor_id := \"warthog_rocket\"\nfunc _ray(a, b):\n\treturn {}\n")
++	var hogv2 = mk("extends Node3D\nvar hog\nvar rounds_cfg := {}\nvar actor_id := \"warthog_rocket\"\n")
++	hogv2.name = "rocket_hog2"
++	hogv2.hog = hog2
++	get_root().add_child(hogv2)
++	hogv2.add_child(hog2)
++	vn.list.append(hogv2)
++	vn.seats[3] = {"peer": peer, "role": "gunner", "rq": 4}
++	AC.recent.clear()
++	var c7: Dictionary = AC.check(null, vn, peer, craft, 260.0, "heavy", 1000.0)
++	chk("L6 Rocket Warthog gunner's bound salvo (260) on a craft: not capped", float(c7.cap) >= 260.0, true)
++	vn.seats[3] = {"peer": peer, "role": "driver", "rq": 5}
++	AC.recent.clear()
++	var c8: Dictionary = AC.check(null, vn, peer, craft, 260.0, "heavy", 1000.0)
++	chk("A6 Rocket Warthog DRIVER claims the salvo: paid as small", c8.cls, "small")
++	vn.seats.erase(3)
+ 	print("SEATROLE %s bad=%d rows=%d mode=%s" % ["PASS" if bad == 0 else "FAIL", bad, rows, "red" if red else "on"])
+ 	quit(0 if bad == 0 else 1)   # PREREVIEW 3: verdict = exit code
