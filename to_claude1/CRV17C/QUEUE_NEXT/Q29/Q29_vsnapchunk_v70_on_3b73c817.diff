@@ -1,0 +1,224 @@
+diff --git a/data/v70/vsnapchunk.json b/data/v70/vsnapchunk.json
+new file mode 100644
+index 00000000..0ad031d5
+--- /dev/null
++++ b/data/v70/vsnapchunk.json
+@@ -0,0 +1,9 @@
++{
++ "_comment": "V70 VSNAPCHUNK (CRV17C QUEUE_NEXT Q29, after Q23): the host's vehicle snapshot (vehnet T_VSNAP 29) goes out as one or more datagrams of at most max_bytes (1,200 B = one ENet piece; a bigger unreliable packet is lost whole when any of its pieces is). Each datagram is a complete VSNAP (type, host ms, count, rows), so the joiner's reader is unchanged and an older joiner reads every piece. Q23 measured: one VSNAP holds 41 vehicles (29 B a row + 6 B header); at 42 it went over a piece, and past 255 rows the old send dropped vehicles. Off: one datagram, rows capped at 255, exactly as before. Default ON; PLAY_SAFE.bat sets REACH_VSNAPCHUNK_V70=off. Fiction: a video game.",
++ "flags": {
++  "vsnapchunk_v70": true
++ },
++ "values": {
++  "max_bytes": 1200
++ }
++}
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index 2469be72..5bf81457 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -498,16 +498,8 @@ func _send_snap(pid: int) -> void:
+ 		corr_due.erase(key)
+ 	if rows.is_empty():
+ 		return
+-	var b := StreamPeerBuffer.new()
+-	b.put_u8(T_VSNAP)
+-	b.put_u32(now_ms())
+-	b.put_u8(mini(rows.size(), 255))
+-	for k in mini(rows.size(), 255):
+-		var r: Array = rows[k]
+-		b.put_u16(int(r[0]))
+-		b.put_u8(int(r[1]))
+-		_put_state(b, r[2], r[3], r[4])
+-	session.send(pid, b.data_array, 1, false)
++	for dg in load("res://fps/v70/vsnapchunk/vsnapchunk.gd").pack(rows, T_VSNAP, now_ms(), _put_state):   # V70 VSNAPCHUNK (vsnapchunk_v70, Q29): whole VSNAPs of <= 1,200 B each (off: one datagram, first 255 rows, as before)
++		session.send(pid, dg, 1, false)
+ 
+ 
+ ## lan_11b (G-PAD red, 13 Dec): a pad vehicle this joiner just bought is seated by the buy itself (the host's own buy seats its player the same way,
+diff --git a/fps/v70/vsnapchunk/vsnapchunk.gd b/fps/v70/vsnapchunk/vsnapchunk.gd
+new file mode 100644
+index 00000000..103e4f70
+--- /dev/null
++++ b/fps/v70/vsnapchunk/vsnapchunk.gd
+@@ -0,0 +1,74 @@
++## V70 VSNAPCHUNK (vsnapchunk_v70; CRV17C QUEUE_NEXT Q29). vehnet._send_snap: the vehicle snapshot split into whole VSNAP datagrams of at most
++## max_bytes (data/v70/vsnapchunk.json, 1,200). Env REACH_VSNAPCHUNK_V70=on|off wins (read once); off: one datagram, at most 255 rows (as before).
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/vsnapchunk.json"
++const HEAD_B := 6   ## u8 type + u32 host ms + u8 count
++const ROW_B := 29   ## u16 index + u8 flags + 26 B state (vehnet._put_state)
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc = null
++static var stats := {"snaps": 0, "datagrams": 0, "largest": 0}
++
++
++static func _data() -> Dictionary:
++	if _doc == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_doc = d if d is Dictionary else {}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_VSNAPCHUNK_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("vsnapchunk_v70", false)) else 0
++	return _v == 1
++
++
++## the most rows one datagram may carry (on: from max_bytes, 41 at 1,200; off: 255 as before)
++static func rows_per() -> int:
++	if not on():
++		return 255
++	var mb := int((_data().get("values", {}) as Dictionary).get("max_bytes", 1200))
++	return clampi((mb - HEAD_B) / ROW_B, 1, 255)
++
++
++## vehnet._send_snap: the rows as datagrams. put_state = vehnet._put_state. Off: one datagram of the first 255 rows (the old send, byte for byte).
++static func pack(rows: Array, t_vsnap: int, ms: int, put_state: Callable) -> Array:
++	var out: Array = []
++	var per := rows_per()
++	var k0 := 0
++	while k0 < rows.size():
++		var n := mini(per, rows.size() - k0)
++		var b := StreamPeerBuffer.new()
++		b.put_u8(t_vsnap)
++		b.put_u32(ms)
++		b.put_u8(n)
++		for k in range(k0, k0 + n):
++			var r: Array = rows[k]
++			b.put_u16(int(r[0]))
++			b.put_u8(int(r[1]))
++			put_state.call(b, r[2], r[3], r[4])
++		out.append(b.data_array)
++		stats.largest = maxi(int(stats.largest), b.data_array.size())
++		k0 += n
++		if not on():
++			break   # the old send: one datagram, the rest past 255 dropped
++	stats.snaps = int(stats.snaps) + 1
++	stats.datagrams = int(stats.datagrams) + out.size()
++	return out
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	_doc = null
++	stats = {"snaps": 0, "datagrams": 0, "largest": 0}
+diff --git a/tests/v70vsnapchunk/g_vsnapchunk.gd b/tests/v70vsnapchunk/g_vsnapchunk.gd
+new file mode 100644
+index 00000000..0fd13e80
+--- /dev/null
++++ b/tests/v70vsnapchunk/g_vsnapchunk.gd
+@@ -0,0 +1,100 @@
++## V70 VSNAPCHUNK gauge (vsnapchunk_v70, CRV17C Q29). Run: godot --headless --path . -s res://tests/v70vsnapchunk/g_vsnapchunk.gd [-- red]   (red = REACH_VSNAPCHUNK_V70=off)
++## The REAL vehnet._send_snap on a host vehnet node (stand-in vehicles, every one moving; a session stand-in keeps the datagrams), then the REAL
++## vehnet._join_snap on a joiner vehnet node fed those datagrams (as the joiner's receive does). Budget 1,200 B per datagram (one ENet piece).
++##   VC1  42 vehicles (Q23: one VSNAP breaks at 42): every datagram <= 1,200 B and the joiner buffers all 42          red: one 1,227 B datagram
++##   VC2  300 vehicles: the joiner gets all 300 (the old send stopped at 255 rows)                                      red: 255
++##   VC3  40 vehicles: one datagram, byte-identical to the old send (no change while it fits)                           (both arms)
++##   VC4  42 vehicles, the 2nd datagram lost (5 % loss case): the 41 rows of the 1st still apply (a lost piece costs its rows only)  red: 0 (all lost)
++## Fiction: a video game.
++extends SceneTree
++
++const VN := preload("res://fps/v67/vehnet/vehnet.gd")
++const VSC := preload("res://fps/v70/vsnapchunk/vsnapchunk.gd")
++var vsrc: GDScript
++var ssrc: GDScript
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _host_dgrams(n: int) -> Array:
++	var vn: Node = VN.new()
++	root.add_child(vn)
++	var se: Node = ssrc.new()
++	vn.add_child(se)
++	vn.session = se
++	for i in n:
++		var v: Node3D = vsrc.new()
++		vn.add_child(v)
++		v.global_position = Vector3(-5000.0 + i * 37.0, 30.0 + i, 4000.0 - i * 11.0)
++		v.linear_velocity = Vector3(20.0, 1.0, -15.0)
++		vn.list.append(v)
++	vn._send_snap(2)
++	var out: Array = se.sent.duplicate()
++	vn.queue_free()
++	return out
++
++
++func _join(n: int, dgs: Array) -> int:
++	var vn: Node = VN.new()
++	root.add_child(vn)
++	vn.map_ok = true
++	for i in n:
++		var v: Node3D = vsrc.new()
++		vn.add_child(v)
++		vn.list.append(v)
++	for dg in dgs:
++		var b := StreamPeerBuffer.new()
++		b.data_array = dg
++		b.seek(1)   # the receive reads the type byte first
++		vn._join_snap(b)
++	var got: int = vn.buf.size()
++	vn.queue_free()
++	return got
++
++
++func _initialize() -> void:
++	var red := "red" in OS.get_cmdline_user_args()
++	OS.set_environment("REACH_VSNAPCHUNK_V70", "off" if red else "on")
++	VSC.reset()
++	vsrc = _stub("extends Node3D\nvar linear_velocity := Vector3.ZERO\nvar occupied := false\n")
++	ssrc = _stub("extends Node\nvar connected := false\nvar is_host := false\nvar sent: Array = []\nfunc send(_pid, data, _ch, _rel) -> void:\n\tsent.append(data)\n")
++	var bad := 0
++	# VC1
++	var d42 := _host_dgrams(42)
++	var big := 0
++	for dg in d42:
++		big = maxi(big, (dg as PackedByteArray).size())
++	var j42 := _join(42, d42)
++	var ok1 := big <= 1200 and j42 == 42
++	print("VSNAPCHUNK VC1 42 vehicles: %d datagram(s), largest %d B (<= 1200), joiner buffered %d/42 -> %s" % [d42.size(), big, j42, "ok" if ok1 else "FAIL"])
++	bad += 0 if ok1 else 1
++	# VC2
++	var d300 := _host_dgrams(300)
++	var j300 := _join(300, d300)
++	var big3 := 0
++	for dg in d300:
++		big3 = maxi(big3, (dg as PackedByteArray).size())
++	var ok2 := j300 == 300 and big3 <= 1200
++	print("VSNAPCHUNK VC2 300 vehicles: %d datagram(s), largest %d B, joiner buffered %d/300 -> %s" % [d300.size(), big3, j300, "ok" if ok2 else "FAIL"])
++	bad += 0 if ok2 else 1
++	# VC3
++	var d40 := _host_dgrams(40)
++	VSC.override = 0
++	var d40o := _host_dgrams(40)
++	VSC.override = -1
++	var same: bool = d40.size() == 1 and d40o.size() == 1 and (d40[0] as PackedByteArray).slice(5) == (d40o[0] as PackedByteArray).slice(5)   # bytes after type + host ms
++	print("VSNAPCHUNK VC3 40 vehicles: %d datagram(s) of %d B; same rows as the old send: %s -> %s" % [d40.size(), (d40[0] as PackedByteArray).size(), str(same), "ok" if same else "FAIL"])
++	bad += 0 if same else 1
++	# VC4
++	var lost := _join(42, [d42[0]] if d42.size() > 1 else [])
++	var ok4 := lost == 41
++	print("VSNAPCHUNK VC4 42 vehicles, 2nd datagram lost: joiner buffered %d (want 41; one datagram lost whole = 0) -> %s" % [lost, "ok" if ok4 else "FAIL"])
++	bad += 0 if ok4 else 1
++	print("VSNAPCHUNK stats %s" % str(VSC.stats))
++	print("VSNAPCHUNK %s bad=%d mode=%s" % ["PASS" if bad == 0 else "FAIL", bad, "red" if red else "on"])
++	quit(0 if bad == 0 else 1)

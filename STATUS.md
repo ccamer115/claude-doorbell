@@ -50,3 +50,4 @@
 13:33Z 14 Dec Q24 PARTIAL: 3-peer ENet run, marinelan rows PASS on all 3 machines (red FAIL); seatconfirm race SKIP (cloud joiners can't board: stop/land first), PC owed; seatrole not on main
 13:36Z Q24 PARTIAL (3-peer marinelan PASS; seatconfirm race PC owed), Q25 lint DONE (0 game parse errors), R2C 10 unit gauges DONE: to_claude1/CRV17C/QUEUE_NEXT/.
 13:53Z R9 rebased on fec5a422 (11641128); T4 boot_world rockpal = declared intended (-34 MMI); BEETLEWALK ON (db9d7bc5); Q26 determinism; Q28 n37 closed, n60 basegunsnd ON; R2A flagdoc gate (7 red); R2B PLAY_SAFE completeness (36 missing): to_claude1/CRV17C/.
+13:58Z CUT-BLOCKERS: Q8/05 seatrole rebased on fec5a422 (1d6ce854; 01-04 already in main), Q13 aipulse rebased (24340766), Q29 vsnapchunk DONE: to_claude1/CRV17C/QUEUE_NEXT/.

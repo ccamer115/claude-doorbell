@@ -1,0 +1,270 @@
+diff --git a/data/v70/seatrole.json b/data/v70/seatrole.json
+new file mode 100644
+index 00000000..86ba35ad
+--- /dev/null
++++ b/data/v70/seatrole.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "CRV17C FF1 follow-up (Claude2 cloud, 13 Dec 2026): seatrole_v70. A joiner's vehnet seat call sent v.get(\"role\") or \"driver\": the rover (Warthog family) has no role property (its seat is hog.role), and vehicle_v58 settles its role a tick after boarding, so the host recorded \"driver\" for almost every joiner seat and never heard an in-vehicle seat swap. On: the joiner sends its live seat role (rover: hog.role; vehicle_v58: role) whenever it changes (op 3, no ack, no request id: a host with the switch off ignores it); the host updates its seat row (driver / gunner / passenger only) and remembers the old role for M1's recent-seat window, and airclaim falls back to that recent role on the same vehicle. Reader fps/v70/seatrole/seatrole.gd. Default ON; env REACH_SEATROLE_V70=on|off wins, =off is the red (PLAY_SAFE.bat). Fiction: a video game.",
++ "flags": {
++  "seatrole_v70": true
++ }
++}
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index 8dfa3cc8..8373e866 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -536,6 +536,8 @@ func _host_seat(from: int, b: StreamPeerBuffer) -> void:
+ 		return
+ 	if load("res://fps/v68/survnet/survnet.gd").host_seat(self, from, b, rq, i, op, at):   # V68 SURVNET: a gun-chair claim (kind byte 1)
+ 		return
++	if load("res://fps/v70/seatrole/seatrole.gd").host_op(self, from, i, op, role):   # CRV17C FF1 follow-up (seatrole_v70): a seated joiner's live role (off: op 3 is not read)
++		return
+ 	var w = _world()
+ 	var r = w.remotes.get(from) if w != null else null
+ 	var v = list[i] if i < list.size() else null
+@@ -1057,6 +1059,8 @@ func _join_tick(dt: float) -> void:
+ 			seat_acked = 0
+ 			_send_seat(si, 1, my_role, Vector3.INF)
+ 			print("VEHNET join: I boarded %s as %s" % [_rid(v), my_role])
++	if my_seat >= 0 and seat_acked >= 0:
++		my_role = load("res://fps/v70/seatrole/seatrole.gd").join_tick(self, my_seat, my_role)   # CRV17C FF1 follow-up (seatrole_v70): tell the host my live seat role (off: the boarding guess only)
+ 	# the seat's role settles a tick after boarding (vehicle_v58 sets it in its own tick): the driver's seat makes it mine to drive
+ 	var seat_role = list[my_seat].get("role") if my_seat >= 0 and my_seat < list.size() else null   # LAN15b: a craft (dropship controller) has no seat role: String(null) here threw a SCRIPT ERROR every tick (7,790 on the laptop, 12 Dec) and stopped this whole tick: no drive states sent, no other vehicle drawn
+ 	if my_seat >= 0 and own != my_seat and my_seat < list.size() and (seat_role == null or (str(seat_role) == "driver" and list[my_seat].get("occupied") == true)) and not my_role.begins_with("troop_") and not (list[my_seat] as Object).has_meta(DS_META) and load("res://fps/v70/seatconfirm/seatconfirm.gd").may_take(seat_acked):   # LAN15: a rider never takes the craft; a craft's pilot owns it at once. CRV04 SEATCONFIRM: only after the host's yes
+diff --git a/fps/v70/airclaim/airclaim.gd b/fps/v70/airclaim/airclaim.gd
+index 737517d3..fbb31f8c 100644
+--- a/fps/v70/airclaim/airclaim.gd
++++ b/fps/v70/airclaim/airclaim.gd
+@@ -137,6 +137,10 @@ static func check(sn, vn, from: int, craft, raw: float, cls: String, cap: float)
+ 		return out
+ 	var s := seat_of(vn, from)
+ 	var g := heavy_gun(s.get("v"), String(s.get("role", ""))) if not s.is_empty() else {"raw": 0.0, "rate": 0.0}
++	if float(g.raw) <= 0.0 and not s.is_empty() and not bool(s.get("recent", false)) and load("res://fps/v70/seatrole/seatrole.gd").on():   # CRV17C FF1 follow-up (seatrole_v70): a seat swapped inside the same vehicle: the old seat's gun for its rounds still in the air
++		var rs := recent_of(from)
++		if not rs.is_empty() and rs.v == s.v:
++			g = heavy_gun(rs.v, String(rs.role))
+ 	if bool(s.get("recent", false)) and float(g.raw) > 0.0:
+ 		stats.recent_used = int(stats.recent_used) + 1
+ 	if cls == "medium" or float(g.raw) <= 0.0:
+diff --git a/fps/v70/ff1fix/ff1fix.gd b/fps/v70/ff1fix/ff1fix.gd
+index 1d78b1b4..a8c58537 100644
+--- a/fps/v70/ff1fix/ff1fix.gd
++++ b/fps/v70/ff1fix/ff1fix.gd
+@@ -54,6 +54,8 @@ static func hit_bank(old: float) -> float:
+ ## seatgun's rocket rule, widened: a vehicle that carries no seat role of its own (a rover: the joiner's vehnet seat call sends "driver" for
+ ## every Warthog seat, gunner included) may claim its rocket row from the "driver" record. Vehicles that DO carry a role keep EE1's rule.
+ static func rocket_driver(v, role: String) -> bool:
++	if load("res://fps/v70/seatrole/seatrole.gd").on():   # CRV17C FF1 follow-up: the real seat role is on the wire, so no exception
++		return false
+ 	if not on() or val("rocket_driver_ok", 1.0) < 0.5 or role != "driver" or v == null or not is_instance_valid(v):
+ 		return false
+ 	var ok: bool = v.get("role") == null
+diff --git a/fps/v70/seatrole/seatrole.gd b/fps/v70/seatrole/seatrole.gd
+new file mode 100644
+index 00000000..e41f9444
+--- /dev/null
++++ b/fps/v70/seatrole/seatrole.gd
+@@ -0,0 +1,85 @@
++## CRV17C FF1 follow-up (seatrole_v70, Claude2 cloud, 13 Dec 2026): the joiner's real seat role on the wire (see data/v70/seatrole.json).
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/seatrole.json"
++const NAME := "seatrole_v70"
++const OP_ROLE := 3                     ## vehnet T_VSEAT op: "my seat in vehicle i is now <role>" (no ack)
++const ROLES := ["driver", "gunner", "passenger"]
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func count(k: String) -> void:
++	stats[k] = int(stats.get(k, 0)) + 1
++
++
++## The joiner's own seat in v, as the vehicle's own code has it now: a rover's hog.role, a vehicle_v58's role; "" = no seat role (a craft).
++static func live_role(v) -> String:
++	if v == null or not is_instance_valid(v):
++		return ""
++	var hog = v.get("hog")
++	if hog != null and is_instance_valid(hog) and hog.get("role") != null:
++		return String(hog.role)
++	if v.get("role") != null:
++		return String(v.get("role"))
++	return ""
++
++
++## Joiner, every vehnet tick while seated (not a rider): send the live role when it differs from what the host was told. Returns the role now told.
++static func join_tick(vn, i: int, told: String) -> String:
++	if not on() or i < 0 or told.begins_with("troop_") or i >= (vn.list as Array).size():
++		return told
++	var v = vn.list[i]
++	if (v as Object).has_meta("bfdoorseat_v66"):   # vehnet DS_META
++		return told
++	var live := live_role(v)
++	if live == "" or live == told or not (live in ROLES):
++		return told
++	var b := StreamPeerBuffer.new()
++	b.put_u8(30)   # vehnet T_VSEAT
++	b.put_u32(0)          # no request id: never answered, so a host without the switch (which would refuse it as a new claim) cannot force us out
++	b.put_u16(i)
++	b.put_u8(OP_ROLE)
++	b.put_utf8_string(live)
++	for c in [0.0, 0.0, 0.0]:
++		b.put_float(c)
++	vn.session.send(1, b.data_array, 0, true)
++	count("sent")
++	print("VEHNET join: my seat on %s is now %s (was %s)" % [vn._rid(v), live, told])
++	return live
++
++
++## Host, vehnet._host_seat before the claim path: true = handled (an op-3 role update, applied or ignored).
++static func host_op(vn, from: int, i: int, op: int, role: String) -> bool:
++	if op != OP_ROLE or not on():
++		return false
++	var st = vn.seats.get(i)
++	if not (st is Dictionary) or int(st.peer) != from or not (role in ROLES):
++		count("ignored")
++		return true
++	var old := String(st.get("role", "driver"))
++	if old != role:
++		if bool(st.get("told", false)):   # M1: rounds from the seat just left may still be in the air. Not the boarding guess: that seat was never sat in
++			load("res://fps/v70/airclaim/airclaim.gd").note_leave(vn, from, i, old)
++		st.role = role
++		count("applied")
++		st["told"] = true
++		print("VEHNET host: peer %d's seat on %s is now %s (was %s)" % [from, vn._rid(vn.list[i]) if i < (vn.list as Array).size() else "?", role, old])
++	return true
+diff --git a/tests/v70ff1/ff1_gauge.gd b/tests/v70ff1/ff1_gauge.gd
+index 39060231..64a6bc79 100644
+--- a/tests/v70ff1/ff1_gauge.gd
++++ b/tests/v70ff1/ff1_gauge.gd
+@@ -52,6 +52,8 @@ func _init() -> void:
+ 	OS.set_environment("REACH_FF1FIX_V70", "on" if arm == "fix" else "off")
+ 	OS.set_environment("REACH_SALVOCLAIM_V70", "on")
+ 	OS.set_environment("REACH_AIRCLAIM_V70", "on")
++	# seatrole_v70 (later Monday diff) turns ff1fix's lone-driver rocket rule off; this gauge's stand-in rover has no live role, so it measures ff1fix alone (seatrole has its own gauge, tests/v70seatrole).
++	OS.set_environment("REACH_SEATROLE_V70", "off")
+ 	print("FF1 arm %s" % arm)
+ 	seatgun_rows()
+ 	small_rows()
+diff --git a/tests/v70seatrole/g_seatrole.gd b/tests/v70seatrole/g_seatrole.gd
+new file mode 100644
+index 00000000..870669a4
+--- /dev/null
++++ b/tests/v70seatrole/g_seatrole.gd
+@@ -0,0 +1,98 @@
++## CRV17C FF1 follow-up gauge (seatrole_v70): the joiner's live seat role reaches the host; seatgun / airclaim judge the real seat.
++## Drives the REAL seatrole.gd, airclaim.gd, seatgun.gd and ff1fix.gd with a stand-in vehnet (list / seats / session) and stand-in vehicles.
++## Run: godot --headless --path . -s res://tests/v70seatrole/g_seatrole.gd [-- red]   (red = REACH_SEATROLE_V70=off)
++## Verdict: "SEATROLE PASS|FAIL bad=<n> rows=<n>" (the red must FAIL). Fiction: a video game.
++extends SceneTree
++
++var red := false
++var bad := 0
++var rows := 0
++
++
++func chk(name: String, got, want) -> void:
++	rows += 1
++	var ok: bool = str(got) == str(want)
++	if not ok:
++		bad += 1
++	print("SRROW %-58s %s  got %s want %s" % [name, "ok  " if ok else "FAIL", str(got), str(want)])
++
++
++func mk(src: String):
++	var s := GDScript.new()
++	s.source_code = src
++	s.reload()
++	return s.new()
++
++
++func _init() -> void:
++	red = "red" in OS.get_cmdline_user_args()
++	OS.set_environment("REACH_SEATROLE_V70", "off" if red else "on")
++	for n in ["SEATGUN_V70", "FF1FIX_V70", "AIRCLAIM_V70", "SALVOCLAIM_V70"]:
++		OS.set_environment("REACH_" + n, "on")
++	var SR = load("res://fps/v70/seatrole/seatrole.gd")
++	var AC = load("res://fps/v70/airclaim/airclaim.gd")
++	var sess = mk("extends Node\nvar sent := []\nfunc send(to, data, ch, rel):\n\tsent.append(data)\n")
++	var vn = mk("extends Node\nvar list := []\nvar seats := {}\nvar drive := {}\nvar riders := {}\nvar session\nfunc _rid(v):\n\treturn str(v.name)\n")
++	vn.session = sess
++	var hog = mk("extends Node\nvar weapon := {\"kind\": \"rocket\", \"rate\": 1.4, \"damage\": 120.0}\nvar role := \"gunner\"\nvar candidate := \"gunner\"\n")
++	var hogv = mk("extends Node3D\nvar hog\nvar rounds_cfg := {}\nvar actor_id := \"warthog_rocket\"\n")
++	hogv.name = "rocket_hog"
++	hogv.hog = hog
++	var tank = mk("extends Node3D\nvar role := \"passenger\"\nvar rounds_cfg := {\"vd_damage\": 150.0}\nvar actor_id := \"scorpion\"\nvar guns := {\"rate\": 0.4}\n")
++	tank.name = "scorpion"
++	var craft = Node3D.new()
++	for n in [vn, hogv, tank, craft]:
++		get_root().add_child(n)
++	hogv.add_child(hog)
++	vn.list = [hogv, tank]
++	var peer := 77
++	# --- 1. the Rocket Warthog gunner: boarded as "driver" (the old guess), live role gunner
++	vn.seats[0] = {"peer": peer, "role": "driver", "rq": 1}
++	var told: String = SR.join_tick(vn, 0, "driver")
++	chk("L1 joiner tells its live role (Warthog gunner)", told, "gunner")
++	chk("L1 one op-3 message sent", sess.sent.size(), 1)
++	var op_role := ""
++	if sess.sent.size() > 0:
++		var b := StreamPeerBuffer.new()
++		b.data_array = sess.sent[0]
++		var t := b.get_u8(); var rq := b.get_u32(); var i := b.get_u16(); var op := b.get_u8(); op_role = b.get_utf8_string()
++		chk("L1 wire: type 30, rq 0, vehicle 0, op 3", "%d %d %d %d" % [t, rq, i, op], "30 0 0 3")
++		chk("L1 host applies the role", SR.host_op(vn, peer, i, op, op_role), true)
++	chk("L1 host seat row role", vn.seats[0].role, "gunner")
++	var c1: Dictionary = AC.check(null, vn, peer, craft, 120.0, "heavy", 1000.0)
++	chk("L1 gunner's rocket on a craft is paid as heavy", c1.cls, "heavy")
++	# --- 2. no repeat while nothing changes
++	told = SR.join_tick(vn, 0, told)
++	chk("L2 no second message while the role holds", sess.sent.size(), 1)
++	# --- 3. seat swap while firing: gunner -> driver; a rocket fired from the gun seat lands 1 s later
++	hog.role = "driver"
++	told = SR.join_tick(vn, 0, told)
++	if sess.sent.size() > 1:
++		var b2 := StreamPeerBuffer.new()
++		b2.data_array = sess.sent[1]
++		b2.get_u8(); b2.get_u32(); var i2 := b2.get_u16(); var op2 := b2.get_u8(); var r2 := b2.get_utf8_string()
++		SR.host_op(vn, peer, i2, op2, r2)
++	chk("L3 host row after the swap", vn.seats[0].role, "driver")
++	var c3: Dictionary = AC.check(null, vn, peer, craft, 120.0, "heavy", 1000.0)
++	chk("L3 rocket still in the air after the swap: heavy (M1 recent seat)", c3.cls, "heavy")
++	# --- attacks (must hold with the switch on)
++	AC.recent.clear()
++	var c4: Dictionary = AC.check(null, vn, peer, craft, 120.0, "heavy", 1000.0)
++	chk("A1 lone Warthog DRIVER claims the pod: paid as small", c4.cls, "small")
++	chk("A2 a peer not in that seat sends op 3: ignored", (SR.host_op(vn, 99, 0, 3, "gunner") and vn.seats[0].role == "driver"), true)
++	chk("A3 op 3 with a made-up role: ignored", (SR.host_op(vn, peer, 0, 3, "commander") and vn.seats[0].role == "driver"), true)
++	chk("A4 op 3 for a seat it does not hold: ignored", (SR.host_op(vn, peer, 1, 3, "gunner") and not vn.seats.has(1)), true)
++	# --- 4. a Scorpion passenger (vehicle_v58 settles "passenger" a tick after boarding)
++	vn.seats.erase(0)
++	vn.seats[1] = {"peer": peer, "role": "driver", "rq": 2}
++	var t5: String = SR.join_tick(vn, 1, "driver")
++	if not red and sess.sent.size() > 0:
++		var b5 := StreamPeerBuffer.new()
++		b5.data_array = sess.sent[sess.sent.size() - 1]
++		b5.get_u8(); b5.get_u32(); var i5 := b5.get_u16(); var op5 := b5.get_u8(); var r5 := b5.get_utf8_string()
++		SR.host_op(vn, peer, i5, op5, r5)
++	chk("L4 Scorpion passenger told", t5, "passenger")
++	var c5: Dictionary = AC.check(null, vn, peer, craft, 150.0, "heavy", 1000.0)
++	chk("A5 the passenger claims the tank shell: paid as small", c5.cls, "small")
++	print("SEATROLE %s bad=%d rows=%d mode=%s" % ["PASS" if bad == 0 else "FAIL", bad, rows, "red" if red else "on"])
++	quit(0)
