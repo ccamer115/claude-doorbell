@@ -41,3 +41,4 @@
 13:19Z w-lan18 PARTIAL (test-only diff 58adb432, veh_pair starts on foot; seat/drive rows PC owed): to_claude1/CRV17C/CLAIM/w-lan18/.
 13:19Z QUEUE_NEXT Q13 DONE (aidiff/aipulse/aitells ON, reds FAIL; AIBUDGET 100/200 PC rows owed): to_claude1/CRV17C/QUEUE_NEXT/Q13/.
 13:21Z QUEUE_NEXT Q17 dead-code scan DONE (report only): to_claude1/CRV17C/QUEUE_NEXT/Q17/.
+14:00Z 14 Dec Q16 DONE: fold table 552 switches (LOW 342 / CHECK 13 / MED 176 / HIGH 21, ~4,136 lines est), batch 1 = 33 LOW with own test (~57 lines); nothing deleted, waits for Costa's OK
