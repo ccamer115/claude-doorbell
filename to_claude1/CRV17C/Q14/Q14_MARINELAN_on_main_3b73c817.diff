@@ -1,0 +1,601 @@
+diff --git a/data/v70/marinelan.json b/data/v70/marinelan.json
+new file mode 100644
+index 00000000..b559e56d
+--- /dev/null
++++ b/data/v70/marinelan.json
+@@ -0,0 +1,11 @@
++{
++  "flags": {
++    "marinelan_v70": true
++  },
++  "values": {
++    "spawn_behind_m": 3.0,
++    "spawn_ring_m": 2.5,
++    "squad_cap": 12
++  },
++  "_note": "V70 MARINELAN (QUEUE_NEXT Q14, CRV-03 follow-up; Gemini risk #4 'a friend buying Marines spawns unsynced local-only units', req.gd:448). On: a LAN joiner's Marine fire-team buy goes to the host as REQBUY#marines (points reserved, settled on the host's answer); the host makes the Marines behind that joiner's body on the host (so every machine sees them), charges the joiner's seat, and they hold where they were called (the follow squad is the host player's only). Single player and the host's own buy are unchanged. env REACH_MARINELAN_V70=off = the old path (joiner: local-only Marines; host: refuses net seats). Fiction: a video game."
++}
+diff --git a/fps/v58/req/req.gd b/fps/v58/req/req.gd
+index 3dd59783..2fe06727 100644
+--- a/fps/v58/req/req.gd
++++ b/fps/v58/req/req.gd
+@@ -445,9 +445,14 @@ func request(seat: String, item_id: String) -> Dictionary:
+ 	var row := listed_row(item_id)
+ 	if row.is_empty():
+ 		return _no(seat, item_id, "Not on the menu: " + item_id)
++	if seat.begins_with("net:") and FB.is_marines(row) and load("res://fps/v70/marinelan/marinelan.gd").on():   # V70 MARINELAN (Q14): the host makes a joiner's Marines behind his body (off: refused below)
++		return load("res://fps/v70/marinelan/marinelan.gd").host_marines(self, seat, row)
+ 	if seat.begins_with("net:") and (FB.is_marines(row) or load("res://fps/v69/strike/strike.gd").is_uplink(row)):
+ 		return _no(seat, item_id, "not a pad vehicle")
+ 	if FB.is_marines(row):   # V59 FEELB2 (termmarines_v59): a Marine fire team joins the player's squad (no pad, no vehicle)
++		var lan70: Dictionary = load("res://fps/v70/marinelan/marinelan.gd").joiner_door(self, seat, row)   # V70 MARINELAN (Q14): a joiner asks the host (off / single player / host: {})
++		if not lan70.is_empty():
++			return lan70
+ 		return FB.request_marines(self, seat, row)
+ 	if load("res://fps/v69/strike/strike.gd").is_uplink(row):   # V69 STRIKE (strike_v69): the Orbital Uplink needs no pad (a fixed spot); off: never true
+ 		return load("res://fps/v69/strike/strike.gd").request_uplink(self, seat, row)
+diff --git a/fps/v70/marinelan/marinelan.gd b/fps/v70/marinelan/marinelan.gd
+new file mode 100644
+index 00000000..8dc39d74
+--- /dev/null
++++ b/fps/v70/marinelan/marinelan.gd
+@@ -0,0 +1,131 @@
++## V70 MARINELAN (marinelan_v70, QUEUE_NEXT Q14, CRV-03 follow-up; Gemini risk #4 "a friend buying Marines spawns unsynced local-only units",
++## fps/v58/req/req.gd:448). Before: req.gd request() refused a "net:<peer>" Marine seat on the HOST ("not a pad vehicle") and, on a JOINER, ran
++## FB.request_marines locally before the LAN buy door, so the joiner's Marines lived on the joiner's machine only (charged its own points,
++## nobody else saw them, the host's soldiers never fought them).
++## On: a joiner's Marine buy goes to the host like a pad buy (lanveh.joiner_buy: REQBUY#marines, points reserved, settled on the host's answer).
++## The host makes the fire team behind that joiner's body on the host (host soldiers reach every machine through the normal snapshots), checks
++## and charges the joiner's seat (reqpoints rule), and caps the joiner's live Marines at values.squad_cap. They hold where they were called
++## (brain.post): the follow squad machine (squad_v58) is the host player's only. Single player and the host's own buy are unchanged.
++## Default ON in data/v70/marinelan.json; env REACH_MARINELAN_V70=on|off wins (PLAY_SAFE: off = the old paths). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/marinelan.json"
++const META := "marinelan_v70"   ## on each Marine the host made for a joiner: the joiner's peer id
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d: Dictionary = {}
++static var stats := {"joiner_sent": 0, "host_made": 0, "host_refused": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_MARINELAN_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_load()
++			_v = 1 if bool((_d.get("flags", {}) as Dictionary).get("marinelan_v70", false)) else 0
++	return _v == 1
++
++
++static func _load() -> void:
++	if _d.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		if d is Dictionary:
++			_d = d
++
++
++static func val(key: String, fallback):
++	_load()
++	return (_d.get("values", {}) as Dictionary).get(key, fallback)
++
++
++## req.gd request, Marine row, first on a non-net seat: {} = go on locally (single player, the host, or off); else the joiner's answer (sent to the host, or refused)
++static func joiner_door(req: Node, seat: String, row: Dictionary) -> Dictionary:
++	if not on():
++		return {}
++	var LV = load("res://fps/v69/lanveh/lanveh.gd")
++	if not LV.joiner():
++		return {}
++	var id := String(row.id)
++	var r: Dictionary = LV.joiner_buy(req, seat, id, int(row.get("price", 0)))
++	if bool(r.get("net_wait", false)):
++		stats.joiner_sent = int(stats.joiner_sent) + 1
++	return r if not r.is_empty() else req._no(seat, id, "LAN purchase unavailable")
++
++
++## the joiner's live Marines on the host
++static func live_for(game: Node, pid: int) -> int:
++	var d = game.get("soldiers")
++	if d == null:
++		return 0
++	var n := 0
++	for s in d.soldiers:
++		if s != null and is_instance_valid(s) and bool(s.alive) and s.has_meta(META) and int(s.get_meta(META)) == pid:
++			n += 1
++	return n
++
++
++## req.gd request on the HOST for seat "net:<peer>", Marine row: the fire team is made behind that joiner's body. The door's answer {ok, reason, vehicle, pad}.
++static func host_marines(req: Node, seat: String, row: Dictionary) -> Dictionary:
++	var game: Node3D = req.game
++	var id := String(row.id)
++	var PointsV58 = load("res://fps/points/points.gd")
++	var Cfg = load("res://fps/v58/req/cfg.gd")
++	var a: Dictionary = req._asker(seat)
++	if a.is_empty():
++		return _refuse(req, seat, id, "No such seat: " + seat)
++	if bool(a.seated):
++		return _refuse(req, seat, id, "You are already seated")
++	var d = game.get("soldiers")
++	if d == null:
++		return _refuse(req, seat, id, "No Marines to call here")
++	var price := int(row.get("price", 0))
++	var charge: bool = not Cfg.unlimited() and load("res://fps/v70/reqpoints/reqpoints.gd").counts("net")
++	if charge and PointsV58.ledger.points(seat) < price:
++		return _refuse(req, seat, id, "Not enough points (%s costs %d, you have %d)" % [String(row.name), price, PointsV58.ledger.points(seat)])
++	var pid := int(seat.trim_prefix("net:"))
++	var cap := int(val("squad_cap", 12))
++	var want := int((row.get("spawn", {}) as Dictionary).get("count", 4))
++	var n := mini(want, cap - live_for(game, pid))
++	if n <= 0:
++		return _refuse(req, seat, id, "Your Marines are at the cap (%d)" % cap)
++	var Cfg02 = load("res://fps/merge02/cfg.gd")
++	var lo: Array = (Cfg02.doc().loadouts as Dictionary).get("unsc_marine", ["assault_rifle"])
++	var body: Node3D = a.node
++	var yaw: float = body.rotation.y
++	var at: Vector3 = a.pos
++	var centre: Vector3 = at + Vector3(sin(yaw), 0.0, cos(yaw)) * float(val("spawn_behind_m", 3.0))
++	var ring := float(val("spawn_ring_m", 2.5))
++	var made := 0
++	for i in n:
++		var ang := TAU * float(i) / float(maxi(n, 1))
++		var p: Vector3 = centre + Vector3(cos(ang), 0.0, sin(ang)) * ring
++		if d.nav != null and d.nav.built:
++			p = d.nav.nearest_free(p)
++		var s: Node = d.spawn("unsc_marine", String(lo[i % lo.size()]), Vector3(p.x, at.y + 0.05, p.z), yaw, "net_marines_%d" % pid, false)
++		if s == null:
++			continue
++		s.set_meta(META, pid)
++		s.set_meta("req_marine_v59", true)
++		if s.get("brain") != null:
++			s.brain.post = Vector3(p.x, 0.0, p.z)
++		made += 1
++	if made == 0:
++		return _refuse(req, seat, id, "The Marines could not be made")
++	if charge:
++		PointsV58.ledger.spend(seat, "requisition " + id, price)
++	req.stats.spawned = int(req.stats.spawned) + 1
++	stats.host_made = int(stats.host_made) + 1
++	req.requests.append({"seat": seat, "item": id, "ok": true, "reason": "", "pad": "", "ms": Time.get_ticks_msec(), "marines": made})
++	print("MARINELAN host: %d Marines for %s" % [made, seat])
++	return {"ok": true, "reason": "", "vehicle": null, "pad": ""}
++
++
++static func _refuse(req: Node, seat: String, id: String, why: String) -> Dictionary:
++	stats.host_refused = int(stats.host_refused) + 1
++	return req._no(seat, id, why)
+diff --git a/tests/v70marinelan/ml_pair.gd b/tests/v70marinelan/ml_pair.gd
+new file mode 100644
+index 00000000..b58f1aea
+--- /dev/null
++++ b/tests/v70marinelan/ml_pair.gd
+@@ -0,0 +1,157 @@
++extends SceneTree
++## V70 MARINELAN real LAN pair (QUEUE_NEXT Q14): host + headless joiner on 127.0.0.1 with the shipped SURVIVAL_JOIN.bat env (tests/v70netpair/c2_pair.sh
++## launcher, script swapped). The joiner presses Yes on the Marine fire team at the terminal (the REAL req.gd request on its local seat).
++## Rows: MLPAIR-JOIN joiner: the host answered "delivered", NO Marine was made on the joiner's own director, and the host's T_SPAWN records for
++##   squad net_marines_<my id> reached this machine (>= the row's count). MLPAIR-HOST host: it made them for net:<peer>; where they stand is printed
++##   with a yardstick (the host's own buy through the same door): a cloud world without the desert height files remaps every spawn (r7 posts).
++## red: REACH_MARINELAN_V70=off on both (the joiner makes them locally, the host never hears). Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const ML := preload("res://fps/v70/marinelan/marinelan.gd")
++const LV := preload("res://fps/v69/lanveh/lanveh.gd")
++var demo: Node3D
++var lines_rx: Array = []
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(1500.0).timeout.connect(func(): print("MLPAIR watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _wait_line(prefix: String, max_s: float) -> String:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(max_s * 1000.0):
++		for l in lines_rx:
++			if String(l).begins_with(prefix):
++				lines_rx.erase(l)
++				return String(l)
++		await process_frame
++	return ""
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 400000:
++		await process_frame
++	print("MLPAIR %s loaded after %.0f s" % [L.mode(), (Time.get_ticks_msec() - tl) / 1000.0])
++	var s = B.session
++	if s == null:
++		print("MLPAIR FAIL: net off")
++		quit(1)
++		return
++	_unpause()
++	s.chat_line.connect(func(l): if not bool(l.mine) and String(l.text).begins_with("#c2"): lines_rx.append(String(l.text)))
++	if L.is_host():
++		var th := Time.get_ticks_msec()
++		while s.roster.size() < 2 and Time.get_ticks_msec() - th < 600000:
++			await _secs(1.0)
++		if s.roster.size() < 2:
++			print("MLPAIR host FAIL: nobody joined")
++			quit(1)
++			return
++		s.start_game()
++		await _secs(20.0)
++		_unpause()
++		await _host(s)
++	else:
++		var tj := Time.get_ticks_msec()
++		while not s.is_started and Time.get_ticks_msec() - tj < 900000:
++			await _secs(1.0)
++		print("MLPAIR joiner started %s" % str(s.is_started))
++		await _secs(5.0)
++		_unpause()
++		await _join(s)
++	await _secs(5.0)
++	quit(0)
++
++func _host(_s) -> void:
++	var w = B.world
++	var jb: Node3D = null
++	var jp := 0
++	for pid in w.remotes:
++		jb = w.remotes[pid].get("body")
++		jp = int(pid)
++	var t0 := Time.get_ticks_msec()
++	var n := 0
++	while Time.get_ticks_msec() - t0 < 60000:
++		n = 0
++		var near := 0
++		var dists: Array = []
++		for s in demo.soldiers.soldiers:
++			if is_instance_valid(s) and s.has_meta(ML.META) and int(s.get_meta(ML.META)) == jp:
++				n += 1
++				var dd: float = Vector2((s as Node3D).global_position.x - jb.global_position.x, (s as Node3D).global_position.z - jb.global_position.z).length() if jb != null else INF
++				dists.append(snappedf(dd, 0.1))
++				if dd < 10.0:
++					near += 1
++		if n > 0:
++			print("MLPAIR-HOST %s: made %d Marines for net:%d; placement (info: a world without the desert moves every buy, see the yardstick line) %d within 10 m (flat) of the joiner body %s, distances %s (switch %s)" % ["PASS", n, jp, near, str(jb.global_position.round()) if jb != null else "-", str(dists), str(ML.on())])
++			# the same door for the host's own player, as a yardstick for this stand-in world (where do the host's own Marines stand?)
++			var rq = load("res://fps/v58/req/req.gd").of(demo)
++			var P = load("res://fps/points/points.gd")
++			P.ledger.points(P.local_seat); P.ledger.seats[P.local_seat].points = 100000
++			var before: Array = demo.soldiers.soldiers.duplicate()
++			var r: Dictionary = rq.request(P.local_seat, "marines")
++			var hd: Array = []
++			for s2 in demo.soldiers.soldiers:
++				if not s2 in before and is_instance_valid(s2):
++					hd.append(snappedf(Vector2((s2 as Node3D).global_position.x - demo.player.global_position.x, (s2 as Node3D).global_position.z - demo.player.global_position.z).length(), 0.1))
++			print("MLPAIR host yardstick: host's own Marine buy ok %s '%s', host player %s, distances %s" % [str(r.get("ok")), String(r.get("reason", "")), str(demo.player.global_position.round()), str(hd)])
++			await _secs(15.0)
++			return
++		await _secs(1.0)
++	print("MLPAIR-HOST FAIL: no Marines made for net:%d in 60 s (switch %s)" % [jp, str(ML.on())])
++
++func _local_marines() -> int:
++	var n := 0
++	if demo.soldiers == null:
++		return 0
++	for s in demo.soldiers.soldiers:
++		if is_instance_valid(s) and s.has_meta("req_marine_v59") and not s.has_meta(ML.META):
++			n += 1
++	return n
++
++func _join(s) -> void:
++	var rq = load("res://fps/v58/req/req.gd").of(demo)
++	var seat: String = load("res://fps/points/points.gd").local_seat
++	load("res://fps/points/points.gd").ledger.points(seat)
++	load("res://fps/points/points.gd").ledger.seats[seat].points = 100000
++	var row: Dictionary = load("res://fps/v58/req/req.gd").listed_row("marines")
++	var want := int((row.get("spawn", {}) as Dictionary).get("count", 4))
++	var local0 := _local_marines()
++	var res: Dictionary = rq.request(seat, "marines") if rq != null else {}
++	print("MLPAIR joiner: Marine buy -> %s" % str(res).left(200))
++	await _secs(10.0)
++	var w = B.world
++	var mine := 0
++	for nid in w.spawned:
++		var i: Dictionary = w.spawned[nid]
++		if String(i.get("squad", "")) == "net_marines_%d" % int(s.my_id):
++			mine += 1
++	var local := _local_marines() - local0
++	var ok := int(LV.stats.buy_ok) >= 1 and local == 0 and mine >= want
++	print("MLPAIR-JOIN %s: host answers ok %d / no %d ('%s'), Marines made on this machine %d, host spawn records for net_marines_%d here %d (want >= %d) (switch %s)" % [
++		"PASS" if ok else "FAIL", int(LV.stats.buy_ok), int(LV.stats.buy_no), String(LV.stats.last), local, int(s.my_id), mine, want, str(ML.on())])
+diff --git a/tests/v70marinelan/ml_pair.sh b/tests/v70marinelan/ml_pair.sh
+new file mode 100755
+index 00000000..eab80c18
+--- /dev/null
++++ b/tests/v70marinelan/ml_pair.sh
+@@ -0,0 +1,24 @@
++#!/usr/bin/env bash
++# ml_pair.sh <label> <port> [KEY=VAL ...]: host + headless joiner on 127.0.0.1 with the SURVIVAL_JOIN.bat env; extra KEY=VAL go to both. Logs logs/<label>_host.txt, _join.txt
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70marinelan/ml_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "MLPAIR host loaded" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70marinelan/ml_pair.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp $jp
++grep -h "^MLPAIR" "logs/${label}_host.txt" "logs/${label}_join.txt"
+diff --git a/tests/v70marinelan/ri_marinelan.gd b/tests/v70marinelan/ri_marinelan.gd
+new file mode 100644
+index 00000000..7df6694d
+--- /dev/null
++++ b/tests/v70marinelan/ri_marinelan.gd
+@@ -0,0 +1,133 @@
++extends SceneTree
++## V70 MARINELAN gauge (QUEUE_NEXT Q14, CRV-03 follow-up; Gemini risk #4 "a friend buying Marines spawns unsynced local-only units", req.gd:448).
++## One process, headless, no art. Stand-ins: the LAN world (boot.gd world), vehnet seat tables, a soldiers director whose spawn() counts.
++## The REAL req.gd request() runs both sides; the host side is reached through the REAL lanveh.apply(REQBUY#marines) door.
++## Joiner (REACH_NET_V67=join):
++##   ML-1  the joiner's Marine buy goes to the host as "REQBUY#marines"
++##   ML-2  no Marine is made on the joiner's machine
++##   ML-3  the joiner waits on the host (net_wait; points reserved, not spent)
++## Host (REACH_NET_V67=host, joiner peer 2 with a body at (100, 0, 50)):
++##   MH-1  REQBUY#marines from peer 2 is taken: a fire team is made within 8 m of the joiner's body, in squad net_marines_2
++##   MH-2  the joiner's seat is charged the row price on the host (reqpoints rule)
++##   MH-3  repeated buys stop at the cap (values.squad_cap live Marines for that joiner)
++##   MH-4  a joiner with 0 points is refused and nothing is made
++##   MH-5  a seated joiner is refused and nothing is made
++##   MH-6  the host's own buy is unchanged (made here, adopted into the host's squad)
++## PASS = all. Red control: REACH_MARINELAN_V70=off -> the joiner makes them locally (ML-1/ML-2 FAIL) and the host refuses (MH-1 FAIL).
++##   godot --headless --path . -s res://tests/v70marinelan/ri_marinelan.gd      (red: REACH_MARINELAN_V70=off)
++## Exit 0 = PASS, 1 = FAIL. Fiction: a video game. Test code only.
++
++var out: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(name: String, ok: bool, note: String) -> void:
++	out.append([name, ok, note])
++
++
++func _rig(role: String) -> Dictionary:
++	OS.set_environment("REACH_NET_V67", role)
++	var w: Node = load("res://tests/v70marinelan/stub_world.gd").new()
++	w.role = role
++	root.add_child(w)
++	load("res://fps/v67/net/boot.gd").world = w
++	var vn: Node = load("res://tests/v70marinelan/stub_vn.gd").new(); root.add_child(vn); load("res://fps/v67/vehnet/vehnet.gd").node = vn
++	var sn := Node.new(); root.add_child(sn); load("res://fps/v68/survnet/survnet.gd").node = sn
++	var g: Node3D = load("res://tests/v70marinelan/stub_game.gd").new()
++	root.add_child(g)
++	g.player = Node3D.new(); g.add_child(g.player)
++	var d: Node = load("res://tests/v70marinelan/stub_dir.gd").new()
++	g.add_child(d)
++	g.soldiers = d
++	var sq: Node = load("res://tests/v70marinelan/stub_squad.gd").new()
++	sq.name = "SquadV58"
++	sq.d = d
++	d.add_child(sq)
++	var req: Node = load("res://fps/v58/req/req.gd").new()
++	req.game = g
++	req.name = "ReqV58"
++	g.add_child(req)
++	return {"w": w, "vn": vn, "g": g, "d": d, "sq": sq, "req": req}
++
++
++func _run() -> void:
++	var Req = load("res://fps/v58/req/req.gd")
++	var P = load("res://fps/points/points.gd")
++	var LV = load("res://fps/v69/lanveh/lanveh.gd")
++	var ML = load("res://fps/v70/marinelan/marinelan.gd")
++	var row: Dictionary = Req.listed_row("marines")
++	var price := int(row.get("price", 0))
++	var want := int((row.get("spawn", {}) as Dictionary).get("count", 4))
++	var cap := int(ML.val("squad_cap", 12))
++	print("MARINELAN row marines listed %s, price %d, count %d, cap %d, reqpoints %s" % [str(not row.is_empty()), price, want, cap, str(load("res://fps/v70/reqpoints/reqpoints.gd").on())])
++
++	# ---- the joiner --------------------------------------------------------------------------------------------------------------------------------
++	var j := _rig("join")
++	var seat: String = P.local_seat
++	P.ledger.points(seat); P.ledger.seats[seat].points = 1000000
++	var r: Dictionary = j.req.request(seat, "marines")
++	_row("ML-1 joiner buy sent to the host", "REQBUY#marines" in j.w.orders, "orders %s, answer ok %s '%s'" % [str(j.w.orders), str(r.get("ok")), String(r.get("reason", ""))])
++	_row("ML-2 nothing made on the joiner", (j.d.made as Array).is_empty(), "local Marines made %d" % (j.d.made as Array).size())
++	_row("ML-3 waits on the host", bool(r.get("net_wait", false)), "net_wait %s" % str(r.get("net_wait", false)))
++	if j.w.has_meta(LV.PAD_PENDING):
++		LV.on_ack(j.g, "REQBUY#marines", "")   # the host's yes settles the reservation (the order's answer)
++	j.g.queue_free(); j.w.queue_free(); j.vn.queue_free()
++
++	# ---- the host ----------------------------------------------------------------------------------------------------------------------------------
++	var h := _rig("host")
++	var body := Node3D.new(); root.add_child(body); body.global_position = Vector3(100.0, 0.0, 50.0)
++	h.w.remotes = {2: {"body": body, "net_id": 7, "hp": 100.0}}
++	var ns := "net:2"
++	P.ledger.points(ns); P.ledger.seats[ns].points = 1000000
++	var before := int(P.ledger.points(ns))
++	var res: String = LV.apply(h.g, {"kind": "REQBUY#marines", "peer": 2})
++	var made: Array = h.d.made
++	var near := 0
++	var sq_ok := true
++	for m in made:
++		if (m[2] as Vector3).distance_to(body.global_position) <= 8.0:
++			near += 1
++		if String(m[3]) != "net_marines_2":
++			sq_ok = false
++	_row("MH-1 host makes the joiner's fire team", res == "" and made.size() == mini(want, cap) and near == made.size() and sq_ok, "answer '%s', made %d (want %d), within 8 m %d, squad ok %s" % [res, made.size(), mini(want, cap), near, str(sq_ok)])
++	var after := int(P.ledger.points(ns))
++	var charged_ok: bool = (before - after == price) if load("res://fps/v70/reqpoints/reqpoints.gd").on() else true
++	_row("MH-2 joiner charged on the host", charged_ok and res == "", "points %d -> %d (price %d)" % [before, after, price])
++	var tries := 0
++	var last := ""
++	while tries < 10:
++		tries += 1
++		last = LV.apply(h.g, {"kind": "REQBUY#marines", "peer": 2})
++		if last != "":
++			break
++	var live: int = ML.live_for(h.g, 2)
++	_row("MH-3 stops at the cap", last != "" and live <= cap and live >= cap - want + 1, "live %d after %d more buys, last answer '%s'" % [live, tries, last])
++	for s in h.d.soldiers:
++		s.alive = false   # the team is lost: room again
++	P.ledger.seats[ns].points = 0
++	var n0 := (h.d.made as Array).size()
++	var r4: String = LV.apply(h.g, {"kind": "REQBUY#marines", "peer": 2})
++	var zero_ok: bool = (r4 != "" and (h.d.made as Array).size() == n0) if load("res://fps/v70/reqpoints/reqpoints.gd").on() else true
++	_row("MH-4 0 points refused", zero_ok, "answer '%s', made %d -> %d" % [r4, n0, (h.d.made as Array).size()])
++	P.ledger.seats[ns].points = 1000000
++	h.vn.seats = {0: {"peer": 2, "role": "driver"}}
++	var r5: String = LV.apply(h.g, {"kind": "REQBUY#marines", "peer": 2})
++	_row("MH-5 seated joiner refused", r5 != "" and (h.d.made as Array).size() == n0, "answer '%s', made %d -> %d" % [r5, n0, (h.d.made as Array).size()])
++	h.vn.seats = {}
++	P.ledger.points(seat); P.ledger.seats[seat].points = 1000000
++	var m0: int = (h.sq.members as Array).size()
++	var r6: Dictionary = h.req.request(seat, "marines")
++	_row("MH-6 host's own buy unchanged", bool(r6.get("ok", false)) and (h.sq.members as Array).size() == m0 + want, "ok %s '%s', host squad %d -> %d" % [str(r6.get("ok")), String(r6.get("reason", "")), m0, (h.sq.members as Array).size()])
++
++	var bad := []
++	for o in out:
++		print("MARINELAN %s %s: %s" % [o[0], "OK" if o[1] else "FAIL", o[2]])
++		if not o[1]:
++			bad.append(String(o[0]).split(" ")[0])
++	print("MARINELAN switch %s, stats %s" % ["on" if ML.on() else "off", str(ML.stats)])
++	print("MARINELAN RESULT %s" % ("PASS" if bad.is_empty() else "FAIL " + ", ".join(bad)))
++	load("res://fps/v67/net/boot.gd").world = null
++	quit(0 if bad.is_empty() else 1)
+diff --git a/tests/v70marinelan/stub_dir.gd b/tests/v70marinelan/stub_dir.gd
+new file mode 100644
+index 00000000..290d8b68
+--- /dev/null
++++ b/tests/v70marinelan/stub_dir.gd
+@@ -0,0 +1,18 @@
++extends Node
++## V70 MARINELAN gauge helper: stands in for the soldiers director: spawn() makes a plain soldier stand-in and counts it. Test code only.
++var soldiers: Array = []
++var nav = null
++var made: Array = []   ## [type, gun, pos, squad]
++class Brain extends RefCounted:
++	var post := Vector3.INF
++func spawn(type_id: String, gun_id: String, pos: Vector3, yaw: float, squad_id: String = "", as_leader := false) -> Node:
++	var s := Node3D.new()
++	s.set_script(load("res://tests/v70marinelan/stub_soldier.gd"))
++	s.id = soldiers.size() + 1
++	s.team = "unsc"
++	s.brain = Brain.new()
++	add_child(s)
++	s.global_position = pos
++	soldiers.append(s)
++	made.append([type_id, gun_id, pos, squad_id])
++	return s
+diff --git a/tests/v70marinelan/stub_game.gd b/tests/v70marinelan/stub_game.gd
+new file mode 100644
+index 00000000..dc407335
+--- /dev/null
++++ b/tests/v70marinelan/stub_game.gd
+@@ -0,0 +1,5 @@
++extends Node3D
++## V70 MARINELAN gauge helper: a game with a player body, possession and a soldiers director (what req.gd / feelb2 read). Test code only.
++var player: Node3D
++var possession := {"mode": "ON_FOOT", "message": "", "seat": null}
++var soldiers: Node
+diff --git a/tests/v70marinelan/stub_soldier.gd b/tests/v70marinelan/stub_soldier.gd
+new file mode 100644
+index 00000000..99e49e56
+--- /dev/null
++++ b/tests/v70marinelan/stub_soldier.gd
+@@ -0,0 +1,6 @@
++extends Node3D
++## V70 MARINELAN gauge helper: a soldier stand-in. Test code only.
++var id := 0
++var alive := true
++var team := ""
++var brain
+diff --git a/tests/v70marinelan/stub_squad.gd b/tests/v70marinelan/stub_squad.gd
+new file mode 100644
+index 00000000..b01fea07
+--- /dev/null
++++ b/tests/v70marinelan/stub_squad.gd
+@@ -0,0 +1,17 @@
++extends Node
++## V70 MARINELAN gauge helper: the host player's squad machine (the old local Marine door adopts into it). Test code only.
++var members: Array = []
++var spawned := false
++var mode := "idle"
++var d: Node
++func val(_k, dflt = null):
++	return dflt
++func live() -> Array:
++	return members
++func leader():
++	return null
++func _pick_leader() -> void:
++	pass
++func order(to: String, _why: String, _at := Vector3.INF) -> bool:
++	mode = to
++	return true
+diff --git a/tests/v70marinelan/stub_vn.gd b/tests/v70marinelan/stub_vn.gd
+new file mode 100644
+index 00000000..35552f03
+--- /dev/null
++++ b/tests/v70marinelan/stub_vn.gd
+@@ -0,0 +1,4 @@
++extends Node
++## V70 MARINELAN gauge helper: vehnet's seat tables (lanveh.asker reads them). Test code only.
++var riders: Dictionary = {}
++var seats: Dictionary = {}
+diff --git a/tests/v70marinelan/stub_world.gd b/tests/v70marinelan/stub_world.gd
+new file mode 100644
+index 00000000..e8f9fd91
+--- /dev/null
++++ b/tests/v70marinelan/stub_world.gd
+@@ -0,0 +1,10 @@
++extends Node
++## V70 MARINELAN gauge helper: stands in for the LAN world (boot.gd world). Joiner: a connected session, send_order records what goes to the host.
++## Host: role "host" and one joiner (peer 2) with a body. Test code only.
++var role := "join"
++var session := {"connected": true, "my_id": 2}
++var orders: Array = []
++var remotes: Dictionary = {}
++func send_order(_sid: String, kind: String, _at: Vector3, _n: int) -> bool:
++	orders.append(kind)
++	return true
