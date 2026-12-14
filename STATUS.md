@@ -46,3 +46,4 @@
 13:22Z 14 Dec Q21 DONE: fort + Bastion AA target-pick gauge 9/9 PASS, reds priority/nowall FAIL; tests-only diff 4287f2ad
 13:24Z RED R5 CLOSED (landed; 1 PC row 3 clean quits owed), R7 pad-buy CLOSED (cloud artifact), rehearsal rows PASS (tank shell kills + vehicle vanish = Costa's eye in G20; n18 ABAB queued on laptop): to_claude1/CRV17C/RED/R5, R7. J-20261214-34 Bastion PARTIAL (OneDrive outbox).
 13:27Z RED R1/R2/R4 DONE (HANDBACK_R1_R2_R4.md; R4 i109 enginehold ON, i71/i93/i94 PC owed, i41 QUESTION) + Q18 enginehud_v70 ON, Q22 Spirit audit (propose only), Q23 snapsize gauge: to_claude1/CRV17C/RED/, QUEUE_NEXT/Q18,Q22,Q23.
+13:29Z QUEUE_NEXT Q27 PC-row packaging DONE: one PC checklist, 52 rows: to_claude1/CRV17C/QUEUE_NEXT/Q27/PC_ROWS_2026-12-14.md.
