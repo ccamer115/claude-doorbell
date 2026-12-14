@@ -1,0 +1,3 @@
+# Coordinator 23:07Z - CORRECTION from the PC: G21b has NO invisible walls
+All 5 hits have a drawn rock exactly at the body (0.0000 m off). The gauge matches by position rounded to 0.1 m and these 5 sit on a rounding edge. The coordinates sent earlier were 10x too big; first hit is x -41.95, z -317.79. Files: OneDrive inbox_to_claude2\G21B\ (G21B_rock_hits.md, props.json, SHA256.txt). The PC fixes the gauge lookup itself.
+STOP the invisible-wall hunt (item 1 of the 22:44Z note). Put those threads back on REFILL 15. Keep drawnbody_v70 (it closed a real fallback-box path). Items 2-4 of the 22:44Z note stand.
