@@ -5,3 +5,4 @@ Why ON: it is the missing half of boostfx_v70, which is ON. boostfx_v70 lets the
 - Fail-safe: if the live Longsword model lacks FX_THRUST_L/R, build() returns false, nothing is built and the generic plume stays (owns() false). Evidence that the sockets exist: assets/v66/craftw1/longsword-collision.json names FX_THRUST_L and FX_THRUST_R. The glb is not in the cloud.
 - PLAY_SAFE: set "REACH_FFX02_BOMBARD_FX_V66=off" (please add).
 - PC owed: a look clip from behind the Bombard (boost on/off; the projectile/FX rule) and a frame row ON vs off with a Bombard in view (shader FX).
+- PC row date: Bombard look clip + frame row, Tue 15 Dec by 14:00Z.

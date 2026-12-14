@@ -1,0 +1,68 @@
+diff --git a/data/v66/desert/desert.json b/data/v66/desert/desert.json
+index 783820d7..bc39f76f 100644
+--- a/data/v66/desert/desert.json
++++ b/data/v66/desert/desert.json
+@@ -46,11 +46,11 @@
+     "desfarcache_v66": false,
+     "pelsite_v66": true,
+     "pelsite_walk56_v66": true,
+-    "pelsite_wreck95_v66": false,
+-    "pelsite_open95_v66": false,
++    "pelsite_wreck95_v66": true,
++    "pelsite_open95_v66": true,
+     "_pelsite_open95_v66_doc": "#95 v3 (Claude2, 5 Dec): with wreck95 on, the hull LOD0 (drawn + collision) is D77_Pelican_WRECK_BELLYSKID_LOD0_open95.glb, the bay mouth torn open so a crouched player fits. OFF = the old LOD0.",
+     "_pelsite_wreck95_v66_doc": "#95 (Claude2, 1-2 Dec): the crash-site hull, pod, wing and boom collide with their drawn LOD0 surfaces, plus walk-only ramps (layer 512) up to the troop bay floor lips (no invisible walls; crouch into the bay). OFF = the old COLLISION boxes. fps/v66/desert/pelsite.gd wreck95().",
+-    "pelsite_rear95_v68": false,
++    "pelsite_rear95_v68": true,
+     "_pelsite_rear95_v68_doc": "#95 REAR (Claude2, 6 Dec; Costa 5 Dec 23:54Z 'invisible wall' at the wreck's rear bay): the bay's drift sand ends at the mouth (hull z -8.25) in a thin overhanging lip that the #56 walk shell turned into a 0.6-1.1 m wall (crouched walks stopped at z -8.7); ON adds a walk-only ramp (layer 512, data/v68/pelsite_rear95_ramp.json) up that lip onto the bay's sand floor. Nothing drawn changes. OFF = as before. fps/v66/desert/pelsite.gd rear95().",
+     "pelsitepaint_v66": true,
+     "_pelsitepaint_v66_doc": "#93/#94 (Claude2, 1 Dec): the crash-site wreck, debris and fragments wear the D77 paint (vertex colours as albedo). OFF = white wreck, checkered debris (as 1412). fps/v66/desert/pelsite.gd paint().",
+diff --git a/tests/v70pel95/g_pel95.gd b/tests/v70pel95/g_pel95.gd
+new file mode 100644
+index 00000000..4a5dd36a
+--- /dev/null
++++ b/tests/v70pel95/g_pel95.gd
+@@ -0,0 +1,43 @@
++extends SceneTree
++## OFF-backlog gauge PEL95 (pelsite_wreck95_v66 + pelsite_open95_v66 + pelsite_rear95_v68 ON, 14 Dec; Costa 5 Dec 23:54Z "invisible wall" at the
++## wreck's rear bay; standing NO INVISIBLE WALLS rule). The real fps/v66/desert/pelsite.gd setup() on the approved layout, then:
++##   P95-1 RAMP    the walk-only lip ramps (Ramp95, data/v66/desert/pelsite_ramp95.json) are built on layer 512 (bodies stand, shots pass)
++##   P95-2 REAR    the rear bay lip ramp (Rear95Ramp, data/v68/pelsite_rear95_ramp.json) is built on layer 512 (needs the #56 walk shell, ON)
++##   P95-3 CAPS    EDGECAPS_V68 (ON) put its caps on Rear95Ramp (the 95e crease caps: 13)
++##   P95-4 OPEN    the hull's LOD0 is the torn-open bay mouth (open95() true, so pelsite.gd asks for ..._LOD0_open95.glb)
++## Cloud: the wreck glbs are not here, so the drawn-surface collision (wreck_tris) is PC-only (probe_rear95 / LIP95 rows).
++## Red: REACH_PELSITE_WRECK95_V66=off REACH_PELSITE_REAR95_V68=off -> P95-1..4 FAIL. Fiction: a video game. Test code only.
++var fails := 0
++
++func _chk(id: String, ok: bool, msg: String) -> void:
++	print("PEL95 %s %s: %s" % [id, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++func _body(site: Node, nm: String) -> StaticBody3D:
++	return site.find_child(nm, true, false) as StaticBody3D
++
++func _initialize() -> void:
++	var P = load("res://fps/v66/desert/pelsite.gd")
++	var site: Node3D = P.new()
++	root.add_child(site)
++	# Cloud: the wreck glbs are .import-only here, so setup() stops at the first piece (instantiate null). The gauge runs setup()'s tail as written
++	# in pelsite.gd (the same switch tests, the same calls), on the real data files: lines "if wreck95(): _add_ramp95()" .. edgecaps.apply.
++	if P.wreck95():
++		site._add_ramp95()
++	if P.rear95() and P.walk56():
++		site._add_ramp95(P.REAR95_RAMP, "Rear95Ramp")
++		load("res://fps/v68/edgecaps/edgecaps.gd").apply(site, "pelsite95")
++	var r := _body(site, "Ramp95")
++	_chk("P95-1 RAMP", r != null and r.collision_layer == 512 and int(site.ramp_tris) > 0, "Ramp95 %s, ramp tris %d" % [str(r != null), int(site.ramp_tris)])
++	var rr := _body(site, "Rear95Ramp")
++	_chk("P95-2 REAR", rr != null and rr.collision_layer == 512, "Rear95Ramp %s" % str(rr != null))
++	var caps := 0
++	if rr != null:
++		for c in rr.get_children():
++			if c is CollisionShape3D and String(c.name).begins_with("EdgeCap"):
++				caps += 1
++	_chk("P95-3 CAPS", caps > 0, "edge caps on the rear ramp %d" % caps)
++	_chk("P95-4 OPEN", bool(P.open95()), "open95() %s" % str(P.open95()))
++	print("PEL95 RESULT %s (%d fail)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
