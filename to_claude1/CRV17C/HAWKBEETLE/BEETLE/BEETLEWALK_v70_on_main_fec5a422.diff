@@ -1,0 +1,812 @@
+diff --git a/data/v70/beetlewalk.json b/data/v70/beetlewalk.json
+new file mode 100644
+index 00000000..f9c855a3
+--- /dev/null
++++ b/data/v70/beetlewalk.json
+@@ -0,0 +1,21 @@
++{
++ "_comment": "V70 BEETLEWALK (Costa 14 Dec 12:29Z: 'the whole point of a walker is that it walks over rocks'; Claude2 cloud). The Titan Beetle's feet stand ON rocks and step over them: a foot's footing test checks its contact pad (the drawn sole) and the drawn shin/ankle (the fitted cells of the FOOT and ANKLE parts) instead of one 3.9 x 5 m x 2.5 m box round the whole lower leg, and a pad on a rock top is accepted when no point is sunk and most of it touches. NO-FOOT-SLIDE unchanged (a standing foot never moves); rocks are not moved or cleared; walls and cliffs still stop it (nothing drawn may pass through a rock). DEFAULT ON. PLAY_SAFE: set REACH_BEETLEWALK_V70=off. Reader fps/v70/beetlewalk/beetlewalk.gd; hooks in fps/v65/walker/rig.gd. Gauge tests/v70beetlewalk/bw_course.gd (run_gauge.sh; red REACH_BEETLEWALK_V70=off on the dense course, and REACH_BEETLEWALK_CONTROL=noshin). Fiction: a video game.",
++ "flags": {
++  "beetlewalk_v70": true
++ },
++ "values": {
++  "walkers": [
++   "scarab"
++  ],
++  "_walkers_doc": "walker packages (data/v65/vehicles/<id>.json pkg ids) the switch applies to. The Locust keeps today's footing.",
++  "sink_tol_m": 0.05,
++  "_sink_tol_m_doc": "no pad point may be below the surface under it by more than this (a foot is never buried in a rock)",
++  "touch_m": 0.15,
++  "support_frac": 0.3,
++  "_support_doc": "at least support_frac of the pad's sample points (3 of 10) within touch_m of the surface: the pad bears on the rock, not on one point",
++  "rock_flat_m": 0.6,
++  "_rock_flat_m_doc": "the highest pad point may hang at most this far over the surface (a pad over a crack or an edge)",
++  "pad_tilt_max_deg": 30.0,
++  "_pad_tilt_doc": "a seated pad may lean this far from level (steeper rock faces are not stood on)"
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5da7d212..5042facb 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -605,6 +605,15 @@
+     "data/v68/beetleslow.json"
+    ]
+   },
++  "beetlewalk_v70": {
++   "owner": "Claude2 (beetlewalk thread, CRV17C/HAWKBEETLE/BEETLE)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/beetlewalk.json"
++   ]
++  },
+   "belt_box_v50": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 50,
+@@ -9390,6 +9399,15 @@
+    ],
+    "note": "red arm (never set in the game); retire once its comparison has a written result and its switch is folded"
+   },
++  "REACH_BEETLEWALK_CONTROL": {
++   "owner": "Claude2 (beetlewalk thread, CRV17C/HAWKBEETLE/BEETLE)",
++   "born": 70,
++   "expires": 73,
++   "files": [
++    "fps/v70/beetlewalk/beetlewalk.gd"
++   ],
++   "note": "red arm (never set in the game): noshin, flatsole for tests/v70beetlewalk/run_gauge.sh"
++  },
+   "REACH_BLASTWALL_CONTROL": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 68,
+diff --git a/fps/v65/walker/rig.gd b/fps/v65/walker/rig.gd
+index 219ec226..ab792a0d 100644
+--- a/fps/v65/walker/rig.gd
++++ b/fps/v65/walker/rig.gd
+@@ -39,6 +39,7 @@ const LOADER := "res://fps/v65/vehicles/loader.gd"
+ const SEAT := "res://fps/v58/seat_v58.gd"
+ const WALKER := "res://fps/v65/walker/walker.gd"
+ const TERRAIN := "res://sim/v66/desert/terrain.gd"   # read only (fps/ reads sim/, never writes it)
++const BeetleWalkV70 := preload("res://fps/v70/beetlewalk/beetlewalk.gd")   # V70 BEETLEWALK (beetlewalk_v70): the Titan Beetle's feet stand on and step over rocks
+ 
+ ## Gauge controls only (never set by the game):
+ ##   "ik_off"       the legs keep their rest pose and ride with the body (feet slide): WALKGAIT must read red
+@@ -106,6 +107,8 @@ var _serial_B := Transform3D.IDENTITY
+ const SERIAL_MOVE_M := 0.002
+ const SERIAL_TURN_RAD := 0.002
+ var reseat_err_max := 0.0  # sensor: the largest standing-foot height error the reseat pass met (m, + = floating)
++var bw_on := false         # V70 BEETLEWALK: this walker's footing is pad + drawn shin (fps/v70/beetlewalk/beetlewalk.gd)
++var bw_ctl := ""
+ static var _terrain = null
+ static var _terrain_tried := false
+ 
+@@ -203,6 +206,8 @@ func build(v) -> void:
+ 	cfg = ((pkg.get("drive", {}) as Dictionary).get("walker", {}) as Dictionary)
+ 	cfg = load("res://fps/v66/bfflight/flight.gd").walker_cfg(v, cfg)   # V66 BFFLIGHT (bfground_v66, #17): walkers 35 km/h; a scaled COPY (the package stays as made)
+ 	feet_on = bool(load(WALKER).flag("walkerfeet_v66"))
++	bw_on = feet_on and BeetleWalkV70.on_for(pid)   # V70 BEETLEWALK (needs walkerfeet_v66's contact pad)
++	bw_ctl = BeetleWalkV70.control() if bw_on else ""
+ 	var stance_in := _f("stance_in_m", 0.0)
+ 	for ld in cfg.get("legs", []):
+ 		var L := {"id": String(ld.id), "off": float(ld.get("phase", 0.0))}
+@@ -304,6 +309,14 @@ func build(v) -> void:
+ 							bk.which = 1
+ 					bk.in_part = ci.in_part
+ 			blocks.append(bk)
++	if bw_on:   # V70 BEETLEWALK: each leg's FOOT and ANKLE boxes (their fitted cells = the drawn shin and ankle), placed from the foot's own transform
++		for L in legs:
++			var bc: Array = []
++			for ci in cols:
++				if ci.node == L.foot or ci.node == L.ankle:
++					var rel: Transform3D = Transform3D.IDENTITY if ci.node == L.foot else (L.foot_rest as Transform3D).affine_inverse() * (L.ankle_rest as Transform3D)
++					bc.append({"cs": ci.cs, "in_part": ci.in_part, "rel": rel})
++			L["bw_cols"] = bc
+ 	_fit_boxes(v)
+ 	v.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
+ 	v.freeze = true
+@@ -594,6 +607,8 @@ func _overlaps_now(space: PhysicsDirectSpaceState3D, B: Transform3D, ground_y: f
+ func _foot_clear(space: PhysicsDirectSpaceState3D, xf: Transform3D, L: Dictionary) -> bool:
+ 	if control == "no_collide" or control == "no_footing":
+ 		return true
++	if bw_on:
++		return _bw_foot_clear(space, xf, L)
+ 	var ab: AABB = L.foot_aabb
+ 	var cl := _f("foot_clear_m", 0.05)
+ 	var hgt := minf(ab.size.y, _f("foot_clear_h_m", ab.size.y))   # the sole's own box (the Scarab's FOOT part is its whole 11 m lower leg: only its foot end is tested here)
+@@ -623,6 +638,53 @@ func _foot_clear(space: PhysicsDirectSpaceState3D, xf: Transform3D, L: Dictionar
+ 	return space.intersect_shape(q2, 1).is_empty()
+ 
+ 
++## V70 BEETLEWALK: the foot at xf is clear when the drawn shin and ankle (the FOOT and ANKLE parts' fitted cells), cut foot_clear_m above the pad's
++## highest seated point, meet nothing on block_mask (rocks, walls, vehicles). The pad itself stands on whatever is under it (rock or sand).
++func _bw_foot_clear(space: PhysicsDirectSpaceState3D, xf: Transform3D, L: Dictionary) -> bool:
++	if bw_ctl == "noshin":   # gauge control only: CLIP must read red
++		return true
++	var cut := -INF
++	for c in _seat_pts(L):
++		cut = maxf(cut, (xf * (c as Vector3)).y)
++	cut += _f("foot_clear_m", 0.05) + _f("block_margin_m", 0.05)   # each tested box grows by block_margin_m on every side, the bottom too
++	var ex: Array[RID] = exclude.duplicate()
++	ex.append_array(_allow)
++	for c in L.get("bw_cols", []):
++		var cs: CollisionShape3D = c.cs
++		if _box_hit(space, cs, xf * (c.rel as Transform3D) * (c.in_part as Transform3D), (cs.shape as BoxShape3D).size * 0.5, cut, ex) != null:
++			return false
++	return true
++
++
++## V70 BEETLEWALK: the pad seated at xf may stand (no point sunk, most touching, not leaning too far): fps/v70/beetlewalk/beetlewalk.gd sole_ok.
++func _bw_sole(space: PhysicsDirectSpaceState3D, xf: Transform3D, L: Dictionary) -> bool:
++	var ds: Array = []
++	for c in L.soles:
++		var wp: Vector3 = xf * (c as Vector3)
++		ds.append(wp.y - _ground(space, wp, wp.y))
++	var tilt := rad_to_deg(acos(clampf(xf.basis.y.normalized().dot(Vector3.UP), -1.0, 1.0)))
++	return BeetleWalkV70.sole_ok(ds, tilt)
++
++
++## V70 BEETLEWALK: seat a pad. walkerfeet_v66's seat (laid on the plane through the ground under its corners) when that plane leans no more than
++## pad_tilt_max_deg; on a rounded rock top (the corners' plane is a steep side) the pad is kept level at its heading and lowered until its highest
++## ground point touches (none sunk): the foot rests on the rock's top, as a big claw would.
++func _bw_seat(space: PhysicsDirectSpaceState3D, xf: Transform3D, L: Dictionary) -> Transform3D:
++	var out := _seat(space, xf, L)
++	var tmax := float(BeetleWalkV70.value("pad_tilt_max_deg", 30.0))
++	if rad_to_deg(acos(clampf(out.basis.y.normalized().dot(Vector3.UP), -1.0, 1.0))) <= tmax:
++		return out
++	var up := out.basis.y.normalized()
++	var lv := Transform3D(Basis(Quaternion(up, Vector3.UP)) * out.basis, xf.origin)   # the same heading, the lean taken out
++	var lo := INF
++	for c in _seat_pts(L):
++		var wp: Vector3 = lv * (c as Vector3)
++		lo = minf(lo, wp.y - _ground(space, wp, wp.y))
++	if lo != INF:
++		lv.origin.y -= lo
++	return lv
++
++
+ ## The highest thing on a swinging foot's way (layers of block_mask): rays at 6 points along the path for the sole's sides and middle.
+ func _path_top(space: PhysicsDirectSpaceState3D, f0: Transform3D, f1: Transform3D, L: Dictionary) -> float:
+ 	var ab: AABB = L.foot_aabb
+@@ -909,7 +971,9 @@ func _target(L: Dictionary, space: PhysicsDirectSpaceState3D, t_ahead: float, wa
+ 		o += toward * 0.12
+ 		o.y = _ground(space, o, h)
+ 		xf = Transform3D(_on_ground(Y, (L.foot_rest as Transform3D).basis), o)
+-	if feet_on and control != "no_reseat":
++	if bw_on:
++		xf = _bw_seat(space, xf, L)   # V70 BEETLEWALK: level on a rounded rock top
++	elif feet_on and control != "no_reseat":
+ 		xf = _seat(space, xf, L)   # walkerfeet_v66: the landing spot seats the whole sole
+ 	return _footing(L, space, xf, Y, H, lim, Bp, search)
+ 
+@@ -933,9 +997,13 @@ func _footing(L: Dictionary, space: PhysicsDirectSpaceState3D, xf: Transform3D,
+ 	L.ok = true
+ 	if control == "no_footing" or control == "no_collide":
+ 		return xf
+-	var dv := _sole_dev(space, xf, L)
+ 	var Bn := _pose(pos, yaw, h, rx, rz)   # the body where it is now as well as where it is predicted: a blocked body does not get there
+-	var r_sole := dv.y <= tol and dv.x >= -tol
++	var r_sole: bool
++	if bw_on and bw_ctl != "flatsole":   # V70 BEETLEWALK: a pad on a rock top stands (none sunk, most touching)
++		r_sole = _bw_sole(space, xf, L)
++	else:
++		var dv := _sole_dev(space, xf, L)
++		r_sole = dv.y <= tol and dv.x >= -tol
+ 	var r_foot := r_sole and _foot_clear(space, xf, L)
+ 	var r_leg := r_foot and _leg_clear(space, L, Bp, xf) and _leg_clear(space, L, Bn, xf)
+ 	if r_leg:
+@@ -955,10 +1023,17 @@ func _footing(L: Dictionary, space: PhysicsDirectSpaceState3D, xf: Transform3D,
+ 			var c := Transform3D(_on_ground(Y, fb), o)
+ 			if (c * (L.ankle_in_foot as Vector3)).distance_to(H) > lim:
+ 				continue
+-			if feet_on and control != "no_reseat":
++			if bw_on:
++				c = _bw_seat(space, c, L)   # V70 BEETLEWALK
++			elif feet_on and control != "no_reseat":
+ 				c = _seat(space, c, L)   # walkerfeet_v66 (only after the cheap reach test: 5 rays per candidate)
+-			var d2 := _sole_dev(space, c, L)
+-			if d2.y <= tol and d2.x >= -tol and _foot_clear(space, c, L) and _leg_clear(space, L, Bp, c) and _leg_clear(space, L, Bn, c):
++			var s_ok: bool
++			if bw_on and bw_ctl != "flatsole":   # V70 BEETLEWALK
++				s_ok = _bw_sole(space, c, L)
++			else:
++				var d2 := _sole_dev(space, c, L)
++				s_ok = d2.y <= tol and d2.x >= -tol
++			if s_ok and _foot_clear(space, c, L) and _leg_clear(space, L, Bp, c) and _leg_clear(space, L, Bn, c):
+ 				foot_moved += 1
+ 				return c
+ 	foot_raised += 1   # no footing in reach where the whole sole is supported and clear: this step is not taken (the foot stays where it stands)
+diff --git a/fps/v70/beetlewalk/beetlewalk.gd b/fps/v70/beetlewalk/beetlewalk.gd
+new file mode 100644
+index 00000000..8d93589d
+--- /dev/null
++++ b/fps/v70/beetlewalk/beetlewalk.gd
+@@ -0,0 +1,71 @@
++## V70 BEETLEWALK (beetlewalk_v70; Claude2 cloud, 14 Dec 2026). Costa 14 Dec 12:29Z: "For the Titan Beetle ... the whole point of a walker is that it
++## walks over rocks. It should be able to articulate and walk over anything." Fiction: a video game.
++## Cause (measured, tests/v70beetlewalk/bw_course.gd, real R5c model, real rockfit rock bodies): the rig (fps/v65/walker/rig.gd) never let a Beetle foot
++## stand on a rock. Its footing test (_footing) took a foot only where (a) every sole point was within foot_flat_m (2.5 cm) of the ground and (b) a box
++## the size of the FOOT part's whole AABB (3.9-4.6 x 5.0-5.6 m: the whole lower leg) up to 2.5 m over the sole met no prop. Near any boulder the foot
++## searched up to 7 m for open sand. Sparse boulders: it dodged them (0 of 115 plants on a rock; the high body walked over). A boulder field
++## (no sand within 7 m) or a 7 m outcrop: every step refused (foot_box/sole), the body reach-gated: it stood (61 m and 70 m of 270 m in 60 s).
++## On: for the walkers listed in data (values.walkers, the Scarab), a foot's footing is (1) its contact pad seated on the surface under it, rock or sand
++## (walkerfeet_v66's seat), none of it sunk, most of it touching, not leaning past pad_tilt_max_deg, and (2) the DRAWN shin and ankle (the fitted
++## cells _fit_boxes already builds for the FOOT and ANKLE parts, the same cells the body test uses) clear of everything above the pad. The swing
++## test uses the same foot test at its 7 points, so a lifted foot never passes through a rock either. Everything else is unchanged: planted feet
++## never move (NO-FOOT-SLIDE), the body still follows its feet and is still stopped by walls (body/hip/knee boxes), rocks are not moved or cleared.
++## Env REACH_BEETLEWALK_V70=on|off wins, else data/v70/beetlewalk.json flags.beetlewalk_v70. Gauge controls (env REACH_BEETLEWALK_CONTROL, never set in
++## play): noshin (the shin/ankle cell test skipped: CLIP must read red), flatsole (today's 2.5 cm sole rule kept: the dense course must read red).
++extends RefCounted
++
++const PATH := "res://data/v70/beetlewalk.json"
++static var _v := -1
++static var _doc: Dictionary = {}
++
++
++static func on() -> bool:
++	if _v < 0:
++		var env := OS.get_environment("REACH_BEETLEWALK_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("beetlewalk_v70", false)) else 0
++	return _v == 1
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty():
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_doc = d if d is Dictionary else {"flags": {}, "values": {}}
++	return _doc
++
++
++static func value(k: String, dflt):
++	return (_data().get("values", {}) as Dictionary).get(k, dflt)
++
++
++## rig.build: is this walker package one the switch covers (and is it on)?
++static func on_for(pkg_id: String) -> bool:
++	return on() and (value("walkers", []) as Array).has(pkg_id)
++
++
++static func control() -> String:
++	return OS.get_environment("REACH_BEETLEWALK_CONTROL").strip_edges().to_lower()
++
++
++## rig._footing / its search: may a pad seated at this place stand? dv = the pad points' heights over the surface under each (rig._sole_pts_dev).
++## pts: Array of float. tilt_deg: the seated pad's lean from level.
++static func sole_ok(pts: Array, tilt_deg: float) -> bool:
++	if pts.is_empty():
++		return false
++	var sink := float(value("sink_tol_m", 0.05))
++	var touch := float(value("touch_m", 0.10))
++	var flat := float(value("rock_flat_m", 0.40))
++	var n_touch := 0
++	for d in pts:
++		var f := float(d)
++		if f < -sink or f > flat:
++			return false
++		if f <= touch:
++			n_touch += 1
++	if tilt_deg > float(value("pad_tilt_max_deg", 30.0)):
++		return false
++	return float(n_touch) >= float(value("support_frac", 0.6)) * float(pts.size())
+diff --git a/tests/v70beetlewalk/bw_course.gd b/tests/v70beetlewalk/bw_course.gd
+new file mode 100644
+index 00000000..107d0abe
+--- /dev/null
++++ b/tests/v70beetlewalk/bw_course.gd
+@@ -0,0 +1,460 @@
++extends SceneTree
++## V70 BEETLEWALK gauge (beetlewalk_v70; Costa 14 Dec 12:29Z: "the whole point of a walker is that it walks over rocks"). Fiction: a video game.
++## The real Titan Beetle (Scarab package, its real R5c model and walker rig) walks a course of real desert rocks: each rock is the game's own body for it
++## (rockfit_v68 height field of the drawn top, the shape desert_game_node._rock_bodies builds), on a flat layer-1 floor far from the hangar.
++## An AI-driver stand-in holds full throttle (the rig's own driver door: crew_v58.drive_cmd), so the walk is the rig's own gait, nothing scripted.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v70beetlewalk/bw_course.gd -- --course=<name> [--bw=on|off] [--secs=60] [--speed=4.5] [--film=<dir>]
++## Courses: flat (no rocks: the reference walk), cleat | sail | table (a row of that boulder across the path, every 6 m), clump (two F4-style clumps of 5
++## mixed boulders on the foot lines), scatter (40 boulders in a 60 x 220 m corridor, seeded), keel | saddle (outcrop row), cliff (cliff_brow wall across
++## the path: must still stop it: no walking through walls).
++## Lines read: BWALK <course> bw=<on|off> dist <m> of <flat m> ... and per-check [PASS]/[FAIL] lines:
++##   PROGRESS  the Beetle gets past the rock line (body origin 30 m beyond the last rock) inside the time (cliff: must NOT get past)
++##   SLIDE     NO-FOOT-SLIDE: a standing foot's drawn origin never moves while it stands (bar 0.01 m)
++##   CLIP      no drawn foot pad, shin, knee or body point inside a rock (below its drawn top, inside its outline) by more than 0.15 m
++##   SINK      a standing foot's pad is not under the rock/floor surface under it by more than 0.05 m (feet on rocks are seated, not buried)
++const W := preload("res://fps/v65/walker/walker.gd")
++const RF := preload("res://fps/v68/rockfit/rockfit.gd")
++const SITE := Vector3(6000.0, 0.0, 6000.0)
++const CLIP_TOL := 0.15
++const SLIDE_BAR := 0.01
++
++class Game extends Node3D:
++	var player: Node3D = null
++	var paused := false
++	var veh58: Array = []
++	var audio = null
++	var fx = null
++
++
++class Crew extends Node:
++	var thr := 1.0
++	var turn := 0.0
++	func drive_cmd(_v, _c: Dictionary) -> Dictionary:
++		return {"move": Vector2(-turn, -thr)}
++	func aim_point_for(v) -> Vector3:
++		return (v as Node3D).global_position + Vector3(0, 0, -200)
++	func ai_drives(_v) -> bool:
++		return true
++	func ai_aboard(_v) -> bool:
++		return true
++
++var course := "flat"
++var bw := ""
++var secs := 60.0
++var speed := 4.5
++var film := ""
++var demo = null
++var veh = null
++var rig = null
++var crew: Crew = null
++var rocks: Array = []        # [{inv: Transform3D, k: Dictionary, name}]
++var last_rock_z := 0.0
++var parts: Array = []        # [{node, pts: PackedVector3Array, tag}]
++var slide_max := 0.0
++var slide_where := ""
++var clip_max := 0.0
++var clip_where := ""
++var sink_max := 0.0
++var on_rock_plants := 0
++var plants := 0
++var stance_start: Dictionary = {}
++var prev_state: Dictionary = {}
++var cam: Camera3D = null
++var frame_n := 0
++var hfk: Dictionary = {}
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		var s := String(a)
++		if s.begins_with("--course="): course = s.trim_prefix("--course=")
++		elif s.begins_with("--bw="): bw = s.trim_prefix("--bw=")
++		elif s.begins_with("--secs="): secs = float(s.trim_prefix("--secs="))
++		elif s.begins_with("--speed="): speed = float(s.trim_prefix("--speed="))
++		elif s.begins_with("--film="): film = s.trim_prefix("--film=")
++		elif s.begins_with("--control="): load("res://fps/v65/walker/rig.gd").control = s.trim_prefix("--control=")
++	if bw != "":
++		OS.set_environment("REACH_BEETLEWALK_V70", bw)
++	OS.set_environment("REACH_FOE_VEHICLE_V58", "off")
++	OS.set_environment("REACH_FOE_GRENADE_V58", "off")
++	OS.set_environment("REACH_ROCKFIT_V68", "on")
++	OS.set_environment("REACH_SETTINGS_DIR", ProjectSettings.globalize_path("res://logs/bw_settings"))
++	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://logs/bw_settings"))
++	create_timer(1800.0).timeout.connect(func(): print("BWALK WATCHDOG"); quit(2))
++	_run.call_deferred()
++
++
++func _floor() -> void:
++	var sb := StaticBody3D.new()
++	sb.collision_layer = 1
++	sb.collision_mask = 0
++	demo.add_child(sb)
++	var cs := CollisionShape3D.new()
++	var bs := BoxShape3D.new()
++	bs.size = Vector3(800, 2, 800)
++	cs.shape = bs
++	cs.position = SITE + Vector3(0, -1, -250)
++	sb.add_child(cs)
++	var mi := MeshInstance3D.new()
++	var pm := PlaneMesh.new()
++	pm.size = Vector2(800, 800)
++	pm.subdivide_width = 0
++	mi.mesh = pm
++	var m := StandardMaterial3D.new()
++	m.albedo_color = Color(0.78, 0.66, 0.47)
++	m.uv1_scale = Vector3(80, 80, 1)
++	var img := Image.create(8, 8, false, Image.FORMAT_RGB8)
++	for y in 8:
++		for x in 8:
++			var c := 0.86 if ((x < 4) != (y < 4)) else 1.0
++			img.set_pixel(x, y, Color(c, c, c))
++	m.albedo_texture = ImageTexture.create_from_image(img)
++	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
++	mi.material_override = m
++	mi.position = SITE + Vector3(0, 0, -250)
++	demo.add_child(mi)
++
++
++func _kind(name: String) -> Dictionary:
++	if hfk.is_empty():
++		var f := FileAccess.open("res://data/v68/rockfit/rockfit_hf.json", FileAccess.READ)
++		hfk = (JSON.parse_string(f.get_as_text()) as Dictionary).kinds
++	return hfk.get(name, {})
++
++
++## Rock top at a point in the rock's own frame (metres; NAN outside the drawn outline). Same nodes and spacing as the body's HeightMapShape3D.
++func _top(k: Dictionary, p: Vector3) -> float:
++	var r := float(k.res_m)
++	var w := int(k.w)
++	var d := int(k.d)
++	var fx := (p.x - float(k.cx)) / r + (w - 1) * 0.5
++	var fz := (p.z - float(k.cz)) / r + (d - 1) * 0.5
++	if fx < 0.0 or fz < 0.0 or fx > w - 1 or fz > d - 1:
++		return NAN
++	var x0 := mini(int(fx), w - 2); var z0 := mini(int(fz), d - 2)
++	var tx := fx - x0; var tz := fz - z0
++	var h: Array = k.h
++	var a := float(h[z0 * w + x0]); var b := float(h[z0 * w + x0 + 1]); var c := float(h[(z0 + 1) * w + x0]); var e := float(h[(z0 + 1) * w + x0 + 1])
++	if minf(minf(a, b), minf(c, e)) <= -1.49:
++		return NAN   # an empty node at a corner: past the drawn outline
++	return lerpf(lerpf(a, b, tx), lerpf(c, e, tx), tz)
++
++
++func _add_rock(mesh: String, p: Vector3, yaw: float) -> void:
++	var k := _kind(mesh)
++	if k.is_empty():
++		push_error("no rockfit kind " + mesh)
++		return
++	var b := StaticBody3D.new()
++	b.collision_layer = 1
++	demo.add_child(b)
++	b.position = p
++	b.rotation.y = yaw
++	var cs: CollisionShape3D = RF.shape_node(mesh)
++	b.add_child(cs)
++	# drawn stand-in: the height field's own top (the real rock art is not in the cloud; this is exactly what the body collides with)
++	var st := SurfaceTool.new()
++	st.begin(Mesh.PRIMITIVE_TRIANGLES)
++	var r := float(k.res_m); var w := int(k.w); var d := int(k.d); var h: Array = k.h
++	for z in d - 1:
++		for x in w - 1:
++			var ids := [z * w + x, z * w + x + 1, (z + 1) * w + x + 1, (z + 1) * w + x]
++			var ok := true
++			for i in ids:
++				if float(h[i]) <= -1.49: ok = false
++			if not ok: continue
++			var v: Array = []
++			for i in ids:
++				var ix: int = int(i) % w; var iz: int = floori(float(i) / float(w))
++				v.append(Vector3((ix - (w - 1) * 0.5) * r + float(k.cx), float(h[i]), (iz - (d - 1) * 0.5) * r + float(k.cz)))
++			for t in [[0, 1, 2], [0, 2, 3]]:
++				for j in t: st.add_vertex(v[j])
++	st.generate_normals()
++	var mi := MeshInstance3D.new()
++	mi.mesh = st.commit()
++	var m := StandardMaterial3D.new()
++	m.albedo_color = Color(0.42, 0.38, 0.36)
++	m.cull_mode = BaseMaterial3D.CULL_DISABLED
++	mi.material_override = m
++	b.add_child(mi)
++	rocks.append({"inv": b.global_transform.affine_inverse(), "k": k, "name": mesh, "pos": p})
++	last_rock_z = minf(last_rock_z, p.z - SITE.z - float(k.d) * float(k.res_m) * 0.5)
++
++
++func _build_course() -> void:
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 1214
++	var z0 := -60.0
++	var kinds := {"cleat": "dfb_rock_boulder_cleat_R1", "sail": "dfb_rock_boulder_sail_R1", "table": "dfb_rock_boulder_table_R1",
++		"keel": "dfb_rock_outcrop_keel_R1", "saddle": "dfb_rock_outcrop_saddle_R1", "stair": "dfb_rock_outcrop_stair_R1", "cliff": "dfb_rock_cliff_brow_R1"}
++	if course in ["cleat", "sail", "table"]:
++		for i in 9:
++			var x := -24.0 + 6.0 * i
++			_add_rock(kinds[course], SITE + Vector3(x, 0, z0 + rng.randf_range(-1.5, 1.5)), rng.randf_range(0, TAU))
++	elif course in ["keel", "saddle", "stair"]:
++		for i in 4:
++			_add_rock(kinds[course], SITE + Vector3(-27.0 + 18.0 * i, 0, z0), rng.randf_range(-0.3, 0.3))
++	elif course == "cliff":
++		_add_rock(kinds.cliff, SITE + Vector3(-14, 0, z0), 0.0)
++		_add_rock(kinds.cliff, SITE + Vector3(14, 0, z0), 0.0)
++	elif course == "clump":
++		var names := ["dfb_rock_boulder_cleat_R1", "dfb_rock_boulder_sail_R1", "dfb_rock_boulder_table_R1"]
++		for cx in [-19.0, 19.0]:
++			for i in 5:
++				var a := rng.randf_range(0, TAU); var rr := rng.randf_range(0.0, 7.0)
++				_add_rock(names[rng.randi() % 3], SITE + Vector3(cx + cos(a) * rr, 0, z0 + sin(a) * rr), rng.randf_range(0, TAU))
++		for i in 3:
++			_add_rock(names[rng.randi() % 3], SITE + Vector3(rng.randf_range(-8, 8), 0, z0 - 25 + rng.randf_range(-6, 6)), rng.randf_range(0, TAU))
++	elif course == "dense":   # a boulder field: no sand patch a foot pad could find within foot_search_m (7 m) for ~30 m
++		var names := ["dfb_rock_boulder_cleat_R1", "dfb_rock_boulder_sail_R1", "dfb_rock_boulder_table_R1"]
++		var zz := -50.0
++		while zz > -84.0:
++			var xx := -30.0
++			while xx <= 30.0:
++				_add_rock(names[rng.randi() % 3], SITE + Vector3(xx + rng.randf_range(-0.8, 0.8), 0, zz + rng.randf_range(-0.8, 0.8)), rng.randf_range(0, TAU))
++				xx += 4.0
++			zz -= 4.0
++	elif course == "carpet":   # packed boulders (no sand under the feet for ~40 m): the feet must stand on rocks
++		var zz := -50.0
++		while zz > -92.0:
++			var xx := -32.0
++			while xx <= 32.0:
++				_add_rock("dfb_rock_boulder_table_R1", SITE + Vector3(xx + rng.randf_range(-0.3, 0.3), 0, zz + rng.randf_range(-0.3, 0.3)), rng.randf_range(-0.15, 0.15) + (PI if rng.randf() < 0.5 else 0.0))
++				xx += 4.2
++			zz -= 3.4
++	elif course == "scatter":
++		var names := ["dfb_rock_boulder_cleat_R1", "dfb_rock_boulder_sail_R1", "dfb_rock_boulder_table_R1"]
++		for i in 40:
++			_add_rock(names[rng.randi() % 3], SITE + Vector3(rng.randf_range(-30, 30), 0, rng.randf_range(-200, -40)), rng.randf_range(0, TAU))
++	if rocks.is_empty():
++		last_rock_z = z0
++
++
++func _mesh_pts(nd: Node3D, owned_only: Dictionary, cap: int) -> PackedVector3Array:
++	var out := PackedVector3Array()
++	var mis: Array = []
++	if nd is MeshInstance3D: mis.append(nd)
++	for ch in nd.find_children("*", "MeshInstance3D", true, false):
++		if not owned_only.has(String(ch.name)): mis.append(ch)
++	var all := PackedVector3Array()
++	for mi in mis:
++		if (mi as MeshInstance3D).mesh == null: continue
++		var xf := _chain(mi, nd)
++		for p in (mi as MeshInstance3D).mesh.get_faces():
++			all.append(xf * p)
++	var stride := maxi(1, ceili(float(all.size()) / float(cap)))
++	for i in range(0, all.size(), stride):
++		out.append(all[i])
++	return out
++
++
++static func _chain(n: Node, stop: Node) -> Transform3D:
++	var xf := Transform3D.IDENTITY
++	var c: Node = n
++	while c != null and c != stop:
++		if c is Node3D: xf = (c as Node3D).transform * xf
++		c = c.get_parent()
++	return xf
++
++
++func _setup_parts() -> void:
++	var names: Dictionary = {}
++	for L in rig.legs:
++		for k in ["hip", "knee", "ankle", "foot"]:
++			names[String((L[k] as Node3D).name)] = true
++	names["BODY"] = true
++	for L in rig.legs:
++		parts.append({"node": L.foot, "pts": _mesh_pts(L.foot, names, 600), "tag": String(L.id) + "_FOOT(shin+pad)"})
++		parts.append({"node": L.knee, "pts": _mesh_pts(L.knee, names, 400), "tag": String(L.id) + "_KNEE"})
++		parts.append({"node": L.hip, "pts": _mesh_pts(L.hip, names, 300), "tag": String(L.id) + "_HIP"})
++	var body := veh.astra.find_child("BODY", true, false) as Node3D
++	if body != null:
++		parts.append({"node": body, "pts": _mesh_pts(body, names, 1200), "tag": "BODY"})
++
++
++func _clip_check() -> void:
++	for pr in parts:
++		var nd: Node3D = pr.node
++		var xf := nd.global_transform
++		for p in (pr.pts as PackedVector3Array):
++			var wp: Vector3 = xf * p
++			for rk in rocks:
++				var lp: Vector3 = (rk.inv as Transform3D) * wp
++				if lp.y < 0.05 or lp.y > 13.0: continue
++				var t := _top(rk.k, lp)
++				if is_nan(t): continue
++				var dep := t - lp.y
++				if dep > clip_max:
++					clip_max = dep
++					clip_where = "%s in %s at %s (frame %d)" % [pr.tag, rk.name, str(wp.snapped(Vector3.ONE * 0.1)), frame_n]
++
++
++func _ground_at(wp: Vector3) -> float:
++	var g := 0.0
++	for rk in rocks:
++		var lp: Vector3 = (rk.inv as Transform3D) * wp
++		var t := _top(rk.k, lp)
++		if not is_nan(t): g = maxf(g, t + (rk.pos as Vector3).y)
++	return g
++
++
++func _feet_check() -> void:
++	for L in rig.legs:
++		var id := String(L.id)
++		var st := String(L.state)
++		var f: Node3D = L.foot
++		if st == "stance":
++			if prev_state.get(id, "") != "stance":
++				stance_start[id] = f.global_position
++				plants += 1
++				if (L.plant as Transform3D).origin.y - SITE.y > 0.25: on_rock_plants += 1
++				# SINK: the pad's seat points vs the surface under them
++				for c in rig._seat_pts(L):
++					var wp: Vector3 = (L.plant as Transform3D) * (c as Vector3)
++					sink_max = maxf(sink_max, _ground_at(wp) - wp.y)
++			else:
++				var dd := f.global_position.distance_to(stance_start.get(id, f.global_position))
++				if dd > slide_max:
++					slide_max = dd
++					slide_where = "%s frame %d" % [id, frame_n]
++		prev_state[id] = st
++
++
++func _run() -> void:
++	# a bare world: the game node the vehicle rows hang on (the hangar app needs its art; the walk needs none of it)
++	demo = Game.new()
++	demo.name = "BWGame"
++	root.add_child(demo)
++	var pl := Node3D.new()
++	demo.add_child(pl)
++	demo.player = pl
++	var VehCls = load("res://fps/v58/vehicle_v58.gd")
++	var row: Dictionary = {}
++	for r in VehCls.rows():
++		if r is Dictionary and String(r.get("id", "")) == "scarab":
++			row = (r as Dictionary).duplicate(true)
++	if row.is_empty():
++		print("BWALK SETUP FAIL: no scarab row"); quit(1); return
++	veh = VehCls.new()
++	veh.name = "BWBeetle"
++	demo.add_child(veh)
++	veh.game = demo
++	veh.global_transform = Transform3D(Basis(), SITE + Vector3(0, 1.2, 0))
++	veh.setup(row)
++	var sun := DirectionalLight3D.new()
++	sun.rotation = Vector3(-0.9, 0.6, 0)
++	sun.shadow_enabled = true
++	demo.add_child(sun)
++	var env := WorldEnvironment.new()
++	env.environment = Environment.new()
++	env.environment.background_mode = Environment.BG_COLOR
++	env.environment.background_color = Color(0.62, 0.72, 0.85)
++	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
++	env.environment.ambient_light_color = Color(0.55, 0.55, 0.6)
++	demo.add_child(env)
++	rig = W.rig(veh)
++	if rig == null or not rig.complete():
++		print("BWALK SETUP FAIL: rig incomplete"); quit(1); return
++	_floor()
++	_build_course()
++	# the survival Beetle's walk numbers (beetle_drive._tune_walk) unless --speed=0 keeps the hangar's 35 km/h cfg
++	if speed > 0.0:
++		var base: Dictionary = ((load("res://fps/v65/vehicles/loader.gd").package("scarab").get("drive", {}) as Dictionary).get("walker", {}) as Dictionary)
++		var k := speed / maxf(0.1, float(base.get("max_speed", 2.0)))
++		var c2: Dictionary = (rig.cfg as Dictionary).duplicate()
++		c2["max_speed"] = speed
++		for key in ["reverse_speed", "accel", "decel"]:
++			if base.has(key): c2[key] = float(base[key]) * k
++		var stride_x := minf(sqrt(k), float(load("res://fps/v66/bfflight/loader.gd").section("ground").get("walker_stride_cap", 1.0)))
++		c2["cycle_s"] = float(base.get("cycle_s", 1.2)) * stride_x / k
++		rig.cfg = c2
++	veh.global_transform = Transform3D(Basis(), SITE + Vector3(0, 1.2, 0))
++	if demo.get("player") != null:
++		(demo.player as Node3D).global_position = SITE + Vector3(70, 2, -40)
++	veh.paused = false
++	crew = Crew.new()
++	demo.add_child(crew)
++	crew.thr = 0.0
++	veh.crew_v58 = crew
++	_setup_parts()
++	print("BWALK veh paused %s drivable %s vtype %s" % [str(veh.get("paused")), str(veh.get("drivable")), str(veh.get("vtype"))])
++	print("BWALK setup: course %s rocks %d, beetlewalk %s, rig max_speed %.2f cycle %.2f, parts %d" % [course, rocks.size(), str(rig.get("bw_on")), float(rig.cfg.get("max_speed", 0)), float(rig.cfg.get("cycle_s", 0)), parts.size()])
++	if film != "":
++		cam = Camera3D.new()
++		cam.fov = 50
++		demo.add_child(cam)
++		cam.current = true
++		DirAccess.make_dir_recursive_absolute(film)
++	for i in 240:
++		await physics_frame
++		_unpause()
++		veh.tick(1.0 / 60.0, {})
++	crew.thr = 1.0
++	var flat_ref := secs * speed
++	var us0 := int(rig.us_sum)
++	var n := int(secs * 60.0)
++	var passed_at := -1.0
++	for i in n:
++		await physics_frame
++		_unpause()
++		veh.tick(1.0 / 60.0, {})   # demo._physics_process's call (the bare world has no demo)
++		frame_n += 1
++		_feet_check()
++		if i % 6 == 0 and not rocks.is_empty():
++			_clip_check()
++		var dz: float = SITE.z - veh.global_position.z
++		if passed_at < 0.0 and dz > -last_rock_z + 30.0:
++			passed_at = float(i) / 60.0
++		if cam != null:
++			_film(i)
++	var dist: float = SITE.z - veh.global_position.z
++	var tick_us := float(int(rig.us_sum) - us0) / float(maxi(1, int(rig.ticks)))
++	print("BWALK %s bw=%s dist %.1f m of flat %.1f m in %.0f s, past rocks at %s s, blocked_ticks %d last_blocker '%s', steps %d refused %d foot_raised %d why %s, plants %d on rock %d, rig us/tick avg %.0f max %d, bw %s" % [
++		course, OS.get_environment("REACH_BEETLEWALK_V70"), dist, flat_ref, secs, ("%.1f" % passed_at) if passed_at >= 0 else "never", int(rig.blocked_ticks), String(rig.last_blocker),
++		int(rig.steps), int(rig.steps_refused), int(rig.foot_raised), str(rig.why), plants, on_rock_plants, tick_us, int(rig.us_max), str(rig.get("bw_stats"))])
++	var ok := true
++	if course == "cliff":
++		ok = _line("PROGRESS", passed_at < 0.0, "a cliff wall still stops it (got %.1f m, wall at %.1f m)" % [dist, -last_rock_z]) and ok
++	elif course != "flat":
++		ok = _line("PROGRESS", passed_at >= 0.0, "past the rocks + 30 m at %s s (dist %.1f m)" % [("%.1f" % passed_at) if passed_at >= 0 else "never", dist]) and ok
++	ok = _line("SLIDE", slide_max < SLIDE_BAR, "standing foot moved max %.4f m %s (bar %.2f)" % [slide_max, slide_where, SLIDE_BAR]) and ok
++	if not rocks.is_empty():
++		ok = _line("CLIP", clip_max <= CLIP_TOL, "deepest drawn point inside a rock %.2f m %s (bar %.2f)" % [clip_max, clip_where, CLIP_TOL]) and ok
++		ok = _line("SINK", sink_max <= 0.05, "standing pad under the surface max %.3f m (bar 0.05)" % sink_max) and ok
++	print("BWALK-VERDICT %s %s bw=%s" % [course, "PASS" if ok else "FAIL", OS.get_environment("REACH_BEETLEWALK_V70")])
++	quit(0 if ok else 1)
++
++
++func _line(name: String, ok: bool, msg: String) -> bool:
++	print("[%s] %s %s" % ["PASS" if ok else "FAIL", name, msg])
++	return ok
++
++
++func _unpause() -> void:
++	if paused: paused = false
++	if demo != null and demo.has_method("set_paused") and bool(demo.get("paused")):
++		demo.set_paused(false)
++
++
++var film_i := 0
++
++
++func _film(i: int) -> void:
++	if i % 2 != 0:
++		return
++	var p: Vector3 = veh.global_position
++	var view := floori(i / 720.0) % 3 if secs > 25 else 0
++	match view:
++		0:
++			cam.global_position = p + Vector3(80, 24, 10)
++			cam.look_at(p + Vector3(0, 6, -6), Vector3.UP)
++		1:
++			cam.global_position = p + Vector3(48, 6, -52)
++			cam.look_at(p + Vector3(14, 2, -18), Vector3.UP)
++		2:
++			cam.global_position = p + Vector3(-30, 14, 70)
++			cam.look_at(p + Vector3(0, 4, -20), Vector3.UP)
++	var img := root.get_viewport().get_texture().get_image()
++	if img != null:
++		img.save_jpg("%s/f%05d.jpg" % [film, film_i], 0.88)
++	film_i += 1
+diff --git a/tests/v70beetlewalk/run_gauge.sh b/tests/v70beetlewalk/run_gauge.sh
+new file mode 100755
+index 00000000..4251f7ea
+--- /dev/null
++++ b/tests/v70beetlewalk/run_gauge.sh
+@@ -0,0 +1,17 @@
++#!/bin/bash
++# V70 BEETLEWALK gauge set (Claude2 cloud, 14 Dec 2026). Fiction: a video game.
++#   tests/v70beetlewalk/run_gauge.sh <godot> <out dir>      (run from the game root; ~1.5 min per course on 4 cloud cores, run 2-3 at once)
++# Green: every ON course PASS (the cliff must still stop it). Reds that must FAIL:
++#   off_carpet  (REACH_BEETLEWALK_V70=off: the packed boulders stop it, PROGRESS red)
++#   flatsole    (REACH_BEETLEWALK_CONTROL=flatsole: today's 2.5 cm sole rule kept, PROGRESS red)
++#   noshin      (REACH_BEETLEWALK_CONTROL=noshin: the drawn shin/ankle test skipped, SINK red)
++#   nofooting   (rig control no_footing via --control: feet land anywhere, CLIP red)
++G=${1:?godot}; O=${2:?out}; mkdir -p "$O"
++run() { local tag=$1; shift; "$@" > "$O/$tag.log" 2>&1; grep -h "BWALK-VERDICT" "$O/$tag.log" | sed "s/^/$tag: /"; }
++for c in flat cleat sail table clump dense carpet scatter keel saddle stair cliff; do
++  run on_$c "$G" --headless --fixed-fps 60 --path . --script res://tests/v70beetlewalk/bw_course.gd -- --course=$c --secs=60 --bw=on
++done
++run off_carpet "$G" --headless --fixed-fps 60 --path . --script res://tests/v70beetlewalk/bw_course.gd -- --course=carpet --secs=60 --bw=off
++REACH_BEETLEWALK_CONTROL=flatsole run red_flatsole "$G" --headless --fixed-fps 60 --path . --script res://tests/v70beetlewalk/bw_course.gd -- --course=carpet --secs=60 --bw=on
++REACH_BEETLEWALK_CONTROL=noshin run red_noshin "$G" --headless --fixed-fps 60 --path . --script res://tests/v70beetlewalk/bw_course.gd -- --course=carpet --secs=60 --bw=on
++run red_nofooting "$G" --headless --fixed-fps 60 --path . --script res://tests/v70beetlewalk/bw_course.gd -- --course=sail --secs=40 --bw=on --control=no_footing
+diff --git a/tools/desert/bake_nav.py b/tools/desert/bake_nav.py
+index 76beec82..362883c9 100644
+--- a/tools/desert/bake_nav.py
++++ b/tools/desert/bake_nav.py
+@@ -324,8 +324,22 @@ def trail_mask(m, n_cells, cell, half):
+     return mask
+ 
+ 
++# V70 BEETLEWALK (beetlewalk_v70, Costa 14 Dec): the Titan Beetle's feet stand on and step over boulders (fps/v65/walker/rig.gd, gauge
++# tests/v70beetlewalk). DESNAV_SCARAB_WALKOVER=boulder bakes the Scarab grid with boulders (mesh name has "boulder", drawn height <=
++# DESNAV_SCARAB_WALKOVER_H m, default 3.0) left out of its closed cells: outcrops, cliffs and everything else still close it. Unset = today's
++# bake byte for byte. The game does not plan on this grid today (the survival Beetle steers straight), so this is for the planner rows (AA1).
++SCARAB_WALKOVER = os.environ.get("DESNAV_SCARAB_WALKOVER", "")
++SCARAB_WALKOVER_H = float(os.environ.get("DESNAV_SCARAB_WALKOVER_H", "3.0"))
++
++
++def scarab_walkable(p):
++    return SCARAB_WALKOVER == "boulder" and "boulder" in str(p.get("mesh", "")) and float(p["dim"][1]) <= SCARAB_WALKOVER_H
++
++
+ def class_grid(name, cfg, h, step, half, props, deck=None, m=None):
+     cell = cfg["cell"]
++    if name == "scarab" and SCARAB_WALKOVER:   # V70 BEETLEWALK: boulders do not close the Beetle's grid
++        props = [p for p in props if not scarab_walkable(p)]
+     k = int(round(cell / step))
+     deck_lat = None
+     if deck is not None and deck[2] is not None:   # x_desert_rim: decks as ground, rails as props (walk grids only; props.json never sees them)

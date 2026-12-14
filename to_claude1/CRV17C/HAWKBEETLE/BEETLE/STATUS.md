@@ -1,1 +1,2 @@
 2026-12-14T13:38Z beetlewalk_v70 DONE cloud: default ON, PLAY_SAFE set "REACH_BEETLEWALK_V70=off", diff db9d7bc5 on main 3b73c817; carpet 261 m ON vs 61 m OFF; Beetle row 15/16 (planner, boulders walkable); PC frame row + look owed
+2026-12-14T14:04Z beetlewalk_v70 REBASED on main fec5a422 (clean): diff BEETLEWALK_v70_on_main_fec5a422.diff sha 336b162d, apply --check clean on fec5a422; adds swreg entries (beetlewalk_v70, REACH_BEETLEWALK_CONTROL) + bw_course warning fixes; fec carpet ON PASS 261 m, OFF red FAIL 61 m, cliff ON PASS (stops 47 m)

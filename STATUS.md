@@ -55,3 +55,4 @@
 14:05Z HAWK float DONE (hawkfloat + hawkfix-all + mothfx on fec5a422): to_claude1/CRV17C/HAWKBEETLE/HAWK/. Laptop J-20261214-33 PARTIAL, J-35 DONE (OneDrive outbox).
 14:11Z DUPKEYS green on fec5a422 (d2af2ceb, 20 -> 0); R2I warnscan gate (413ceb04): to_claude1/CRV17C/DUPKEYS/fec5a422, QUEUE_NEXT/R2I.
 14:12Z R2M wave sanity DONE (gauge 517875e9 test-only) + 3 QUESTIONS for Costa: to_claude1/CRV17C/QUEUE_NEXT/R2M/.
+14:14Z HAWKBEETLE HAWK+BEETLE re-synced for laptop timing; RED R7 n18 DONE on laptop (0 frames >100 ms in 6 runs; OneDrive outbox RED_R7_n18).

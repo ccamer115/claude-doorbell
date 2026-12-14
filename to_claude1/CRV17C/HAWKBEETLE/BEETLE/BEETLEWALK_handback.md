@@ -139,3 +139,9 @@ Every ON course reads:
 Desert look pass with real rock art plus the PC frame row. Then, if wanted, extend walk-over to keel/saddle outcrops with a measured "feet on outcrop" course before relaxing BW-1 for them.
 
 Live COUNT: see ring.
+
+## Rebase on main fec5a422 (2026-12-14T14:04Z)
+- Diff: BEETLEWALK_v70_on_main_fec5a422.diff (sha256 336b162dfac68385...). Applied clean on a fresh fec5a422 worktree (git apply --check). 7 files: the 6 from the 3b73c817 diff plus data/v70/swreg.json.
+- New since the 3b73 diff: swreg entries for beetlewalk_v70 (owner Claude2, born 70, default true) and REACH_BEETLEWALK_CONTROL; tests/v70beetlewalk/bw_course.gd warnings fixed (R2I: 2 integer divisions, 1 unused var, 1 unused preload).
+- Gauges re-run on fec5a422 (logs/fec/): carpet ON PASS 261.3 m (15 feet on rock), carpet OFF red FAIL PROGRESS 61.0 m, cliff ON PASS (still stops 47 m).
+- The 3b73c817 diff stays as it was; use the fec5a422 one on the new main.
