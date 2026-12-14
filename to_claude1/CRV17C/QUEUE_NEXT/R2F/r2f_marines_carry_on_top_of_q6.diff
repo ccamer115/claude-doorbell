@@ -1,0 +1,335 @@
+diff --git a/data/v70/ff3mfix.json b/data/v70/ff3mfix.json
+index 0b1c646d..9bba3386 100644
+--- a/data/v70/ff3mfix.json
++++ b/data/v70/ff3mfix.json
+@@ -1,5 +1,5 @@
+ {
+- "_comment": "J-20261214-41 FF3 second pass on main (Claude2 cloud, 14 Dec 2026): ff3mfix_v70, three LAN fixes found by the FF3 red-team re-run on main cb14c736 + C2-STACK (joinhit_v70 = the o2hit port, killcredit_v70 ON). (1) recent_pilot: a craft round claimed within recent_s of the claimer leaving that craft's DRIVER seat (seat swap to a passenger/rider seat, or bail-out with rounds still in the air) is judged as the pilot's (joinhit refused it: 'jh not flying a craft'). (2) replay: the host refuses the exact same hit claim (seq + host ms) from the same joiner a second time (a modded client could send one rifle hit 20 times: 20 applied). (3) rejoin_points: a joiner who drops and rejoins inside grace_s gets a new peer id, so killcredit's seat 'net:<peer>' started over (fresh start points, earned 0, and the joiner's own points stopped rising until the new total passed the old one); the held seat now moves to the new peer. (4) carry_by_name (Q6 pair soak): a rejoin after grace_s (a new body) takes the old seat back by name within keep_s (900 s, GUESS: a game restart plus slack), machine token checked when heldtoken_v70 is on. DEFAULT ON (Costa 14 Dec 02:07Z: fixes default on once their checks pass). PLAY_SAFE: set REACH_FF3MFIX_V70=off. Gauge tests/v70ff3m/g_ff3m.gd -- on|off|fix (red: -- on). Reader fps/v70/ff3mfix/ff3mfix.gd. Fiction: a video game.",
++ "_comment": "J-20261214-41 FF3 second pass on main (Claude2 cloud, 14 Dec 2026): ff3mfix_v70, three LAN fixes found by the FF3 red-team re-run on main cb14c736 + C2-STACK (joinhit_v70 = the o2hit port, killcredit_v70 ON). (1) recent_pilot: a craft round claimed within recent_s of the claimer leaving that craft's DRIVER seat (seat swap to a passenger/rider seat, or bail-out with rounds still in the air) is judged as the pilot's (joinhit refused it: 'jh not flying a craft'). (2) replay: the host refuses the exact same hit claim (seq + host ms) from the same joiner a second time (a modded client could send one rifle hit 20 times: 20 applied). (3) rejoin_points: a joiner who drops and rejoins inside grace_s gets a new peer id, so killcredit's seat 'net:<peer>' started over (fresh start points, earned 0, and the joiner's own points stopped rising until the new total passed the old one); the held seat now moves to the new peer. (4) carry_by_name (Q6 pair soak): a rejoin after grace_s (a new body) takes the old seat back by name within keep_s (900 s, GUESS: a game restart plus slack), machine token checked when heldtoken_v70 is on. (5) carry_marines (R2F drop/rejoin soak): on either rejoin path the joiner's live Marines (marinelan_v70) move from the old peer id to the new one, so the squad cap counts them again and followlan trails the new body (off: each rejoin orphaned the team under the old id and the cap started over: 16 orphaned Marines after 2 cycles of 3 joiners). DEFAULT ON (Costa 14 Dec 02:07Z: fixes default on once their checks pass). PLAY_SAFE: set REACH_FF3MFIX_V70=off. Gauge tests/v70ff3m/g_ff3m.gd -- on|off|fix (red: -- on). Reader fps/v70/ff3mfix/ff3mfix.gd. Fiction: a video game.",
+  "flags": {"ff3mfix_v70": true},
+  "values": {"recent_s": 6.0, "keep_s": 900.0, "dedupe_keep": 512, "_doc": "recent_s = the window FF3 (13 Dec) used for airclaim's recent seat; rounds in flight + LAN lag need well under 2 s (GUESS with margin). dedupe_keep = claim keys kept per joiner (a legit joiner never repeats one: seq is hits_out += 1 on a reliable channel)."}
+ }
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 471ffb3d..74d9ad87 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -420,7 +420,7 @@ func _add_remote(pid: int) -> void:
+ 	if HeldToken.on():
+ 		remotes[pid]["token"] = String(session.roster.get(pid, {}).get("token", ""))   # V70 HELDTOKEN: kept with the body for a later hold
+ 	_spawn_player(pid, nid, nm, body)
+-	load("res://fps/v70/ff3mfix/ff3mfix.gd").carry_by_name(nm, pid, String(session.roster.get(pid, {}).get("token", "")))   # Q6 ff3mfix_v70: back after grace_s with a new body: the old points seat (off: a fresh seat)
++	load("res://fps/v70/ff3mfix/ff3mfix.gd").carry_by_name(nm, pid, String(session.roster.get(pid, {}).get("token", "")), game)   # Q6 ff3mfix_v70: back after grace_s with a new body: the old points seat (off: a fresh seat)
+ 	for k in spawned:
+ 		_send_spawn(pid, int(k))
+ 	# the host sees the joiner as the game's own soldier body, drawn where the walking body is (no brain; the walking body collides)
+@@ -473,6 +473,7 @@ func _rejoin(pid: int, nm: String) -> void:
+ 	if bool(h.get("frozen", false)):
+ 		print("NETREJOIN host: %s back during the drop: body %d stays frozen until a floor is under it" % [nm, nid])
+ 	load("res://fps/v70/ff3mfix/ff3mfix.gd").rejoin_points(int(spawned[nid].get("peer", -1)), pid)   # J-20261214-41 ff3mfix_v70: the killcredit seat net:<old peer> moves to the new peer (off: a fresh seat)
++	load("res://fps/v70/ff3mfix/ff3mfix.gd").carry_marines(game, int(spawned[nid].get("peer", -1)), pid)   # R2F ff3mfix_v70 part 5: his Marines follow the new peer id (off: orphaned under the old id)
+ 	spawned[nid]["peer"] = pid
+ 	for k in spawned:
+ 		_send_spawn(pid, int(k))
+diff --git a/fps/v70/ff3mfix/ff3mfix.gd b/fps/v70/ff3mfix/ff3mfix.gd
+index 1ac81888..b9b64996 100644
+--- a/fps/v70/ff3mfix/ff3mfix.gd
++++ b/fps/v70/ff3mfix/ff3mfix.gd
+@@ -11,7 +11,7 @@ extends RefCounted
+ const PATH := "res://data/v70/ff3mfix.json"
+ static var _d = null
+ static var recent := {}      ## host: peer -> {"v", "role", "ms"} the seat it left last (vehnet _release / _unride)
+-static var stats := {"recent_pilot": 0, "replay": 0, "rejoin_points": 0, "carry_by_name": 0, "carry_refused_token": 0}
++static var stats := {"recent_pilot": 0, "replay": 0, "rejoin_points": 0, "carry_by_name": 0, "carry_refused_token": 0, "carry_marines": 0}
+ static var left := {}        ## host: player name -> {"pid", "token", "ms"}: who left, for carry_by_name
+ 
+ 
+@@ -98,7 +98,7 @@ static func note_left(nm: String, pid: int, token: String) -> void:
+ 
+ 
+ ## world._add_remote (a NEW body): the player who left under this name within keep_s takes its old killcredit seat back
+-static func carry_by_name(nm: String, new_pid: int, token: String) -> void:
++static func carry_by_name(nm: String, new_pid: int, token: String, game: Node = null) -> void:
+ 	if not on() or not left.has(nm):
+ 		return
+ 	var e: Dictionary = left[nm]
+@@ -110,5 +110,17 @@ static func carry_by_name(nm: String, new_pid: int, token: String) -> void:
+ 		return
+ 	var n0 := int(stats.rejoin_points)
+ 	rejoin_points(int(e.pid), new_pid)
++	carry_marines(game, int(e.pid), new_pid)
+ 	if int(stats.rejoin_points) > n0:
+ 		stats.carry_by_name = int(stats.carry_by_name) + 1
++
++
++## (5) R2F soak: the rejoined player's Marines (marinelan_v70, net_marines_<peer>) move to his new peer id, so they count against his
++## squad cap again and follow him; off: they stay under the old id, the cap starts again at 0 and every rejoin + buy adds a team.
++static func carry_marines(game: Node, old_pid: int, new_pid: int) -> void:
++	if not on() or game == null or old_pid <= 0 or old_pid == new_pid:
++		return
++	var n: int = load("res://fps/v70/marinelan/marinelan.gd").carry(game, old_pid, new_pid)
++	if n > 0:
++		stats.carry_marines = int(stats.get("carry_marines", 0)) + n
++		print("FF3MFIX host: %d Marines net_marines_%d -> net_marines_%d" % [n, old_pid, new_pid])
+diff --git a/fps/v70/marinelan/marinelan.gd b/fps/v70/marinelan/marinelan.gd
+index e8ca74e8..2e2541ec 100644
+--- a/fps/v70/marinelan/marinelan.gd
++++ b/fps/v70/marinelan/marinelan.gd
+@@ -127,6 +127,34 @@ static func host_marines(req: Node, seat: String, row: Dictionary) -> Dictionary
+ 	return {"ok": true, "reason": "", "vehicle": null, "pad": ""}
+ 
+ 
++## Q6/R2F (ff3mfix_v70 part 5 calls this on the host): the player came back as a NEW peer id (inside the hold, or by name + machine
++## token after it). His live Marines move to the new id (the cap counts them again; followlan trails the new body), and his
++## net_marines_<old> squad takes the new name when the new id has none yet. Returns how many moved.
++static func carry(game: Node, old_pid: int, new_pid: int) -> int:
++	var d = game.get("soldiers") if game != null else null
++	if d == null or old_pid == new_pid:
++		return 0
++	var moved := 0
++	var sq_old := "net_marines_%d" % old_pid
++	var sq_new := "net_marines_%d" % new_pid
++	var sqs = d.get("squads")
++	var rename: bool = sqs is Dictionary and (sqs as Dictionary).has(sq_old) and not (sqs as Dictionary).has(sq_new)
++	for s in d.soldiers:
++		if s != null and is_instance_valid(s) and s.has_meta(META) and int(s.get_meta(META)) == old_pid:
++			s.set_meta(META, new_pid)
++			if rename and String(s.get("squad")) == sq_old:
++				s.squad = sq_new
++			if bool(s.alive):
++				moved += 1
++	if rename:
++		var sq = sqs[sq_old]
++		sqs.erase(sq_old)
++		sqs[sq_new] = sq
++		if sq != null and "id" in sq:
++			sq.id = sq_new
++	return moved
++
++
+ static func _refuse(req: Node, seat: String, id: String, why: String) -> Dictionary:
+ 	stats.host_refused = int(stats.host_refused) + 1
+ 	return req._no(seat, id, why)
+diff --git a/tests/v70ff3m/g_ff3m.gd b/tests/v70ff3m/g_ff3m.gd
+index 1145427e..9bbe6d4c 100644
+--- a/tests/v70ff3m/g_ff3m.gd
++++ b/tests/v70ff3m/g_ff3m.gd
+@@ -510,6 +510,27 @@ func rows() -> void:
+ 	F3.carry_by_name(mnm, PMb, "tokOTHER")
+ 	var e4 := int(Pts.ledger.seat("net:%d" % PMb)["earned"])
+ 	row("attack", "A10 a different machine takes the dropped player's name: no points carried", e4 == 0, "earned on the impostor's seat %d (want 0)" % e4)
++	# R4 (R2F drop/rejoin soak): the rejoined player's Marines (marinelan_v70) move to his new peer id: the squad cap counts them again
++	var ML = load("res://fps/v70/marinelan/marinelan.gd")
++	var fg: Node = mk("extends Node\nvar soldiers = null\n")
++	fg.soldiers = mk("extends Node\nvar soldiers: Array = []\nvar squads: Dictionary = {}\n")
++	var fsq = mk("extends RefCounted\nvar id := \"net_marines_4330\"\n")
++	fg.soldiers.squads["net_marines_4330"] = fsq
++	for k in 4:
++		var fm: Node = mk("extends Node\nvar alive := true\nvar squad := \"net_marines_4330\"\n")
++		fm.set_meta(ML.META, 4330)
++		fg.soldiers.soldiers.append(fm)
++	var ostray: Node = mk("extends Node\nvar alive := true\nvar squad := \"net_marines_4399\"\n")
++	ostray.set_meta(ML.META, 4399)   # another joiner's Marine: stays his
++	fg.soldiers.soldiers.append(ostray)
++	F3.carry_marines(fg, 4330, 4331)
++	var live_new: int = ML.live_for(fg, 4331)
++	var live_old: int = ML.live_for(fg, 4330)
++	var sq_ok: bool = fg.soldiers.squads.has("net_marines_4331") and not fg.soldiers.squads.has("net_marines_4330") and String(fsq.id) == "net_marines_4331"
++	var wired5 := wsrc.contains("ff3mfix.gd\").carry_marines(game, int(spawned[nid]") and wsrc.contains("(nm, pid, String(session.roster.get(pid, {}).get(\"token\", \"\")), game)")
++	row("legit", "R4 rejoin: his 4 Marines move to the new peer id (cap counts them)", live_new == 4 and live_old == 0 and sq_ok and wired5 and ML.live_for(fg, 4399) == 1, "new id %d old id %d (want 4/0), squad renamed %s, other joiner's kept %d, world hooks wired %s" % [live_new, live_old, str(sq_ok), ML.live_for(fg, 4399), str(wired5)])
++	F3.carry_marines(fg, 4399, 4399)
++	row("attack", "A11 a carry onto the same id leaves another joiner's Marines alone", ML.live_for(fg, 4399) == 1, "4399 keeps %d (want 1)" % ML.live_for(fg, 4399))
+ 	# =========================================================================================== modded client
+ 	shooter_at(P0, Vector3.ZERO, null)
+ 	var a1 := soldier(Vector3(30.0, 0.0, 0.0), 2000.0)
+diff --git a/tests/v70pairsoak/ps_soak.gd b/tests/v70pairsoak/ps_soak.gd
+index 974a8e01..aa7b5e62 100644
+--- a/tests/v70pairsoak/ps_soak.gd
++++ b/tests/v70pairsoak/ps_soak.gd
+@@ -128,7 +128,8 @@ func _run() -> void:
+ # ------------------------------------------------------------------ host
+ func _host() -> void:
+ 	var s = B.session
+-	while s.roster.size() < 3:
++	var need := int(OS.get_environment("PS_HOST_ROSTER")) if OS.get_environment("PS_HOST_ROSTER") != "" else 3   # R2F: 2 (host + the first rejoiner)
++	while s.roster.size() < need:
+ 		await _secs(1.0)
+ 		_unpause()
+ 	s.start_game()
+@@ -137,7 +138,7 @@ func _host() -> void:
+ 		await _secs(1.0)
+ 		_unpause()
+ 		w = B.world
+-		if w == null or w.remotes.size() < 2:
++		if w == null or w.remotes.size() < need - 1:
+ 			continue
+ 		var ok := true
+ 		for pid in w.remotes:
+@@ -176,6 +177,8 @@ func _host() -> void:
+ 		if sec >= 56.0 and last_ck != cy:
+ 			last_ck = cy
+ 			_checkpoint(cy)
++		if OS.get_environment("PS_HOST_ROSTER") != "" and int(_hs()) % 20 == 0 and sec - floor(sec) < 0.5:
++			_leaks(w)
+ 		if int(_hs()) % 30 == 0 and sec - floor(sec) < 0.5:
+ 			print("PSH t %.0f frame max %.1f ms slow %d frames %d remotes %d hits_in %s" % [_hs(), fmax, fslow, frames, w.remotes.size(), str(w.hits_in)])
+ 	_sum("end")
+@@ -214,6 +217,11 @@ func _park(w) -> void:   # a Scorpion and a Warthog next to joiner A (the first
+ 	for pid in w.remotes:
+ 		if String(w.remotes[pid].name) == "FriendA" and w.remotes[pid].get("body") != null:
+ 			a_body = w.remotes[pid].body
++	if a_body == null and OS.get_environment("PS_HOST_ROSTER") != "":   # R2F: no FriendA; park by whoever is in
++		for pid in w.remotes:
++			if w.remotes[pid].get("body") != null and is_instance_valid(w.remotes[pid].body):
++				a_body = w.remotes[pid].body
++				break
+ 	if a_body == null or not is_instance_valid(a_body):
+ 		return
+ 	var ap: Vector3 = (a_body as Node3D).global_position
+@@ -302,6 +310,8 @@ func _join() -> void:
+ 	print("%s in at host s %.1f net id %d plan %s from cycle %d" % [tag, _hs(), int(w.my_net_id), str(plan), c0])
+ 	var last_ck := -1
+ 	var done := {}
++	var fast := OS.get_environment("PS_FAST") != ""   # R2F rejoin soak: steps back to back, not one per host minute
++	var step := 0
+ 	while true:
+ 		await _secs(0.25)
+ 		_unpause()
+@@ -315,9 +325,13 @@ func _join() -> void:
+ 			last_ck = cy
+ 			_jcheck(cy)
+ 		var k := cy - c0
+-		if k < 0 or sec < 3.0 or sec >= 46.0 or done.has(cy):
++		if fast:
++			k = step
++			step += 1
++		elif k < 0 or sec < 3.0 or sec >= 46.0 or done.has(cy):
+ 			continue
+-		done[cy] = true
++		else:
++			done[cy] = true
+ 		var what := String(plan[k]) if k < plan.size() else "rifle"
+ 		if what == "leave":
+ 			_sum("leave")
+@@ -552,6 +566,77 @@ func _do_chat() -> void:
+ 	c("chat_tx")
+ 	await _secs(3.0)
+ 
++func _do_sit() -> void:   # R2F: board and STAY seated (the leave comes while seated)
++	var want := OS.get_environment("PS_SIT") if OS.get_environment("PS_SIT") != "" else "scorpion"
++	c("sit_ok_" + want if await _board(want) else "sit_no_" + want)
++
++func _do_marines() -> void:   # R2F: a Marine fire team for my seat (net_marines_<peer> on the host)
++	var rq = demo.get("req_v58")
++	if rq == null:
++		c("marines_none")
++		return
++	var P = load("res://fps/points/points.gd")
++	var res: Dictionary = rq.request(P.local_seat, "marines")
++	print("%s marines %s" % [tag, str(res)])
++	c("marines_sent" if res.get("net_wait", false) else "marines_refused")
++	await _secs(6.0)
++
++func _leaks(w) -> void:   # R2F: what the host still holds for peers, gone or here
++	var s = B.session
++	var here := {}
++	for pid in w.remotes:
++		here[int(pid)] = true
++	var vn = _vn()
++	var seats_gone := 0
++	var seats_n := 0
++	var riders_n := 0
++	var drive_n := 0
++	if vn != null:
++		for i in vn.seats:
++			seats_n += 1
++			if not here.has(int(vn.seats[i].peer)):
++				seats_gone += 1
++		for k in vn.riders:
++			riders_n += 1
++			if not here.has(int(vn.riders[k].peer)):
++				seats_gone += 1
++		for i in vn.drive:
++			drive_n += 1
++			if not here.has(int(vn.drive[i].get("peer", 0))):
++				seats_gone += 1
++	var mar := {}
++	var mar_gone := 0
++	var cw = demo.get("soldiers")
++	if cw != null:
++		for x in cw.soldiers:
++			if x != null and is_instance_valid(x) and bool(x.alive) and x.has_meta("marinelan_v70"):
++				var p := int(x.get_meta("marinelan_v70"))
++				mar[p] = int(mar.get(p, 0)) + 1
++				if not here.has(p):
++					mar_gone += 1
++	var P = load("res://fps/points/points.gd")
++	var book_n := 0
++	var book_gone := 0
++	for k in P.ledger.seats:
++		if String(k).begins_with("net:"):
++			book_n += 1
++			if not here.has(int(String(k).trim_prefix("net:"))):
++				book_gone += 1
++	var bodies := 0
++	for nid in w.spawned:
++		if int(nid) < 100:
++			bodies += 1
++	var tok := 0
++	for pid in s.roster:
++		if String(s.roster[pid].get("token", "")) != "":
++			tok += 1
++	var F3 = load("res://fps/v70/ff3mfix/ff3mfix.gd")
++	print("PSH LEAK t %.0f remotes %d roster %d tokens %d lastrx %d held %d player_bodies %d spawned %d proxies %d seats %d riders %d drive %d seats_gone %d marines %s marines_gone %d book %d book_gone %d f3left %d nodes %d objs %d mem_mb %.0f" % [
++		_hs(), w.remotes.size(), s.roster.size(), tok, s._last_rx.size(), w.held.size(), bodies, w.spawned.size(),
++		w.proxy_dir.get_child_count() if w.proxy_dir != null else -1, seats_n, riders_n, drive_n, seats_gone, str(mar), mar_gone,
++		book_n, book_gone, F3.left.size(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
++		int(Performance.get_monitor(Performance.OBJECT_COUNT)), Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0])
++
+ func _do_buy() -> void:
+ 	var rq = demo.get("req_v58")
+ 	if rq == null:
+diff --git a/tests/v70pairsoak/rj_soak.sh b/tests/v70pairsoak/rj_soak.sh
+new file mode 100755
+index 00000000..78864f39
+--- /dev/null
++++ b/tests/v70pairsoak/rj_soak.sh
+@@ -0,0 +1,39 @@
++#!/usr/bin/env bash
++# rj_soak.sh <on|safe> <port> [cycles]: CRV17C R2F joiner drop/rejoin soak. Host + 3 joiners (Rj1..Rj3) on 127.0.0.1; each joiner
++# joins, plays a short plan back to back (PS_FAST), leaves (Rj1 seated in the Scorpion, Rj2 seated in the Warthog), waits and rejoins,
++# <cycles> times (default 20). Waits alternate: odd cycles 8 s (inside the 30 s hold: _rejoin path), even cycles 40 s (after the hold:
++# new body). Host prints PSH LEAK every 20 s (seats / riders / drive held for gone peers, Marines per peer, points book seats,
++# roster tokens, held bodies, spawned player bodies, ff3mfix.left, node/object counts). GODOT=path. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++arm="$1"; port="$2"; CY="${3:-20}"
++G="${GODOT:?GODOT=path}"; O=logs/rj_${RJ_TAG:-$arm}; rm -rf $O; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++if [ "$arm" = safe ]; then for s in FF3MFIX HELDTOKEN KILLCREDIT JOINHIT DRIVESEQ KILLFEEDNET RESPAWNONCE TOKENKICK; do export REACH_${s}_V70=off; done; fi
++env | grep -E "^REACH_[A-Z0-9_]+_V70=" | sort > $O/env_v70.txt
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port" PS_HOST_ROSTER=2
++sd=$(mktemp -d)
++F='^PS|^NETREJOIN|HELDTOKEN|FF3MFIX|^NET host|^MARINELAN|SCRIPT ERROR|^VEHNET|^NETCHAT|KILLCREDIT'
++note() { echo "PSSH $(date -u +%H:%M:%S) $*" | tee -a $O/script.txt; }
++( export PS_ROLE=host REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host PS_FIGHT_S=${RJ_FIGHT_S:-7200}
++  exec timeout 9000 "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> $O/host.txt &
++for i in $(seq 1 900); do grep -q "PSH loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++J="REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port"
++peer() { local n=$1 plan=$2 sit=$3; for c in $(seq 1 $CY); do
++    note "Rj$n cycle $c join"
++    ( export PS_ROLE=B PS_FAST=1 REACH_SETTINGS_DIR=$sd/r$n REACH_SAVES_ROOT_V53=$sd/rs$n $J REACH_NET_NAME_V67=Rj$n PS_PLAN=$plan PS_SIT=$sit
++      exec timeout 600 "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" | sed -u "s/^/[c$c] /" >> $O/Rj$n.txt
++    note "Rj$n cycle $c left"
++    grep -q "PSH SUM" $O/host.txt && return
++    if [ $((c % 2)) = 1 ]; then sleep 8; else sleep 40; fi
++  done; }
++peer 1 rifle,marines,sit,leave scorpion & p1=$!; sleep 20
++peer 2 rifle,sit,marines,leave warthog_rocket & p2=$!; sleep 20
++peer 3 marines,rifle,grenade,leave scorpion & p3=$!
++wait $p1 $p2 $p3
++note "all peers done"; sleep 30
++grep "PSH LEAK" $O/host.txt | tail -1 > $O/final_leak.txt
++pkill -f "ps_soak.gd" 2>/dev/null; sleep 2
++cat $O/final_leak.txt
