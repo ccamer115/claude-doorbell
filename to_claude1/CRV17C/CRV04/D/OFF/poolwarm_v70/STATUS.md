@@ -1,1 +1,2 @@
 2026-12-14T14:39Z DECIDED poolwarm_v70 stays OFF: written reason + deciding laptop row named in HANDBACK.md
+2026-12-14T15:00:20Z DECIDE DATE: Tue 15 Dec 2026, laptop timing slot (Vulkan pipeline count row, laptop lane). PASS -> flip ON same day with PLAY_SAFE line set "REACH_POOLWARM_V70=off"; FAIL -> remove dead arm Wed 16 Dec.

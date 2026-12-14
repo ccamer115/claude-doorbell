@@ -1,0 +1,551 @@
+diff --git a/data/v70/deathsnd.json b/data/v70/deathsnd.json
+new file mode 100644
+index 00000000..2c3844ac
+--- /dev/null
++++ b/data/v70/deathsnd.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 DEATHSND (Q28 n57, Costa G19: 'When I die, there's a repetitive sound that happens really, really fast.'). While the player is dead (the death camera runs, or health 0) his body's one-tick sound events (step, land, gear creak, jump) are not replayed from the last live tick, and rounds landing on the corpse play no shield-hit / shield-down sounds. Reader fps/v70/deathsnd/deathsnd.gd. Default ON; PLAY_SAFE.bat sets REACH_DEATHSND_V70=off. Env wins. Fiction: a video game.",
++ "flags": {
++  "deathsnd_v70": true
++ }
++}
+diff --git a/fps/systems/audio.gd b/fps/systems/audio.gd
+index f8a80131..80be7c1f 100644
+--- a/fps/systems/audio.gd
++++ b/fps/systems/audio.gd
+@@ -7,6 +7,7 @@ var class_streams := {}   # V64 FEEL1 RELOADCLASS
+ const DesLoaderV66 := preload("res://sim/v66/desert/loader.gd")   # GROUNDSKIN (groundstep_v66)
+ const WfxVoices := preload("res://fps/v64/wfx/voices.gd")   # V64 WFX (sndtail_v64): free voice first, grow to a cap, never cut a tail
+ const ApprovedSndV70 := preload("res://fps/v70/approvedsnd/approvedsnd.gd")   # J-06 APPROVEDSND (approvedsnd_v70): only Costa's approved sounds; the code-made files swapped by use
++const DeathSndV70 := preload("res://fps/v70/deathsnd/deathsnd.gd")   # V70 DEATHSND (deathsnd_v70, Q28 n57): no body sounds replayed while the player is dead
+ const EngOffV70 := preload("res://fps/v70/engoff/engoff.gd")   # V70 ENGOFF (engoff_v70): engine voices fade out when the pilot shuts the engines off
+ var game: Node
+ var pool: Array[AudioStreamPlayer] = []
+@@ -273,7 +274,7 @@ func tick(dt: float) -> void:
+ 		play_world("gear_creak",game.rover.global_position,-17)
+ 		suspension_wait = 0.4
+ 	previous_contacts = game.rover.contact_count
+-	if game.possession.mode=="ON_FOOT":
++	if game.possession.mode=="ON_FOOT" and DeathSndV70.body_sounds_ok(game):   # V70 DEATHSND (deathsnd_v70, Q28 n57): dead = the last live tick's step / land is not replayed every tick (off: as before)
+ 		if game.player.jump_event:
+ 			play_effect("jump",-19)
+ 		if game.player.step_event:
+diff --git a/fps/v64/feel/feel_director.gd b/fps/v64/feel/feel_director.gd
+index a8a5891e..469111ab 100644
+--- a/fps/v64/feel/feel_director.gd
++++ b/fps/v64/feel/feel_director.gd
+@@ -468,6 +468,7 @@ func on_player_hit(director: Node, shooter: Node, damage: float, plasma: bool) -
+ 	if L.flag("feelrange_v64"):   # range demo only (labelled in the summary): see data/feelmix range.incoming_x
+ 		damage *= float((L.value("range", {}) as Dictionary).get("incoming_x", 1.0))
+ 	var left := damage
++	var corpse_ok_v70: bool = preload("res://fps/v70/deathsnd/deathsnd.gd").hit_sounds_ok(game)   # V70 DEATHSND (deathsnd_v70, Q28 n57): false = he is dead (off: true)
+ 	var shield_was := p_shield
+ 	if p_shield_max > 0.0:
+ 		p_shield_idle = 0.0
+@@ -480,9 +481,10 @@ func on_player_hit(director: Node, shooter: Node, damage: float, plasma: bool) -
+ 			shield_down_t = t
+ 			stats["shield_downs"] = int(stats.get("shield_downs", 0)) + 1
+ 			print("FEELMIX: player shield down at %.2f s" % t)
+-			play(String(prof.get("snd_shield_down")), -6.0)
++			if corpse_ok_v70:   # V70 DEATHSND
++				play(String(prof.get("snd_shield_down")), -6.0)
+ 	var psh: PackedStringArray = prof.get("snd_player_shield_hit")
+-	if psh.size() > 0:
++	if psh.size() > 0 and corpse_ok_v70:   # V70 DEATHSND (deathsnd_v70, Q28 n57): a round on the dead player's body plays no shield-hit rip (off: as before)
+ 		_psh_n += 1
+ 		play(psh[_psh_n % psh.size()], -7.0)
+ 	var from := (shooter as Node3D).global_position if shooter != null and is_instance_valid(shooter) else Vector3.ZERO
+diff --git a/fps/v70/deathsnd/deathsnd.gd b/fps/v70/deathsnd/deathsnd.gd
+new file mode 100644
+index 00000000..62a7c2d7
+--- /dev/null
++++ b/fps/v70/deathsnd/deathsnd.gd
+@@ -0,0 +1,78 @@
++## V70 DEATHSND switch (Q28 n57; Costa G19: "When I die, there's a repetitive sound that happens really, really fast."). Fiction: a video game.
++## Cause (measured, tests/v70deathsnd/probe_deathsnd.gd): the body's sound events (controller.gd step_event / landed_event / jump_event, landing_speed) are
++## one-tick flags that only controller.tick() clears. During the death camera (fps/v66/c1/deathcam.gd, 7 s) demo.gd stops ticking the body but audio.gd tick()
++## still reads the flags every physics tick, so the event of the death tick replays 60 times a second: a fatal hard landing = "land" + "gear_creak" x 360 each,
++## a round on a step tick = "step" x 360. Second door: rounds that reach the corpse still played the player's shield-hit rips (FeelDirector.on_player_hit).
++## ON:  audio.gd: no body event sounds while dead, and the stale flags are cleared;  feel_director.gd: no shield-hit / shield-down sound on a dead player.
++## OFF: as 3b73c817. Env REACH_DEATHSND_V70=on|off wins; otherwise data/v70/deathsnd.json flags.deathsnd_v70 (true). Read once.
++extends RefCounted
++
++const PATH := "res://data/v70/deathsnd.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"body_events_dropped": 0, "corpse_hits_muted": 0, "deaths_seen": 0}
++static var _death_frame := -10
++static var _last_dead_frame := -10
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_DEATHSND_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("deathsnd_v70", false)) else 0
++	return _v == 1
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## the player is dead: the death camera runs, or his health is 0
++static func dead(game) -> bool:
++	if game == null or not is_instance_valid(game):
++		return false
++	if game is Node and (game as Node).get_node_or_null("C1DeathCam") != null:   # (the Kerel board's KGame is not a Node)
++		return true
++	var v = game.get("vitals") if game is Object else null
++	return v != null and v.get("health") != null and float(v.health) <= 0.0
++
++
++## audio.gd tick, the ON_FOOT branch: false = skip the body's step / land / jump sounds this tick (ON and dead). The tick he dies on still plays
++## what really happened on it (the fatal landing's thud, once); from the next tick the stale one-tick flags are cleared (only controller.tick() would
++## clear them, and demo.gd does not run it while the death camera is up).
++static func body_sounds_ok(game) -> bool:
++	if not on() or not dead(game):
++		return true
++	var f := Engine.get_physics_frames()
++	if _last_dead_frame < f - 1:   # a new death
++		_death_frame = f
++		stats.deaths_seen = int(stats.deaths_seen) + 1
++	_last_dead_frame = f
++	if f == _death_frame:
++		return true
++	var p = game.get("player")
++	if p != null and is_instance_valid(p):
++		if bool(p.get("step_event")) or bool(p.get("landed_event")) or bool(p.get("jump_event")):
++			stats.body_events_dropped = int(stats.body_events_dropped) + 1
++		p.set("step_event", false)
++		p.set("landed_event", false)
++		p.set("jump_event", false)
++		p.set("landing_speed", 0.0)
++	return false
++
++
++## feel_director.gd on_player_hit: false = a round on the corpse plays no shield sound (ON and dead). The hit itself is handled as before.
++static func hit_sounds_ok(game) -> bool:
++	if not on() or not dead(game):
++		return true
++	stats.corpse_hits_muted = int(stats.corpse_hits_muted) + 1
++	return false
+diff --git a/tests/v70deathsnd/probe_deathsnd.gd b/tests/v70deathsnd/probe_deathsnd.gd
+new file mode 100644
+index 00000000..10cdfb1f
+--- /dev/null
++++ b/tests/v70deathsnd/probe_deathsnd.gd
+@@ -0,0 +1,403 @@
++extends SceneTree
++## V70 DEATHSND gauge (Q28 n57, Costa G19: "When I die, there's a repetitive sound that happens really, really fast."). Fiction: a video game.
++## Run WINDOWED (headless builds no audio node; the cloud's lavapipe window runs the game ~8x slower than wall time, so windows are in physics ticks):
++##   VK_ICD_FILENAMES=/opt/lavapipe/lvp_icd.json xvfb-run -a godot --audio-driver Dummy --rendering-driver vulkan --resolution 640x360 --path . -s res://tests/v70deathsnd/probe_deathsnd.gd
++## Desert survival as PLAY.bat runs it. Logs every sound request for 360 ticks (6 s) after each death:
++##   (0) the game's own request ledgers: audio.gd record() (play_effect / play_world / play_gun) and FeelDirector._psh_n (player shield-hit rips); these count
++##       whether or not the .wav exists (the cloud tree has none),
++##   (1) the WFX ledger (fps/v64/wfx/voices.gd started), (2) every AudioStreamPlayer / 2D / 3D that starts, changes stream or is restarted (PC: real files).
++## Rows: PROBE-SEES (8 planted play_effect calls in 48 ticks must be judged FAIL), ALIVE baseline inside it;
++##   DS-FOOT  killed on foot standing (vitals.damage)            DS-FALL  a real 120 m fall, the hard landing kills him (Costa's crash / bail-out deaths)
++##   DS-STEP  killed on a tick his foot came down (step_event)   DS-FIRE  rounds keep landing on the corpse at 10 / s (FeelBus + DamageF6 door)
++##   DS-CRAFT-AIR / DS-CRAFT-CRASH  Moth destroyed in the air / Sabre disabled and crashed     DS-VEH  bought Ghost knocked out
++##   Each: one sound family (variants _1.._6 count together) at most LIMIT times in any 60-tick window and at most LIMIT_TOTAL times in the 360 ticks.
++## Red control: REACH_DEATHSND_V70=off (DS-FALL, DS-STEP, DS-FIRE fail: 60 / s and 10 / s).
++const LIMIT := 5
++const LIMIT_TOTAL := 12
++const WfxVoices := preload("res://fps/v64/wfx/voices.gd")
++const DropInWait := preload("res://tests/v67surv/dropin_wait.gd")
++const SndPick := preload("res://fps/v67/s4g/sndpick.gd")
++
++var game: Node
++var players: Array = []
++var seen := {}     ## id -> [sid, playing, pos]
++var wfx_read := 0
++var log_on := false
++var t0 := 0
++var f0 := 0   ## physics frame the window opened on (the game ticks at 60 Hz; the cloud's lavapipe window runs it ~8x slower than wall time)
++var events: Array = []    ## [ms since death, name, where]
++var fails := 0
++var feel_read := 0
++
++
++func _initialize() -> void:
++	if OS.get_environment("REACH_SURVIVAL_V67") == "":
++		OS.set_environment("REACH_SURVIVAL_V67", "on")
++	WfxVoices.record = true
++	create_timer(900.0).timeout.connect(func():
++		print("DEATHSND: FAIL (watchdog)")
++		quit(3))
++	node_added.connect(_on_added)
++	root.size = Vector2i(640, 360)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	DropInWait.quiet(game)
++	root.add_child(game)
++	_run.call_deferred()
++
++
++func _on_added(n: Node) -> void:
++	if n is AudioStreamPlayer or n is AudioStreamPlayer2D or n is AudioStreamPlayer3D:
++		players.append(n)
++
++
++func name_of(st: AudioStream) -> String:
++	if st == null:
++		return ""
++	if st.has_meta("approvedsnd_src"):
++		return String(st.get_meta("approvedsnd_src"))
++	if st.resource_path != "":
++		return st.resource_path
++	for k in SndPick._cache:
++		if SndPick._cache[k] == st:
++			return "res://assets/s4g/snd/" + String(k).replace("#loop", "") + ".wav"
++	return "<code-made %s>" % st.get_class()
++
++
++## one sound family: "..._hit3.wav" / "..._a.wav" variants count together (a round-robin of variants is still one repeating sound)
++static func family(n: String) -> String:
++	var r := RegEx.create_from_string("(_?[0-9]+|_[a-z])(\\.wav)?$")
++	return r.sub(n, "")
++
++
++func _note(n: String, where: String) -> void:
++	if not log_on or n == "":
++		return
++	events.append([Engine.get_physics_frames() - f0, n, where])
++
++
++var procs := 0
++
++
++var audio_read := -1
++var psh_read := -1
++
++
++## (0) the game's own sound-request ledgers, read whether or not a sound file exists (the cloud tree has no .wav files, so no player ever starts here):
++##     audio.gd record() (every play_effect / play_world / play_gun call: guns, steps, landings, impacts) and FeelDirector._psh_n (each player shield-hit rip)
++func _read_ledgers() -> void:
++	var au = game.get("audio") if game != null and is_instance_valid(game) else null
++	if au != null and au.get("event_count") != null:
++		var ec := int(au.event_count)
++		if audio_read < 0:
++			audio_read = ec
++		var new_n := ec - audio_read
++		if new_n > 0:
++			var ev: Array = au.events
++			for i in range(maxi(0, ev.size() - new_n), ev.size()):
++				var e: Dictionary = ev[i]
++				if log_on:
++					events.append([int(e.get("physicsFrame", Engine.get_physics_frames())) - f0, "audio:" + String(e.get("id", "")), "audio.gd record"])
++		audio_read = ec
++	var fd = load("res://fps/v64/feel/feel_bus.gd").d
++	if fd != null and is_instance_valid(fd) and fd.get("_psh_n") != null:
++		var n := int(fd._psh_n)
++		if psh_read < 0:
++			psh_read = n
++		for k in maxi(0, n - psh_read):
++			if log_on:
++				events.append([Engine.get_physics_frames() - f0, "feel:player_shield_hit", "FeelDirector._psh_n"])
++		psh_read = n
++
++
++func _process(_d: float) -> bool:
++	procs += 1
++	_read_ledgers()
++	var new_n: int = WfxVoices.plays - wfx_read
++	if new_n > 0:
++		var led: Array = WfxVoices.ledger
++		for i in range(maxi(0, led.size() - new_n), led.size()):
++			var e: Dictionary = led[i]
++			var v = e.get("voice")
++			_note(name_of(e.get("stream")), "wfx:" + (String(v.name) if v is Node and is_instance_valid(v) else "?"))
++		wfx_read = WfxVoices.plays
++	var keep: Array = []
++	for p in players:
++		if not is_instance_valid(p):
++			continue
++		keep.append(p)
++		var playing: bool = p.playing
++		var st: AudioStream = p.stream
++		var sid := st.get_instance_id() if st != null else 0
++		var pos: float = p.get_playback_position() if playing else 0.0
++		var prev = seen.get(p.get_instance_id(), [0, false, 0.0])
++		var restarted: bool = playing and bool(prev[1]) and int(prev[0]) == sid and pos + 0.05 < float(prev[2]) and not (st is AudioStreamWAV and (st as AudioStreamWAV).loop_mode != AudioStreamWAV.LOOP_DISABLED)
++		if playing and (not bool(prev[1]) or int(prev[0]) != sid or restarted):
++			_note(name_of(st), ("restart:" if restarted else "node:") + (String(p.get_path()) if p.is_inside_tree() else "?"))
++		seen[p.get_instance_id()] = [sid, playing, pos]
++	players = keep
++	return false
++
++
++func _scan(n: Node) -> void:   ## players made before node_added was connected (the autoloads: FeelDirector's bus)
++	if (n is AudioStreamPlayer or n is AudioStreamPlayer2D or n is AudioStreamPlayer3D) and not players.has(n):
++		players.append(n)
++	for c in n.get_children():
++		_scan(c)
++
++
++func _f(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _wait_alive() -> void:
++	for i in 1200:
++		await physics_frame
++		if game.get_node_or_null("C1DeathCam") == null and i > 30 and String(game.possession.mode) == "ON_FOOT" and float(game.vitals.health) >= 99.0:
++			break
++	await _f(60)
++
++
++func _window(row: String) -> void:
++	events.clear()
++	t0 = Time.get_ticks_msec()
++	f0 = Engine.get_physics_frames()
++	log_on = true
++
++
++
++func _judge(row: String) -> bool:
++	await _f(360)   # 6 s of game time
++	_read_ledgers()
++	log_on = false
++	var tot := {}
++	var worst_n := 0
++	var worst := ""
++	for e in events:
++		e[1] = family(String(e[1]))
++	for e in events:
++		tot[e[1]] = int(tot.get(e[1], 0)) + 1
++		var c := 0
++		for e2 in events:
++			if e2[1] == e[1] and int(e2[0]) >= int(e[0]) and int(e2[0]) < int(e[0]) + 60:
++				c += 1
++		if c > worst_n:
++			worst_n = c
++			worst = e[1]
++	var worst_tot := 0
++	for n in tot:
++		worst_tot = maxi(worst_tot, int(tot[n]))
++	print("DEATHSND %s plays by name over 6 s: %s" % [row, JSON.stringify(tot)])
++	var wh := {}
++	for e in events:
++		if e[1] == worst:
++			wh[e[2]] = int(wh.get(e[2], 0)) + 1
++	print("DEATHSND %s worst 1 s window: %d x %s (via %s); first 12 events: %s" % [row, worst_n, worst, JSON.stringify(wh), JSON.stringify(events.slice(0, 12))])
++	var DS = load("res://fps/v70/deathsnd/deathsnd.gd") if ResourceLoader.exists("res://fps/v70/deathsnd/deathsnd.gd") else null
++	if DS != null:
++		print("DEATHSND %s deathsnd stats %s" % [row, JSON.stringify(DS.stats)])
++	var ok := worst_n <= LIMIT and worst_tot <= LIMIT_TOTAL
++	print("DEATHSND row %s: %s (max %d plays of one sound in 1 s, limit %d; max %d in 6 s, limit %d)" % [row, "PASS" if ok else "FAIL", worst_n, LIMIT, worst_tot, LIMIT_TOTAL])
++	if not ok:
++		fails += 1
++	return ok
++
++
++func _hit(director, shooter, hit_d: Dictionary) -> void:
++	var was = shooter.get("team")
++	shooter.set("team", "cov")
++	director._resolve_hit(shooter, hit_d, 25.0, "plasma_rifle", true)
++	shooter.set("team", was)
++
++
++func _keep_firing(director, shooter, hit_d: Dictionary) -> void:
++	for k in 60:
++		if is_instance_valid(shooter):
++			_hit(director, shooter, hit_d)
++		await _f(6)
++
++
++## seat the pilot in a Moth (banshee; else any craft), 80 m up at 50 m/s; air=true: destroyed in the air (AirDmg.destroy, overkill);
++## air=false: disabled (dead stick) and left to crash into the ground; the window opens when he is dead (health 0 or the death camera)
++func _craft_row(row: String, air: bool) -> void:
++	var all: Array = []
++	for a in (game.get("aircraft") if game.get("aircraft") != null else []):
++		if a != null and is_instance_valid(a):
++			all.append(a)
++	var craft = null
++	for id in ["banshee", "sabre", "falcon"]:
++		for a in all:
++			if craft == null and String(a.get("actor_id")) == id and String(load("res://fps/v66/crash/airdmg.gd").state(a)) == "ok":
++				craft = a
++	if craft == null and not all.is_empty():
++		craft = all[0]
++	if String(game.possession.mode) != "ON_FOOT":
++		game.possession.release()
++		await _f(10)
++	if craft == null or not bool(game.possession.enter(craft, false)):
++		print("DEATHSND row %s: SKIP (no craft seat; %d craft)" % [row, all.size()])
++		return
++	await _f(20)
++	var Air = load("res://fps/v66/crash/airdmg.gd")
++	Air.repair(craft)
++	var xf: Transform3D = craft.global_transform
++	xf.origin += Vector3.UP * 80.0
++	craft.global_transform = xf
++	craft.set("landed", false)
++	craft.set("flight_state", "flight")
++	var nose: Vector3 = -craft.global_basis.z
++	craft.set("velocity", Vector3(nose.x, 0.0, nose.z).normalized() * 50.0)
++	craft.reset_physics_interpolation()
++	await _f(30)
++	print("DEATHSND %s seated in %s, mode %s, alt +80" % [row, String(craft.get("actor_id")), String(game.possession.mode)])
++	if air:
++		_window(row)
++		Air.destroy(game, craft, "overkill", {"label": "Gauge round", "team": "cov"})
++	else:
++		Air.disable(game, craft, "", {"label": "Gauge round", "team": "cov"})
++		var k := 0
++		while k < 1200 and float(game.vitals.health) > 0.0 and game.get_node_or_null("C1DeathCam") == null:
++			await physics_frame
++			k += 1
++		print("DEATHSND %s dead after %d ticks (health %.0f, cam %s, state %s)" % [row, k, float(game.vitals.health), str(game.get_node_or_null("C1DeathCam") != null), String(Air.state(craft))])
++		_window(row)
++	await _judge(row)
++
++
++func _run() -> void:
++	var LS = load("res://client/v60/loadscreen/loadscreen.gd") if ResourceLoader.exists("res://client/v60/loadscreen/loadscreen.gd") else null
++	for i in 20:
++		await process_frame
++	var w := 0.0
++	while LS != null and LS.active() and w < 300.0:
++		await create_timer(0.5, true, false, true).timeout
++		w += 0.5
++	_scan(root)
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("DEATHSND start: ", await DropInWait.clear(self, game))
++	await _f(120)
++	var DS = load("res://fps/v70/deathsnd/deathsnd.gd") if ResourceLoader.exists("res://fps/v70/deathsnd/deathsnd.gd") else null
++	print("DEATHSND switch %s, mode %s, health %.0f, %d players" % [str(DS.on()) if DS != null else "absent", String(game.possession.mode), float(game.vitals.health), players.size()])
++	# baseline: 3 s alive, standing
++	_window("ALIVE")
++	if game.get("audio") != null:   # the probe's own positive control: 8 jumps' sounds in 1 s must be seen (8 > LIMIT: this row must FAIL)
++		for k in 8:
++			game.audio.play_effect(String(game.audio.sounds.keys()[0]) if not game.audio.sounds.is_empty() else "rifle", -19)
++			await _f(6)
++	var npl := 0
++	for p in players:
++		if is_instance_valid(p) and p.playing:
++			npl += 1
++	print("DEATHSND probe debug: display %s, paused %s, wfx plays %d record %s, sound keys %s, procs %d, players %d playing %d, audio headless %s" % [DisplayServer.get_name(), str(game.get("paused")), WfxVoices.plays, str(WfxVoices.record), str(game.audio.sounds.keys()) if game.get("audio") != null else "-", procs, players.size(), npl, str(game.audio.get("headless")) if game.get("audio") != null else "-"])
++	var blind: bool = await _judge("PROBE-PLANT")
++	if blind:
++		fails += 1   # stays counted: the probe did not see 8 planted plays in 1 s, so it cannot see a per-tick repeat either
++	else:
++		fails -= 1   # the planted burst was seen and judged FAIL, as it must be
++	print("DEATHSND row PROBE-SEES: %s (the PROBE-PLANT row above must read FAIL: 8 planted plays in 48 ticks)" % ("FAIL" if blind else "PASS"))
++	if OS.get_environment("DEATHSND_QUICK") != "":
++		quit(0)
++		return
++	# ---- DS-FOOT: on foot, vitals.damage kills him
++	if String(game.possession.mode) != "ON_FOOT":
++		game.possession.release()
++		await _f(10)
++	game.vitals.health = 100.0
++	_window("FOOT")
++	var hit: bool = game.vitals.damage(100000.0, "Gauge round")
++	print("DEATHSND foot damage took %s, health %.0f, deathcam %s" % [str(hit), float(game.vitals.health), str(game.get_node_or_null("C1DeathCam") != null)])
++	await _judge("DS-FOOT")
++	await _wait_alive()
++	# ---- DS-FALL: a real fall: 120 m up over open sand, the hard landing (demo.gd, landing_speed > 11) kills him
++	var Terrain = load("res://sim/v66/desert/terrain.gd")
++	var fp: Vector3 = game.player.global_position + Vector3(60.0, 0.0, 60.0)
++	fp.y = Terrain.height_at(fp.x, fp.z) + 120.0
++	game.vitals.health = 100.0
++	game.player.global_position = fp
++	game.player.velocity = Vector3.ZERO
++	game.player.reset_physics_interpolation()
++	var kf := 0
++	while kf < 900 and float(game.vitals.health) > 0.0:
++		await physics_frame
++		kf += 1
++	print("DEATHSND fall: dead after %d ticks (health %.0f, landing_speed %.1f, landed_event %s, cam %s, last '%s')" % [kf, float(game.vitals.health), float(game.player.landing_speed), str(game.player.landed_event), str(game.get_node_or_null("C1DeathCam") != null), String(game.vitals.last_damage)])
++	_window("FALL")
++	await _judge("DS-FALL")
++	await _wait_alive()
++	# ---- DS-STEP: killed by a round on a tick his foot came down (step_event set by the controller's last tick; emulated: the flag is set as player.tick sets it)
++	game.vitals.health = 100.0
++	await _f(5)
++	game.player.step_event = true
++	_window("STEP")
++	game.vitals.damage(100000.0, "Gauge round")
++	await _judge("DS-STEP")
++	await _wait_alive()
++	# ---- DS-FIRE: on foot, killed through the real enemy-round door (FeelBus shield + DamageF6), rounds keep coming at the body after death
++	var dir = load("res://fps/v64/feel/feel_bus.gd").d
++	var director = game.get("soldiers")
++	var shooter = null
++	if director != null and director.get("soldiers") != null:
++		for s in director.soldiers:
++			if is_instance_valid(s) and String(s.get("team")) == "cov":
++				shooter = s
++				break
++		print("DEATHSND fire: %d soldiers in the director" % director.soldiers.size())
++		if shooter == null:   # no Amalgam on the field yet: a marine stands in as the shooter (team read as "cov" only during the probe's own hit calls)
++			for s in director.soldiers:
++				if is_instance_valid(s) and bool(s.get("alive")):
++					shooter = s
++					break
++	if director != null and shooter == null:   # nobody on the field: a stand-in shooter node (team cov) 30 m off
++		var gs := GDScript.new()
++		gs.source_code = "extends Node3D\nvar team := \"cov\"\nvar id := 9077\nvar damage_dealt := 0.0\nvar alive := true\n"
++		gs.reload()
++		shooter = Node3D.new()
++		shooter.set_script(gs)
++		shooter.name = "DeathSndShooter"
++		game.add_child(shooter)
++		shooter.global_position = game.player.global_position + Vector3(30.0, 1.5, 0.0)
++	print("DEATHSND fire: feel dir %s, director %s, cov shooter %s" % [str(dir != null), str(director != null), str(shooter != null)])
++	if director != null and shooter != null:
++		var hit_d := {"collider": game.player, "position": game.player.global_position, "normal": Vector3.UP}
++		var n_alive := 0
++		while float(game.vitals.health) > 0.0 and n_alive < 120:   # rounds at 10 / s until he is down
++			_hit(director, shooter, hit_d)
++			n_alive += 1
++			await _f(6)
++		print("DEATHSND fire: down after %d rounds, health %.0f" % [n_alive, float(game.vitals.health)])
++		_window("FIRE")
++		_keep_firing(director, shooter, hit_d)   # the rest land on the body during the death camera (6 s at 10 / s)
++		await _judge("DS-FIRE")
++	else:
++		print("DEATHSND row DS-FIRE: SKIP (no cov soldier in the director)")
++	await _wait_alive()
++	await _craft_row("DS-CRAFT-AIR", true)
++	await _wait_alive()
++	await _craft_row("DS-CRAFT-CRASH", false)
++	await _wait_alive()
++	print("DEATHSND before veh: mode %s health %.0f" % [String(game.possession.mode), float(game.vitals.health)])
++	# ---- DS-VEH: seated in a bought vehicle that is knocked out
++	var Req = load("res://fps/v58/req/req.gd")
++	var P = load("res://fps/points/points.gd")
++	var r = Req.of(game)
++	var v = null
++	if r != null:
++		for id in ["warthog", "mongoose", "ghost", "scorpion"]:
++			var res: Dictionary = r.request(String(P.local_seat), id)
++			print("DEATHSND veh buy %s: %s" % [id, str(res)])
++			if res.get("vehicle") != null:
++				v = res.vehicle
++				break
++	for k in 240:
++		if String(game.possession.mode) != "ON_FOOT":
++			break
++		await physics_frame
++	if v != null and String(game.possession.mode) != "ON_FOOT":
++		await _f(60)
++		_window("VEH")
++		load("res://fps/v58/foefire_v58.gd").knock_out(game, v)
++		await _judge("DS-VEH")
++	else:
++		print("DEATHSND row DS-VEH: SKIP (could not seat; mode %s)" % String(game.possession.mode))
++	print("DEATHSND: %s (%d fail rows)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)

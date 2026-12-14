@@ -1,0 +1,103 @@
+diff --git a/data/v68/freefall.json b/data/v68/freefall.json
+index 3504592f..237d5f5a 100644
+--- a/data/v68/freefall.json
++++ b/data/v68/freefall.json
+@@ -3,7 +3,7 @@
+  "_numbers_doc": "PLACEHOLDER, NOT RATIFIED: the Crash Lab's interim numbers relayed 5 Dec 19:02Z (lift_g 4.5, drag_g 1.4, stall_cl 0.1, lift_roll_dps 30), the rest its 18:40Z defaults. Costa is still tuning them in the lab; the final values come in FREE_FALL_MODEL_FOR_GAME.md and replace these. Vref = glide_frac_path x the craft's top_mps (data/v66/crash.json craft rows). lift = lift_g g (V/Vref)^2 CL, perpendicular to the velocity toward the hull's up. CL = aoa/stall_deg to the stall, then stall_cl. drag = g (V/Vref)^2 (drag_g + induced CL^2 + stall_drag_g when stalled), against the velocity. Sideways velocity decays at side_k per s. Attitude rates = the craft's tuning rates x turn_x / pitch_x / roll_x; angular acceleration x acc_x. jam_x: share of authority toward the jammed side; jam_bias_dps: the dead side's constant pull. buffet_*: the shake. weathervane is 0 by Costa's rule (kept as a named zero, never a lever). Past the stall CL = sign(aoa) max(stall_cl, 1 - (|aoa|/stall_deg - 1) stall_fall), the full circle. lift_roll_dps: lift rolls the craft toward the dead (jammed) side at lift_roll_dps per unit CL. Lab v6 (19:05Z): jet-mapped craft (plane mode) keep the throttle live: thrust = thrust_g g x the spooled lever (time constant thrust_spool_s) along the nose, and it yaws the craft toward the dead side at thrust_yaw_dps per unit thrust; W/S is the lever there, not pitch. Hover-mapped craft: not ruled, no thrust. touchdown_belly_sink_mps / touchdown_hard_sink_mps replace the sink column of data/v66/crash.json's touchdown table while freefall_v68 is on (tilt and ground columns unchanged). Lab v9 (21:18Z): drag_g 0.2 (was 1.4), damage_drag_g 0.1 (new, added to drag), induced 4.5 (was 1.5), vref_mps 90 (replaces glide_frac_path x top), q_cap 12 (caps q = (V/vref)^2), thrust_g 0.15 (was 0.25), top_mps 225; the HUD speed shows airspeed while disabled. Weathervane, speed-scaled stick power and the dead-side pull: waiting on Costa, not added. All PLACEHOLDER. Lab v15 (rev 15, Costa signed off 21:44Z; ccamer115/claude-doorbell 552b3c5 crash-lab/crash_lab.json): every number above is the lab's free / deadstick / touchdown block as of that rev (pitch_x 1.15, induced 3.2, acc_x 1, lift_roll 40, thrust_g 0.4, thrust_yaw 6, soft_full 110, lift_g 2.0, drag 0.08 + damage 0.02, weathervane 1.0, side_loss 0.25, soft_min 0.3, vref 90, q_cap 12; touchdown belly 12/15/0.4, hard 25/35/0.7). New rules: weathervane (wv = weathervane x clamp((V/vref)^2,0,2); pitch -wv x aoa, yaw -wv x slip), soft stick on the pilot's part only, lift roll x min(1,(V/vref)^2), side_loss on the skid's energy, HUD nose / path angles. Copy the lab's numbers again when it changes; never inline them.",
+  "flags": {
+   "freefall_v68": true,
+-  "clearray_v68": false
++  "clearray_v68": true
+  },
+  "values": {
+   "g": 9.8,
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 98f50698..fc84976a 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -1303,7 +1303,7 @@
+   "clearray_v68": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 68,
+-   "default": false,
++   "default": true,
+    "expires": 71,
+    "files": [
+     "data/v68/freefall.json"
+diff --git a/fps/v68/freefall/freefall.gd b/fps/v68/freefall/freefall.gd
+index a342c6c3..7f83981e 100644
+--- a/fps/v68/freefall/freefall.gd
++++ b/fps/v68/freefall/freefall.gd
+@@ -61,7 +61,7 @@ static func tun(c, k: String, d: float) -> float:
+ 	return float(c.tuning.get(k, d))
+ 
+ 
+-const FOLDED := {"freefall_v68": true, "clearray_v68": false}   # Step 6d (12 Dec 2026): flight switches folded, no env, no data flag
++const FOLDED := {"freefall_v68": true}   # Step 6d (12 Dec 2026): flight switches folded, no env, no data flag. clearray_v68 left the fold 14 Dec (OFF backlog): a fix, not a feel switch; ON in data, env REACH_CLEARRAY_V68=off (PLAY_SAFE) = the old origin ray
+ 
+ 
+ static func flag(name: String) -> bool:
+diff --git a/tests/v70offrows/ri_clearray.gd b/tests/v70offrows/ri_clearray.gd
+new file mode 100644
+index 00000000..9f404455
+--- /dev/null
++++ b/tests/v70offrows/ri_clearray.gd
+@@ -0,0 +1,58 @@
++## OFF backlog row clearray_v68 (14 Dec): the dead-stick "clear air" check must see the ground when the craft's origin (a Pelican's skid feet)
++## ended a tick 1 cm inside it. Real code: fps/v66/crash/deadstick.gd _clear_air -> freefall.gd clear_ray, on a stand-in craft (CharacterBody3D,
++## origin at its feet, hull box 4 x 3 x 6 m above it, cached as cr66_box the way crash/mgr.gd caches it) over a static floor box (top y 0).
++## Rows: C1 origin 1 cm inside the floor: not clear (the ray from the hull middle hits the floor); C2 origin 50 m up: clear (the fix adds no false
++## ground). Red: REACH_CLEARRAY_V68=off -> C1 FAIL (the old ray starts inside the floor, sees nothing: "clear", the craft falls through the map).
++## Prints "CLEARRAY <row> PASS|FAIL" and "CLEARRAY RESULT PASS|FAIL". Fiction: a video game. Test code only.
++extends SceneTree
++
++var fails: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(n: String, ok: bool, note: String) -> void:
++	print("CLEARRAY %s %s %s" % [n, "PASS" if ok else "FAIL", note])
++	if not ok:
++		fails.append(n)
++
++
++func _run() -> void:
++	var w := Node3D.new()
++	root.add_child(w)
++	var floor := StaticBody3D.new()
++	var fs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(200, 10, 200)
++	fs.shape = bx
++	fs.position = Vector3(0, -5, 0)
++	floor.add_child(fs)
++	w.add_child(floor)
++	var c := CharacterBody3D.new()
++	var cs := CollisionShape3D.new()
++	var hb := BoxShape3D.new()
++	hb.size = Vector3(4, 3, 6)
++	cs.shape = hb
++	cs.position = Vector3(0, 1.5, 0)
++	c.add_child(cs)
++	c.set_meta("cr66_box", AABB(Vector3(-2, 0, -3), Vector3(4, 3, 6)))
++	w.add_child(c)
++	var FF = load("res://fps/v68/freefall/freefall.gd")
++	FF.reset()
++	var DS = load("res://fps/v66/crash/deadstick.gd")
++	print("CLEARRAY switch clearray_v68 reads %s (env '%s')" % [FF.flag("clearray_v68"), OS.get_environment("REACH_CLEARRAY_V68")])
++	c.global_position = Vector3(0, -0.01, 0)
++	c.velocity = Vector3.ZERO
++	for i in 3:
++		await physics_frame
++	var clear1: bool = DS._clear_air(c, 0.05)
++	_row("C1", not clear1, "origin 1 cm inside the floor: clear_air = %s (want false: the ground is there)" % clear1)
++	c.global_position = Vector3(0, 50, 0)
++	for i in 3:
++		await physics_frame
++	var clear2: bool = DS._clear_air(c, 0.05)
++	_row("C2", clear2, "origin 50 m up: clear_air = %s (want true)" % clear2)
++	print("CLEARRAY RESULT %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
++	quit(0 if fails.is_empty() else 1)

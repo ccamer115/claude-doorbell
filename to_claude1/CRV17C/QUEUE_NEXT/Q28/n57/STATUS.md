@@ -1,0 +1,1 @@
+2026-12-14 15:03Z Q28 n57 DONE (death camera replayed the death tick's land/gear_creak/step 60x/s from stale controller flags, + shield-hit rips on corpse; fixed deathsnd_v70, gauge ON PASS / OFF red FAIL 3 rows; PC listen owed) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/n57/

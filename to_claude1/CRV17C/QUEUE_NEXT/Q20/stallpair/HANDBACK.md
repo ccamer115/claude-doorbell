@@ -48,3 +48,4 @@ Costa (13:35Z via Claude1): "Trebuchet max speed should be 150 with a stall of 4
 
 ## Questions (max 3)
 1. Trebuchet Shift top: keep none (data: HEAVY PUSH is thrust only), or add 196?
+14:53Z Costa (via Claude1): Trebuchet Shift stays thrust-only; stallpair_v70 5d8f92c2 stands; Q20 CLOSED

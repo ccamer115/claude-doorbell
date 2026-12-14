@@ -1,0 +1,1 @@
+clearray_v68 ON 2026-12-14T14:59Z (date -u): dead-stick fall-through fix taken out of the Step 6d fold (was hard-wired false); env REACH_CLEARRAY_V68=off PLAY_SAFE; gauge ri_clearray C1/C2 PASS, red C1 FAIL; boot_world + flight_tape identical A/B; diff sha 7d0ac296.

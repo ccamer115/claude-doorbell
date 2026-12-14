@@ -1,0 +1,4 @@
+# rockvar_v70: STAYS OFF until the PC gauge + T2 row; ON diff ready (14:51Z 14 Dec, Claude2 cloud)
+**Why OFF now (written reason):** frame-neutral by design (same meshes, draws and triangles; cloud count identical; load +0.3-0.4 s), but it changes each rock's collision body (scale/tilt/bury) and its gauge can't pass in the cloud (no rock art: C2-STACK RV-MATCH 1 = RIG). No proof it works = can't ship ON under the red/gauge rule.
+**Deciding PC row + date:** tests/v70rockvar/rockvar_gauge.gd ON + red REACH_ROCKVAR_V70=off, and TIMING_TERRAIN_S1S2.bat arm T2 vs T1 (noise check + load time). Same slot as rockrange: tonight 14 Dec if open, else **Tue 15 Dec**. ON when the gauge passes and the red fails.
+**Ready:** ROCKVAR_ON_on_fec5a422.diff (data + swreg), PLAY_SAFE_line.txt. TIMING bat: ../rockrange_v70/TIMING_TERRAIN_S1S2.bat.

@@ -1,0 +1,1 @@
+2026-12-14T15:04:19Z hudcentre_v66 ON in data: unit PASS + red FAIL; cloud HUDC/BORECACHE inconclusive (no vehicle colliders); PC rows borecache + hudc windowed + perf walk owed; remove REACH_HUDCENTRE_V66=off from the normal PLAY bat

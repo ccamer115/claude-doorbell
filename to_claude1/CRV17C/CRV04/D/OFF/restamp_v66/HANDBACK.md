@@ -1,0 +1,17 @@
+# restamp_v66: REMOVED the dead data flag (one diff for dev_stutter_v60, spawnsnap_v66, vehfoot_v66, restamp_v66). 2026-12-14T14:52Z (date -u), Claude2 cloud thread "Clear red items"
+- Why dead (checked three ways):
+  - (1) No .gd under client/ fps/ sim/ names it in code.
+  - (2) No data row names it in a "flag"/"merge_flag"/"needs" field (the FF2 finding: the gauge now scans these).
+  - (3) A loader that would read it gets it only by literal name, and every literal call site reads other names: floorwalk loader flag() is called only with "soldierclock30_v66" and "hitlerp_v66"; devesc flags are read by name and dev_stutter is never asked.
+  - Missing and false read the same (flag() defaults OFF), so removal changes nothing at runtime.
+- Per flag:
+  - dev_stutter_v60: a CUT feature (LEAD CUT 1, 15 Nov). Its comment already said the readout was never built (client/v60/devesc/stutter_v60.gd is an empty stub).
+  - spawnsnap_v66, vehfoot_v66, restamp_v66: FLOORWALK experiment flags left behind when the rest of the set (floorwalk_v66, floorbake_v66, falldeath_v66, shipframe_v66) was folded out of the data. The spawn snap now runs unconditionally through DesWalkV66.snap_spawn (director.gd:285).
+  - The leftover arms are now unreachable: vehfoot.gd is preloaded by director.gd but never called; nav_r7.gd _restamp_v66() is never called. They are listed for the dead-code sweep, NOT deleted here (no deletes without OK).
+- Change: each flag removed from its data json, with one sentence added to that json's comment saying so. Each swreg entry removed (-36 lines for the four).
+- Gauge: tests/v70offrows/deadflag.py <flag> <json>.
+  - ON (removed): PASS for all four.
+  - Red (flag put back from the parent commit): FAIL for all four.
+- PLAY_SAFE: none. A removed flag that nothing reads cannot be switched.
+- Old tests that only list the names (tests/operational/*, tests/v66fw/fwmon.gd) already list folded-out flags such as floorwalk_v66 that are absent from data, so they tolerate this.
+- Diff sha256 38e43388... Order: fec5a422 -> perfload_v70 611c3007 -> net_v67 -> vehnet+survnet 3415380b -> this. Files: data/v60/devesc.json, data/v66/floorwalk.json, data/v70/swreg.json, tests/v70offrows/deadflag.py (+ the data-row scan).

@@ -1,0 +1,18 @@
+# clearray_v68: ON (taken out of the Step 6d fold, where it was hard-wired false). 2026-12-14T14:59Z (date -u), Claude2 cloud thread "Clear red items"
+- What it is: a dead-stick fall-through fix (Claude1, 5 Dec, found by the hover-kill gauge).
+  - deadstick._clear_air casts its "nothing below" ray from the craft's origin, which on a Pelican is the skid feet. A slow drop can end a tick 1 cm inside the ground, where Jolt reports no contact. The next ray then starts inside the ground, sees nothing, and the craft is moved without collision and falls through the map.
+  - ON: the ray starts at the hull box's middle and also reports a start inside a shape.
+- Why it was OFF: the Step 6d fold (12 Dec) put it in freefall.gd FOLDED as false. That made the data flag dead: no env, no data read, no reason written. It is a bug fix, not a flight-feel switch (the freefall model itself stays folded ON).
+- Change:
+  - freefall.gd FOLDED drops clearray_v68, so flag() reads env REACH_CLEARRAY_V68, then data.
+  - data/v68/freefall.json clearray_v68 true.
+  - swreg default true.
+  - force_v66 (OLDMODEL put-back) still forces it false, as before.
+- Gauge: tests/v70offrows/ri_clearray.gd. It runs the real deadstick._clear_air + freefall.clear_ray on a stand-in craft (origin at its feet, 4 x 3 x 6 m hull box cached as cr66_box) over a static floor.
+  - ON: C1 (origin 1 cm inside the floor: not clear) PASS; C2 (50 m up: clear) PASS.
+  - Red REACH_CLEARRAY_V68=off: C1 FAIL ("clear" = the craft would fall through).
+- Goldens: boot_world and flight_tape dumps are IDENTICAL to fec5a422 without the change (cloud A/B). _clear_air runs only for a disabled (dead-stick) craft.
+- PLAY_SAFE: set "REACH_CLEARRAY_V68=off".
+- Cost: one ray per dead-stick tick, the same count as before (only its start point moves). The backlog's "perf?" mark is the name heuristic; no new ray is added.
+- Diff sha256 7d0ac296... Order: ... -> dead4 38e43388 -> this. Files: fps/v68/freefall/freefall.gd (1 line), data/v68/freefall.json, data/v70/swreg.json, tests/v70offrows/ri_clearray.gd.
+- PC row owed (confirmation): a hover-kill / deadstick drop on the PC, the craft rests on the ground.

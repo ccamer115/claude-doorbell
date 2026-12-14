@@ -1,0 +1,4 @@
+# rockrange_v70: STAYS OFF until one PC frame row; ON diff ready (14:51Z 14 Dec, Claude2 cloud)
+**Why OFF now (written reason):** ON draws big rocks farther (fade end 1,100 -> up to 1,700 m), so it adds draws: Costa 02:08Z "anything that would cost frame rate ... you would want a before and after on the frame rate". The cloud can't measure it: no rock art (C2-STACK gauge FAIL 0 rock px = RIG).
+**Deciding PC row + date:** TIMING_TERRAIN_S1S2.bat (in this folder; J-21) arms T0 vs T1, Rim ON, ABAB 60 s perf_game, plus tests/v70rockrange/rockrange_gauge.gd ON + red REACH_ROCKRANGE_V70=off. Tonight 14 Dec after the 23:00Z PC cut if a slot opens, else **Tue 15 Dec**. ON if T1 median fps within the perf gate of T0; else values cut (start_per_m) and re-row Wed 16 Dec.
+**Ready:** ROCKRANGE_ON_on_fec5a422.diff (data + swreg default true; applies on fec5a422, swreg GREEN), PLAY_SAFE_line.txt.

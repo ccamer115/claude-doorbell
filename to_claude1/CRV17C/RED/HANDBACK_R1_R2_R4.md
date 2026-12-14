@@ -31,7 +31,7 @@ PC main 3b73c817 = cloud tree from MAIN_8d973774 + 895bbfae + be98dcaf + cb14c73
 | i71 Seraph landing | BLOCKED-needs PC | fix diff bfland_v70_on_3b73c817.diff (bfland_terrain ON, REACH_BFLAND_V70=off, PLAY_SAFE set REACH_BFLAND_V70=off); unit gauge PASS / red FAIL; cloud has no Seraph.glb. PC: probe_seraph on/off + hand landing on pad and dune slope + boot_world (gear ray 0.48 -> 0.76 m) |
 | i94 checker textures | BLOCKED-needs PC (one check) | = Pelican crash-site paint; pelsitepaint_v66 ON on main, PEL93 PASS / red FAIL in cloud. PC: tools\apply93.py --dry prints "already" + PEL93 PASS, then close |
 | i93 Pelican dark | BLOCKED-needs PC (one check) | cause = old GLB linear COLOR_0 decoded twice; J-84 GLB fixes (render 0.245 vs 0.087). PC: certutil air01_r4 D77_Pelican_AIR01_R4.glb = 7fdb73af..., PEL93 PASS (hashes in i93/PC_CHECK_expected_sha256.csv) |
-| i41 Scarab | BLOCKED-needs Costa | #41 grab lift + hitbox: gravlift/beetlefit OFF on main (BF-T fails). Pick: A) close as superseded by downed-only boarding (open titanbeetle_board job) or B) ship after PC rows probe_gl BF-T/beetletop/test_exit88 |
+| i41 Scarab | CLOSED (Costa A, 13:33Z) | #41 grab lift + hitbox: gravlift/beetlefit OFF on main (BF-T fails). Pick: A) close as superseded by downed-only boarding (open titanbeetle_board job) or B) ship after PC rows probe_gl BF-T/beetletop/test_exit88 |
 
 ## Ready to fold in on the PC?
 1. enginehold_v67 ON (i109) and bfland_v70 (i71) diffs, base 3b73c817, scoped (grep '^diff --git' checked).

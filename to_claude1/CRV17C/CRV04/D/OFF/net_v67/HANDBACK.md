@@ -4,4 +4,4 @@
 - Gauge: tests/v70offrows/deadflag.py net_v67 data/v67/net.json, PASS (absent). Red: put the flag back, FAIL ("present (False), readers 0"). Sanity: vehnet_v67 PASS (reader vehnet.gd:122).
 - PLAY_SAFE: none needed. Single player is already the default with REACH_NET_V67 unset, and no PLAY_SAFE line can turn a non-reader on or off.
 - Diff: net_v67_remove_deadflag_on_fec5a422+perfload.diff (sha256 e3eadb49). Order: on fec5a422 + perfload_v70 (QUEUE_NEXT/R3_5/perfload, sha 611c3007); it touches swreg.json after perfload's entry. Files: data/v67/net.json, data/v70/swreg.json, tests/v70offrows/deadflag.py.
-- Also found: 16 more OFF flags that no code names (DEADFLAG_SCAN.md here). Not claimed by this thread.
+- Re-checked 14:5xZ after the FF2 finding: no data row names net_v67 in a flag/needs field (deadflag.py now scans them), so the removal stands. The 16-flag scan list had false positives (data-row readers); a corrected scan is DEADFLAG_SCAN_v2.md when it finishes.
