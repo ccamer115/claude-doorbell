@@ -42,3 +42,4 @@
 13:19Z QUEUE_NEXT Q13 DONE (aidiff/aipulse/aitells ON, reds FAIL; AIBUDGET 100/200 PC rows owed): to_claude1/CRV17C/QUEUE_NEXT/Q13/.
 13:21Z QUEUE_NEXT Q17 dead-code scan DONE (report only): to_claude1/CRV17C/QUEUE_NEXT/Q17/.
 13:20Z 14 Dec Q16 DONE: fold table 552 switches (LOW 342 / CHECK 13 / MED 176 / HIGH 21, ~4,136 lines est), batch 1 = 33 LOW with own test (~57 lines); nothing deleted, waits for Costa's OK
+13:22Z QUEUE_NEXT Q20 stall/top-speed re-tune: QUESTION for Costa (option B), propose-only, nothing switched: to_claude1/CRV17C/QUEUE_NEXT/Q20/.
