@@ -20,3 +20,5 @@
 2026-12-14 12:13Z J-20261214-42 rock stack DONE on main 3b73c817 (rockpal ON, rockfar data OFF; diff 9558e67b) -> to_claude1/CRV17C/FF2/rockcell2/J42/
 2026-12-14 12:16Z J-20261214-48 CRV04 C SAVES DONE (ae03cbbc on 3b73c817, 4 switches ON, gauge 16/16, PC golden owed) -> to_claude1/CRV17C/CRV04/C/
 2026-12-14 12:23Z J-20261214-49 CRV04 D SWITCHDEBT PARTIAL (b95d7dac: D1 register+gate, D4 done; D2/D3 fold waits on Costa's OK) -> to_claude1/CRV17C/CRV04/D/
+2026-12-14 12:28Z Q2 F4 entry keep 90 m DONE (AA1 PASS both, diff a3fdf3d7 on 3b73c817) -> to_claude1/CRV17C/Q2/
+2026-12-14 12:28Z Q3 DD1 pieces placed: CLOSED (done 13 Dec b6791866; applies clean on 3b73c817; Q2 doesn't touch it) -> to_claude1/CRV17C/DD1/placed/Q3_CLOSE_2026-12-14.md
