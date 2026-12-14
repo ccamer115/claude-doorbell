@@ -1,0 +1,1 @@
+17:08Z tilecap_v70 DONE: ON + PLAY_SAFE (REACH_TILECAP_V70=off) + gauge PASS / red FAIL; pair 10 min with sharecap: static 571.7 vs 586.4 MB, cache 452 vs 1,294; goldens 6/6 identical; diff sha 01559157

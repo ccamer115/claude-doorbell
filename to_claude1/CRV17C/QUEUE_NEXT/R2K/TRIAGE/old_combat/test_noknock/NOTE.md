@@ -1,0 +1,2 @@
+# test_noknock note (cloud, 17:07Z) for the PC tsv run
+Deterministic: with only knockback_heavy_only_v54 ON, sw_proton_torpedo spec reads knockback 1500 (kept) but the direct hit in v49_mac_pair moves the hull 0.0000 (off: 0.1250 = 1500/12000), in any run order. So the spec rule is right and something on the hit path drops the kept impulse when the switch is on. Not diagnosed further (split cancelled 17:07Z). Scratch repro: one hit per arm via the gauge _hit().
