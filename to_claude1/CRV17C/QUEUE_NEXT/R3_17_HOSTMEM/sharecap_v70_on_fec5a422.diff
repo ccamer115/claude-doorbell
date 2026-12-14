@@ -1,0 +1,135 @@
+diff --git a/data/v70/sharecap.json b/data/v70/sharecap.json
+new file mode 100644
+index 00000000..a1f596b3
+--- /dev/null
++++ b/data/v70/sharecap.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 SHARECAP (R3_17 HOSTMEM, Claude2 cloud, 14 Dec 2026): squad.gd tick() returns before deliver() when the squad mind owns the squad (squadmind_main_v60 ON), so those squads' shared-sighting queues (squad.pending) grew for the whole match (675,850 entries after 4 min of survival on a cloud host). On: an owned squad's queue is emptied on its tick; nothing that was delivered before changes. Reader fps/v70/sharecap/sharecap.gd. DEFAULT ON. PLAY_SAFE: set REACH_SHARECAP_V70=off. Gauge tests/v70sharecap/g_sharecap.gd (red: -- off). Fiction: a video game.",
++ "flags": {
++  "sharecap_v70": true
++ }
++}
+diff --git a/fps/merge02/squad.gd b/fps/merge02/squad.gd
+index caf2795e..2256b649 100644
+--- a/fps/merge02/squad.gd
++++ b/fps/merge02/squad.gd
+@@ -186,6 +186,7 @@ func _leader_down(d: Node, leader: Node, alive: Array) -> void:
+ func tick(d: Node, dt: float) -> void:
+ 	LadderV63.squad_tick(d, self, dt)      # V63 CONTRACT (alarm_v63 / threattgt_v63): every squad, the mind's too
+ 	if SquadMindV59.owns(d, id):   # V59 L3 (squadmind_v59): the squad mind runs this squad (off = today)
++		load("res://fps/v70/sharecap/sharecap.gd").owned_tick(self)   # V70 SHARECAP (R3_17): its shared-sighting queue is never delivered here: empty it (off: it grows all match)
+ 		return
+ 	SqV58.deliver(d, self)      # V58 PATHS: the staggered advance orders arrive on their own clock
+ 	deliver(d)          # shared sightings arrive on their own clock (0.1-0.3 s), not on the coordinator's 2 Hz tick
+diff --git a/fps/v70/sharecap/sharecap.gd b/fps/v70/sharecap/sharecap.gd
+new file mode 100644
+index 00000000..d053df73
+--- /dev/null
++++ b/fps/v70/sharecap/sharecap.gd
+@@ -0,0 +1,44 @@
++## V70 SHARECAP (sharecap_v70, R3_17 HOSTMEM, Claude2 cloud, 14 Dec 2026). squad.gd share() queues a shared sighting for every mate on every
++## sight of an enemy; squad.gd tick() delivers the queue, but returns BEFORE deliver() when the squad mind owns the squad (squadmind_main_v60,
++## ON in data: every wave squad is adopted). Those squads' queues were never read and never emptied: 675,850 entries after 4 min of survival
++## on a cloud host (+3,600 a second), the biggest host memory grower found. On: an owned squad's queue is emptied on its tick (it was never
++## delivered anyway, so no soldier learns anything different); a squad the mind hands back starts with an empty queue instead of a burst of
++## stale sightings. OFF = exactly the old code. Default ON in data/v70/sharecap.json; env REACH_SHARECAP_V70=on|off wins (PLAY_SAFE: off).
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/sharecap.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"ticks": 0, "dropped": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SHARECAP_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("sharecap_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## squad.gd tick(), the squad mind owns this squad: its shared-sighting queue is dropped (off: kept, and it grows)
++static func owned_tick(sq) -> void:
++	if not on():
++		return
++	var n: int = (sq.pending as Array).size()
++	if n > 0:
++		(sq.pending as Array).clear()
++		stats.dropped = int(stats.dropped) + n
++	stats.ticks = int(stats.ticks) + 1
+diff --git a/tests/v70sharecap/g_sharecap.gd b/tests/v70sharecap/g_sharecap.gd
+new file mode 100644
+index 00000000..85f20d7c
+--- /dev/null
++++ b/tests/v70sharecap/g_sharecap.gd
+@@ -0,0 +1,55 @@
++## V70 SHARECAP gauge (R3_17 HOSTMEM). godot --headless --path . --script res://tests/v70sharecap/g_sharecap.gd [-- off]
++## Rows: Q1 an owned squad's shared-sighting queue (1,000 sightings x 3 mates) is empty after its tick; Q2 squad.gd calls owned_tick on the owned
++## path; Q3 a NOT owned squad still delivers as before (deliver() learns and empties, sharecap untouched). Red: -- off (Q1 fails: 3,000 kept).
++## Fiction: a video game. Test code only.
++extends SceneTree
++const Squad := preload("res://fps/merge02/squad.gd")
++const SC := preload("res://fps/v70/sharecap/sharecap.gd")
++var bad := 0
++
++func row(name: String, ok: bool, detail: String) -> void:
++	print("SHARECAP %-62s %s  %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		bad += 1
++
++func _mk(src: String):
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g.new()
++
++func _initialize() -> void:
++	var off := "off" in OS.get_cmdline_user_args()
++	SC.override = 0 if off else 1
++	var d = _mk("extends Node\nvar clock := 10.0\nvar by_id := {}\nvar seed_used := 7\n")
++	var learned := [0]
++	for mid in [1, 2, 3, 4]:
++		var b = _mk("extends RefCounted\nvar n := 0\nfunc learn(a, b, c, d, e):\n\tn += 1\n")
++		var s = _mk("extends Node\nvar alive := true\nvar brain = null\n")
++		s.brain = b
++		d.by_id[mid] = s
++	var sq = Squad.new()
++	sq.setup(d, "gauge_sq", "cov")
++	sq.members = [1, 2, 3, 4]
++	for i in 1000:
++		sq.share(d, 1, 900, Vector3(i, 0, 0), Vector3.ZERO, 10.0)
++	var before: int = sq.pending.size()
++	SC.owned_tick(sq)   # what squad.gd tick() calls when SquadMindV59.owns(d, id)
++	row("Q1 owned squad: shared-sighting queue emptied on its tick", sq.pending.size() == 0, "queued %d, after tick %d (want 0)" % [before, sq.pending.size()])
++	var src := FileAccess.get_file_as_string("res://fps/merge02/squad.gd")
++	var i0 := src.find("if SquadMindV59.owns(d, id):")
++	var wired := i0 >= 0 and src.substr(i0, 300).contains("sharecap.gd\").owned_tick(self)")
++	row("Q2 squad.gd owned path calls sharecap.owned_tick before it returns", wired, "hook found %s" % str(wired))
++	var sq2 = Squad.new()
++	sq2.setup(d, "gauge_sq2", "cov")
++	sq2.members = [1, 2, 3, 4]
++	for i in 10:
++		sq2.share(d, 1, 901, Vector3(i, 0, 0), Vector3.ZERO, 10.0)
++	d.clock = 20.0
++	sq2.deliver(d)
++	var n := 0
++	for mid in [2, 3, 4]:
++		n += int(d.by_id[mid].brain.n)
++	row("Q3 a squad the mind does not own still delivers (30 learns, queue empty)", n == 30 and sq2.pending.size() == 0, "learned %d (want 30), left %d" % [n, sq2.pending.size()])
++	print("SHARECAP RESULT %s (%d bad, arm %s)" % ["PASS" if bad == 0 else "FAIL", bad, "off" if off else "on"])
++	quit(0 if bad == 0 else 1)
