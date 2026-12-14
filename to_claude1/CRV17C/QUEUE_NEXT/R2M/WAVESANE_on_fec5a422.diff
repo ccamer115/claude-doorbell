@@ -1,0 +1,441 @@
+diff --git a/tests/v70wavesane/wavesane.gd b/tests/v70wavesane/wavesane.gd
+new file mode 100644
+index 00000000..cebfb828
+--- /dev/null
++++ b/tests/v70wavesane/wavesane.gd
+@@ -0,0 +1,435 @@
++## V70 WAVESANE gauge (CRV17C QUEUE_NEXT refill 2 item M: survival wave table sanity). Test code only; no game change. Fiction: a video game.
++## Headless: godot --headless --path . --script res://tests/v70wavesane/wavesane.gd [-- --red=load|nocap]
++## The REAL survival director (fps/v67/survival/surv.gd, not in a scene) runs its real _due(), _hold(), _endless() and _launch_queue() on the real
++## data/v67/survival_waves.json, difficulty laid over by its real _apply_difficulty(), for 30:00 of run clock at 2 Hz (the table's waves + the
++## endless cycles: Standard 12 + 11 = 23 waves, Hard 10 + 11 = 21; the first 20 are reported). Ships, Dragonflies and Titan Beetles are stubs
++## with the director's own interface (is_free / busy / launch / aboard): a ship flies in SHIP_IN_S, unloads its troops as live Amalgam soldiers
++## over SHIP_UNLOAD_S, flies home SHIP_HOME_S (GUESS from cruise 70 m/s over the 6 km Spire-Firebase leg). Arms per difficulty x profile:
++##   NOKILL  nobody dies (worst case: the cap fills and stays full)
++##   KILL    soldiers live SOLDIER_LIFE_S, Dragonflies BOMBER_LIFE_S, Titan Beetles BEETLE_LIFE_S (GUESSES: a fighting team)
++## Profiles: default cap_alive (80, the PC) and laptop (cap_alive_laptop 40).
++## HARD checks (the gauge FAILS on any):
++##   H1 LOADS   every ship load the run can ask for (table waves, hold ladder, endless ship_load) fits under the cap (a load over the cap can never
++##              launch: the queue stalls for the rest of the run)
++##   H2 CAP     the director's own count, live Amalgam soldiers + troops aboard, never passes the cap in any arm
++##   H3 MARINES Marine squad cap per player <= 12 (data/v59/feelb2.json host squad, data/v70/marinelan.json joiner squad)
++##   H4 PLAN    each table wave asks no more ships / Dragonflies / Titan Beetles than their pools hold
++##   H5 DIFF    standard and hard resolve to themselves (a name the data lacks, e.g. legend, falls back to standard: reported)
++## OVER rows (reported, not failed: budget findings for Costa / Claude1): Dragonflies or Titan Beetles sent fewer than asked, endless want over the
++## pool, a wave's ships launching more than LATE_S after their minute, all soldiers (Amalgam cap + Marines per player) over AIBUDGET's 100.
++## Red: --red=load (one table ship load raised over the cap: H1 must fail) and --red=nocap (REACH_SURVIVAL_CONTROL=nocap, the director's own
++## cap-check switch: H2 must fail). Both are seen failing in the handback logs.
++extends SceneTree
++
++const SURV := "res://fps/v67/survival/surv.gd"
++const SHIP_IN_S := 115.0
++const SHIP_UNLOAD_S := 12.0
++const SHIP_HOME_S := 95.0
++const SOLDIER_LIFE_S := 90.0
++const BOMBER_LIFE_S := 150.0
++const BEETLE_LIFE_S := 240.0
++const LATE_S := 60.0
++const AIBUDGET := 100
++const RUN_S := 1800.0
++const DT := 0.5
++
++var red := ""
++var fails: Array = []
++var overs: Array = []
++
++
++class WsSoldier extends Node3D:
++	var alive := true
++	var team := "cov"
++	var dies_at := INF
++
++
++class WsDir extends RefCounted:
++	var soldiers: Array = []
++
++
++class WsGame extends Node:
++	var soldiers = null
++	var player: Node3D = null
++	var paused := false
++
++
++class WsShip extends RefCounted:
++	var state := "pool"
++	var t := 0.0
++	var n := 0
++	var spawned := 0
++	var e: Dictionary = {}
++	var g = null   ## the gauge (spawns soldiers)
++
++	func is_free() -> bool:
++		return state == "pool"
++
++	func busy() -> bool:
++		return state != "pool"
++
++	func aboard() -> int:
++		return maxi(0, n - spawned) if state in ["in", "unload"] else 0
++
++	func launch(ev: Dictionary) -> void:
++		e = ev
++		n = 0
++		for k in ev.get("load", {}):
++			n += int(ev.load[k])
++		spawned = 0
++		state = "in"
++		t = 0.0
++		g.on_launch(ev)
++
++	func tick(dt: float) -> void:
++		if state == "pool":
++			return
++		t += dt
++		if state == "in" and t >= SHIP_IN_S:
++			state = "unload"
++			t = 0.0
++		elif state == "unload":
++			var want := mini(n, int(ceil(n * t / SHIP_UNLOAD_S)))
++			while spawned < want:
++				spawned += 1
++				g.spawn_soldier()
++			if t >= SHIP_UNLOAD_S:
++				state = "home"
++				t = 0.0
++		elif state == "home" and t >= SHIP_HOME_S:
++			state = "pool"
++
++
++class WsHeavy extends RefCounted:
++	var state := "pool"
++	var t := 0.0
++	var life := INF
++
++	func is_free() -> bool:
++		return state == "pool"
++
++	func busy() -> bool:
++		return state == "up"
++
++	func launch() -> void:
++		state = "up"
++		t = 0.0
++
++	func tick(dt: float) -> void:
++		if state == "up":
++			t += dt
++			if t >= life:
++				state = "pool"
++
++
++var sv: Node
++var gm: WsGame
++var holder: Node3D
++var kill := false
++var launched: Array = []   ## [{wave, due_t, at}]
++var arm_peak := 0
++
++
++var _ran := false
++
++
++## the sweep runs on the first frame (nodes added in _initialize are not inside the tree yet)
++func _process(_dt: float) -> bool:
++	if _ran:
++		return true
++	_ran = true
++	_run()
++	return true
++
++
++func _run() -> void:
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--red="):
++			red = a.trim_prefix("--red=")
++	if red == "nocap":
++		OS.set_environment("REACH_SURVIVAL_CONTROL", "nocap")
++	print("WAVESANE V70 base %s red '%s'" % [_head(), red])
++	_marines()
++	for d in ["standard", "hard", "legend"]:
++		_difficulty(d)
++	print("")
++	for o in overs:
++		print("OVER  %s" % o)
++	print("WAVESANE SUMMARY: %d hard fails, %d over-budget rows%s" % [fails.size(), overs.size(), "" if red == "" else (" | RED %s %s" % [red, "OK (failed as it must)" if fails.size() > 0 else "BROKEN (did not fail)"])])
++	for f in fails:
++		print("FAIL  %s" % f)
++	quit(0 if (fails.is_empty() and red == "") or (red != "" and not fails.is_empty()) else 1)
++
++
++func _head() -> String:
++	var o: Array = []
++	OS.execute("git", ["-C", ProjectSettings.globalize_path("res://"), "rev-parse", "--short=8", "HEAD"], o)
++	return "?" if o.is_empty() else String(o[0]).strip_edges()
++
++
++func _fail(row: String) -> void:
++	fails.append(row)
++
++
++func _marines() -> void:
++	var host_cap := int((((JSON.parse_string(FileAccess.get_file_as_string("res://data/v59/feelb2.json")) as Dictionary).get("values", {}) as Dictionary).get("marines", {}) as Dictionary).get("squad_cap", -1))
++	var lan_cap := int(((JSON.parse_string(FileAccess.get_file_as_string("res://data/v70/marinelan.json")) as Dictionary).get("values", {}) as Dictionary).get("squad_cap", -1))
++	var ok := host_cap > 0 and host_cap <= 12 and lan_cap > 0 and lan_cap <= 12
++	print("H3 MARINES  %s  host squad_cap %d (feelb2), joiner squad_cap %d per joiner (marinelan)" % ["PASS" if ok else "FAIL", host_cap, lan_cap])
++	if not ok:
++		_fail("H3 MARINES host %d joiner %d (want 1..12)" % [host_cap, lan_cap])
++	var Surv = load(SURV)
++	Surv.reset()
++	var capd := int(Surv.val("cap_alive", 60))
++	var capl := int(Surv.val("cap_alive_laptop", capd))
++	for players in [1, 2, 3, 4]:
++		for pr in [["default", capd], ["laptop", capl]]:
++			var all: int = int(pr[1]) + host_cap + lan_cap * (players - 1)
++			var row := "MARINES+CAP %d player(s) %-7s: Amalgam cap %d + Marines %d = %d soldiers vs AIBUDGET %d" % [players, pr[0], int(pr[1]), host_cap + lan_cap * (players - 1), all, AIBUDGET]
++			print("  " + row + ("  OVER" if all > AIBUDGET else ""))
++			if all > AIBUDGET:
++				overs.append(row)
++
++
++func _loads_all(Surv) -> Array:
++	var out: Array = []
++	for w in Surv.val("waves", []):
++		if w.has("load"):
++			out.append(["wave %d" % int(w.get("id", 0)), w.load])
++	for r in Surv.sec("hold").get("ladder", []):
++		out.append(["hold '%s'" % String(r.get("name", "")), r.get("load", {})])
++	if int(Surv.sec("endless").get("ships_per_cycle", 2)) > 0:
++		out.append(["endless ship_load", Surv.sec("endless").get("ship_load", {})])
++	return out
++
++
++func _difficulty(d: String) -> void:
++	OS.set_environment("REACH_SURVIVAL_DIFFICULTY", d)
++	var Surv = load(SURV)
++	Surv.reset()
++	Surv.doc()
++	if red == "load":
++		var w0: Dictionary = Surv.val("waves", [])[0]
++		w0["load"] = {"cov_elite": int(Surv.val("cap_alive", 80)) + 10}
++	print("")
++	print("===== difficulty asked '%s' -> resolved '%s' =====" % [d, Surv.difficulty])
++	if d in ["standard", "hard"] and Surv.difficulty != d:
++		_fail("H5 DIFF %s resolved to %s" % [d, Surv.difficulty])
++	if d == "legend":
++		print("H5 DIFF  INFO  legend is not in data/v67/survival_waves.json values.difficulty: REACH_SURVIVAL_DIFFICULTY=legend runs the Standard table (the AI's legend tier is aidiff's own env, not the wave table)")
++		overs.append("legend: no survival wave table (falls back to standard); only standard/hard exist")
++		return
++	var capd := int(Surv.val("cap_alive", 60))
++	var capl := int(Surv.val("cap_alive_laptop", capd))
++	var en: Dictionary = Surv.sec("endless")
++	var pool_s := int(Surv.sec("ship").get("pool", 8))
++	var pool_b := int((en.get("bombers", {}) as Dictionary).get("pool", 10))
++	var pool_e := int((en.get("beetles", {}) as Dictionary).get("pool", 2))
++	# H1 loads
++	for pr in [["default", capd], ["laptop", capl]]:
++		var worst := 0
++		var bad: Array = []
++		for l in _loads_all(Surv):
++			var n := 0
++			for k in l[1]:
++				if not String(k).begins_with("_"):
++					n += int(l[1][k])
++			worst = maxi(worst, n)
++			if n > int(pr[1]):
++				bad.append("%s = %d" % [l[0], n])
++		print("H1 LOADS %-7s %s  largest ship load %d vs cap %d%s" % [pr[0], "PASS" if bad.is_empty() else "FAIL", worst, int(pr[1]), "" if bad.is_empty() else (" over: " + ", ".join(bad))])
++		if not bad.is_empty():
++			_fail("H1 LOADS %s %s cap %d: %s" % [d, pr[0], int(pr[1]), ", ".join(bad)])
++	# H4 plan vs pools + the table as a sheet
++	print("  table: id  at     ships x load = troops | Dragonflies | Titan Beetles | warn")
++	var troops := 0
++	for w in Surv.val("waves", []):
++		var ld: Dictionary = w.get("load", {})
++		var n := 0
++		for k in ld:
++			n += int(ld[k])
++		var ships := int(w.get("ships", 1 if not (w.has("bombers") or w.has("beetles") or w.has("warn")) else 0))
++		troops += ships * n
++		print("  table: %2d  %-5s  %d x %2d = %2d (sum %3d) | %d | %d | %s" % [int(w.get("id", 0)), String(w.get("at", "?")), ships, n, ships * n, troops, int(w.get("bombers", 0)), int(w.get("beetles", 0)), String(w.get("warn", ""))])
++		if ships > pool_s or int(w.get("bombers", 0)) > pool_b or int(w.get("beetles", 0)) > pool_e:
++			_fail("H4 PLAN %s wave %d asks ships %d/%d bombers %d/%d beetles %d/%d (ask/pool)" % [d, int(w.get("id", 0)), ships, pool_s, int(w.get("bombers", 0)), pool_b, int(w.get("beetles", 0)), pool_e])
++	print("H4 PLAN  pools: %d ships, %d Dragonflies, %d Titan Beetles; table troops before 20:00 %d (cap %d / laptop %d)" % [pool_s, pool_b, pool_e, troops, capd, capl])
++	var ld_e: Dictionary = en.get("ship_load", {})
++	print("  endless: ships_per_cycle %d, Dragonflies first %d +%d/cycle max %d, Titan Beetles first %d +%d/cycle max %d, cycle %.0f s" % [int(en.get("ships_per_cycle", 2)),
++		int(en.bombers.get("first", 4)), int(en.bombers.get("add_per_cycle", 2)), int(en.bombers.get("max", 10)), int(en.beetles.get("first", 1)), int(en.beetles.get("add_per_cycle", 0)), int(en.beetles.get("max", 2)), float(en.get("cycle_s", 60.0))])
++	for pr in [["default", capd], ["laptop", capl]]:
++		for k in [false, true]:
++			_arm(Surv, d, String(pr[0]), int(pr[1]), k)
++
++
++func _arm(Surv, d: String, prof: String, cap: int, k: bool) -> void:
++	kill = k
++	Surv.reset()
++	Surv.doc()
++	if red == "load":
++		var w0: Dictionary = Surv.val("waves", [])[0]
++		w0["load"] = {"cov_elite": cap + 10}
++	gm = WsGame.new()
++	gm.soldiers = WsDir.new()
++	root.add_child(gm)
++	holder = Node3D.new()
++	gm.add_child(holder)
++	gm.player = Node3D.new()
++	gm.add_child(gm.player)
++	sv = Node.new()
++	sv.set_script(load(SURV))
++	# not in the tree: the gauge steps the director itself (its _physics_process would tick the stubs as real craft)
++	sv.game = gm
++	sv.cap = cap
++	sv._build_plan()
++	var en: Dictionary = Surv.sec("endless")
++	for i in int(Surv.sec("ship").get("pool", 8)):
++		var s := WsShip.new()
++		s.g = self
++		sv.ships.append(s)
++	for i in int((en.get("bombers", {}) as Dictionary).get("pool", 10)):
++		var h := WsHeavy.new()
++		h.life = BOMBER_LIFE_S if k else INF
++		sv.bombers.append(h)
++	for i in int((en.get("beetles", {}) as Dictionary).get("pool", 2)):
++		var h := WsHeavy.new()
++		h.life = BEETLE_LIFE_S if k else INF
++		sv.beetles.append(h)
++	launched.clear()
++	arm_peak = 0
++	var cap_over := 0
++	var due_t := {}
++	var held_waves := {}
++	var asked := {}   # wave -> [kind, asked]
++	var cyc_rows: Array = []
++	var last_cycle := 0
++	# the due minute of each table wave (for lateness)
++	for e in sv.plan:
++		due_t[int(e.wave)] = float(e.t)
++		if String(e.kind) in ["bombers", "beetles"]:
++			asked["%d:%s" % [int(e.wave), e.kind]] = int(e.count)
++	var t := 0.0
++	var bsent_before := 0
++	var esent_before := 0
++	while t < RUN_S:
++		sv.clock = t
++		# deaths (KILL arm) and the stubs' own ticks
++		for s in sv.ships:
++			s.tick(DT)
++		for h in sv.bombers:
++			h.tick(DT)
++		for h in sv.beetles:
++			h.tick(DT)
++		if k:
++			for s in gm.soldiers.soldiers:
++				if s.alive and t >= s.dies_at:
++					s.alive = false
++		sv._alive_t = 0.0
++		sv._count_alive(0.0)
++		var held_before := int(sv.stats.held)
++		bsent_before = int(sv.stats.bombers_sent)
++		esent_before = int(sv.stats.beetles_sent)
++		var plan_before: int = sv.plan_i
++		var pe_before: Array = sv.plan.slice(plan_before) if plan_before < sv.plan.size() else []
++		sv._due()
++		# table bombers/beetles: compare the sent to the asked (_send's own count)
++		var bdone := int(sv.stats.bombers_sent) - bsent_before
++		var edone := int(sv.stats.beetles_sent) - esent_before
++		for i in range(plan_before, sv.plan_i):
++			var e: Dictionary = sv.plan[i]
++			if sv.endless_on:
++				continue
++			if String(e.kind) == "bombers":
++				asked["%d:bombers" % int(e.wave)] = [int(e.count), bdone]
++			elif String(e.kind) == "beetles":
++				asked["%d:beetles" % int(e.wave)] = [int(e.count), edone]
++		sv._hold()
++		var cyc_before: int = sv.cycle
++		sv._endless()
++		if sv.cycle != cyc_before:
++			cyc_rows.append({"cycle": cyc_before, "t": t, "want_b": int(sv.stats.want_bombers), "want_e": int(sv.stats.want_beetles), "up_b": sv.bombers_busy(), "up_e": sv.beetles_busy(), "inf_cap": sv.inf_cap()})
++		sv._launch_queue()
++		if int(sv.stats.held) > held_before and sv.queue.size() > 0:
++			held_waves[int(sv.queue[0].wave)] = true
++		sv._alive_t = 0.0
++		sv._count_alive(0.0)
++		var now: int = sv.alive_cov + sv.aboard()
++		arm_peak = maxi(arm_peak, now)
++		if now > cap:
++			cap_over = maxi(cap_over, now)
++		t += DT
++	var stuck: int = sv.queue.size()
++	var tag := "%s %-7s %-6s" % [d, prof, "KILL" if k else "NOKILL"]
++	# H2
++	print("")
++	print("ARM %s: cap %d, peak alive+aboard %d, launches %d, held %d, queue left %d, ships busy at end %d" % [tag, cap, arm_peak, int(sv.stats.launches), int(sv.stats.held), stuck, sv.ships_busy()])
++	if cap_over > 0:
++		_fail("H2 CAP %s alive+aboard reached %d over cap %d" % [tag, cap_over, cap])
++		print("H2 CAP  FAIL  %d > cap %d" % [cap_over, cap])
++	else:
++		print("H2 CAP  PASS  never over %d" % cap)
++	# the first 20 waves: the table's, then the endless cycles
++	var rows := 0
++	var waves_seen := {}
++	for l in launched:
++		if int(l.wave) < 1000:
++			waves_seen[int(l.wave)] = true
++	var ids: Array = []
++	for w in Surv.val("waves", []):
++		ids.append(int(w.get("id", 0)))
++	for id in ids:
++		if rows >= 20:
++			break
++		rows += 1
++		var first := INF
++		var last := -INF
++		var n := 0
++		for l in launched:
++			if int(l.wave) == id:
++				first = minf(first, float(l.at))
++				last = maxf(last, float(l.at))
++				n += 1
++		var due := float(due_t.get(id, -1.0))
++		var line := "  wave %2d due %s" % [id, Surv.mmss(due) if due >= 0 else "-"]
++		if n > 0:
++			line += ": %d ship(s) out %s..%s (late %.0f s)" % [n, Surv.mmss(first), Surv.mmss(last), last - due]
++			if last - due > LATE_S:
++				overs.append("%s wave %d: last ship out %.0f s after its minute (%s; pool / launch gap / cap hold%s)" % [tag, id, last - due, Surv.mmss(last), ", held at the Spire" if held_waves.has(id) else ""])
++				line += "  OVER (late)"
++		elif due >= 0 and not sv.plan.filter(func(e): return int(e.wave) == id and String(e.kind) == "ship").is_empty():
++			line += ": ships NEVER out by 30:00"
++			overs.append("%s wave %d: ships never launched by 30:00 (stood down at 20:00 or stuck)" % [tag, id])
++		for kind in ["bombers", "beetles"]:
++			var a = asked.get("%d:%s" % [id, kind])
++			if a is Array:
++				line += " | %s asked %d sent %d" % ["Dragonflies" if kind == "bombers" else "Titan Beetles", int(a[0]), int(a[1])]
++				if int(a[1]) < int(a[0]):
++					line += " OVER"
++					overs.append("%s wave %d: %s asked %d, pool gave %d (pool %d, the earlier ones still up)" % [tag, id, "Dragonflies" if kind == "bombers" else "Titan Beetles", int(a[0]), int(a[1]), sv.bombers.size() if kind == "bombers" else sv.beetles.size()])
++		print(line)
++	for c in cyc_rows:
++		if rows >= 20:
++			break
++		rows += 1
++		var line := "  wave %2d = endless cycle %d at %s: Dragonflies want %d up %d (pool %d) | Titan Beetles want %d out %d (pool %d) | infantry cap %d" % [rows, int(c.cycle), Surv.mmss(float(c.t)), int(c.want_b), int(c.up_b), sv.bombers.size(), int(c.want_e), int(c.up_e), sv.beetles.size(), int(c.inf_cap)]
++		if int(c.want_b) > sv.bombers.size() or int(c.want_e) > sv.beetles.size():
++			line += "  OVER (want > pool)"
++			if not overs.any(func(o): return String(o).begins_with(tag + " endless")):
++				overs.append("%s endless: from cycle %d (%s) the ramp wants %d Dragonflies / %d Titan Beetles, pools hold %d / %d (V67S3 note: ceiling 10 + 10 until pool-park)" % [tag, int(c.cycle), Surv.mmss(float(c.t)), int(c.want_b), int(c.want_e), sv.bombers.size(), sv.beetles.size()])
++		print(line)
++	gm.queue_free()
++	sv = null
++
++
++## the stub ship calls this when the director launches it
++func on_launch(e: Dictionary) -> void:
++	launched.append({"wave": int(e.get("wave", 0)), "at": float(sv.clock)})
++
++
++## the stub ship's troops step out: a live Amalgam soldier at the Firebase (near the stub player, so CRV17C F1 never calls him stale)
++func spawn_soldier() -> void:
++	var s := WsSoldier.new()
++	holder.add_child(s)
++	s.position = Vector3(randf_range(-20, 20), 0, randf_range(-20, 20))
++	s.dies_at = (sv.clock + SOLDIER_LIFE_S) if kill else INF
++	gm.soldiers.soldiers.append(s)

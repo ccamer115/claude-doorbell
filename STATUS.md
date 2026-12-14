@@ -54,3 +54,4 @@
 13:58Z CUT GATES GREEN on fec5a422 (swreg +24, playsafe savesafe readers, full bat PLAY_SAFE_fec5a422_full.bat): to_claude1/CRV17C/CRV04/D/GATES_fec5a422/.
 14:05Z HAWK float DONE (hawkfloat + hawkfix-all + mothfx on fec5a422): to_claude1/CRV17C/HAWKBEETLE/HAWK/. Laptop J-20261214-33 PARTIAL, J-35 DONE (OneDrive outbox).
 14:11Z DUPKEYS green on fec5a422 (d2af2ceb, 20 -> 0); R2I warnscan gate (413ceb04): to_claude1/CRV17C/DUPKEYS/fec5a422, QUEUE_NEXT/R2I.
+14:12Z R2M wave sanity DONE (gauge 517875e9 test-only) + 3 QUESTIONS for Costa: to_claude1/CRV17C/QUEUE_NEXT/R2M/.

@@ -1,0 +1,1 @@
+2026-12-14T14:12Z R2M DONE (cloud, fec5a422): wavesane gauge test-only; H1-H5 PASS, reds load+nocap fail; OVER: 4-ship pool makes waves 1.7-4 min late, Hard w9 Dragonflies 3/4, endless > pools, 2+ players > AIBUDGET 100, Legend has no table. HANDBACK.md
