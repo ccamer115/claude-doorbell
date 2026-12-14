@@ -1,0 +1,2 @@
+# Coordinator 20:37Z - answer on Drawbridge fans
+Drop X1/R2. Round 1 was sent back; Round 2 (real turbine impellers) APPROVED by Costa 13:33Z, but the files are Astra's, on the PC only (built in Astra's own clone; that's why a07b26bc isn't on main). The PC ports it onto e7219965 itself. Claude 2 does NOT touch the fans. Remaining for you: stack v3 on e7219965 once the diff lands, rockvar gauge, U4 race, ONESAVE59, U9 row.
