@@ -1,0 +1,467 @@
+diff --git a/data/v70/enginehud.json b/data/v70/enginehud.json
+new file mode 100644
+index 00000000..516f6d46
+--- /dev/null
++++ b/data/v70/enginehud.json
+@@ -0,0 +1,15 @@
++{
++ "_comment": "V70 ENGINEHUD (enginehud_v70, QUEUE_NEXT 18; G19 note: the 2 s engine-off hold needs a HUD indicator). engoff_v70 only showed its ring once Ctrl was filling it. The G19 C12 report (Costa held Ctrl, nothing filled) was not reproduced on the PC; the named candidate causes were FLIGHT mode (Z), still sliding, or not on the gear, and none of them said anything on screen. On: a HUD line for the seated pilot of a hover craft: (a) resting on the gear in HOVER with the engines on, after hint_after_s: 'HOLD CTRL 2 s · engines off'; (b) Ctrl held on the ground but the hold cannot start, after why_after_s: why (FLIGHT mode, still moving, not on the gear), plus one log line per hold naming mode, feet and speed. In the air nothing shows (Ctrl is descend there). Reader: fps/v70/enginehud/enginehud.gd. Default ON; env REACH_ENGINEHUD_V70=on|off wins (=off is the red, PLAY_SAFE.bat). Inert when engoff_v70 is off. Fiction: a video game.",
++ "flags": {"enginehud_v70": true},
++ "values": {
++  "hint_after_s": 1.0,
++  "why_after_s": 0.4,
++  "rest_hint_text": "HOLD CTRL %d s · engines off",
++  "plane_text": "Z for HOVER, then hold CTRL · engines off",
++  "move_text": "Stop first, then hold CTRL · engines off",
++  "gear_text": "Set down on the gear, then hold CTRL · engines off",
++  "anchor": [0.5, 0.78],
++  "font_px": 18,
++  "_doc": "rest_hint_text takes the engoff hold_s (whole seconds). anchor: the line's centre as a share of the screen (under the engoff ring at 0.5, 0.70). Times are Claude's guesses."
++ }
++}
+diff --git a/fps/v70/enginehud/enginehud.gd b/fps/v70/enginehud/enginehud.gd
+new file mode 100644
+index 00000000..d4465d97
+--- /dev/null
++++ b/fps/v70/enginehud/enginehud.gd
+@@ -0,0 +1,162 @@
++## V70 ENGINEHUD (enginehud_v70, QUEUE_NEXT 18; G19 note: "engine off for 2 s needs a HUD indicator").
++## engoff_v70 (hold Ctrl 2 s on the ground in HOVER = engines off) showed its ring only once Ctrl was filling it, and nothing at all when the hold
++## could not start. The G19 C12 report (Costa held Ctrl, nothing happened) was not reproduced on the PC (PCIN_g19fix_02 C); its candidate causes
++## were FLIGHT mode (Z: the engoff tick runs only in HOVER), still sliding (>= rest_mps), or fewer feet down than min_gear. None said a word.
++## On, for the seated pilot of a hover craft (fps/vehicles/flight_model.gd calls hover() after the engoff tick and plane() on the FLIGHT path):
++##   - resting on the gear in HOVER, engines on, no Ctrl, for hint_after_s: the line "HOLD CTRL 2 s · engines off" (the hold from engoff hold_s);
++##   - Ctrl held with a foot on the ground but the hold cannot start, for why_after_s: the reason (FLIGHT mode / still moving / not on the gear),
++##     and one log line per hold "ENGINEHUD why: ..." (mode, feet, speed) so the next play names the cause;
++##   - in the air (no foot down) nothing: Ctrl is descend there. While the ring fills or the engines are off, engoff's own ring and note show.
++## The line is its own CanvasLayer under the engoff ring; it hides itself when nobody refreshed it for 3 frames (seat left, mode changed).
++## Display only: no input, flight or engine state is read back by the game. OFF = nothing drawn. data/v70/enginehud.json flags.enginehud_v70
++## (default ON); env REACH_ENGINEHUD_V70=on|off wins (=off = red). Inert when engoff_v70 is off. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/enginehud.json"
++const META := "enginehud_v70"
++const EngOff := preload("res://fps/v70/engoff/engoff.gd")
++const BF := preload("res://fps/v66/bfflight/flight.gd")
++const LINE_SRC := "extends Label\nvar seen := -100\nfunc _process(_d):\n\tif Engine.get_physics_frames() - seen > 3:\n\t\tvisible = false\n"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++static var line: Label = null
++static var stats := {"hints": 0, "whys": 0, "last_why": ""}
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_ENGINEHUD_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("enginehud_v70", false)) else 0
++	return _v == 1
++
++
++static func value(key: String, fallback):
++	return (_data().get("values", {}) as Dictionary).get(key, fallback)
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	stats = {"hints": 0, "whys": 0, "last_why": ""}
++	if line != null and is_instance_valid(line):
++		line.get_parent().queue_free()
++	line = null
++
++
++static func _st(c) -> Dictionary:
++	var s: Dictionary = c.get_meta(META) if (c as Object).has_meta(META) else {}
++	if s.is_empty():
++		s = {"idle_t": 0.0, "why_t": 0.0, "logged": false}
++		(c as Object).set_meta(META, s)
++	return s
++
++
++## HOVER path, after EngOff.tick (the seated pilot of a hover craft in HOVER)
++static func hover(c, dt: float, cmd: Dictionary) -> void:
++	if not on() or not EngOff.on():
++		return
++	var s := _st(c)
++	var lower := bool(cmd.get("lower", false)) and not bool(cmd.get("rise", false))
++	if EngOff.off(c) or EngOff.progress(c) >= 0.0:   # engoff's ring / note has the screen
++		_quiet(s)
++		return
++	var feet := int(c.contact_count)
++	var spd := (c.velocity as Vector3).length()
++	if lower and feet >= 1:   # Ctrl on the ground and the ring did not start: say why
++		var why := String(value("move_text", "")) if spd >= float(EngOff.value("rest_mps", 1.5)) else String(value("gear_text", ""))
++		_why(c, s, dt, why, "HOVER", feet, spd)
++		return
++	s.why_t = 0.0
++	s.logged = false
++	if not lower and EngOff.grounded(c) and float(c.throttle) <= 0.05:
++		s.idle_t = float(s.idle_t) + dt
++		if float(s.idle_t) >= float(value("hint_after_s", 1.0)):
++			if float(s.idle_t) - dt < float(value("hint_after_s", 1.0)):
++				stats.hints = int(stats.hints) + 1
++			_show(c, String(value("rest_hint_text", "HOLD CTRL %d s · engines off")).replace("%d", str(int(round(float(EngOff.value("hold_s", 2.0)))))))
++		return
++	s.idle_t = 0.0
++
++
++## FLIGHT path (Z): a hover craft's pilot holding Ctrl with a foot on the ground: engines can only go off in HOVER
++static func plane(c, dt: float, cmd: Dictionary) -> void:
++	if not on() or not EngOff.on() or not bool(c.occupied) or not BF._hover_craft(c):
++		return
++	var s := _st(c)
++	s.idle_t = 0.0
++	var lower := bool(cmd.get("lower", false)) and not bool(cmd.get("rise", false))
++	var feet := int(c.support_count())
++	if lower and feet >= 1:
++		_why(c, s, dt, String(value("plane_text", "")), "FLIGHT", feet, (c.velocity as Vector3).length())
++		return
++	s.why_t = 0.0
++	s.logged = false
++
++
++static func _why(c, s: Dictionary, dt: float, why: String, mode: String, feet: int, spd: float) -> void:
++	s.idle_t = 0.0
++	s.why_t = float(s.why_t) + dt
++	if float(s.why_t) < float(value("why_after_s", 0.4)):
++		return
++	if not bool(s.logged):
++		s.logged = true
++		stats.whys = int(stats.whys) + 1
++		stats.last_why = why
++		print("ENGINEHUD why: Ctrl held %.1f s, no engine-off hold (mode %s, feet %d of %d, speed %.2f m/s of %.2f): %s" % [float(s.why_t), mode, feet, int(EngOff.value("min_gear", 3)), spd, float(EngOff.value("rest_mps", 1.5)), why])
++	_show(c, why)
++
++
++static func _quiet(s: Dictionary) -> void:
++	s.idle_t = 0.0
++	s.why_t = 0.0
++	s.logged = false
++
++
++static func _show(c, text: String) -> void:
++	if line == null or not is_instance_valid(line):
++		var tree := (c as Node).get_tree() if c is Node else null
++		if tree == null:
++			return
++		var layer := CanvasLayer.new()
++		layer.layer = 40
++		layer.name = "EngineHudV70"
++		var g := GDScript.new()
++		g.source_code = LINE_SRC
++		g.reload()
++		line = Label.new()
++		line.set_script(g)
++		line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
++		line.add_theme_font_size_override("font_size", int(value("font_px", 18)))
++		line.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
++		line.add_theme_constant_override("outline_size", 4)
++		layer.add_child(line)
++		tree.root.add_child(layer)
++	var vp := line.get_viewport_rect().size
++	var a: Array = value("anchor", [0.5, 0.78])
++	line.text = text
++	line.size = Vector2(vp.x * 0.6, 28)
++	line.position = Vector2(vp.x * float(a[0]) - line.size.x * 0.5, vp.y * float(a[1]))
++	line.set("seen", Engine.get_physics_frames())
++	line.visible = true
++
++
++## the line's text while it is shown, "" when hidden (gauges)
++static func shown() -> String:
++	if line == null or not is_instance_valid(line) or not line.visible:
++		return ""
++	return line.text
+diff --git a/fps/vehicles/flight_model.gd b/fps/vehicles/flight_model.gd
+index 1d20f911..8ef50a56 100644
+--- a/fps/vehicles/flight_model.gd
++++ b/fps/vehicles/flight_model.gd
+@@ -19,6 +19,7 @@ const VehExitV66 := preload("res://fps/v66/vehsweep/exit.gd")
+ const VehEdgeV66 := preload("res://fps/v66/vehsweep/edge.gd")
+ const S4FixV67 := preload("res://fps/v67/s4fix/s4fix.gd")
+ const EngOffV70 := preload("res://fps/v70/engoff/engoff.gd")   # V70 ENGOFF (engoff_v70): hold Ctrl 3 s on the ground = engines off, Space = on
++const EngineHudV70 := preload("res://fps/v70/enginehud/enginehud.gd")   # V70 ENGINEHUD (enginehud_v70, Q18): the hold hint / why-not line under the engoff ring
+ 
+ 
+ static func tick(c, dt: float, cmd: Dictionary) -> void:
+@@ -58,6 +59,7 @@ static func tick(c, dt: float, cmd: Dictionary) -> void:
+ 			EngV66.post(c,dt)   # V66 ENGDMG
+ 			return
+ 		FlightPlane.step(c,dt,cmd)
++		EngineHudV70.plane(c,dt,cmd)   # V70 ENGINEHUD: Ctrl on the ground in FLIGHT says "Z for HOVER" (off: nothing)
+ 		EngV66.post(c,dt)   # V66 ENGDMG: what the lost thrust does to the hull, the way down, fire and smoke
+ 		return
+ 	if c.was_plane_mode:
+@@ -74,6 +76,7 @@ static func tick(c, dt: float, cmd: Dictionary) -> void:
+ 	if FlightHover.flies(c):   # the seated pilot of a hover aircraft in HOVER
+ 		if not EngOffV70.tick(c,dt,cmd,FlightHover):   # V70 ENGOFF (engoff_v70, Costa 13 Dec): engines shut off on the ground = gravity only, no hover step (off: always false)
+ 			FlightHover.step(c,dt,cmd)
++		EngineHudV70.hover(c,dt,cmd)   # V70 ENGINEHUD: the hold hint at rest, why a Ctrl hold did not start (off: nothing)
+ 		EngV66.post(c,dt)   # V66 ENGDMG (L0, Claude1 1 Dec): post on the heli path too (inert with enginedmg_v66 off)
+ 		return
+ 	c.tick_hover(dt,cmd)
+diff --git a/tests/v70enginehud/ri_enginehud.gd b/tests/v70enginehud/ri_enginehud.gd
+new file mode 100644
+index 00000000..36cf00f6
+--- /dev/null
++++ b/tests/v70enginehud/ri_enginehud.gd
+@@ -0,0 +1,244 @@
++## V70 ENGINEHUD gauge (enginehud_v70, QUEUE_NEXT 18). Same rig as tests/v70engoff/ri_engoff.gd: real desert (v66_desert_play_medium env, no waves),
++## the player seated in the Drawbridge (pelican) in HOVER, real keys through the input queue (tools/realinput). Fiction: a video game. Test code only.
++##   HINT     resting on the gear, hands off 2 s: the line reads "HOLD CTRL 2 s · engines off"
++##   RING     Ctrl held 0.5 s: the ring fills and the line is gone (the ring has the screen)
++##   OFF      Ctrl held to shutdown: engines off, the line stays away (engoff's ENGINES OFF note shows); Space restarts
++##   PLANE    FLIGHT mode on the ground, Ctrl 1 s: "Z for HOVER ..." and one "ENGINEHUD why" log line; engines stay on
++##   MOVE     (stand-in craft, the real hover() call) Ctrl on 4 feet at 3 m/s: "Stop first ..."
++##   GEAR     (stand-in) Ctrl on 1 foot at rest: "Set down on the gear ..."
++##   AIR      60 m up, Ctrl 2 s: no line (Ctrl is descend in the air)
++##   EXIT     the pilot leaves the seat: the line is hidden within 5 frames
++## Red (must FAIL): --control=off (REACH_ENGINEHUD_V70=off): HINT, PLANE, MOVE, GEAR fail.
++## godot --headless --path <tree> -s res://tests/v70enginehud/ri_enginehud.gd -- [--control=off]
++extends SceneTree
++
++const RI := preload("res://tools/realinput/ri.gd")
++const STUB := "extends Node3D\nvar occupied := true\nvar contact_count := 4\nvar velocity := Vector3.ZERO\nvar throttle := 0.0\n"
++var game
++var T = null
++var EO = null
++var EH = null
++var fails := 0
++var lines: Array = []
++var control := ""
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("--control="):
++			control = String(a).substr(10)
++	var menu = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	var env := _row_env(menu, "v66_desert_play_medium")
++	for k in env:
++		if OS.get_environment(k) == "":
++			OS.set_environment(k, str(env[k]))
++	OS.set_environment("REACH_DESERT_ARM", "nowaves")
++	OS.set_environment("REACH_ENGINEHUD_V70", "off" if control == "off" else "on")
++	OS.set_environment("REACH_ENGOFF_V70", "on")
++	for k in ["REACH_DROPIN_V67", "REACH_BASEDROP_V67", "REACH_FLYIN_V69", "REACH_SURVIVAL_V67"]:
++		OS.set_environment(k, "off")   # the drop-in intro swallows Space; survival parks the motor pool
++	root.size = Vector2i(1600, 900)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(900.0).timeout.connect(func():
++		print("ENGINEHUD: FAIL (watchdog)")
++		quit(3))
++	physics_frame.connect(func():
++		if game != null and game.get("vitals") != null and game.vitals.health > 0.0:
++			game.vitals.health = maxf(game.vitals.health, 100.0))
++	_run.call_deferred()
++
++
++func _row_env(o, id: String) -> Dictionary:
++	if o is Dictionary:
++		if String(o.get("id", "")) == id:
++			return o.get("env", {})
++		for x in o.values():
++			var r := _row_env(x, id)
++			if not r.is_empty():
++				return r
++	elif o is Array:
++		for x in o:
++			var r := _row_env(x, id)
++			if not r.is_empty():
++				return r
++	return {}
++
++
++func _f(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _find(id: String):
++	var best = null
++	var bd := INF
++	for a in game.aircraft:
++		if is_instance_valid(a) and String(a.get("actor_id")) == id:
++			var d: float = (a as Node3D).global_position.distance_to(game.player.global_position)
++			if d < bd:
++				bd = d
++				best = a
++	return best
++
++
++func _check(name: String, ok: bool, msg: String) -> void:
++	lines.append("%s: %s (%s)" % [name, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++func _gear_low(c) -> float:
++	var lo := 0.0
++	for p in c.gear:
++		lo = minf(lo, (p as Vector3).y)
++	return lo
++
++
++func _place(c, at: Vector3, hd: float, up: float) -> void:
++	var xf := Transform3D(Basis(Vector3.UP, hd), Vector3(at.x, 0.0, at.z))
++	var top := -99999.0
++	for p in c.gear:
++		var w: Vector3 = xf * (p as Vector3)
++		top = maxf(top, float(T.height_at(w.x, w.z)))
++	xf.origin.y = top - _gear_low(c) + up
++	(c as Node3D).global_transform = xf
++	c.velocity = Vector3.ZERO
++	c.pitch_velocity = 0.0
++	c.roll_velocity = 0.0
++	c.yaw_velocity = 0.0
++	c.pitch_pending = 0.0
++	c.yaw_pending = 0.0
++	c.crash_state = ""
++	c.stuck_t = 0.0
++	c.landed = false
++
++
++func _ang(a: Basis, b: Basis) -> float:
++	return rad_to_deg(a.get_rotation_quaternion().angle_to(b.get_rotation_quaternion()))
++
++
++func _stub_row(name: String, feet: int, v: Vector3, want_key: String) -> void:
++	var g := GDScript.new()
++	g.source_code = STUB
++	g.reload()
++	var s = g.new()
++	root.add_child(s)
++	s.contact_count = feet
++	s.velocity = v
++	for i in 40:
++		await physics_frame
++		EH.hover(s, 1.0 / 60.0, {"lower": true})
++	var want := String(EH.value(want_key, "?"))
++	_check(name, EH.shown() == want, "Ctrl 0.67 s on %d feet at %.1f m/s: line '%s' (want '%s')" % [feet, v.length(), EH.shown(), want])
++	s.queue_free()
++	await _f(6)
++
++
++func _run() -> void:
++	T = load("res://sim/v66/desert/terrain.gd")
++	EO = load("res://fps/v70/engoff/engoff.gd")
++	EH = load("res://fps/v70/enginehud/enginehud.gd")
++	await _f(240)
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	paused = false
++	await _f(10)
++	var c = _find("pelican")
++	if c == null:
++		print("ENGINEHUD: FAIL (no pelican)")
++		quit(2)
++		return
++	var at: Vector3 = (c as Node3D).global_position
++	var hd := (c as Node3D).global_rotation.y
++	game.player.global_position = (c as Node3D).to_global(c.board_anchor)
++	await _f(3)
++	var SD = load("res://fps/v59/seatdoor/door.gd")
++	var seated = SD.enter(game, game.player, c, "driver", {"enforce_reach": false}).ok if SD.on() else game.possession.enter(c, false)
++	await _f(20)
++	if c.dropmode_v65 != null:
++		c.dropmode_v65.set_mode(c, "hover", "probe")
++	await _f(120)
++	var gate := 0
++	while bool(game.get("awaiting_release")) and gate < 3600:
++		await physics_frame
++		gate += 1
++	print("ENGINEHUD seated %s switch %s engoff %s gear %d v %.2f" % [str(seated), str(EH.on()), str(EO.on()), int(c.contact_count), (c.velocity as Vector3).length()])
++	var hold := float(EO.value("hold_s", 2.0))
++	var hint := String(EH.value("rest_hint_text", "")).replace("%d", str(int(round(hold))))
++
++	# HINT: hands off 2 s on the gear
++	await _f(120)
++	_check("HINT", EH.shown() == hint, "resting %d feet, %.2f m/s, 2 s hands off: line '%s' (want '%s')" % [int(c.contact_count), (c.velocity as Vector3).length(), EH.shown(), hint])
++
++	# RING: Ctrl 0.5 s: the ring fills, the line is gone
++	RI.key(KEY_CTRL, true)
++	await _f(30)
++	var p: float = EO.progress(c)
++	var during: String = EH.shown()
++	RI.key(KEY_CTRL, false)
++	await _f(10)
++	_check("RING", p > 0.0 and during == "", "Ctrl 0.5 s: ring %.2f, line '%s' (want none)" % [p, during])
++
++	# OFF: Ctrl to shutdown, the line stays away while off; Space back on
++	RI.key(KEY_CTRL, true)
++	await _f(int(round((hold + 0.4) * 60.0)))
++	RI.key(KEY_CTRL, false)
++	await _f(60)
++	var off_now: bool = EO.off(c)
++	var off_line: String = EH.shown()
++	_check("OFF", off_now and off_line == "", "after the hold: engines off %s, line '%s' (want none: engoff's note)" % [str(off_now), off_line])
++	RI.key(KEY_SPACE, true)
++	await _f(30)
++	RI.key(KEY_SPACE, false)
++	_place(c, Vector3(at.x, 0.0, at.z), hd, 0.05)
++	await _f(120)
++
++	# PLANE: FLIGHT mode on the ground, Ctrl 1 s
++	var whys0 := int(EH.stats.whys)
++	if c.dropmode_v65 != null:
++		c.dropmode_v65.set_mode(c, "flight", "probe")
++	await _f(30)
++	RI.key(KEY_CTRL, true)
++	await _f(60)
++	var pl: String = EH.shown()
++	var off_pl: bool = EO.off(c)
++	RI.key(KEY_CTRL, false)
++	_check("PLANE", pl == String(EH.value("plane_text", "?")) and not off_pl and int(EH.stats.whys) == whys0 + 1, "FLIGHT mode %s, %d feet, Ctrl 1 s: line '%s', engines off %s, why lines %d" % [str(c.plane_mode()), int(c.support_count()), pl, str(off_pl), int(EH.stats.whys) - whys0])
++	if c.dropmode_v65 != null:
++		c.dropmode_v65.set_mode(c, "hover", "probe")
++	await _f(60)
++
++	# MOVE / GEAR: the real hover() on a stand-in craft
++	await _stub_row("MOVE", 4, Vector3(3, 0, 0), "move_text")
++	await _stub_row("GEAR", 1, Vector3.ZERO, "gear_text")
++
++	# AIR: 60 m up, Ctrl 2 s: nothing
++	_place(c, Vector3(at.x, 0.0, at.z), hd, 60.0)
++	await _f(30)
++	var air_seen := ""
++	RI.key(KEY_CTRL, true)
++	for i in 120:
++		await physics_frame
++		if EH.shown() != "":
++			air_seen = EH.shown()
++	RI.key(KEY_CTRL, false)
++	_check("AIR", air_seen == "", "Ctrl 2 s at 60 m: line '%s' (want none)" % air_seen)
++
++	# EXIT: back on the gear, hint up, then leave the seat
++	_place(c, Vector3(at.x, 0.0, at.z), hd, 0.05)
++	await _f(180)
++	var before: String = EH.shown()
++	if SD.on():
++		SD.exit(game, game.player, "release", {"force": true})
++	else:
++		game.possession.release()
++	await _f(5)
++	_check("EXIT", EH.shown() == "", "line before leaving '%s', 5 frames after '%s' (want none)" % [before, EH.shown()])
++
++	for ln in lines:
++		print("  ENGINEHUD " + ln)
++	print("ENGINEHUD stats %s" % str(EH.stats))
++	var red := control != ""
++	print("ENGINEHUD: %s (%d)%s" % ["PASS" if fails == 0 else "FAIL", fails, ((" RED OK" if fails > 0 else " RED MISSED") if red else "")])
++	print("ENGINEHUD: DONE")
++	quit(0 if fails == 0 else 1)

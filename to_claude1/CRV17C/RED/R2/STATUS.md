@@ -1,0 +1,2 @@
+2026-12-14 12:32Z R2 c2-n1 CLOSED-already-landed (orders 22/23, SHOT 26/38, HIT 27 host re-check, AI targets joiners on cb14c736; NET_CORE pair today SHOT/MAP/REFUSE/HIT 8/8/REJOIN PASS, reds trusthit + nofwd bite; 6f-7 + killcredit owned by Monday stack / R7) -> to_claude1/CRV17C/RED/R2/
+2026-12-14 12:32Z R2 c2-nfix CLOSED-already-landed (NETFIX/NETFIX2/NETFIX3 + frozenfix_v70 on cb14c736; 12 Dec smoke JOIN/link/vehicle PASS; turret-count line = start-up race (code read); open eye rows are R7 c2-reh, need PC+laptop) -> to_claude1/CRV17C/RED/R2/

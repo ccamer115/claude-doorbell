@@ -1,0 +1,1 @@
+2026-12-14 12:50Z R4 i71 BLOCKED-needs PC (fix diff bfland_v70_on_3b73c817.diff ready, default ON, REACH_BFLAND_V70=off; unit gauge PASS / red FAIL; cloud has no Seraph.glb + flat ground, needs probe_seraph + hand landing on PC) -> to_claude1/CRV17C/RED/R4/i71/

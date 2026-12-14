@@ -1,0 +1,56 @@
+diff --git a/data/v66/bfflight.json b/data/v66/bfflight.json
+index 0bb6af3b..1a36e1e7 100644
+--- a/data/v66/bfflight.json
++++ b/data/v66/bfflight.json
+@@ -22,7 +22,7 @@
+     "bfdoorseat_v66": true,
+     "bfdoorpilot_v66": true,
+     "bfwalkinpilot_v66": true,
+-    "bfland_terrain_v66": false,
++    "bfland_terrain_v66": true,
+     "bframpfit_v66": false,
+     "bfmantle_v66": false,
+     "jetstall_v66": true,
+@@ -476,6 +476,7 @@
+     "land": {
+       "spread_m": 0.45,
+       "min_normal": 0.9,
++      "_v70_doc": "R4 i71 (14 Dec 2026, playtest #71 Seraph lift-off and landing in the desert): bfland_terrain_v66 default ON (was false since 30 Nov; L0 SERAPHDIAG 1 Dec: the Seraph refused its own desert pad, feet spread / craftproxy stand-in boxes). Env REACH_BFLAND_V70=off (PLAY_SAFE) or REACH_BFLAND_TERRAIN_V66=off = the old 0.15 m / 0.98 / 0.48 m rule and the controller's pose_clear. Landing rule only, no flight assist.",
+       "_doc": "bfland_terrain_v66: the jet landing rule on the desert's ground (a craft the desert placed: desrise_v66 / craftproxy_v66 mark): feet up to spread_m apart, ground up to normal.y min_normal, gear ray 0.26 + spread_m + 0.05. Off / hangar: 0.15 m, 0.98, 0.48 m. Landing rule only, no flight assist."
+     },
+     "mantle": {
+diff --git a/fps/v66/bfflight/land.gd b/fps/v66/bfflight/land.gd
+index 3fe2ad8c..4e71f130 100644
+--- a/fps/v66/bfflight/land.gd
++++ b/fps/v66/bfflight/land.gd
+@@ -19,7 +19,7 @@ static func _cfg() -> Dictionary:
+ 
+ 
+ static func applies(c) -> bool:
+-	if not L.flag("bfland_terrain_v66") or L.control == "land_strict" or c == null:
++	if not L.flag("bfland_terrain_v66") or OS.get_environment("REACH_BFLAND_V70").to_lower() == "off" or L.control == "land_strict" or c == null:   # R4 i71 (V70): data default ON; REACH_BFLAND_V70=off = the old rule (PLAY_SAFE)
+ 		return false
+ 	return (c as Object).has_meta("desrise_v66") or (c as Object).has_meta("craftproxy_v66") or (c as Object).has_meta("bfland_terrain_v66")
+ 
+diff --git a/tests/v66bfflight/run_bfflight_tests.gd b/tests/v66bfflight/run_bfflight_tests.gd
+index 1a3b8e03..ff741ab7 100644
+--- a/tests/v66bfflight/run_bfflight_tests.gd
++++ b/tests/v66bfflight/run_bfflight_tests.gd
+@@ -1333,7 +1333,7 @@ func _land_terrain_check() -> void:
+ 	var parks_on: bool = lowest_gap <= float(d_on[2])
+ 	var lands_off: bool = spread_g <= float(d_off[0])
+ 	var src := FileAccess.get_file_as_string("res://fps/actors/dropship/controller.gd")
+-	var hooks: int = src.count("fps/v66/bfflight/land.gd")
++	var hooks: int = src.count("BFLandV66.") if src.contains("BFLandV66 := preload(\"res://fps/v66/bfflight/land.gd\")") else src.count("fps/v66/bfflight/land.gd")   # R4 i71: the hooks call the BFLandV66 const since the controller refactor (the path string is there once)
+ 	_ok("LAND-TERRAIN", lands_on and parks_on and not lands_off and absf(float(d_on[0]) - 0.45) < 0.001 and absf(float(d_on[1]) - 0.9) < 0.001 and h_on == [0.15, 0.98, 0.48] and d_off == [0.15, 0.98, 0.48] and hooks == 4,
+ 		"desert craft, switch on: spread %.2f m, min normal %.2f, gear ray %.2f m; a parking spot with feet %.2f m apart: lands %s, the lowest foot %.2f m over its ground is counted %s; hangar craft %s and switch off %s (bar 0.15 / 0.98 / 0.48: the old rule, which refuses that spot: %s); controller.gd hooks %d (bar 4 with v16b: run tools/patch_bfland_v66.py)" % [d_on[0], d_on[1], d_on[2], spread_g, lands_on, lowest_gap, parks_on, str(h_on), str(d_off), not lands_off, hooks])
+ 
+@@ -1393,7 +1393,7 @@ func _land_hull_check() -> void:
+ 	c.queue_free()
+ 	flr.queue_free()
+ 	var src := FileAccess.get_file_as_string("res://fps/actors/dropship/controller.gd")
+-	var hook: bool = src.contains("land.gd\").hull_clear(self,pose)") and src.contains("bfland_hull")
++	var hook: bool = (src.contains("land.gd\").hull_clear(self,pose)") or src.contains("BFLandV66.hull_clear(self,pose)")) and src.contains("bfland_hull")   # R4 i71: BFLandV66 const form
+ 	_ok("LAND-HULL", on_stand and not on_sunk and blocked_by.begins_with("Gear") and not proxy_stand and not off_stand and hook,
+ 		"switch on, a desert craft on flat ground with a 0.1 m hump under its belly: clear %s (bar true); the old bounding-box stand-in on the same spot: clear %s (bar false); 0.2 m into the ground: clear %s (bar false), blocked by '%s' (bar a Gear piece); switch off: the controller's answer %s (bar false); landing_solution hook %s (bar true: run tools/patch_bfland_v66.py)" % [on_stand, proxy_stand, on_sunk, blocked_by, off_stand, hook])
+ 

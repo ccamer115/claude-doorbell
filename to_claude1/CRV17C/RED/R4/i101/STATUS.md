@@ -1,0 +1,1 @@
+2026-12-14 12:46Z R4 i101 CLOSED-not-reproduced (menu closes by left-click away, row click, Esc, after wheel-zoom, and on 2nd right-click at 75/2560 m; red patch FAILs; old d101 failed only from headless scaling + no squad) -> to_claude1/CRV17C/RED/R4/i101/

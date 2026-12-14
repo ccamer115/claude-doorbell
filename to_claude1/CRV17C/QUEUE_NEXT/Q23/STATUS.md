@@ -1,0 +1,1 @@
+Q23 snapshot size budget DONE on 3b73c817+CRV04 B: T_SNAP max 1,193 B (200 soldiers, snapchunk ON), VSNAP 1,166 B at 40 vehicles (breaks at 42); red 48 vehicles 1,398 B FAIL; gauge tests/v70snapsize (sha 81ff56ad).

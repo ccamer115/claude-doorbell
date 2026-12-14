@@ -1,0 +1,174 @@
+diff --git a/tests/v68pt/d101w.gd b/tests/v68pt/d101w.gd
+new file mode 100644
+index 00000000..84c12735
+--- /dev/null
++++ b/tests/v68pt/d101w.gd
+@@ -0,0 +1,168 @@
++extends SceneTree
++## #101 (Claude1, 5 Dec 2026): does the map's right-click menu close when zoomed close to a craft? Survival game (PLAY.bat env), real input path:
++## M opens the map, the right mouse button on the Drawbridge opens the order menu, then (A) a left click on open ground closes it, (B) a left click on
++## its first row runs that order and closes it, (C) Esc closes it. Setup (not checked): squad alpha is selected, the camera is set over the craft at
++## the closest zoom the map allows (or `d=` m). MENUCLOSE PASS when A, B and C all close the menu. Fiction: a video game.
++const RI := preload("res://tools/realinput/ri.gd")
++var game
++var args := {}
++var sel0: Array = []
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		var kv := String(a).split("=", true, 1)
++		if kv.size() == 2:
++			args[kv[0]] = kv[1]
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(400.0).timeout.connect(func(): print("D101 watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(game.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++
++func _w(p: Vector2) -> Vector2:   # R4 (14 Dec): viewport px -> window px (headless window != 1600x900: events are scaled back by the root's stretch)
++	return root.get_final_transform() * p
++
++
++func _rclick(p: Vector2) -> void:
++	var TMx = load("res://fps/v66/desert/tacmap.gd")
++	TMx.active.tm3d.orders.sel = sel0.duplicate(true)   # R4: the same squad selected before every right-click (a left click on open ground clears it)
++	p = _w(p)
++	RI.look(Vector2(1, 0), p)
++	await RI.frames(self, 2)
++	RI.button(MOUSE_BUTTON_RIGHT, true, p)
++	await RI.frames(self, 3)
++	RI.button(MOUSE_BUTTON_RIGHT, false, p)
++	await RI.frames(self, 4)
++
++
++func _lclick(p: Vector2) -> void:
++	p = _w(p)
++	RI.look(Vector2(1, 0), p)
++	await RI.frames(self, 2)
++	RI.button(MOUSE_BUTTON_LEFT, true, p)
++	await RI.frames(self, 3)
++	RI.button(MOUSE_BUTTON_LEFT, false, p)
++	await RI.frames(self, 4)
++
++
++func _run() -> void:
++	var t0 := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - t0 < 240000:
++		await RI.frames(self, 10)
++	await RI.frames(self, 10)
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("D101 dropin: %s" % await load("res://tests/v67surv/dropin_wait.gd").clear(self, game))
++	await RI.seconds(self, 1.0)
++	await RI.tap(self, KEY_M)
++	await RI.seconds(self, 1.0)
++	var TM = load("res://fps/v66/desert/tacmap.gd")
++	var t3 = TM.active.tm3d if TM.active != null else null
++	if t3 == null or not bool(t3.get("is_open")) or t3.orders == null:
++		print("MENUCLOSE: FAIL the map did not open (t3 %s)" % str(t3 != null))
++		quit(1)
++		return
++	var v: Node3D = null
++	for x in t3._vehicles():
++		if t3._vid(x) == String(args.get("veh", "pelican")):
++			v = x
++	var o = t3.orders
++	var sqid := String(args.get("sq", ""))
++	var have: Array = []
++	for e in o.squads():
++		have.append("%s/%s" % [e.id, e.team])
++		if sqid == "" and String(e.team) == "unsc":
++			sqid = String(e.id)
++	var dev_used := false
++	if sqid == "" and String(game.possession.mode) != "DEV":
++		game.possession.toggle_dev()   # R4: the cloud survival has no UNSC squad: dev mode + the craft selected gives a drop-down too (Move here / Teleport ...)
++		dev_used = true
++		await RI.seconds(self, 0.5)
++	print("D101 squads on the map: %s; using %s; dev mode switched on %s (%s)" % [str(have), sqid, str(dev_used), String(game.possession.mode)])
++	o.sel = [{"k": "sq", "id": sqid}] if sqid != "" else [{"k": "veh", "n": v, "side": "unsc"}]
++	sel0 = o.sel.duplicate(true)
++	var dmin := float(t3.V.get("cam_min_m", 180.0))
++	var dd := float(args.get("d", str(dmin)))
++	for c in [t3.cam_c, t3.cam_t]:
++		c.x = v.global_position.x
++		c.z = v.global_position.z
++		c.d = dd
++	await RI.seconds(self, 1.0)
++	for it in 4:   # centre the craft: move the camera by what lies under the screen centre
++		var gc: Vector2 = t3._ground((t3.overlay.size * 0.5))
++		if gc == Vector2.INF:
++			break
++		for c in [t3.cam_c, t3.cam_t]:
++			c.x = float(c.x) + (v.global_position.x - gc.x)
++			c.z = float(c.z) + (v.global_position.z - gc.y)
++		await RI.seconds(self, 0.5)
++	var sp := Vector2.INF
++	for e in o.veh_cache:   # where the map draws the craft (its map space has the terrain exaggerated)
++		if e.n == v:
++			sp = e.screen
++	if sp == Vector2.INF or sp.x < 0 or sp.y < 0 or sp.x > t3.overlay.size.x or sp.y > t3.overlay.size.y:
++		print("MENUCLOSE: FAIL setup: the craft is not on screen (%s)" % str(sp))
++		quit(1)
++		return
++	print("D101 zoom %.0f m (floor %.0f) craft on screen at %s; under it: %s" % [float(t3.cam_c.d), dmin, str(sp.round()), str(o.pick(sp).keys())])
++	if sqid == "":   # no squad: the craft is selected, the menu opens on open ground beside it
++		sp = sp + Vector2(220, -120)
++		print("D101 no squad: craft selected, right-click on open ground at %s; under it: %s" % [str(sp), str(o.pick(sp).keys())])
++	var res := {}
++	# A: open, then a left click on open ground away from the menu
++	await _rclick(sp)
++	var opened: bool = not (o.menu as Dictionary).is_empty()
++	var labels: Array = []
++	if opened:
++		for it in o.menu.items:
++			labels.append(String(it.label))
++	print("D101 menu after right-click: %s %s; order log %d %s; mouse_at %s overlay %s; last at %s" % [str(opened), str(labels), o.orders_log.size(), str(o.orders_log.back().get("what", "") if not o.orders_log.is_empty() else ""), str(t3.mouse_at), str(t3.overlay.size), str(o.orders_log.back().get("at", "") if not o.orders_log.is_empty() else "")])
++	var far := Vector2(clampf(sp.x - 380.0, 20.0, 1260.0), clampf(sp.y + 250.0, 20.0, 700.0))
++	await _lclick(far)
++	res.A = opened and (o.menu as Dictionary).is_empty()
++	# B: open, then the first row
++	await _rclick(sp)
++	await RI.frames(self, 3)
++	var n_log: int = o.orders_log.size()
++	o.toast = ""
++	var rects: Array = (o.menu.get("rects", []) as Array) if not (o.menu as Dictionary).is_empty() else []
++	if not rects.is_empty():
++		await _lclick((rects[1 if sqid == "" else 0] as Rect2).get_center())   # R4: no squad -> row 2 (Teleport here (dev), logged); a craft with no crew logs no DRIVE
++	res.B = not rects.is_empty() and (o.menu as Dictionary).is_empty() and (o.orders_log.size() > n_log or String(o.toast) != "")   # R4: the row ran (an order logged, or its line shown: the dev teleport logs none)
++	print("D101 B: rects %d, order log %d -> %d, menu closed %s, line '%s'" % [rects.size(), n_log, o.orders_log.size(), str((o.menu as Dictionary).is_empty()), String(o.toast)])
++	# C: open, then Esc
++	await _rclick(sp)
++	var opened_c: bool = not (o.menu as Dictionary).is_empty()
++	await RI.tap(self, KEY_ESCAPE)
++	await RI.frames(self, 3)
++	res.C = opened_c and (o.menu as Dictionary).is_empty() and bool(t3.get("is_open"))
++	# D: open, wheel-zoom in and out at the pointer (map zoom), then a left click away
++	await _rclick(sp)
++	var opened_d: bool = not (o.menu as Dictionary).is_empty()
++	for wb in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
++		RI.button(wb, true, _w(sp))
++		await RI.frames(self, 2)
++		RI.button(wb, false, _w(sp))
++		await RI.frames(self, 2)
++	var after_wheel: bool = not (o.menu as Dictionary).is_empty()
++	await _lclick(far)
++	res.D = opened_d and (o.menu as Dictionary).is_empty()
++	# E: open, then a second right-click on open ground (a new order / menu replaces the old one)
++	await _rclick(sp)
++	var opened_e: bool = not (o.menu as Dictionary).is_empty()
++	var it_e: Array = (o.menu.items as Array) if opened_e else []
++	await _rclick(far)
++	res.E = opened_e and ((o.menu as Dictionary).is_empty() or (o.menu.items as Array) != it_e)
++	print("D101 D: opened %s, still open after wheel %s; E: opened %s, after 2nd right-click %s" % [str(opened_d), str(after_wheel), str(opened_e), str(o.menu.keys() if not (o.menu as Dictionary).is_empty() else "closed")])
++	var ok: bool = res.A and res.B and res.C and res.D and res.E
++	print("MENUCLOSE: %s %s at %.0f m (rule: a left click away, a click on a row and Esc each close the menu; Esc leaves the map open)" % ["PASS" if ok else "FAIL", str(res), float(t3.cam_c.d)])
++	quit(0 if (ok) else 1)   # CRV17C G2: a FAIL verdict exits 1 (was quit(0): FAIL printed, exit 0)

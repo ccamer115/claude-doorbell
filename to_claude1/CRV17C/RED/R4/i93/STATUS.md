@@ -1,0 +1,1 @@
+2026-12-14 12:49Z R4 i93 BLOCKED-needs PC (cause = old linear COLOR_0 double-decoded by gl_compat; fix = J-84 GLB 7fdb73af + pelsitepaint ON; cloud render J-84 0.245 vs old-encoding 0.087, PEL93 PASS; PC must certutil the air01_r4 GLB + run PEL93) -> to_claude1/CRV17C/RED/R4/i93/

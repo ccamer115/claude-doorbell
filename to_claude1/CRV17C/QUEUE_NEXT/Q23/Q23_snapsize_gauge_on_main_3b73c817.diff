@@ -1,0 +1,56 @@
+diff --git a/tests/v70snapsize/g_snapsize.gd b/tests/v70snapsize/g_snapsize.gd
+new file mode 100644
+index 00000000..ee5d665c
+--- /dev/null
++++ b/tests/v70snapsize/g_snapsize.gd
+@@ -0,0 +1,50 @@
++## V70 SNAPSIZE gauge (QUEUE_NEXT Q23: sync-snapshot size budget). Run: godot --headless --path . -s res://tests/v70snapsize/g_snapsize.gd [-- vehicles=<n>]
++## Budget: no snapshot datagram above 1,200 B (one ENet piece; a bigger unreliable packet is lost whole when any piece is).
++##   T_SNAP (soldiers / things) after snapchunk_v70: measured by tests/v70snapchunk/g_snapchunk.gd at 200 soldiers (a superset of 100); run it next to this.
++##   VSNAP (vehicles, vehnet.gd T_VSNAP 29, not chunked): this gauge builds the host's own datagram the way vehnet's host send does (header u8 type +
++##   u32 ms + u8 count, then per vehicle u16 index + u8 flags + the REAL vehnet._put_state), worst case: every vehicle moving (none skipped by the
++##   keepalive), every flag bit set, far coordinates, full velocities.
++##   VS1  40 vehicles (Q23's worst case): datagram <= 1,200 B
++##   VS2  the row size the real _put_state writes = 26 B (so a row is 29 B, as CRV04 B read from the code)
++##   VS3  headroom: the most vehicles that still fit one piece (printed; pass when >= 40)
++## Red: -- vehicles=48 (more vehicles than a piece holds): VS1 FAIL. Fiction: a video game.
++extends SceneTree
++
++const VN := preload("res://fps/v67/vehnet/vehnet.gd")
++
++
++func _dgram(n: int) -> PackedByteArray:
++	var b := StreamPeerBuffer.new()
++	b.put_u8(VN.T_VSNAP)
++	b.put_u32(4294967295)
++	b.put_u8(mini(n, 255))
++	for k in mini(n, 255):
++		b.put_u16(65535)
++		b.put_u8(255)
++		var q := Quaternion(Vector3(0.3, 0.9, 0.1).normalized(), 2.2)
++		VN._put_state(b, Vector3(-5999.9, 812.5, 5999.9), q, Vector3(-243.0, 88.0, 199.0))
++	return b.data_array
++
++
++func _initialize() -> void:
++	var n := 40
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("vehicles="):
++			n = int(a.substr(9))
++	var rows := {}
++	var by := _dgram(n).size()
++	rows["VS1 VSNAP"] = [by <= 1200, "%d vehicles, worst case: %d B (<= 1200)" % [n, by]]
++	var b := StreamPeerBuffer.new()
++	VN._put_state(b, Vector3.ONE, Quaternion.IDENTITY, Vector3.ONE)
++	rows["VS2 ROW"] = [b.data_array.size() == 26, "_put_state writes %d B (row %d B with index + flags)" % [b.data_array.size(), b.data_array.size() + 3]]
++	var most := 0
++	while _dgram(most + 1).size() <= 1200 and most < 255:
++		most += 1
++	rows["VS3 HEADROOM"] = [most >= 40, "most vehicles in one piece: %d (want >= 40; header 6 B)" % most]
++	var bad := 0
++	for k in rows:
++		print("SNAPSIZE %s %s  %s" % [k, "ok" if rows[k][0] else "FAIL", rows[k][1]])
++		if not rows[k][0]:
++			bad += 1
++	print("SNAPSIZE %s bad=%d" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)

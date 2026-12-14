@@ -1,0 +1,1 @@
+Q22 Spirit of Fire hook audit DONE (propose only) on 3b73c817: 8 switches (1 demo-live: desert_nospirit_v70; 6 ON with stale OFF arms = post-demo fold candidates; squad_spirit_v58 OFF, Tests-page only), 11 old SoF interior rounds flagged for tidy-up; nothing changed.

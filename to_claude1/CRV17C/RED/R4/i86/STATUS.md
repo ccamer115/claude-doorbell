@@ -1,0 +1,1 @@
+2026-12-14 13:25Z R4 i86 CLOSED-already-landed (two-writer model jitter fixed by tiltinterp_v66+tiltcap_v66 default ON: hawk drawn jitter p95 0.08 cm hover / 0.22 cm flight vs raw 31/132 cm, MODEL 0.0 cm; red TILTINTERP off 40.7-95.9 cm FAIL; nose-down 'stick' = hoverweight momentum per Costa 10 Dec, no bounce) -> to_claude1/CRV17C/RED/R4/i86/

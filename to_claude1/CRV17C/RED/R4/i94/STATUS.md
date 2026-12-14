@@ -1,0 +1,1 @@
+2026-12-14 12:48Z R4 i94 BLOCKED-needs PC (fix pelsitepaint_v66 ON on main, PEL93 PASS/red FAIL in cloud with pkg GLBs; no real missing textures; PC must confirm recoloured GLBs folded: apply93 --dry = 'already' + PEL93 PASS) -> to_claude1/CRV17C/RED/R4/i94/

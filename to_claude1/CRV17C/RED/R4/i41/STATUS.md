@@ -1,0 +1,1 @@
+2026-12-14 12:50Z R4 i41 BLOCKED-needs Costa (#41 grab lift + hitbox: gravlift_v66/beetlefit_v66 built but OFF on main, BF-T failing; superseded by Claude1 1 Dec downed-only boarding (titanbeetle_board_v66, never built): close-as-superseded or ship after PC probe_gl/beetletop rows; cloud lacks Beetle glb) -> to_claude1/CRV17C/RED/R4/i41/
