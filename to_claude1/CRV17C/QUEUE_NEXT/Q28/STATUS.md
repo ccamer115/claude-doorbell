@@ -2,3 +2,7 @@
 2026-12-14 15:03Z Q28 n57 DONE (death camera replayed the death tick's land/gear_creak/step 60x/s from stale controller flags, + shield-hit rips on corpse; fixed deathsnd_v70, gauge ON PASS / OFF red FAIL 3 rows; PC listen owed) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/n57/
 2026-12-14 13:35Z Q28 n37 CLOSED-already-landed (V cycle fixed by drbc12pit_v70 since cb14c736; cloud gauge ON THIRD/NEW alternation PASS, red pit=off reproduces Costa's EYE-OLD-THIRD-OLD; glass bar half = model lane, not done; PC owed: REACH_DRBC12_V69=on row) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/n37/
 2026-12-14 15:55Z Q28 DONE (n60 basegunsnd_v70 ON, n57 deathsnd_v70 ON, n37 already landed; all re-checked on fec5a422) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/
+2026-12-14 15:59Z Q28 n61 CLOSED-already-landed (tortfix_v70 ON on fec5a422 also covers n62/n75; n58/n64/n65/n69 landed via MON_4; probe owed on PC, no Elephant glb in cloud) -> Q28/n61/n61.md
+2026-12-14 16:01Z Q28 n49 CLOSED-already-landed (engoff_v70 + engoffsand_v70 ON on fec5a422, g19fix_10; PC Ctrl-ring row owed) ; n47 claimed
+2026-12-14 16:03Z Q28 n47 CLOSED-already-landed (padseam_v70 ON, MON_5; n54/n59/n71 also landed there); n50 claimed (dbmissilefx_v70)
+2026-12-14 16:09Z Q28 n50 DONE (dbmissilefx_v70 ON: vulguns missiles get vehsweep exhaust/light/puff trail + path streak, trail fades after hit; gauge 5/5, red off FAIL 4, boot_world identical; PLAY_SAFE set "REACH_DBMISSILEFX_V70=off") -> Q28/n50/

@@ -1,0 +1,611 @@
+diff --git a/ci/verify.sh b/ci/verify.sh
+index b4b13255..d926989a 100644
+--- a/ci/verify.sh
++++ b/ci/verify.sh
+@@ -12535,7 +12535,7 @@ REACH_PATH_BUDGET_COUNT_ONLY=on REACH_KEREL_R2_V62=on REACH_KEREL_FLOOR_V62=on R
+ REACH_PATH_BUDGET_COUNT_ONLY=on REACH_KEREL_R2_V62=on REACH_KEREL_FLOOR_V62=on REACH_KEREL_GARRISON_V62=on REACH_ALARM_V63=on REACH_HEARING_V63=on REACH_ALARMONE_CONTROL=target REACH_SETTINGS_DIR="$(_v65set NOBLIND-FIGHT-TARGET)" check "NOBLIND-FIGHT-TARGET  V65 R7WAVE control: circles made targets must read red" "NOBLIND-FIGHT: FAIL" --fixed-fps 60 --script res://tests/v63/alarm/test_alarm.gd -- --ship=kerel --secs=150 --judge=NOBLIND-FIGHT
+ REACH_PATH_BUDGET_COUNT_ONLY=on REACH_SOF_R7_V61=on REACH_ALARM_SHIPS_V63=kerel,r7 REACH_ALARM_V63=on REACH_HEARING_V63=on REACH_SETTINGS_DIR="$(_v65set ONESTORE-R7)" check "ONESTORE-R7  V65 R7WAVE one contact store on r7" "ONESTORE: PASS" --fixed-fps 60 --script res://tests/v63/alarm/test_alarm.gd -- --scenario=merge02_reach --ship=r7 --secs=120 --judge=ONESTORE,NOBLIND-FIGHT
+ # V65 R7WAVE END
+-# V65 LOD (S-2026-11-25-V65, fold helper LOD). meshlod_v65 ON (visibility ranges), simlod_v65 OFF (data/v65/lod/lod.json). Needles NAME: PASS (gx_check wants "NAME: PASS all": the tools print that). SIMLOD-SAME is full-tier only.
++# V65 LOD (S-2026-11-25-V65, fold helper LOD). meshlod_v65 ON (visibility ranges; data/v65/lod/lod.json). simlod_v65 arm removed 14 Dec 2026 (SIMLOD-BIAS FAIL) with its SIMLOD-SAME rows. Needles NAME: PASS (gx_check wants "NAME: PASS all": the tools print that).
+ # V65 VEHC fold: the N21 fixtures (tests/v65/lod/n21/, 58 MB) are removed (Rule 7); LODTRIS and LODPOP read the installed N21 packages under assets/official/<UNSC|Covenant>/vehicles/n21_final_2026-11-24/ and data/v65/lod/lod.json vehicle_models lists them.
+ REACH_SETTINGS_DIR="$(_v65set LODTRIS)" gx_check "LODTRIS" "V65 LOD 100 N21 vehicles: auto mesh LOD on import, fewer triangles far, live ranges at 8 km, never more" "LODTRIS: PASS" res://tests/v65/lod/lod_count.gd
+ REACH_SETTINGS_DIR="$(_v65set LODTRIS-NOLOD)" gx_selftest "LODTRIS-NOLOD" "LOD off in the on arm" res://tests/v65/lod/lod_count.gd --control=nolod
+@@ -12545,9 +12545,6 @@ REACH_SETTINGS_DIR="$(_v65set LODPOP-CAP)" gx_selftest "LODPOP-CAP" "the old 200
+ REACH_SETTINGS_DIR="$(_v65set MESHLOD-WORLD)" check "MESHLOD-WORLD  V65 LOD every craft the hangar world builds carries the rule's exact ranges (12 vehicles, seraph pods included)" "MESHLOD-WORLD: PASS" --script res://tests/v65/lod/meshlod_world.gd
+ REACH_SETTINGS_DIR="$(_v65set MESHLOD-WORLD-OFF)" selftest_arm "MESHLOD-WORLD-OFF" "meshlod_v65 off" res://tests/v65/lod/meshlod_world.gd --control=off "RANGED"
+ REACH_SETTINGS_DIR="$(_v65set MESHLOD-WORLD-HALF)" selftest_arm "MESHLOD-WORLD-HALF" "parts hide while the vehicle is still 8 px" res://tests/v65/lod/meshlod_world.gd --control=half "RANGED"
+-check_py "SIMLOD-SAME  V65 LOD simlod on: two same-seed hangar fights identical every second; on with all near = off (FULL TIER, ~25 min)" "SIMLOD-SAME: PASS" tests/v65/lod/simlod_same.py
+-selftest_py "SIMLOD-SAME-DESYNC" "the near/far test flips on the wall clock" tests/v65/lod/simlod_same.py --control=desync
+-# SIMLOD-BIAS (python tests/v65/lod/simlod_same.py --mode=bias, ~2.5 h) is the simlod ON-decision gauge, FULL TIER BY HAND, not a row: it reads FAIL on V65 data (simlod_v65 ships OFF, G-V65-LOD-3).
+ # V65 LOD END
+ # V65 VFX2 (S-2026-11-25-V65, fold helper VFX2). WFX-01 Phase 2 Stage 2 vehicle weapon FX, switch vfx2_v65 ON, packages in the top-level wfx01/. Needles NAME: PASS; each control must go red on its named check arm.
+ # SCORPTAIL (V64 WFX, above) now runs with REACH_VFX2_V65=off: with the switch ON the package plays the Scorpion's fire cue itself and the gauge's veh.sound_plays count (V64's report path) drops, by design. SCORP-TAIL (coax rounds >= 6) is PRE-EXISTING and load-sensitive (lane: base tree 3 rounds, off 2, V64 3/6 on a loaded PC); read it only in a quiet window or at --fixed-fps 60.
+diff --git a/data/v65/lod/lod.json b/data/v65/lod/lod.json
+index 14da0629..14606fe7 100644
+--- a/data/v65/lod/lod.json
++++ b/data/v65/lod/lod.json
+@@ -1,15 +1,9 @@
+ {
+- "_comment": "V65 lane LOD (S-2026-11-25-V65; Costa approved lane 2 on 25 Nov: 'Godot LODs + 100-vehicle triangle/draw-call check + no player nearby simulation LOD'). Read only by fps/v65/lod/loader.gd. Env REACH_SIMLOD_V65=on|off and REACH_MESHLOD_V65=on|off override the flags. Both off = the V64 tree exactly. Numbers marked GUESS are D-V65-LOD-n (HANDBACK.md), mirrored in TUNING.md by the lead. Fiction (a video game).",
++ "_comment": "V65 lane LOD (S-2026-11-25-V65; Costa approved lane 2 on 25 Nov: 'Godot LODs + 100-vehicle triangle/draw-call check + no player nearby simulation LOD'). Read only by fps/v65/lod/loader.gd. Env REACH_MESHLOD_V65=on|off overrides the flag. simlod_v65 arm removed 14 Dec 2026 (SIMLOD-BIAS FAIL: slower far thinking favoured the attacked side, Covenant alive +2.2 vs band 1.98; Claude1 ruling 15:58Z). Numbers marked GUESS are D-V65-LOD-n (HANDBACK.md), mirrored in TUNING.md by the lead. Fiction (a video game).",
+  "flags": {
+-  "simlod_v65": false,
+   "meshlod_v65": true
+  },
+  "values": {
+-  "_simlod": "simlod_v65 (OFF: SIMLOD-BIAS FAIL, D-V65-LOD-5): every soldier (both sides, on foot when include_foot) and every crewed vehicle farther than r_m from every player thinks think_mult times less often (out again at r_m - hysteresis_m). Steering, guns, aim, firing, physics and hits stay per tick. 10 seeds, everyone far vs off: Covenant alive +2.2 (band 1.98 from a one-tick phase control): slower thinking favours the side being attacked. GUESS D-V65-LOD-1: r_m 80. GUESS D-V65-LOD-2: think_mult 3.",
+-  "r_m": 80.0,
+-  "hysteresis_m": 10.0,
+-  "think_mult": 3.0,
+-  "include_foot": true,
+   "_meshlod": "meshlod_v65 (fix round after CHK-LOD card 1): visibility ranges judged by the WHOLE vehicle's silhouette, never a part alone. Every part but the hull hides only once the whole vehicle is under px_cluster_min pixels long; the hull once it is under px_vehicle_min; on a ref_screen_h tall screen at the narrowest view the player has (data/v58/aim.json zoom_fov_min, the turret zoom, read through fps/v58/loader.gd; ref_fov_deg below is only the fallback). Gauged by LODPOP (pixel loss through that zoom, bar 6 px). GUESS D-V65-LOD-4: px_cluster_min 3 (4 lost 7 px on the B9 Scorpion in LODPOP's first run, over its 6 px bar), px_vehicle_min 1.5, margin_frac 0.1 (hysteresis band; no fade: gl_compatibility). max_range_m: a rule distance past it means NO range (never hidden), never a clamp (CHK2-LOD R1). Mesh LOD itself (triangles) is Godot's import-time auto LOD: meshes/generate_lods=true in every vehicle .glb.import (LODTRIS checks the files below).",
+   "ref_screen_h": 1440.0,
+   "ref_fov_deg": 12.0,
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5da7d212..cf795e8a 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -7089,15 +7089,6 @@
+     "data/v64/detfix.json"
+    ]
+   },
+-  "simlod_v65": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 65,
+-   "default": false,
+-   "expires": 68,
+-   "files": [
+-    "data/v65/lod/lod.json"
+-   ]
+-  },
+   "sins_models_v572": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 57,
+diff --git a/fps/merge02/brain.gd b/fps/merge02/brain.gd
+index 488de171..6a87b74c 100644
+--- a/fps/merge02/brain.gd
++++ b/fps/merge02/brain.gd
+@@ -31,7 +31,6 @@ const UnwedgeV59 := preload("res://fps/v59/squadmind/unwedge.gd")   # V59 L3 (un
+ const SquadMindV59 := preload("res://fps/v59/squadmind/mind.gd")   # V59 L3 (squadmind_v59)
+ const G60 := preload("res://fps/v60/squad/loader.gd")   # V60 SQUAD (navguard_v60): the path budget
+ const LadderV63 := preload("res://fps/v63/ai/ladder.gd")   # V63 CONTRACT: the soldier-AI lanes' one plug (all flags off = unchanged)
+-const SimLodV65 := preload("res://fps/v65/lod/simlod.gd")   # V65 LOD (simlod_v65)
+ const AggroV66 := preload("res://fps/v66/aggro/aggro.gd")   # J-96 AGGRO (aggro_v66, #50/#55): all flags off = unchanged
+ const AmalAirV68 := preload("res://fps/v68/amalair/amalair.gd")   # V68 AMALAIR (amalair_v68): sky sight, 3D lead, air range, no chase (off: unchanged)
+ var wait_v60 := 0                  ## V60 SQUAD (navguard_v60): ticks this soldier's route has waited for the path budget
+@@ -445,7 +444,6 @@ func update(dt: float) -> void:
+ 		else:
+ 			think_t = 1.0 / float(ai.think_hz)
+ 			_think(now)
+-			think_t = SimLodV65.think(self, think_t)   # V65 LOD (simlod_v65): a far vehicle's crew thinks less often
+ 			think_t = Brains.far_think(d, s, think_t)   # CPPSOLDIER farthink_v66: no enemy within farthink_m: think once a second
+ 			last_think = now
+ 	_act(dt, now)
+diff --git a/fps/v58/crew_v58.gd b/fps/v58/crew_v58.gd
+index 9c71f4e9..421b23aa 100644
+--- a/fps/v58/crew_v58.gd
++++ b/fps/v58/crew_v58.gd
+@@ -31,7 +31,6 @@ const SeatDoor := preload("res://fps/v59/seatdoor/door.gd")   # V59 SEATDOOR (se
+ const ShellV61 := preload("res://fps/v61/veh/shell.gd")   # V61 VEH (wraithaoe_v61)
+ const TurretBodyV61 := preload("res://fps/v61/veh/turretbody.gd")   # V61 VEH (turretbody_v61, P60-5): the Marine at the turret turns with it
+ const DetV63 := preload("res://fps/v63/determ/loader.gd")   # V63 DETERM (ridedraw_v63)
+-const SimLodV65 := preload("res://fps/v65/lod/simlod.gd")   # V65 LOD (simlod_v65)
+ const Crew76V67 := preload("res://fps/v67/crew76/crew76.gd")   # V67 CREW76 (crew76_v67, #76): a package vehicle reads its tables_from crew rows; a Marine in the Bighorn's hatch seat rides inside (off: every call hands back what it got)
+ const MoveNoise := preload("res://fps/v67/movenoise/movenoise.gd")   # V67S4b NOISE (movenoise_v67)
+ const TankFollow := preload("res://fps/v68/tankfollow/tankfollow.gd")   # V68 TANKFOLLOW (tankfollow_v68): AI hulls follow their orders without stalling (off: every call hands back what it got)
+@@ -690,7 +689,7 @@ func tick(dt: float) -> void:
+ 		c.last_pos = v.global_position
+ 		c.think_t = float(c.think_t) - dt
+ 		if float(c.think_t) <= 0.0:
+-			c.think_t = SimLodV65.crew_think(self, c, float(cv("think_s", 0.25)))   # V65 LOD (simlod_v65; off = float(cv("think_s", 0.25)))
++			c.think_t = float(cv("think_s", 0.25))   # V65 LOD simlod_v65 arm removed 14 Dec 2026 (SIMLOD-BIAS FAIL; Claude1 ruling 15:58Z)
+ 			_think(c)
+ 		_steer(c, dt)
+ 		_gun(c, dt)
+diff --git a/fps/v65/lod/loader.gd b/fps/v65/lod/loader.gd
+index 229d1b7e..351a4c48 100644
+--- a/fps/v65/lod/loader.gd
++++ b/fps/v65/lod/loader.gd
+@@ -1,6 +1,5 @@
+ ## V65 lane LOD (S-2026-11-25-V65): the one reader of data/v65/lod/lod.json. Everything here is fiction (a video game).
+ ## flag(name): env REACH_<NAME>=off|on (upper case), else the flag in the file, default OFF when the file or the flag is missing.
+-##   simlod_v65   vehicles and their crews far from every player think at a coarser rate (fps/v65/lod/simlod.gd)
+ ##   meshlod_v65  visibility ranges (per part and whole vehicle) from data on vehicle models (fps/v65/lod/meshlod.gd)
+ extends RefCounted
+ 
+@@ -41,8 +40,6 @@ static func flag(name: String) -> bool:
+ 	return v
+ 
+ 
+-static func on() -> bool:
+-	return flag("simlod_v65")
+ 
+ 
+ static func value(key: String, d: Variant) -> Variant:
+diff --git a/fps/v65/lod/simlod.gd b/fps/v65/lod/simlod.gd
+deleted file mode 100644
+index 053eaba8..00000000
+--- a/fps/v65/lod/simlod.gd
++++ /dev/null
+@@ -1,117 +0,0 @@
+-## V65 lane LOD (S-2026-11-25-V65; Costa 25 Nov: "'no player nearby' simulation LOD"). Everything here is fiction (a video game).
+-## simlod_v65 (data/v65/lod/lod.json via fps/v65/lod/loader.gd; env REACH_SIMLOD_V65=on|off):
+-##   a crewed vehicle (CrewV58's crew think: route, standoff, target pick) and the soldiers riding its seats (their brain's think: sense, choose a
+-##   target, decide) think `think_mult` times less often while they are farther than `r_m` from every player. Everything that runs per tick is
+-##   untouched: the vehicle's steering and gun (_steer, _gun), the soldiers' act step (aim, fire, move), physics, hits, damage.
+-## Determinism (load-bearing): the near/far test reads only sim positions (the player body, or the vehicle the player sits in; the crew vehicle's
+-##   body), is taken only at think time (so it is part of the fixed tick order), keeps its state on the unit (hysteresis), and never reads the camera,
+-##   the frustum, the wall clock or Godot's global RNG. Same seed + same player inputs = same fight, with it on.
+-## No player body at all (a bare director with no game): everyone counts as near (full rate). GUESS D-V65-LOD-3.
+-## include_foot (true since the CHK-LOD fix round, card 3): soldiers on foot far from every player thin out too, on BOTH sides alike: never one side only.
+-## Hooks (marked # V65 LOD): fps/merge02/brain.gd (update: after _think) and fps/v58/crew_v58.gd (tick: the crew think timer).
+-extends RefCounted
+-
+-const L := preload("res://fps/v65/lod/loader.gd")
+-
+-## Gauge controls only (never set in the game).
+-static var control_phase := false      ## SIMLOD-BIAS chaos control "phase": every soldier's first think after the switch reads it is one tick late (a harmless timing nudge, both sides alike)
+-static var control_desync := false     ## SIMLOD-SAME control "desync": the near/far test also flips on the wall clock (an input outside the sim): two same-seed runs must split
+-## Other players' sim positions (the second seat, a net player): pushed by their owner each tick. Nothing in the tree fills it today (gap row G-V65-LOD-2).
+-static var extra_players: Array = []
+-## Counters (read by the gauges and the cost report).
+-static var stats := {"soldier_full": 0, "soldier_far": 0, "crew_full": 0, "crew_far": 0}
+-
+-static var _cfg_ok := false
+-static var _r := 80.0
+-static var _hyst := 10.0
+-static var _mult := 3.0
+-static var _foot := false
+-
+-
+-static func _cfg() -> void:
+-	if _cfg_ok:
+-		return
+-	_cfg_ok = true
+-	_r = float(L.value("r_m", 80.0))
+-	_hyst = float(L.value("hysteresis_m", 10.0))
+-	_mult = maxf(1.0, float(L.value("think_mult", 3.0)))
+-	_foot = bool(L.value("include_foot", false))
+-
+-
+-static func reset_stats() -> void:
+-	for k in stats.keys():
+-		stats[k] = 0
+-
+-
+-## Sim positions of every player: the player body, or the vehicle the player sits in.
+-static func players(d) -> Array:
+-	var out: Array = []
+-	var g = d.get("game") if d != null else null
+-	if g != null:
+-		var pl = g.get("player")
+-		if pl != null and is_instance_valid(pl):
+-			var p: Vector3 = (pl as Node3D).global_position
+-			var pos = g.get("possession")
+-			if pos != null and String(pos.mode) != "ON_FOOT" and pos.seat != null and is_instance_valid(pos.seat):
+-				p = (pos.seat as Node3D).global_position
+-			out.append(p)
+-	for e in extra_players:
+-		out.append(e)
+-	return out
+-
+-
+-## Far from every player? `was_far` = the unit's state at its last think (hysteresis: in at r_m, out at r_m - hysteresis_m).
+-static func is_far(d, at: Vector3, was_far: bool) -> bool:
+-	_cfg()
+-	var ps := players(d)
+-	if ps.is_empty():
+-		return false
+-	var lim: float = _r - _hyst if was_far else _r
+-	var lim2 := lim * lim
+-	for p in ps:
+-		if (p as Vector3).distance_squared_to(at) <= lim2:
+-			return false
+-	if control_desync and (Time.get_ticks_usec() / 1000) % 2 == 0:
+-		return false
+-	return true
+-
+-
+-## brain.gd hook: `t` = the think interval the brain (and the squad mind) just set; returns it, stretched when the soldier rides a far vehicle.
+-static func think(b, t: float) -> float:
+-	if not L.on():
+-		return t
+-	var s = b.s
+-	if s == null or not (s is Node):
+-		return t
+-	if not _foot and not (s as Node).has_meta("crew_ride_v58"):
+-		return t
+-	if control_phase and not (s as Node).has_meta("simlod_phase_v65"):
+-		(s as Node).set_meta("simlod_phase_v65", true)
+-		return t + 1.0 / 60.0
+-	var at: Vector3 = (s as Node3D).global_position
+-	var ride = (s as Node).get_meta("crew_ride_v58") if (s as Node).has_meta("crew_ride_v58") else null   # V65 lead: no engine ERROR per think on a soldier with no ride (SLODDIAG note); simlod_v65 ships OFF
+-	if ride is Dictionary and ride.get("veh") != null and is_instance_valid(ride.veh):
+-		at = (ride.veh as Node3D).global_position      # a rider is judged by the vehicle body (sim), never by his drawn seat pose
+-	var far := is_far(b.d, at, bool((s as Node).get_meta("simlod_far_v65", false)))
+-	(s as Node).set_meta("simlod_far_v65", far)
+-	if far:
+-		stats.soldier_far = int(stats.soldier_far) + 1
+-		return t * _mult
+-	stats.soldier_full = int(stats.soldier_full) + 1
+-	return t
+-
+-
+-## crew_v58.gd hook: `t` = the crew's think interval (values.crew think_s); returns it, stretched when the vehicle is far from every player.
+-static func crew_think(m, c: Dictionary, t: float) -> float:
+-	if not L.on():
+-		return t
+-	var v = c.get("veh")
+-	if v == null or not is_instance_valid(v):
+-		return t
+-	var far := is_far(m.d, (v as Node3D).global_position, bool(c.get("simlod_far_v65", false)))
+-	c["simlod_far_v65"] = far
+-	if far:
+-		stats.crew_far = int(stats.crew_far) + 1
+-		return t * _mult
+-	stats.crew_full = int(stats.crew_full) + 1
+-	return t
+diff --git a/fps/v65/lod/simlod.gd.uid b/fps/v65/lod/simlod.gd.uid
+deleted file mode 100644
+index 7a20eb11..00000000
+--- a/fps/v65/lod/simlod.gd.uid
++++ /dev/null
+@@ -1 +0,0 @@
+-uid://bo5u0pajaabbe
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index f486418b..69bac753 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -843,8 +843,8 @@ const EXEMPT := [
+ 		"why": "V64 FEEL1, WFX (data/v64/feel/feel.json, hostile.json, wfx.json; read by fps/v64/feel/, client/v64/hostile/loader.gd, fps/v64/wfx/): the unified feel HUD and sounds, hostile red in the commander view (client/v64/hostile/loader.gd: a colour only), vehicle recoil, 3D impacts, sound tails; presentation only, nothing in sim/ reads them (off = V63: REACH_<NAME>=off)"},
+ 	{"keys": ["flyfeel_v65", "hud2_v65"],
+ 		"why": "V65 FLYFEEL, HUD2 (data/v65/flyfeel/profiles.json, data/v65/hud2/hud2.json): the flying feel profile and the second HUD pass; first-person presentation, no sim/ reader, no battle replay runs them (off = V64: REACH_FLYFEEL_V65=off, REACH_HUD2_V65=off)"},
+-	{"keys": ["simlod_v65", "meshlod_v65"],
+-		"why": "V65 LOD (data/v65/lod/lod.json, read by fps/v65/lod/loader.gd): meshlod sets visibility ranges on a vehicle's drawn meshes (the first-person vehicle sites and, as a presentation call only, client/view3d_m01 and client/merge02/wave_view_m02.gd); simlod (ships OFF) thins first-person soldiers' thinking when far from every player. No battle-replay code in sim/ reads either (grep of sim/ for the flag names and the loader: none); off = V64: REACH_MESHLOD_V65=off, REACH_SIMLOD_V65=off"},
++	{"keys": ["meshlod_v65"],
++		"why": "V65 LOD (data/v65/lod/lod.json, read by fps/v65/lod/loader.gd): meshlod sets visibility ranges on a vehicle's drawn meshes (the first-person vehicle sites and, as a presentation call only, client/view3d_m01 and client/merge02/wave_view_m02.gd) (simlod_v65 arm removed 14 Dec 2026). No battle-replay code in sim/ reads it (grep of sim/ for the flag name and the loader: none); off = V64: REACH_MESHLOD_V65=off"},
+ 	{"keys": ["alarmone_v65", "r7wave_v65"],
+ 		"why": "V65 R7WAVE (data/v65/r7wave/alarmone.json, r7wave.json): alarmone puts the alarm circle in the tasked squad's own beliefs (fps/v65/r7wave/alarmone.gd; first-person soldiers only); r7wave_v65 lays a 3 km wave start over the first-person hangar raid's wave table, read only by sim/v65/r7wave/loader.gd and the one hook in sim/merge02/loader.gd _hangar_r7 (the r7 raid, as r7wave_v63 above: no battle replay runs it). Off = V64: REACH_ALARMONE_V65=off, REACH_R7WAVE_V65=off"},
+ 	{"keys": ["veh0_v65"],
+diff --git a/tests/v65/lod/simlod_rec.gd b/tests/v65/lod/simlod_rec.gd
+deleted file mode 100644
+index 5724dc99..00000000
+--- a/tests/v65/lod/simlod_rec.gd
++++ /dev/null
+@@ -1,123 +0,0 @@
+-extends SceneTree
+-## V65 lane LOD, SIMLOD-SAME's recorder (S-2026-11-25-V65). Fiction (a video game).
+-## One hangar fight per process, exactly as CREWFIGHT builds it (tests/v58/test_vehcrew.gd arm crew: R23 + the S5 fight, 12 Marines, the vehicle crews
+-## (CrewV58.spawn_crews), six landed Spirits), SECS of fight at --fixed-fps 60. Reads the game, changes nothing in it except the named fixtures:
+-## the seed, simlod's r_m override (--r=, a data value laid over the file's for this run) and the gauge control (--control=desync).
+-## Every physics tick it folds every soldier's full-precision state (id, position, yaw, hp, shield, alive, brain state, target) and every crew vehicle's
+-## transform into a rolling SHA-1; prints `SL_HASH t=<s> h=<hex>` once a second and `SL_RESULT {...}` at the end (kills per side, alive per side,
+-## crew stats, simlod's think counters), then `SL_VERDICT done`.
+-## Usage: --headless --fixed-fps 60 --script res://tests/v65/lod/simlod_rec.gd -- --seed=301 --secs=60 [--r=25] [--control=desync]
+-const Lib := preload("res://tests/merge02/lib.gd")
+-const Sc := preload("res://tests/merge02/scenarios.gd")
+-const CrewV58 := preload("res://fps/v58/crew_v58.gd")
+-const LL := preload("res://fps/v65/lod/loader.gd")
+-const SL := preload("res://fps/v65/lod/simlod.gd")
+-const Prof := preload("res://fps/v59/squadmind/prof.gd")   # measurement only (times Brain.update; changes nothing)
+-
+-var seed_value := 301
+-var secs := 60.0
+-var r_over := -1.0
+-var control := ""
+-var offstep := 0
+-var anchor := false   ## --anchor: a second player point (SimLod.extra_players, the second-seat slot) fixed where the first crew vehicle starts, so vehicles cross r_m both ways
+-
+-
+-func _initialize() -> void:
+-	for a in OS.get_cmdline_user_args():
+-		var s := String(a)
+-		if s.begins_with("--seed="): seed_value = int(s.trim_prefix("--seed="))
+-		elif s.begins_with("--secs="): secs = float(s.trim_prefix("--secs="))
+-		elif s.begins_with("--r="): r_over = float(s.trim_prefix("--r="))
+-		elif s.begins_with("--control="): control = s.trim_prefix("--control=")
+-		elif s == "--prof": Prof.on = true
+-		elif s == "--anchor": anchor = true
+-	if r_over >= 0.0:
+-		LL.override["r_m"] = r_over
+-	SL.control_desync = control == "desync"
+-	SL.control_phase = control == "phase"
+-	call_deferred("_run")
+-
+-
+-func _process(delta: float) -> bool:
+-	if absf(delta - 1.0 / 60.0) > 1e-6:
+-		offstep += 1
+-	return false
+-
+-
+-func _fold(ctx: HashingContext, d: Node, m) -> void:
+-	var f := PackedFloat64Array()
+-	for s in d.soldiers:
+-		var p: Vector3 = s.global_position
+-		f.append_array([float(s.id), p.x, p.y, p.z, float(s.rotation.y), float(s.hp), float(s.get("shield") if s.get("shield") != null else 0.0), 1.0 if s.alive else 0.0])
+-		var b = s.brain
+-		if b != null:
+-			f.append(float(int(b.target_id)))
+-			f.append(float(String(b.state).hash()))
+-	if m != null:
+-		for c in m.crews:
+-			var v = c.veh
+-			if v != null and is_instance_valid(v):
+-				var t: Transform3D = (v as Node3D).global_transform
+-				f.append_array([t.origin.x, t.origin.y, t.origin.z, t.basis.z.x, t.basis.z.z])
+-	ctx.update(f.to_byte_array())
+-
+-
+-func _run() -> void:
+-	var w: Dictionary = await Lib.world(self, false, false)
+-	var d: Node3D = w.director
+-	await Sc.begin(self, d, seed_value)
+-	d.spawn_friendlies()
+-	var m = CrewV58.of(d)
+-	var crew_made := 0
+-	if m != null:
+-		crew_made = (m.spawn_crews(true) as Array).size()
+-	for i in 6:
+-		d.dev_land_spirit(i, "vc_spirit_%d" % i)
+-	SL.extra_players.clear()
+-	if anchor and m != null and not (m.crews as Array).is_empty():
+-		SL.extra_players.append((m.crews[0].veh as Node3D).global_position)
+-	SL.reset_stats()
+-	var us0 := int(d.stats.get("step_us_sum", 0))
+-	var n0 := int(d.stats.get("step_n", 0))
+-	Prof.brain_us = 0
+-	Prof.brain_n = 0
+-	var pl: Array = SL.players(d)
+-	print("SL_SETUP seed=%d secs=%.0f r=%s control=%s simlod=%s crews=%d players=%s fixed=%s" % [seed_value, secs, str(LL.value("r_m", 80.0)), control if control != "" else "none",
+-		str(LL.flag("simlod_v65")), crew_made, str(pl), "yes" if offstep == 0 else "NO (%d off-steps)" % offstep])
+-	var ctx := HashingContext.new()
+-	ctx.start(HashingContext.HASH_SHA1)
+-	var t_end: float = d.clock + secs
+-	var next_print: float = d.clock + 1.0
+-	var t0: float = d.clock
+-	while d.clock < t_end:
+-		await physics_frame
+-		_fold(ctx, d, m)
+-		if d.clock >= next_print:
+-			next_print += 1.0
+-			var hx := ctx.finish().hex_encode()
+-			print("SL_HASH t=%.0f h=%s" % [d.clock - t0, hx])
+-			ctx = HashingContext.new()
+-			ctx.start(HashingContext.HASH_SHA1)
+-			ctx.update(hx.to_utf8_buffer())
+-	var res := {"kills_unsc": 0, "kills_cov": 0, "alive_unsc": 0, "alive_cov": 0}
+-	for k in d.kills:
+-		var kl = d.by_id.get(int(k[1]))
+-		if kl != null:
+-			res["kills_" + String(kl.team)] = int(res.get("kills_" + String(kl.team), 0)) + 1
+-	for s in d.soldiers:
+-		if s.alive:
+-			res["alive_" + String(s.team)] = int(res.get("alive_" + String(s.team), 0)) + 1
+-	if m != null:
+-		for k in ["boarded", "driven_m", "vehicle_shots", "vehicle_hits", "vehicle_kills", "wrecked"]:
+-			res[k] = m.stats.get(k, 0)
+-	for k in SL.stats.keys():
+-		res[k] = SL.stats[k]
+-	res["offstep"] = offstep
+-	res["step_us"] = int(d.stats.get("step_us_sum", 0)) - us0      # the soldiers' director step (all soldiers, crews, bolts): the sim LOD's saving shows here
+-	res["step_n"] = int(d.stats.get("step_n", 0)) - n0
+-	if Prof.on:
+-		res["brain_us"] = Prof.brain_us
+-		res["brain_n"] = Prof.brain_n
+-	print("SL_RESULT " + JSON.stringify(res))
+-	print("SL_VERDICT done")
+-	quit(0)
+diff --git a/tests/v65/lod/simlod_rec.gd.uid b/tests/v65/lod/simlod_rec.gd.uid
+deleted file mode 100644
+index 87854fe1..00000000
+--- a/tests/v65/lod/simlod_rec.gd.uid
++++ /dev/null
+@@ -1 +0,0 @@
+-uid://duwo7cjkcp7ef
+diff --git a/tests/v65/lod/simlod_same.py b/tests/v65/lod/simlod_same.py
+deleted file mode 100644
+index f2d5e6e1..00000000
+--- a/tests/v65/lod/simlod_same.py
++++ /dev/null
+@@ -1,199 +0,0 @@
+-"""V65 lane LOD gauge SIMLOD-SAME (S-2026-11-25-V65). Fiction: a video game.
+-
+-simlod_v65 ("no player nearby" simulation LOD) must keep the hangar crew fight deterministic. Runs tests/v65/lod/simlod_rec.gd
+-(one CREWFIGHT-style hangar fight per process, --fixed-fps 60, headless, a per-tick rolling SHA-1 of every soldier and crew
+-vehicle printed once a second) in four processes, side by side:
+-  same_a, same_b  simlod ON, r_m = --r (default 25) round a second player point fixed where the first crew vehicle starts (--anchor: the
+-                  harness's player body stands far off at x=749, outside the hangar fight): vehicles cross in and out of range, so both rates run,
+-                  same seed, two processes: every per-second hash must match (and both rates must have run: else blind).
+-  near            simlod ON with r_m = 1e6 (every vehicle near the player): must equal...
+-  off             simlod OFF (REACH_SIMLOD_V65=off): hash for hash (ON + near changes nothing).
+-PASS = both pairs identical. Prints one line: SIMLOD-SAME: PASS|FAIL ... and the log paths.
+-Red control (must read FAIL):
+-  desync   the near/far test also flips on the wall clock in same_a/same_b (an input outside the sim): the pair must split.
+-Outcome report (not a gate; the card's "explain exactly what changes"): --mode=outcome --seeds=301,302,303 runs OFF and ON
+-with r_m = 0 (every crew far: the largest change) per seed and prints the fight results side by side (SIMLOD-OUTCOME lines).
+-Usage (from the lane or build tree's source folder): python tests/v65/lod/simlod_same.py [--seed=301] [--secs=60] [--r=25] [--control=desync] [--reuse]
+-"""
+-import json, os, subprocess, sys
+-
+-
+-def arg(name, default):
+-    for a in sys.argv[1:]:
+-        if a.startswith("--" + name + "="):
+-            return a.split("=", 1)[1]
+-    return default
+-
+-
+-def launch(tag, seed, secs, extra_args, env_extra):
+-    env = dict(os.environ)
+-    env["REACH_SETTINGS_DIR"] = os.path.join(os.getcwd(), "_settings")
+-    env.setdefault("V38_TIMEOUT", "1800")
+-    env.update(env_extra)
+-    cmd = ["bash", "tools/v38_godot.sh", "shared", tag, "--headless", "--fixed-fps", "60", "--script", "res://tests/v65/lod/simlod_rec.gd", "--",
+-           "--seed=" + str(seed), "--secs=" + str(secs)] + extra_args
+-    return subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+-
+-
+-def lines(tag, prefix):
+-    p = os.path.join("logs", tag + ".txt")
+-    if not os.path.exists(p):
+-        return []
+-    with open(p, encoding="utf-8", errors="replace") as f:
+-        return [ln.strip() for ln in f if ln.startswith(prefix)]
+-
+-
+-def check_run(tag):
+-    if not lines(tag, "SL_VERDICT done"):
+-        return "run %s did not finish" % tag
+-    if lines(tag, "SCRIPT ERROR"):
+-        return "run %s has a SCRIPT ERROR: %s" % (tag, lines(tag, "SCRIPT ERROR")[0][:120])
+-    setup = lines(tag, "SL_SETUP")
+-    if not setup or "fixed=yes" not in setup[0]:
+-        return "run %s was not at a fixed 1/60 s step" % tag
+-    return None
+-
+-
+-def result(tag):
+-    r = lines(tag, "SL_RESULT ")
+-    return json.loads(r[-1][len("SL_RESULT "):]) if r else {}
+-
+-
+-def compare(ta, tb):
+-    ha, hb = lines(ta, "SL_HASH"), lines(tb, "SL_HASH")
+-    for i, (a, b) in enumerate(zip(ha, hb)):
+-        if a != b:
+-            return "first split at second %d (%s vs %s)" % (i + 1, a.split("h=")[-1][:10], b.split("h=")[-1][:10])
+-    if len(ha) != len(hb) or not ha:
+-        return "hash counts differ (%d vs %d)" % (len(ha), len(hb))
+-    return None
+-
+-
+-def outcome(seeds, secs, base):
+-    procs, tags = [], []
+-    for s in seeds:
+-        for arm, env, extra in (("off", {"REACH_SIMLOD_V65": "off"}, ["--prof"]), ("far", {"REACH_SIMLOD_V65": "on"}, ["--r=0", "--prof"])):
+-            t = "%s_%s_%s" % (base, arm, s)
+-            tags.append((s, arm, t))
+-            procs.append(launch(t, s, secs, extra, env))
+-    codes = [p.wait() for p in procs]
+-    if 75 in codes:
+-        print("SIMLOD-OUTCOME: NOT RUN (cut for memory, exit 75; requeue)")
+-        return 75
+-    keys = ["kills_unsc", "kills_cov", "alive_unsc", "alive_cov", "boarded", "driven_m", "vehicle_shots", "vehicle_hits", "vehicle_kills", "wrecked",
+-            "soldier_full", "soldier_far", "crew_full", "crew_far", "brain_us", "brain_n"]
+-    for s in seeds:
+-        row = {}
+-        for (ss, arm, t) in tags:
+-            if ss == s:
+-                bad = check_run(t)
+-                row[arm] = ("ERR " + bad) if bad else result(t)
+-        def fmt(r):
+-            if isinstance(r, str):
+-                return r
+-            return " ".join("%s=%s" % (k, (round(r[k]) if isinstance(r.get(k), float) else r.get(k))) for k in keys if k in r)
+-        print("SIMLOD-OUTCOME seed=%s off: %s" % (s, fmt(row.get("off", "missing"))))
+-        print("SIMLOD-OUTCOME seed=%s far: %s" % (s, fmt(row.get("far", "missing"))))
+-    print("SIMLOD-OUTCOME: done (logs/%s_*.txt)" % base)
+-    return 0
+-
+-
+-def bias(seeds, secs, base, jobs):
+-    """SIMLOD-BIAS (CHK-LOD fix round, card 3). Per seed three arms: off; on with r_m 0 (every soldier and crew far: both sides thin out
+-    alike, the largest change); phase (on with everyone near + a one-tick nudge of every soldier's first think: a harmless timing change,
+-    both sides alike: the chaos-only control). For each result metric: d_on = on - off and d_ph = phase - off per seed. The noise bar is
+-    the chaos control's spread: |mean(d_on)| must be <= 2 * sd(d_ph) / sqrt(n) + |mean(d_ph)| for every side's kills and alive (a
+-    two-standard-error band, fixed before the run). PASS = no metric outside its band."""
+-    import statistics as st
+-    arms = (("off", {"REACH_SIMLOD_V65": "off"}, ["--prof"]), ("on", {"REACH_SIMLOD_V65": "on"}, ["--r=0", "--prof"]),
+-            ("ph", {"REACH_SIMLOD_V65": "on"}, ["--r=1000000", "--control=phase", "--prof"]))
+-    todo = [(s, a, e, x) for s in seeds for (a, e, x) in arms]
+-    res = {}
+-    while todo:
+-        batch, todo = todo[:jobs], todo[jobs:]
+-        procs = []
+-        for (s, a, e, x) in batch:
+-            t = "%s_%s_%s" % (base, a, s)
+-            procs.append((s, a, t, launch(t, s, secs, x, e)))
+-        for (s, a, t, p) in procs:
+-            if p.wait() == 75:
+-                print("SIMLOD-BIAS: NOT RUN (cut for memory, exit 75; requeue) logs/%s.txt" % t)
+-                return 75
+-            bad = check_run(t)
+-            if bad:
+-                print("SIMLOD-BIAS: FAIL (%s) logs/%s.txt" % (bad, t))
+-                return 1
+-            res[(s, a)] = result(t)
+-    metrics = ["kills_unsc", "kills_cov", "alive_unsc", "alive_cov"]
+-    for s in seeds:
+-        print("SIMLOD-BIAS seed=%d " % s + " | ".join("%s %s" % (a, " ".join("%s=%s" % (m, res[(s, a)].get(m)) for m in metrics)) for a in ("off", "on", "ph")))
+-    n = len(seeds)
+-    ok = True
+-    for m in metrics:
+-        off = [float(res[(s, "off")].get(m, 0)) for s in seeds]
+-        don = [float(res[(s, "on")].get(m, 0)) - o for s, o in zip(seeds, off)]
+-        dph = [float(res[(s, "ph")].get(m, 0)) - o for s, o in zip(seeds, off)]
+-        band = 2.0 * st.stdev(dph) / n ** 0.5 + abs(st.mean(dph))
+-        inside = abs(st.mean(don)) <= band
+-        ok = ok and inside
+-        print("SIMLOD-BIAS %-10s off mean %.1f sd %.1f | on-off mean %+.2f sd %.2f | phase-off mean %+.2f sd %.2f | band +-%.2f -> %s" % (
+-            m, st.mean(off), st.stdev(off), st.mean(don), st.stdev(don), st.mean(dph), st.stdev(dph), band, "inside" if inside else "OUTSIDE"))
+-    for a in ("off", "on", "ph"):
+-        us = [res[(s, a)].get("step_us", 0) / max(1, res[(s, a)].get("step_n", 1)) for s in seeds]
+-        bu = [res[(s, a)].get("brain_us", 0) / max(1, res[(s, a)].get("step_n", 1)) for s in seeds]
+-        print("SIMLOD-COST arm=%s director step %.0f us/tick (sd %.0f), brain %.0f us/tick (sd %.0f) [indicative: shared PC]" % (a, st.mean(us), st.stdev(us), st.mean(bu), st.stdev(bu)))
+-    print("SIMLOD-BIAS: %s (%d seeds, %s s each; bar = 2 SE of the phase control's spread) logs/%s_*.txt" % ("PASS" if ok else "FAIL", n, secs, base))
+-    return 0 if ok else 1
+-
+-
+-def main():
+-    seed = int(arg("seed", "301"))
+-    secs = arg("secs", "60")
+-    r = arg("r", "25")
+-    control = arg("control", "")
+-    base = arg("tag", "slod")
+-    if arg("mode", "") == "bias":
+-        return bias([int(x) for x in arg("seeds", "301,302,303,304,305,306,307,308,309,310").split(",")], secs, base + "_bias", int(arg("jobs", "8")))
+-    if arg("mode", "") == "outcome":
+-        return outcome([int(x) for x in arg("seeds", "301,302,303").split(",")], secs, base + "_oc")
+-    if control not in ("", "desync"):
+-        print("SIMLOD-SAME: FAIL (unknown control %s)" % control)
+-        return 2
+-    sfx = ("_" + control) if control else ""
+-    arms = [("%s%s_same_a" % (base, sfx), {"REACH_SIMLOD_V65": "on"}, ["--r=" + r, "--anchor"] + (["--control=desync"] if control else [])),
+-            ("%s%s_same_b" % (base, sfx), {"REACH_SIMLOD_V65": "on"}, ["--r=" + r, "--anchor"] + (["--control=desync"] if control else [])),
+-            ("%s%s_near" % (base, sfx), {"REACH_SIMLOD_V65": "on"}, ["--r=1000000"]),
+-            ("%s%s_off" % (base, sfx), {"REACH_SIMLOD_V65": "off"}, [])]
+-    tags = [a[0] for a in arms]
+-    if "--reuse" not in sys.argv:
+-        procs = [launch(t, seed, secs, extra, env) for (t, env, extra) in arms]
+-        codes = [p.wait() for p in procs]
+-        if 75 in codes:
+-            print("SIMLOD-SAME: NOT RUN (cut for memory, exit 75; requeue) " + " ".join("logs/%s.txt" % t for t in tags))
+-            return 75
+-    for t in tags:
+-        bad = check_run(t)
+-        if bad:
+-            print("SIMLOD-SAME: FAIL (%s) logs/%s.txt" % (bad, t))
+-            return 1
+-    ra, rn = result(tags[0]), result(tags[2])
+-    tail = "seed=%d secs=%s r=%s control=%s | same pair: far thinks %s soldier / %s crew, full %s / %s; near arm far thinks %s | %s" % (
+-        seed, secs, r, control or "none", ra.get("soldier_far"), ra.get("crew_far"), ra.get("soldier_full"), ra.get("crew_full"),
+-        int(rn.get("soldier_far", 0)) + int(rn.get("crew_far", 0)), " ".join("logs/%s.txt" % t for t in tags))
+-    if int(ra.get("soldier_far", 0)) + int(ra.get("crew_far", 0)) == 0 or int(ra.get("soldier_full", 0)) + int(ra.get("crew_full", 0)) == 0:
+-        print("SIMLOD-SAME: FAIL (blind: the same-seed pair never ran both rates) " + tail)
+-        return 1
+-    if int(ra.get("vehicle_shots", 0)) < 5:
+-        print("SIMLOD-SAME: FAIL (blind: no vehicle fight, %s rounds) %s" % (ra.get("vehicle_shots"), tail))
+-        return 1
+-    d1 = compare(tags[0], tags[1])
+-    d2 = compare(tags[2], tags[3])
+-    if d1 or d2:
+-        print("SIMLOD-SAME: FAIL (%s%s) %s" % ("same-seed pair: " + d1 if d1 else "", ("; " if d1 and d2 else "") + ("near vs off: " + d2 if d2 else ""), tail))
+-        return 1
+-    print("SIMLOD-SAME: PASS (same seed, simlod on: identical every second; on with every vehicle near = off, hash for hash) " + tail)
+-    return 0
+-
+-
+-if __name__ == "__main__":
+-    sys.exit(main())

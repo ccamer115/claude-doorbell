@@ -1,0 +1,1 @@
+2026-12-14 16:11Z Q28 n68 DONE (rollland_v69 caught a 212 m/s skim as a wheel landing: endless no-damage roll; scrapecrash_v70 refuses fast wheel catches + skid costs hull by speed; gauge 3/3 PASS on, 3/3 FAIL off) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/n68/

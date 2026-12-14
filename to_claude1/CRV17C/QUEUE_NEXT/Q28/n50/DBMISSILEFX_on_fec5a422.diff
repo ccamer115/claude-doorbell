@@ -1,0 +1,489 @@
+diff --git a/data/v70/dbmissilefx.json b/data/v70/dbmissilefx.json
+new file mode 100644
+index 00000000..6dc894ad
+--- /dev/null
++++ b/data/v70/dbmissilefx.json
+@@ -0,0 +1,17 @@
++{
++ "_doc": "V70 DBMISSILEFX (Costa's G19 note n50: the Drawbridge's missiles are not fleshed out). Reader fps/v70/dbmissilefx/dbmissilefx.gd. On: every vulguns missile (Drawbridge roof pair, Trebuchet bay rounds, Vulture drums) gets the vehsweep missile's look: hot exhaust cone, 2.0 / 12 m light a camera-facing puff smoke trail and a smoke streak (a ribbon along the path, up to streak_m behind, widening and fading to the tail), and the trail fades out in place after the hit. Speed, damage and timing unchanged. Env REACH_DBMISSILEFX_V70=on|off wins; PLAY_SAFE sets off. Numbers are Claude's; Costa tunes. Fiction: a video game.",
++ "flags": {
++  "dbmissilefx_v70": true
++ },
++ "values": {
++  "puffs": 120,
++  "trail_s": 2.0,
++  "light_energy": 2.0,
++  "light_range_m": 12.0,
++  "puff_min": 2.4,
++  "puff_max": 3.0,
++  "streak_m": 60.0,
++  "streak_fade_s": 1.2,
++  "streak_width_m": 1.4
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5da7d212..f6443e7a 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9259,6 +9259,16 @@
+    "files": [
+     "data/v67/s4fix.json"
+    ]
++  },
++  "dbmissilefx_v70": {
++   "owner": "Claude2 (Q28 n50, cloud)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/dbmissilefx.json",
++    "fps/v70/dbmissilefx/dbmissilefx.gd"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/v66/vulghost/vulguns.gd b/fps/v66/vulghost/vulguns.gd
+index e358301f..16a96ac1 100644
+--- a/fps/v66/vulghost/vulguns.gd
++++ b/fps/v66/vulghost/vulguns.gd
+@@ -167,6 +167,7 @@ static func warm_nodes() -> Array:
+ 		mi.mesh = pair[0]
+ 		mi.material_override = pair[1]
+ 		out.append(mi)
++	out.append_array(load("res://fps/v70/dbmissilefx/dbmissilefx.gd").warm_nodes())   # V70 DBMISSILEFX (dbmissilefx_v70): the new exhaust + puff warm too (off: [])
+ 	return out
+ 
+ 
+@@ -446,6 +447,8 @@ class Runner extends Node:
+ 			if k >= 1.0:
+ 				live.remove_at(i)
+ 				if is_instance_valid(r.node):
++					if bool(r.get("missile", false)):
++						load("res://fps/v70/dbmissilefx/dbmissilefx.gd").leave_trail(r.node)   # V70 DBMISSILEFX (dbmissilefx_v70, G19 n50): the trail fades out in place (off: freed with the missile)
+ 					(r.node as Node).queue_free()
+ 				G._land(craft, r)
+ 
+@@ -554,3 +557,4 @@ static func _missile_model(node: Node3D) -> void:
+ 	lt.omni_range = 6.0
+ 	lt.position = Vector3(0, 0, 1.4)
+ 	node.add_child(lt)
++	load("res://fps/v70/dbmissilefx/dbmissilefx.gd").dress(node)   # V70 DBMISSILEFX (dbmissilefx_v70, G19 n50): the vehsweep missile's exhaust, light and smoke trail (off: nothing added)
+diff --git a/fps/v70/dbmissilefx/dbmissilefx.gd b/fps/v70/dbmissilefx/dbmissilefx.gd
+new file mode 100644
+index 00000000..94ae8d57
+--- /dev/null
++++ b/fps/v70/dbmissilefx/dbmissilefx.gd
+@@ -0,0 +1,227 @@
++## V70 DBMISSILEFX (dbmissilefx_v70; Costa's G19 note n50: "The missiles that came out of the Drawbridge weren't great; they weren't actually
++## fleshed out"). Fiction: a video game.
++## Cause (PC g19fix_02 E, re-read on fec5a422): fps/v66/vulghost/vulguns.gd _missile_model builds every vulguns missile (the Drawbridge's roof pair
++## through flightctl db_tick, the Trebuchet's bay rounds, the Vulture's drums) as a 1.8 m body + nose + one small additive cone + a 1.6 / 6 m light.
++## No smoke, no particles: at 260 m/s it reads as a dot. The game's other missile (fps/v66/vehsweep/missiles.gd, the Super MAC / edge missiles) has a
++## hot shader exhaust cone, a 2.0 / 12 m light and a camera-facing puff smoke trail.
++## On: the vulguns missile gets that same look (one missile look in the game): the vehsweep exhaust cone, its light, and a puff trail tuned for
++## 260 m/s, plus a smoke streak: a camera-facing ribbon along the flight path from the missile back to streak_m (or to where it was fired, early),
++## widening and fading toward the tail (the projectile rule: a streak that reads from every angle; at 260 m/s puffs alone are dots 4-9 m apart).
++## When the round lands, puffs and streak are left in the world to fade out instead of vanishing with the missile. Speed, damage, splash and timing are NOT changed (n51 "too weak" is a balance call for Costa).
++## Astra's real missile art still replaces this (gap G-V67-FLIGHT-DBMISSILE stays open).
++## Env REACH_DBMISSILEFX_V70=on|off wins; PLAY_SAFE sets off. Off = exactly the old model and free.
++extends RefCounted
++
++const PATH := "res://data/v70/dbmissilefx.json"
++const TRAIL := "DbmTrail_v70"
++const STREAK := "DbmStreak_v70"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++static var _flame_mesh: Mesh = null
++static var _flame_mat: ShaderMaterial = null
++static var _puff_mesh: QuadMesh = null
++static var _streak_mesh: QuadMesh = null
++static var _streak_mat: ShaderMaterial = null
++
++const STREAK_SHADER := """shader_type spatial;
++render_mode unshaded, blend_mix, cull_disabled, depth_draw_never, shadows_disabled, skip_vertex_transform;
++uniform vec4 col : source_color = vec4(0.86, 0.85, 0.83, 0.55);
++instance uniform float len = 0.0;
++instance uniform float fade = 1.0;
++instance uniform float wid = 1.4;
++varying float tail;
++varying float across;
++void vertex() {
++	vec3 axis = normalize(MODEL_MATRIX[2].xyz);
++	vec3 p = MODEL_MATRIX[3].xyz + axis * (UV.y * len + 1.6);
++	vec3 to_cam = normalize(CAMERA_POSITION_WORLD - p);
++	vec3 side = cross(axis, to_cam);
++	side = length(side) > 0.001 ? normalize(side) : vec3(1.0, 0.0, 0.0);
++	p += side * (UV.x - 0.5) * wid * (1.0 + 2.5 * UV.y);
++	VERTEX = (VIEW_MATRIX * vec4(p, 1.0)).xyz;
++	NORMAL = (VIEW_MATRIX * vec4(to_cam, 0.0)).xyz;
++	tail = UV.y;
++	across = UV.x;
++}
++void fragment() {
++	float edge = 1.0 - pow(abs(across - 0.5) * 2.0, 2.0);
++	ALBEDO = col.rgb;
++	ALPHA = clamp(col.a * fade * edge * (1.0 - tail) * smoothstep(0.0, 0.04, tail), 0.0, 1.0);
++}
++"""
++
++
++## The streak: grows from the launch point to streak_m behind the missile; once left behind (the round landed) it fades and frees itself.
++class Streak extends MeshInstance3D:
++	var start := Vector3.ZERO
++	var started := false
++	var cap := 60.0
++	var left := -1.0
++	var fade_s := 1.2
++	func _process(dt: float) -> void:
++		if left >= 0.0:
++			left += dt
++			set_instance_shader_parameter("fade", clampf(1.0 - left / fade_s, 0.0, 1.0))
++			if left >= fade_s:
++				queue_free()
++			return
++		if not started:
++			started = true
++			start = global_position
++		set_instance_shader_parameter("len", minf(cap, maxf(0.0, start.distance_to(global_position) - 1.6)))
++static var stats := {"dressed": 0, "left": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func value(k: String, dflt = null):
++	return (_data().get("values", {}) as Dictionary).get(k, dflt)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_DBMISSILEFX_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("dbmissilefx_v70", false)) else 0
++	return _v == 1
++
++
++static func _assets() -> void:
++	if _flame_mesh != null:
++		return
++	var fc := CylinderMesh.new()   # vehsweep missiles.gd _body's exhaust cone
++	fc.bottom_radius = 0.2
++	fc.top_radius = 0.02
++	fc.height = 2.2
++	fc.radial_segments = 10
++	fc.rings = 1
++	_flame_mesh = fc
++	var fsh := Shader.new()
++	fsh.code = """shader_type spatial;
++render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled;
++varying float a;
++void vertex() { a = clamp(0.5 + VERTEX.y / 2.2, 0.0, 1.0); }
++void fragment() {
++	float edge = pow(clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 1.2);
++	ALBEDO = mix(vec3(1.0, 0.95, 0.8), vec3(1.0, 0.45, 0.12), a);
++	ALPHA = clamp((1.0 - a) * edge * 1.4, 0.0, 1.0);
++}
++"""
++	_flame_mat = ShaderMaterial.new()
++	_flame_mat.shader = fsh
++	var pm := ShaderMaterial.new()   # vehsweep's camera-facing puff (torch.gd PUFF_SHADER)
++	var psh := Shader.new()
++	psh.code = load("res://fps/v66/vehsweep/torch.gd").PUFF_SHADER
++	pm.shader = psh
++	_puff_mesh = QuadMesh.new()
++	_puff_mesh.material = pm
++	var ssh := Shader.new()
++	ssh.code = STREAK_SHADER
++	_streak_mat = ShaderMaterial.new()
++	_streak_mat.shader = ssh
++	_streak_mesh = QuadMesh.new()
++
++
++## vulguns warm_nodes(): the exhaust cone and one puff, so the first shot compiles nothing ([] when off).
++static func warm_nodes() -> Array:
++	if not on():
++		return []
++	_assets()
++	var a := MeshInstance3D.new()
++	a.mesh = _flame_mesh
++	a.material_override = _flame_mat
++	var b := MeshInstance3D.new()
++	b.mesh = _puff_mesh
++	var c := MeshInstance3D.new()
++	c.mesh = _streak_mesh
++	c.material_override = _streak_mat
++	c.extra_cull_margin = 16384.0
++	return [a, b, c]
++
++
++## vulguns _missile_model, after the old parts: the vehsweep exhaust, light and smoke trail. Returns false (nothing added) when off.
++static func dress(node: Node3D) -> bool:
++	if not on() or node == null:
++		return false
++	_assets()
++	for c in node.get_children():
++		if c is OmniLight3D:   # the vehsweep missile's light
++			(c as OmniLight3D).light_energy = float(value("light_energy", 2.0))
++			(c as OmniLight3D).omni_range = float(value("light_range_m", 12.0))
++	var flame := MeshInstance3D.new()
++	flame.name = "DbmFlame_v70"
++	flame.mesh = _flame_mesh
++	flame.material_override = _flame_mat
++	flame.rotation = Vector3(PI * 0.5, 0.0, 0.0)
++	flame.position = Vector3(0, 0, 2.0)
++	flame.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	node.add_child(flame)
++	var sm := CPUParticles3D.new()
++	sm.name = TRAIL
++	sm.amount = int(value("puffs", 120))
++	sm.lifetime = float(value("trail_s", 2.0))
++	sm.local_coords = false
++	sm.direction = Vector3(0, 0, 1)
++	sm.spread = 4.0
++	sm.initial_velocity_min = 2.0
++	sm.initial_velocity_max = 4.0
++	sm.gravity = Vector3(0, 0.3, 0)
++	sm.scale_amount_min = float(value("puff_min", 2.4))
++	sm.scale_amount_max = float(value("puff_max", 3.0))
++	var sc := Curve.new()
++	sc.add_point(Vector2(0, 0.5))
++	sc.add_point(Vector2(1, 3.0))
++	sm.scale_amount_curve = sc
++	var gr := Gradient.new()
++	gr.set_color(0, Color(0.85, 0.84, 0.82, 0.55))
++	gr.set_color(1, Color(0.8, 0.78, 0.76, 0.0))
++	sm.color_ramp = gr
++	sm.mesh = _puff_mesh
++	sm.position = Vector3(0, 0, 1.6)
++	sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	sm.emitting = true
++	node.add_child(sm)
++	var st := Streak.new()
++	st.name = STREAK
++	st.mesh = _streak_mesh
++	st.material_override = _streak_mat
++	st.extra_cull_margin = 16384.0   # the ribbon is placed in the shader: never cull it by the 1 m quad's box
++	st.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	st.cap = float(value("streak_m", 60.0))
++	st.set_instance_shader_parameter("wid", float(value("streak_width_m", 1.4)))
++	st.fade_s = float(value("streak_fade_s", 1.2))
++	node.add_child(st)
++	stats.dressed = int(stats.dressed) + 1
++	return true
++
++
++## vulguns Runner, just before a landed missile is freed: its puffs stay in the world, stop emitting and are freed after their lifetime; its
++## streak stays where it was and fades out. Returns the puff trail left behind (null when off or none).
++static func leave_trail(node: Node) -> Node:
++	if not on() or node == null or not is_instance_valid(node):
++		return null
++	var keep: Node = node.get_parent()
++	var st := node.get_node_or_null(STREAK) as Streak
++	if st != null and keep != null and st.is_inside_tree():
++		st.reparent(keep, true)
++		st.left = 0.0
++	var sm := node.get_node_or_null(TRAIL) as CPUParticles3D
++	if sm == null or keep == null or not sm.is_inside_tree():
++		return null
++	sm.reparent(keep, true)
++	sm.emitting = false
++	stats.left = int(stats.left) + 1
++	sm.get_tree().create_timer(sm.lifetime + 0.2, false).timeout.connect(sm.queue_free)
++	return sm
+diff --git a/tests/v70dbmissilefx/g_dbmissilefx.gd b/tests/v70dbmissilefx/g_dbmissilefx.gd
+new file mode 100644
+index 00000000..1cd6ddfd
+--- /dev/null
++++ b/tests/v70dbmissilefx/g_dbmissilefx.gd
+@@ -0,0 +1,108 @@
++## V70 DBMISSILEFX gauge (dbmissilefx_v70, Costa's G19 note n50: the Drawbridge's missiles look unfinished). Fiction: a video game. Test code only.
++## Drives the REAL vulguns path: vulguns.net_ghost (the LAN copy of a missile shot) builds the round with _missile_model and flies it on the real
++## Runner, which lands it (net ghost = no damage, no game needed). A stub craft stands in for the Drawbridge.
++##   DBM-MODEL  the flying missile has the vehsweep look: exhaust cone, smoke trail (CPUParticles3D emitting), smoke streak, light >= 2.0 energy / 12 m
++##   DBM-TRAIL  after it lands: the missile node is gone, its trail (not emitting) and streak are left in the world
++##   DBM-FADE   trail_s later the left trail is freed (nothing piles up)
++##   DBM-WARM   vulguns.warm_nodes() also warms the exhaust and the puff (+3: exhaust, puff, streak)
++##   DBM-WIRE   the three hook lines are in fps/v66/vulghost/vulguns.gd
++## Red: REACH_DBMISSILEFX_V70=off (MODEL, TRAIL, WARM fail: the old 1.6 / 6 m light and no trail).
++## Run: godot --headless --path . -s res://tests/v70dbmissilefx/g_dbmissilefx.gd
++extends SceneTree
++
++const G := preload("res://fps/v66/vulghost/vulguns.gd")
++const F := preload("res://fps/v70/dbmissilefx/dbmissilefx.gd")
++
++var craft: Node3D
++var t := 0.0
++var step := 0
++var fails := 0
++var miss: Node3D = null
++var trail: Node = null
++var land_t := -1.0
++var had_trail := false
++var streak: Node = null
++var had_streak := false
++
++
++func _row(name: String, ok: bool, note: String) -> void:
++	print("[%s] %s %s" % ["PASS" if ok else "FAIL", name, note])
++	if not ok:
++		fails += 1
++
++
++func _process(dt: float) -> bool:
++	t += dt
++	if step == 0:
++		var sc := GDScript.new()
++		sc.source_code = "extends Node3D\nvar model = null\n"
++		sc.reload()
++		craft = Node3D.new()
++		craft.set_script(sc)
++		root.add_child(craft)
++		step = 1
++		return false
++	if step == 1:
++		G.net_ghost(craft, Vector3(0, 10, 0), Vector3(0, 10, -260), true, false)   # 260 m at 260 m/s = 1 s
++		var r := craft.get_node_or_null("VulGunsRunnerV66")
++		for c in (r.get_children() if r != null else []):
++			if c is Node3D and (c as Node3D).top_level:
++				miss = c
++		step = 2
++		return false
++	if step == 2:
++		var sm: CPUParticles3D = null
++		var fl := false
++		var stk := false
++		var le := 0.0
++		var lr := 0.0
++		if miss != null and is_instance_valid(miss):
++			for c in miss.get_children():
++				if c is CPUParticles3D:
++					sm = c
++				if c is OmniLight3D:
++					le = (c as OmniLight3D).light_energy
++					lr = (c as OmniLight3D).omni_range
++				if String(c.name) == "DbmFlame_v70":
++					fl = true
++				if String(c.name) == F.STREAK:
++					stk = true
++		_row("DBM-MODEL", miss != null and sm != null and sm.emitting and fl and stk and le >= 2.0 and lr >= 12.0,
++			"missile %s trail %s exhaust %s streak %s light %.1f / %.0f m" % [miss != null, sm != null, fl, stk, le, lr])
++		land_t = t
++		step = 3
++		return false
++	if step == 3:
++		if miss != null and is_instance_valid(miss) and t - land_t < 3.0:
++			return false
++		var r := craft.get_node_or_null("VulGunsRunnerV66")
++		for c in (r.get_children() if r != null else []):
++			if c is CPUParticles3D and String(c.name).begins_with(F.TRAIL):
++				trail = c
++				had_trail = true
++			if String(c.name) == F.STREAK:
++				streak = c
++				had_streak = true
++		_row("DBM-TRAIL", (miss == null or not is_instance_valid(miss)) and trail != null and not (trail as CPUParticles3D).emitting and had_streak,
++			"landed after %.2f s, trail left %s, streak left %s" % [t - land_t, trail != null, had_streak])
++		land_t = t
++		step = 4
++		return false
++	if step == 4:
++		var need := float(F.value("trail_s", 2.0)) + 0.6
++		if ((trail != null and is_instance_valid(trail)) or (streak != null and is_instance_valid(streak))) and t - land_t < need:
++			return false
++		_row("DBM-FADE", had_trail and had_streak and not is_instance_valid(trail) and not is_instance_valid(streak), "trail + streak freed %.2f s after landing" % (t - land_t))
++		var o: int = F.override
++		F.override = 0
++		var n_off := G.warm_nodes().size()
++		F.override = o
++		var n_now := G.warm_nodes().size()
++		_row("DBM-WARM", n_now == n_off + 3, "warm nodes %d (off %d)" % [n_now, n_off])
++		var src := FileAccess.get_file_as_string("res://fps/v66/vulghost/vulguns.gd")
++		var hooks := src.count("res://fps/v70/dbmissilefx/dbmissilefx.gd")
++		_row("DBM-WIRE", hooks == 3, "hook lines %d" % hooks)
++		print("DBMISSILEFX: %s (%d fail rows) dressed %d left %d" % ["PASS" if fails == 0 else "FAIL", fails, F.stats.dressed, F.stats.left])
++		quit(0 if fails == 0 else 1)
++		step = 5
++	return false
+diff --git a/tests/v70dbmissilefx/still_dbm.gd b/tests/v70dbmissilefx/still_dbm.gd
+new file mode 100644
+index 00000000..7fa9be38
+--- /dev/null
++++ b/tests/v70dbmissilefx/still_dbm.gd
+@@ -0,0 +1,66 @@
++## V70 DBMISSILEFX review still (test code only; fiction: a video game). One vulguns missile (real net_ghost path) over a sand plane, seen from
++## behind and to the right of the shooter, 0.7 s after launch. Writes user://dbm_still.png. Env REACH_DBMISSILEFX_V70 picks the arm.
++extends SceneTree
++
++const G := preload("res://fps/v66/vulghost/vulguns.gd")
++var t := 0.0
++var step := 0
++var craft: Node3D
++
++
++func _process(dt: float) -> bool:
++	t += dt
++	if step == 0:
++		var env := WorldEnvironment.new()
++		var e := Environment.new()
++		e.background_mode = Environment.BG_COLOR
++		e.background_color = Color(0.72, 0.76, 0.82)
++		e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
++		e.ambient_light_color = Color(0.75, 0.72, 0.68)
++		e.ambient_light_energy = 0.6
++		env.environment = e
++		root.add_child(env)
++		var sun := DirectionalLight3D.new()
++		sun.rotation_degrees = Vector3(-40, 30, 0)
++		root.add_child(sun)
++		var g := MeshInstance3D.new()
++		var pm := PlaneMesh.new()
++		pm.size = Vector2(4000, 4000)
++		g.mesh = pm
++		var gm := StandardMaterial3D.new()
++		gm.albedo_color = Color(0.78, 0.66, 0.48)
++		g.material_override = gm
++		root.add_child(g)
++		var cam := Camera3D.new()
++		root.add_child(cam)
++		cam.fov = 60
++		if OS.get_environment("DBM_VIEW") == "behind":   # directly behind the shooter (projectile rule)
++			cam.global_position = Vector3(0, 12, 8)
++			cam.look_at(Vector3(0, 10, -200))
++		else:
++			cam.global_position = Vector3(10, 16, 30)
++			cam.look_at(Vector3(0, 10, -110))
++		var sc := GDScript.new()
++		sc.source_code = "extends Node3D\nvar model = null\n"
++		sc.reload()
++		craft = Node3D.new()
++		craft.set_script(sc)
++		root.add_child(craft)
++		step = 1
++		return false
++	if step == 1 and t > 0.5:
++		G.net_ghost(craft, Vector3(0, 10, 0), Vector3(0, 10, -800), true, false)
++		t = 0.0
++		step = 2
++		return false
++	if step == 2 and t >= 0.7:
++		step = 3
++		RenderingServer.frame_post_draw.connect(_shot, CONNECT_ONE_SHOT)
++	return false
++
++
++func _shot() -> void:
++	var img := root.get_texture().get_image()
++	img.save_png("user://dbm_still.png")
++	print("STILL ", ProjectSettings.globalize_path("user://dbm_still.png"))
++	quit(0)

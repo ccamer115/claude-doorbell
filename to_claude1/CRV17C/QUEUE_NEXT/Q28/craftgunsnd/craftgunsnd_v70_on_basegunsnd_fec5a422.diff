@@ -1,0 +1,511 @@
+diff --git a/data/v70/craftgunsnd.json b/data/v70/craftgunsnd.json
+new file mode 100644
+index 00000000..1a284943
+--- /dev/null
++++ b/data/v70/craftgunsnd.json
+@@ -0,0 +1,12 @@
++{
++ "_comment": "V70 CRAFTGUNSND (Q28 craftgunsnd, follow-up of n60 / basegunsnd_v70). Cause (read in code, measured in the gauge): every craft gun shot went through combat.play_sound, a 2D AudioStreamPlayer at -18 dB, so an AI or LAN-ghost craft's shots were heard at the same level at 0 m and at 5 km: fps/v66/l2feel/craftguns.gd _round + net_ghost (nose/chin/door guns; _round is also fired by the AI chin gunner fps/v70/chingun ai_tick and the AI door gunner fps/v66/doorgun ai_tick), fps/v66/vulghost/vulguns.gd _round + net_ghost, fps/v66/lance/guns.gd net_ghost, and combat.gd spawn_projectile / impact (Spirit of Fire turret fired by an AI chair gunner fps/v59/feelb1/chairgun, LAN ghost Seraph/Banshee/Sabre bolts and their hits). On: a shot from a craft that is NOT the one the player sits in (game.possession.seat) plays the same stream on an AudioStreamPlayer3D at the muzzle / hit (inverse distance, unit_m, silent past hear_m, max_db = base_db so never louder than before). The player's own craft guns (and the turret he fires himself) keep the 2D sound, exactly as before. Off = 2D for all, as before. Env REACH_CRAFTGUNSND_V70=on|off wins. Reader fps/v70/craftgunsnd/craftgunsnd.gd. Gauge tests/v70craftgunsnd/g_craftgunsnd.gd. Numbers UNRATIFIED (the basegunsnd_v70 / tank-report law: unit 25 m, heard to 1500 m) for Costa's ear. Same approved combat sounds, no new audio. Fiction: a video game.",
++ "flags": {
++  "craftgunsnd_v70": true
++ },
++ "values": {
++  "unit_m": 25.0,
++  "hear_m": 1500.0,
++  "base_db": -18.0,
++  "voices": 8
++ }
++}
+diff --git a/fps/systems/combat.gd b/fps/systems/combat.gd
+index 3c1df6e5..7e347082 100644
+--- a/fps/systems/combat.gd
++++ b/fps/systems/combat.gd
+@@ -4,6 +4,8 @@ const Visuals = preload("res://fps/weapons/r22/visuals.gd")
+ const VehV61 = preload("res://fps/v61/veh/loader.gd")   # V61 VEH (pdhits_v61, P60-4)
+ const WfxVoices = preload("res://fps/v64/wfx/voices.gd")   # V64 WFX (sndtail_v64)
+ const BaseGunSndV70 = preload("res://fps/v70/basegunsnd/basegunsnd.gd")   # V70 BASEGUNSND (basegunsnd_v70, Q28 n60)
++const CraftGunSndV70 = preload("res://fps/v70/craftgunsnd/craftgunsnd.gd")   # V70 CRAFTGUNSND (craftgunsnd_v70, Q28 craftgunsnd)
++var _cgs_own := true   # V70 CRAFTGUNSND: the next spawn_projectile is the player's own shot (true = the old 2D sound); set by fire_turret(ai) / net_ghost_aircraft_bolt, reset after
+ const WfxImpact = preload("res://fps/v64/wfx/impact3d.gd")   # V64 WFX (craftfx_v64)
+ const Vfx2Glue = preload("res://fps/v65/vfx2/glue.gd")   # V65 VFX2 (vfx2_v65): the approved Banshee / Seraph packages draw the main gun
+ var vfx2_last_hit := Vector3.ZERO   # V65 VFX2 sensor
+@@ -410,7 +412,7 @@ func aircraft_muzzle(craft: Node3D) -> Transform3D:
+ 	var origin := Vector3(0,float(craft.tuning.height)*0.5,-float(craft.tuning.length)*0.5-6)
+ 	return craft.global_transform*Transform3D(Basis.IDENTITY,origin)
+ 
+-func fire_turret(turret: Dictionary) -> void:
++func fire_turret(turret: Dictionary,ai := false) -> void:   # V70 CRAFTGUNSND: ai = an AI chair gunner fires it (chairgun_v59), not the player
+ 	var muzzle: Node3D = turret.muzzle
+ 	var forward: Vector3 = -muzzle.global_basis.z.normalized()
+ 	# The hull is deliberately NOT excluded: aiming through the emitter hull
+@@ -425,7 +427,9 @@ func fire_turret(turret: Dictionary) -> void:
+ 		return
+ 	var pd: bool = turret.weapon=="pd"
+ 	shot_fired.emit(muzzle.global_position,forward,("turret_pd_v61" if VehV61.flag("pdhits_v61") else "turret_pd") if pd else "turret_plasma")   # MERGE-02 lane A (N3); V61 VEH (pdhits_v61, P60-4): the PD round the sim can reach and feel
++	_cgs_own = not ai   # V70 CRAFTGUNSND
+ 	spawn_projectile(muzzle.global_transform,2200 if pd else 6400*UNIT_TO_METRE,6.5 if pd else 130.0,Color("ffd790") if pd else Color("c08cff"),turret.owner,[],false,8)
++	_cgs_own = true   # V70 CRAFTGUNSND
+ 	if game.fx!=null:game.fx.recoil_turret(turret.pitch)
+ 	cooldowns[turret.weapon] = 0.2 if pd else 1.25
+ 
+@@ -501,7 +505,9 @@ func net_ghost_aircraft_bolt(craft: PhysicsBody3D, origin: Vector3, vel: Vector3
+ 	var _vh: Array = Vfx2Glue.craft_shots(craft, func(a: Vector3, b: Vector3) -> Dictionary: return ray(a, b, ex), pose, [pose] if pod_3d else [])
+ 	_vfx2_mute = not _vh.is_empty()
+ 	_j50_unsc = J50Fx.unsc_gun(String(craft.actor_id))
++	_cgs_own = CraftGunSndV70.own(self, craft)   # V70 CRAFTGUNSND: another machine's craft (unless the player rides in it)
+ 	spawn_projectile(pose, vel.length(), 0.0, Color("ae8bff"), "car", ex, false, 3.0 if pod_3d else 10.0, pod_3d, false)
++	_cgs_own = true   # V70 CRAFTGUNSND
+ 	_vfx2_mute = false
+ 	projectiles.back()["net_ghost"] = true
+ 	projectiles.back()["craft_gun_v64"] = WfxImpact.craft_gun(String(craft.actor_id))
+@@ -540,6 +546,8 @@ func spawn_projectile(pose: Transform3D,speed: float,damage: float,color: Color,
+ 	if bolt3d:   # V58 ARMS: Astra's 3D bolt on the projectile node
+ 		model.add_child(load("res://fps/v58/seraph_pods_v58.gd").bolt_model())
+ 	projectiles.append({"node":model,"position":pose.origin,"velocity":-pose.basis.z.normalized()*speed,"damage":damage,"owner":owner_id,"exclude":exclude,"nuclear":nuclear,"travelled":0.0,"left":lifetime,"color":color,"bolt3d":bolt3d})
++	if not _cgs_own:
++		projectiles.back()["cgs_other"] = true   # V70 CRAFTGUNSND: its hit is heard from where it lands
+ 	last_launch = {"origin":pose.origin,"forward":-pose.basis.z.normalized(),"nuclear":nuclear,"frame":Engine.get_physics_frames()}
+ 	stats.shots += 1
+ 	stats.peakProjectiles = maxi(stats.peakProjectiles,projectiles.size())
+@@ -548,7 +556,7 @@ func spawn_projectile(pose: Transform3D,speed: float,damage: float,color: Color,
+ 			game.fx.muzzle(pose,"nuke" if nuclear else "unsc_gun" if _j50_unsc else "plasma" if color.b>0.8 else "pd")   # J-50: a UNSC craft gun's flash is orange
+ 		game.fx.projectile_model(model,nuclear)
+ 	if not quiet and not _vfx2_mute:   # V65 VFX2: the package plays this shot's sound
+-		play_sound("shot")
++		play_craft_sound("shot",pose.origin,_cgs_own)   # V70 CRAFTGUNSND (off / own: play_sound)
+ 
+ func update_projectiles(dt: float) -> void:
+ 	for i in range(projectiles.size()-1,-1,-1):
+@@ -585,7 +593,7 @@ func impact(projectile: Dictionary,hit: Dictionary) -> void:
+ 		game.fx.set("j50_craft_hit",bool(projectile.get("unsc_j50",false)))   # J-50 FENCE: fenced, only a UNSC craft round's contact is spark streaks
+ 		game.fx.impact(hit.position,hit.normal,projectile.color.b>0.8 and not bool(projectile.get("unsc_j50",false)),false,WfxImpact.craft_scale() if bool(projectile.get("craft_gun_v64",false)) else 1.0)   # V64 WFX (craftfx_v64)
+ 	if bool(projectile.get("net_ghost", false)):
+-		play_sound("hit")
++		play_craft_sound("hit",hit.position,not bool(projectile.get("cgs_other",false)))   # V70 CRAFTGUNSND (off / own: play_sound)
+ 		return
+ 	if projectile.nuclear:
+ 		if projectile.travelled>=NUKE_ARM_DISTANCE:
+@@ -606,7 +614,7 @@ func impact(projectile: Dictionary,hit: Dictionary) -> void:
+ 	if id!="" and id!=projectile.owner:
+ 		damage_capital(id,projectile.damage,hit.position,"PD" if projectile.color.b<0.8 else "PLASMA")
+ 	# R23 uses the registered textured impact, sparks and smoke from fx. 
+-	play_sound("hit")
++	play_craft_sound("hit",hit.position,not bool(projectile.get("cgs_other",false)))   # V70 CRAFTGUNSND (off / own: play_sound)
+ 
+ func nearest_surface(center: Vector3,id: String) -> Vector3:
+ 	var box: AABB = capitals[id].bounds
+@@ -706,6 +714,18 @@ func play_sound_at(id: String, where: Vector3) -> void:
+ 			return
+ 	play_sound(id)
+ 
++## V70 CRAFTGUNSND (craftgunsnd_v70, Q28 craftgunsnd): a craft gun's shot / hit. own (the craft the player sits in, the turret he fires) = play_sound, 2D, as before;
++## another craft's (AI, AI gunner, LAN ghost) = 3D at `where`, fading with distance. Off = play_sound for all.
++func play_craft_sound(id: String, where: Vector3, own: bool) -> void:
++	if not own and CraftGunSndV70.on() and is_inside_tree():
++		if paused or sounds.get(id) == null:   # as play_sound: paused / a silent key plays nothing
++			return
++		if CraftGunSndV70.play(self, sounds[id], where) != null:
++			return
++	elif own and CraftGunSndV70.on():
++		CraftGunSndV70.stats.own_2d = int(CraftGunSndV70.stats.own_2d) + 1
++	play_sound(id)
++
+ func notify(message: String,duration := 2.0) -> void:
+ 	last_message = message
+ 	message_left = duration
+diff --git a/fps/v59/feelb1/chairgun.gd b/fps/v59/feelb1/chairgun.gd
+index 52daf901..7d6cb9ad 100644
+--- a/fps/v59/feelb1/chairgun.gd
++++ b/fps/v59/feelb1/chairgun.gd
+@@ -70,7 +70,7 @@ static func tick(cb, dt: float) -> void:
+ 		if float(cb.cooldowns[turret.weapon]) > 0.0 or control_no_fire:
+ 			continue
+ 		var blocked0: int = int(cb.stats.blockedMuzzles)
+-		cb.fire_turret(turret)
++		cb.fire_turret(turret, true)   # V70 CRAFTGUNSND: an AI gunner's shot (its sound is heard from the turret; the arg changes nothing else)
+ 		if int(cb.stats.blockedMuzzles) > blocked0:
+ 			stats.blocked = int(stats.blocked) + 1
+ 			_sat[k] = float(L.value("chair_acquire_s", 0.8)) - 3.0      # the line is blocked: look again in 3 s, not every cooldown
+diff --git a/fps/v66/l2feel/craftguns.gd b/fps/v66/l2feel/craftguns.gd
+index 90188b69..723a2ae2 100644
+--- a/fps/v66/l2feel/craftguns.gd
++++ b/fps/v66/l2feel/craftguns.gd
+@@ -122,7 +122,10 @@ static func _round(combat, craft, s: Dictionary, at: Vector3, dir: Vector3, r: D
+ 	(s.live as Array).append({"node": node, "from": at, "to": end, "t": 0.0, "T": maxf(at.distance_to(end) / speed, 0.02), "hit": hit, "row": r})
+ 	if not gunlook_j97:   # J-97 FX
+ 		VG._flash(craft, s, at, dir, 0.9)
+-	combat.play_sound("shot")
++	if combat.has_method("play_craft_sound"):   # V70 CRAFTGUNSND: the player's craft 2D as before; an AI gunner's / other craft's at the muzzle
++		combat.play_craft_sound("shot", at, load("res://fps/v70/craftgunsnd/craftgunsnd.gd").own(combat, craft))
++	else:
++		combat.play_sound("shot")
+ 	stats.rounds = int(stats.rounds) + 1
+ 	load("res://fps/v67/vehnet/vehnet.gd").note_fire(craft, 3, at, end, not hit.is_empty())
+ 
+@@ -150,7 +153,10 @@ static func net_ghost(craft, at: Vector3, end: Vector3, struck: bool) -> void:
+ 	(s.live as Array).append({"node": node, "from": at, "to": end, "t": 0.0, "T": maxf(at.distance_to(end) / speed, 0.02), "hit": hit, "row": r, "net_ghost": true})
+ 	var game = (craft as Node).get_parent()
+ 	if game != null and game.get("combat") != null and game.combat.has_method("play_sound"):
+-		game.combat.play_sound("shot")
++		if game.combat.has_method("play_craft_sound"):
++			game.combat.play_craft_sound("shot", at, load("res://fps/v70/craftgunsnd/craftgunsnd.gd").own(game.combat, craft))   # V70 CRAFTGUNSND: another machine's shot at its muzzle (off: 2D)
++		else:
++			game.combat.play_sound("shot")
+ 
+ 
+ static func _runner(craft) -> Node:
+diff --git a/fps/v66/lance/guns.gd b/fps/v66/lance/guns.gd
+index 226066c0..3fb9d316 100644
+--- a/fps/v66/lance/guns.gd
++++ b/fps/v66/lance/guns.gd
+@@ -188,7 +188,10 @@ static func _round(combat, craft, s: Dictionary, g: Dictionary, aim: Vector3, ag
+ 		_flash(R, g, at, dir, tracer, vel.length())
+ 	var hz := float(g.get("sound_hz", 12.0))
+ 	if float(s.snd) <= 0.0 and hz > 0.0 and combat != null and combat.has_method("play_sound"):
+-		combat.play_sound(String(g.get("sound", "shot")))   # an existing game sound; the rate is capped (30 rounds a second would be a buzz)
++		if combat.has_method("play_craft_sound"):   # V70 CRAFTGUNSND: the player's Lance 2D as before (tick runs only for the player's seat); another's at the muzzle
++			combat.play_craft_sound(String(g.get("sound", "shot")), at, load("res://fps/v70/craftgunsnd/craftgunsnd.gd").own(combat, craft))
++		else:
++			combat.play_sound(String(g.get("sound", "shot")))   # an existing game sound; the rate is capped (30 rounds a second would be a buzz)
+ 		s.snd = 1.0 / hz
+ 		stats.sounds = int(stats.sounds) + 1
+ 	load("res://fps/v67/vehnet/vehnet.gd").note_fire(craft, 6, at, end, tracer)
+@@ -221,7 +224,10 @@ static func net_ghost(craft, at: Vector3, end: Vector3, tracer: bool) -> void:
+ 	var hz := float(g.get("sound_hz", 12.0))
+ 	var game = (craft as Node).get_parent()
+ 	if float(s.snd) <= 0.0 and hz > 0.0 and game != null and game.get("combat") != null and game.combat.has_method("play_sound"):
+-		game.combat.play_sound(String(g.get("sound", "shot")))
++		if game.combat.has_method("play_craft_sound"):
++			game.combat.play_craft_sound(String(g.get("sound", "shot")), at, load("res://fps/v70/craftgunsnd/craftgunsnd.gd").own(game.combat, craft))   # V70 CRAFTGUNSND: another machine's shot at its muzzle (off: 2D)
++		else:
++			game.combat.play_sound(String(g.get("sound", "shot")))
+ 		s.snd = 1.0 / hz
+ 
+ 
+diff --git a/fps/v66/vulghost/vulguns.gd b/fps/v66/vulghost/vulguns.gd
+index e358301f..a4379a48 100644
+--- a/fps/v66/vulghost/vulguns.gd
++++ b/fps/v66/vulghost/vulguns.gd
+@@ -376,7 +376,10 @@ static func _round(combat, craft, s: Dictionary, at: Vector3, dir: Vector3, miss
+ 		node.global_transform = rec.leg.pose
+ 	(s.live as Array).append(rec)
+ 	_flash(craft, s, rec.get("from0", at), (at - rec.from0).normalized() if rec.has("from0") else dir, 1.6 if missile else 1.0)
+-	combat.play_sound("shot")
++	if combat.has_method("play_craft_sound"):   # V70 CRAFTGUNSND: the player's craft 2D as before; an AI gunner's / other craft's at the muzzle
++		combat.play_craft_sound("shot", rec.get("from0", at), load("res://fps/v70/craftgunsnd/craftgunsnd.gd").own(combat, craft))
++	else:
++		combat.play_sound("shot")
+ 	if missile:
+ 		s.missiles = int(s.missiles) + 1
+ 	else:
+@@ -405,7 +408,10 @@ static func net_ghost(craft, at: Vector3, end: Vector3, missile: bool, struck: b
+ 	_flash(craft, s, at, dir, 1.6 if missile else 1.0)
+ 	var game = (craft as Node).get_parent()
+ 	if game != null and game.get("combat") != null and game.combat.has_method("play_sound"):
+-		game.combat.play_sound("shot")
++		if game.combat.has_method("play_craft_sound"):
++			game.combat.play_craft_sound("shot", at, load("res://fps/v70/craftgunsnd/craftgunsnd.gd").own(game.combat, craft))   # V70 CRAFTGUNSND: another machine's shot at its muzzle (off: 2D)
++		else:
++			game.combat.play_sound("shot")
+ 
+ 
+ static func _runner(craft) -> Node:
+diff --git a/fps/v70/craftgunsnd/craftgunsnd.gd b/fps/v70/craftgunsnd/craftgunsnd.gd
+new file mode 100644
+index 00000000..1ed27760
+--- /dev/null
++++ b/fps/v70/craftgunsnd/craftgunsnd.gd
+@@ -0,0 +1,90 @@
++## V70 CRAFTGUNSND switch (Q28 craftgunsnd; follow-up of n60 / basegunsnd_v70). Costa G19 n60: "Flying a Moth very far from the base, I can hear the base
++## guns fire like I'm next to the base." The same cause held for craft guns: their shots went through combat.play_sound (a NON-positional AudioStreamPlayer
++## at -18 dB), so an AI or LAN-ghost craft firing 5 km away sounded as loud as at 0 m.
++## On: combat.play_craft_sound(id, where, own): own (the craft the player sits in, or the turret he fires himself) = play_sound, 2D, exactly as before;
++## anything else = the same stream on an AudioStreamPlayer3D at `where` (inverse distance from unit_m, silent past hear_m, max_db = base_db so it is
++## never louder than before). Off: play_sound for every shot (the old 2D sound). Independent of basegunsnd_v70 (own pool, own switch).
++## Env REACH_CRAFTGUNSND_V70=on|off wins; otherwise data/v70/craftgunsnd.json flags.craftgunsnd_v70 (true). Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/craftgunsnd.json"
++const WfxVoices := preload("res://fps/v64/wfx/voices.gd")
++const META := "craftgunsnd_v70_pool"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++static var stats := {"played_3d": 0, "own_2d": 0, "fallback_2d": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func value(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_CRAFTGUNSND_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("craftgunsnd_v70", true)) else 0
++	return _v == 1
++
++
++## True when `craft` is the craft the local player sits in (pilot, gunner or passenger: game.possession.seat). Unknown (no game / possession / craft)
++## counts as own, so the shot keeps its old 2D sound.
++static func own(combat, craft) -> bool:
++	if craft == null or not is_instance_valid(craft) or combat == null or not is_instance_valid(combat):
++		return true
++	var game = combat.get("game")
++	if game == null or not is_instance_valid(game):
++		return true
++	var pos = game.get("possession")
++	if pos == null or not is_instance_valid(pos):
++		return true
++	return pos.get("seat") == craft
++
++
++static func _make(host: Node) -> Node:
++	var v = WfxVoices.make(host, true, value("unit_m", 25.0), value("hear_m", 1500.0))
++	if v is AudioStreamPlayer3D:
++		(v as AudioStreamPlayer3D).attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
++		(v as AudioStreamPlayer3D).max_db = clampf(value("base_db", -18.0), -24.0, 6.0)   # never louder than the old 2D level, even beside the gun
++	return v
++
++
++## Plays `stream` positionally at `where` under `host` (combat). Returns the voice, or null when the caller must play its old 2D sound.
++static func play(host: Node, stream: AudioStream, where: Vector3) -> Node:
++	if not on() or host == null or not is_instance_valid(host) or not host.is_inside_tree() or not where.is_finite():
++		stats.fallback_2d = int(stats.fallback_2d) + 1
++		return null
++	var pool: Array = host.get_meta(META, [])
++	if pool.is_empty():
++		for i in int(value("voices", 8.0)):
++			var nv = _make(host)
++			if nv != null:
++				pool.append(nv)
++		host.set_meta(META, pool)
++	var cur := int(host.get_meta(META + "_cur", 0))
++	var v: Node = WfxVoices.pick(pool, cur, _make.bind(host))
++	host.set_meta(META + "_cur", cur + 1)
++	if v == null:
++		return null
++	var p := v as AudioStreamPlayer3D
++	p.global_position = where
++	p.stream = stream
++	p.volume_db = value("base_db", -18.0)
++	p.play()
++	WfxVoices.started(p, stream)
++	stats.played_3d = int(stats.played_3d) + 1
++	return p
+diff --git a/tests/v70craftgunsnd/g_craftgunsnd.gd b/tests/v70craftgunsnd/g_craftgunsnd.gd
+new file mode 100644
+index 00000000..5dcc12c5
+--- /dev/null
++++ b/tests/v70craftgunsnd/g_craftgunsnd.gd
+@@ -0,0 +1,182 @@
++extends SceneTree
++## V70 CRAFTGUNSND gauge (craftgunsnd_v70, Q28 craftgunsnd; follow-up of n60 basegunsnd_v70: craft guns had the same 2D "heard everywhere" sound). Fiction: a video game.
++## The real game (main.tscn, as tests/v70basegunsnd): a craft that is NOT the player's seat fires through the REAL code paths, the voice each shot
++## actually played on (combat.gd) is read back and its heard level computed for a listener at 0 / 500 / 2000 / 5000 m (BaseGunSnd.heard_db: Godot's
++## AudioStreamPlayer3D inverse-distance law + max_distance cut; a 2D player = its volume_db). Then the same craft as the player's own seat: unchanged 2D -18 dB.
++## Headless combat.gd makes no 2D voices, so the gauge gives it ONE AudioStreamPlayer exactly as its non-headless setup does (bus Effects).
++##   CGS-SITES  the craft-gun sound sites call combat.play_craft_sound (craftguns, vulguns, lance x2 each, combat spawn/impact, chairgun ai flag)
++##   CGS-AI     AI gunner's nose/chin shot (craftguns._round, the chingun/doorgun ai_tick path): 3D, 0 m in [-24,-18], 500 m >= 20 dB under, 2000/5000 m silent
++##   CGS-VUL    Vulture chin cannon round by an AI gunner (vulguns._round, chingun ai_tick path): same law
++##   CGS-GHOST  LAN ghost shots (craftguns / lance net_ghost, combat.net_ghost_aircraft_bolt shot): same law at 2000 m (silent)
++##   CGS-OWN    the same craft as the player's seat (game.possession.seat): craftguns._round plays the old 2D voice, -18 dB at 0 and 5000 m (unchanged)
++## Red: REACH_CRAFTGUNSND_V70=off -> AI / ghost shots on the 2D voice, -18 dB at 5000 m: CGS-AI, CGS-VUL, CGS-GHOST FAIL; CGS-OWN still PASS.
++##   godot --headless --audio-driver Dummy --path . --script res://tests/v70craftgunsnd/g_craftgunsnd.gd
++const CGS := preload("res://fps/v70/craftgunsnd/craftgunsnd.gd")
++const BGS := preload("res://fps/v70/basegunsnd/basegunsnd.gd")
++var game
++var combat
++var v2d: AudioStreamPlayer
++var fails := 0
++
++
++func _initialize() -> void:
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(420.0).timeout.connect(func():
++		print("CRAFTGUNSND: FAIL (watchdog) ", CGS.stats)
++		quit(3))
++	_run.call_deferred()
++
++
++func _f(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _check(name: String, ok: bool, msg: String) -> void:
++	print("CRAFTGUNSND row %s: %s (%s)" % [name, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++func _clear() -> void:
++	for v in (combat.get_meta(CGS.META, []) as Array):
++		v.stream = null
++	for v in (combat.voices as Array):
++		v.stream = null
++
++
++func _found() -> Node:
++	var found: Node = null
++	for v in (combat.get_meta(CGS.META, []) as Array):
++		if v.stream != null:
++			found = v
++	if found == null:
++		for v in (combat.voices as Array):
++			if v.stream != null:
++				found = v
++	return found
++
++
++## heard dB at 0 / 500 / 2000 / 5000 m from `at` (the shot's muzzle)
++func _levels(v: Node, at: Vector3) -> Dictionary:
++	var d := {}
++	if v is AudioStreamPlayer3D:
++		at = (v as AudioStreamPlayer3D).global_position
++	for m in [0.0, 500.0, 2000.0, 5000.0]:
++		d[m] = BGS.heard_db(v, at + Vector3(m, 0, 0)) if v != null else NAN
++	return d
++
++
++func _desc(label: String, v: Node, d: Dictionary) -> String:
++	var row := []
++	for m in [0.0, 500.0, 2000.0, 5000.0]:
++		row.append("%.0fm=%s" % [m, "SILENT" if is_inf(float(d[m])) else "%.1f" % float(d[m])])
++	var kind := "none" if v == null else ("3D unit %.0f max %.0f max_db %.1f" % [v.unit_size, v.max_distance, v.max_db] if v is AudioStreamPlayer3D else "2D vol %.1f" % (v as AudioStreamPlayer).volume_db)
++	var s := "%s on %s: %s" % [label, kind, ", ".join(row)]
++	print("CRAFTGUNSND ", s)
++	return s
++
++
++func _positional_ok(v: Node, d: Dictionary) -> bool:
++	return v is AudioStreamPlayer3D and float(d[0.0]) >= -24.0 and float(d[0.0]) <= -18.0 + 0.01 and float(d[500.0]) <= float(d[0.0]) - 20.0 \
++		and is_inf(float(d[2000.0])) and is_inf(float(d[5000.0]))
++
++
++func _run() -> void:
++	var sites := {"res://fps/v66/l2feel/craftguns.gd": 2, "res://fps/v66/vulghost/vulguns.gd": 2, "res://fps/v66/lance/guns.gd": 2, "res://fps/systems/combat.gd": 3}
++	var miss := []
++	for p in sites:
++		var n := FileAccess.get_file_as_string(p).count("play_craft_sound(")
++		if n < int(sites[p]):
++			miss.append("%s %d/%d" % [p.get_file(), n, int(sites[p])])
++	if not FileAccess.get_file_as_string("res://fps/v59/feelb1/chairgun.gd").contains("fire_turret(turret, true)"):
++		miss.append("chairgun ai flag")
++	_check("CGS-SITES", miss.is_empty(), "missing %s" % str(miss))
++	await _f(600)
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("CRAFTGUNSND dropin: ", await load("res://tests/v67surv/dropin_wait.gd").clear(self, game))
++	await _f(120)
++	combat = game.get("combat")
++	v2d = AudioStreamPlayer.new()
++	v2d.bus = "Effects"
++	combat.add_child(v2d)
++	if (combat.voices as Array).is_empty():
++		combat.voices.append(v2d)
++	var stand := []
++	for k in ["shot", "hit"]:   # cloud tree: the approved files are not copied in (silent keys); a blank in-memory stream stands in so the voice path runs
++		if combat.sounds.get(k) == null:
++			combat.sounds[k] = AudioStreamWAV.new()
++			stand.append(k)
++	print("CRAFTGUNSND stand-in blank streams for ", stand, "; switch ", CGS.on(), "; combat paused ", combat.paused)
++	# an AI craft: any aircraft of the game that is not the player's seat (else a fresh CharacterBody stand-in under the game)
++	var craft: PhysicsBody3D = null
++	for a in game.get("aircraft") if game.get("aircraft") is Array else []:
++		if is_instance_valid(a) and a != game.possession.seat and (a as Node).is_inside_tree():
++			craft = a
++			break
++	var stub := false
++	if craft == null:
++		craft = CharacterBody3D.new()
++		craft.name = "CgsProbeCraft"
++		craft.set("actor_id", "falcon")
++		game.add_child(craft)
++		stub = true
++	var far_pos := Vector3(3000, 400, 3000)   # well away from the player
++	craft.global_position = far_pos
++	print("CRAFTGUNSND craft %s (%s, stub %s) at %s; player seat %s" % [craft.name, str(craft.get("actor_id")), str(stub), str(far_pos), str(game.possession.seat)])
++	var CG = load("res://fps/v66/l2feel/craftguns.gd")
++	var VG = load("res://fps/v66/vulghost/vulguns.gd")
++	var LG = load("res://fps/v66/lance/guns.gd")
++	var at: Vector3 = far_pos + Vector3(0, 0, -8)
++	var dir := Vector3(0, -0.2, -1).normalized()
++	var row: Dictionary = CG.L.row("craftguns", String(craft.get("actor_id")))
++	# AI gunner nose/chin/door gun: chingun.ai_tick / doorgun.ai_tick -> CraftGuns._round(game.combat, craft, ...)
++	_clear()
++	CG._round(combat, craft, CG._st(craft), at, dir, row)
++	var v: Node = _found()
++	var d := _levels(v, at)
++	_check("CGS-AI", _positional_ok(v, d), _desc("AI gunner craftguns._round shot", v, d))
++	# Vulture chin cannon by an AI gunner: chingun.ai_tick -> VulGuns._round(game.combat, c, vs, at, dir, false)
++	_clear()
++	VG.make_assets()
++	VG._round(combat, craft, VG._st(craft), at, dir, false)
++	v = _found()
++	d = _levels(v, at)
++	_check("CGS-VUL", _positional_ok(v, d), _desc("AI gunner vulguns._round cannon", v, d))
++	# LAN ghosts: another machine's craft gun / Lance cannon / Seraph-Banshee bolt
++	var ghost := []
++	var ok_g := true
++	_clear()
++	CG.net_ghost(craft, at, at + dir * 300.0, false)
++	v = _found()
++	d = _levels(v, at)
++	ok_g = ok_g and _positional_ok(v, d)
++	ghost.append(_desc("ghost craftguns.net_ghost", v, d))
++	_clear()
++	LG._st(craft).snd = 0.0
++	LG.net_ghost(craft, at, at + dir * 300.0, true)
++	v = _found()
++	d = _levels(v, at)
++	ok_g = ok_g and _positional_ok(v, d)
++	ghost.append(_desc("ghost lance.net_ghost", v, d))
++	_clear()
++	combat.net_ghost_aircraft_bolt(craft, at, dir * 600.0, false)
++	v = _found()
++	d = _levels(v, at)
++	ok_g = ok_g and _positional_ok(v, d)
++	ghost.append(_desc("ghost combat.net_ghost_aircraft_bolt shot", v, d))
++	_check("CGS-GHOST", ok_g, " | ".join(ghost))
++	# the player's own craft: the same craft as game.possession.seat -> the old 2D voice, -18 dB everywhere (as today)
++	var seat0 = game.possession.seat
++	game.possession.seat = craft
++	_clear()
++	CG._round(combat, craft, CG._st(craft), at, dir, row)
++	v = _found()
++	d = _levels(v, at)
++	game.possession.seat = seat0
++	_check("CGS-OWN", v is AudioStreamPlayer and not (v is AudioStreamPlayer3D) and absf(float(d[0.0]) + 18.0) < 0.01 and absf(float(d[5000.0]) + 18.0) < 0.01,
++		_desc("player's own craftguns._round shot", v, d))
++	print("CRAFTGUNSND stats ", CGS.stats)
++	print("CRAFTGUNSND: %s (%d fail rows)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70craftgunsnd/run_gauge.sh b/tests/v70craftgunsnd/run_gauge.sh
+new file mode 100755
+index 00000000..06d614f0
+--- /dev/null
++++ b/tests/v70craftgunsnd/run_gauge.sh
+@@ -0,0 +1,9 @@
++#!/usr/bin/env bash
++# CRAFTGUNSND gauge rows: run_gauge.sh <tree> [outdir]. ON (default data) must PASS; RED (REACH_CRAFTGUNSND_V70=off) must FAIL CGS-AI/VUL/GHOST (CGS-OWN passes both). Fiction: a video game.
++T=${1:?tree}; O=${2:-/tmp/cgs_out}; mkdir -p $O
++row(){ tag=$1; shift; P=$(mktemp -d)
++  (cd $T && env XDG_DATA_HOME=$P XDG_CONFIG_HOME=$P XDG_CACHE_HOME=$P REACH_SETTINGS_DIR=$P/s REACH_SAVES_ROOT_V53=$P/v REACH_NOGRAB=1 "$@" timeout 600 \
++    ${GODOT:-godot} --path $T --headless --audio-driver Dummy --script res://tests/v70craftgunsnd/g_craftgunsnd.gd </dev/null > $O/$tag.log 2>&1)
++  grep "CRAFTGUNSND" $O/$tag.log | sed "s/^/$tag: /" || echo "$tag: NOLINE"; }
++row on
++row red REACH_CRAFTGUNSND_V70=off

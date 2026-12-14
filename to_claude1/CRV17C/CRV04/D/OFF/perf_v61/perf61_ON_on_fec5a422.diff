@@ -1,0 +1,91 @@
+diff --git a/data/v61/perf.json b/data/v61/perf.json
+index a69f1bb7..32441b79 100644
+--- a/data/v61/perf.json
++++ b/data/v61/perf.json
+@@ -1,7 +1,7 @@
+ {
+  "_comment": "V61 lane PERF (S-2026-11-17-V61; Costa, V60 review answer 2: 'get rid of a little of the stuttering that happens randomly, just normal stuff. And try and increase the NPC count a little bit and achieve the same standards.'; G4 about 60 soldiers, G11 every Godot run under 2 GB). Read only through fps/v61/perf/loader.gd (ARCHITECTURE R7). Everything here is fiction (a video game). perf_v61: every PERF fix and the soldier count below (env REACH_PERF_V61=on|off). Off = V60 exactly. stutter_readout_v61: the dev panel's stutter line (V60-G15; client/v60/devesc/stutter_v60.gd; env REACH_STUTTER_READOUT_V61), the lane's cuttable piece. Every number is a guess of this lane (docs/notes/v61/perf/DECISIONS.md).",
+  "flags": {
+-  "perf_v61": false,
++  "perf_v61": true,
+   "stutter_readout_v61": true
+  },
+  "values": {
+diff --git a/tests/v61perf/g_perf61.gd b/tests/v61perf/g_perf61.gd
+new file mode 100644
+index 00000000..cedd3a1a
+--- /dev/null
++++ b/tests/v61perf/g_perf61.gd
+@@ -0,0 +1,72 @@
++## PERF61 unit gauge (perf_v61 ON, OFF backlog 14 Dec 2026). Headless: godot --headless --path . --script res://tests/v61perf/g_perf61.gd [-- --control=off]
++## fps/v61/perf/soldier_cost.gd motion_mode on stand-ins (no camera in the tree, so screen tests never say "seen"):
++##   HALF   a soldier with no player near steps every second tick: modes alternate skip (1) / doubled step (2), never 0, over 20 ticks.
++##   NEAR   a player within near_m (30 m): every tick a full step (0).
++##   NOPL   no game/player and far: still half-rate (the hangar's far soldiers).
++## Red: --control=off (env REACH_PERF_V61=off): HALF and NOPL read 0 every tick -> FAIL. Fiction: a video game.
++extends SceneTree
++
++const SC := preload("res://fps/v61/perf/soldier_cost.gd")
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	if "--control=off" in OS.get_cmdline_user_args():
++		OS.set_environment("REACH_PERF_V61", "off")
++	else:
++		OS.unset_environment("REACH_PERF_V61")
++	var game_s := _stub("extends Node\nvar player: Node3D = null\n")
++	var dir_s := _stub("extends Node\nvar game = null\nvar tick_count := 0\n")
++	var sol_s := _stub("extends Node3D\nvar director = null\nvar id := 7\n")
++	var game = game_s.new()
++	var pl := Node3D.new()
++	root.add_child(game)
++	root.add_child(pl)
++	game.player = pl
++	var d = dir_s.new()
++	root.add_child(d)
++	var s = sol_s.new()
++	root.add_child(s)
++	s.director = d
++	s.global_position = Vector3(200, 0, 0)
++	pl.global_position = Vector3.ZERO
++	var rows := {}
++	# HALF: player far (200 m)
++	d.game = game
++	var modes: Array = []
++	for t in 20:
++		d.tick_count = t
++		modes.append(SC.motion_mode(s))
++	rows["HALF"] = (not modes.has(0)) and modes.count(1) == 10 and modes.count(2) == 10
++	print("PERF61 HALF: modes %s -> %s" % [str(modes), "PASS" if rows.HALF else "FAIL"])
++	# NEAR: player 10 m away
++	pl.global_position = Vector3(190, 0, 0)
++	modes = []
++	for t in 20:
++		d.tick_count = t
++		modes.append(SC.motion_mode(s))
++	rows["NEAR"] = modes.count(0) == 20
++	print("PERF61 NEAR: modes %s -> %s" % [str(modes), "PASS" if rows.NEAR else "FAIL"])
++	# NOPL: no game at all
++	d.game = null
++	modes = []
++	for t in 20:
++		d.tick_count = t
++		modes.append(SC.motion_mode(s))
++	rows["NOPL"] = (not modes.has(0)) and modes.count(2) == 10
++	print("PERF61 NOPL: modes %s -> %s" % [str(modes), "PASS" if rows.NOPL else "FAIL"])
++	var ok := true
++	for k in rows:
++		ok = ok and bool(rows[k])
++	print("PERF61 RESULT %s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)

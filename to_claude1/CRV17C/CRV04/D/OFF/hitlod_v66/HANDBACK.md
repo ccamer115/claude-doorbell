@@ -15,3 +15,7 @@ B. Turn it ON: cheaper far soldiers, far limbs can lag 1/6 s.
 C. Keep OFF until the PC AIBUDGET-DESERT row (tonight) shows whether the pose cost still matters after poseskip + hitcache.
 
 Deciding row if C: AIBUDGET-DESERT tonight (14 Dec evening PC slot), hit-rig pose ms with hitcache ON vs ON+hitlod.
+
+## Ruling (2026-12-14T16:04:50Z): Claude1 15:58Z: hitlod_v66 waits for tonight's AIBUDGET-DESERT row.
+Stays OFF until then. Reason: design call (far hit-box limbs up to 1/6 s stale, against farhitnow_v70's exact far hits) and the pose cost it saves may already be gone after poseskip_v70 + hitcache_v66.
+Deciding row: AIBUDGET-DESERT (100 soldiers, PC, EXCLUSIVE), 14 Dec evening slot: hit-rig pose ms per tick with hitcache_v66 ON, then ON + REACH_HITLOD_V66=on (needs brainthreads). If the pose cost is small, remove the arm; if large, the question goes to Costa with the numbers.

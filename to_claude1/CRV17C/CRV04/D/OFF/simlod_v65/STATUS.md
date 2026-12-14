@@ -1,1 +1,1 @@
-2026-12-14T15:55:18Z simlod_v65 stays OFF: SIMLOD-BIAS FAIL in its own data (Covenant alive +2.2 vs band 1.98). Decide Tue 15 Dec: remove arm (recommended) or fairness fix after V70. See HANDBACK.md
+2026-12-14T16:04:50Z simlod_v65 arm REMOVED (Claude1 15:58Z; SIMLOD-BIAS FAIL). AI log == base, env on = no effect. Diff e09856d3

@@ -1,0 +1,369 @@
+diff --git a/data/v70/scrapecrash.json b/data/v70/scrapecrash.json
+new file mode 100644
+index 00000000..db55305a
+--- /dev/null
++++ b/data/v70/scrapecrash.json
+@@ -0,0 +1,13 @@
++{
++  "_doc": "V70 SCRAPECRASH (scrapecrash_v70, Q28 n68, Costa G19: 'In the Sabre at 3% health, scraping along the ground: nothing happens. I'm stuck at about 212 m/s and can't move, just hugging the ground until I hit a wall and die.'). Cause (cloud probe tests/v70scrapecrash): rollland_v69's wheel touchdown caught a Sabre skimming the sand at 212 m/s as a wheel landing (sink under 5 m/s, nose within -3..+16 deg) at ANY ground speed: from then on it was a takeoff roll (flight_state parked) at 212-238 m/s: no hull damage, A/D roll zeroed, yaw held to the tyres' grip (~2 deg/s), the throttle still pushing it faster, until the roll's obstacle check handed it to the flight collision rules at a wall. On: a wheel touchdown faster than land_max_x_fly x the craft's own flying speed (the roll's 'flying speed', rolltakeoff fly_mps) is not a wheel landing: the wheels are not caught, the craft stays in FLIGHT and the flight collision rules judge the contact; a FLIGHT craft that skids along the ground faster than scrape_from_mps takes hull damage scaled by its skid speed (scrape_share_s of its max hull per second at scrape_ref_mps, linear in speed) through the one AirDmg pool, so a low hull is disabled (dead stick, crash) at once and a full hull is worn down in a few seconds. No immunity, no assist: nothing steers, levels or lifts the craft. Reader fps/v70/scrapecrash/scrapecrash.gd. Default ON; env REACH_SCRAPECRASH_V70=on|off wins; PLAY_SAFE.bat sets REACH_SCRAPECRASH_V70=off. Numbers are GUESSES for Costa to tune. Fiction: a video game.",
++  "flags": {
++    "scrapecrash_v70": true
++  },
++  "values": {
++    "land_max_x_fly": 1.5,
++    "scrape_from_mps": 40.0,
++    "scrape_ref_mps": 200.0,
++    "scrape_share_s": 0.35,
++    "scrape_up_min": 0.5
++  }
++}
+diff --git a/fps/v69/rolltakeoff/rolltakeoff.gd b/fps/v69/rolltakeoff/rolltakeoff.gd
+index bdebf961..cfed0328 100644
+--- a/fps/v69/rolltakeoff/rolltakeoff.gd
++++ b/fps/v69/rolltakeoff/rolltakeoff.gd
+@@ -19,6 +19,7 @@ const DATA := "res://data/v69/rolltakeoff.json"
+ const SF := preload("res://fps/v69/stallflight/stallflight.gd")
+ const FF := preload("res://fps/v68/freefall/freefall.gd")
+ const BoostV69 := preload("res://fps/v69/boost/boost.gd")   # V69 BOOST (boost_v69): the fighters' boost also burns on the takeoff roll
++const ScrapeV70 := preload("res://fps/v70/scrapecrash/scrapecrash.gd")   # V70 SCRAPECRASH (scrapecrash_v70): no wheel landing far above flying speed
+ const G := 9.8
+ 
+ static var _data = null
+@@ -555,6 +556,12 @@ static func _touchdown(c, s: Dictionary, dt: float) -> bool:
+ 	var bank := rad_to_deg(asin(clampf(b.x.dot(nrm), -1.0, 1.0)))
+ 	if absf(bank) > val("land_tilt_deg", 10.0) or nose < -val("land_nose_down_deg", 3.0) or nose > val("rotate_max_deg", 14.0) + 2.0:
+ 		return false
++	if ScrapeV70.on():   # V70 SCRAPECRASH (scrapecrash_v70, Q28 n68): a skim far faster than the craft's flying speed is not a wheel landing (off: any speed)
++		var keep70 := _air(c, s, vel.length(), false)
++		FF.override = keep70.over
++		FF._cid = keep70.cid
++		if not ScrapeV70.land_ok(float(s.get("fly", 0.0)), vel):
++			return false
+ 	stats.touchdown = int(stats.touchdown) + 1
+ 	if (c as Object).has_meta("sf69"):
+ 		(c as Object).remove_meta("sf69")
+diff --git a/fps/v70/scrapecrash/scrapecrash.gd b/fps/v70/scrapecrash/scrapecrash.gd
+new file mode 100644
+index 00000000..bcea7ae4
+--- /dev/null
++++ b/fps/v70/scrapecrash/scrapecrash.gd
+@@ -0,0 +1,74 @@
++## V70 SCRAPECRASH (scrapecrash_v70, Q28 n68; Costa G19: the Sabre skims the ground at 212 m/s, "nothing happens", can't move, hugs the ground to a wall).
++## Fiction: a video game. Numbers and the cause: data/v70/scrapecrash.json _doc. Measured in the cloud by tests/v70scrapecrash/probe_scrape.gd.
++##   land_ok(): rollland_v69's wheel touchdown is refused above land_max_x_fly x the craft's own flying speed (it is a skid, not a wheel landing).
++##   scrape(): a FLIGHT craft in contact with ground (normal.y >= scrape_up_min) faster than scrape_from_mps along it costs hull, scaled by that speed.
++## No immunity, no assist. Env REACH_SCRAPECRASH_V70=on|off wins; PLAY_SAFE sets off. Off: both return the old behaviour (true / nothing).
++extends RefCounted
++
++const PATH := "res://data/v70/scrapecrash.json"
++const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++static var stats := {"refused": 0, "scrape_ticks": 0, "scrape_hp": 0.0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func value(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SCRAPECRASH_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("scrapecrash_v70", false)) else 0
++	return _v == 1
++
++
++## rolltakeoff.gd _touchdown, after its own checks: may the wheels take this touchdown? fly = the craft's flying speed (rolltakeoff fly_mps), vel = its velocity.
++static func land_ok(fly: float, vel: Vector3) -> bool:
++	if not on() or fly <= 0.0:
++		return true
++	var ground_speed := Vector3(vel.x, 0.0, vel.z).length()
++	if ground_speed <= value("land_max_x_fly", 1.5) * fly:
++		return true
++	stats.refused = int(stats.refused) + 1
++	return false
++
++
++## flight_plane.gd, after the move (FLIGHT, seated): the ground contacts this tick cost hull by the skid speed along them. cols = the body that moved.
++static func scrape(c, cols: CharacterBody3D, n_cols: int, dt: float) -> void:
++	if not on() or n_cols <= 0 or cols == null or not AirDmg.on() or AirDmg.state(c) != "ok":
++		return
++	var from := value("scrape_from_mps", 40.0)
++	var up_min := value("scrape_up_min", 0.5)
++	var v: Vector3 = c.velocity
++	var best := 0.0
++	for i in range(n_cols):
++		var n: Vector3 = cols.get_slide_collision(i).get_normal()
++		if not n.is_finite() or n.y < up_min:
++			continue   # a wall or a steep face: the closing-speed hit (v58_crash_tick) judges it
++		best = maxf(best, (v - n * v.dot(n)).length())
++	if best < from:
++		return
++	var s: Dictionary = AirDmg.st(c)
++	var take := float(s.max) * value("scrape_share_s", 0.35) * (best / maxf(1.0, value("scrape_ref_mps", 200.0))) * dt
++	stats.scrape_ticks = int(stats.scrape_ticks) + 1
++	stats.scrape_hp = float(stats.scrape_hp) + take
++	var g = c.get_parent()
++	AirDmg.damage(g, c, take, "collision", {"label": "Ground scrape at %.0f m/s" % best})
++	if AirDmg.state(c) == "ok":
++		c.flight_message = "GROUND SCRAPE at %.0f m/s · hull %.0f%%" % [best, float(s.hp) / maxf(1.0, float(s.max)) * 100.0]
+diff --git a/fps/vehicles/flight_plane.gd b/fps/vehicles/flight_plane.gd
+index 8f03172d..f464d85a 100644
+--- a/fps/vehicles/flight_plane.gd
++++ b/fps/vehicles/flight_plane.gd
+@@ -19,6 +19,7 @@ const SeatV58 := preload("res://fps/v58/seat_v58.gd")
+ const FlyFeelV65 := preload("res://fps/v65/flyfeel/flyfeel.gd")
+ const HawkFixV70 := preload("res://fps/v70/hawkfix/hawkfix.gd")   # V70 HAWKFIX (hawkfix_v70)
+ const VelTrace := preload("res://fps/v70/veltrace/veltrace.gd")   # CRV17C F11: gauge-only velocity layer recorder (env REACH_VELTRACE=1; off: one bool test a layer)
++const ScrapeV70 := preload("res://fps/v70/scrapecrash/scrapecrash.gd")   # V70 SCRAPECRASH (scrapecrash_v70)
+ 
+ 
+ static func step(c, dt: float, cmd: Dictionary) -> void:
+@@ -221,6 +222,7 @@ static func step(c, dt: float, cmd: Dictionary) -> void:
+ 	if ff_on:FlyFeelV65.after_move(c)   # V65 FLYFEEL: speed along the travel
+ 	HawkFixV70.after_move(c,pos_before_v58,dt)   # V70 HAWKFIX: this tick's measured velocity for the next tick's closing (off: nothing)
+ 	if c.occupied and c.flight_state=="flight":
++		ScrapeV70.scrape(c,cols66,c.cp66_count(),dt)   # V70 SCRAPECRASH (scrapecrash_v70, Q28 n68): skidding along the ground costs hull by the skid speed (off: nothing)
+ 		c.v58_crash_tick(dt,closing_v58,c.cp66_count(),wanted_speed)   # V66 CRAFTPROXY: the proxy's contact count when it moved
+ 		if not c.occupied:
+ 			return   # blown up
+diff --git a/tests/v70scrapecrash/probe_scrape.gd b/tests/v70scrapecrash/probe_scrape.gd
+new file mode 100644
+index 00000000..44dd82e6
+--- /dev/null
++++ b/tests/v70scrapecrash/probe_scrape.gd
+@@ -0,0 +1,201 @@
++## V70 SCRAPECRASH probe (Q28 n68; Costa G19: "In the Sabre at 3% health, scraping along the ground: nothing happens. I'm stuck at about 212 m/s and can't
++## move, just hugging the ground until I hit a wall and die."). Test code only. Fiction: a video game.
++## Desert survival as PLAY.bat runs it; the Sabre bought through req.request and seated. Its hull is put at 3 % (the airdmg pool), it is put 2 m over the
++## sand, nose 1 deg down, at 212 m/s, and the pilot's command (demo.test_command, the game's own input path) is held for 6 s. Per-tick log every 6 ticks.
++## args: -- --scen=disabled (3 % by a real hit: the disable line puts it DISABLED, the in-game case) | --scen=ok (3 % with the state left ok) ; --cmd=pull|none
++extends SceneTree
++
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++var game
++var args := {}
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--") and "=" in a:
++			args[a.substr(2, a.find("=") - 2)] = a.substr(a.find("=") + 1)
++	var menu = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	var env := _row_env(menu, "v66_desert_play_medium")
++	for k in env:
++		if OS.get_environment(k) == "":
++			OS.set_environment(k, str(env[k]))
++	OS.set_environment("REACH_DESERT_ARM", "nowaves")
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(900.0).timeout.connect(func():
++		print("SCRAPE: FAIL (watchdog)")
++		quit(3))
++	_run.call_deferred()
++
++
++func _row_env(o, id: String) -> Dictionary:
++	if o is Dictionary:
++		if String(o.get("id", "")) == id:
++			return o.get("env", {})
++		for x in o.values():
++			var r := _row_env(x, id)
++			if not r.is_empty():
++				return r
++	elif o is Array:
++		for x in o:
++			var r := _row_env(x, id)
++			if not r.is_empty():
++				return r
++	return {}
++
++
++func _frames(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _out_on_foot() -> void:
++	for i in 5:
++		if String(game.possession.mode) == "ON_FOOT":
++			break
++		game.possession.exit_vehicle()
++		await _frames(30)
++	if String(game.possession.mode) != "ON_FOOT":
++		var s = game.possession.seat
++		if s != null and is_instance_valid(s):
++			s.set("occupied", false)
++			game.player.global_position = (s as Node3D).global_position + Vector3(0, 2, 0) + (s as Node3D).global_basis.x * 12.0
++		game.possession.seat = null
++		game.possession.mode = "ON_FOOT"
++		game.player.set_active(true)
++		game.cancel_inputs()
++		await _frames(30)
++
++
++func _put(c: Node3D, pitch_deg: float, up: float, speed: float) -> void:
++	var g := float(Terrain.floor_at(c.global_position.x, c.global_position.z))
++	var yaw := c.global_rotation.y
++	var b := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, deg_to_rad(pitch_deg))
++	load("res://fps/v69/flyin/flyin.gd")._warp(c, Transform3D(b, Vector3(c.global_position.x, g + up, c.global_position.z)))
++	c.reset_physics_interpolation()
++	var vel := -b.z * speed
++	c.set("velocity", vel)
++	c.set("flight_state", "flight")
++	c.set("landed", false)
++	c.set("crash_state", "")
++	c.set("crash_cd", 0.0)
++	c.set("plane_speed", speed)
++	c.set("throttle", clampf(speed / maxf(1.0, float((c.get("tuning") as Dictionary).get("maximum", 1.0))), 0.0, 1.0))
++	if c.has_meta("hitreal_v70"):
++		c.set_meta("hitreal_v70", [vel, Engine.get_physics_frames()])
++	if c.has_meta("sf69"):
++		c.remove_meta("sf69")
++
++
++func _agl(c: Node3D) -> float:
++	var M = load("res://fps/v66/crash/mgr.gd").get_for(game, c)
++	var lg := 99.0
++	if M != null:
++		lg = float(M.low_gap(c, c.global_transform))
++	return lg
++
++
++func _run() -> void:
++	await _frames(600)
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("SCRAPE dropin (setup): ", await load("res://tests/v67surv/dropin_wait.gd").clear(self, game))
++	await _out_on_foot()
++	var rq = load("res://fps/v58/req/req.gd").of(game)
++	var seat := String(load("res://fps/points/points.gd").local_seat)
++	var res: Dictionary = rq.request(seat, "sabre")
++	print("SCRAPE buy (setup): ", res)
++	await _frames(20)
++	var c = res.get("vehicle")
++	if c == null or not is_instance_valid(c):
++		print("SCRAPE: FAIL (no sabre)")
++		quit(2)
++		return
++	if game.possession.seat != c:
++		game.possession.seat = c
++		c.set("occupied", true)
++		game.possession.mode = c.get("kind")
++		game.player.set_active(false)
++	var AD = load("res://fps/v66/crash/airdmg.gd")
++	var scen := String(args.get("scen", "disabled"))
++	var cmdk := String(args.get("cmd", "pull"))
++	print("SCRAPE craft=%s actor=%s plane_mode=%s tuning.maximum=%s scen=%s cmd=%s scrapecrash_v70=%s" % [c.name, c.get("actor_id"), str(c.plane_mode()), str((c.get("tuning") as Dictionary).get("maximum")), scen, cmdk, OS.get_environment("REACH_SCRAPECRASH_V70")])
++	_put(c, -1.0, 2.0, 212.0)
++	await _frames(1)
++	var s: Dictionary = AD.st(c)
++	if scen == "full":
++		pass   # the whole hull
++	elif scen == "disabled":
++		AD.damage(game, c, float(s.max) * 0.97 / 0.55, "small", {"label": "probe hit", "team": "cov"})   # sabre small x0.55: lands at 3 %
++		s.hp = float(s.max) * 0.03
++	elif scen == "ok":
++		s.hp = float(s.max) * 0.03
++	_put(c, -1.0, 2.0, 212.0)
++	print("SCRAPE start: hp %.1f / %.0f state %s" % [float(s.hp), float(s.max), String(s.state)])
++	game.qa_mode = true
++	var cmd := {}
++	if cmdk == "pull":
++		cmd = {"move": Vector2(0, 1), "pitch": 1.0}   # S (pull) + mouse pitch up, as deadstick reads it
++	game.test_command = {}   # hands off until it has skidded 0.5 s, then the pull (if any)
++	var p0: Vector3 = c.global_position
++	var last_state := String(s.state)
++	var hp_prev := float(s.hp)
++	var hp0 := float(s.hp)
++	var t_contact := -1
++	var t_left_ok := -1
++	var max_gap := -99.0
++	var roll_ticks := 0
++	var fast_roll_ticks := 0
++	var RT = load("res://fps/v69/rolltakeoff/rolltakeoff.gd")
++	for i in 360:
++		await physics_frame
++		if not is_instance_valid(c):
++			print("SCRAPE t=%d craft freed" % i)
++			break
++		var st: String = AD.state(c)
++		var hp: float = float(AD.st(c).hp)
++		var gp := _agl(c)
++		if t_contact < 0 and gp <= 0.3:
++			t_contact = i
++		if t_contact >= 0 and i == t_contact + 30:
++			game.test_command = cmd
++		if st != "ok" and t_left_ok < 0:
++			t_left_ok = i
++		if st == "ok":
++			max_gap = maxf(max_gap, gp)
++		if RT.rolling(c):
++			roll_ticks += 1
++			if (c.get("velocity") as Vector3).length() > 150.0:
++				fast_roll_ticks += 1
++		if st != last_state:
++			print("SCRAPE t=%d STATE %s -> %s (why %s)" % [i, last_state, st, String(AD.st(c).get("why", ""))])
++			last_state = st
++		if i % 6 == 0 or hp != hp_prev:
++			var v: Vector3 = c.get("velocity")
++			var fwd: Vector3 = -(c as Node3D).global_basis.z
++			print("SCRAPE t=%3d st=%-8s hp=%6.1f dhp=%5.1f spd=%6.1f vy=%6.1f real=%6.1f gap=%6.2f nose=%5.1f fs=%s crash_state='%s' crashes=%d closing=%.1f slides=%d rotblk=%s pv=%.3f msg='%s' ds_phase=%s" % [
++				i, st, hp, hp_prev - hp, v.length(), v.y, float(c.get("real_speed")), _agl(c), rad_to_deg(asin(clampf(fwd.y, -1, 1))), String(c.get("flight_state")), String(c.get("crash_state")), int(c.get("crashes")), float(c.get("crash_closing")), c.get_slide_collision_count(), str(c.get("rotation_blocked")), float(c.get("pitch_velocity")), String(c.get("flight_message")).left(70), String(AD.st(c).get("ds_phase", "-"))])
++		hp_prev = hp
++		if st in ["down", "gone"] and i > 60:
++			break
++		if scen == "full" and cmdk == "pull" and max_gap > 30.0:
++			break
++	game.qa_mode = false
++	game.test_command = {}
++	var moved := (c as Node3D).global_position.distance_to(p0) if is_instance_valid(c) else -1.0
++	print("SCRAPE END state=%s moved=%.0f m scrapecrash on=%s stats %s roll stats %s" % [AD.state(c) if is_instance_valid(c) else "freed", moved, str(load("res://fps/v70/scrapecrash/scrapecrash.gd").on()), str(load("res://fps/v70/scrapecrash/scrapecrash.gd").stats), str(load("res://fps/v69/rolltakeoff/rolltakeoff.gd").stats)])
++	var hp_end: float = float(AD.st(c).hp) if is_instance_valid(c) else 0.0
++	var st_end: String = AD.state(c) if is_instance_valid(c) else "freed"
++	var ok := false
++	var gname := ""
++	var txt := "first ground contact t=%d, left 'ok' t=%d (%s), hull %.0f -> %.0f of %.0f, highest gap while ok %.1f m, roll ticks %d (%d over 150 m/s)" % [t_contact, t_left_ok, st_end, hp0, hp_end, float(AD.st(c).max) if is_instance_valid(c) else 0.0, max_gap, roll_ticks, fast_roll_ticks]
++	if cmdk == "none":
++		var lim := 120 if scen != "full" else 360
++		gname = "SC-CRASH-%s" % scen.to_upper()
++		ok = t_contact >= 0 and t_left_ok >= 0 and t_left_ok - t_contact <= lim and fast_roll_ticks == 0
++		txt += " (bar: leaves ok within %d ticks of contact, no wheel roll over 150 m/s)" % lim
++	else:
++		gname = "SC-PULL-%s" % scen.to_upper()
++		ok = st_end == "ok" and max_gap > 30.0 and hp_end < hp0 and fast_roll_ticks == 0
++		txt += " (bar: still ok, climbs past 30 m, the skid cost hull, no wheel roll over 150 m/s)"
++	print("SCRAPEGAUGE %s %s: %s" % [gname, "PASS" if ok else "FAIL", txt])
++	quit(0 if ok else 1)
+diff --git a/tests/v70scrapecrash/run_scrape.sh b/tests/v70scrapecrash/run_scrape.sh
+new file mode 100755
+index 00000000..c4b93e4c
+--- /dev/null
++++ b/tests/v70scrapecrash/run_scrape.sh
+@@ -0,0 +1,12 @@
++#!/bin/bash
++# V70 SCRAPECRASH gauge rows (Q28 n68). Usage: tests/v70scrapecrash/run_scrape.sh <godot> <logdir> [off]
++# off = the red control: REACH_SCRAPECRASH_V70=off (every row must FAIL).
++G="$1"; OUT="$2"; MODE="${3:-on}"
++cd "$(dirname "$0")/../.."
++mkdir -p "$OUT"
++if [ "$MODE" = "off" ]; then export REACH_SCRAPECRASH_V70=off; else unset REACH_SCRAPECRASH_V70; fi
++for row in "ok none" "full none" "full pull"; do
++  set -- $row
++  timeout 600 "$G" --headless --path . --script res://tests/v70scrapecrash/probe_scrape.gd -- --scen=$1 --cmd=$2 > "$OUT/${MODE}_$1_$2.log" 2>&1
++  grep -E '^SCRAPEGAUGE|^SCRAPE END' "$OUT/${MODE}_$1_$2.log" || echo "SCRAPEGAUGE $1/$2 NO VERDICT"
++done

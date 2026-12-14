@@ -26,7 +26,7 @@ Costa OK 13:35Z: "OK: fold switch batch 1 (FOLD_BATCH1_33.tsv, 33 low-risk switc
 - **2 control arms retired with notes (expected; the switch has no off any more):** test_sw2d_fold.gd (weave_v58 check removed, count 143 -> 142: now PASS 142/0); v49/test_station_add.gd SWITCH arm now checks "the seven on the bar, forced off = same" (PASS). c1_slice_flight.gd weave_v57 arm: note only (it is now = ON; weave_off stays the control).
 - test_fixnight: after timed out under 3x load; re-run alone = identical to before (same 1 PASS / 6 FAIL, same report hash e2503e962e48c23c; the 6 FAILs are on base too).
 - Already red/timeout on the base in the cloud and the same after: test_old_model (HASH venator/siege, OUTSIDE), probe_grip, probe_ghost (watchdog), smp1_night_same, test_sm_transport, test_waves (timeouts). OUTSIDE after lists one fewer switch (pelsite_walk56 gone), otherwise the same.
-- OLDMODEL full run alone: OLDMODEL_LINE
+- OLDMODEL full run alone (40 min timeout), before vs after: **identical** PASS/FAIL lines and run hashes (rc 1 on both: OUTSIDE + 8 HASH rows fail on the cloud base already). logs/*/oldmodel_full_alone.txt. probe_ghost alone after: GHOSTP WATCHDOG rc 3 = same as before.
 
 ## Golden 6/6 (golden/)
 After == before on all 6 dumps (utc/time/tag/label/pid ignored): damage_table + wave_schedule PASS vs the PC; hit_table + soldier_trace differ from the PC only by cloud placeholder models (same before/after); boot_world + flight_tape NOTRUN in the cloud (no Pelican skin art), partial dumps identical. PC re-run of boot_world/flight_tape owed at the cut.

@@ -1,0 +1,1 @@
+2026-12-14 16:04Z Q28 craftgunsnd DONE (craft gun shots of AI gunners / LAN ghosts / AI Spirit chair now 3D at the muzzle via craftgunsnd_v70, player's own craft guns unchanged 2D; gauge ON 5/5, red 3 FAIL; PC owed listen row) -> to_claude1/CRV17C/QUEUE_NEXT/Q28/craftgunsnd/
