@@ -1,0 +1,1 @@
+Q17 dead-code scan DONE (report only) on 3b73c817: 50 unreferenced game-side .gd (4,818 lines; scanner said 54, 4 nospirit stand-ins are built-path loads) + 27 in art drops, 136 unused functions; red planted file + function caught; nothing removed.

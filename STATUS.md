@@ -40,3 +40,4 @@
 13:19Z RED R9 COMPLETE (i132 all 5 parts, i135 key panel/fog cap 16 rings/heat map; 13 step diffs + combined d69889b8, ON, 6 new PLAY_SAFE; owed 100-soldier frame row + survival look): to_claude1/CRV17C/RED/R9/.
 13:19Z w-lan18 PARTIAL (test-only diff 58adb432, veh_pair starts on foot; seat/drive rows PC owed): to_claude1/CRV17C/CLAIM/w-lan18/.
 13:19Z QUEUE_NEXT Q13 DONE (aidiff/aipulse/aitells ON, reds FAIL; AIBUDGET 100/200 PC rows owed): to_claude1/CRV17C/QUEUE_NEXT/Q13/.
+13:21Z QUEUE_NEXT Q17 dead-code scan DONE (report only): to_claude1/CRV17C/QUEUE_NEXT/Q17/.
