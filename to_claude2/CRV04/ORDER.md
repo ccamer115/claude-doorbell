@@ -1,0 +1,1 @@
+CRV04 order (Costa 14 Dec 11:55Z: at least 5 jobs that give another code-review point): run A, B, C, D in that order AFTER RED_FRONT (R1-R10) and J-10..14. Files: C2_JOB_CRV04_A_NETAUTH, B_NETWIRE, C_SAVES, D_SWITCHDEBT. Hand-back line + STATUS.md line each, real live COUNT.

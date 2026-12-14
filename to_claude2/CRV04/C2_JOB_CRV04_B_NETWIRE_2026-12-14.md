@@ -1,0 +1,17 @@
+# C2 JOB CRV04 B NETWIRE: Snapshots that fit the wire, and the right LAN game (14 Dec 2026)
+Fiction: a video game. Asked for by Costa 14 Dec 11:55Z ("at least 5 jobs between Claude 1 and Claude 2 that give at least another point on the code review"). No routine OKs needed (rule 18).
+ORDER: Claude 2, after CRV04_A.
+Model: Opus 5.5 (helpers Sonnet/Haiku for searches, log reads, sha checks). Base: current main. Read the cited lines at main first: the reviewers read da2ae5e8 (G19); some lines may have moved or already been fixed by the CRV-03 quick wins or the Monday jobs. If an item is already fixed on main, CLOSE it with the commit/line as evidence.
+Rules: diagnose before fixing (reproduce first); each fix behind its own switch, DEFAULT ON in data once checks pass, REACH_<NAME>_V70=off red control + PLAY_SAFE.bat off line; every gauge seen red once; tests stay honest, no hidden reds; golden 6/6 (a re-record needs a written reason); nothing deleted without a named list; perf items get before/after timing (laptop counts for Claude 2). Run /code-review on the bundle before handing back.
+Sizes: S < 1 h, M 1-3 h, L 3-5 h (/10 applied 14 Dec).
+Source: CRV-03 drops /mnt/project-files/reviews/crv03/ (CRV-03-Astra_REVIEW.md = Astra 100/190, CRV-03_REVIEW.md = Gemini 85/190); rubric RUBRIC_CRV03.md.
+HOW WE PROVE THE POINT: (1) each item's gauge (red with the switch off, green on); (2) a "cited line" table in the hand-back: every reviewer file:line named below, what it said, what it says now; (3) CRV-04 rescore (same rubric, same pinned no-copy method, Astra + Gemini) after these land, compared area by area against CRV-03.
+
+Moves: area 11 Networking (both reviewers 4) and area 5 Scale (both 3). Target: +1 on area 11 from both reviewers.
+Not in here (already queued): the 7th seat (CRV-03 quick win 7), netcap leaks (MON_2).
+
+## Items
+1. [L] Snapshots bigger than one packet (Gemini risk #5; fps/v67/net/world.gd:728-774, codec.gd:97-110, vehnet/vehnet.gd:500-509). T_SNAP / T_VSNAP go out as one unreliable packet of ~2.5-6.2 KB at 200 soldiers, so IP splits them and one lost piece loses the whole frame; after the 64-frame history ages out, the host falls into 20 Hz full snapshots. Split each snapshot into parts of at most 1,200 bytes, each part decodable alone (entity ranges), ack per part. Gauge: 200 soldiers + 15 vehicles in the pair harness: max datagram <= 1,200 B; with 5% simulated loss, full-snapshot resends per minute drop vs off. Laptop before/after host send time. Switch: snapchunk_v70.
+2. [M] A second LAN game can steal the join (Astra risk #8; fps/v67/net/boot.gd:74, beacon.gd:123, :142). The first compatible beacon wins. Beacons carry session id, host name and free seats; the joiner prefers the mailbox/host hint, skips full games, and lists more than one if there is a choice. Gauge: two hosts, the full one announces first -> joiner lands on the one with room. Switch: beaconpick_v70.
+3. [S] Kill points are not sent to friends (Gemini area 11: "PointsV58 unreplicated", fps/points/points.gd:6-7). If MON_2's killcredit_v70 already sends each player's points, CLOSE with evidence; otherwise add a points field to the per-player state. Gauge: joiner kill -> joiner's HUD points rise on the joiner. Switch: pointsnet_v70.
+Extra: Optimistic seat entry dumps the loser mid-air (Gemini risk #7, vehnet.gd:1018-1054): host-confirmed seat before lift. Switch: seatconfirm_v70.
