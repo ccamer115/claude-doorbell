@@ -1,1 +1,2 @@
 2026-12-14T14:25Z packsign_v70 STAYS OFF: reach_build cuts ship no raw_bundle.pck.sha256/pin (ON would refuse the PC's own bundle). Deciding PC row PACKSIGN-CUT Mon 15 Dec first cut. HANDBACK.md
+2026-12-14T20:20Z W6: ON diff ready: packsign_v70_ON_on_cdd5b0f4_HELD.diff. Must not land before the cut ships raw_bundle.pck.sha256, or the PC's own build refuses its bundle  | PC PACKSIGN-CUT, first reach_build cut Tue 15 Dec 

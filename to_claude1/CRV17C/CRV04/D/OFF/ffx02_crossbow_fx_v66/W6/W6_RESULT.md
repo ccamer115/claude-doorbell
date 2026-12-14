@@ -1,0 +1,1 @@
+W6 refill 7 2026-12-14T20:20Z on cdd5b0f4: | 48 | ffx02_crossbow_fx_v66 | ON diff ready (with 49) | PC CROSSBOW_SWAP_LOOK, Tue 15 Dec by 14:00Z (ruling item 2: lands automatically on pass) |  (see CRV17C/Q14R7/W6/HANDBACK.md)

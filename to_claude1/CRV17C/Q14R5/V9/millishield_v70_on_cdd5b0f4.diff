@@ -1,0 +1,296 @@
+diff --git a/data/v70/millishield.json b/data/v70/millishield.json
+new file mode 100644
+index 00000000..420b3c1d
+--- /dev/null
++++ b/data/v70/millishield.json
+@@ -0,0 +1,11 @@
++{
++ "_comment": "V70 MILLISHIELD (REFILL6 V9 option A, Claude2 cloud, 14 Dec 2026; HELD for Costa's pick). Millipede (package shadow) cabin riders are shielded like tank crews: a round that meets a cabin rider's hit box wears the Millipede's hull pool (crew_v58.enclosed_hit, as the Scorpion/Wraith 'enclosed' list), and any other damage that reaches a cabin rider (heavy-gun / grenade / vehicle blast through Damage.soldier_hit) is stopped while the hull stands: the hull itself already takes every blast in its radius (VehDmg.splash, rule 21 nothing immune). Driver and gun seat stay exposed. Hull wrecked = riders get out / die as before. Reader fps/v70/millishield/millishield.gd; gauge tests/v70millishield/g_millishield.gd. Env REACH_MILLISHIELD_V70=on|off wins; off = before exactly. Red arms (gauge only): REACH_MILLISHIELD_CONTROL=noround|noblast. PLAY_SAFE: set REACH_MILLISHIELD_V70=off. Fiction: a video game.",
++ "flags": {
++  "millishield_v70": true
++ },
++ "values": {
++  "shield_vids": ["shadow"],
++  "cabin_role_prefixes": ["troop_"],
++  "_values_doc": "shield_vids: crew vids whose cabin riders are shielded. cabin_role_prefixes: seat role prefixes that count as the cabin (the Millipede's troop_port_N / troop_starboard_N)."
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 03ca6773..33a4901c 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -3208,6 +3208,19 @@
+     "data/v66/desert/desert.json"
+    ]
+   },
++  "millishield_v70": {
++   "owner": "Claude2 (cloud thread Self-review the riskiest code changes; REFILL6 V9 option A, held for Costa)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/millishield.json",
++    "fps/v70/millishield/millishield.gd",
++    "fps/v58/crew_v58.gd",
++    "fps/combat/damage.gd"
++   ],
++   "note": "Millipede cabin riders shielded like tank crews; gauge tests/v70millishield (red: -- off, REACH_MILLISHIELD_CONTROL=noround|noblast); PLAY_SAFE set REACH_MILLISHIELD_V70=off"
++  },
+   "growcap_v70": {
+    "owner": "Claude2 (cloud thread Find and cap unbounded memory growth; T2 + merged caps_v70 / smlogcap_v70)",
+    "born": 70,
+@@ -9815,6 +9828,15 @@
+    ],
+    "note": "red arm (never set in the game): salvoseat = the old salvo seat rule (any bound salvo for the driver); tests/v70seatrole/g_seatrole.gd A1/L5 must FAIL with it"
+   },
++  "REACH_MILLISHIELD_CONTROL": {
++   "owner": "Claude2 (REFILL6 V9)",
++   "born": 70,
++   "expires": 73,
++   "files": [
++    "fps/v70/millishield/millishield.gd"
++   ],
++   "note": "red arm (never set in the game): noround = rounds hit a cabin rider (M1 FAIL), noblast = blasts hit a cabin rider (M2 FAIL)"
++  },
+   "REACH_SKYSKIP_CONTROL": {
+    "owner": "Claude2 (T1 self-review, 14 Dec)",
+    "born": 70,
+diff --git a/fps/combat/damage.gd b/fps/combat/damage.gd
+index 98840e39..df377907 100644
+--- a/fps/combat/damage.gd
++++ b/fps/combat/damage.gd
+@@ -67,6 +67,8 @@ static func fall_kill(s) -> void:
+ 
+ ## Old callers' door: Soldier.take_damage(amount, part, from_pos, shooter_id, gun, shot_id) as one Damage.apply.
+ static func soldier_hit(s, amount: float, part: String, from_pos: Vector3, shooter_id: int, gun: String = "", shot_id: int = -1, kind := "bullet") -> float:
++	if preload("res://fps/v70/millishield/millishield.gd").blocks(s, amount):   # V70 MILLISHIELD (millishield_v70): a Millipede cabin rider takes nothing while its hull stands (off: false)
++		return 0.0
+ 	var game = null
+ 	var d = s.get("director")
+ 	if d != null and is_instance_valid(d):
+diff --git a/fps/v58/crew_v58.gd b/fps/v58/crew_v58.gd
+index 421b23aa..662ce293 100644
+--- a/fps/v58/crew_v58.gd
++++ b/fps/v58/crew_v58.gd
+@@ -1015,7 +1015,7 @@ static func enclosed_hit(dir: Node, victim: Node, damage: float, shooter) -> boo
+ 	if m == null:
+ 		return false
+ 	var c = m._crew_of(ride_of(victim).get("veh"))
+-	if c == null or not (cv("enclosed", []) as Array).has(Crew76V67.key(c.veh, String(c.vid), cv("enclosed", []))):   # V67 CREW76
++	if c == null or not ((cv("enclosed", []) as Array).has(Crew76V67.key(c.veh, String(c.vid), cv("enclosed", []))) or preload("res://fps/v70/millishield/millishield.gd").round_hit(c, ride_of(victim))):   # V67 CREW76; V70 MILLISHIELD (millishield_v70): a Millipede cabin rider is enclosed too (off: false)
+ 		return false
+ 	if String(ride_of(victim).get("role", "")).begins_with("troop_tread"):   # V61 VEH (treadseat_v61): a Marine on a tread pad sits outside the hull: his own hit box takes the round
+ 		return false
+diff --git a/fps/v70/millishield/millishield.gd b/fps/v70/millishield/millishield.gd
+new file mode 100644
+index 00000000..865473b1
+--- /dev/null
++++ b/fps/v70/millishield/millishield.gd
+@@ -0,0 +1,84 @@
++extends RefCounted
++## V70 MILLISHIELD (REFILL6 V9 option A; data/v70/millishield.json has the full rule). Millipede cabin riders are shielded like tank crews:
++##  - round_hit(c, ride): crew_v58.enclosed_hit asks it; true = this rider's round wears the hull (the tanks' 'enclosed' door).
++##  - blocks(s): Damage.soldier_hit asks it; true = a cabin rider of a hull that stands takes nothing (the hull takes the blast itself in VehDmg.splash).
++## Switch millishield_v70 (env REACH_MILLISHIELD_V70=on|off wins). Off: both false = before exactly.
++## Gauge red arms (env REACH_MILLISHIELD_CONTROL, never set in play): noround (rounds hit the rider), noblast (blasts hit the rider).
++## Fiction: a video game.
++
++const PATH := "res://data/v70/millishield.json"
++static func _crew() -> GDScript:
++	return load("res://fps/v58/crew_v58.gd")
++
++static var _on := -1
++static var _doc: Dictionary = {}
++static var stats := {"rounds": 0, "blocked": 0, "blocked_dmg": 0.0}
++
++
++static func on() -> bool:
++	if _on < 0:
++		var env := OS.get_environment("REACH_MILLISHIELD_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			_on = 1 if bool((doc().get("flags", {}) as Dictionary).get("millishield_v70", false)) else 0
++	return _on == 1
++
++
++static func doc() -> Dictionary:
++	if _doc.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		_doc = d if d is Dictionary else {"flags": {}}
++	return _doc
++
++
++static func control() -> String:
++	return OS.get_environment("REACH_MILLISHIELD_CONTROL").strip_edges().to_lower()
++
++
++static func reset() -> void:
++	_on = -1
++	_doc = {}
++	stats = {"rounds": 0, "blocked": 0, "blocked_dmg": 0.0}
++
++
++static func _val(key: String, dflt):
++	return (doc().get("values", {}) as Dictionary).get(key, dflt)
++
++
++## The crew row c (crew_v58) and a rider's ride dict: is this a Millipede cabin seat?
++static func cabin(c, ride: Dictionary) -> bool:
++	if c == null or not (_val("shield_vids", ["shadow"]) as Array).has(String(c.vid)):
++		return false
++	var role := String(ride.get("role", ""))
++	for p in (_val("cabin_role_prefixes", ["troop_"]) as Array):
++		if role.begins_with(String(p)):
++			return true
++	return false
++
++
++## crew_v58.enclosed_hit: true = treat this rider as enclosed (the round wears the Millipede's hull).
++static func round_hit(c, ride: Dictionary) -> bool:
++	if not on() or control() == "noround" or not cabin(c, ride):
++		return false
++	stats.rounds = int(stats.rounds) + 1
++	return true
++
++
++## Damage.soldier_hit: true = stop this damage (a cabin rider of a Millipede whose hull stands).
++static func blocks(s, amount: float) -> bool:
++	if not on() or control() == "noblast" or not _crew().riding(s):
++		return false
++	var ride: Dictionary = _crew().ride_of(s)
++	var veh = ride.get("veh")
++	if veh == null or not is_instance_valid(veh) or load("res://fps/v58/vehdmg_v58.gd").wrecked(veh):
++		return false
++	var d = s.get("director")
++	var m = _crew().of(d) if d != null and is_instance_valid(d) else null
++	if m == null or not cabin(m._crew_of(veh), ride):
++		return false
++	stats.blocked = int(stats.blocked) + 1
++	stats.blocked_dmg = float(stats.blocked_dmg) + amount
++	return true
+diff --git a/tests/v70millishield/g_millishield.gd b/tests/v70millishield/g_millishield.gd
+new file mode 100644
+index 00000000..2b8a5f00
+--- /dev/null
++++ b/tests/v70millishield/g_millishield.gd
+@@ -0,0 +1,102 @@
++extends SceneTree
++## V70 MILLISHIELD gauge (REFILL6 V9 option A; switch millishield_v70, env REACH_MILLISHIELD_V70). Fiction: a video game.
++## godot --headless --path . --script res://tests/v70millishield/g_millishield.gd [-- off]
++## SET-UP (not under test): survival desert, drop-in cleared, player parked far off; the motor-pool Millipede (shadow) brought back as probe_millride
++## does; a Covenant crew made by the crew manager's own _new_crew; two Elites given seats by the seat meta _assign writes (troop_port_1 = cabin,
++## driver = exposed), checked in the same frame (no physics tick runs with the hand-set seats). Cloud: the rifle node is paused (no rifle.glb); REACH_MILLISHIELD_RIG=pc leaves it running.
++## Rows: M1 ROUND  a UNSC round on the cabin rider (crew_v58.enclosed_hit): handled, rider untouched, Millipede hull pool down by the round.
++##       M2 BLAST  a 80-point tank-shell blast on the cabin rider (take_damage): rider untouched (the hull takes blasts itself in VehDmg.splash).
++##       M3 DRIVER the same blast on the driver: he takes it (only the cabin is shielded).
++##       M4 WRECK  hull wrecked: the same blast reaches the cabin rider.
++## Red arms: -- off (M1+M2 FAIL), REACH_MILLISHIELD_CONTROL=noround (M1 FAIL), =noblast (M2 FAIL).
++var game
++var fails := 0
++
++
++func _initialize() -> void:
++	if "off" in OS.get_cmdline_user_args():
++		OS.set_environment("REACH_MILLISHIELD_V70", "off")
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(400.0).timeout.connect(func(): _end("watchdog"))
++	_run.call_deferred()
++
++
++func _f(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _chk(tag: String, ok: bool, msg: String) -> void:
++	print("MSH %s %s: %s" % [tag, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++func _end(why: String) -> void:
++	print("MILLISHIELD %s (%d fail, %s) stats %s" % ["PASS" if fails == 0 and why == "done" else "FAIL", fails, why, str(load("res://fps/v70/millishield/millishield.gd").stats)])
++	quit(0 if fails == 0 and why == "done" else 1)
++
++
++func _pool(s) -> float:
++	return float(s.shield) + float(s.hp)
++
++
++func _quiet(n: Node) -> void:   # cloud rig only: the stand-in rifle has no view model (rifle.glb is not in a cloud tree); not under test
++	var sc = n.get_script()
++	if sc != null and String(sc.resource_path) == "res://fps/weapons/rifle.gd":
++		n.process_mode = Node.PROCESS_MODE_DISABLED
++	for ch in n.get_children():
++		_quiet(ch)
++
++
++func _run() -> void:
++	await _f(60)
++	if OS.get_environment("REACH_MILLISHIELD_RIG") != "pc":
++		_quiet(game)
++	await _f(300)
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("MSH dropin: ", await load("res://tests/v67surv/dropin_wait.gd").clear(self, game))
++	print("MSH t %d ms" % Time.get_ticks_msec())
++	await _f(30)
++	print("MSH t %d ms after 30 frames" % Time.get_ticks_msec())
++	var v: Node3D = null
++	for vv in game.veh58:
++		if is_instance_valid(vv) and String(vv.get("actor_id")) == "shadow":
++			v = vv
++	if v == null:
++		_end("no millipede")
++		return
++	v.visible = true
++	v.process_mode = Node.PROCESS_MODE_INHERIT
++	game.player.global_position = v.global_position + Vector3(300.0, 150.0, 0.0)
++	var d = game.soldiers
++	var Crew = load("res://fps/v58/crew_v58.gd")
++	var VD = load("res://fps/v58/vehdmg_v58.gd")
++	var m = Crew.of(d)
++	if m == null:
++		_end("no crew manager")
++		return
++	var _c: Dictionary = m._new_crew(v, "shadow", "cov", ["driver", "troop_port_1"])
++	var at: Vector3 = v.global_position + Vector3(6.0, 0.0, 0.0)
++	var rider: Node = d.spawn("cov_elite", "plasma_rifle", at, 0.0, "msh", true)
++	var drv: Node = d.spawn("cov_elite", "plasma_rifle", at + Vector3(0, 0, 3), 0.0, "msh", true)
++	rider.set_meta("crew_ride_v58", {"veh": v, "role": "troop_port_1", "seat": Vector3.ZERO, "drop": 0.0})
++	drv.set_meta("crew_ride_v58", {"veh": v, "role": "driver", "seat": Vector3.ZERO, "drop": 0.0})
++	VD.damage(game, v, 1.0, "small", {"team": "unsc", "id": -1000, "label": "msh"})   # make the hull pool exist (1 point)
++	var hull0: float = float((v.get_meta("vd_v58", {}) as Dictionary).get("hp", -1.0))
++	var p0 := _pool(rider)
++	var handled: bool = Crew.enclosed_hit(d, rider, 60.0, d.player_proxy)
++	var hull1: float = float((v.get_meta("vd_v58", {}) as Dictionary).get("hp", -1.0))
++	_chk("M1 ROUND", handled and is_equal_approx(_pool(rider), p0) and hull1 < hull0, "handled %s rider %.0f -> %.0f hull %.0f -> %.0f" % [str(handled), p0, _pool(rider), hull0, hull1])
++	p0 = _pool(rider)
++	rider.take_damage(80.0, "torso", at, -1000, "tank_shell")
++	_chk("M2 BLAST", is_equal_approx(_pool(rider), p0), "cabin rider %.0f -> %.0f" % [p0, _pool(rider)])
++	var q0 := _pool(drv)
++	drv.take_damage(80.0, "torso", at, -1000, "tank_shell")
++	_chk("M3 DRIVER", _pool(drv) < q0, "driver %.0f -> %.0f" % [q0, _pool(drv)])
++	v.set("vd_wreck", true)
++	p0 = _pool(rider)
++	rider.take_damage(80.0, "torso", at, -1000, "tank_shell")
++	_chk("M4 WRECK", _pool(rider) < p0, "wrecked hull, cabin rider %.0f -> %.0f" % [p0, _pool(rider)])
++	_end("done")
+diff --git a/tests/v70millishield/run.sh b/tests/v70millishield/run.sh
+new file mode 100755
+index 00000000..fc62b544
+--- /dev/null
++++ b/tests/v70millishield/run.sh
+@@ -0,0 +1,9 @@
++#!/bin/bash
++# V70 MILLISHIELD gauge + reds. ./tests/v70millishield/run.sh <godot> [red]
++set -o pipefail
++G=${1:-godot}
++r() { "$G" --headless --path . --script res://tests/v70millishield/g_millishield.gd "$@" 2>&1 | grep -E '^MSH|^MILLISHIELD'; }
++if [ "$2" = red ]; then
++  r -- off; REACH_MILLISHIELD_CONTROL=noround r; REACH_MILLISHIELD_CONTROL=noblast r; exit 0
++fi
++r

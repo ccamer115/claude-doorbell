@@ -1,0 +1,1 @@
+W6 refill 7 2026-12-14T20:20Z on cdd5b0f4: | 90 | packsign_v70 | ON diff ready: packsign_v70_ON_on_cdd5b0f4_HELD.diff. Must not land before the cut ships raw_bundle.pck.sha256, or the PC's own build refuses its bundle | PC PACKSIGN-CUT, first reach_build cut Tue 15 Dec |  (see CRV17C/Q14R7/W6/HANDBACK.md)

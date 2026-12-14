@@ -1,0 +1,1 @@
+W6 refill 7 2026-12-14T20:20Z on cdd5b0f4: | 67 | gravlift_v66 | STAYS OFF (Costa i41: Titan Beetle boarded only once downed, never ON). Not removed tonight: it shares its gauge tests/v66gl/probe_gl.gd with beetlefit_v66, so both retire together | Mon 28 Dec, removed with beetlefit_v66 (V3B date) |  (see CRV17C/Q14R7/W6/HANDBACK.md)

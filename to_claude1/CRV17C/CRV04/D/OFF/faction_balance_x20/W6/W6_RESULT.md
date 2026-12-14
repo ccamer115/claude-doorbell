@@ -1,0 +1,1 @@
+W6 refill 7 2026-12-14T20:20Z on cdd5b0f4: | 44 | faction_balance_x20 | STAYS OFF, reason unchanged (unratified X20 balance guesses, space layer, not in the demo; ruling 16:50Z items 6-7) | Mon 28 Dec: Costa ratifies X20 or it retires with the operational layer |  (see CRV17C/Q14R7/W6/HANDBACK.md)

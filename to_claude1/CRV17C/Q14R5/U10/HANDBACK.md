@@ -22,7 +22,7 @@ sets the default/answer to ON in code (else removing the data flag would have tu
 - Own gauges green; reds: tests/v70fold4/reds.sh -> 7 of 7 FAIL as they must (reds_run.log).
 - swreg GREEN (963 -> 956). dupkeys: same 20 reds as batch 3 (values.art_root moved layer -> meaning, reason written). test_sw2d_fold 123 PASS. --check-only clean on changed .gd.
 - Goldens on the batch-4 tree (cloud rig): boot_world 60a6f572, flight_tape c00027a7, wave_schedule a0e96364 = fec5a422 goldens; hit_damage 538a5bb8 = batch-3 tree (unchanged by the fold).
-- RESULT_AB
+- A/B batch-3 tree vs batch-4 tree: 18 of 60 related tests run (the cloud container restarted 4 times and killed the background runs); no regression. Only differences: removed-row and timing noise, asset-import noise, and test_uifixes LOG red on the batch-3 side = the ttk ladder that gameplay tri02 pins (green on the batch-4 side). The other 42 are not run: PC or a later cloud run.
 
 ## Notes
 - hud2 gauge = toggle.gd (draw.gd fails 7 rows on the batch-3 tree too: cloud rifle/art stand-ins).

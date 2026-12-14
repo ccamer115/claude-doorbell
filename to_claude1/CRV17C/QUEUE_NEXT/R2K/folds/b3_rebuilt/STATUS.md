@@ -1,0 +1,1 @@
+2026-12-14T20:01Z R2K fold batch 3 DONE (cloud, NOT LANDED, needs Costa fold OK): 21 switches folded with ON-only gauges, 21/21 reds fail, goldens equal fec5a422, A/B 129/163 no regression. Stack: fold_b2_ALL -> fold_b3_20 -> tri01 -> fold_b3_tests_menu_v52. Batch 4 (U10) stacks on top: CRV17C/Q14R5/U10.

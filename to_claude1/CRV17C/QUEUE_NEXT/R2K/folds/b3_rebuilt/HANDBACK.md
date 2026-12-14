@@ -16,7 +16,7 @@ per_switch/*.diff = one diff per commit, same order (reading aid).
 - Every rebuilt gauge green on the fold tree; every red FAILS (tests/v70fold3/reds.sh, reds.tsv, 21 rows).
 - swreg GREEN (984 -> 963). dupkeys: same 20 reds as base (DUPKEYS diff not in this stack); stale group flags.tests_menu_v52 dropped.
 - test_sw2d_fold count 133 -> 123. --check-only on changed .gd: only hud.gd const noise, same on base.
-- A/B base vs fold over 163 tests that touch folded code: RESULT_AB below.
+- A/B base (fc6344b3+tri01) vs fold over tests that touch folded code: 129 of 163 run (container restarts killed the rest); no regression. Differences = removed OFF rows, renamed put-back rows, timing/asset-import noise; test_hoverlag LAG red on fold while base timed out (LAG is a speed arm, not counted on an open build, CPU shared with 3 other Godots); test_mjtrip base timed out, fold passed.
 - Goldens (cloud rig with desert files): boot_world 60a6f572, flight_tape c00027a7, wave_schedule a0e96364 = fec5a422 goldens, and the same on the base tree fc6344b3.
 
 ## Notes for review

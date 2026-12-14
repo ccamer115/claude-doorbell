@@ -1,0 +1,642 @@
+diff --git a/data/v70/netred2.json b/data/v70/netred2.json
+new file mode 100644
+index 00000000..42e11f01
+--- /dev/null
++++ b/data/v70/netred2.json
+@@ -0,0 +1,22 @@
++{
++ "_comment": "W4 net red-team round 2 (QUEUE_NEXT refill 7, Claude2 cloud, 14 Dec 2026): netred2. Five host-side limits found by the round-2 red team (join/leave spam, oversized packets, packet floods, REQBUY streams), one switch each, all default ON (no-OFF rule). Reader fps/v70/netred2/netred2.gd; env REACH_<SWITCH>=on|off wins per switch, =off is that switch's red (PLAY_SAFE.bat). Gauge tests/v70netred2/run.sh. Fiction: a video game.",
++ "flags": {
++  "joinrate_v70": true,
++  "heldcap_v70": true,
++  "pktcap_v70": true,
++  "pktrate_v70": true,
++  "buycap_v70": true
++ },
++ "values": {
++  "join_window_s": 60.0,
++  "joins_max": 8,
++  "held_max": 0,
++  "pkt_max_bytes": 4096,
++  "kick_oversize": 20,
++  "kick_window_s": 10.0,
++  "pkt_rate_s": 400.0,
++  "pkt_bank": 800.0,
++  "buy_live_max": 6,
++  "_doc": "joins: an honest joiner is welcomed once per join (early-join retries mostly re-link before a WELCOME); 8 a minute from one address leaves room for 3 game copies on one machine rejoining twice each. held_max 0 = the player cap (max_players, 6). pkt_max_bytes: the biggest honest joiner packet is a 32-input T_INPUT (~360 B) or a 200-character chat line (<= 830 B); 4,096 is ~5x that. pkt_rate_s: an honest joiner sends ~60 inputs + 4 views + 10 vehicle views + 20 snapshot acks + its shots a second (< 200); 400/s, bank 800. buy_live_max: live (not wrecked) pad vehicles one joiner seat may have out at once."
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 0b5681c2..3a8636d6 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -8894,6 +8894,51 @@
+    "files": [
+     "data/v70/netauth2.json"
+    ]
++  },
++  "joinrate_v70": {
++   "owner": "Claude2 (W4 net red-team round 2)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/netred2.json"
++   ]
++  },
++  "heldcap_v70": {
++   "owner": "Claude2 (W4 net red-team round 2)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/netred2.json"
++   ]
++  },
++  "pktcap_v70": {
++   "owner": "Claude2 (W4 net red-team round 2)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/netred2.json"
++   ]
++  },
++  "pktrate_v70": {
++   "owner": "Claude2 (W4 net red-team round 2)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/netred2.json"
++   ]
++  },
++  "buycap_v70": {
++   "owner": "Claude2 (W4 net red-team round 2)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/netred2.json"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index 8d5b2d23..0e507d63 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -9,6 +9,7 @@ const L := preload("res://fps/v67/net/loader.gd")
+ const JoinCode := preload("res://fps/v67/net/joincode.gd")
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
+ const HeldToken := preload("res://fps/v70/heldtoken/heldtoken.gd")   # V70 HELDTOKEN (A3, Astra #6): the joiner's machine token in HELLO
++const NetRed2 := preload("res://fps/v70/netred2/netred2.gd")   # W4 NETRED2: join rate, packet size / rate limits on the host
+ 
+ const PROTO := 2      # NET_V67 CORE (Claude1, 2 Dec): 2 = + 26 SHOT, 27 HIT (a proto-1 joiner is refused with the build message below)
+ const CH_CTRL := 0
+@@ -222,6 +223,12 @@ func _pump_packets() -> void:
+ 	while peer != null and not _stop_pending and peer.get_available_packet_count() > 0:
+ 		var from := peer.get_packet_peer()
+ 		var bytes := peer.get_packet()
++		if role == "host" and from != 1:
++			var nr2: String = NetRed2.pkt_verdict(from, bytes.size(), Time.get_ticks_msec())   # W4 pktcap_v70 / pktrate_v70: oversized or flooding joiner packets are dropped unread (off: "")
++			if nr2 != "":
++				if nr2 == "kick":
++					_red2_kick(from, "sent too many oversized packets")
++				continue
+ 		if bytes.is_empty():      # a 0-byte packet has no type byte
+ 			continue
+ 		var b := StreamPeerBuffer.new()
+@@ -348,6 +355,7 @@ func narrow(id: int) -> void:
+ 
+ func _on_peer_disconnected(id: int) -> void:
+ 	wide.erase(id)
++	NetRed2.forget(id)
+ 	if role == "join":
+ 		if peer == null or _stop_pending:
+ 			return
+@@ -410,6 +418,15 @@ func _kick_stale_twin(from: int, tok: String) -> void:
+ 		_last_rx.erase(old)
+ 
+ 
++## W4 pktcap_v70: close a joiner's link from the host (the same path as a normal leave: its body is held, the roster goes out)
++func _red2_kick(from: int, why: String) -> void:
++	say("NETRED2 host: peer %d %s: link closed" % [from, why])
++	if peer != null:
++		peer.disconnect_peer(from, true)
++	_on_peer_disconnected(from)
++	_last_rx.erase(from)
++
++
+ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 	if preload("res://fps/v70/netauth2/netauth2.gd").roster_drop(role, roster, from, t):   # U3 rosteronly_v70: a world packet from a link that never said HELLO (or was refused) is dropped (off: every listener reads it)
+ 		return
+@@ -451,6 +468,17 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				return
+ 			if tok != "" and HeldToken.on() and load("res://fps/v70/tokenkick/tokenkick.gd").on():
+ 				_kick_stale_twin(from, tok)   # CRV17C J9: the same machine back on a new link while its old, dead link is still on the 120 s load-time timeout
++			var nr2_addr := lb_pp.get_remote_address() if lb_pp != null else ""
++			var nr2_new := not roster.has(from)
++			var nr2_why: String = NetRed2.join_refuse(nr2_addr, not nr2_new, now_ms())   # W4 joinrate_v70: one address is welcomed at most 8 times a minute (off: "")
++			if nr2_why != "":
++				var nr2_rb := buf(T_REFUSE)
++				nr2_rb.put_utf8_string(nr2_why)
++				send(from, nr2_rb.data_array, CH_CTRL, true)
++				say("NET host: HELLO from peer %d refused: %s" % [from, nr2_why])
++				if lb_pp != null:
++					lb_pp.peer_disconnect_later()   # after the reliable REFUSE has gone out
++				return
+ 			var cap := max_players_cap()
+ 			if not roster.has(from) and roster.size() >= cap:
+ 				var rf := buf(T_REFUSE)
+@@ -464,6 +492,8 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			else:
+ 				nm = _unique_name(nm, from, tok)   # 12 Dec: two machines with the same name get "Name 2" (a rejoin under a free name still finds its body)
+ 			roster[from] = {"name": nm, "token": tok} if HeldToken.on() else {"name": nm}
++			if nr2_new:
++				NetRed2.note_join(nr2_addr, now_ms())   # W4 joinrate_v70
+ 			var w := buf(T_WELCOME)
+ 			w.put_u32(from)
+ 			w.put_utf8_string(host_name)
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 394aa040..377b06c4 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -385,6 +385,7 @@ func _on_peer_left(pid: int) -> void:
+ 		var b := S.buf(T_DESPAWN)
+ 		b.put_u16(nid)
+ 		session.send(0, b.data_array, S.CH_CTRL, true))
++	load("res://fps/v70/netred2/netred2.gd").trim_held(self, T_DESPAWN)   # W4 heldcap_v70: at most max_players holds; the oldest goes early (off: every hold waits grace_s)
+ 
+ 
+ func _add_remote(pid: int) -> void:
+diff --git a/fps/v69/lanveh/lanveh.gd b/fps/v69/lanveh/lanveh.gd
+index 4659fafe..66ce9a00 100644
+--- a/fps/v69/lanveh/lanveh.gd
++++ b/fps/v69/lanveh/lanveh.gd
+@@ -275,6 +275,9 @@ static func apply(game: Node, o: Dictionary) -> String:
+ 		var rq = load(REQ).of(game)
+ 		if rq == null:
+ 			return "no requisition here"
++		var nr2_why: String = load("res://fps/v70/netred2/netred2.gd").buy_refuse(rq, "net:%d" % int(o.peer))   # W4 buycap_v70: at most 6 live pad vehicles per joiner seat (off: "")
++		if nr2_why != "":
++			return nr2_why
+ 		var r: Dictionary = rq.request("net:%d" % int(o.peer), arg)
+ 		return "" if bool(r.get("ok", false)) else (String(r.get("reason", "")) if String(r.get("reason", "")) != "" else "refused")
+ 	if not tag in ["VDRIVE", "VDRIVEQ", "VDISMOUNT", "VBOARD"]:
+diff --git a/fps/v70/netred2/netred2.gd b/fps/v70/netred2/netred2.gd
+new file mode 100644
+index 00000000..57582f7f
+--- /dev/null
++++ b/fps/v70/netred2/netred2.gd
+@@ -0,0 +1,175 @@
++## W4 NETRED2 (QUEUE_NEXT refill 7 item W4, Claude2 cloud, 14 Dec 2026): net red-team round 2. Five host-side limits on what a joiner (or a
++## forged client on the LAN) can make the host do by joining and leaving, by sending huge or very many packets, and by streaming pad buys.
++## One switch per limit, all default ON in data/v70/netred2.json; env REACH_<SWITCH>=on|off wins (read on every call; =off is that limit's red and
++## the old code exactly). Fiction: a video game.
++##   joinrate_v70   session T_HELLO: one address is welcomed at most joins_max (8) times in join_window_s (60). Past it: T_REFUSE "joining too fast".
++##                  Before: every join under a new name made a new body + proxy, a fresh points seat, a roster + chat line to everyone (no limit).
++##   heldcap_v70    world _on_peer_left: at most held_max bodies (default = the player cap) are held for a rejoin; the oldest hold is let go early.
++##                  Before: join/leave under new names left one held body per leave for grace_s (30 s): ~30 bodies at one join a second.
++##   pktcap_v70     session pump: a joiner packet over pkt_max_bytes (4,096) is dropped before it is read; kick_oversize (20) of them inside
++##                  kick_window_s (10) closes that link. Before: any size ENet takes (its own cap is 32 MB) was copied and parsed.
++##   pktrate_v70    session pump: a per-joiner packet bucket (pkt_rate_s 400/s, bank 800); the rest is dropped unread. Before: a flood was read
++##                  whole in one host frame (the pump loop has no budget).
++##   buycap_v70     lanveh REQBUY: a joiner's seat may have at most buy_live_max (6) live (not wrecked) pad vehicles out. Before: a forged REQBUY
++##                  stream (paid, but seats start at 100,000) spawned a vehicle per order (orderrate bank 16, 8/s) until no spot was left.
++extends RefCounted
++
++const PATH := "res://data/v70/netred2.json"
++static var _d = null
++static var _joins := {}      ## address -> [ms of each welcome]
++static var _big := {}        ## peer -> [ms of each oversized packet]
++static var _bk := {}         ## peer -> {t, tok}
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func sw(name: String) -> bool:
++	var env := OS.get_environment("REACH_" + name.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(name, false))
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++static func count(k: String, n := 1) -> void:
++	stats[k] = int(stats.get(k, 0)) + n
++
++
++static func reset() -> void:
++	_joins.clear()
++	_big.clear()
++	_bk.clear()
++	stats.clear()
++
++
++static func forget(peer: int) -> void:
++	_big.erase(peer)
++	_bk.erase(peer)
++
++
++# ---- joinrate_v70 --------------------------------------------------------------------------------------------------------------------------------
++
++## "" = welcome it; else the refusal text. A link already in the roster (a repeat HELLO) is never refused here.
++static func join_refuse(addr: String, in_roster: bool, now: int) -> String:
++	if in_roster or not sw("joinrate_v70"):
++		return ""
++	var win := int(val("join_window_s", 60.0) * 1000.0)
++	var lst: Array = _joins.get(addr, [])
++	while not lst.is_empty() and now - int(lst[0]) > win:
++		lst.pop_front()
++	_joins[addr] = lst
++	if lst.size() < int(val("joins_max", 8.0)):
++		return ""
++	count("join_refused")
++	var wait_s := ceili(float(win - (now - int(lst[0]))) / 1000.0)
++	return "joining too fast from this machine: wait %d s" % maxi(1, wait_s)
++
++
++static func note_join(addr: String, now: int) -> void:
++	if not sw("joinrate_v70"):
++		return
++	var lst: Array = _joins.get(addr, [])
++	lst.append(now)
++	_joins[addr] = lst
++	if _joins.size() > 256:       # never grows past a LAN's worth of addresses
++		_joins.erase(_joins.keys()[0])
++
++
++# ---- heldcap_v70 ---------------------------------------------------------------------------------------------------------------------------------
++
++## world.gd right after a hold: let the oldest holds go until held_max are left. Returns how many were let go.
++static func trim_held(w, t_despawn: int) -> int:
++	if not sw("heldcap_v70"):
++		return 0
++	var cap := int(val("held_max", 0.0))
++	if cap <= 0:
++		cap = int(w.session.max_players_cap()) if w.session != null and w.session.has_method("max_players_cap") else 6
++	var held: Dictionary = w.held
++	var gone := 0
++	while held.size() > cap:
++		var oldest := ""
++		var og := 1 << 62
++		for nm in held:
++			if int(held[nm].gen) < og:
++				og = int(held[nm].gen)
++				oldest = nm
++		if oldest == "":
++			break
++		var h: Dictionary = held[oldest]
++		held.erase(oldest)   # the grace timer then finds no hold under this gen and does nothing
++		var nid := int(h.nid)
++		if is_instance_valid(h.body):
++			(h.body as Node).queue_free()
++		if w.get("proxy_dir") != null and is_instance_valid(w.proxy_dir):
++			w.proxy_dir.note_despawn(nid)
++		w.spawned.erase(nid)
++		var b := StreamPeerBuffer.new()
++		b.put_u8(t_despawn)
++		b.put_u16(nid)
++		w.session.send(0, b.data_array, 0, true)
++		print("NETRED2 host: %d bodies held (cap %d): %s's hold (body %d) let go early" % [held.size() + 1, cap, oldest, nid])
++		count("held_let_go")
++		gone += 1
++	return gone
++
++
++# ---- pktcap_v70 / pktrate_v70 --------------------------------------------------------------------------------------------------------------------
++
++## session._pump_packets, host only, before anything reads the packet: "" = read it; "drop" = drop it; "kick" = drop it and close the link.
++static func pkt_verdict(peer: int, size: int, now: int) -> String:
++	if sw("pktcap_v70") and size > int(val("pkt_max_bytes", 4096.0)):
++		count("pkt_oversize")
++		var lst: Array = _big.get(peer, [])
++		var win := int(val("kick_window_s", 10.0) * 1000.0)
++		lst.append(now)
++		while not lst.is_empty() and now - int(lst[0]) > win:
++			lst.pop_front()
++		_big[peer] = lst
++		if lst.size() >= int(val("kick_oversize", 20.0)):
++			count("pkt_kick")
++			_big.erase(peer)
++			return "kick"
++		return "drop"
++	if sw("pktrate_v70"):
++		var rate := val("pkt_rate_s", 400.0)
++		var bank := val("pkt_bank", 800.0)
++		var b: Dictionary = _bk.get(peer, {"t": now, "tok": bank})
++		b.tok = minf(bank, float(b.tok) + float(now - int(b.t)) * rate / 1000.0)
++		b.t = now
++		_bk[peer] = b
++		if float(b.tok) < 1.0:
++			count("pkt_flood_drop")
++			return "drop"
++		b.tok = float(b.tok) - 1.0
++	return ""
++
++
++# ---- buycap_v70 ----------------------------------------------------------------------------------------------------------------------------------
++
++## lanveh REQBUY on the host, before the spawn door: "" = go on; else the refusal (no points are spent).
++static func buy_refuse(rq, seat: String) -> String:
++	if rq == null or not sw("buycap_v70"):
++		return ""
++	var cap := int(val("buy_live_max", 6.0))
++	var live := 0
++	var VD = load("res://fps/v58/vehdmg_v58.gd")
++	for v in rq.spawned:
++		if not is_instance_valid(v) or (v as Node).is_queued_for_deletion() or VD.wrecked(v):
++			continue
++		if v.has_meta("req_v58") and String((v.get_meta("req_v58") as Dictionary).get("seat", "")) == seat:
++			live += 1
++	if live < cap:
++		return ""
++	count("buy_refused")
++	return "you already have %d vehicles out (the cap is %d): use or lose one first" % [live, cap]
+diff --git a/tests/v70netred2/g_netred2.gd b/tests/v70netred2/g_netred2.gd
+new file mode 100644
+index 00000000..43381886
+--- /dev/null
++++ b/tests/v70netred2/g_netred2.gd
+@@ -0,0 +1,247 @@
++extends SceneTree
++## W4 NETRED2 gauge (QUEUE_NEXT refill 7 item W4: net red-team round 2). Run: godot --headless --path . -s res://tests/v70netred2/g_netred2.gd [-- red=<switch>|red=all]
++## One process. The REAL handlers (fps/v67/net/session.gd HELLO + pump, world.gd _on_peer_left + _apply_order, fps/v69/lanveh/lanveh.gd apply)
++## are fed what a hostile LAN client sends. NR3/NR4 use a REAL ENet link on 127.0.0.1 (host = the real session, attacker = a raw ENet client).
++## Rows (ON must pass; each switch's red must FAIL its own row):
++##   NR1 joinrate   12 joins + leaves from one address under 12 new names in a burst: 8 welcomed, the rest refused "joining too fast"
++##   NR2 heldcap    10 joiners leave inside grace_s: at most 6 bodies held (the player cap); the 4 oldest despawned
++##   NR3 pktcap     5 x 10,000-byte packets reach no listener; 20 more inside 10 s close that link; a 300-byte packet still reads
++##   NR4 pktrate    3,000 small packets in one burst: <= ~1,000 read; an honest 60/s for 2 s: all read
++##   NR5 buycap     10 REQBUY orders (new ids) from one joiner: 6 reach the spawn door, 4 refused "vehicles out"
++## Closed rows (already safe on cdd5b0f4, no new switch; they must pass in every arm):
++##   NR6 buyreplay  the same REQBUY id 3 times reaches the spawn door once (cached answer); a lower id is "stale vehicle order"
++##   NR7 dupname    a new link asking for a live player's name gets "J 2"; the live link asking for a new name keeps "J" (renamelock); roster size right
++## Verdict "NETRED2 PASS|FAIL bad=<n>". Fiction: a video game.
++const NR := preload("res://fps/v70/netred2/netred2.gd")
++const NA := preload("res://fps/v70/netauth2/netauth2.gd")
++const SESSION_GD := "res://fps/v67/net/session.gd"
++const W := "res://fps/v67/net/world.gd"
++const SSTUB := "extends Node\nvar out: Array = []\nvar roster := {1: {\"name\": \"H\"}}\nvar my_id := 1\nvar is_started := true\nvar wide := {}\nvar connected := true\nfunc send(to, bytes, ch, rel):\n\tout.append([to, bytes, rel])\n\treturn true\nfunc rtt_ms(p := 1):\n\treturn 50.0\nfunc max_players_cap():\n\treturn 6\n"
++const GAME := "extends Node3D\nvar player\nvar soldiers\nvar possession = null\nvar vehicles: Array = []\n"
++const REQ := "extends Node\nvar spawned: Array = []\nvar calls := 0\nfunc request(seat, item):\n\tcalls += 1\n\tvar v := Node3D.new()\n\tadd_child(v)\n\tv.set_meta(\"req_v58\", {\"item\": item, \"seat\": seat})\n\tspawned.append(v)\n\treturn {\"ok\": true}\n"
++const SW := ["joinrate", "heldcap", "pktcap", "pktrate", "buycap"]
++var bad := 0
++var red := ""
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("red="):
++			red = a.substr(4)
++	for s in SW:
++		OS.set_environment("REACH_%s_V70" % s.to_upper(), "off" if (red == "all" or red == s) else "on")
++	OS.set_environment("REACH_NET_V67", "host")
++	OS.set_environment("REACH_LANBIND_V70", "off")   # one machine: bind every card (lanbind is CRV04 A's own gauge)
++	OS.set_environment("REACH_NET_MAX_PLAYERS", "32")
++	_go.call_deferred()
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("NETRED2 %-14s %s  %s" % [n, "ok  " if ok else "FAIL", what])
++
++
++func _mk(src: String):
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g.new()
++
++
++func _pk(t: int) -> StreamPeerBuffer:
++	var b := StreamPeerBuffer.new()
++	b.put_u8(t)
++	return b
++
++
++func _rd(b: StreamPeerBuffer) -> StreamPeerBuffer:
++	var c := StreamPeerBuffer.new()
++	c.data_array = b.data_array
++	c.get_u8()
++	return c
++
++
++func _hello(s, from: int, nm: String) -> void:
++	var h := _pk(1)
++	h.put_u16(s.wire_proto())
++	h.put_utf8_string(nm)
++	s._dispatch(from, 1, _rd(h))
++
++
++func _go() -> void:
++	var game = _mk(GAME)
++	get_root().add_child(game)
++	# ---- NR1 joinrate (real session HELLO path)
++	NR.reset()
++	NA.reset()
++	var s = load(SESSION_GD).new()
++	s.role = "host"
++	s.roster = {1: {"name": "H"}}
++	var welcomed := 0
++	for k in 12:
++		var pid := 10 + k
++		_hello(s, pid, "Spam%d" % k)
++		if s.roster.has(pid):
++			welcomed += 1
++			s._on_peer_disconnected(pid)
++	_row("NR1 joinrate", welcomed == 8, "12 join+leave from one address: %d welcomed, %d refused" % [welcomed, int(NR.stats.get("join_refused", 0))])
++	# ---- NR7 dupname (closed): new link asks for a live name; the live link asks for another
++	NA.reset()
++	s.roster = {1: {"name": "H"}, 2: {"name": "J"}}
++	NR.reset()
++	_hello(s, 30, "J")
++	var n30 := String(s.roster.get(30, {}).get("name", ""))
++	OS.set_environment("REACH_HELLORATE_V70", "off")   # a repeat HELLO from link 2 must reach the name rule in one process tick
++	_hello(s, 2, "Other")
++	OS.set_environment("REACH_HELLORATE_V70", "")
++	var n2 := String(s.roster.get(2, {}).get("name", ""))
++	_row("NR7 dupname", n30 == "J 2" and n2 == "J" and s.roster.size() == 3, "new link asking 'J' got '%s'; live J asking 'Other' kept '%s'; roster %d" % [n30, n2, s.roster.size()])
++	s.free()
++	# ---- NR2 heldcap (real world._on_peer_left)
++	NR.reset()
++	var hw = load(W).new()
++	hw.role = "host"
++	hw.game = game
++	hw.session = _mk(SSTUB)
++	hw.process_mode = Node.PROCESS_MODE_DISABLED
++	get_root().add_child(hw)
++	for k in 10:
++		var pid := 40 + k
++		var body := Node3D.new()
++		game.add_child(body)
++		hw.remotes[pid] = {"name": "Leaver%d" % k, "net_id": 100 + k, "body": body, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 100.0, "hit_t": [], "frozen": false}
++		hw.spawned[100 + k] = {"kind": 1, "peer": pid, "name": "Leaver%d" % k}
++	for k in 10:
++		hw._on_peer_left(40 + k)
++	var despawns := 0
++	for o in hw.session.out:
++		if (o[1] as PackedByteArray).size() > 0 and int(o[1][0]) == int(hw.T_DESPAWN):
++			despawns += 1
++	var oldest_gone: bool = not hw.held.has("Leaver0") and hw.held.has("Leaver9")
++	_row("NR2 heldcap", hw.held.size() <= 6 and (red == "heldcap" or red == "all" or (despawns == 4 and oldest_gone)), "10 leaves in grace: %d held, %d despawned early (oldest first: %s)" % [hw.held.size(), despawns, str(oldest_gone)])
++	# ---- NR5 buycap + NR6 buyreplay (real world._apply_order -> lanveh.apply)
++	NR.reset()
++	var rq = _mk(REQ)
++	rq.name = "ReqV58"
++	game.add_child(rq)
++	hw.session.roster = {1: {"name": "H"}, 2: {"name": "J"}}
++	hw.remotes = {2: {"name": "J", "net_id": 7, "body": Node3D.new(), "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 100.0, "hit_t": [], "frozen": false}}
++	var refused := 0
++	for k in 10:
++		var res: String = hw._apply_order({"peer": 2, "rx": 0, "id": k + 1, "squad": "", "kind": "REQBUY#hog", "at": Vector3.ZERO, "who": "J"})
++		if res.find("vehicles out") >= 0:
++			refused += 1
++	_row("NR5 buycap", rq.calls == 6 and refused == 4, "10 REQBUYs: %d reached the spawn door, %d refused at the cap" % [rq.calls, refused])
++	rq.spawned.clear()
++	var c0: int = rq.calls
++	var r1: String = hw._apply_order({"peer": 2, "rx": 0, "id": 50, "squad": "", "kind": "REQBUY#hog", "at": Vector3.ZERO, "who": "J"})
++	var r2: String = hw._apply_order({"peer": 2, "rx": 0, "id": 50, "squad": "", "kind": "REQBUY#hog", "at": Vector3.ZERO, "who": "J"})
++	var r3: String = hw._apply_order({"peer": 2, "rx": 0, "id": 50, "squad": "", "kind": "REQBUY#hog", "at": Vector3.ZERO, "who": "J"})
++	var r4: String = hw._apply_order({"peer": 2, "rx": 0, "id": 49, "squad": "", "kind": "REQBUY#hog", "at": Vector3.ZERO, "who": "J"})
++	_row("NR6 buyreplay", rq.calls - c0 == 1 and r1 == r2 and r2 == r3 and r4 == "stale vehicle order", "id 50 x3 reached the door %d time(s); id 49 after it: '%s'" % [rq.calls - c0, r4])
++	# ---- NR3 pktcap + NR4 pktrate (real ENet on 127.0.0.1)
++	await _enet_rows()
++	print("NETRED2 %s bad=%d red=%s" % ["PASS" if bad == 0 else "FAIL", bad, red if red != "" else "-"])
++	quit(0 if bad == 0 else 1)
++
++
++func _client(port: int) -> ENetMultiplayerPeer:
++	var c := ENetMultiplayerPeer.new()
++	c.create_client("127.0.0.1", port, 3)
++	return c
++
++
++func _settle(s, cs: Array, ms: int) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < ms:
++		for c in cs:
++			c.poll()
++		s.pump()
++		await process_frame
++
++
++func _enet_rows() -> void:
++	NR.reset()
++	NA.reset()
++	var port := 24990 + (randi() % 400)
++	var s = load(SESSION_GD).new()
++	get_root().add_child(s)
++	s.process_mode = Node.PROCESS_MODE_DISABLED     # pumped by hand below
++	if not s.start_host(port):
++		_row("NR3 pktcap", false, "host could not open port %d" % port)
++		return
++	var got := {}
++	s.packet.connect(func(f, t, b):
++		if t == 22:
++			var k := "%d|%d" % [f, b.data_array.size()]
++			got[k] = int(got.get(k, 0)) + 1)
++	var a := _client(port)
++	await _settle(s, [a], 800)
++	var hb := _pk(1)
++	hb.put_u16(s.wire_proto())
++	hb.put_utf8_string("Attacker")
++	a.set_target_peer(1)
++	a.transfer_channel = 0
++	a.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE
++	a.put_packet(hb.data_array)
++	await _settle(s, [a], 600)
++	var apid := -1
++	for pid in s.roster:
++		if int(pid) != 1:
++			apid = int(pid)
++	if apid < 0:
++		_row("NR3 pktcap", false, "attacker never joined (roster %s)" % str(s.roster))
++		return
++	var big := PackedByteArray()
++	big.resize(10000)
++	big[0] = 22
++	for k in 5:
++		a.put_packet(big)
++	var small := PackedByteArray()
++	small.resize(300)
++	small[0] = 22
++	a.put_packet(small)
++	await _settle(s, [a], 800)
++	var big_read := int(got.get("%d|10000" % apid, 0))
++	var small_read := int(got.get("%d|300" % apid, 0))
++	for k in 20:
++		a.put_packet(big)
++	await _settle(s, [a], 1200)
++	var kicked: bool = not s.roster.has(apid)
++	_row("NR3 pktcap", big_read == 0 and small_read == 1 and kicked, "5 x 10 KB read %d time(s), 300 B read %d; 25 oversized in 10 s: link %s" % [big_read, small_read, "closed" if kicked else "still in the roster"])
++	# NR4: a second client floods; then an honest one at 60/s
++	var f := _client(port)
++	await _settle(s, [a, f], 800)
++	f.set_target_peer(1)
++	f.transfer_channel = 0
++	f.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE
++	var hb2 := _pk(1)
++	hb2.put_u16(s.wire_proto())
++	hb2.put_utf8_string("Flooder")
++	f.put_packet(hb2.data_array)
++	await _settle(s, [a, f], 600)
++	var fpid := -1
++	for pid in s.roster:
++		if int(pid) != 1 and String(s.roster[pid].name) == "Flooder":
++			fpid = int(pid)
++	var pk := PackedByteArray()
++	pk.resize(12)
++	pk[0] = 22
++	for k in 3000:
++		f.put_packet(pk)
++	await _settle(s, [a, f], 1500)
++	var flood_read := int(got.get("%d|12" % fpid, 0))
++	var drops := int(NR.stats.get("pkt_flood_drop", 0))
++	# honest: 60 packets a second for 2 s, after the bank refilled
++	await _settle(s, [a, f], 2200)
++	var pk2 := PackedByteArray()
++	pk2.resize(13)
++	pk2[0] = 22
++	for k in 120:
++		f.put_packet(pk2)
++		await _settle(s, [a, f], 16)
++	await _settle(s, [a, f], 600)
++	var honest_read := int(got.get("%d|13" % fpid, 0))
++	_row("NR4 pktrate", fpid > 0 and flood_read <= 1300 and honest_read == 120, "3,000 in a burst: %d read (%d dropped); honest 60/s x 2 s: %d of 120 read" % [flood_read, drops, honest_read])
++	s.stop()
+diff --git a/tests/v70netred2/run.sh b/tests/v70netred2/run.sh
+new file mode 100755
+index 00000000..6df48fc4
+--- /dev/null
++++ b/tests/v70netred2/run.sh
+@@ -0,0 +1,16 @@
++#!/usr/bin/env bash
++# W4 NETRED2 gauge: ON (data defaults) must PASS 7/7; each switch's red (=off) must FAIL its own row. Usage: GODOT=godot tests/v70netred2/run.sh
++# Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++G="${GODOT:-godot}"
++"$G" --headless --path . -s res://tests/v70netred2/g_netred2.gd 2>&1 | grep '^NETRED2 '
++on=${PIPESTATUS[0]}
++bad=0
++declare -A ROW=([joinrate]="NR1 joinrate" [heldcap]="NR2 heldcap" [pktcap]="NR3 pktcap" [pktrate]="NR4 pktrate" [buycap]="NR5 buycap")
++for s in joinrate heldcap pktcap pktrate buycap; do
++  out=$("$G" --headless --path . -s res://tests/v70netred2/g_netred2.gd -- red=$s 2>&1 | grep '^NETRED2 ')
++  if echo "$out" | grep -q "^NETRED2 ${ROW[$s]} *FAIL" && echo "$out" | grep -q "FAIL bad=1 "; then echo "NETRED2-RED $s FAILS its own row as it must: $(echo "$out" | grep "${ROW[$s]}" | sed 's/  */ /g')"; else echo "NETRED2-RED $s DID NOT FAIL (or failed another row)"; echo "$out"; bad=$((bad+1)); fi
++done
++[ "$on" = 0 ] && [ "$bad" = 0 ] && { echo "NETRED2 GAUGE GREEN"; exit 0; }
++echo "NETRED2 GAUGE RED (on rc $on, reds not failing $bad)"; exit 1

@@ -1,0 +1,1 @@
+W6 refill 7 2026-12-14T20:20Z on cdd5b0f4: | 91 | pathfix_v64 | STAYS OFF, reason unchanged (measured worse ON: REALMOVE 12 fails vs 9 off; r7 hangar paths only) | Mon 28 Dec, retire with the r7 hangar maps |  (see CRV17C/Q14R7/W6/HANDBACK.md)

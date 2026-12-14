@@ -1,0 +1,1 @@
+2026-12-14 20:15Z W5 DONE: approvedsnd rip 'else' x4 -> silence, gate KNOWN 4->3 + --tree, g_swap SWAP-NORIP; gate PASS full stack tree / red FAIL 1; diff ed3ddae5 (apply after stack v2 item 44) -> CRV17C/Q14R7/W5/

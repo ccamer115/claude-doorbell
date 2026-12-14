@@ -1,0 +1,1 @@
+W6 refill 7 2026-12-14T20:20Z on cdd5b0f4: | 96 | poolwarm_v70 | ON diff ready: poolwarm_v70_ON_on_cdd5b0f4_HELD.diff | laptop Vulkan pipeline-compile count, Tue 15 Dec |  (see CRV17C/Q14R7/W6/HANDBACK.md)

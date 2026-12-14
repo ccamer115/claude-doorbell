@@ -1,0 +1,1 @@
+W6 refill 7 2026-12-14T20:20Z on cdd5b0f4: | 87 | noseout_v581 | STAYS OFF, reason unchanged (ON turns PARKED58 + PELICANDROP red; Spirit hangar not in the desert demo) | Mon 28 Dec, post-demo Spirit fold |  (see CRV17C/Q14R7/W6/HANDBACK.md)

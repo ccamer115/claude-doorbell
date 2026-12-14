@@ -1,1 +1,2 @@
 ffx02_movers_v66 | OFF until PC row Tue 15 Dec (unit_ffx02_movers needs real models; cloud placeholders fail); data-flip diff ready, boot_world identical; then ON 15 Dec cut | 2026-12-14T15:36:35Z
+2026-12-14T20:20Z W6: ON diff ready: ffx02_movers_v66_ON_on_cdd5b0f4_HELD.diff. Not proven in the cloud: unit_ffx02_movers.gd needs the real craftw1 models (rotor/tilt clips), a stand-in rig would only test our own fake mo | PC: tests/v66ffx02/unit_ffx02_movers.gd PASS, -- --red=off FAIL, Tue 15 Dec 

@@ -1,0 +1,83 @@
+diff --git a/data/v66/ffx02/ffx02.json b/data/v66/ffx02/ffx02.json
+index 52f04356..a7ac166c 100644
+--- a/data/v66/ffx02/ffx02.json
++++ b/data/v66/ffx02/ffx02.json
+@@ -4,8 +4,8 @@
+   "ffx02_drawbridge_r4b_v66": false,
+   "ffx02_drawbridge_merge_v66": false,
+   "ffx02_ballista_fx_v66": false,
+-  "ffx02_crossbow_fx_v66": false,
+-  "ffx02_crossbow_merge_v66": false,
++  "ffx02_crossbow_fx_v66": true,
++  "ffx02_crossbow_merge_v66": true,
+   "ffx02_bombard_fx_v66": true,
+   "ffx02_trebuchet_t1_v66": false,
+   "ffx02_trebuchet_fx_v66": false,
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 03ca6773..4f542abd 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -2563,7 +2563,7 @@
+   "ffx02_crossbow_fx_v66": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 66,
+-   "default": false,
++   "default": true,
+    "expires": 69,
+    "files": [
+     "data/v66/ffx02/ffx02.json"
+@@ -2572,7 +2572,7 @@
+   "ffx02_crossbow_merge_v66": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 66,
+-   "default": false,
++   "default": true,
+    "expires": 69,
+    "files": [
+     "data/v66/ffx02/ffx02.json"
+diff --git a/tests/v70crossbowswap/g_crossbow.gd b/tests/v70crossbowswap/g_crossbow.gd
+new file mode 100644
+index 00000000..5ea60618
+--- /dev/null
++++ b/tests/v70crossbowswap/g_crossbow.gd
+@@ -0,0 +1,40 @@
++extends SceneTree
++## Gauge CROSSBOWSWAP (ffx02_crossbow_merge_v66 + ffx02_crossbow_fx_v66 ON; ruling 14 Dec 16:50Z item 2, lands after PC row CROSSBOW_SWAP_LOOK).
++## The real fps/v66/ffx02/loader.gd as the game reads it:
++##   CB-1 MODEL   loader.model("falcon") gives the merged Crossbow scene (assets/v66/ffx02/crossbow/crossbow_fps.tscn)
++##   CB-2 FXROW   loader.craft("falcon") is the FFX-02 propulsion row (the Crossbow's own thrust FX)
++##   CB-3 SCENE   the scene loads and holds every part its FX anchors hang from (sockets json anchors[].parent) (cloud: stand-in art may lack nodes -> PC row decides)
++## Red: REACH_FFX02_CROSSBOW_MERGE_V66=off + REACH_FFX02_CROSSBOW_FX_V66=off -> CB-1, CB-2 FAIL (old Falcon model, generic plume).
++## Fiction: a video game. Test code only.
++var fails := 0
++
++func _chk(id: String, ok: bool, msg: String) -> void:
++	print("CROSSBOWSWAP %s %s: %s" % [id, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++func _initialize() -> void:
++	var L = load("res://fps/v66/ffx02/loader.gd")
++	var m: Dictionary = L.model("falcon")
++	var want := "res://assets/v66/ffx02/crossbow/crossbow_fps.tscn"
++	_chk("CB-1 MODEL", String(m.get("model", "")) == want, "model row %s" % str(m))
++	var row: Dictionary = L.craft("falcon")
++	_chk("CB-2 FXROW", not row.is_empty() and String(row.get("driver", "")) == "propulsion", "fx row keys %s" % str(row.keys()))
++	var missing: Array = []
++	var ps = load(want)
++	if ps is PackedScene:
++		var inst: Node = (ps as PackedScene).instantiate()
++		var sj = JSON.parse_string(FileAccess.get_file_as_string("res://assets/v66/ffx02/sockets/crossbow.json"))
++		var names: Array = []
++		for s in (sj.get("anchors", []) if sj is Dictionary else []):
++			if s is Dictionary and s.has("parent") and not names.has(String(s.parent)):
++				names.append(String(s.parent))
++		for n in names:
++			if inst.find_child(n, true, false) == null:
++				missing.append(n)
++		inst.free()
++		_chk("CB-3 SCENE", names.size() > 0 and missing.is_empty(), "%d anchor parents, missing %s" % [names.size(), str(missing)])
++	else:
++		_chk("CB-3 SCENE", false, "scene did not load")
++	print("CROSSBOWSWAP RESULT %s (%d fail)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)

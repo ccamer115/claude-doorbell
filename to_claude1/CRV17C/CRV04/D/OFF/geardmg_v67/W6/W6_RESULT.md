@@ -1,0 +1,1 @@
+W6 refill 7 2026-12-14T20:20Z on cdd5b0f4: | 65 | geardmg_v67 | ON diff ready: geardmg_v67_ON_on_cdd5b0f4_HELD.diff (cloud can't drive vehicles, so its gauges can't run here) | PC gear_core.gd + gear_pair.gd, Tue 15 Dec |  (see CRV17C/Q14R7/W6/HANDBACK.md)

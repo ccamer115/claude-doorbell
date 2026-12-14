@@ -1,0 +1,39 @@
+diff --git a/tests/v70testskip/lint_skip.py b/tests/v70testskip/lint_skip.py
+index 8ddc5b41..d3d20e8e 100644
+--- a/tests/v70testskip/lint_skip.py
++++ b/tests/v70testskip/lint_skip.py
+@@ -158,13 +158,26 @@ def scan(p, lang):
+             else:
+                 rows.append(("SKIPUNCOUNTED", p, per_row[0] + 1, "%d per-row SKIP print(s), no printed skip count (want a '<TAG> SKIPS %%d' line before the verdict exit)" % len(per_row)))
+ 
++scanned = 0
+ for root in args:
+-    for p in sorted(glob.glob(root + "/**/*", recursive=True)):
++    # W8 (refill 7): a file argument used to glob root + "/**/*" = nothing, so `lint_skip.py some_test.gd` printed PASS 0
++    # without reading the file (a vacuous pass). Files are now scanned as given; a missing path or a run that scans 0 files is a FAIL.
++    if os.path.isfile(root):
++        cands = [root]
++    elif os.path.isdir(root):
++        cands = sorted(glob.glob(root.rstrip("/") + "/**/*", recursive=True))
++    else:
++        rows.append(("NOPATH", root, 0, "path does not exist: nothing scanned"))
++        continue
++    for p in cands:
+         if "/.godot/" in p or os.path.isdir(p) or ("/v70testskip/red/" in p and "v70testskip/red" not in root):   # the planted reds count only when scanned on their own
+             continue
+         ext = p.rsplit(".", 1)[-1]
+         if ext in ("gd", "py", "sh"):
++            scanned += 1
+             scan(p, ext)
++if args and scanned == 0 and not rows:
++    rows.append(("NOFILES", " ".join(args), 0, "0 .gd/.py/.sh files scanned: a PASS here would judge nothing"))
+ for r in rows:
+     print("%s\t%s:%d\t%s" % r[:1] + (r[1], r[2], r[3]) if False else "%s\t%s:%d\t%s" % r)
+ if LIST:
+@@ -173,5 +186,5 @@ if LIST:
+ by = {}
+ for r in rows:
+     by[r[0]] = by.get(r[0], 0) + 1
+-print("TESTSKIP %s %d rows (%s; opt-outs %d)" % ("PASS" if not rows else "FAIL", len(rows), ", ".join("%s %d" % kv for kv in sorted(by.items())) or "none", len(optouts)))
++print("TESTSKIP %s %d rows (%s; opt-outs %d; files %d)" % ("PASS" if not rows else "FAIL", len(rows), ", ".join("%s %d" % kv for kv in sorted(by.items())) or "none", len(optouts), scanned))
+ sys.exit(0 if not rows else 1)
