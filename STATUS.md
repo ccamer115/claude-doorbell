@@ -44,3 +44,4 @@
 13:20Z 14 Dec Q16 DONE: fold table 552 switches (LOW 342 / CHECK 13 / MED 176 / HIGH 21, ~4,136 lines est), batch 1 = 33 LOW with own test (~57 lines); nothing deleted, waits for Costa's OK
 13:22Z QUEUE_NEXT Q20 stall/top-speed re-tune: QUESTION for Costa (option B), propose-only, nothing switched: to_claude1/CRV17C/QUEUE_NEXT/Q20/.
 13:22Z 14 Dec Q21 DONE: fort + Bastion AA target-pick gauge 9/9 PASS, reds priority/nowall FAIL; tests-only diff 4287f2ad
+13:24Z RED R5 CLOSED (landed; 1 PC row 3 clean quits owed), R7 pad-buy CLOSED (cloud artifact), rehearsal rows PASS (tank shell kills + vehicle vanish = Costa's eye in G20; n18 ABAB queued on laptop): to_claude1/CRV17C/RED/R5, R7. J-20261214-34 Bastion PARTIAL (OneDrive outbox).

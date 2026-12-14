@@ -1,0 +1,1 @@
+- 13:23Z R7 c2-reh: n15 pad buy (0,0,0) CLOSED (cloud artifact, red reproduces); LAN rows on 3b73c817 DONE in cloud (seat swap, grenade, rifle, points-to-joiner, rejoin PASS; tank shell + vehicle vanish eye checks owed; kill feed on joiner = killfeednet not on main). c2-n18 BLOCKED-needs laptop (queued to the laptop lane). Files CRV17C/RED/R7/.

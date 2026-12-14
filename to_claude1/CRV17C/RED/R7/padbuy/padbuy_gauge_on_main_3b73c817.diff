@@ -1,0 +1,191 @@
+diff --git a/tests/v70padbuy/pb.gd b/tests/v70padbuy/pb.gd
+new file mode 100644
+index 00000000..2a8ac236
+--- /dev/null
++++ b/tests/v70padbuy/pb.gd
+@@ -0,0 +1,155 @@
++extends SceneTree
++## R7 n15 pad buy (C2 14 Dec): a REAL two-process LAN survival pair (host + headless joiner, 127.0.0.1, SURVIVAL_JOIN.bat env).
++## The joiner buys a Scorpion from its own menu (req.request on its local seat, as the menu does). The host makes it and sends OP_REQSPAWN.
++## Row PB-POS: the vehicle the host made, the host's own copy and the joiner's copy all stand within 30 m of the pad the host chose,
++## and not at the world origin; the joiner's copy within 5 m of the host's. Row PB-BOARD: the joiner ends up in the driver seat.
++## Launch: tests/v70padbuy/pb.sh <label> <port> [KEY=VAL ...]. Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const SR := preload("res://fps/v70/survremote/survremote.gd")
++const ED := preload("res://fps/v66/elephantdeploy/deploy.gd")
++var demo: Node3D
++var lines_rx: Array = []
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(1500.0).timeout.connect(func(): print("PB watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _wait_line(prefix: String, max_s: float) -> String:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(max_s * 1000.0):
++		for l in lines_rx:
++			if String(l).begins_with(prefix):
++				lines_rx.erase(l)
++				return String(l)
++		await process_frame
++	return ""
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 400000:
++		await process_frame
++	print("PB %s loaded after %.0f s" % [L.mode(), (Time.get_ticks_msec() - tl) / 1000.0])
++	var s = B.session
++	if s == null:
++		print("PB FAIL: net off")
++		quit(1)
++		return
++	_unpause()
++	s.chat_line.connect(func(l): if not bool(l.mine) and String(l.text).begins_with("#c2"): lines_rx.append(String(l.text)))
++	if L.is_host():
++		var th := Time.get_ticks_msec()
++		while s.roster.size() < 2 and Time.get_ticks_msec() - th < 600000:
++			await _secs(1.0)
++		if s.roster.size() < 2:
++			print("PB host FAIL: nobody joined")
++			quit(1)
++			return
++		s.start_game()
++		await _secs(20.0)
++		_unpause()
++		await _host(s)
++	else:
++		var tj := Time.get_ticks_msec()
++		while not s.is_started and Time.get_ticks_msec() - tj < 900000:
++			await _secs(1.0)
++		print("PB joiner started %s" % str(s.is_started))
++		await _secs(5.0)
++		_unpause()
++		await _join(s)
++	await _secs(5.0)
++	quit(0)
++
++func _pad_of(v) -> Dictionary:
++	var m = v.get_meta("req_v58") if v != null and v.has_meta("req_v58") else {}
++	var pid := String(m.get("pad", "")) if m is Dictionary else ""
++	for p in load("res://fps/v58/req/cfg.gd").pads():
++		if String(p.get("id", "")) == pid:
++			return p
++	return {}
++
++func _host(s) -> void:
++	var rq = load("res://fps/v58/req/req.gd").of(demo)
++	var Cfg = load("res://fps/v58/req/cfg.gd")
++	var pads: Array = Cfg.pads().map(func(p): return "%s %s %s" % [String(p.get("id", "")), String(p.get("class", "")), str(p.get("pos"))])
++	print("PB host: %d pads: %s" % [pads.size(), str(pads).left(600)])
++	s.send_chat("#c2 buy")
++	var t0 := Time.get_ticks_msec()
++	var v: Node3D = null
++	while v == null and Time.get_ticks_msec() - t0 < 60000:
++		for c in rq.spawned:
++			if is_instance_valid(c) and String(c.name).begins_with("REQ_scorpion"):
++				v = c
++		await process_frame
++	if v == null:
++		print("PB-POS host FAIL: no Scorpion made in 60 s")
++		s.send_chat("#c2 hostpos none")
++		return
++	var pad := _pad_of(v)
++	var pp: Vector3 = load("res://fps/v58/req/req.gd").pad_pose(pad).origin if not pad.is_empty() else Vector3.INF
++	await _secs(20.0)   # let it settle on the floor (the joiner draws it from the host's snapshots)
++	var at := v.global_position
++	var ok := not pad.is_empty() and Vector2(at.x - pp.x, at.z - pp.z).length() < 30.0 and at.length() > 1.0
++	print("PB-POS host %s: %s at %s, pad %s at %s (%.1f m), meta %s" % ["PASS" if ok else "FAIL", String(v.name), str(at.round()), String(pad.get("id", "-")), str(pp.round()), Vector2(at.x - pp.x, at.z - pp.z).length() if pp.is_finite() else -1.0, str(v.get_meta("req_v58", {}))])
++	s.send_chat("#c2 hostpos %s %.2f %.2f %.2f" % [String(v.name), at.x, at.y, at.z])
++	await _secs(5.0)
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++	var drv := "-"
++	if vn != null:
++		vn._ensure_list()
++		var i: int = vn.list.find(v)
++		if i >= 0 and vn.seats.has(i):
++			drv = str(vn.seats[i].peer)
++	print("PB host: after 25 s %s at %s, driver seat peer %s" % [String(v.name), str(v.global_position.round()), drv])
++	s.send_chat("#c2 done")
++	await _secs(5.0)
++
++func _join(s) -> void:
++	await _wait_line("#c2 buy", 300.0)
++	var rq = load("res://fps/v58/req/req.gd").of(demo)
++	var P = load("res://fps/points/points.gd")
++	var res: Dictionary = rq.request(P.local_seat, "scorpion") if rq != null else {}
++	print("PB joiner buy -> %s" % str(res).left(200))
++	var l := await _wait_line("#c2 hostpos", 120.0)
++	var parts := l.split(" ")
++	if parts.size() < 6:
++		print("PB-POS joiner FAIL: host made nothing (%s)" % l)
++		return
++	var hp := Vector3(float(parts[3]), float(parts[4]), float(parts[5]))
++	var mine = root.find_child(parts[2], true, false)
++	var at: Vector3 = (mine as Node3D).global_position if mine != null else Vector3.INF
++	var d := Vector2(at.x - hp.x, at.z - hp.z).length() if mine != null else -1.0
++	var ok := mine != null and d < 5.0 and at.length() > 1.0
++	print("PB-POS joiner %s: my copy of %s at %s, the host's at %s (%.1f m)" % ["PASS" if ok else "FAIL", parts[2], str(at.round()) if mine != null else "none", str(hp.round()), d])
++	await _wait_line("#c2 done", 60.0)
++	var poss = demo.get("possession")
++	var mode := String(poss.get("mode")) if poss != null else "-"
++	var veh = poss.get("seat") if poss != null else null
++	var okb: bool = mode != "ON_FOOT" and veh != null and is_instance_valid(veh) and (veh == mine or (mine != null and (mine as Node).is_ancestor_of(veh)))
++	print("PB-BOARD joiner %s: possession %s, vehicle %s, lanveh stats %s" % ["PASS" if okb else "FAIL", mode, str(veh.name) if veh != null and is_instance_valid(veh) else "-", str(load("res://fps/v69/lanveh/lanveh.gd").stats)])
+diff --git a/tests/v70padbuy/pb.sh b/tests/v70padbuy/pb.sh
+new file mode 100755
+index 00000000..b6455dbf
+--- /dev/null
++++ b/tests/v70padbuy/pb.sh
+@@ -0,0 +1,24 @@
++#!/usr/bin/env bash
++# pb.sh <label> <port> [KEY=VAL ...]: R7 n15 pad-buy pair (host + headless joiner, 127.0.0.1, SURVIVAL_JOIN.bat env). Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70padbuy/pb.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "PB host loaded" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70padbuy/pb.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp $jp
++grep -h "^PB" "logs/${label}_host.txt" "logs/${label}_join.txt"

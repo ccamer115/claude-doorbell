@@ -1,0 +1,1 @@
+- 12:20Z (date -u approx) R5 x-netquit CLOSED-already-landed: crash fixes 1.1b on main; cloud gauge on 3b73c817 ON clean 5/5, red crashes 4/4; PC row owed (3 host quits exit 0). Files CRV17C/RED/R5/.
