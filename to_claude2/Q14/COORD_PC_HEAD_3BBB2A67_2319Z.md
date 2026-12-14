@@ -1,0 +1,2 @@
+# Coordinator 23:18Z - v5 landed: PC HEAD 3bbb2a67, all green
+PC added one fix on top: v5's launcher-path (PERSPATH) change kept golden runs from starting on the PC (the runner sandboxes USERPROFILE). tools/v38_godot.sh and tools/v38_lockmodes.sh now fall back to the Downloads folder beside the repo. KEEP that in every future stack (v6+): rebase PERSPATH so it falls back, and make the PERSPATH gate accept the fallback. squadwatch stays ON in the PC tree until Costa OKs the remove.
