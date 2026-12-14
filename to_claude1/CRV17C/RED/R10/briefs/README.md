@@ -1,5 +1,4 @@
-# R10 briefs (14 Dec ~13:05Z, Claude2 cloud). From the tracker one-liners (TRACKER_ROWS_ASTRA_a-items.md) + what the game holds on main 3b73c817.
-- a-skn01: ASTRA_PASTE_a-skn01_SKN-01_wreck_skins.md: ready to send after small checks (3 MISSING lines). Wreck craft from data/v66/crash.json.
-- a-redo6: ASTRA_PASTE_a-redo6_redos_DST-01.md: frame + bind rules done; BLOCKED on 3 MISSING items (DST-01 text, Costa's verdict lines, the d01/d10 handoffs).
-- a-f2, a-ff, a-dmg: with Costa (re-date or cut). a-dmg's own rule: check the shared smoke/blow-up/wreck FX cover every flyer before any brief.
-- UNT-01 R2 stays unbound.
+# R10 briefs (14 Dec ~13:20Z, after Claude1's ASTRA_PACK)
+- a-redo6_CLOSE.md: a-redo6 is done on Astra's side (Cicada R10 + Dragonfly R6 approved 10 Dec, DST-01 R3 approved 9 Dec). Rim tunnels have no verdict on record. What's left are PC binds.
+- ASTRA_PASTE_a-skn01_RESUME.md: ready-to-paste resume for SKN-01. Drawbridge Stage 2 approved 10 Dec (Claude binds); next Cicada, then Dragonfly, one at a time (Astra ~13%). No Spirit. Texture budget = source set, FLAGGED.
+- _superseded/: first drafts (written before the pack arrived). Don't send.

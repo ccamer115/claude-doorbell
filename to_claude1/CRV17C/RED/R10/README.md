@@ -1,13 +1,14 @@
-# R10 Astra-side prep: a-redo6, a-skn01, a-f2, a-ff, a-dmg. Claude2 cloud, 14 Dec 2026. Fiction: a video game.
+# R10 Astra-side prep: a-redo6, a-skn01, a-f2, a-ff, a-dmg. Claude2 cloud, 14 Dec 2026 (updated 13:20Z after ASTRA_PACK). Fiction: a video game.
 
-## Verdict: PARTIAL. Bind tool DONE; per-job briefs BLOCKED-needs PC (Claude1) for the job specs; finishing the art BLOCKED-needs Costa (re-date or cut)
-- The tracker (RED_ITEMS_2026-12-14.md section B) gives one line for all five: "Astra-side but C2 can prep briefs/binding ... all stalled by Astra
-  usage; Astra now ~13%". The job text, target asset, round and Costa's notes for each id live on the PC tracker/Astra folders, which this cloud
-  thread can't read (not on sync, not in /mnt/project-files, not on main 3b73c817). I did NOT guess briefs: a wrong Astra brief costs Astra
-  usage that is already at ~13%.
-- What is prepared now and works for all five drops: the bind gate below, plus the per-id stub that says exactly what is needed to finish it.
-- The tracker's own deadline table already flags this group: "NO: Astra art is at ~13% usage; art cannot finish. FLAG: either re-date to
-  Astra's reset or Costa cuts a-f2/a-ff/a-dmg." That call is Costa's.
+## Verdict
+- **a-redo6: CLOSED-already-landed on Astra's side.** Cicada R10 + Dragonfly R6 approved 10 Dec, DST-01 R3 approved 9 Dec (verbatim lines in briefs/a-redo6_CLOSE.md). Rim tunnels: no verdict on record in the cloud = BLOCKED-needs PC/Claude1 (name it or drop it). Binds of the three approved drops = PC rows.
+- **a-skn01: DONE (brief ready to paste).** briefs/ASTRA_PASTE_a-skn01_RESUME.md. Drawbridge Stage 2 already approved 10 Dec (Claude binds, PC row); next Cicada then Dragonfly, one at a time (Astra ~13%). No Spirit skin. Texture budget = source set, FLAGGED.
+- **a-f2 / a-ff (FBC-01 round 2, final + holo FX) and a-dmg (craft damage FX if needed): BLOCKED-needs Costa** (re-date to Astra's reset or cut; Claude1 asked him).
+- UNT-01 R2 stays unbound.
+
+## PC rows owed
+1. Run tool/astra_bind_check.py on Astra Drops VDMG-02\Cicada\Round 10, EWV-01 Dragonfly Round 6, DST-01 Round 3 (`--prop`), SKN-01 Drawbridge Round 6; bind each behind its own REACH_<NAME>_V70 switch.
+2. Name the rim tunnels verdict (or drop it from a-redo6).
 
 ## Bind gate (DONE, tested)
 `tool/astra_bind_check.py <unpacked drop> [--prop]` (Python 3, no packages). Checks before any binding:
@@ -20,15 +21,7 @@ How a drop gets bound once it passes: copy to assets/astra/<JOB>_<ROUND>_CANDIDA
 DRB-01_C12_CANDIDATE on main does), status "CANDIDATE: not approved by Costa", switch the game to it only behind a new REACH_<NAME>_V70 switch,
 default OFF until Costa approves the look (art is his call; switch goes ON with a PLAY_SAFE off line after the OK).
 
-## Per id: what Claude2 needs to finish the brief/binding
-| id | likely subject (GUESS from the id, not confirmed) | needed from the PC/Claude1 | then Claude2 does |
-|---|---|---|---|
-| a-redo6 | an Astra redo round 6 of an existing model | job file + Costa's notes on round 5 + round-5 drop path | write the round-6 Astra paste (ASTRA_PASTE format of CRV02), bind gate on the drop |
-| a-skn01 | first skin/texture pass (SKN-01) | target model id, skin reference board, palette ruling | brief + bind (material slots, texture sizes in the gate) |
-| a-f2 | FF2-related (terrain rocks? J-42 FF2 rocks thread exists) | confirm subject + FF2 spec | brief or close as covered by J-42 |
-| a-ff | FF family (FF3? J-41 thread) | confirm subject | brief or close as covered by J-41 |
-| a-dmg | damage-state models (destroyed/damaged variants) | which vehicles, stages, Costa's 1 m tolerance rule (J-117) | brief: stage list, collision per stage, bind gate per stage |
-
 ## Hand-back
-- a-redo6, a-skn01: BLOCKED-needs PC (job specs on the PC tracker); bind gate ready.
-- a-f2, a-ff, a-dmg: BLOCKED-needs Costa (re-date to Astra's reset or cut, per the tracker's own flag) and the specs above.
+- a-redo6: CLOSED-already-landed (Astra side); rim tunnels BLOCKED-needs PC (no verdict on record); binds = PC rows.
+- a-skn01: DONE (resume paste written; Drawbridge approved, bind = PC row).
+- a-f2, a-ff, a-dmg: BLOCKED-needs Costa (re-date or cut).
