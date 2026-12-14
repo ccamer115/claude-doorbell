@@ -1,0 +1,28 @@
+diff --git a/tests/v70riderlos/run.sh b/tests/v70riderlos/run.sh
+index e88f0e3f..538698b5 100755
+--- a/tests/v70riderlos/run.sh
++++ b/tests/v70riderlos/run.sh
+@@ -1,9 +1,22 @@
+ #!/bin/bash
+ # V70 RIDERLOS gauge + reds. ./tests/v70riderlos/run.sh <godot> [red]
++# ON: exit 0 = PASS, 1 = FAIL. red: every red arm (off, noblock, nopass) must FAIL a real check row ("RIDERLOS FAIL (<n> fail, done", n > 0):
++# exit 0 = all three bite, 1 = a red passed, 3 = a red never ran its checks (rig: no crew manager / no Millipede = blind, proves nothing).
++# D6 test honesty (14 Dec): red mode used to exit 0 whatever the arms printed.
+ set -o pipefail
+ G=${1:-godot}
+ r() { "$G" --headless --path . --script res://tests/v70riderlos/g_riderlos.gd "$@" 2>&1 | grep -E '^RLOS|^RIDERLOS|^BENCH'; }
+ if [ "$2" = red ]; then
+-  r -- off; REACH_RIDERLOS_CONTROL=noblock r; REACH_RIDERLOS_CONTROL=nopass r; exit 0
++  bad=0; blind=0
++  for arm in off noblock nopass; do
++    if [ $arm = off ]; then out=$(r -- off); rc=$?; else out=$(REACH_RIDERLOS_CONTROL=$arm r); rc=$?; fi
++    echo "$out"
++    if [ $rc -eq 0 ]; then echo "RIDERLOS RED $arm: PASSED (red does not bite)"; bad=1
++    elif echo "$out" | grep -qE '^RIDERLOS FAIL \([1-9][0-9]* fail, done'; then echo "RIDERLOS RED $arm: bites"
++    else echo "RIDERLOS RED $arm: BLIND (no check row failed: $(echo "$out" | grep -oE '\([0-9]+ fail, [^,]*' | head -1))"; blind=1; fi
++  done
++  [ $bad -eq 1 ] && exit 1
++  [ $blind -eq 1 ] && exit 3
++  exit 0
+ fi
+ r

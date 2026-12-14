@@ -5,3 +5,7 @@
 20:17Z R3_15: FF2 v2 additions (risk table, V58 missing-flag trap, dead-scan note) merged into v3; README.md = copy of v3
 20:55Z R3_15 v3 final (Y2, refill 9): HEAD e7219965, review cut = e7219965 + v3 diff, sightnative+Bastion ON, Beetle-leak correction, v3 bat gates; README.md = copy of v3. Waiting only on the v3 diff sha.
 21:06Z R3_15: v3 diff sha d00250ba filled in
+22:12Z R3_15: v4 shas (B3) + section 8 Gemini CRV-03 19-area evidence map (D3)
+22:21Z R3_15: section 8 rows 12 (cfgmigrate built) and 14 (crashpeer + recutc) updated for v5
+23:05Z R3_15: HEAD 9eafa8af in section 1 (E5); waiting on the v5 sha
+23:08Z R3_15: v5 ccb06e1d + bat 82ab1681 filled in (E5 done)

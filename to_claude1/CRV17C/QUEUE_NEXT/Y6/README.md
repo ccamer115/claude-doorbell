@@ -24,3 +24,19 @@ Base: PC main e7219965 (tree ~/w/e72, commit 6f285f6f). Diff: squadwatch_v70_on_
 ## Owed (PC)
 - Frame row: a squad walking far from the player builds up to 9 extra tiles around it, one ring tile per tick (lane fps rule). Measure a 5 km walk-back on the PC.
 - Costa's call: should the squad rejoin the player on respawn?
+
+## UPDATE 22:49Z: the fall is cloud-only, so squadwatch_v70 has nothing to fix on the PC. Recommend dropping it from the stack.
+Claude1 (22:45Z): squadwatch's red does not fail on the PC's real rig. Measured in the cloud with the gauge's new floor line, red arm:
+"deswalk on true, nav is desert **false**, floorwalk on true, Marines' floor mode CAPSULE x4, deswalk map_steps 0, nav free at spawn false".
+- On the PC the soldiers' nav IS the desert nav. Desert soldiers walk on the height map (deswalk_v66: no gravity and no collision tiles; the sampler gives their height), so they never need tiles.
+- A Marine thrown into the physics capsule and dropped more than 3 m below the floor is put back on the nearest free cell after 3 s (deswalk.after_slide "lost").
+- The cloud rig's nav is not the desert nav, so its Marines were always physics capsules with no recovery. That is why SOAK2's Marines fell, and why the red fails only here.
+- **No real-rig red exists for squadwatch.** Under the no-OFF rule it should be removed from the stack (diff 965a0ba1 not landed, or reverted), not shipped OFF.
+- squadreturn_v70 (A2) does not depend on this. It is about where the squad is after a respawn and stays as is.
+- SOAK2's "Marines fall below the world" finding is relabelled a cloud-rig artifact.
+
+## Removal diff on PC main 9eafa8af (23:02Z): squadwatch_REMOVE_on_main_9eafa8af.diff (sha256 86e380a7)
+- Removes the hook line in squad_v58.tick, fps/v70/squadwatch, data/v70/squadwatch.json, tests/v70squadwatch, the swreg entry and its docs/v70_switches.md row. It also corrects one comment in squadreturn.gd that blamed squadwatch for the fall.
+- Also drop the PLAY_SAFE line `set REACH_SQUADWATCH_V70=off` from the PLAY_SAFE bat.
+- Gates: swreg GREEN; covmap GREEN (220 switches). swdoc is RED on 9eafa8af before this diff too (stale docs table); it needs a `swdoc.py write` regardless.
+- It is a code removal, so it lands only with Costa's OK, per the standing rule.

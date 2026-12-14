@@ -1,0 +1,468 @@
+diff --git a/tests/v70netquit/nq.gd b/tests/v70netquit/nq.gd
+new file mode 100644
+index 00000000..912e6983
+--- /dev/null
++++ b/tests/v70netquit/nq.gd
+@@ -0,0 +1,53 @@
++extends SceneTree
++## R5 x-netquit gauge (C2 14 Dec): the LAN host's 0xC0000005 at quit (D11, NET1_r7d..r7g; fixed on main by "crash fixes 1.1b":
++## fps/systems/quit_clear.gd + fps/v67/net/boot.gd shutdown()). Boots the survival host with the shipped SURVIVAL_JOIN.bat env
++## (nobody joins = the r7e "nojoin" arm, the smallest case that crashed on the PC), waits NQ_HOLD_S, then quits the way --quit does.
++## Verdict = the PROCESS EXIT CODE (nq.sh): 0 clean; 139 (SIGSEGV, Linux) / 3221225477 (Windows) = the crash.
++## Red (nq.sh red): a scratch tree with the 1.1b clears taken out (tests/v70netquit/red_noclear.patch) must crash.
++## Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(900.0).timeout.connect(func(): print("NQ watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 400000:
++		await process_frame
++	var s = B.session
++	var d = load("res://fps/merge02/director.gd")
++	print("NQ %s loaded after %.0f s, session %s, net_shot_hook set %s" % [L.mode(), (Time.get_ticks_msec() - tl) / 1000.0, str(s != null), str(not (d.net_shot_hook as Callable).is_null())])
++	if s == null:
++		print("NQ FAIL: net off")
++		quit(1)
++		return
++	root.tree_exiting.connect(func(): print("NQ tree_exiting: quit_clear emptied %d statics, net_shot_hook set %s" % [int(load("res://fps/systems/quit_clear.gd").cleared), str(not (d.net_shot_hook as Callable).is_null())]))
++	if OS.get_environment("NQ_START") == "1":   # host starts the match alone (the "fight" arm)
++		s.start_game()
++	await _secs(float(OS.get_environment("NQ_HOLD_S")) if OS.get_environment("NQ_HOLD_S") != "" else 10.0)
++	print("NQ quitting (roster %d, started %s)" % [s.roster.size(), str(s.is_started)])
++	quit(0)
+diff --git a/tests/v70netquit/nq.sh b/tests/v70netquit/nq.sh
+new file mode 100755
+index 00000000..990ec708
+--- /dev/null
++++ b/tests/v70netquit/nq.sh
+@@ -0,0 +1,25 @@
++#!/usr/bin/env bash
++# nq.sh <label> <runs> [KEY=VAL ...]: R5 x-netquit gauge. Boots the LAN survival host alone (SURVIVAL_JOIN.bat env, REACH_NET_V67=host),
++# quits, and records the exit code per run. PASS = every run exits 0. Logs logs/nq_<label>_<i>.txt. GODOT=path. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; runs="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++export REACH_NOGRAB=1 REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host REACH_NET_PORT_V67=$((24000 + RANDOM % 1000))
++ok=0; bad=0; codes=""
++for i in $(seq 1 "$runs"); do
++  sd=$(mktemp -d)
++  REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" timeout 1000 "$G" --headless --path . --script res://tests/v70netquit/nq.gd > "logs/nq_${label}_${i}.txt" 2>&1
++  rc=$?
++  rm -rf "$sd"
++  codes="$codes $rc"
++  if [ "$rc" = 0 ] && grep -q "^NQ quitting" "logs/nq_${label}_${i}.txt"; then ok=$((ok+1)); else bad=$((bad+1)); fi
++done
++v=PASS; [ "$bad" -gt 0 ] && v=FAIL
++echo "NETQUIT $label $v clean $ok/$runs exit codes:$codes"
+diff --git a/tests/v70netquit/red_noclear.patch b/tests/v70netquit/red_noclear.patch
+new file mode 100644
+index 00000000..dbae49d4
+--- /dev/null
++++ b/tests/v70netquit/red_noclear.patch
+@@ -0,0 +1,26 @@
++diff --git a/fps/systems/quit_clear.gd b/fps/systems/quit_clear.gd
++index f2308074..a1a1e24f 100644
++--- a/fps/systems/quit_clear.gd
+++++ b/fps/systems/quit_clear.gd
++@@ -30,6 +30,8 @@ static var cleared := 0   ## gauge: how many statics the last clear emptied
++ 
++ ## Connect the clear to the root's tree_exiting once per process. Cheap; call it from anything that boots a game.
++ static func hook() -> void:
+++	if true:   # NETQUIT RED: never hook the clear
+++		return
++ 	if _hooked:
++ 		return
++ 	var tree := Engine.get_main_loop() as SceneTree
++diff --git a/fps/v67/net/boot.gd b/fps/v67/net/boot.gd
++index 6725ad59..d9d7d9d5 100644
++--- a/fps/v67/net/boot.gd
+++++ b/fps/v67/net/boot.gd
++@@ -104,7 +104,7 @@ static func shutdown() -> void:
++ 	world = null
++ 	# crash fixes 1.1b: world.gd parked a lambda of its own in the director's static net_shot_hook (host only); a static Callable that
++ 	# outlives its script is read after free at shutdown (the host's 0xC0000005 at every quit). See fps/systems/quit_clear.gd.
++-	load("res://fps/merge02/director.gd").net_shot_hook = Callable()
+++	pass # NETQUIT RED: load("res://fps/merge02/director.gd").net_shot_hook = Callable()
++ 
++ 
++ static func eats(_game: Node, event: InputEvent) -> bool:
+diff --git a/tools/v70/c1rows/c1rows.py b/tools/v70/c1rows/c1rows.py
+new file mode 100644
+index 00000000..4c607850
+--- /dev/null
++++ b/tools/v70/c1rows/c1rows.py
+@@ -0,0 +1,340 @@
++#!/usr/bin/env python3
++"""C1ROWS (refill 14 D1, 14 Dec 2026): every PC/laptop row left in CRV17C/QUEUE_NEXT/C1_REDTABLE as one command. Fiction: a video game.
++Tooling only; it runs the gauges that already exist in the tree and changes nothing in the game.
++
++  python -I tools/v70/c1rows/c1rows.py list                  every row: who runs it, steps, what is still by hand or Costa's
++  python -I tools/v70/c1rows/c1rows.py <ROW> [<ROW> ...]      run those rows (ids as in REDTABLE.md / X7 PC_ROWS_TUE: A1 B6 N1 ...)
++  python -I tools/v70/c1rows/c1rows.py all [--who=PC|LAP]     every runnable row (PAIR / COSTA / CLAUDE1 rows are listed, not run)
++  options: --dry (print the commands only)  --bat=<PLAY_SAFE.bat> (A2; default the first PLAY_SAFE*.bat in the tree root)
++           --godot=<exe> (else env GODOT, else Godot_v4.7.2-stable_win64_console.exe / _linux.x86_64 in the tree, bin/ or one folder up)
++
++Each step prints   C1STEP <row> <arm> PASS|FAIL rc=<n> (<why>)  log logs/c1rows/<row>_<k>_<arm>.log
++each row prints    C1ROW <row> PASS|FAIL|READOUT|NEEDS-COSTA|BY-HAND (<n>/<m> steps) [by hand: ...]
++Exit 0 when no run row FAILs. A red arm is a step that must FAIL (rc != 0 or its pass line absent): it PASSES when the gauge bites.
++Windowed steps: on Windows just a window; on Linux xvfb-run + --rendering-driver opengl3. Bash steps use Git Bash on Windows.
++Red control of this tool: C1ROWS_SELFTEST=1 python -I tools/v70/c1rows/c1rows.py selftest  (a planted always-fail gauge must read FAIL).
++"""
++import glob, hashlib, os, re, shutil, subprocess, sys, time
++
++TREE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
++WIN = os.name == "nt"
++SJ = "tools/buildloop/bats_lan/SURVIVAL_JOIN.bat"
++
++def G(script, *args, env=None, red=False, want=None, dont=None, win=False, ff=None, t=1800, arm="on", grab=None, audio=False, meas=False):
++    return dict(kind="godot", script=script, args=list(args), env=env or {}, red=red, want=want, dont=dont, win=win, ff=ff, t=t,
++                arm=arm, grab=grab, audio=audio, meas=meas)
++
++def SH(script, *args, env=None, red=False, want=None, t=3600, arm="on", grab=None):
++    return dict(kind="bash", script=script, args=list(args), env=env or {}, red=red, want=want, dont=None, t=t, arm=arm, grab=grab)
++
++def PY(script, *args, env=None, red=False, want=None, t=3600, arm="on"):
++    return dict(kind="py", script=script, args=list(args), env=env or {}, red=red, want=want, dont=None, t=t, arm=arm, grab=None)
++
++def SHA(path, prefix, arm="sha"):
++    return dict(kind="sha", path=path, prefix=prefix, arm=arm, red=False)
++
++# who: PC | LAP | PAIR (PC host + laptop joiner, people playing) | COSTA (his look/word) | CLAUDE1 (a verdict, no run)
++ROWS = {
++ "A1": dict(who="PC", what="Golden 6/6 on the stack", steps=[PY("tests/golden/run_golden.py", "check", t=5400)],
++            hand="boot_world moves only for the re-records the stack names (NOSPIRIT, stallpair flight_tape, bfland gear ray)"),
++ "A2": dict(who="PC", what="Rule gates (swreg, dupkeys, PLAY_SAFE, warnscan, approved sounds, test honesty)", steps=[
++            PY("tools/v70/swreg/swreg.py", "check", "{TREE}", arm="swreg"),
++            PY("tools/v70/swreg/swreg.py", "selftest", arm="swreg_selftest"),
++            PY("tools/v70/dupkeys/dupkeys.py", "check", "{TREE}", arm="dupkeys"),
++            PY("tools/v70/dupkeys/dupkeys.py", "selftest", arm="dupkeys_selftest"),
++            PY("tools/v70/cut/playsafe_gate.py", "{TREE}", "{BAT}", "--dataonly", "hitfill_v70", arm="playsafe", want=r"PLAYSAFE RESULT GREEN"),
++            PY("tools/v70/warnscan/warnscan.py", "gate", "{GODOT}", "{TREE}", arm="warnscan"),
++            PY("tools/rules/v70_sound_approved.py", "--tree", "{TREE}", arm="sound_tree"),
++            PY("tools/rules/v70_sound_approved.py", "--selftest", "{TREE}", arm="sound_selftest"),
++            PY("tests/v70testskip/lint_skip.py", "tests", arm="testskip")]),
++ "A3": dict(who="PC", what="C++ DLL pair + sight gate (copy CRV17B/DLL into bin first, SHA256.txt)", steps=[
++            PY("tools/v70/nativestamp/native_stamp.py", "check", "{TREE}", arm="nativestamp"),
++            G("tests/v70poseguard/poseguard.gd", arm="poseguard", want=r"POSEGUARD RESULT PASS"),
++            G("tests/v70sightcast/sightcast_gauge.gd", arm="sightcast", want=r"SIGHTCAST-GAUGE PASS"),
++            SH("tests/v70sightgate/run.sh", "{GODOT}", arm="sightgate")]),
++ "B1": dict(who="PC", what="AAR close: riders leave a ride that lost its driver (aarexit_v70)", steps=[
++            G("tests/v70aarexit/g_aarexit.gd", arm="aarexit", want=r"AAREXIT RESULT PASS"),
++            G("tests/v70aarexit/g_aarexit.gd", "off", arm="aarexit_red_off", red=True),
++            G("tests/v68aaridge/probe_aaridge.gd", env={"REACH_AAR_RIDE_ROWS": "on"}, arm="aaridge", want=r"AAR-CLOSE: PASS", ff=60, t=3600),
++            G("tests/v68aaridge/probe_aaridge.gd", env={"REACH_AAR_RIDE_ROWS": "on", "AAR_CLOSE_RED": "trapped"}, arm="aaridge_red_trapped", red=True, ff=60, t=3600)],
++            hand="send back the 'fates' / 'lost its driver' lines from logs/c1rows/B1_*aaridge.log"),
++ "B2": dict(who="PC", what="Bastion trio on Rim heights", steps=[
++            G("tests/v70bastion/g_bastion.gd", env={"BASTION_PART": p}, arm=p, want=r"BASTION RESULT PASS", t=2400) for p in ("drive", "nav", "aa")] + [
++            G("tests/v70bastion/g_bastion.gd", env={"BASTION_PART": "nav", "BASTION_N2_BUYPOSE": "1"}, arm="red_n2_buypose", red=True, t=2400)]),
++ "B3": dict(who="PC", what="Respawnauth pair (CHEAT/REALFALL/HOSTKILL), desert heights present", steps=[
++            SH("tests/v70respawnauth/run_pair.sh", arm="pair"),
++            SH("tests/v70respawnauth/run_pair.sh", "off", arm="red_off", red=True),
++            SH("tests/v70respawnauth/run_pair.sh", env={"REACH_RESPAWNAUTH_RIG": "old"}, arm="ctl_rig_old", red=True)]),
++ "B5": dict(who="PC", what="Seraph lift-off and landing (bfland, i71)", steps=[
++            G("tests/v66bfflight/probe_seraph.gd", "--craft=seraph", env={"REACH_BFLAND_TERRAIN_V66": "on"}, ff=60, arm="seraph", want=r"landing_solution ok"),
++            G("tests/v66bfflight/probe_seraph.gd", "--craft=seraph", env={"REACH_BFLAND_V70": "off"}, ff=60, arm="red_bfland_off", red=True, want=r"landing_solution ok")],
++            hand="one hand landing on the pad and one on a dune slope under 25 deg"),
++ "B6": dict(who="PC", what="Pelican dark (i93) + checker textures (i94)", steps=[
++            SHA("assets/official/UNSC/craft/pelican_d77/air01_r4/D77_Pelican_AIR01_R4.glb", "7fdb73af"),
++            G("tests/v67pel93/probe_pel93.gd", arm="pel93", want=r"PEL93: PASS"),
++            G("tests/v67pel93/probe_pel93.gd", env={"REACH_PELSITEPAINT_V66": "off"}, arm="red_pelsitepaint_off", red=True)],
++            hand="python tools\\apply93.py <root> <pkg> --dry must say 'already' for every file (needs the pkg path on the PC)"),
++ "B7": dict(who="PC", what="Moth flight gauge (lightcap + zkeepsink)", steps=[
++            G("tests/v68moth/gauge_moth.gd", "--craft=banshee", "--hz=60,30", arm="moth", want=r"MOTHFLY: PASS", t=2400),
++            G("tests/v68moth/gauge_moth.gd", "--craft=banshee", "--hz=60", env={"REACH_LIGHTCAP_V70": "off"}, arm="red_lightcap_off", red=True, t=2400),
++            G("tests/v68moth/gauge_moth.gd", "--craft=banshee", "--hz=60", env={"REACH_ZKEEPSINK_V70": "off"}, arm="red_zkeepsink_off", red=True, t=2400)]),
++ "B8": dict(who="PC", what="Stallpair flown rows (Trebuchet top 150 / Ballista 180, stall 40)", steps=[
++            G("tests/v69stallflight/ri_stallflight.gd", "--row=" + r, win=True, audio=True, arm=r, t=2400) for r in ("sf_fly", "sf_engine", "sf_handover")],
++            hand="Ballista hover->flight with Shift (235), Trebuchet HEAVY PUSH to 32 m/s; re-record flight_tape golden"),
++ "B9": dict(who="PC", what="Gear damage rows (apply Q14R7/W6 geardmg_v67_ON_on_cdd5b0f4_HELD.diff first)", steps=[
++            G("tests/v67gear/gear_core.gd", env={"REACH_GEARDMG_V67": "on"}, arm="core", want=r"GEAR-CORE PASS", t=2400),
++            G("tests/v67gear/gear_core.gd", env={"REACH_GEARDMG_V67": "on", "GEAR_CORE_CONTROL": "nozone"}, arm="red_nozone", red=True, t=2400)],
++            hand="gear_pair.gd host + joiner (two processes, GEAR_NET_CONTROL reds) as in its header"),
++ "B14": dict(who="PC", what="Storm queue stand-down (stormq_v70, i140)", steps=[
++            G("tests/v70stormq/stormq.gd", arm="stormq", want=r"STORMQ: PASS"),
++            G("tests/v70stormq/stormq.gd", env={"REACH_STORMQ_V70": "off"}, arm="red_off", red=True)],
++            hand="survival to 20:00 with troops alive: 'ENDLESS stand-down: D ...' line"),
++ "B18": dict(who="PC", what="Sound playlog, 10 min survival (approved sounds only)", steps=[
++            G("tests/v70approvedsnd/g_playlog.gd", "--secs=600", win=True, audio=True, ff=60, arm="playlog", t=3600)]),
++ "C1": dict(who="PC", what="AIBUDGET 100 + 200 (EXCLUSIVE, quiet PC) + the V70 arms + bound/hitlod", steps=[
++            SH("tests/v63/aibudget/run.sh", "--arm=on", "--ns=100 200", "--batch=c1_on_%d" % i, arm="on_%d" % i, t=5400) for i in (1, 2, 3)] + [
++            SH("tests/v63/aibudget/run.sh", "--arm=on", "--ns=100", "--batch=c1_" + n.lower(), env=e, arm=n, t=3600) for n, e in (
++                ("SQUAD_OFF", {"REACH_SQUADBRAIN_V66": "off", "REACH_SQUADDECIDE_V66": "off"}),
++                ("AIGREN_OFF", {"REACH_AIGREN_V70": "off"}), ("AIFIREMOVE_OFF", {"REACH_AIFIREMOVE_V70": "off"}),
++("NEARMISS_FRIENDREACT_OFF", {"REACH_NEARMISS_V70": "off", "REACH_FRIENDREACT_V70": "off"}),
++                ("BOUND_ON", {"REACH_BOUND_V64": "on"}), ("HITLOD_ON", {"REACH_HITLOD_V66": "on", "REACH_BRAINTHREADS_V66": "on"}))],
++            hand="hitfill_v70 is data-only: its arm = flip data/v70/hitfill.json false on a scratch copy and rerun --ns=100; each V70 arm within 0.5 ms of the ON runs (tables in logs/aibudget_c1_*_table.txt); hitlod result goes to Costa (A/B/C)"),
++ "C2": dict(who="PC", what="Survadmit (MON_3): gauge + host frame row", steps=[
++            G("tests/v70survadmit/survadmit.gd", "--force-on", arm="survadmit", want=r"SURVADMIT RESULT PASS"),
++            G("tests/v70survadmit/survadmit.gd", "--control=off", arm="red_off", red=True)],
++            hand="survival host to 15:30, REACH_SURVADMIT_V70=on vs off: fps p50/p99 + peak live (decides ON 15 Dec)"),
++ "C5": dict(who="PC", what="DRAWMERGE_4 readout: citylod, vehcard, vehlot, vehparts each on vs off (pck walk is the official one)", steps=[
++            G("tests/v66desert/perf_game.gd", "--secs=60", win=True, env={"REACH_%s_V66" % s.upper(): v}, arm="%s_%s" % (s, v), t=1200,
++              grab=r"(?i)draw[^0-9]*([0-9]+)") for s in ("citylod", "vehcard", "vehlot", "vehparts") for v in ("off", "on")],
++            judge="readout", hand="ON the ones that save draws with no frame loss; the rest removed 16 Dec"),
++ "C6": dict(who="PC", what="DESTICK30 readout: 30 Hz soldier tick vs 60, ABAB", steps=[
++            G("tests/v66desert/perf_game.gd", "--secs=60", win=True, env={"REACH_DESTICK30_V66": v}, arm="destick30_%s_%d" % (v, i), t=1200,
++              grab=r"(?i)frame[^0-9]*([0-9.]+) *ms") for i in (1, 2) for v in ("off", "on")],
++            judge="readout", hand="ON only if the frame wins and GAIT holds; else removed 16 Dec"),
++ "C16": dict(who="PC", what="Q27 timing leftovers: i132 hook rows, tacmap shader (i135)", steps=[
++            SH("tests/v70i132bench/rows.sh", "{GODOT}", "100", "60", arm="i132_rows", t=3600),
++            G("tests/v70tacmap/shader_bench.gd", "--n=240", "--rings=16", win=True, arm="tacmap_shader", t=1200)],
++            judge="readout", hand="snapchunk send ms, joiner-hit, bastion frame, packsign boot: as Q27 B5, B10-B13, B15"),
++ "E6": dict(who="PC", what="tacmapreal splat in the real desert (M key)", steps=[
++            G("tests/v69tacmapreal/ri_tacmapreal.gd", win=True, env={"REACH_RIDGEFIX_V68": "on", "REACH_TACMAPREAL_V69": "on"}, arm="tacmapreal",
++              want=r"TACMAPREAL-RI-ALL PASS", t=1800)]),
++ "L1": dict(who="LAP", what="n18 storm spike count, ABAB (stormwarm ON in both arms)", steps=[
++            G("tests/v70n18/n18_switch.gd", "--expect=on", env={"REACH_N18_V70": "on"}, arm="switch", want=r"N18-SWITCH .*PASS"),
++            G("tests/v70n18/n18_switch.gd", "--expect=on", env={"REACH_N18_V70": "off"}, arm="red_switch_off", red=True)] + [
++            G("tests/v70stormwarm/ri_stormwarm.gd", win=True, env={"REACH_N18_V70": v, "REACH_STORMWARM_V70": "on"}, arm="storm_%s_%d" % (v, i),
++              grab=r"frames_over_50 ([0-9]+)", t=900, meas=True) for i in (1, 2) for v in ("on", "off")],
++            judge="n18", hand="PASS -> land Q14R7/W6 n18_v70_ON diff the same day; FAIL -> remove the arm Wed 16 Dec"),
++ "L2": dict(who="LAP", what="poolwarm wiring + Vulkan compile count", steps=[
++            G("tests/v70poolwarm/g_poolwarm.gd", env={"REACH_POOLWARM_V70": "on"}, arm="poolwarm", want=r"POOLWARM PASS"),
++            G("tests/v70poolwarm/g_poolwarm.gd", env={"REACH_POOLWARM_V70": "off"}, arm="red_off", red=True)],
++            hand="CRV17B/10 README step 2: probe_ship_death windowed ON vs OFF, A19 LONG frame at first arrival, WFXWARM ON-OFF under 300 ms"),
++ "L3": dict(who="PC", what="PACKSIGN after the first reach_build cut that ships raw_bundle.pck.sha256", steps=[
++            G("tests/v70packsign/ri_packsign.gd", env={"PS_ROW": r, "REACH_PACKSIGN_V70": "on"}, arm=r, want=r"PACKSIGN %s PASS" % r.upper())
++            for r in ("pinok", "forged", "sidecar")], hand="then land Q14R7/W6 packsign ON diff"),
++ "N1": dict(who="PC", what="x-netquit: host quits LAN survival 3 times, exit 0 (apply C1_netquit_gauge diff first)", steps=[
++            SH("tests/v70netquit/nq.sh", "c1", "3", arm="netquit", want=r"NETQUIT c1 PASS clean 3/3")],
++            hand="red (scratch copy only): git apply tests/v70netquit/red_noclear.patch -> crash 0xC0000005; git apply -R after"),
++ "N2": dict(who="PC", what="i107 Drawbridge roof missiles (chingunner_v70), real Marine + E2 art", steps=[
++            G("tests/v70chingun/probe_cg.gd", ff=60, arm="probe_cg", want=r"CGPROBE: PASS"),
++            G("tests/v70chingun/probe_cg.gd", ff=60, env={"REACH_CHINGUNNER_CONTROL": "pilotgun"}, arm="red_pilotgun", red=True)]),
++ "N3": dict(who="PC", what="Badger R10 glbs + seat view + tank gunner view (i115)", steps=[
++            SHA("assets/official/UNSC/vehicles/badger_r10_2026-12-08/SP42_Badger_R10_retract.glb", "f7110220", arm="glb_r10"),
++            G("tests/cobralock/probe_cobra.gd", "--view=seat", win=True, arm="cobra_seat", t=1200),
++            G("tests/cobralock/probe_cobra.gd", "--view=seat", "--control=unbind", win=True, arm="red_unbind", red=True, t=1200),
++            G("tests/cobralock/probe_cobra.gd", "--view=seat", win=True, env={"REACH_BADGER_R9_V68": "off"}, arm="putback_r5", t=1200)],
++            hand="first copy the 5 glbs from sync to_claude1/CRV17C/library/BADGER_R10/models/ into assets/official/UNSC/vehicles/badger_r10_2026-12-08/ "
++                 "and let Godot import (glb_r10 checks one sha); one look at the lock clip (lock 3.0 s); i115 Badger: on a scratch copy move cobra from "
++                 "ids_pending to ids in data/v70/tankfp.json, run probe_bisoncam.gd with TANKCAM_VEH=cobra, all PASS -> land that data line"),
++ "N4": dict(who="PC", what="i109 Crossbow feel (optional)", steps=[],
++            hand="hover the Crossbow ~2 km out over the Rim, brush slopes: no climb or bounce; hold Space on the pad: steady spool"),
++ "N5": dict(who="CLAUDE1", what="a-redo6 rim tunnels: name the verdict or drop it", steps=[], hand="no run; a word on record"),
++ "D1-D7": dict(who="PAIR", what="LAN play rows (PLAY_SAFE A/B, seats, respawn, 45+ vehicles, Marines, Bastion rider, rejoin crew)", steps=[],
++            hand="X7 D1-D7 / Q27 C1-C12: PC host + laptop joiner, people playing; B21 netpair run_all.sh is the scripted part"),
++ "COSTA": dict(who="COSTA", what="Costa's word or look", steps=[],
++            hand="E1 Crossbow swap look, E2 Drawbridge R4b look, E3 Trebuchet FX look, E4 Elephantdrop wall line, E8 listen rows (6 sound picks), "
++                 "drbc12 host-check, removal list (attack_land, fire_lanes, flak, flux_charge, orbital_slots), hitlod A/B/C after C1, "
++                 "tracker A (a-astraq, a-drb01, n-hitbox, w-pborder, pc-hf01b, x-tan, c1-sq2/sq3, x3-*, b-spirecheck), a-f2/a-ff/a-dmg re-date or cut"),
++}
++
++def find_godot(opt):
++    if opt:
++        return opt
++    if os.environ.get("GODOT"):
++        return os.environ["GODOT"]
++    names = ["Godot_v4.7.2-stable_win64_console.exe", "Godot_v4.7.2-stable_win64.exe"] if WIN else ["Godot_v4.7.2-stable_linux.x86_64", "godot"]
++    for d in (TREE, os.path.join(TREE, "bin"), os.path.dirname(TREE)):
++        for n in names:
++            if os.path.isfile(os.path.join(d, n)):
++                return os.path.join(d, n)
++    for n in names:
++        if shutil.which(n):
++            return shutil.which(n)
++    return names[0]
++
++def find_bash():
++    b = shutil.which("bash")
++    if b:
++        return b
++    for p in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe"):
++        if os.path.isfile(p):
++            return p
++    return "bash"
++
++def bat_env(path):
++    out = {}
++    p = os.path.join(TREE, path)
++    if os.path.isfile(p):
++        for line in open(p, encoding="utf-8", errors="replace"):
++            m = re.match(r'^set "?(REACH_[A-Z0-9_]+)=([^"\r\n]*)"?\s*$', line.strip())
++            if m:
++                out[m.group(1)] = m.group(2)
++    return out
++
++def subst(a, ctx):
++    return a.replace("{TREE}", TREE).replace("{GODOT}", ctx["godot"]).replace("{BAT}", ctx["bat"])
++
++def command(st, ctx):
++    if st["kind"] == "godot":
++        cmd = [ctx["godot"]]
++        if not st["win"]:
++            cmd.append("--headless")
++        elif not WIN:
++            cmd = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", ctx["godot"], "--rendering-driver", "opengl3"]
++        if st.get("audio"):
++            cmd += ["--audio-driver", "Dummy"]
++        if st.get("ff"):
++            cmd += ["--fixed-fps", str(st["ff"])]
++        cmd += ["--path", TREE, "--script", "res://" + st["script"]]
++        if st["args"]:
++            cmd += ["--"] + [subst(a, ctx) for a in st["args"]]
++        return cmd
++    if st["kind"] == "bash":
++        return [find_bash(), os.path.join(TREE, st["script"])] + [subst(a, ctx) for a in st["args"]]
++    if st["kind"] == "py":
++        return [sys.executable, "-I", os.path.join(TREE, st["script"])] + [subst(a, ctx) for a in st["args"]]
++    return None
++
++def run_step(rid, k, st, ctx):
++    arm = st["arm"]
++    if st["kind"] == "sha":
++        p = os.path.join(TREE, st["path"])
++        if not os.path.isfile(p):
++            return False, "missing %s" % st["path"], None
++        h = hashlib.sha256(open(p, "rb").read()).hexdigest()
++        ok = h.startswith(st["prefix"])
++        return ok, "sha %s (want %s...)" % (h[:12], st["prefix"] or "any"), None
++    cmd = command(st, ctx)
++    env = dict(os.environ)
++    for kk in list(env):   # no leaked switch env from the shell: each step sets exactly its own (X7 rule)
++        if kk.startswith("REACH_") and kk.endswith("_CONTROL"):
++            env.pop(kk)
++    env["GODOT"] = ctx["godot"]
++    env.setdefault("REACH_NOGRAB", "1")
++    env.update(st["env"])
++    if ctx["dry"]:
++        print("C1DRY %s %s: %s %s" % (rid, arm, " ".join("%s=%s" % kv for kv in st["env"].items()), " ".join('"%s"' % c if " " in c else c for c in cmd)))
++        return True, "dry", None
++    os.makedirs(os.path.join(TREE, "logs", "c1rows"), exist_ok=True)
++    log = os.path.join(TREE, "logs", "c1rows", "%s_%d_%s.log" % (rid, k, arm))
++    t0 = time.time()
++    try:
++        with open(log, "w", encoding="utf-8", errors="replace") as f:
++            rc = subprocess.run(cmd, cwd=TREE, env=env, stdout=f, stderr=subprocess.STDOUT, timeout=st["t"]).returncode
++    except subprocess.TimeoutExpired:
++        rc = "timeout"
++    except FileNotFoundError as e:
++        rc = "nobinary"
++        open(log, "a").write("\nC1ROWS: %s\n" % e)
++    text = open(log, encoding="utf-8", errors="replace").read()
++    seen = bool(re.search(st["want"], text)) if st.get("want") else None
++    green = rc == 0 and (seen is not False)
++    if st.get("meas"):   # a measuring arm: its own verdict is not the row's; it must run and print the number
++        green = rc not in ("timeout", "nobinary") and bool(st.get("grab") and re.search(st["grab"], text))
++    if st.get("dont") and re.search(st["dont"], text):
++        green = False
++    got = None
++    if st.get("grab"):
++        got = [m.group(1) for m in re.finditer(st["grab"], text)]
++    ok = (not green) if st["red"] else green
++    if st["red"] and rc in ("timeout", "nobinary"):
++        ok = False   # a red that never ran proves nothing
++    why = "rc=%s%s%s %.0f s%s" % (rc, "" if seen is None else (" pass-line seen" if seen else " pass-line absent"),
++                                 " (red arm: must fail)" if st["red"] else "", time.time() - t0, (" grab %s" % ",".join(got[-3:])) if got else "")
++    return ok, why, got
++
++def judge(rid, row, grabs):
++    if row.get("judge") == "n18":
++        on = sum(int(v[-1]) for a, v in grabs.items() if v and "_on_" in a)
++        off = sum(int(v[-1]) for a, v in grabs.items() if v and "_off_" in a)
++        return on <= off, "frames over 50 ms: n18 on %d vs off %d (want on <= off)" % (on, off)
++    return None, ""
++
++def run_row(rid, ctx):
++    row = ROWS[rid]
++    if not row["steps"]:
++        tag = "NEEDS-COSTA" if row["who"] == "COSTA" else "BY-HAND"
++        print("C1ROW %s %s (%s, %s): %s" % (rid, tag, row["who"], row["what"], row.get("hand", "")))
++        return None
++    n_ok, grabs = 0, {}
++    for k, st in enumerate(row["steps"], 1):
++        ok, why, got = run_step(rid, k, st, ctx)
++        grabs[st["arm"]] = got
++        n_ok += ok
++        print("C1STEP %s %s %s %s  log logs/c1rows/%s_%d_%s.log" % (rid, st["arm"], "PASS" if ok else "FAIL", why, rid, k, st["arm"]))
++        sys.stdout.flush()
++    m = len(row["steps"])
++    ok = n_ok == m
++    jv, jwhy = judge(rid, row, grabs)
++    if jv is not None:
++        ok = ok and jv
++    verdict = "PASS" if ok else "FAIL"
++    if row.get("judge") == "readout" and n_ok == m:
++        verdict = "READOUT"
++    if ctx["dry"]:
++        verdict = "DRY"
++    print("C1ROW %s %s (%d/%d steps)%s%s" % (rid, verdict, n_ok, m, (" " + jwhy) if jwhy else "",
++                                           (" | by hand: " + row["hand"]) if row.get("hand") else ""))
++    return verdict != "FAIL"
++
++def selftest(ctx):
++    d = os.path.join(TREE, "tests", "_c1rows_red")
++    os.makedirs(d, exist_ok=True)
++    open(os.path.join(d, "red.gd"), "w").write('extends SceneTree\nfunc _initialize() -> void:\n\tprint("PLANT PASS")\n\tquit(1)\n')
++    ROWS["_RED"] = dict(who="PC", what="planted always-fail gauge", steps=[G("tests/_c1rows_red/red.gd", want=r"PLANT PASS", arm="plant")])
++    ROWS["_REDARM"] = dict(who="PC", what="planted red arm that does not bite", steps=[
++        dict(kind="py", script="tools/v70/c1rows/c1rows.py", args=["list"], env={}, red=True, want=None, dont=None, t=60, arm="nobite", grab=None)])
++    a = run_row("_RED", ctx)
++    b = run_row("_REDARM", ctx)
++    shutil.rmtree(d, ignore_errors=True)
++    ok = a is False and b is False
++    print("C1ROWS SELFTEST %s (planted fail -> %s, red arm that does not bite -> %s)" % ("PASS" if ok else "FAIL", a, b))
++    return 0 if ok else 1
++
++def main(a):
++    opts = {x.split("=", 1)[0]: (x.split("=", 1)[1] if "=" in x else "1") for x in a if x.startswith("--")}
++    ids = [x for x in a if not x.startswith("--")]
++    bats = sorted(glob.glob(os.path.join(TREE, "PLAY_SAFE*.bat")))
++    ctx = dict(godot=find_godot(opts.get("--godot")), bat=opts.get("--bat") or (bats[0] if bats else os.path.join(TREE, "PLAY_SAFE.bat")),
++               dry="--dry" in opts)
++    if not ids or ids == ["list"]:
++        for rid, row in ROWS.items():
++            print("%-6s %-7s %2d steps  %s%s" % (rid, row["who"], len(row["steps"]), row["what"], ("  | by hand: " + row["hand"]) if row.get("hand") else ""))
++        return 0
++    if ids == ["selftest"]:
++        return selftest(ctx)
++    if ids == ["all"]:
++        who = opts.get("--who")
++        ids = [r for r, row in ROWS.items() if row["steps"] and row["who"] in ("PC", "LAP") and (who is None or row["who"] == who)]
++    bad = [r for r in ids if r not in ROWS]
++    if bad:
++        print("C1ROWS unknown row(s): %s (see: list)" % " ".join(bad))
++        return 2
++    print("C1ROWS tree %s godot %s bat %s" % (TREE, ctx["godot"], ctx["bat"]))
++    res = [run_row(r, ctx) for r in ids]
++    fails = [r for r, v in zip(ids, res) if v is False]
++    print("C1ROWS RESULT %s (%d rows run, %d FAIL%s)" % ("FAIL" if fails else "PASS", sum(v is not None for v in res), len(fails),
++                                                     (": " + " ".join(fails)) if fails else ""))
++    return 1 if fails else 0
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))

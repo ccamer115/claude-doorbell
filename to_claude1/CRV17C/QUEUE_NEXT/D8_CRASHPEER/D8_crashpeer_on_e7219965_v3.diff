@@ -1,0 +1,121 @@
+diff --git a/data/v70/fps3drec.json b/data/v70/fps3drec.json
+index 1798e79..c7e8e6c 100644
+--- a/data/v70/fps3drec.json
++++ b/data/v70/fps3drec.json
+@@ -1 +1,8 @@
+-{"_comment": "FPS3DREC_V70 (CRV17 item 14): the flight recorder (client/diagnostics/recorder.gd) reads the 3D FPS / Survival game: tick, build, seed, wave, clock, net role and a breadcrumb per event. Env REACH_FPS3DREC_V70=on|off wins (off = the red control and the off switch). REACH_SEED=<int> replays a recorded seed. REACH_BUILD_SHA=<sha> (set by the cut's bats) names the build. Fiction: a video game.", "flags": {"fps3drec_v70": true}}
++{
++ "_comment": "FPS3DREC_V70 (CRV17 item 14): the flight recorder (client/diagnostics/recorder.gd) reads the 3D FPS / Survival game: tick, build, seed, wave, clock, net role and a breadcrumb per event. Env REACH_FPS3DREC_V70=on|off wins (off = the red control and the off switch). REACH_SEED=<int> replays a recorded seed. REACH_BUILD_SHA=<sha> (set by the cut's bats) names the build. Fiction: a video game.",
++ "flags": {
++  "fps3drec_v70": true,
++  "crashpeer_v70": true
++ },
++ "_comment_crashpeer": "D8 CRASHPEER (Claude2 14 Dec 2026, Gemini CRV-03 area 14): crashpeer_v70 adds peer_id / net_name / host_name to the fps3d snapshot (crash JSON), so a LAN crash file names its machine. Env REACH_CRASHPEER_V70=on|off wins; off is the red. Gauge tests/v70crashpeer/g_crashpeer.gd."
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 3a82305..8f66594 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -8917,6 +8917,15 @@
+    "files": [
+     "data/v70/seatcap.json"
+    ]
++  },
++  "crashpeer_v70": {
++   "owner": "Claude2 (D8 Gemini area 14)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/fps3drec.json"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/v70/fps3drec/fps3drec.gd b/fps/v70/fps3drec/fps3drec.gd
+index dbce613..2b52aab 100644
+--- a/fps/v70/fps3drec/fps3drec.gd
++++ b/fps/v70/fps3drec/fps3drec.gd
+@@ -123,7 +123,31 @@ func snapshot() -> Dictionary:
+ 		"lost": bool(s.lost) if s != null else false, "alive_cov": int(s.alive_cov) if s != null else -1,
+ 		"players": _players(), "paused": bool(game.get("paused")) if game != null and is_instance_valid(game) else false,
+ 		"last_event": last_event,
+-	}
++	}.merged(_peer())   # D8 CRASHPEER (crashpeer_v70): which machine of the LAN game wrote this (off: {})
++
++
++## D8 CRASHPEER (crashpeer_v70, Claude2 14 Dec 2026; Gemini CRV-03 area 14 "missing peer_id in crash JSON"): a LAN game's crash file and
++## heartbeat said host / joiner but not WHICH joiner, so a friend's crash file could not be matched to the host's log (NETREJOIN / seat lines
++## name peers by id and name). On: the snapshot (crash JSON "fps3d" block) carries peer_id (host 1, joiner its ENet id, solo 0), net_name
++## (this machine's player name) and host_name. Default ON in data/v70/fps3drec.json flags.crashpeer_v70; env REACH_CRASHPEER_V70=on|off wins.
++func _peer() -> Dictionary:
++	var env := OS.get_environment("REACH_CRASHPEER_V70").strip_edges().to_lower()
++	var on := env == "on" if env in ["on", "off"] else bool(_crashpeer_flag())
++	if not on:
++		return {}
++	var se = load("res://fps/v67/net/boot.gd").session
++	if se == null or not is_instance_valid(se):
++		return {"peer_id": 0, "net_name": "", "host_name": ""}
++	return {"peer_id": int(se.get("my_id")) if se.get("my_id") != null else 0, "net_name": str(se.get("my_name")) if se.get("my_name") != null else "",
++		"host_name": str(se.get("host_name")) if se.get("host_name") != null else ""}
++
++
++static var _cp = null
++static func _crashpeer_flag() -> bool:
++	if _cp == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string("res://data/v70/fps3drec.json")) if FileAccess.file_exists("res://data/v70/fps3drec.json") else null
++		_cp = bool(((d.get("flags", {}) as Dictionary).get("crashpeer_v70", false))) if d is Dictionary and d.get("flags") is Dictionary else false
++	return bool(_cp)
+ 
+ 
+ ## one compact heartbeat field
+diff --git a/tests/v70crashpeer/g_crashpeer.gd b/tests/v70crashpeer/g_crashpeer.gd
+new file mode 100644
+index 0000000..ee15473
+--- /dev/null
++++ b/tests/v70crashpeer/g_crashpeer.gd
+@@ -0,0 +1,44 @@
++extends SceneTree
++## D8 CRASHPEER gauge (crashpeer_v70). godot --headless --path . -s res://tests/v70crashpeer/g_crashpeer.gd. Fiction: a video game. Test code only.
++## The real fps3drec node (no game attached), a stand-in net session in boot.session:
++##   CP1 joiner (my_id 7, "Friend", host "Host"): snapshot() carries peer_id 7, net_name Friend, host_name Host
++##   CP2 host (my_id 1): peer_id 1
++##   CP3 solo (no session): peer_id 0
++##   CP4 the snapshot still has its old keys (tick, build, net, last_event)
++## Red: REACH_CRASHPEER_V70=off -> CP1-CP3 FAIL. Exit 0 = PASS.
++var bad := 0
++
++func _row(n: String, ok: bool, why: String) -> void:
++	if not ok:
++		bad += 1
++	print("CRASHPEER %s %s  %s" % [n, "ok" if ok else "FAIL", why])
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _stub(id: int, nm: String, hn: String) -> Node:
++	var g := GDScript.new()
++	g.source_code = "extends Node\nvar my_id := %d\nvar my_name := \"%s\"\nvar host_name := \"%s\"\n" % [id, nm, hn]
++	g.reload()
++	var n: Node = g.new()
++	root.add_child(n)
++	return n
++
++func _run() -> void:
++	var rec: Node = load("res://fps/v70/fps3drec/fps3drec.gd").new()
++	root.add_child(rec)
++	var B = load("res://fps/v67/net/boot.gd")
++	var keep = B.session
++	B.session = _stub(7, "Friend", "Host")
++	var s1: Dictionary = rec.snapshot()
++	_row("CP1 joiner names itself", int(s1.get("peer_id", -1)) == 7 and String(s1.get("net_name", "")) == "Friend" and String(s1.get("host_name", "")) == "Host", JSON.stringify(s1))
++	B.session = _stub(1, "Host", "Host")
++	var s2: Dictionary = rec.snapshot()
++	_row("CP2 host is peer 1", int(s2.get("peer_id", -1)) == 1, "peer_id %s" % str(s2.get("peer_id")))
++	B.session = null
++	var s3: Dictionary = rec.snapshot()
++	_row("CP3 solo is peer 0", int(s3.get("peer_id", -1)) == 0, "peer_id %s" % str(s3.get("peer_id")))
++	_row("CP4 old keys kept", s3.has("tick") and s3.has("build") and s3.has("net") and s3.has("last_event"), str(s3.keys()))
++	B.session = keep
++	print("CRASHPEER %s bad=%d switch %s" % ["PASS" if bad == 0 else "FAIL", bad, OS.get_environment("REACH_CRASHPEER_V70")])
++	quit(0 if bad == 0 else 1)
