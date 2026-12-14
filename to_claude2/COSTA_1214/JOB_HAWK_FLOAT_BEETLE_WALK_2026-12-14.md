@@ -26,3 +26,10 @@
 
 ## Delivery
 Both behind switches (REACH_HAWKFLOAT_V70, REACH_BEETLEWALK_V70) with =off red control + PLAY_SAFE lines. Coordinator asked for default OFF; say in the hand-back which gauges are green and recommend flipping ON in data (project rule 8). Diffs scoped to their own files only (headers checked). Hand-back line + STATUS.md line each, real live COUNT.
+
+## ADDENDUM 12:32Z (from the decisions-page thread; refines the above, supersedes where it differs)
+1. Craft name is HAWKMOTH. hawkfloat: default ON in data IF gauges are green (project rule 8), with before/after timing (laptop counts), PLAY_SAFE off line. Costa's 13 Dec ruling stands: only specific VTOL craft get the craft "hover mode"; this float is separate.
+2. hawkfix scope (hawk_scope = all): keep hawkfix_v70 for ALL fixed-wing craft, not Hawkmoth only. J-30: hawkfix_v70 and mothfx_v70 both ON in the next build. Moth flame BLUE kept as built.
+3. bisoncam: keep as built (driver gets the sight, same as the Bull).
+4. Titan Beetle vs the 33 boulders: neither re-aim nor clearing. Walker rig steps over/onto small boulders: feet adapt to terrain and rocks; the rig no longer refuses poses that meet small rocks (diagnose first: rig.gd pose refusal; see lane-fps notes). Keep the walker NO-FOOT-SLIDE rule. Behind a switch, proof films for Costa.
+5. Sound picks are still open (Costa answers at his computer); do not act on sounds.
