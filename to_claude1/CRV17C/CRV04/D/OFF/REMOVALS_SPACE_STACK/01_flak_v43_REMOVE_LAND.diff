@@ -1,0 +1,717 @@
+diff --git a/data/combat/flak_v43.json b/data/combat/flak_v43.json
+deleted file mode 100644
+index f2e282eb..00000000
+--- a/data/combat/flak_v43.json
++++ /dev/null
+@@ -1,20 +0,0 @@
+-{
+-  "_note": "Mini build M3 (S-2026-10-09d). Read by exactly one file, sim/operational/combat/flak/loader.gd (FlakData, R7). Costa, 9 Oct: \"Let's lower the effectiveness of PD a bit. Fighters should be able to survive a little bit of flak. We can tune more later.\" ONE lever: the damage an anti-fighter round carries INTO A STRIKE CRAFT is multiplied by the chosen rung. An anti-fighter round is one fired by a weapon whose own file says so: `pd: true` (rep_pd_twin_laser) or `prefer: \"strike\"` (flak). Capitals, stations and every other weapon are untouched. Off = V42 exactly: the multiplier is never read. docs/notes/mini/m3_flak/LADDER.md has what each rung does.",
+-  "flags": {
+-    "_note": "V43 RULE 18 FLAG, OFF since X5 (Costa A2, S-2026-10-11e: \"Flak is off and set aside. No weapon in the game is flak; it is PD.\" Off = PD at full strength into strike craft, V42 exactly). It was ON from V43 (Costa R-M3, S-2026-10-09d, r20). True turns the lever on at `rung`; false is V42 exactly. For a sweep run without editing this file: environment REACH_FLAK_V43=on|off overrides the flag and REACH_FLAK_RUNG=<rung id> overrides `rung`, for that process only (FlakData reads both once). Every flak-only check was deleted in X5 (X5 DECISIONS D-X5-12).",
+-    "flak_v43": false
+-  },
+-  "v42": {
+-    "flak_v43": false
+-  },
+-  "rung": "r20",
+-  "_rung_note": "r20 = 80 % damage into strike craft: Costa R-M3 (S-2026-10-09d), picked from docs/notes/mini/m3_flak/LADDER.md. With the flag on and no rung chosen the multiplier is 1.0, i.e. V42's damage.",
+-  "rungs": {
+-    "_note": "rung id -> damage multiplier into strike craft. r20 (x0.8) is RATIFIED by Costa R-M3 (S-2026-10-09d); the rest are UNRATIFIED. Even 10 % steps because the lever is continuous; r50 is past 'a bit' and is there to show the edge.",
+-    "r10": 0.9,
+-    "r20": 0.8,
+-    "r30": 0.7,
+-    "r40": 0.6,
+-    "r50": 0.5
+-  }
+-}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 1e4c1cee..feb4125e 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -2948,15 +2948,6 @@
+     "data/v60/fix1.json"
+    ]
+   },
+-  "flak_v43": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 43,
+-   "default": false,
+-   "expires": 46,
+-   "files": [
+-    "data/combat/flak_v43.json"
+-   ]
+-  },
+   "fleet_flag_hover_v52": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 52,
+diff --git a/sim/operational/battle_sim.gd b/sim/operational/battle_sim.gd
+index 2ff7f754..53b476e8 100644
+--- a/sim/operational/battle_sim.gd
++++ b/sim/operational/battle_sim.gd
+@@ -3289,12 +3289,7 @@ func _step_projectiles(dt: float) -> void:
+ 			src_dmgkind = p.spec.kind()   ## V51 COMBAT
+ 			if BenchX28.active():   # X28 L6: the weapon type behind this hit (the tally's key)
+ 				BenchTally.src_weapon = p.spec.weapon_id if p.spec.weapon_id != "" else p.spec.display_name
+-			# M3 (S-2026-10-09d) — flak_v43: a PD / flak round into a strike
+-			# craft carries the rung's share. Off, `on()` is false and the
+-			# damage is the spec's, exactly as V42.
+-			var dmg_hit: float = p.spec.damage
+-			if FlakData.on():
+-				dmg_hit = FlakData.scale(p.spec, hit, dmg_hit)
++			var dmg_hit: float = p.spec.damage   # (M3 flak_v43 lever removed 14 Dec: set aside by Costa, always off = V42's damage)
+ 			src_rcv_v56 = int(hit.uid)   # V56 FX14: who is being hit (the contact report)
+ 			hit.take_damage(self, dmg_hit, dir, p.pos, p.spec.hit_pierce(),
+ 				p.spec.shield_pierce, p.spec.display_name)
+@@ -3397,8 +3392,6 @@ func _detonate(p, dir: Vector2) -> void:
+ 			continue
+ 		var falloff: float = clampf(1.0 - maxf(0.0, d) / maxf(1.0, radius), 0.0, 1.0)
+ 		var amount: float = p.spec.damage * falloff
+-		if FlakData.on():   ## M3 flak_v43: the same lever, on the burst
+-			amount = FlakData.scale(p.spec, s, amount)
+ 		var ttk_nuke: bool = false   # V58 TTK (R-V58-C-1): a nuke is sized by the target's class (data/v58/ttk.json nuke), outside the ladder; off: never true
+ 		if TtkV58.is_nuke(p.spec):
+ 			var na: float = TtkV58.nuke_amount(s, maxf(0.0, d), radius)
+diff --git a/sim/operational/combat/flak/loader.gd b/sim/operational/combat/flak/loader.gd
+deleted file mode 100644
+index 02cb4959..00000000
+--- a/sim/operational/combat/flak/loader.gd
++++ /dev/null
+@@ -1,165 +0,0 @@
+-class_name FlakData
+-extends RefCounted
+-
+-## Mini build M3 (S-2026-10-09d) — THE ONLY READER OF data/combat/flak_v43.json (R7).
+-##
+-## Costa, 9 Oct: "Let's lower the effectiveness of PD a bit. Fighters should be
+-## able to survive a little bit of flak. We can tune more later."
+-##
+-## ONE LEVER: the damage an anti-fighter round carries into a STRIKE CRAFT is
+-## multiplied by the chosen rung. Why damage and not the cone, the fuse or the
+-## burst radius (docs/notes/mini/m3_flak/DECISIONS.md M3-01): "survive a little
+-## flak" is a fighter that takes the hit and keeps flying, which is less damage
+-## per hit. The cone, fuse and blast radius decide WHETHER a fighter is hit, so
+-## turning those down makes flak a lottery a fighter either wins or loses
+-## outright, and makes it look different from what Costa asked for in V17.
+-## Damage is continuous, so the rungs are even steps, and it draws nothing from
+-## the RNG, so a rung changes outcomes and never the spread itself.
+-##
+-## What counts as anti-fighter is DERIVED from each weapon's own file, never a
+-## typed list: `pd: true` (rep_pd_twin_laser, the Republic's PD guns) or
+-## `prefer: "strike"` (flak). Only strike-craft victims are scaled, so flak
+-## bursting on a capital and every other weapon in the game are untouched.
+-##
+-## Rule 18: flag `flak_v43`, default off. Off = V42 exactly: the call sites in
+-## battle_sim.gd ask `on()` first and never multiply, so not one float differs.
+-## REACH_FLAK_V43=on|off and REACH_FLAK_RUNG=<id> override the file for that
+-## process (the sweep, tools/mini_m3_flak_sweep.sh). Read once, at first use.
+-##
+-## `force()` / `reset()` / the `control_*` switches are for gauges only.
+-
+-const PATH := "res://data/combat/flak_v43.json"
+-const ENV_FLAG := "REACH_FLAK_V43"
+-const ENV_RUNG := "REACH_FLAK_RUNG"
+-const FLAG := "flak_v43"
+-
+-static var _doc: Dictionary = {}
+-## -1 = not read yet; cached because the projectile loop asks every hit.
+-static var _on: int = -1
+-static var _mult: float = 1.0
+-static var _rung: String = ""
+-## Spawns and the HUD can reach the sim from two threads; the first load is
+-## guarded, as OwnerData's is.
+-static var _lock: Mutex = Mutex.new()
+-
+-## How many times a scaled amount was handed to take_damage. FLAKFLAGOFF reads
+-## it: with the flag off it must stay 0 (the lever was never reached).
+-static var applied: int = 0
+-
+-## FLAKRUNG's negative control (--self-test): the lever is reached and counts,
+-## but multiplies by 1.0 whatever the rung says. Never set in the game.
+-static var control_no_scale: bool = false
+-## FLAKFLAGOFF's negative control (--self-test): the lever applies even with the
+-## flag off. Never set in the game.
+-static var control_ignore_flag: bool = false
+-
+-
+-static func doc() -> Dictionary:
+-	_lock.lock()
+-	if _doc.is_empty():
+-		var f := FileAccess.open(PATH, FileAccess.READ)
+-		var d = JSON.parse_string(f.get_as_text()) if f != null else null
+-		if f != null:
+-			f.close()
+-		_doc = d if d is Dictionary else {"flags": {}, "rungs": {}}
+-		if not _doc.has("flags"):
+-			_doc["flags"] = {}
+-		var env := OS.get_environment(ENV_FLAG).strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			(_doc["flags"] as Dictionary)[FLAG] = true
+-		elif env in ["off", "0", "false"]:
+-			(_doc["flags"] as Dictionary)[FLAG] = false
+-		var er := OS.get_environment(ENV_RUNG).strip_edges()
+-		if er != "":
+-			_doc["rung"] = er
+-		_settle()
+-	_lock.unlock()
+-	return _doc
+-
+-
+-## The cached answers, from the table as it stands.
+-static func _settle() -> void:
+-	_on = 1 if bool((_doc.get("flags", {}) as Dictionary).get(FLAG, false)) else 0
+-	_rung = String(_doc.get("rung", ""))
+-	var rungs: Dictionary = _doc.get("rungs", {})
+-	_mult = float(rungs.get(_rung, 1.0)) if _rung != "" else 1.0
+-	if _rung != "" and not rungs.has(_rung):
+-		push_warning("FlakData: rung '%s' is not in %s; multiplier 1.0" % [_rung, PATH])
+-
+-
+-## Rule 18: is the lever live?
+-static func on() -> bool:
+-	if _on < 0:
+-		doc()
+-	return _on == 1 or control_ignore_flag
+-
+-
+-## The chosen rung's id ("" = none chosen) and its multiplier (1.0 when none).
+-static func rung() -> String:
+-	if _on < 0:
+-		doc()
+-	return _rung
+-
+-
+-static func mult() -> float:
+-	if _on < 0:
+-		doc()
+-	return _mult
+-
+-
+-## Every rung id the data offers, in file order (the ladder, for gauges).
+-static func rung_ids() -> Array:
+-	var out: Array = []
+-	for k in (doc().get("rungs", {}) as Dictionary):
+-		if not String(k).begins_with("_"):
+-			out.append(String(k))
+-	return out
+-
+-
+-static func rung_mult(id: String) -> float:
+-	return float((doc().get("rungs", {}) as Dictionary).get(id, 1.0))
+-
+-
+-## An anti-fighter weapon, by its own file: PD-flagged, or one that prefers
+-## strike craft. Derived, so a new PD gun is covered the day its file says so.
+-static func is_anti_strike(spec) -> bool:
+-	return bool(spec.pd) or String(spec.prefer) == "strike"
+-
+-
+-## THE LEVER. `amount` as it goes into take_damage. Callers ask `on()` first,
+-## so with the flag off this is never reached.
+-static func scale(spec, victim, amount: float) -> float:
+-	if not victim.stats.is_strike_craft or not is_anti_strike(spec):
+-		return amount
+-	applied += 1
+-	if control_no_scale:
+-		return amount
+-	return amount * _mult
+-
+-
+-## Gauges only: the flag and rung set in memory.
+-static func force(flag_on: bool, rung_id: String = "") -> void:
+-	doc()
+-	_lock.lock()
+-	(_doc["flags"] as Dictionary)[FLAG] = flag_on
+-	_doc["rung"] = rung_id
+-	_settle()
+-	_lock.unlock()
+-
+-
+-## Gauges only: V42's value of every V43 flak flag (`v42`).
+-static func force_v42() -> void:
+-	var back: Dictionary = doc().get("v42", {})
+-	force(bool(back.get(FLAG, false)), "")
+-
+-
+-static func reset() -> void:
+-	_lock.lock()
+-	_doc = {}
+-	_on = -1
+-	_mult = 1.0
+-	_rung = ""
+-	applied = 0
+-	control_no_scale = false
+-	control_ignore_flag = false
+-	_lock.unlock()
+diff --git a/sim/operational/combat/flak/loader.gd.uid b/sim/operational/combat/flak/loader.gd.uid
+deleted file mode 100644
+index 1769446f..00000000
+--- a/sim/operational/combat/flak/loader.gd.uid
++++ /dev/null
+@@ -1 +0,0 @@
+-uid://ya8x5s60o2rp
+diff --git a/sim/operational/craft/loader.gd b/sim/operational/craft/loader.gd
+index 1165e7fc..ab735e33 100644
+--- a/sim/operational/craft/loader.gd
++++ b/sim/operational/craft/loader.gd
+@@ -45,7 +45,7 @@ static var _doc: Dictionary = {}
+ ## -1 = not read yet.
+ static var _on: int = -1
+ ## A scenario can be built off the main thread (the sim host); the first read
+-## is guarded, as FleetData's and FlakData's are.
++## is guarded, as FleetData's is.
+ static var _lock: Mutex = Mutex.new()
+ 
+ ## FIGHTERSREAL's negative control (--self-test-collider): the craft built from
+diff --git a/tests/operational/test_antifighter.gd b/tests/operational/test_antifighter.gd
+index a59f016b..77ece58a 100644
+--- a/tests/operational/test_antifighter.gd
++++ b/tests/operational/test_antifighter.gd
+@@ -76,9 +76,6 @@ func _initialize() -> void:
+ 			want_digest = true
+ 	print("--- tests/operational — §11.39 swarmers and a fighter (flak arms deleted, X5) ---")
+ 	print("    range seed: %s" % (("%d%s" % [range_seed, " (derived: hash(\"%s\"))" % SEED_KEY if range_seed == hash(SEED_KEY) else " (explicit)"]) if seeded else "UNSEEDED (Godot's random seed, V41's behaviour)"))
+-	# M3 (S-2026-10-09d) — which flak_v43 rung this run measured, so a sweep log
+-	# says what it is (REACH_FLAK_V43 / REACH_FLAK_RUNG; nothing here sets it)
+-	print("    flak_v43: %s" % (("ON, rung %s, x%.2f into strike craft" % [FlakData.rung() if FlakData.rung() != "" else "(none chosen)", FlakData.mult()]) if FlakData.on() else "off (V42)"))
+ 	if self_test:
+ 		print("    SELF-TEST: the V16b swarmer is put back; the swarmer kill check must go red.")
+ 	print("")
+diff --git a/tools/mini_m3_flak_fixtures.gd b/tools/mini_m3_flak_fixtures.gd
+deleted file mode 100644
+index c1f68e07..00000000
+--- a/tools/mini_m3_flak_fixtures.gd
++++ /dev/null
+@@ -1,47 +0,0 @@
+-extends SceneTree
+-
+-## Mini build M3 (S-2026-10-09d) — WHAT A flak_v43 RUNG DOES TO THE SIX BATTLES.
+-##
+-##   REACH_FLAK_V43=on REACH_FLAK_RUNG=r20 \
+-##     godot --headless --path . --script res://tools/mini_m3_flak_fixtures.gd
+-##
+-## A probe, not a gauge: it asserts nothing. headless_battle.gd --brief gives the
+-## hashes, winners and main's gauges; this gives the strike-craft side of the
+-## same six battles, which --brief does not print per fixture. One line per
+-## fixture, `FIXTURE <name> key=value ...`, so the sweep script can table it.
+-## The hash is headless_battle's own state_hash, so the two must agree.
+-
+-const HB := preload("res://tools/headless_battle.gd")
+-const FIXED_DT := 1.0 / 60.0
+-const MAX_SIM_SECONDS := 4000.0
+-
+-
+-func _initialize() -> void:
+-	print("--- tools/mini_m3_flak_fixtures — six fixtures, strike-craft outcomes ---")
+-	print("    flak_v43: %s" % (("ON, rung %s, x%.2f into strike craft" % [FlakData.rung() if FlakData.rung() != "" else "(none chosen)", FlakData.mult()]) if FlakData.on() else "off (V42)"))
+-	for name in ShipData.golden_scenarios():
+-		var sim: BattleSim = ShipData.build_named(String(name))
+-		var steps := 0
+-		while not sim.finished and steps < int(MAX_SIM_SECONDS / FIXED_DT):
+-			sim.step(FIXED_DT)
+-			steps += 1
+-		var parts: PackedStringArray = []
+-		parts.append("hash=%s" % HB.state_hash(sim))
+-		parts.append("winner=%s" % sim.winner)
+-		parts.append("t=%.1f" % sim.time)
+-		for side in ["attacker", "defender"]:
+-			var bill: Dictionary = sim.losses.get(side, {"ships": 0, "craft": 0})
+-			parts.append("%s_craft_lost=%d" % [side, int(bill["craft"])])
+-			parts.append("%s_ships_lost=%d" % [side, int(bill["ships"])])
+-		parts.append("craft_deaths=%d" % sim.craft_deaths)
+-		parts.append("craft_mean_life=%.1f" % (sim.craft_life_sum / float(sim.craft_deaths) if sim.craft_deaths > 0 else 0.0))
+-		parts.append("bombs=%d" % int(sim.hits_by_weapon.get("Heavy Bomb", 0)))
+-		# which guns killed the craft: the PD guns are the ones the lever scales
+-		var kills: Array = []
+-		for w in sim.strike_kills_by_weapon:
+-			kills.append("%s:%d" % [String(w).replace(" ", "_"), int(sim.strike_kills_by_weapon[w])])
+-		kills.sort()
+-		parts.append("craft_kills_by=%s" % (",".join(PackedStringArray(kills)) if not kills.is_empty() else "none"))
+-		print("FIXTURE %s %s" % [name, " ".join(parts)])
+-	print("    lever applications this process: %d" % FlakData.applied)
+-	quit(0)
+diff --git a/tools/mini_m3_flak_fixtures.gd.uid b/tools/mini_m3_flak_fixtures.gd.uid
+deleted file mode 100644
+index c6805aac..00000000
+--- a/tools/mini_m3_flak_fixtures.gd.uid
++++ /dev/null
+@@ -1 +0,0 @@
+-uid://bc7qvy2qvbliu
+diff --git a/tools/mini_m3_flak_summary.py b/tools/mini_m3_flak_summary.py
+deleted file mode 100644
+index f357ba4e..00000000
+--- a/tools/mini_m3_flak_summary.py
++++ /dev/null
+@@ -1,258 +0,0 @@
+-#!/usr/bin/env python3
+-"""Mini build M3 (S-2026-10-09d) - table and chart for the flak_v43 ladder sweep.
+-
+-    python tools/mini_m3_flak_summary.py logs/mini_m3_flak_sweep [--rungs "off r10 ..."] [--seeds 40]
+-
+-Reads what tools/mini_m3_flak_sweep.sh wrote (<out>/<rung>/af_seed<N>.txt,
+-hb_brief.txt, fixtures.txt) and writes, beside them:
+-  summary.tsv              one row per rung, every number below
+-  summary.md               the same as Markdown tables (LADDER.md is built from it)
+-  wing_kills_by_rung.png   wing kills per seed, by rung (greyscale-readable)
+-Reads only logs; runs no Godot. Python 3, standard library; matplotlib for the PNG
+-(skipped, with a line saying so, if it is not installed).
+-"""
+-import json
+-import os
+-import re
+-import statistics
+-import sys
+-
+-WING = 8
+-TODAY_CLAIM = 5     # the WING arm today: ">= 5 of 8"
+-ARMS = [            # ANTIFIGHTER's check sentences -> short arm names
+-    ("PD blaster's file is gone", "PD-GONE"),
+-    ("no hull is still carrying one", "NO-PD-HULL"),
+-    ("turret picker does not offer", "PICKER"),
+-    ("hardpoints are flak hardpoints", "FLAK-MOUNTS"),
+-    ("CONE of shells", "CONE"),
+-    ("leave on different bearings", "BEARINGS"),
+-    ("kills most of a WING", "WING"),
+-    ("flies PAST a capital", "FUSE"),
+-    ("out-turns the fighter", "SWARM-TURN"),
+-    ("comes round onto a crossing fighter", "SWARM-KILL"),
+-]
+-FIXTURES = ["main", "duel", "screen", "siege", "tyrant", "venator"]
+-
+-
+-def load_ladder(root):
+-    p = os.path.join(root, "data", "combat", "flak_v43.json")
+-    try:
+-        with open(p, encoding="utf-8") as f:
+-            r = json.load(f).get("rungs", {})
+-        return {k: float(v) for k, v in r.items() if not k.startswith("_")}
+-    except OSError:
+-        return {}
+-
+-
+-def parse_af(path):
+-    """One ANTIFIGHTER log -> {wing, taken, arms{name: PASS/FAIL}, verdict}."""
+-    out = {"wing": None, "taken": None, "arms": {}, "verdict": "NONE"}
+-    try:
+-        text = open(path, encoding="utf-8", errors="replace").read()
+-    except OSError:
+-        return out
+-    m = re.search(r"\|?wing (\d+) ([0-9.]+)", text)
+-    if m:
+-        out["wing"] = int(m.group(1))
+-        out["taken"] = float(m.group(2))
+-    for line in text.splitlines():
+-        m = re.match(r"\s+\[(PASS|FAIL)\] (.*)", line)
+-        if not m:
+-            continue
+-        for needle, name in ARMS:
+-            if needle in m.group(2):
+-                out["arms"][name] = m.group(1)
+-    m = re.search(r"ANTIFIGHTER: (all \d+ checks passed|\d+ FAILED of \d+ checks)", text)
+-    if m:
+-        out["verdict"] = m.group(1)
+-    return out
+-
+-
+-def parse_hb(path):
+-    """headless_battle --brief -> ({fixture: (hash, winner, seconds)}, [gauge lines])."""
+-    fx, gauges = {}, []
+-    try:
+-        text = open(path, encoding="utf-8", errors="replace").read()
+-    except OSError:
+-        return fx, gauges
+-    for line in text.splitlines():
+-        m = re.match(r"  (main|duel|screen|siege|tyrant|venator)\s+([0-9a-f]{16})\s+(\S+)\s+([0-9.]+) s", line)
+-        if m:
+-            fx[m.group(1)] = (m.group(2), m.group(3), float(m.group(4)))
+-            continue
+-        m = re.match(r"  \[(PASS|FAIL)\] (.*)", line)
+-        if m and "golden hashes" not in line:
+-            gauges.append((m.group(1), re.sub(r"\s+", " ", m.group(2)).strip()))
+-    return fx, gauges
+-
+-
+-def parse_fixtures(path):
+-    out = {}
+-    try:
+-        text = open(path, encoding="utf-8", errors="replace").read()
+-    except OSError:
+-        return out
+-    for line in text.splitlines():
+-        if line.startswith("FIXTURE "):
+-            parts = line.split()
+-            out[parts[1]] = dict(p.split("=", 1) for p in parts[2:] if "=" in p)
+-    return out
+-
+-
+-def main(argv):
+-    if len(argv) < 2:
+-        print(__doc__)
+-        return 64
+-    out_dir = argv[1]
+-    rungs = "off r10 r20 r30 r40 r50".split()
+-    seeds = 40
+-    if "--rungs" in argv:
+-        rungs = argv[argv.index("--rungs") + 1].split()
+-    if "--seeds" in argv:
+-        seeds = int(argv[argv.index("--seeds") + 1])
+-    root = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+-    ladder = load_ladder(root)
+-
+-    rows = []
+-    for rung in rungs:
+-        mult = 1.0 if rung == "off" else ladder.get(rung, float("nan"))
+-        afs = [parse_af(os.path.join(out_dir, rung, "af_seed%d.txt" % s)) for s in range(1, seeds + 1)]
+-        kills = [a["wing"] for a in afs if a["wing"] is not None]
+-        taken = [a["taken"] for a in afs if a["taken"] is not None]
+-        hist = [kills.count(k) for k in range(WING + 1)]
+-        arm_pass = {}
+-        for _, name in ARMS:
+-            got = [a["arms"].get(name) for a in afs if name in a["arms"]]
+-            arm_pass[name] = (got.count("PASS"), len(got))
+-        at_least = {k: sum(1 for x in kills if x >= k) for k in range(1, WING + 1)}
+-        hb, gauges = parse_hb(os.path.join(out_dir, rung, "hb_brief.txt"))
+-        fx = parse_fixtures(os.path.join(out_dir, rung, "fixtures.txt"))
+-        med = statistics.median(kills) if kills else float("nan")
+-        rows.append({
+-            "rung": rung, "mult": mult, "n": len(kills), "kills": kills,
+-            "min": min(kills) if kills else None, "median": med,
+-            "max": max(kills) if kills else None, "hist": hist,
+-            "mean_taken": statistics.mean(taken) if taken else float("nan"),
+-            "pass_today": at_least.get(TODAY_CLAIM, 0), "at_least": at_least,
+-            "arm_pass": arm_pass, "hb": hb, "gauges": gauges, "fx": fx,
+-            "verdicts": [a["verdict"] for a in afs],
+-        })
+-
+-    # ---------------------------------------------------------------- TSV
+-    tsv = os.path.join(out_dir, "summary.tsv")
+-    with open(tsv, "w", encoding="utf-8", newline="\n") as f:
+-        head = ["rung", "mult", "seeds", "wing_min", "wing_median", "wing_max"] + \
+-               ["h%d" % k for k in range(WING + 1)] + ["pass_ge5", "mean_hull_taken"] + \
+-               ["ge%d" % k for k in range(1, WING + 1)] + [n for _, n in ARMS] + \
+-               ["%s_%s" % (fx, c) for fx in FIXTURES for c in ("hash", "winner", "t")] + \
+-               ["%s_%s" % (fx, c) for fx in FIXTURES for c in ("craft_lost_att", "craft_lost_def", "bombs", "craft_kills_by")]
+-        f.write("\t".join(head) + "\n")
+-        for r in rows:
+-            vals = [r["rung"], "%.2f" % r["mult"], str(r["n"]), str(r["min"]), str(r["median"]), str(r["max"])]
+-            vals += [str(h) for h in r["hist"]] + [str(r["pass_today"]), "%.1f" % r["mean_taken"]]
+-            vals += [str(r["at_least"][k]) for k in range(1, WING + 1)]
+-            vals += ["%d/%d" % r["arm_pass"][n] for _, n in ARMS]
+-            for fxn in FIXTURES:
+-                h = r["hb"].get(fxn, ("", "", 0.0))
+-                vals += [h[0], h[1], "%.1f" % h[2]]
+-            for fxn in FIXTURES:
+-                d = r["fx"].get(fxn, {})
+-                vals += [d.get("attacker_craft_lost", ""), d.get("defender_craft_lost", ""),
+-                         d.get("bombs", ""), d.get("craft_kills_by", "")]
+-            f.write("\t".join(vals) + "\n")
+-
+-    # ---------------------------------------------------------------- Markdown
+-    base = rows[0] if rows and rows[0]["rung"] == "off" else None
+-    md = []
+-    md.append("## ANTIFIGHTER WING arm, seeds 1-%d (one pass of 8 fighters)\n" % seeds)
+-    md.append("| rung | dmg into craft | kills min / median / max | kills histogram 0..8 | >= 5 of 8 (today's claim) | mean hull taken (of 1,760) |")
+-    md.append("|---|---|---|---|---|---|")
+-    for r in rows:
+-        md.append("| %s | x%.2f | %s / %s / %s | %s | %d / %d | %.0f |" % (
+-            r["rung"], r["mult"], r["min"], r["median"], r["max"],
+-            " ".join(str(h) for h in r["hist"]), r["pass_today"], r["n"], r["mean_taken"]))
+-    md.append("\n## Pass count of \"kills >= k of 8\" per rung (where a re-aimed claim would sit)\n")
+-    md.append("| rung | " + " | ".join(">= %d" % k for k in range(1, WING + 1)) + " |")
+-    md.append("|---|" + "---|" * WING)
+-    for r in rows:
+-        md.append("| %s | " % r["rung"] + " | ".join(str(r["at_least"][k]) for k in range(1, WING + 1)) + " |")
+-    md.append("\n## The other ANTIFIGHTER arms (pass / seeds)\n")
+-    md.append("| rung | " + " | ".join(n for _, n in ARMS if n != "WING") + " |")
+-    md.append("|---|" + "---|" * (len(ARMS) - 1))
+-    for r in rows:
+-        md.append("| %s | " % r["rung"] + " | ".join("%d/%d" % r["arm_pass"][n] for _, n in ARMS if n != "WING") + " |")
+-    md.append("\n## Six battle fixtures (headless_battle --brief + strike-craft probe)\n")
+-    md.append("| rung | fixture | hash | moved? | winner | length s | craft lost att / def | bombs | craft killed by |")
+-    md.append("|---|---|---|---|---|---|---|---|---|")
+-    for r in rows:
+-        for fxn in FIXTURES:
+-            h = r["hb"].get(fxn, ("?", "?", 0.0))
+-            d = r["fx"].get(fxn, {})
+-            moved = "-" if base is None or r is base else ("MOVED" if h[0] != base["hb"].get(fxn, ("",))[0] else "same")
+-            md.append("| %s | %s | %s | %s | %s | %.1f | %s / %s | %s | %s |" % (
+-                r["rung"], fxn, h[0], moved, h[1], h[2], d.get("attacker_craft_lost", "?"),
+-                d.get("defender_craft_lost", "?"), d.get("bombs", "?"),
+-                d.get("craft_kills_by", "?").replace(",", ", ")))
+-    if base is not None:
+-        md.append("\n## main's gauge lines that differ from off\n")
+-        bl = dict((g[1].split("  ")[0], g) for g in base["gauges"])
+-        for r in rows[1:]:
+-            diffs = [g for g in r["gauges"] if g not in base["gauges"]]
+-            md.append("- **%s**: " % r["rung"] + ("; ".join("[%s] %s" % g for g in diffs) if diffs else "no gauge line differs"))
+-    sm = os.path.join(out_dir, "summary.md")
+-    with open(sm, "w", encoding="utf-8", newline="\n") as f:
+-        f.write("\n".join(md) + "\n")
+-
+-    # ---------------------------------------------------------------- chart
+-    png = os.path.join(out_dir, "wing_kills_by_rung.png")
+-    try:
+-        import matplotlib
+-        matplotlib.use("Agg")
+-        import matplotlib.pyplot as plt
+-    except ImportError:
+-        print("  matplotlib not installed: %s not drawn" % png)
+-        png = None
+-    if png:
+-        fig, ax = plt.subplots(figsize=(7.2, 4.2), dpi=150)
+-        ink, mid, faint = "#1a1a1a", "#6b6b6b", "#d4d4d4"
+-        for xi, r in enumerate(rows):
+-            # a dot histogram: one dot per seed, stacked sideways at its kill count
+-            for k in range(WING + 1):
+-                n = r["hist"][k]
+-                gap = min(0.032, 0.70 / max(1, n - 1))   # a full row of 40 still fits its column
+-                for j in range(n):
+-                    off = (j - (n - 1) / 2.0) * gap
+-                    ax.plot(xi + off, k, marker="o", markersize=3.6, color=mid,
+-                            markeredgecolor="white", markeredgewidth=0.4, linestyle="none", zorder=3)
+-            # the median: an open diamond beside the column, not a bar over the dots
+-            ax.plot(xi + 0.43, r["median"], marker="D", markersize=6.5, markerfacecolor="white",
+-                    markeredgecolor=ink, markeredgewidth=1.4, linestyle="none", zorder=4)
+-            ax.text(xi, -0.85, "median %g\n>= 5: %d/%d" % (r["median"], r["pass_today"], r["n"]),
+-                    ha="center", va="top", fontsize=7, color=ink, linespacing=1.3)
+-        ax.axhline(TODAY_CLAIM - 0.5, color=ink, linestyle=(0, (4, 3)), linewidth=1.0, zorder=2)
+-        ax.text(len(rows) - 0.5, TODAY_CLAIM - 0.42, "today's claim: >= 5 of 8 dead", ha="right",
+-                va="bottom", fontsize=7, color=ink)
+-        ax.set_xticks(range(len(rows)))
+-        ax.set_xticklabels(["off (V42)" if r["rung"] == "off" else "%s\n-%d%%" % (r["rung"], round((1 - r["mult"]) * 100))
+-                            for r in rows], fontsize=8)
+-        ax.set_yticks(range(WING + 1))
+-        ax.set_ylim(-2.1, WING + 0.6)
+-        ax.set_xlim(-0.6, len(rows) - 0.05)
+-        ax.set_ylabel("fighters killed in one flak pass (of 8)", fontsize=8)
+-        ax.set_title("ANTIFIGHTER wing kills by flak_v43 rung, seeds 1-%d (dot = one seed, open diamond = median)" % seeds,
+-                     fontsize=9, loc="left", color=ink)
+-        ax.grid(axis="y", color=faint, linewidth=0.6, zorder=0)
+-        for s in ("top", "right"):
+-            ax.spines[s].set_visible(False)
+-        for s in ("left", "bottom"):
+-            ax.spines[s].set_color(mid)
+-        ax.tick_params(colors=mid, labelcolor=ink)
+-        fig.tight_layout()
+-        fig.savefig(png, facecolor="white")
+-        plt.close(fig)
+-    print("  wrote %s, %s%s" % (tsv, sm, (", " + png) if png else ""))
+-    return 0
+-
+-
+-if __name__ == "__main__":
+-    sys.exit(main(sys.argv))
+diff --git a/tools/mini_m3_flak_sweep.sh b/tools/mini_m3_flak_sweep.sh
+deleted file mode 100644
+index 60a10933..00000000
+--- a/tools/mini_m3_flak_sweep.sh
++++ /dev/null
+@@ -1,109 +0,0 @@
+-#!/usr/bin/env bash
+-# ---------------------------------------------------------------------------
+-# Mini build M3 (S-2026-10-09d) — THE flak_v43 LADDER SWEEP.
+-#
+-# Costa, 9 Oct: "Let's lower the effectiveness of PD a bit. Fighters should be
+-# able to survive a little bit of flak. We can tune more later."
+-#
+-# For every rung (off = V42, then each rung in data/combat/flak_v43.json):
+-#   1. ANTIFIGHTER over seeds 1..N (default 40), one Godot per seed
+-#   2. tools/headless_battle.gd --brief   (six hashes, winners, main's gauges)
+-#   3. tools/mini_m3_flak_fixtures.gd     (strike-craft outcomes per fixture)
+-# then tools/mini_m3_flak_summary.py tables it and draws the chart.
+-# ONE Godot at a time, always (CLAUDE.md Rule 3; the cloud box has 2 cores).
+-# The rung reaches each Godot through REACH_FLAK_V43 / REACH_FLAK_RUNG, so no
+-# file is edited and data/combat/flak_v43.json stays at its default (off).
+-#
+-#   tools/mini_m3_flak_sweep.sh [--seeds N] [--rungs "off r10 r20"] [--out DIR]
+-#                               [--no-fixtures] [--no-lock] [--summary-only]
+-#
+-#   GODOT=<path>    the Godot binary (default: Costa's Windows console build)
+-#   PY=<python>     the Python 3 to run the summary (default: python3, then python)
+-#
+-# Lock: on INSTALLATION-00 the repo-root godot_lock.sh is found by walking up
+-# from this tree and the whole sweep holds ONE shared hold ("M3/flak_sweep"),
+-# freed on every exit path. --no-lock skips it (the cloud run did: other mini
+-# builds were testing the lock itself). GODOT_LOCK_HELD=1: the caller holds one.
+-#
+-# Time: ~9 s an ANTIFIGHTER seed and ~6 min a fixture pass on the cloud box,
+-# so ~18 min a rung and ~1 h 50 min for off + five rungs.
+-# Output: logs/mini_m3_flak_sweep/<rung>/... and summary.md / summary.tsv /
+-# wing_kills_by_rung.png beside them. The summary is re-runnable alone.
+-# ---------------------------------------------------------------------------
+-set -uo pipefail
+-cd "$(dirname "$0")/.."
+-GODOT="${GODOT:-C:/Users/costa/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64_console.exe}"
+-SEEDS=40
+-RUNGS="off r10 r20 r30 r40 r50"
+-OUT="logs/mini_m3_flak_sweep"
+-FIXTURES=1
+-LOCK=1
+-SUMMARY_ONLY=0
+-while [[ $# -gt 0 ]]; do
+-  case "$1" in
+-    --seeds) SEEDS="$2"; shift 2;;
+-    --rungs) RUNGS="$2"; shift 2;;
+-    --out) OUT="$2"; shift 2;;
+-    --no-fixtures) FIXTURES=0; shift;;
+-    --no-lock) LOCK=0; shift;;
+-    --summary-only) SUMMARY_ONLY=1; shift;;
+-    *) echo "mini_m3_flak_sweep.sh: unknown argument $1"; exit 64;;
+-  esac
+-done
+-
+-PYBIN=""
+-for c in ${PY:-python3 python}; do
+-  p="$(command -v "$c" 2>/dev/null || true)"
+-  [[ -n "$p" ]] && [[ "$("$p" --version 2>&1)" == "Python 3."* ]] && { PYBIN="$p"; break; }
+-done
+-
+-summary() {
+-  if [[ -z "$PYBIN" ]]; then echo "  no Python 3 found (PY=...): the raw logs are in $OUT, summary not written"; return 1; fi
+-  "$PYBIN" tools/mini_m3_flak_summary.py "$OUT" --rungs "$RUNGS" --seeds "$SEEDS"
+-}
+-if [[ $SUMMARY_ONLY -eq 1 ]]; then summary; exit $?; fi
+-
+-# --- the lock: one shared hold for the whole sweep, freed on every path
+-LOCKSH=""
+-if [[ $LOCK -eq 1 && -z "${GODOT_LOCK_HELD:-}" ]]; then
+-  d="$(pwd)"
+-  while [[ "$d" != "/" && "$d" != "" && ! -f "$d/godot_lock.sh" ]]; do d="$(dirname "$d")"; done
+-  [[ -f "$d/godot_lock.sh" ]] && LOCKSH="$d/godot_lock.sh"
+-fi
+-if [[ -n "$LOCKSH" ]]; then
+-  "$LOCKSH" take shared "M3/flak_sweep" || { echo "could not take the shared lock"; exit 75; }
+-  trap '"$LOCKSH" free "M3/flak_sweep" >/dev/null 2>&1' EXIT INT TERM
+-  echo "  holding shared lock M3/flak_sweep ($LOCKSH)"
+-fi
+-
+-# One Godot, with the rung in its environment. $1 rung, $2 log file, rest: godot args.
+-run_rung() {
+-  local rung="$1" log="$2"; shift 2
+-  if [[ "$rung" == "off" ]]; then
+-    REACH_FLAK_V43=off REACH_FLAK_RUNG= "$GODOT" --headless --path . "$@" > "$log" 2>&1
+-  else
+-    REACH_FLAK_V43=on REACH_FLAK_RUNG="$rung" "$GODOT" --headless --path . "$@" > "$log" 2>&1
+-  fi
+-}
+-
+-mkdir -p "$OUT"
+-t0=$(date +%s)
+-for rung in $RUNGS; do
+-  dir="$OUT/$rung"; mkdir -p "$dir"
+-  echo "=== rung $rung  ($(date '+%H:%M:%S'))"
+-  for s in $(seq 1 "$SEEDS"); do
+-    run_rung "$rung" "$dir/af_seed$s.txt" --script res://tests/operational/test_antifighter.gd -- --seed="$s" --digest
+-    w="$(grep -oE '^DIGEST [0-9-]+ .*' "$dir/af_seed$s.txt" | grep -oE 'wing [0-9]+' | head -1)"
+-    printf '  seed %2d  %s\n' "$s" "${w:-NO DIGEST}"
+-  done
+-  if [[ $FIXTURES -eq 1 ]]; then
+-    echo "  fixtures: headless_battle --brief"
+-    run_rung "$rung" "$dir/hb_brief.txt" --script res://tools/headless_battle.gd --brief
+-    grep -E '^  (main|duel|screen|siege|tyrant|venator) ' "$dir/hb_brief.txt" | sed 's/^/   /'
+-    echo "  fixtures: strike-craft probe"
+-    run_rung "$rung" "$dir/fixtures.txt" --script res://tools/mini_m3_flak_fixtures.gd
+-    grep -E '^FIXTURE ' "$dir/fixtures.txt" | cut -c1-120 | sed 's/^/   /'
+-  fi
+-done
+-echo "=== sweep done in $(( ($(date +%s) - t0) / 60 )) min"
+-summary

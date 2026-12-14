@@ -1,0 +1,125 @@
+diff --git a/data/stations/site_stations.json b/data/stations/site_stations.json
+index 4f4dc212..77cef669 100644
+--- a/data/stations/site_stations.json
++++ b/data/stations/site_stations.json
+@@ -1,7 +1,6 @@
+ {
+   "_note": "V38 — STATIONS OFF THE PLANET (V38.2-V38.4, V38.12-V38.14). Read by exactly one file, sim/stations/loader.gd (R7). EVERY NUMBER IS UNRATIFIED unless its row says otherwise; each is mirrored in TUNING.md §V38. V40: the table is FACTION-AWARE (`factions`), build time is a number on each station's row (`build_s`; it no longer rides on the art's height: `visible_px` and `build_time_s` are gone), and which ships a yard builds is a TAG ON EACH HULL (data/hulls/<id>.json `yard`), read through sim/operational/hull/loader.gd. Every V40 number is UNRATIFIED and mirrored in TUNING.md §V40.",
+   "flags": {
+-    "orbital_slots": false,
+     "confirm_step": true,
+     "construct_fill": true,
+     "upgrades": true,
+@@ -16,9 +15,6 @@
+     "build_anywhere": true,
+     "unsc_stations_v48": true
+   },
+-  "v37": {
+-    "orbital_slots": true
+-  },
+   "v38": {
+     "confirm_step": false,
+     "construct_fill": false,
+@@ -46,7 +42,6 @@
+     "construct_fill": "V39 BUILD-02 (Rule 18): true = a station being built (or upgraded, or a ship in a yard) draws as its white silhouette filling in from the core outward, by the one 0..1 progress value (client/sites/construct_layer.gd). false = V38: the sprite at 0.45 opacity. Paint only.",
+     "upgrades": "V39 BUILD-02 (Rule 18): true = a station whose hull is in a `tiers.families` list can be ordered to its next tier (order kind `upgrade`), with relocation of the buildings inside the larger footprint. false = V38: the order is refused by name and no UPGRADE button is drawn.",
+     "site_yards": "V39 BUILD-02 (Rule 18): true = a station whose hull is in `yards` takes ship orders (`queue_ship`, `cancel_ship`). false = V38: refused by name, no SHIPS panel. The outpost's own V12 slipways are untouched either way.",
+-    "orbital_slots": "V38.2 (Rule 18): false = V37's orbital slots and orbital builder are RETIRED (no orbital build is listed or accepted; the planet screen has no ORBIT door); every station is a site station in the system, built by a constructor. true = V37 (D-Z21, D-Z22). The economy's world records keep their orbital_slots arrays either way (Reach Prime's seeded Trade Hub stays in its record), so econ_hash cannot see the flag.",
+     "ship_materialise": "V40.4 (Rule 18; Costa, 2 Oct 2026, R4: 'buildings grow, ships materialise'): true = a ship in a yard shows its silhouette and its art FADES UP UNIFORMLY with the build's progress (client/sites/construct_layer.gd mode `fade`). false = V39: the radial nanite fill, as on a building. Paint only.",
+     "world_captions": "V40.5 (Rule 18; R5, R6): true = the caption under a building or a ship being built ('BUILDING 40 % · 108 s') is drawn in WORLD space: it scales with zoom, vanishes below `captions.min_px` and never holds a minimum size. false = V39: fixed-size screen text. Paint only.",
+     "reserve_footprints": "V40.6 (Rule 18; R7: 'no tight packing'): true = between STATIONS a placement is refused when the two RESERVED footprints (each station's LARGEST tier, derived from `tiers.families`) plus `reserve_pad_u` overlap; planet, moons and ships keep `clearance_mult`. false = V39: `clearance_mult` x the placed station's footprint against everything.",
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 20e5dbe5..7ac6435f 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -5039,15 +5039,7 @@
+     "data/v66/oobmissile.json"
+    ]
+   },
+-  "orbital_slots": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": null,
+-   "default": false,
+-   "expires": 70,
+-   "files": [
+-    "data/stations/site_stations.json"
+-   ]
+-  },
++
+   "order_icons_v52": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 52,
+diff --git a/sim/planet_node/actions.gd b/sim/planet_node/actions.gd
+index 962c7da4..25f3eea5 100644
+--- a/sim/planet_node/actions.gd
++++ b/sim/planet_node/actions.gd
+@@ -70,14 +70,8 @@ func legal_actions(world_id: String) -> Array:
+ 			else:
+ 				out.append(evaluate(world_id, "build:%s:-:%d" % [b, i]))
+ 		out.append(evaluate(world_id, "demolish:%d" % i))
+-	# orbital — V38.2: listed only while V37's orbital slots are live
+-	if StationData.orbital_slots_on():
+-		for i in range(w["orbital_slots"].size()):
+-			for b in ORBITAL_ORDER:
+-				out.append(evaluate(world_id, "orbital_build:%s:%d" % [b, i]))
+-			out.append(evaluate(world_id, "orbital_demolish:%d" % i))
+-			out.append(evaluate(world_id, "orbital_cancel:%d" % i))   ## V37 J3
+-	elif control_relist_orbital and w["orbital_slots"].size() > 0:
++	# orbital — V38.2: V37's orbital slots are retired (orbital_slots flag removed 14 Dec 2026): never listed
++	if control_relist_orbital and w["orbital_slots"].size() > 0:
+ 		out.append(evaluate(world_id, "orbital_build:%s:0" % ORBITAL_ORDER[0]))
+ 	out.append(evaluate(world_id, "upgrade_capital"))
+ 	for s in SPECIALIZATIONS:
+@@ -154,8 +148,8 @@ func evaluate(world_id: String, action_id: String) -> Dictionary:
+ 	var kind := String(parts[0])
+ 	var tier := int(w["capital_tier"])
+ 	# V38.2 — V37's orbital slots are RETIRED: every orbital action is refused
+-	# by name (StationData flag `orbital_slots`; true = V37).
+-	if kind.begins_with("orbital_") and not StationData.orbital_slots_on():
++	# by name (the V37 put-back flag `orbital_slots` was removed 14 Dec 2026).
++	if kind.begins_with("orbital_"):
+ 		var rk: String = {"orbital_build": "build", "orbital_demolish": "demolish", "orbital_cancel": "cancel_job"}.get(kind, kind)
+ 		return _refuse(_action(action_id, rk, null, action_id), ORBITAL_RETIRED)
+ 	match kind:
+diff --git a/sim/planet_node/economy.gd b/sim/planet_node/economy.gd
+index b1e67517..398ce43b 100644
+--- a/sim/planet_node/economy.gd
++++ b/sim/planet_node/economy.gd
+@@ -769,7 +769,7 @@ func world_line(world_id: String) -> Dictionary:
+ 			"consumption": last["consumption"]},
+ 		"surface_slots": surface, "orbital_slots": orbital, "storage": storage, "queue": queue,
+ 		"orbital_positions": orbitals.world_card(w) if orbitals != null else [],
+-		"orbital_retired": not StationData.orbital_slots_on(),   ## V38.2: no orbital builder
++		"orbital_retired": true,   ## V38.2: no orbital builder (V37 put-back flag removed 14 Dec 2026)
+ 		"capital": capital, "specialization_actions": spec_ids,
+ 		"builds_at_once": builds_at_once(w),
+ 		"tick": tick, "next_tick_in_sim_ticks": next_tick_in_sim_ticks(), "speed": speed,
+diff --git a/sim/stations/loader.gd b/sim/stations/loader.gd
+index 85cb1c84..11459ac4 100644
+--- a/sim/stations/loader.gd
++++ b/sim/stations/loader.gd
+@@ -85,11 +85,6 @@ static func build_anywhere_on() -> bool:
+ 	return bool(true)
+ 
+ 
+-## V38.2 — are V37's orbital slots and orbital builder live? (false in V38)
+-static func orbital_slots_on() -> bool:
+-	return bool(false)
+-
+-
+ ## The build time of a station hull, in world-clock seconds: the number on its
+ ## own row (`build_s`). V38 looked it up by the art's visible height; V40 moved
+ ## it into the gameplay table so an art swap cannot change it. One function for
+diff --git a/tests/operational/test_old_model.gd b/tests/operational/test_old_model.gd
+index 2a2c1dba..8829b515 100644
+--- a/tests/operational/test_old_model.gd
++++ b/tests/operational/test_old_model.gd
+@@ -333,7 +333,7 @@ const EXEMPT := [
+ 	{"keys": ["sight_by_class", "steady_marks", "identify_3s", "ai_reads_fog", "hide_unseen_fire",
+ 		"outline_shadows", "nebula_sight", "investigate_contacts"],
+ 		"why": "V40/V41/V41_1 fog and sight (data/sensors/fog.json): they act only in a fogged resident system; no golden fixture is one, and OLDMODEL's replays matched V35/V36 with them all on (V41_1 to V44)"},
+-	{"keys": ["orbital_slots", "confirm_step", "construct_fill", "upgrades", "site_yards", "ship_materialise",
++	{"keys": ["confirm_step", "construct_fill", "upgrades", "site_yards", "ship_materialise",
+ 		"world_captions", "reserve_footprints", "hull_yard_tags", "falling_refund", "sensor_fog",
+ 		"build_anywhere", "start_circle"],
+ 		"why": "V38-V40 site stations and building (data/stations/site_stations.json): the campaign's site layer, never built by a battle fixture. V45 B2 (lead): X1's build_anywhere (the constructor's range) and X3's start_circle (the first outpost's circle) are placement rules in the same file; no golden fixture places a station"},
