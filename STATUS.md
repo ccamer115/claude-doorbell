@@ -98,3 +98,4 @@
 21:06Z v3 source self-check: added T6, T7, U7, V8 folders + refreshed W3W4, X6, U1, W8 (all v3 STACK_ORDER sources now on sync)
 21:09Z sweep: v3 STACK_ORDER+SHA256 refresh (diff unchanged d00250ba), X3, X4, Y6, Y8, Y9, Z3, R3_15 -> to_claude1/CRV17C/
 21:13Z LAPTOP_RUNS_DELETIONLIST (rule 14, nothing deleted) -> to_claude1/CRV17C/
+21:27Z sweep: Z1 riderlos, A2 squadreturn, A3/Y10 review, A4 gauge coverage, A6 lenfuzz, A8 bakclean+recutc, Y7 fuzz -> to_claude1/CRV17C/

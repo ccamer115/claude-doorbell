@@ -1,0 +1,523 @@
+diff --git a/data/v70/riderlos.json b/data/v70/riderlos.json
+new file mode 100644
+index 00000000..e0b51b32
+--- /dev/null
++++ b/data/v70/riderlos.json
+@@ -0,0 +1,16 @@
++{
++ "_comment": "V70 RIDERLOS (Costa 20:53Z 14 Dec 2026, REFILL10 Z1; replaces the V9 A/B/C options): a Millipede (package shadow) cabin rider is hurt only by a hit that can see him. Every NPC soldier's damage passes Damage._soldier with its origin (a blast's centre, a round's shooter): the line from that origin to the rider's chest is tested against the Millipede's own body box (data/v65/vehicles/shadow.json collider BODY, the CollisionShape3D colliders.gd builds). The face the line meets decides: the open side on the rider's own side, within open_half_m of his chest = clear (he takes it); any other face (nose, tail, roof, floor, the far side) = blocked (he takes nothing; the hull already took the blast in VehDmg.splash / shell_hit, rule 21 nothing immune). An origin deep inside the box (a grenade in the bay) is clear. A rifle or bolt round that meets the body box on a rider's open face goes on to that rider (VehDmg.soldier_round / player_round) instead of wearing the hull. A cabin rider near another vehicle's explosion (VehDmg._blast skipped every rider) takes it when the line is clear. Walls stay blastwall_v68's job. Driver and gun seat, wrecked hull, other vehicles: as before. Reader fps/v70/riderlos/riderlos.gd; gauge tests/v70riderlos/g_riderlos.gd. Env REACH_RIDERLOS_V70=on|off wins; off = before exactly. PLAY_SAFE: set REACH_RIDERLOS_V70=off. Fiction: a video game.",
++ "flags": {
++  "riderlos_v70": true
++ },
++ "values": {
++  "vids": ["shadow"],
++  "cabin_role_prefixes": ["troop_"],
++  "body_part": "BODY",
++  "open_axis": 0,
++  "open_half_m": [0.0, 1.8, 2.5],
++  "face_band_m": 0.6,
++  "blast_riders": true,
++  "_values_doc": "vids: vehicle actor ids this applies to. cabin_role_prefixes: seat roles that sit in the open bay (troop_port_N / troop_starboard_N). body_part: the collider box (part_v65 meta) used as the hull. open_axis: box axis whose faces are the open sides (0 = x, the 8.1 m width). open_half_m: how far from the rider's chest (per axis, box frame) a hit on his open face still sees him (y 1.8 m, z 2.5 m: GUESSED from the 13.4 m hull and 4 seats a side; PC check with the real SEAT_TROOP_* nodes owed). face_band_m: a hit point this close inside a face counts as on that face (a shell bursts on the skin). blast_riders: a cabin rider is no longer skipped by another vehicle's explosion."
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c547fdde..a8d446fe 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -2,6 +2,19 @@
+  "_note": "V70 SWREG (CRV04 D1): every switch, every *_CONTROL red arm and code kept on purpose, with owner, born, default and expiry (born + 3 versions). Gate: tools/v70/swreg/swreg.py check (a new switch or arm with no entry is RED; expired entries are listed on every cut). Fiction: a video game.",
+  "current": 70,
+  "switches": {
++  "riderlos_v70": {
++   "owner": "Claude2 (cloud thread Protect Millipede riders from front hits; REFILL10 Z1, Costa 20:53Z)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/riderlos.json",
++    "fps/v70/riderlos/riderlos.gd",
++    "fps/combat/damage.gd",
++    "fps/v58/vehdmg_v58.gd"
++   ],
++   "note": "Millipede cabin riders hurt only by hits that see them (open side yes, nose/tail/roof/far side no); gauge tests/v70riderlos (red: -- off, REACH_RIDERLOS_CONTROL=noblock|nopass); PLAY_SAFE set REACH_RIDERLOS_V70=off"
++  },
+   "aarexit_v70": {
+    "owner": "Claude2 (cloud thread Find and cap unbounded memory growth; PC red item 2 AAR-CLOSE)",
+    "born": 70,
+@@ -8927,6 +8940,15 @@
+   }
+  },
+  "controls": {
++  "REACH_RIDERLOS_CONTROL": {
++   "owner": "Claude2 (REFILL10 Z1)",
++   "born": 70,
++   "expires": 73,
++   "files": [
++    "fps/v70/riderlos/riderlos.gd"
++   ],
++   "note": "red arm (never set in the game): noblock = the hull never blocks (F1/B2 FAIL), nopass = open-side rounds stay on the hull (S2 FAIL)"
++  },
+   "REACH_AARIDGE_CONTROL": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 68,
+diff --git a/fps/combat/damage.gd b/fps/combat/damage.gd
+index 98840e39..9a2e158a 100644
+--- a/fps/combat/damage.gd
++++ b/fps/combat/damage.gd
+@@ -45,6 +45,8 @@ static func apply(game, target, raw: float, kind: String, src: Dictionary, opts:
+ 
+ ## The soldier adapter. The order and the arguments are those of the old Soldier.take_damage call, so the inner float math is unchanged.
+ static func _soldier(_game, s, raw: float, kind: String, src: Dictionary, opts: Dictionary) -> float:
++	if preload("res://fps/v70/riderlos/riderlos.gd").stops(s, src.get("origin", Vector3.INF), raw):   # V70 RIDERLOS (riderlos_v70): a Millipede cabin rider the hit cannot see takes nothing (off: false)
++		return 0.0
+ 	var part := String(opts.get("zone", "torso"))
+ 	var from_pos: Vector3 = src.get("origin", (s as Node3D).global_position)
+ 	if bool(s.get("net_proxy")) and joiner():   # 6f-7: a LAN joiner's hit on a proxy: the claim (client_world.emit) carries this hit's own origin, gun and kind
+diff --git a/fps/v58/vehdmg_v58.gd b/fps/v58/vehdmg_v58.gd
+index c5e58e2b..afc6fb18 100644
+--- a/fps/v58/vehdmg_v58.gd
++++ b/fps/v58/vehdmg_v58.gd
+@@ -246,6 +246,8 @@ static func player_round(game, col: Object, raw: float, label: String, shape_v66
+ 		return false
+ 	if VehNetV67.claim_round(game, col, raw, label, at_v67):   # V67 VEHNET: the joiner's round goes to the host (VHIT)
+ 		return true
++	if preload("res://fps/v70/riderlos/riderlos.gd").pass_round(game, col, at_v67, "unsc", raw, "player_rifle", src_id):   # V70 RIDERLOS (riderlos_v70): a round on a Millipede's open side goes on to the rider there (off: false)
++		return true
+ 	if damage(game, col as Node, raw, "small", {"team": "unsc", "id": src_id, "label": label}) > 0.0:
+ 		GearV67.hit(game, col, at_v67, raw, "small")   # V67 GEARDMG
+ 	return true
+@@ -276,6 +278,8 @@ static func soldier_round(dir, col: Object, dmg: float, shooter, plasma: bool, s
+ 		return true
+ 	if not is_vehicle(col):
+ 		return false
++	if preload("res://fps/v70/riderlos/riderlos.gd").pass_round(dir.game, col, at_v67, String(shooter.team), dmg, "plasma_rifle" if plasma else "rifle", int(shooter.id)):   # V70 RIDERLOS (riderlos_v70): a round on a Millipede's open side goes on to the rider there (off: false)
++		return true
+ 	var game = dir.game
+ 	var take := damage(game, col as Node, dmg, "small", {"team": String(shooter.team), "id": int(shooter.id), "label": "Plasma" if plasma else "Rifle fire"})
+ 	if take > 0.0:
+@@ -527,6 +531,12 @@ static func _blast(game, m, v, at: Vector3, R: float, D: float, src: Dictionary,
+ 			if d > R:
+ 				continue
+ 			if load("res://fps/v58/crew_v58.gd").riding(sd):
++				if sd.alive and preload("res://fps/v70/riderlos/riderlos.gd").blast_rider(sd, v):   # V70 RIDERLOS (riderlos_v70): a Millipede cabin rider is no longer skipped by another vehicle's blast; his hull decides in Damage._soldier, no throw (off: skipped)
++					var fr: float = (1.0 - d / R) * preload("res://fps/v68/blastwall/blastwall.gd").frac(game, at, cp, [v])
++					if fr > 0.0:
++						bodies += 1
++						preload("res://fps/combat/damage.gd").soldier_hit(sd, D * fr, "torso", at, shooter_id, "vehicle_blast")
++						hurt += 1
+ 				continue
+ 			bodies += 1
+ 			var fall: float = (1.0 - d / R) * preload("res://fps/v68/blastwall/blastwall.gd").frac(game, at, cp, [v])   # V68 BLASTWALL (blastwall_v68): a wall between: blocked_frac, no throw (off: x1.0)
+diff --git a/fps/v70/riderlos/riderlos.gd b/fps/v70/riderlos/riderlos.gd
+new file mode 100644
+index 00000000..05cfeb5e
+--- /dev/null
++++ b/fps/v70/riderlos/riderlos.gd
+@@ -0,0 +1,198 @@
++extends RefCounted
++## V70 RIDERLOS (Costa 20:53Z 14 Dec, REFILL10 Z1; data/v70/riderlos.json has the full rule): "if a shell hits the front with no line of sight to the
++## passengers, they shouldn't get hurt; if it hits the open side, riders should be hurt."
++##  - stops(s, from, amount): Damage._soldier asks it; true = this Millipede cabin rider takes nothing (the line from `from` to his chest meets an armoured face).
++##  - pass_round(game, col, at, team, raw, gun, src_id): VehDmg.soldier_round / player_round ask it; true = the round met an open face and went on to the
++##    rider behind it (he takes it, the hull does not).
++##  - blast_rider(s, v): VehDmg._blast asks it; true = do not skip this rider (another vehicle's explosion; stops() then decides).
++## The hull test is a segment-vs-box test in the body box's own frame, not a physics ray: a burst sits ON the hull's skin, and a Godot ray that starts
++## inside a shape ignores it (hit_from_inside false), so a nose hit would read "clear". Walls and rock stay blastwall_v68's ray (the callers keep it).
++## Switch riderlos_v70 (env REACH_RIDERLOS_V70=on|off wins). Off: every call false = before exactly.
++## Gauge red arms (env REACH_RIDERLOS_CONTROL, never set in play): noblock (the hull never blocks), nopass (open-face rounds stay on the hull).
++## Fiction: a video game.
++
++const PATH := "res://data/v70/riderlos.json"
++const META_BOX := "riderlos_box_v70"
++
++static var _on := -1
++static var _doc: Dictionary = {}
++static var _ctl := "?"
++static var stats := {"asks": 0, "blocked": 0, "clear": 0, "blocked_dmg": 0.0, "passed": 0, "blast_riders": 0}
++
++
++static func on() -> bool:
++	if _on < 0:
++		var env := OS.get_environment("REACH_RIDERLOS_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			_on = 1 if bool((doc().get("flags", {}) as Dictionary).get("riderlos_v70", false)) else 0
++	return _on == 1
++
++
++static func doc() -> Dictionary:
++	if _doc.is_empty():
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_doc = d if d is Dictionary else {"flags": {}, "values": {}}
++	return _doc
++
++
++static func v(key: String, dflt):
++	return (doc().get("values", {}) as Dictionary).get(key, dflt)
++
++
++static func control() -> String:
++	if _ctl == "?":
++		_ctl = OS.get_environment("REACH_RIDERLOS_CONTROL").strip_edges().to_lower()
++	return _ctl
++
++
++static func reset() -> void:
++	_on = -1
++	_ctl = "?"
++	_doc = {}
++	stats = {"asks": 0, "blocked": 0, "clear": 0, "blocked_dmg": 0.0, "passed": 0, "blast_riders": 0}
++
++
++static func _shielded(veh) -> bool:
++	return veh != null and is_instance_valid(veh) and veh is Node3D and veh.get("vd_wreck") != true and (v("vids", ["shadow"]) as Array).has(String(veh.get("actor_id")))
++
++
++## The standing Millipede this soldier rides in a cabin seat, else null.
++static func cabin_veh(s) -> Node3D:
++	if not (s is Node) or not (s as Node).has_meta("crew_ride_v58"):
++		return null
++	var ride: Dictionary = (s as Node).get_meta("crew_ride_v58")
++	var veh = ride.get("veh")
++	if not _shielded(veh):
++		return null
++	var role := String(ride.get("role", ""))
++	for p in (v("cabin_role_prefixes", ["troop_"]) as Array):
++		if role.begins_with(String(p)):
++			return veh
++	return null
++
++
++## [global transform, half size] of the vehicle's body box (cached on the vehicle); the vehicle's footprint box when it has none (a real collision glb later).
++static func box(veh: Node3D) -> Array:
++	var cs = veh.get_meta(META_BOX) if veh.has_meta(META_BOX) else null
++	if cs == null or not is_instance_valid(cs):
++		cs = null
++		var want := String(v("body_part", "BODY"))
++		for ch in veh.get_children():
++			if ch is CollisionShape3D and (ch as CollisionShape3D).shape is BoxShape3D and String(ch.get_meta("part_v65", "")) == want:
++				cs = ch
++				break
++		if cs == null:
++			var fa = veh.get("foot_aabb")
++			if fa is AABB and (fa as AABB).size != Vector3.ZERO:
++				return [veh.global_transform * Transform3D(Basis.IDENTITY, (fa as AABB).get_center()), (fa as AABB).size * 0.5]
++			return []
++		veh.set_meta(META_BOX, cs)
++	return [(cs as Node3D).global_transform, ((cs as CollisionShape3D).shape as BoxShape3D).size * 0.5]
++
++
++## true = the line from `from` to `chest` meets the hull on an armoured face (nose, tail, roof, floor, far side, or the open side too far from him).
++static func blocked(veh: Node3D, from: Vector3, chest: Vector3) -> bool:
++	var b := box(veh)
++	if b.is_empty():
++		return false
++	var inv: Transform3D = (b[0] as Transform3D).affine_inverse()
++	var h: Vector3 = b[1]
++	var p := inv * from
++	var c := inv * chest
++	var e := p
++	var axis := -1
++	if absf(p.x) <= h.x and absf(p.y) <= h.y and absf(p.z) <= h.z:
++		var dx := h.x - absf(p.x)
++		var dy := h.y - absf(p.y)
++		var dz := h.z - absf(p.z)
++		var dmin := minf(dx, minf(dy, dz))
++		if dmin > float(v("face_band_m", 0.6)):
++			return false   # deep inside the box: in the bay with him
++		axis = 0 if dmin == dx else (1 if dmin == dy else 2)
++	else:
++		var d := c - p
++		var t0 := 0.0
++		var t1 := 1.0
++		for i in 3:
++			if absf(d[i]) < 1.0e-6:
++				if absf(p[i]) > h[i]:
++					return false   # parallel to this slab and outside it: the line misses the hull
++				continue
++			var ta := (-h[i] - p[i]) / d[i]
++			var tb := (h[i] - p[i]) / d[i]
++			var tn := minf(ta, tb)
++			if tn > t0:
++				t0 = tn
++				axis = i
++			t1 = minf(t1, maxf(ta, tb))
++		if axis < 0 or t0 > t1:
++			return false   # the line misses the hull (a body sitting outside it)
++		e = p + d * t0
++	var oa := int(v("open_axis", 0))
++	if axis != oa or signf(e[oa]) != signf(c[oa]) or is_zero_approx(c[oa]):
++		return true
++	var oh: Array = v("open_half_m", [0.0, 1.8, 2.5])
++	for i in 3:
++		if i != oa and absf(e[i] - c[i]) > float(oh[i]):
++			return true
++	return false
++
++
++## Damage._soldier: true = stop this damage (a cabin rider the hit cannot see).
++static func stops(s, from: Vector3, amount: float) -> bool:
++	if not on() or control() == "noblock":
++		return false
++	var veh := cabin_veh(s)
++	if veh == null or not from.is_finite() or not s.has_method("chest_pos"):
++		return false
++	stats.asks = int(stats.asks) + 1
++	if blocked(veh, from, s.chest_pos()):
++		stats.blocked = int(stats.blocked) + 1
++		stats.blocked_dmg = float(stats.blocked_dmg) + amount
++		return true
++	stats.clear = int(stats.clear) + 1
++	return false
++
++
++## VehDmg.soldier_round / player_round: a round that met a Millipede's body box. On an open face it goes on to the nearest enemy cabin rider that the hit
++## point can see (he takes it with the hit point as its origin). True = handled (the hull does not take it).
++static func pass_round(game, col, at: Vector3, team: String, raw: float, gun: String, src_id: int) -> bool:
++	if not on() or control() == "nopass" or not at.is_finite() or not _shielded(col) or game == null or game.get("soldiers") == null:
++		return false
++	var m = load("res://fps/v58/crew_v58.gd").of(game.soldiers)
++	var c = m._crew_of(col) if m != null else null
++	if c == null:
++		return false
++	var best: Node = null
++	var bd := INF
++	for role in (c.seats as Dictionary).keys():
++		var s = (c.seats as Dictionary)[role]
++		if s == null or not is_instance_valid(s) or not bool(s.get("alive")) or String(s.get("team")) == team or cabin_veh(s) != col:
++			continue
++		var ch: Vector3 = s.chest_pos()
++		if blocked(col, at, ch):
++			continue
++		var dd := ch.distance_squared_to(at)
++		if dd < bd:
++			bd = dd
++			best = s
++	if best == null:
++		return false
++	stats.passed = int(stats.passed) + 1
++	preload("res://fps/combat/damage.gd").soldier_hit(best, raw, "torso", at, src_id, gun)
++	return true
++
++
++## VehDmg._blast: true = this rider is not skipped (a Millipede cabin rider, and the vehicle blowing up is not his own: his own one's crew path stands).
++static func blast_rider(s, exploding) -> bool:
++	if not on() or not bool(v("blast_riders", true)):
++		return false
++	var veh := cabin_veh(s)
++	if veh == null or veh == exploding:
++		return false
++	stats.blast_riders = int(stats.blast_riders) + 1
++	return true
+diff --git a/fps/v70/riderlos/riderlos.gd.uid b/fps/v70/riderlos/riderlos.gd.uid
+new file mode 100644
+index 00000000..3c0b5cf3
+--- /dev/null
++++ b/fps/v70/riderlos/riderlos.gd.uid
+@@ -0,0 +1 @@
++uid://dvmqc5r0e3axy
+diff --git a/tests/v70riderlos/g_riderlos.gd b/tests/v70riderlos/g_riderlos.gd
+new file mode 100644
+index 00000000..ef9336db
+--- /dev/null
++++ b/tests/v70riderlos/g_riderlos.gd
+@@ -0,0 +1,174 @@
++extends SceneTree
++## V70 RIDERLOS gauge (REFILL10 Z1; switch riderlos_v70, env REACH_RIDERLOS_V70). Fiction: a video game.
++## godot --headless --path . --script res://tests/v70riderlos/g_riderlos.gd [-- off]
++## SET-UP (not under test): survival desert, drop-in cleared, player parked far off; the motor-pool Millipede (shadow) brought back (as probe_millride does);
++## a Covenant crew made by the crew manager's own _new_crew; two Elites seated by the seat meta + crew seats _assign writes (troop_port_1 = cabin, on the
++## port side 1.5 m in from the skin; driver = exposed), checked in the same frame (no physics tick runs with the hand-set seats). Hit points are on the
++## Millipede's own body box: NOSE = the +z end face, SIDE = the port face beside the rider. Cloud: the rifle node is paused (no rifle.glb); REACH_RIDERLOS_RIG=pc leaves it.
++## Rows (all through the game's own code):
++##   F1 NOSE SHELL  crew_v58._splash (an AI tank shell's burst) on the nose: cabin rider untouched, Millipede hull down.
++##   S1 SIDE SHELL  the same burst on the open side beside him: rider hurt.
++##   F2 NOSE ROUND  VehDmg.soldier_round (a UNSC round meets the body box) on the nose: rider untouched, hull down.
++##   S2 SIDE ROUND  the same round on the open side: rider hurt, hull untouched (the round went in through the opening).
++##   B1 SIDE BLAST  VehDmg._blast (another vehicle blowing up) at the open side: rider hurt (before: every rider was skipped).
++##   B2 NOSE BLAST  the same at the nose: rider untouched.
++##   D1 DRIVER      the nose shell burst on the driver: he takes it (only the cabin is covered).
++##   W1 WRECK       hull wrecked: the nose burst reaches the cabin rider.
++## Red arms: -- off (F1, S2, B1 FAIL), REACH_RIDERLOS_CONTROL=noblock (F1, B2 FAIL), =nopass (S2 FAIL).
++## Also prints a per-call microbench (BENCH lines): the hull test vs one blastwall_v68 physics ray, 20000 calls each.
++var game
++var fails := 0
++const RL := preload("res://fps/v70/riderlos/riderlos.gd")
++
++
++func _initialize() -> void:
++	if "off" in OS.get_cmdline_user_args():
++		OS.set_environment("REACH_RIDERLOS_V70", "off")
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(400.0).timeout.connect(func(): _end("watchdog"))
++	_run.call_deferred()
++
++
++func _f(n: int) -> void:
++	for i in n:
++		await physics_frame
++
++
++func _chk(tag: String, ok: bool, msg: String) -> void:
++	print("RLOS %s %s: %s" % [tag, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++func _end(why: String) -> void:
++	print("RIDERLOS %s (%d fail, %s, switch %s) stats %s" % ["PASS" if fails == 0 and why == "done" else "FAIL", fails, why, "on" if RL.on() else "off", str(RL.stats)])
++	quit(0 if fails == 0 and why == "done" else 1)
++
++
++func _pool(s) -> float:
++	return float(s.shield) + float(s.hp)
++
++
++func _hull(v) -> float:
++	return float((v.get_meta("vd_v58", {}) as Dictionary).get("hp", -1.0))
++
++
++func _quiet(n: Node) -> void:   # cloud rig only: the stand-in rifle has no view model (rifle.glb is not in a cloud tree); not under test
++	var sc = n.get_script()
++	if sc != null and String(sc.resource_path) == "res://fps/weapons/rifle.gd":
++		n.process_mode = Node.PROCESS_MODE_DISABLED
++	for ch in n.get_children():
++		_quiet(ch)
++
++
++func _heal(s) -> void:
++	s.hp = 1.0e6
++	s.shield = 0.0
++
++
++func _run() -> void:
++	await _f(60)
++	if OS.get_environment("REACH_RIDERLOS_RIG") != "pc":
++		_quiet(game)
++	await _f(300)
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("RLOS dropin: ", await load("res://tests/v67surv/dropin_wait.gd").clear(self, game))
++	await _f(30)
++	var v: Node3D = null
++	var other: Node3D = null
++	for vv in game.veh58:
++		if not is_instance_valid(vv):
++			continue
++		if String(vv.get("actor_id")) == "shadow":
++			v = vv
++		elif other == null:
++			other = vv
++	if v == null or other == null:
++		_end("no millipede / no second vehicle")
++		return
++	v.visible = true
++	v.process_mode = Node.PROCESS_MODE_INHERIT
++	game.player.global_position = v.global_position + Vector3(300.0, 150.0, 0.0)
++	var d = game.soldiers
++	var Crew = load("res://fps/v58/crew_v58.gd")
++	var VD = load("res://fps/v58/vehdmg_v58.gd")
++	var m = Crew.of(d)
++	if m == null:
++		_end("no crew manager")
++		return
++	var bx: Array = RL.box(v)
++	if bx.is_empty():
++		_end("no body box")
++		return
++	var xf: Transform3D = bx[0]
++	var h: Vector3 = bx[1]
++	print("RLOS body box half %s at %s" % [str(h), str(xf.origin)])
++	var c: Dictionary = m._new_crew(v, "shadow", "cov", ["driver", "troop_port_1"])
++	var rider: Node = d.spawn("cov_elite", "plasma_rifle", v.global_position + Vector3(20, 0, 0), 0.0, "rlos", true)
++	var drv: Node = d.spawn("cov_elite", "plasma_rifle", v.global_position + Vector3(20, 0, 3), 0.0, "rlos", true)
++	rider.set_meta("crew_ride_v58", {"veh": v, "role": "troop_port_1", "seat": Vector3.ZERO, "drop": 0.0})
++	drv.set_meta("crew_ride_v58", {"veh": v, "role": "driver", "seat": Vector3.ZERO, "drop": 0.0})
++	(c.seats as Dictionary)["troop_port_1"] = rider
++	(c.seats as Dictionary)["driver"] = drv
++	# seats: rider 1.5 m in from the port skin, feet 0.8 m above the box floor; driver on the centre line near the nose
++	rider.global_position = xf * Vector3(-(h.x - 1.5), -h.y + 0.8, 0.0)
++	drv.global_position = xf * Vector3(0.0, -h.y + 0.8, h.z - 2.0)
++	var rc: Vector3 = xf.affine_inverse() * rider.chest_pos()
++	var nose: Vector3 = xf * Vector3(rc.x, rc.y, h.z)          # on the nose face, in line with him
++	var side: Vector3 = xf * Vector3(-h.x, rc.y, rc.z)         # on the port skin beside him
++	VD.damage(game, v, 1.0, "small", {"team": "unsc", "id": -1000, "label": "rlos"})   # the hull pool exists (1 point)
++	var shell := {"radius": 9.0, "damage": 100.0, "gun": "tank_shell"}
++	var foe = d.player_proxy
++	var gunner: Node = d.spawn("unsc_marine", "assault_rifle", v.global_position + Vector3(60, 0, 60), 0.0, "rlos_u", true)   # the shell's shooter (a Node for _splash), well outside the burst
++	var cu := {"veh": null, "team": "unsc"}
++	# F1 / S1: an AI tank shell's burst (crew_v58._splash)
++	_heal(rider); _heal(drv)
++	var p0 := _pool(rider); var q0 := _pool(drv); var h0 := _hull(v)
++	m._splash(cu, gunner, shell, nose, false, -1)
++	_chk("F1 NOSE SHELL", is_equal_approx(_pool(rider), p0) and _hull(v) < h0, "cabin rider %.0f -> %.0f, hull %.0f -> %.0f" % [p0, _pool(rider), h0, _hull(v)])
++	_chk("D1 DRIVER", _pool(drv) < q0, "driver %.0f -> %.0f (exposed seat)" % [q0, _pool(drv)])
++	_heal(rider)
++	p0 = _pool(rider)
++	m._splash(cu, gunner, shell, side, false, -1)
++	_chk("S1 SIDE SHELL", _pool(rider) < p0, "cabin rider %.0f -> %.0f" % [p0, _pool(rider)])
++	# F2 / S2: a UNSC round that meets the body box (VehDmg.soldier_round)
++	_heal(rider)
++	p0 = _pool(rider); h0 = _hull(v)
++	VD.soldier_round(d, v, 30.0, foe, false, -1, nose)
++	_chk("F2 NOSE ROUND", is_equal_approx(_pool(rider), p0) and _hull(v) < h0, "cabin rider %.0f -> %.0f, hull %.0f -> %.0f" % [p0, _pool(rider), h0, _hull(v)])
++	p0 = _pool(rider); h0 = _hull(v)
++	VD.soldier_round(d, v, 30.0, foe, false, -1, side)
++	_chk("S2 SIDE ROUND", _pool(rider) < p0 and is_equal_approx(_hull(v), h0), "cabin rider %.0f -> %.0f, hull %.0f -> %.0f" % [p0, _pool(rider), h0, _hull(v)])
++	# B1 / B2: another vehicle blowing up (VehDmg._blast; no manager = no throw)
++	_heal(rider)
++	p0 = _pool(rider)
++	VD._blast(game, null, other, side, 9.0, 150.0, {"id": -1000}, true)
++	_chk("B1 SIDE BLAST", _pool(rider) < p0, "cabin rider %.0f -> %.0f" % [p0, _pool(rider)])
++	_heal(rider)
++	p0 = _pool(rider)
++	VD._blast(game, null, other, nose, 9.0, 150.0, {"id": -1000}, true)
++	_chk("B2 NOSE BLAST", is_equal_approx(_pool(rider), p0), "cabin rider %.0f -> %.0f" % [p0, _pool(rider)])
++	# microbench (cloud, this machine only): the hull test vs one blastwall_v68 ray, same two points
++	var n := 20000
++	var t0 := Time.get_ticks_usec()
++	for i in n:
++		RL.blocked(v, nose, rider.chest_pos())
++	var t1 := Time.get_ticks_usec()
++	for i in n:
++		RL.stops(rider, nose, 1.0)
++	var t2 := Time.get_ticks_usec()
++	var BW = load("res://fps/v68/blastwall/blastwall.gd")
++	BW._on = 1
++	for i in n:
++		BW.clear(game, nose, rider.chest_pos())
++	var t3 := Time.get_ticks_usec()
++	BW.reset()
++	print("BENCH hull test blocked(): %.2f us/call; stops() (Damage hook, cabin rider): %.2f us/call; blastwall_v68 clear() physics ray: %.2f us/call (n %d, cloud)" % [float(t1 - t0) / n, float(t2 - t1) / n, float(t3 - t2) / n, n])
++	# W1: wrecked hull
++	v.set("vd_wreck", true)
++	_heal(rider)
++	p0 = _pool(rider)
++	m._splash(cu, gunner, shell, nose, false, -1)
++	_chk("W1 WRECK", _pool(rider) < p0, "wrecked hull, cabin rider %.0f -> %.0f" % [p0, _pool(rider)])
++	_end("done")
+diff --git a/tests/v70riderlos/g_riderlos.gd.uid b/tests/v70riderlos/g_riderlos.gd.uid
+new file mode 100644
+index 00000000..afd87dde
+--- /dev/null
++++ b/tests/v70riderlos/g_riderlos.gd.uid
+@@ -0,0 +1 @@
++uid://b7qr1y88o38ll
+diff --git a/tests/v70riderlos/run.sh b/tests/v70riderlos/run.sh
+new file mode 100755
+index 00000000..e88f0e3f
+--- /dev/null
++++ b/tests/v70riderlos/run.sh
+@@ -0,0 +1,9 @@
++#!/bin/bash
++# V70 RIDERLOS gauge + reds. ./tests/v70riderlos/run.sh <godot> [red]
++set -o pipefail
++G=${1:-godot}
++r() { "$G" --headless --path . --script res://tests/v70riderlos/g_riderlos.gd "$@" 2>&1 | grep -E '^RLOS|^RIDERLOS|^BENCH'; }
++if [ "$2" = red ]; then
++  r -- off; REACH_RIDERLOS_CONTROL=noblock r; REACH_RIDERLOS_CONTROL=nopass r; exit 0
++fi
++r

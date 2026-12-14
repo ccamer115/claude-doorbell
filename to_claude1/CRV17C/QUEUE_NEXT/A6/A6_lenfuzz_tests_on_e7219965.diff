@@ -1,0 +1,198 @@
+diff --git a/tests/v70lenfuzz/g_lenfuzz.gd b/tests/v70lenfuzz/g_lenfuzz.gd
+new file mode 100644
+index 00000000..6289e1ba
+--- /dev/null
++++ b/tests/v70lenfuzz/g_lenfuzz.gd
+@@ -0,0 +1,172 @@
++extends SceneTree
++## A6 NET ROUND 5 (QUEUE_NEXT refill 11, Claude2 cloud, 14 Dec 2026): malformed-length sweep of the host's seat / strike / buy / respawn handlers.
++## Test code only. One process; the REAL handlers are fed (stand-in game / session / vehicle as in tests/v70netauth2):
++##   LF1 seat     vehnet._on_packet T_VSEAT 30 (rq u32, row u16, op u8, role utf8, at 3 f32) -> vehnet.seats
++##   LF2 strike   survnet._host_strike (kind utf8, at 3 f32) -> survnet stats strike_ok + strike_refused (reached the strike node)
++##   LF3 buy      world._on_packet T_ORDER 22 (id u32, squad utf8, kind utf8 "REQBUY#hog", at 3 f32) -> world.orders_q
++##   LF4 respawn  world._on_packet T_RESPAWN 45 (seq u32, pos 3 f32, yaw f32) -> respawnsync stats applied + refused
++## Each valid packet is sent once (must act once), then cut at EVERY byte length 0..n-1 (must act 0 times), then padded with 1, 7 and 300 junk
++## bytes (must act once each: a newer build may append fields), then every utf8 length field is made to lie (n+1, n+1000, 2^31-1, 2^32-1:
++## must act 0 times). run.sh also fails on any SCRIPT ERROR the sweep causes. Y7 (FF3 thread) owns the random whole-protocol fuzz; this is not that.
++## Red (-- red): the same sweep against a gauge-local copy of _host_strike WITHOUT its `ok` check: LF2r must FAIL (the sweep sees cut packets act).
++## Verdict "LENFUZZ PASS|FAIL bad=<n>". Fiction: a video game.
++const W := "res://fps/v67/net/world.gd"
++const VN := "res://fps/v67/vehnet/vehnet.gd"
++const SN := "res://fps/v68/survnet/survnet.gd"
++const STRIKE := "res://fps/v69/strike/node.gd"
++const RS := "res://fps/v70/respawnsync/respawnsync.gd"
++const SSTUB := "extends Node\nvar out: Array = []\nvar roster := {1: {\"name\": \"H\"}, 2: {\"name\": \"J\"}}\nvar my_id := 1\nvar is_started := true\nvar wide := {}\nvar connected := true\nfunc send(to, bytes, ch, rel):\n\tout.append([to, bytes, rel])\n\treturn true\nfunc rtt_ms(p := 1):\n\treturn 50.0\nfunc max_players_cap():\n\treturn 6\n"
++const GAME := "extends Node3D\nvar player\nvar soldiers\nvar possession = null\nvar vehicles: Array = []\nvar aircraft: Array = []\nvar fx = null\n"
++const VEH := "extends Node3D\nvar occupied := false\n"
++const PLAYER := "extends CharacterBody3D\nvar eye := Node3D.new()\nvar crouched := false\nfunc _init():\n\tadd_child(eye)\n"
++## the red: _host_strike with the `if not r0.ok: return` line taken out (counts what it would have acted on)
++const BADSTRIKE := "extends RefCounted\nconst SafeBuf := preload(\"res://fps/v67/net/safe_buf.gd\")\nvar acted := 0\nfunc host_strike(from: int, b: StreamPeerBuffer) -> void:\n\tvar r0 = SafeBuf.new(b)\n\tvar k: String = r0.utf8(64)\n\tvar at: Vector3 = r0.v3_f32()\n\tacted += 1\n"
++var bad := 0
++var red := false
++
++
++func _initialize() -> void:
++	red = "red" in OS.get_cmdline_user_args()
++	OS.set_environment("REACH_NET_V67", "host")
++	for s in ["ORDERRATE", "VIEWCAP", "STRIKERANGE", "STRIKEPAY", "RESPAWNAUTH"]:
++		OS.set_environment("REACH_%s_V70" % s, "off")   # rate / range / pay / death gates would refuse the repeats; this gauge is about parsing only
++	OS.set_environment("REACH_RESPAWNSYNC_V70", "on")
++	_go.call_deferred()
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("LENFUZZ %-12s %s  %s" % [n, "ok  " if ok else "FAIL", what])
++
++
++func _mk(src: String):
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g.new()
++
++
++func _buf(bytes: PackedByteArray, skip: int) -> StreamPeerBuffer:   # as session._pump_packets hands it on: positioned after `skip` header bytes
++	var b := StreamPeerBuffer.new()
++	b.data_array = bytes
++	b.seek(mini(skip, bytes.size()))
++	return b
++
++
++## the byte offsets of every utf8 length field in a packet built by `fields` (each ["u8"|"u16"|"u32"|"f32"|"s", value])
++func _build(head: Array, fields: Array) -> Dictionary:
++	var b := StreamPeerBuffer.new()
++	for h in head:
++		b.put_u8(int(h))
++	var slots := []
++	for f in fields:
++		match String(f[0]):
++			"u8": b.put_u8(int(f[1]))
++			"u16": b.put_u16(int(f[1]))
++			"u32": b.put_u32(int(f[1]))
++			"f32": b.put_float(float(f[1]))
++			"s":
++				slots.append([b.get_position(), String(f[1]).to_utf8_buffer().size()])
++				b.put_utf8_string(String(f[1]))
++	return {"bytes": b.data_array, "slots": slots}
++
++
++## sweep: act(bytes) feeds one packet with fresh state and returns how many times the handler acted on it
++func _sweep(row: String, pk: Dictionary, head_n: int, act: Callable) -> void:
++	var bytes: PackedByteArray = pk.bytes
++	var whole: int = act.call(bytes)
++	var cut_acts := 0
++	var cut_bad := []
++	for n in range(head_n, bytes.size()):
++		var a: int = act.call(bytes.slice(0, n))
++		if a != 0:
++			cut_acts += a
++			cut_bad.append(n)
++	var pad_ok := 0
++	for extra in [1, 7, 300]:
++		var p := bytes.duplicate()
++		for k in extra:
++			p.append((k * 37 + 11) % 256)
++		pad_ok += 1 if int(act.call(p)) == 1 else 0
++	var lie_acts := 0
++	var lies := 0
++	for sl in pk.slots:
++		for v in [int(sl[1]) + 1, int(sl[1]) + 1000, 2147483647, 4294967295]:
++			var p := bytes.duplicate()
++			p.encode_u32(int(sl[0]), v)
++			lies += 1
++			lie_acts += int(act.call(p))
++	_row(row, whole == 1 and cut_acts == 0 and pad_ok == 3 and lie_acts == 0,
++		"%d B: whole acted %d; %d cuts acted %d%s; 3 pads acted on %d; %d lying string lengths acted %d" % [bytes.size(), whole, bytes.size() - head_n, cut_acts,
++		(" (at lengths %s)" % str(cut_bad.slice(0, 6))) if not cut_bad.is_empty() else "", pad_ok, lies, lie_acts])
++
++
++func _go() -> void:
++	var game = _mk(GAME)
++	get_root().add_child(game)
++	game.player = _mk(PLAYER)
++	game.add_child(game.player)
++	var hw = load(W).new()
++	hw.role = "host"
++	hw.game = game
++	hw.session = _mk(SSTUB)
++	hw.process_mode = Node.PROCESS_MODE_DISABLED
++	get_root().add_child(hw)
++	var body = _mk(PLAYER)
++	game.add_child(body)
++	hw.remotes = {2: {"name": "J", "net_id": 7, "body": body, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 100.0, "hit_t": [], "frozen": false}}
++	var BOOT = load("res://fps/v67/net/boot.gd")
++	BOOT.world = hw
++	if red:
++		var bs = _mk(BADSTRIKE)
++		var pkr := _build([], [["s", "missile"], ["f32", 10.0], ["f32", 0.0], ["f32", 10.0]])
++		_sweep("LF2r strike", pkr, 0, func(bytes: PackedByteArray) -> int:
++			var a0: int = bs.acted
++			bs.host_strike(2, _buf(bytes, 0))
++			return bs.acted - a0)
++		print("LENFUZZ %s bad=%d red=on" % ["PASS" if bad == 0 else "FAIL", bad])
++		quit(0 if bad == 0 else 1)
++		return
++	# ---- LF1 seat (vehnet T_VSEAT 30)
++	var vn = load(VN).new()
++	vn.game = game
++	vn.session = hw.session
++	var veh = _mk(VEH)
++	game.add_child(veh)
++	vn.list = [veh]
++	var pk1 := _build([30], [["u32", 77], ["u16", 0], ["u8", 1], ["s", "driver"], ["f32", 0.0], ["f32", 0.0], ["f32", 0.0]])
++	_sweep("LF1 seat", pk1, 1, func(bytes: PackedByteArray) -> int:
++		vn.seats.clear()
++		vn.drive.clear()
++		veh.occupied = false
++		vn._on_packet(2, 30, _buf(bytes, 1))
++		return 1 if vn.seats.has(0) else 0)
++	# ---- LF2 strike (survnet OP_STRIKE body)
++	var sn = load(SN).new()
++	sn.game = game
++	var stn = load(STRIKE).new()
++	stn.name = "StrikeV69"
++	stn.game = game
++	game.add_child(stn)
++	var pk2 := _build([], [["s", "missile"], ["f32", 10.0], ["f32", 0.0], ["f32", 10.0]])
++	_sweep("LF2 strike", pk2, 0, func(bytes: PackedByteArray) -> int:
++		var a0: int = int(sn.stats.get("strike_ok", 0)) + int(sn.stats.get("strike_refused", 0))
++		stn._net_cool.clear()
++		sn._host_strike(2, _buf(bytes, 0))
++		return int(sn.stats.get("strike_ok", 0)) + int(sn.stats.get("strike_refused", 0)) - a0)
++	# ---- LF3 buy (world T_ORDER 22, REQBUY)
++	var pk3 := _build([22], [["u32", 5], ["s", ""], ["s", "REQBUY#hog"], ["f32", 0.0], ["f32", 0.0], ["f32", 0.0]])
++	_sweep("LF3 buy", pk3, 1, func(bytes: PackedByteArray) -> int:
++		hw.orders_q.clear()
++		hw._on_packet(2, 22, _buf(bytes, 1))
++		return (hw.orders_q as Array).size())
++	# ---- LF4 respawn (world T_RESPAWN 45)
++	var RSS = load(RS)
++	var pk4 := _build([45], [["u32", 3], ["f32", 0.0], ["f32", 0.0], ["f32", 0.0], ["f32", 0.5]])
++	_sweep("LF4 respawn", pk4, 1, func(bytes: PackedByteArray) -> int:
++		var a0: int = int(RSS.stats.applied) + int(RSS.stats.refused)
++		hw._on_packet(2, 45, _buf(bytes, 1))
++		return int(RSS.stats.applied) + int(RSS.stats.refused) - a0)
++	print("LENFUZZ %s bad=%d red=off" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)
+diff --git a/tests/v70lenfuzz/run.sh b/tests/v70lenfuzz/run.sh
+new file mode 100755
+index 00000000..0f2d7c4e
+--- /dev/null
++++ b/tests/v70lenfuzz/run.sh
+@@ -0,0 +1,14 @@
++#!/usr/bin/env bash
++# A6 LENFUZZ: ON must print LENFUZZ PASS with 0 SCRIPT ERROR; the red (-- red: a copy of _host_strike without its ok check) must FAIL. GODOT=path.
++# Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++G="${GODOT:-godot}"
++out=$("$G" --headless --path . -s res://tests/v70lenfuzz/g_lenfuzz.gd 2>&1); on=$?
++echo "$out" | grep '^LENFUZZ '
++errs=$(echo "$out" | grep -c 'SCRIPT ERROR')
++echo "LENFUZZ script errors: $errs"
++rout=$("$G" --headless --path . -s res://tests/v70lenfuzz/g_lenfuzz.gd -- red 2>&1); rc=$?
++echo "$rout" | grep '^LENFUZZ '
++[ "$on" = 0 ] && [ "$errs" = 0 ] && [ "$rc" != 0 ] && { echo "LENFUZZ GAUGE GREEN"; exit 0; }
++echo "LENFUZZ GAUGE RED (on rc $on, errors $errs, red rc $rc)"; exit 1

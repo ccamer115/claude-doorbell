@@ -1,0 +1,1 @@
+DONE 21:23Z: squadreturn_v70 ON on e7219965+v3 (diff 139a12a4). Gauge 3/3 PASS, red R2 FAIL (squad 5.8 km off), goldens 6/6 same, swreg GREEN. PLAY_SAFE: set REACH_SQUADRETURN_V70=off. Costa's call pending: flip the data flag to say no.

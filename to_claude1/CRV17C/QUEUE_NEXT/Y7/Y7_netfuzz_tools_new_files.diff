@@ -1,0 +1,143 @@
+diff --git a/tests/v70netfuzz/fz_run.sh b/tests/v70netfuzz/fz_run.sh
+new file mode 100755
+index 0000000..3e780ab
+--- /dev/null
++++ b/tests/v70netfuzz/fz_run.sh
+@@ -0,0 +1,24 @@
++#!/usr/bin/env bash
++# fz_run.sh <tag> <port> [KEY=VAL ...]: Y7 net fuzz. Host (pair soak host) + one fuzzing joiner (fz_soak.gd, plan rifle,fuzz,rifle,chat,rifle,rifle).
++# Host log keeps SCRIPT ERROR lines with their GDScript backtrace (logs/fz_<tag>/host.txt); fz_sum.py tables them by script line. GODOT=path.
++# Extra KEY=VAL go to both processes (e.g. a switch =off for a red). Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++tag="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"; O=logs/fz_$tag; rm -rf $O; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++F='^PS|SCRIPT ERROR|^ +at: |^ +\[[0-9]+\] |GDScript backtrace|^NET host|^VEHNET host|^NETAUTH|^NETRED|^SURVNET host|^LANVEH'
++( export PS_ROLE=host REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host PS_FIGHT_S=${FZ_FIGHT_S:-420}
++  exec timeout 1500 "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" > $O/host.txt &
++for i in $(seq 1 900); do grep -q "PSH loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++( export PS_ROLE=B REACH_SETTINGS_DIR=$sd/f REACH_SAVES_ROOT_V53=$sd/fs REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port REACH_NET_NAME_V67=Fuzz PS_PLAN=${FZ_PLAN:-rifle,fuzz,rifle,chat,rifle,rifle}
++  exec timeout 1500 "$G" --headless --path . --script res://tests/v70netfuzz/fz_soak.gd ) 2>&1 | grep -a -E --line-buffered '^PS|SCRIPT ERROR' > $O/fuzz.txt &
++for i in $(seq 1 1500); do grep -q "PSH SUM" $O/host.txt 2>/dev/null && break; sleep 1; done
++sleep 10
++for p in $(pgrep -f "ps_soak.gd|fz_soak.gd"); do grep -qa "REACH_NET_PORT_V67=$port" /proc/$p/environ 2>/dev/null && kill $p; done
++grep -h "SUM\|FUZZ" $O/*.txt | cut -c1-300
+diff --git a/tests/v70netfuzz/fz_soak.gd b/tests/v70netfuzz/fz_soak.gd
+new file mode 100644
+index 0000000..3689d17
+--- /dev/null
++++ b/tests/v70netfuzz/fz_soak.gd
+@@ -0,0 +1,71 @@
++extends "res://tests/v70pairsoak/ps_soak.gd"
++## Y7 NET ROUND 4 fuzz (Claude2 cloud, 14 Dec 2026). Test code only. Fiction: a video game.
++## A REAL joiner (the pair soak's joiner, real ENet, real host) adds a plan step "fuzz": for FZ_S seconds (default 90) it sends FZ_RATE
++## (default 120) packets a second to the host through its own session.send, reliable and unreliable alternating. Every packet type id
++## 0..FZ_TMAX (default 63) and every T_SURV op 0..31 get: empty bodies, random field streams of extreme values (u8/u16/u32 at 0 / max,
++## f32 NaN / +-INF / +-1e30, strings with lying lengths up to 2^32-1), and truncations. Seeded (FZ_SEED, default 7) so a run repeats.
++## The host (fz_run.sh) logs every SCRIPT ERROR with its GDScript backtrace; a crash or a frozen host is a FAIL.
++var fz_rng := RandomNumberGenerator.new()
++var fz_sent := {}
++
++func _fz_field(b: StreamPeerBuffer) -> void:
++	match fz_rng.randi_range(0, 6):
++		0: b.put_u8([0, 1, 127, 128, 255, fz_rng.randi_range(0, 255)][fz_rng.randi_range(0, 5)])
++		1: b.put_u16([0, 1, 255, 32767, 65535, fz_rng.randi_range(0, 65535)][fz_rng.randi_range(0, 5)])
++		2: b.put_u32([0, 1, 0x7FFFFFFF, 0xFFFFFFFF, fz_rng.randi()][fz_rng.randi_range(0, 4)])
++		3, 4: b.put_float([NAN, INF, -INF, 1e30, -1e30, 0.0, -0.0, fz_rng.randf_range(-5000, 5000)][fz_rng.randi_range(0, 7)])
++		5:
++			var n := fz_rng.randi_range(0, 40)
++			var lie: int = [n, n, 0xFFFFFFFF, 0x7FFFFFFF, n + 1000][fz_rng.randi_range(0, 4)]
++			b.put_u32(lie)
++			for i in n:
++				b.put_u8(fz_rng.randi_range(32, 126))
++		6:
++			for i in fz_rng.randi_range(1, 64):
++				b.put_u8(fz_rng.randi_range(0, 255))
++
++func _fz_packet(t: int, op: int) -> PackedByteArray:
++	var b := StreamPeerBuffer.new()
++	b.put_u8(t)
++	if op >= 0:
++		b.put_u8(op)
++	var mode := fz_rng.randi_range(0, 9)
++	if mode > 0:
++		for i in fz_rng.randi_range(1, 14):
++			_fz_field(b)
++	var a: PackedByteArray = b.data_array
++	if mode >= 8 and a.size() > 2:   # truncated
++		a = a.slice(0, fz_rng.randi_range(1, a.size() - 1))
++	return a
++
++func _do_fuzz() -> void:
++	fz_rng.seed = int(OS.get_environment("FZ_SEED")) if OS.get_environment("FZ_SEED") != "" else 7
++	var dur := float(OS.get_environment("FZ_S")) if OS.get_environment("FZ_S") != "" else 90.0
++	var rate := int(OS.get_environment("FZ_RATE")) if OS.get_environment("FZ_RATE") != "" else 120
++	var tmax := int(OS.get_environment("FZ_TMAX")) if OS.get_environment("FZ_TMAX") != "" else 63
++	var tsurv: int = load("res://fps/v68/survnet/survnet.gd").T_SURV
++	var skip := OS.get_environment("FZ_SKIP").split(",", false)
++	var t0 := Time.get_ticks_msec()
++	var k := 0
++	print("%s FUZZ start: %.0f s, %d/s, types 0..%d, T_SURV %d ops 0..31, seed %d, skip %s" % [tag, dur, rate, tmax, tsurv, fz_rng.seed, str(skip)])
++	while Time.get_ticks_msec() - t0 < int(dur * 1000.0):
++		var per := maxi(1, rate / 30)
++		for j in per:
++			var t := fz_rng.randi_range(0, tmax)
++			var op := -1
++			if fz_rng.randi_range(0, 3) == 0:
++				t = tsurv
++				op = fz_rng.randi_range(0, 31)
++			if str(t) in skip:
++				continue
++			var key := "%d" % t if op < 0 else "%d.%d" % [t, op]
++			var ok: bool = B.session.send(1, _fz_packet(t, op), k % 3, k % 2 == 0)
++			fz_sent[key] = int(fz_sent.get(key, 0)) + (1 if ok else 0)
++			k += 1
++		await process_frame
++		if B.session == null or not B.session.connected:
++			print("%s FUZZ link lost after %d packets" % [tag, k])
++			c("fuzz_link_lost")
++			break
++	print("%s FUZZ done: %d packets, %d kinds, connected %s" % [tag, k, fz_sent.size(), str(B.session != null and B.session.connected)])
++	c("fuzz_done")
+diff --git a/tests/v70netfuzz/fz_sum.py b/tests/v70netfuzz/fz_sum.py
+new file mode 100644
+index 0000000..ca0781e
+--- /dev/null
++++ b/tests/v70netfuzz/fz_sum.py
+@@ -0,0 +1,30 @@
++#!/usr/bin/env python3
++"""fz_sum.py <host.txt> [<control host.txt>]: SCRIPT ERRORs by message + top frame (first frame in a net file if any); with a control, only new keys. Test tool."""
++import re, sys, collections
++NET = ("/net/", "vehnet", "survnet", "gearnet", "lanveh", "netauth", "netred", "respawn", "killcredit", "killfeed", "seat", "heldtoken", "tokenkick", "opseq", "cmdbudget", "lanbind")
++def table(p):
++    c = collections.Counter(); ex = {}
++    lines = open(p, errors="replace").read().splitlines()
++    i = 0
++    while i < len(lines):
++        if "SCRIPT ERROR" in lines[i]:
++            msg = lines[i].split("SCRIPT ERROR:", 1)[1].strip()[:110]
++            frames = []
++            j = i + 1
++            while j < len(lines) and j < i + 14 and "SCRIPT ERROR" not in lines[j]:
++                m = re.search(r"\[\d+\] (\S+) \((res://[^)]+)\)", lines[j])
++                if m: frames.append("%s %s" % (m.group(1), m.group(2)))
++                j += 1
++            top = next((f for f in frames if any(n in f for n in NET)), frames[0] if frames else "?")
++            k = msg + " @ " + top
++            c[k] += 1; ex.setdefault(k, frames[:4])
++            i = j
++        else:
++            i += 1
++    return c, ex
++a, ex = table(sys.argv[1])
++b = table(sys.argv[2])[0] if len(sys.argv) > 2 else collections.Counter()
++for k, n in a.most_common():
++    if k in b: continue
++    print("%6d  %s" % (n, k))
++    for f in ex[k][:4]: print("          " + f)

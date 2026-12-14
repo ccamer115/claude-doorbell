@@ -1,0 +1,159 @@
+diff --git a/client/diagnostics/recorder.gd b/client/diagnostics/recorder.gd
+index f109b1cd..829c4a50 100644
+--- a/client/diagnostics/recorder.gd
++++ b/client/diagnostics/recorder.gd
+@@ -152,10 +152,10 @@ func open(p: String = HEARTBEAT) -> bool:
+ 		return false
+ 	armed = true
+ 	_live = self
+-	write_line("OPEN  %s  godot=%s  pid=%d  died_last_run=%s" % [
++	write_line("OPEN  %s  godot=%s  pid=%d  died_last_run=%s%s" % [
+ 		Time.get_datetime_string_from_system(),
+ 		Engine.get_version_info().get("string", "?"),
+-		OS.get_process_id(), str(last_run_died)])
++		OS.get_process_id(), str(last_run_died), utc_tail()])   # V70 RECUTC: + "  utc=<UTC>Z  tz_bias_min=<n>" (off: nothing)
+ 	return true
+ 
+ 
+@@ -345,6 +345,26 @@ static func note(s: String) -> void:
+ ## The breadcrumb ring plus a state snapshot, as JSON, named by the second it
+ ## died in. Everything is wrapped so a half-torn-down engine cannot turn a
+ ## crash report into a second crash.
++## V70 RECUTC (recutc_v70; Gemini CRV-03 area 14 "local-only timestamps (utc=false)"). Every recorder stamp is the PC's local clock with no zone,
++## so a crash file from a friend in another zone, or a run across a DST change, can't be lined up with the host's log or the build time.
++## ON: the OPEN line ends "  utc=<YYYY-MM-DDTHH:MM:SS>Z  tz_bias_min=<local minus UTC>" (one per session: every later local stamp converts)
++## and the crash JSON gets "when_utc" and "tz_bias_min". Local stamps, HB lines and file names stay as they were (parsers unchanged).
++## Switch: fps/v70/recutc/recutc.gd (data/v70/recutc.json, ON; env REACH_RECUTC_V70=on|off wins). PLAY_SAFE: set "REACH_RECUTC_V70=off". Gauge tests/v70recutc/g_recutc.gd.
++static func recutc_on() -> bool:
++	return bool(load("res://fps/v70/recutc/recutc.gd").on())   # reader in fps/ (playsafe_gate scans fps/)
++
++
++static func utc_fields() -> Dictionary:
++	if not recutc_on():
++		return {}
++	return {"when_utc": Time.get_datetime_string_from_system(true) + "Z", "tz_bias_min": int(Time.get_time_zone_from_system().get("bias", 0))}
++
++
++static func utc_tail() -> String:
++	var f := utc_fields()
++	return "" if f.is_empty() else "  utc=%s  tz_bias_min=%d" % [String(f.when_utc), int(f.tz_bias_min)]
++
++
+ func crash_dump(why: String) -> String:
+ 	var stamp: String = Time.get_datetime_string_from_system().replace(":", "-")
+ 	var p: String = "%s/crash_%s.json" % [DIR, stamp]
+@@ -353,6 +373,7 @@ func crash_dump(why: String) -> String:
+ 		"frames": frames, "last_heartbeat": last_line,
+ 		"trail": trail(),
+ 	}
++	snap.merge(utc_fields())   # V70 RECUTC: "when_utc" + "tz_bias_min" (off: none)
+ 	# The snapshot proper: the smallest set of numbers that lets
+ 	# `tools/headless_battle.gd` run the same thing again.
+ 	var sim = host.view() if host != null else null
+diff --git a/data/v70/recutc.json b/data/v70/recutc.json
+new file mode 100644
+index 00000000..0cfdd3f9
+--- /dev/null
++++ b/data/v70/recutc.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 RECUTC (Claude2 cloud, 14 Dec 2026 ~21:30Z, refill 11 A8; Gemini CRV-03 area 14 'local-only timestamps (utc=false)'): the flight recorder's OPEN line carries the UTC time and the zone bias once per session, and the crash JSON carries when_utc + tz_bias_min, so logs from different PCs and zones line up. Local stamps, heartbeat lines and file names are unchanged. Reader fps/v70/recutc/recutc.gd on(), used by client/diagnostics/recorder.gd. DEFAULT ON. PLAY_SAFE: set REACH_RECUTC_V70=off. Gauge tests/v70recutc/g_recutc.gd (red: REACH_RECUTC_V70=off). Fiction: a video game.",
++ "flags": {
++  "recutc_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c547fdde..65e4a479 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -5307,6 +5307,17 @@
+     "data/v64/feel/feel.json"
+    ]
+   },
++  "recutc_v70": {
++   "owner": "Claude2 (cloud, refill 11 A8)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/recutc.json",
++    "fps/v70/recutc/recutc.gd",
++    "client/diagnostics/recorder.gd"
++   ]
++  },
+   "remotewatch_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+diff --git a/fps/v70/recutc/recutc.gd b/fps/v70/recutc/recutc.gd
+new file mode 100644
+index 00000000..bc09ff75
+--- /dev/null
++++ b/fps/v70/recutc/recutc.gd
+@@ -0,0 +1,16 @@
++## V70 RECUTC switch reader (recutc_v70; Gemini CRV-03 area 14 "local-only timestamps (utc=false)"). Used by client/diagnostics/recorder.gd. Fiction: a video game.
++## data/v70/recutc.json flags.recutc_v70 (ON); env REACH_RECUTC_V70=on|off wins (read on every call). PLAY_SAFE: set "REACH_RECUTC_V70=off".
++extends RefCounted
++
++const PATH := "res://data/v70/recutc.json"
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_RECUTC_V70").strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	var t := FileAccess.get_file_as_string(PATH) if FileAccess.file_exists(PATH) else ""
++	var d = JSON.parse_string(t) if t != "" else null
++	return d is Dictionary and bool(((d as Dictionary).get("flags", {}) as Dictionary).get("recutc_v70", false))
+diff --git a/tests/v70recutc/g_recutc.gd b/tests/v70recutc/g_recutc.gd
+new file mode 100644
+index 00000000..b526fdb1
+--- /dev/null
++++ b/tests/v70recutc/g_recutc.gd
+@@ -0,0 +1,45 @@
++## V70 RECUTC gauge (recutc_v70): the flight recorder's OPEN line and crash JSON carry UTC + the zone bias. Fiction: a video game.
++## Drives the REAL FlightRecorder (client/diagnostics/recorder.gd): open() a heartbeat file under user://logs, read its OPEN line back, then crash_dump().
++##   RU-OPEN   OPEN line ends "utc=<YYYY-MM-DDTHH:MM:SS>Z  tz_bias_min=<n>", and that UTC is within 5 s of now (UTC).
++##   RU-CRASH  the crash JSON has when_utc (same form, within 5 s) and tz_bias_min (an int); "when" (local) is still there.
++##   RU-LOCAL  the OPEN line still starts "OPEN  <local stamp>" (parsers unchanged).
++## Run: godot --headless --path . -s res://tests/v70recutc/g_recutc.gd   Red: REACH_RECUTC_V70=off -> RU-OPEN and RU-CRASH FAIL.
++## Verdict "RECUTC PASS|FAIL bad=<n>", exit code = verdict.
++extends SceneTree
++
++var bad := 0
++
++func chk(n: String, ok: bool, msg: String) -> void:
++	print("%s: %s (%s)" % [n, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		bad += 1
++
++func _near_now(stamp: String) -> bool:
++	var rx := RegEx.create_from_string("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$")
++	if rx.search(stamp) == null:
++		return false
++	return absi(int(Time.get_unix_time_from_datetime_string(stamp)) - int(Time.get_unix_time_from_system())) <= 5
++
++func _initialize() -> void:
++	var path := "user://logs/recutc_gauge_hb.txt"
++	var r = load("res://client/diagnostics/recorder.gd").new()
++	root.add_child(r)
++	var ok_open: bool = r.open(path)
++
++	var txt := FileAccess.get_file_as_string(path)
++	var open_line := ""
++	for ln in txt.split("\n"):
++		if ln.begins_with("OPEN"):
++			open_line = ln
++	var m := RegEx.create_from_string("utc=(\\S+)Z  tz_bias_min=(-?\\d+)$").search(open_line)
++	chk("RU-OPEN", ok_open and m != null and _near_now(m.get_string(1)), "open %s, line '%s'" % [str(ok_open), open_line])
++	chk("RU-LOCAL", open_line.begins_with("OPEN  ") and RegEx.create_from_string("^OPEN  \\d{4}-\\d{2}-\\d{2}T").search(open_line) != null, open_line.substr(0, 30))
++	var cp: String = r.crash_dump("recutc gauge")
++	var j = JSON.parse_string(FileAccess.get_file_as_string(cp)) if cp != "" and FileAccess.file_exists(cp) else null
++	var wu := String((j as Dictionary).get("when_utc", "")) if j is Dictionary else ""
++	chk("RU-CRASH", j is Dictionary and wu.ends_with("Z") and _near_now(wu.trim_suffix("Z")) and (j as Dictionary).has("tz_bias_min") and (j as Dictionary).has("when"),
++		"file %s, when_utc '%s', tz_bias_min %s" % [cp, wu, str((j as Dictionary).get("tz_bias_min")) if j is Dictionary else "-"])
++	if cp != "" and FileAccess.file_exists(cp):
++		DirAccess.remove_absolute(ProjectSettings.globalize_path(cp))
++	print("RECUTC %s bad=%d recutc_v70=%s" % ["PASS" if bad == 0 else "FAIL", bad, str(r.recutc_on())])
++	quit(0 if bad == 0 else 1)
