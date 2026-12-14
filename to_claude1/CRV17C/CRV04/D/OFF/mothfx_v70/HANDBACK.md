@@ -1,0 +1,11 @@
+# mothfx_v70: OFF -> ON in data (2026-12-14T14:40Z, Claude2 cloud, OFF backlog)
+- What it does (Costa's G19 note n58): the Moth (banshee) gets its own engine plume, 3.0 x 0.7 m with the Covenant engine card and boost cap 1.6. Before, it got the generic 12 x 2.2 m UNSC plume, about 31 m boosted on a 5 m craft. Other craft are unchanged.
+- Why it was OFF: "frame cost not timed". The change can only shrink the plume (less additive overdraw) and adds one dictionary lookup per engine per frame. The R2L cloud count was about 3,300 calls/s with the firebase idle, every one a cached lookup.
+- Diff mothfx_v70_ON_on_fec5a422.diff: data/v70/mothfx.json only (flag true + doc line). It applies on fec5a422.
+- PLAY_SAFE: set "REACH_MOTHFX_V70=off". **This line is MISSING from the newest full bat (R2B MONDAYSTACK2+36), so add it.**
+- Probe tests/v70mothfx/probe_mothfx.gd (desert survival, real plumes), env unset so it reads the data:
+  - switch true; MF-SIZE, MF-BOOST, MF-TEX and MF-OTHER all PASS (MOTHFXPROBE PASS).
+- Red (REACH_MOTHFX_V70=off): FAIL on MF-TEX (unsc_engine card).
+  - Honest gap: in the cloud the Moth never gets past burn 0.20 (no real flight to top speed), so the plume is 2.4 m off vs 0.6 m on. That is under the 3.5 m SIZE line both ways, so the SIZE and BOOST reds were MISSED here.
+  - PC row owed: the same probe on the PC, where the Moth reaches top speed and boost. Its red must fail SIZE (12 m) and BOOST (about 31 m).
+- Also owed: the PC before/after frame row (expected to go down or stay equal).

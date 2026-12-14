@@ -1,0 +1,1 @@
+2026-12-14T14:37Z DONE hudpolish_v70 ON: 8 HUD fixes (2 of the R3_14 list dropped: stretch already scales lines); gauge 8/8 PASS, red FAIL 8; unit_hudimp PASS; stills before/after; PLAY_SAFE REACH_HUDPOLISH_V70=off

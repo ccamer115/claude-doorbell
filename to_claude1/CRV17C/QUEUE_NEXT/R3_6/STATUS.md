@@ -1,0 +1,1 @@
+2026-12-14T14:29Z DONE R3_6: token bucket (6 copies) + joiner seat read (2 copies) folded into fps/v70/tokenbucket + fps/v70/netseat; 7 gauges identical, planted faults red; reader boilerplate (~80 files) reported, fold proposed post-demo

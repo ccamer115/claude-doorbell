@@ -1,0 +1,2 @@
+- 14:03Z HAWK: hawkfloat_v70 DONE on fec5a422, ON in data, 11/11 green, red REACH_HAWKFLOAT_V70=off fails 5/5 float rows; J30 flip diff separate (hawkfix all fixed-wing + mothfx ON), gauges green; boot_world moves (declare); laptop timing owed. HAWK/handback.md
+2026-12-14T14:27Z HAWK add-on: SWREG_hawkfloat_entry_on_fec5a422.diff registers hawkfloat_v70 in data/v70/swreg.json (was missing; apply with the HAWKFLOAT diff)

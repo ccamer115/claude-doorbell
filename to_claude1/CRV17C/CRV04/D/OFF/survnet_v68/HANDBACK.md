@@ -1,0 +1,10 @@
+# vehnet_v67 + survnet_v68: ON in data (one diff for both). 2026-12-14T14:44Z (date -u), Claude2 cloud thread "Clear red items"
+- What they are: vehicles over LAN (vehnet, message types 28-36 + 44/46) and the survival run over LAN (survnet, type 37). They were OFF in data. The only LAN bat (tools/buildloop/bats_lan/SURVIVAL_JOIN.bat) turns both on by env, so every real LAN game already ran them ON. A LAN game started without those two env lines silently had no vehicle or survival sync.
+- Why ON is safe in single player: every path needs the net to be live. vehnet.attach needs L.on() (REACH_NET_V67=host|join); the static entry points need the attached node or _joiner_live(); survnet.on() = flag and L.on() and vehnet.on(); proto() only matters on the wire. Proof: golden dumps boot_world, wave_schedule, damage_table and flight_tape are IDENTICAL to fec5a422 with them OFF (cloud A/B).
+- Gauge: tests/v70offrows/lanflags.sh <label> <port>. It runs the real-ENet LAN pair from the R7 pad buy (tests/v70padbuy/pb.gd, CRV17C/RED/R7/padbuy diff) with the bat's env MINUS its REACH_VEHNET_V67 / REACH_SURVNET_V68 lines, so the data alone carries them.
+  - ON: 3/3 PASS. Host makes the Scorpion on pad D-L2 (0.0 m), the joiner's copy is 0.0 m off, and the joiner is seated (logs/lanflags_on.txt; "VEHNET on ... proto 4" on both sides).
+  - Red (lanflags.sh ... red = REACH_VEHNET_V67=off REACH_SURVNET_V68=off): 0/3 FAIL, "no Scorpion made" (logs/lanflags_red.txt).
+- PLAY_SAFE: set "REACH_VEHNET_V67=off" and set "REACH_SURVNET_V68=off". PLAY_SAFE is single player, where both are inert anyway. SURVIVAL_JOIN.bat keeps its =on lines (harmless, and they keep older builds right).
+- Register: data/v70/swreg.json default false -> true for both (4 lines).
+- Diff: vehnet_survnet_ON_on_fec5a422+perfload+net_v67.diff (sha256 3415380b...). Order: fec5a422 -> perfload_v70 (611c3007) -> net_v67 removal -> this one. Files: data/v67/vehnet.json, data/v68/survnet.json, data/v70/swreg.json, tests/v70offrows/lanflags.sh. The gauge also needs pb.gd from RED/R7/padbuy.
+- Owed: none for single player. The LAN rehearsal on PC + laptop already runs with both on via the bat.

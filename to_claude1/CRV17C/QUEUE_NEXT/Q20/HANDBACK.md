@@ -1,4 +1,4 @@
-# Q20 stall / max speed re-tune (Claude2 cloud, 14 Dec ~15:20Z): PROPOSE ONLY, nothing switched. Base main 3b73c817. Fiction: a video game.
+# Q20 stall / max speed re-tune (Claude2 cloud, 14 Dec, finished 13:20Z per date -u): PROPOSE ONLY, nothing switched. Base main 3b73c817. Fiction: a video game.
 
 ## Verdict
 - **The G19 note itself is CLOSED-already-landed.** "Stall about 40, max speed down 15-20" was the Crossbow. The PC landed it as commit 339bba75 (Crossbow: top 162, Shift 212, stalls at 40).

@@ -1,0 +1,954 @@
+diff --git a/data/v70/perfload.json b/data/v70/perfload.json
+new file mode 100644
+index 00000000..4364a7f4
+--- /dev/null
++++ b/data/v70/perfload.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 PERFLOAD (perfload_v70): per-frame load(\"res://...\") calls in 32 files go through fps/v70/perfload/perfload.gd ld(), which loads once and keeps the script. Default ON (behaviour-neutral: goldens 6/6 identical A/B in cloud, 14 Dec); PLAY_SAFE.bat sets REACH_PERFLOAD_V70=off (plain load() every call, as before). Env wins. Fiction: a video game.",
++ "flags": {
++  "perfload_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5da7d212..8ed707c6 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -5631,6 +5631,16 @@
+     "data/v61/perf.json"
+    ]
+   },
++  "perfload_v70": {
++   "owner": "Claude2 (cloud thread Clear red items; R3 per-frame load cache)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/perfload.json",
++    "fps/v70/perfload/perfload.gd"
++   ]
++  },
+   "perid_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+diff --git a/fps/systems/demo.gd b/fps/systems/demo.gd
+index 6cdea926..dc5e8ceb 100644
+--- a/fps/systems/demo.gd
++++ b/fps/systems/demo.gd
+@@ -610,7 +610,7 @@ func _physics_process(dt: float) -> void:
+ 		return
+ 	var cmd := test_command if qa_mode else Inputs.command(false)
+ 	cmd = ExitLatchV66.filter(self,cmd)   # V66 BFFLIGHT (exitlatch_v66, #10): keys held when you left the seat do nothing on foot until let go
+-	if desert_v66 and load("res://fps/v66/desert/tacmap.gd").is_open():
++	if desert_v66 and PerfLoadV70.ld("res://fps/v66/desert/tacmap.gd").is_open():   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 		cmd = {}   # DESERTMAP: the body holds still while the full map is open (the world runs on)
+ 	if not qa_mode and awaiting_release:
+ 		var held := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+@@ -626,19 +626,19 @@ func _physics_process(dt: float) -> void:
+ 		cmd = {}   # V58 SQUAD
+ 	if PointerV59.L.on() and PointerV59.owners.has("esc_menu") and not PointerV59.control_walk:   # V59 ESCMENU: the one Esc menu is open, the world runs on and the body stands (the keys are polled, the menu's eating them does not stop the body)
+ 		cmd = {}
+-	if desert_v66 and load("res://fps/v66/desert/tacmap.gd").is_open():   # CMDLOOP_V67: under the map the body keeps its pose (no auto-crouch), after every gate
+-		cmd = load("res://fps/v67/cmdloop/cmdloop.gd").map_cmd(self)   # CMDLOOP_V67: {} when off (= V66: the map already emptied it)
+-	load("res://fps/v66/c1/deathcam.gd").note(self)
+-	var dying_c1: bool = load("res://fps/v66/c1/deathcam.gd").running(self)   # CLAUDE1 #48: the dead body stands still, the world runs on
++	if desert_v66 and PerfLoadV70.ld("res://fps/v66/desert/tacmap.gd").is_open():   # CMDLOOP_V67: under the map the body keeps its pose (no auto-crouch), after every gate [V70 PERFLOAD: loaded once]
++		cmd = PerfLoadV70.ld("res://fps/v67/cmdloop/cmdloop.gd").map_cmd(self)   # CMDLOOP_V67: {} when off (= V66: the map already emptied it) [V70 PERFLOAD: loaded once]
++	PerfLoadV70.ld("res://fps/v66/c1/deathcam.gd").note(self)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
++	var dying_c1: bool = PerfLoadV70.ld("res://fps/v66/c1/deathcam.gd").running(self)   # CLAUDE1 #48: the dead body stands still, the world runs on [V70 PERFLOAD: loaded once]
+ 	if dying_c1:
+ 		cmd = {}
+-	cmd = load("res://fps/v67/net/boot.gd").cmd(self, cmd)   # NET_V67: held while typing; a joiner sends it to the host, numbered
++	cmd = PerfLoadV70.ld("res://fps/v67/net/boot.gd").cmd(self, cmd)   # NET_V67: held while typing; a joiner sends it to the host, numbered [V70 PERFLOAD: loaded once]
+ 	world.tick(dt)
+ 	vitals.tick(dt)
+ 	ship_systems.tick(dt)
+ 	combat.tick(dt,cmd)
+ 	match possession.mode:
+-		"ON_FOOT" when not dying_c1 and not load("res://fps/v67/net/boot.gd").holds_own_body(self):   # NETFIX (net_v67 joiner only): no tick before the host placed the body
++		"ON_FOOT" when not dying_c1 and not PerfLoadV70.ld("res://fps/v67/net/boot.gd").holds_own_body(self):   # NETFIX (net_v67 joiner only): no tick before the host placed the body [V70 PERFLOAD: loaded once]
+ 			player.tick(dt,cmd)
+ 			if player.landing_speed>11:
+ 				preload("res://fps/combat/damage.gd").player_hit(self, (player.landing_speed-11)*5, "Hard landing", "foot", "fall")   # Step 6f-2
+@@ -647,7 +647,7 @@ func _physics_process(dt: float) -> void:
+ 		if v != null:
+ 			if desert_v66 and _desert_idle_v66(v):
+ 				continue   # DESERTMAP (desertgame_v66): an empty craft or vehicle that has sat still for 1.5 s is not ticked (profiled: an idle Longsword cost 13 ms a tick on the desert's ground, the parked ground rows 7 ms)
+-			if v.kind=="DROPSHIP" and load("res://fps/v67/vehnet/vehnet.gd").holds_body(v):
++			if v.kind=="DROPSHIP" and PerfLoadV70.ld("res://fps/v67/vehnet/vehnet.gd").holds_body(v):   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 				continue   # RB-G6 LAN: vehnet places a remotely piloted craft; its own flight tick must not fight the drive states / snapshots
+ 			if v.kind=="DROPSHIP":
+ 				v.in_space = exterior.is_space(v.global_position)
+@@ -657,7 +657,7 @@ func _physics_process(dt: float) -> void:
+ 	FlipV59.tick(self,dt)   # V59 FEELB1 (flipeject_v59, R-P58-FLIP): a ground vehicle at rest on its side or roof ejects everyone through the one door; a no-op with the switch off
+ 	if possession.seat != null:
+ 		player.global_transform = possession.seat.seat_anchor.global_transform
+-	cmd = load("res://fps/v69/strike/strike.gd").gun_cmd(self, cmd)   # V69 STRIKE (strike_v69): while the designator is raised it reads fire/aim and the gun gets neither (off: cmd as it came)
++	cmd = PerfLoadV70.ld("res://fps/v69/strike/strike.gd").gun_cmd(self, cmd)   # V69 STRIKE (strike_v69): while the designator is raised it reads fire/aim and the gun gets neither (off: cmd as it came) [V70 PERFLOAD: loaded once]
+ 	if rifle != null:
+ 		rifle.tick(dt,cmd if possession.mode=="ON_FOOT" else {},possession.mode=="ON_FOOT" and not dying_c1)
+ 	if audio != null:
+@@ -800,3 +800,4 @@ func _desert_idle_v66(v) -> bool:
+ 		return true
+ 	v.set_meta("desert_still_v66", n + 1)
+ 	return false
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/ui/minimap.gd b/fps/ui/minimap.gd
+index 7e04471b..2dfe0e55 100644
+--- a/fps/ui/minimap.gd
++++ b/fps/ui/minimap.gd
+@@ -43,7 +43,7 @@ func segment(a: Vector2,b: Vector2,color: Color,width := 1.0) -> void:
+ func _process(_dt: float) -> void:
+ 	if game==null:
+ 		return
+-	if DemoDesertV66.active and load("res://sim/v66/desert/loader.gd").flag("desdraw_v66"):   # DESERTMAP (desdraw_v66): the deck map is the Spirit's hangar, wrong on the desert: the small corner map is hidden there; M (expanded) draws the desert's own map (fps/v66/desert/desmap.gd)
++	if DemoDesertV66.active and PerfLoadV70.ld("res://sim/v66/desert/loader.gd").flag("desdraw_v66"):   # DESERTMAP (desdraw_v66): the deck map is the Spirit's hangar, wrong on the desert: the small corner map is hidden there; M (expanded) draws the desert's own map (fps/v66/desert/desmap.gd) [V70 PERFLOAD: loaded once]
+ 		visible = expanded and not game.paused
+ 		if visible:
+ 			var vs := get_viewport_rect().size
+@@ -294,3 +294,4 @@ func draw_space() -> void:
+ 	draw_string(font,Vector2(12,size.y-12),"M · "+("close" if expanded else "map")+"  HOME %.0f m"%p.distance_to(home),HORIZONTAL_ALIGNMENT_LEFT,-1,13,_tc(Color("9fb7c4"),Style.INK_DIM))
+ 	if expanded:
+ 		draw_string(font,Vector2(16,58),"Capital hull bounds · HOME BAY return beacon · 12 × 8 × 12 km flight volume",HORIZONTAL_ALIGNMENT_LEFT,-1,13,_tc(Color("9fb7c4"),Style.INK_DIM))
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v58/arms_v58.gd b/fps/v58/arms_v58.gd
+index 7d672992..6e0b239f 100644
+--- a/fps/v58/arms_v58.gd
++++ b/fps/v58/arms_v58.gd
+@@ -814,7 +814,7 @@ func _menu_open_v59() -> bool:
+ 
+ func _physics_process(dt: float) -> void:
+ 	# V59 SCREENS BEGIN (screens_v59): the weapon strip sits above the ammo chip at every HUD scale (it straddled the chip's border at 3440x1440, HUD scale 1.6)
+-	var screens_key_v61: Array = [label.get_viewport_rect().size, label.text, label.visible] if (label != null and (PerfV61.on() or load("res://fps/v66/desert/demo_desert.gd").active)) else []   # V61 PERF (perf_v61); DESERTMAP 28 Nov: on the desert too (perf_v61 is off in its rows; this block re-measured the font every tick: 13 % of the 190-soldier tick, 15 ms spikes, C++ lane profile)
++	var screens_key_v61: Array = [label.get_viewport_rect().size, label.text, label.visible] if (label != null and (PerfV61.on() or PerfLoadV70.ld("res://fps/v66/desert/demo_desert.gd").active)) else []   # V61 PERF (perf_v61); DESERTMAP 28 Nov: on the desert too (perf_v61 is off in its rows; this block re-measured the font every tick: 13 % of the 190-soldier tick, 15 ms spikes, C++ lane profile) [V70 PERFLOAD: loaded once]
+ 	if label != null and ScreensV59.on() and (screens_key_v61.is_empty() or screens_key_v61 != _screens_key_v61):   # V61 PERF: the strip's place is worked out again only when the window, the text or its showing changed (V60: every physics tick, a font measure per line and six layout writes)
+ 		_screens_key_v61 = screens_key_v61
+ 		var vh: float = label.get_viewport_rect().size.y
+@@ -825,7 +825,7 @@ func _physics_process(dt: float) -> void:
+ 		label.offset_right = -hm
+ 		label.offset_left = -hm - clampf(vw * 0.34, 260.0, 520.0)
+ 		label.offset_bottom = -(hm + 62.0 * hs + 8.0 * hs)
+-		if load("res://fps/v66/seatprompt/seatprompt.gd").on() and load("res://fps/v64/feel/art_fmx01.gd").on():   # V66 HUDFIX: the FMX-01 ammo panel is taller than the V58 chip: the weapon strip sits above it (Costa's laptop playtest 27 Nov: "blocked by the weapon and ammo panel")
++		if PerfLoadV70.ld("res://fps/v66/seatprompt/seatprompt.gd").on() and PerfLoadV70.ld("res://fps/v64/feel/art_fmx01.gd").on():   # V66 HUDFIX: the FMX-01 ammo panel is taller than the V58 chip: the weapon strip sits above it (Costa's laptop playtest 27 Nov: "blocked by the weapon and ammo panel") [V70 PERFLOAD: loaded once]
+ 			label.offset_bottom = -(hm + 112.0 * hs)
+ 		label.offset_top = label.offset_bottom - 140.0
+ 		var fnt: Font = label.get_theme_font("font")
+@@ -927,3 +927,4 @@ func _update_hud() -> void:
+ 	if txt != lasthud:
+ 		lasthud = txt
+ 		label.text = txt
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v59/squadmind/track.gd b/fps/v59/squadmind/track.gd
+index 7b1071a0..ef48b51d 100644
+--- a/fps/v59/squadmind/track.gd
++++ b/fps/v59/squadmind/track.gd
+@@ -101,7 +101,7 @@ func _physics_process(_dt: float) -> void:
+ 					var vp: Vector3 = (v as Node3D).global_position
+ 					var vv: Vector3 = (v as RigidBody3D).linear_velocity
+ 					_f.store_line(JSON.stringify({"tick": tick, "type": "vehx", "pos": [_r(vp.x), _r(vp.z)], "vel": [_r(vv.x), _r(vv.z)]}))
+-		var mind0 = load("res://fps/v59/squadmind/mind.gd").of(d)
++		var mind0 = PerfLoadV70.ld("res://fps/v59/squadmind/mind.gd").of(d)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 		if mind0 != null:
+ 			for ln in mind0.lanes:
+ 				_f.store_line(JSON.stringify({"tick": tick, "type": "veh", "a": [_r(ln.a.x), _r(ln.a.z)], "b": [_r(ln.b.x), _r(ln.b.z)], "hw": _r(float(ln.half_w))}))
+@@ -114,7 +114,7 @@ func _physics_process(_dt: float) -> void:
+ 				if m != null and m.alive:
+ 					alive += 1
+ 			var row := {"tick": tick, "type": "sq", "squad": String(sid), "team": String(sq.team), "alive": alive, "order": order_text(sq)}
+-			var mind = load("res://fps/v59/squadmind/mind.gd").of(d)
++			var mind = PerfLoadV70.ld("res://fps/v59/squadmind/mind.gd").of(d)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 			if mind != null:
+ 				var ml: Dictionary = mind.squad_line(String(sid))
+ 				if not ml.is_empty():
+@@ -331,3 +331,4 @@ func _player_row_v61(tick: int) -> void:
+ 		var vp: Vector3 = (seat as Node3D).global_position
+ 		row["vpos"] = [_r(vp.x), _r(vp.y), _r(vp.z)]      # the vehicle he sits in (the leader the followers trail while he drives)
+ 	_f.store_line(JSON.stringify(row))
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v61/r7/perf_probe.gd b/fps/v61/r7/perf_probe.gd
+index 5b8d2584..f251dc00 100644
+--- a/fps/v61/r7/perf_probe.gd
++++ b/fps/v61/r7/perf_probe.gd
+@@ -18,7 +18,8 @@ func _process(dt: float) -> void:
+ 		n, worst * 1000.0,
+ 		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
+ 		Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME),
+-		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME), cp.x, cp.y, cp.z, load("res://fps/v61/r7/r7.gd").room_at(cp)])
++		Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME), cp.x, cp.y, cp.z, PerfLoadV70.ld("res://fps/v61/r7/r7.gd").room_at(cp)])   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 	acc = 0.0
+ 	worst = 0.0
+ 	n = 0
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/bfflight/doorpilot.gd b/fps/v66/bfflight/doorpilot.gd
+index 16173ed2..b7057025 100644
+--- a/fps/v66/bfflight/doorpilot.gd
++++ b/fps/v66/bfflight/doorpilot.gd
+@@ -83,7 +83,7 @@ func _physics_process(dt: float) -> void:
+ 	if craft == null or not is_instance_valid(craft) or pilot == null or not is_instance_valid(pilot) or not on():
+ 		return
+ 	var seated: bool = (craft as Object).has_meta("doorgun_player_seat_v66")
+-	var SP = load("res://fps/v66/bfflight/squad_pilot.gd")
++	var SP = PerfLoadV70.ld("res://fps/v66/bfflight/squad_pilot.gd")   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 	if trooper != null and not SP.seated(_game(), craft, trooper):   # v14: the Trooper is gone (killed, thrown out): the autopilot lands it
+ 		lost = SP.lost_reason(trooper)
+ 		SP.stats["lost"] = int(SP.stats["lost"]) + 1
+@@ -108,3 +108,4 @@ func _physics_process(dt: float) -> void:
+ 			if not seated or lower_t >= hold_s:
+ 				lower_t = 0.0
+ 				pilot.set_down()
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/bfflight/orbit_pilot.gd b/fps/v66/bfflight/orbit_pilot.gd
+index c08054b5..e255db5b 100644
+--- a/fps/v66/bfflight/orbit_pilot.gd
++++ b/fps/v66/bfflight/orbit_pilot.gd
+@@ -146,7 +146,7 @@ func _physics_process(dt: float) -> void:
+ 	if craft == null or not is_instance_valid(craft) or not on():
+ 		return
+ 	ticks += 1
+-	load("res://fps/v67/stormrun/stormrun.gd").orbit_tick(self)   # V67 C10 STORMRUN v2 (stormrun_v67): home and down before the storm, up again after
++	PerfLoadV70.ld("res://fps/v67/stormrun/stormrun.gd").orbit_tick(self)   # V67 C10 STORMRUN v2 (stormrun_v67): home and down before the storm, up again after [V70 PERFLOAD: loaded once]
+ 	var pos: Vector3 = (craft as Node3D).global_position
+ 	match state:
+ 		"lift", "orbit":
+@@ -191,3 +191,4 @@ func _physics_process(dt: float) -> void:
+ 				craft.flight_state = "parked"
+ 				state = "parked"
+ 				stats["landings"] = int(stats["landings"]) + 1
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/bfflight/walkin_node.gd b/fps/v66/bfflight/walkin_node.gd
+index bc2025e8..3fda1035 100644
+--- a/fps/v66/bfflight/walkin_node.gd
++++ b/fps/v66/bfflight/walkin_node.gd
+@@ -131,7 +131,7 @@ func _physics_process(_dt: float) -> void:
+ 		return
+ 	tick += 1
+ 	if tick == 1 and craft.has_meta("bfwalkin_outer_anchor"):   # bfwalkinpilot_v66: a label the world hung after setup moves in too
+-		load("res://fps/v66/bfflight/walkin.gd").move_sign(craft, craft.get_meta("bfwalkin_outer_anchor"), craft.board_anchor)
++		PerfLoadV70.ld("res://fps/v66/bfflight/walkin.gd").move_sign(craft, craft.get_meta("bfwalkin_outer_anchor"), craft.board_anchor)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 	if tick % 6 == 1:
+ 		var want := ramp_wanted()
+ 		if want != ramp_down:
+@@ -141,3 +141,4 @@ func _physics_process(_dt: float) -> void:
+ 		var near: bool = b.global_position.distance_to((craft as Node3D).global_position) < reach
+ 		var seated: bool = b.collision_layer == 0   # a seated player's body is switched off (infantry set_active(false))
+ 		set_aboard(b, near and not seated and inside(b.global_position))
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/c1/edgereset.gd b/fps/v66/c1/edgereset.gd
+index f0f0a288..4e5a06a4 100644
+--- a/fps/v66/c1/edgereset.gd
++++ b/fps/v66/c1/edgereset.gd
+@@ -55,7 +55,7 @@ func _ready_state(E) -> Dictionary:
+ func _physics_process(dt: float) -> void:
+ 	if game == null or bool(game.get("paused")) or game.get("vitals") == null or game.get("possession") == null or game.get("player") == null:
+ 		return
+-	var E = load("res://fps/v66/vehsweep/edge.gd")
++	var E = PerfLoadV70.ld("res://fps/v66/vehsweep/edge.gd")   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 	if not E.on() or game.get("exterior") == null or game.get("desert_v66") != true:
+ 		return
+ 	var s := _ready_state(E)
+@@ -108,3 +108,4 @@ func _reset(s: Dictionary, E, hud, mgr, died: bool) -> void:
+ 	s.left = E._v("countdown_s", 10.0)
+ 	s.salvo_t = 0.0
+ 	hud.hide_warning()
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/craftw1/aboard.gd b/fps/v66/craftw1/aboard.gd
+index 9c5f8765..085d9556 100644
+--- a/fps/v66/craftw1/aboard.gd
++++ b/fps/v66/craftw1/aboard.gd
+@@ -158,7 +158,7 @@ func _physics_process(_dt: float) -> void:
+ 			set_aboard(b, near and not seated and inside(b.global_position))
+ 	if anim != null:
+ 		var want: bool = String(craft.flight_state) == "parked"
+-		if want and L.hover(String(craft.actor_id)) and load("res://fps/v66/vulghost/loader.gd").flag("vulfix_v66"):   # VULGHOST (vulfix_v66, Costa 28 Nov: "the ramp doesn't come back up"): a hover craft never leaves 'parked' (only plane mode sets flight_state), so the ramp shuts on its gear contact instead: down when landed, up once it lifts off
++		if want and L.hover(String(craft.actor_id)) and PerfLoadV70.ld("res://fps/v66/vulghost/loader.gd").flag("vulfix_v66"):   # VULGHOST (vulfix_v66, Costa 28 Nov: "the ramp doesn't come back up"): a hover craft never leaves 'parked' (only plane mode sets flight_state), so the ramp shuts on its gear contact instead: down when landed, up once it lifts off [V70 PERFLOAD: loaded once]
+ 			want = int(craft.support_count()) >= 2   # (gear rays, live: a parked craft that is not ticked still reads as landed)
+ 		if want != ramp_open:
+ 			ramp_open = want
+@@ -166,3 +166,4 @@ func _physics_process(_dt: float) -> void:
+ 				anim.play(ramp_clip)
+ 			else:
+ 				anim.play_backwards(ramp_clip)
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index 489679e7..61414193 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -663,12 +663,12 @@ func _gash_fog() -> void:
+ func _physics_process(dt: float) -> void:
+ 	if game == null:
+ 		return
+-	load("res://fps/v66/drawmerge/manualinterp.gd").attach(game)   # J-110 L4 (manualinterp_v66): once; nothing with the switch off
++	PerfLoadV70.ld("res://fps/v66/drawmerge/manualinterp.gd").attach(game)   # J-110 L4 (manualinterp_v66): once; nothing with the switch off [V70 PERFLOAD: loaded once]
+ 	rock_t -= dt
+ 	if rock_t <= 0.0:
+ 		rock_t = 2.0
+ 		_rock_bodies()
+-		load("res://fps/v68/shipcoll/shipcoll.gd").sync(game)   # V68 SHIPCOLL (shipcoll_v68): re-check every 2 s (off: nothing)
++		PerfLoadV70.ld("res://fps/v68/shipcoll/shipcoll.gd").sync(game)   # V68 SHIPCOLL (shipcoll_v68): re-check every 2 s (off: nothing) [V70 PERFLOAD: loaded once]
+ 		var pp: Vector3 = game.player.global_position
+ 		var far_m := float(Loader.value("far_vehicle_m", 1500.0))
+ 		for fv in game.vehicles:   # far, empty craft and vehicles are not ticked (demo.gd's idle rule reads this)
+@@ -865,4 +865,4 @@ func _cp_warm() -> void:
+ 	if Loader.flag("crashwarm_v66"):   # crashwarm_v66 (crash lane 29 Nov): the crash manager's caches filled under the load screen (first AirDmg.disable 310 -> 0.1 ms)
+ 		print("CRASHWARM: crash manager warmed in %.1f ms" % float(load("res://fps/v66/crash/mgr.gd").warm(game)))
+ 	print("CPWARM: %d craft stand-ins made and slid once in %.1f ms; %d held out of the physics space, not slid %s" % [n, cp_warm_ms, skipped.size(), str(skipped)])
+-
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/desert/desload.gd b/fps/v66/desert/desload.gd
+index 817833a3..065a1385 100644
+--- a/fps/v66/desert/desload.gd
++++ b/fps/v66/desert/desload.gd
+@@ -51,12 +51,12 @@ func _process(_dt: float) -> void:
+ 		set_process(false)
+ 		return
+ 	Ledger.frame(_dt)
+-	var em = load("res://client/hud/esc_menu.gd").instance
++	var em = PerfLoadV70.ld("res://client/hud/esc_menu.gd").instance   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 	if game.has_method("_esc_v59") and (em == null or not is_instance_valid(em) or not bool(em.is_open)):   # under the screen the opening menu stays open and the world held (an Esc pressed now must not start the fight behind it): the game's own Esc menu, reopened
+ 		game._esc_v59()
+ 	var warm = host.get_node_or_null("DesWarm") if host != null else null
+ 	var des_done: bool = warm == null or bool(warm.get("done"))
+-	var W = load("res://fps/v66/wfxwarm/warm.gd")
++	var W = PerfLoadV70.ld("res://fps/v66/wfxwarm/warm.gd")   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 	var wfx_done: bool = not W.on() or bool(W.done)
+ 	var baked := true
+ 	for v in game.vehicles:
+@@ -69,12 +69,12 @@ func _process(_dt: float) -> void:
+ 		break
+ 	if not Loader.flag("desmerge_v66"):
+ 		baked = true
+-	var pre_done: bool = load("res://fps/v66/preload/preload.gd").pump(game)   # PRELOAD_V66 (#2): true at once when preload_v66 is off
++	var pre_done: bool = PerfLoadV70.ld("res://fps/v66/preload/preload.gd").pump(game)   # PRELOAD_V66 (#2): true at once when preload_v66 is off [V70 PERFLOAD: loaded once]
+ 	_seen("preload", pre_done)
+-	pre_done = pre_done and (not (des_done and wfx_done and baked) or load("res://fps/v66/preload/warmsweep.gd").pump(game))   # WARMSWEEP_V66: then the warm play + gameplay-view sweep (true at once when warmsweep_v66 is off)
++	pre_done = pre_done and (not (des_done and wfx_done and baked) or PerfLoadV70.ld("res://fps/v66/preload/warmsweep.gd").pump(game))   # WARMSWEEP_V66: then the warm play + gameplay-view sweep (true at once when warmsweep_v66 is off) [V70 PERFLOAD: loaded once]
+ 	if pre_done and des_done and wfx_done and baked:   # V67 FIRSTSHOT (firstshot_v67): then the first-shot warm, B8 carriers parsed + drawn, wreck models and grenade sounds held (true at once when off)
+ 		_seen("warmsweep", true)
+-		pre_done = load("res://fps/v67/firstshot/firstshot.gd").pump(game)
++		pre_done = PerfLoadV70.ld("res://fps/v67/firstshot/firstshot.gd").pump(game)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 		_seen("firstshot", pre_done)
+ 	_seen("deswarm", des_done)
+ 	_seen("wfxwarm", wfx_done)
+@@ -87,8 +87,8 @@ func _process(_dt: float) -> void:
+ 	if gate_on and capped:   # LOADGATE_V70 (CRV17C F2): past the cap, keep the screen up while the warm-ups still move; lift once they stall (stall_ms) or at hard_ms
+ 		var now := Time.get_ticks_msec()
+ 		var sig: Array = LoadGateV70.signature(warm, W, des_done, wfx_done, baked, pre_done, seen.size())
+-		var PRE70 = load("res://fps/v66/preload/preload.gd")
+-		sig.append_array(LoadGate2V70.extra(PRE70.inst, PRE70, load("res://fps/v66/preload/warmsweep.gd"), load("res://fps/v67/firstshot/firstshot.gd")))   # V70 LOADGATE2 (MON_3 extra): + the preload's real progress ([] off)
++		var PRE70 = PerfLoadV70.ld("res://fps/v66/preload/preload.gd")   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
++		sig.append_array(LoadGate2V70.extra(PRE70.inst, PRE70, PerfLoadV70.ld("res://fps/v66/preload/warmsweep.gd"), PerfLoadV70.ld("res://fps/v67/firstshot/firstshot.gd")))   # V70 LOADGATE2 (MON_3 extra): + the preload's real progress ([] off) [V70 PERFLOAD: loaded once]
+ 		if sig != progress_sig:
+ 			progress_sig = sig
+ 			progress_ms = now
+@@ -101,7 +101,7 @@ func _process(_dt: float) -> void:
+ 		Ledger.close("done" if calm >= 30 else why)
+ 		print("DESLOAD lifted after %.1f s (%s; deswarm %s, wfxwarm %s, fleet baked %s)" % [waited / 1000.0, "done" if calm >= 30 else why, str(des_done), str(wfx_done), str(baked)])
+ 		set_process(false)
+-		if host is Node3D and get_tree().physics_interpolation and load("res://fps/v66/drawmerge/loader.gd").flag("interpvis_v66"):   # J-110 queue (interpvis_v66)
++		if host is Node3D and get_tree().physics_interpolation and PerfLoadV70.ld("res://fps/v66/drawmerge/loader.gd").flag("interpvis_v66"):   # J-110 queue (interpvis_v66) [V70 PERFLOAD: loaded once]
+ 			_interp_redraw()
+ 
+ 
+@@ -121,3 +121,4 @@ func _seen(what: String, done: bool) -> void:
+ 	if done and not seen.has(what):
+ 		seen[what] = true
+ 		Ledger.mark("wait done: " + what)
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/desert/tacmap.gd b/fps/v66/desert/tacmap.gd
+index 3a342d92..01327a5f 100644
+--- a/fps/v66/desert/tacmap.gd
++++ b/fps/v66/desert/tacmap.gd
+@@ -191,7 +191,7 @@ static func _textures() -> void:
+ 
+ 
+ func _process(_dt: float) -> void:
+-	load("res://fps/v66/tacwasd/tacwasd.gd").pan2d(self, _dt)   # V66 TACWASD 2d (#72)
++	PerfLoadV70.ld("res://fps/v66/tacwasd/tacwasd.gd").pan2d(self, _dt)   # V66 TACWASD 2d (#72) [V70 PERFLOAD: loaded once]
+ 	if visible and not use3d:
+ 		queue_redraw()
+ 
+@@ -321,3 +321,4 @@ func _draw() -> void:
+ 		var hr := Rect2(hover_at + Vector2(14, 10), Vector2(tw + 14, 24))
+ 		draw_rect(hr, Color(0, 0, 0, 0.75))
+ 		draw_string(font, hr.position + Vector2(7, 17), load("res://fps/v66/names/names.gd").t(hover_text), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1, 1, 1))   # J-111 names_v1
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/desert/tacmap3d.gd b/fps/v66/desert/tacmap3d.gd
+index 0ef42672..c3ecee70 100644
+--- a/fps/v66/desert/tacmap3d.gd
++++ b/fps/v66/desert/tacmap3d.gd
+@@ -855,7 +855,7 @@ func _process(dt: float) -> void:
+ 		prof["contacts_max_us"] = maxi(int(prof.get("contacts_max_us", 0)), dt_us)
+ 	if not is_open:
+ 		return
+-	load("res://fps/v66/tacwasd/tacwasd.gd").pan3d(self, dt)   # V66 TACWASD 3d (#72): W/A/S/D held pan
++	PerfLoadV70.ld("res://fps/v66/tacwasd/tacwasd.gd").pan3d(self, dt)   # V66 TACWASD 3d (#72): W/A/S/D held pan [V70 PERFLOAD: loaded once]
+ 	var t1 := Time.get_ticks_usec()
+ 	var vsz := get_viewport().get_visible_rect().size
+ 	if host.size != vsz:   # the 2D map sizes itself in its own _draw, which is idle while the 3D map is up
+@@ -1248,3 +1248,4 @@ func _draw_overlay() -> void:
+ 		var hr := Rect2(mouse_at + Vector2(14, 10), Vector2(tw + 14, 24))
+ 		overlay.draw_rect(hr, col("panel"))
+ 		overlay.draw_string(font, hr.position + Vector2(7, 17), load("res://fps/v66/names/names.gd").t(hover_text), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, col("ink"))
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/desert/walline.gd b/fps/v66/desert/walline.gd
+index 38e994a8..ceb15017 100644
+--- a/fps/v66/desert/walline.gd
++++ b/fps/v66/desert/walline.gd
+@@ -317,8 +317,8 @@ func _physics_process(dt: float) -> void:
+ 				pc.pose(lf.t, lf.going_down)
+ 		if lf.lowered() and not was_lowered:
+ 			lowered_log.append([k, _t])
+-	if load("res://fps/v66/desert/wallmerge.gd").on():   # WALLMERGE_V66 (draw cap): resting stretches of the line drawn as a few merged meshes
+-		load("res://fps/v66/desert/wallmerge.gd").tick(self, dt)
++	if PerfLoadV70.ld("res://fps/v66/desert/wallmerge.gd").on():   # WALLMERGE_V66 (draw cap): resting stretches of the line drawn as a few merged meshes [V70 PERFLOAD: loaded once]
++		PerfLoadV70.ld("res://fps/v66/desert/wallmerge.gd").tick(self, dt)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 	if sound != null and sound.playing and _t >= sound_stop_t:
+ 		sound.stop()
+ 
+@@ -432,3 +432,4 @@ func _play(down: bool, at: Vector2) -> void:
+ 	sound.global_position = Vector3(at.x, _ground(at) + 2.0, at.y)
+ 	sound.play(float(cfg.get("sound_lower_from_s" if down else "sound_raise_from_s", 0.15)))
+ 	sound_stop_t = _t + float(cfg.get("sound_len_s", 3.4))
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/drawmerge/manualinterp.gd b/fps/v66/drawmerge/manualinterp.gd
+index bd54b75f..5e0e07eb 100644
+--- a/fps/v66/drawmerge/manualinterp.gd
++++ b/fps/v66/drawmerge/manualinterp.gd
+@@ -73,8 +73,8 @@ func _process(_dt: float) -> void:
+ 		return
+ 	var f := Engine.get_physics_interpolation_fraction()
+ 	pose = Transform3D(prev.basis.slerp(curr.basis, f), prev.origin.lerp(curr.origin, f))
+-	_model_of(seat).global_transform = pose * load("res://fps/v66/heliclean/heliclean.gd").model_local(seat, model_local)   # V66 HELICLEAN (tiltinterp_v66): the one writer, with the craft's lean
+-	load("res://fps/v67/rider77/rider77.gd").draw(self)   # V67 RIDER77 (rider77_v67, #77): the seated figure in the drawn seat, this same step (off: it stays at the physics pose)
++	_model_of(seat).global_transform = pose * PerfLoadV70.ld("res://fps/v66/heliclean/heliclean.gd").model_local(seat, model_local)   # V66 HELICLEAN (tiltinterp_v66): the one writer, with the craft's lean [V70 PERFLOAD: loaded once]
++	PerfLoadV70.ld("res://fps/v67/rider77/rider77.gd").draw(self)   # V67 RIDER77 (rider77_v67, #77): the seated figure in the drawn seat, this same step (off: it stays at the physics pose) [V70 PERFLOAD: loaded once]
+ 	var pl = game.get("player")
+ 	if pl is Node3D and seat.get("seat_anchor") is Node3D:   # the rider (any role) drawn in the drawn seat: first-person views follow it too
+ 		(pl as Node3D).global_transform = pose * (seat.seat_anchor as Node3D).transform
+@@ -96,3 +96,4 @@ static func _model_of(s) -> Node3D:
+ 		if m is Node3D and is_instance_valid(m) and (m as Node).get_parent() == s:
+ 			return m
+ 	return null
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/elephantaa/seat.gd b/fps/v66/elephantaa/seat.gd
+index 1ac98685..9cd5a3b2 100644
+--- a/fps/v66/elephantaa/seat.gd
++++ b/fps/v66/elephantaa/seat.gd
+@@ -233,7 +233,7 @@ func _physics_process(dt: float) -> void:
+ 	var seated: bool = game.possession.seat == self
+ 	var trig := false
+ 	if seated:
+-		var cmd: Dictionary = game.test_command if bool(game.get("qa_mode")) else load("res://fps/systems/input_router.gd").command(false)
++		var cmd: Dictionary = game.test_command if bool(game.get("qa_mode")) else PerfLoadV70.ld("res://fps/systems/input_router.gd").command(false)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 		trig = bool(cmd.get("fire", false))
+ 		if cmd.has("aa_aim"):   # gauge only: a probe aims by a world direction
+ 			var a: Vector3 = (cmd.aa_aim as Vector3).normalized()
+@@ -304,3 +304,4 @@ func _clear_fx() -> void:
+ 	_vis.clear()
+ 	if _fx != null and is_instance_valid(_fx):
+ 		_fx.queue_free()
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/lance/engines.gd b/fps/v66/lance/engines.gd
+index c9c6e6e8..5ed6e09e 100644
+--- a/fps/v66/lance/engines.gd
++++ b/fps/v66/lance/engines.gd
+@@ -27,7 +27,7 @@ func _process(dt: float) -> void:
+ 	if fx == null or not is_instance_valid(craft):
+ 		return
+ 	clock += dt
+-	var parked: bool = (String(craft.get("flight_state")) == "parked" and not bool(craft.get("occupied"))) or load("res://fps/v70/engoff/engoff.gd").off(craft)   # V70 ENGOFF (engoff_v70): engines shut off on the ground = the parked flame-out (off: never)
++	var parked: bool = (String(craft.get("flight_state")) == "parked" and not bool(craft.get("occupied"))) or PerfLoadV70.ld("res://fps/v70/engoff/engoff.gd").off(craft)   # V70 ENGOFF (engoff_v70): engines shut off on the ground = the parked flame-out (off: never) [V70 PERFLOAD: loaded once]
+ 	var thr := 0.0 if parked else clampf(absf(float(craft.get("throttle")) if craft.get("throttle") != null else 0.0), 0.05, 1.0)
+ 	var vel: Vector3 = craft.get("velocity") if craft.get("velocity") is Vector3 else Vector3.ZERO
+ 	fx.set_drive(thr, vel.length() / maxf(1.0, float(L.value("engines", "speed_full_mps", 450.0))), bool(craft.get("boost_active")) and not parked, dt)
+@@ -38,3 +38,4 @@ func _process(dt: float) -> void:
+ 				(piece as Node3D).visible = false
+ 		for lamp in (fx.lights as Dictionary).values():
+ 			(lamp as Node3D).visible = false
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/ramfeel/ticker.gd b/fps/v66/ramfeel/ticker.gd
+index 69426dbb..911ffc1c 100644
+--- a/fps/v66/ramfeel/ticker.gd
++++ b/fps/v66/ramfeel/ticker.gd
+@@ -4,4 +4,5 @@ extends Node
+ 
+ 
+ func _physics_process(dt: float) -> void:
+-	load("res://fps/v66/ramfeel/ramfeel.gd").tick(dt)
++	PerfLoadV70.ld("res://fps/v66/ramfeel/ramfeel.gd").tick(dt)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/seatprompt/seatprompt.gd b/fps/v66/seatprompt/seatprompt.gd
+index bf54c209..35f51828 100644
+--- a/fps/v66/seatprompt/seatprompt.gd
++++ b/fps/v66/seatprompt/seatprompt.gd
+@@ -73,17 +73,17 @@ func _process(_dt: float) -> void:
+ 	if game == null or not is_instance_valid(game):
+ 		return
+ 	var txt := ""
+-	if not bool(game.get("paused")) and game.get("possession") != null and String(game.possession.mode) == "ON_FOOT" and not load("res://fps/v66/c1/deathcam.gd").running(game):   # CLAUDE1 #48
++	if not bool(game.get("paused")) and game.get("possession") != null and String(game.possession.mode) == "ON_FOOT" and not PerfLoadV70.ld("res://fps/v66/c1/deathcam.gd").running(game):   # CLAUDE1 #48 [V70 PERFLOAD: loaded once]
+ 		var e: Dictionary = UseList.top(game)
+ 		if not e.is_empty() and String(e.get("id", "")) == "seat" and e.get("host") != null and is_instance_valid(e.host):
+ 			if bool(e.get("refused", false)):
+ 				txt = String(e.get("prompt", ""))
+ 			else:
+ 				txt = "Press [b][color=#ffc93a][ %s ][/color][/b] to %s" % [use_key(), phrase(e.host, String(e.get("role", "")))]   # the key in a strong amber (Costa 27 Nov: \"make the E ... a good contrast color\")
+-	elif not bool(game.get("paused")) and game.get("possession") != null and String(game.possession.mode) == "ROVER" and game.possession.seat != null and load("res://fps/v66/cobralock/loader.gd").on():
+-		txt = load("res://fps/v66/cobralock/lock.gd").prompt(game.possession.seat)   # V66 COBRALOCK: the same line names a vehicle's mode key in its seat ("Press [ Z ] to LOCK DOWN"), Costa 28 Nov: "can't find how to enter lockdown mode"
+-	if txt == "" and not bool(game.get("paused")) and game.get("possession") != null and String(game.possession.mode) == "ROVER" and game.possession.seat != null and load("res://fps/v66/elephantdeploy/loader.gd").on():
+-		txt = load("res://fps/v66/elephantdeploy/deploy.gd").prompt(game.possession.seat)   # J-90 ELEPHANTDEPLOY: the same line names the deploy key in the Elephant's driver seat
++	elif not bool(game.get("paused")) and game.get("possession") != null and String(game.possession.mode) == "ROVER" and game.possession.seat != null and PerfLoadV70.ld("res://fps/v66/cobralock/loader.gd").on():   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
++		txt = PerfLoadV70.ld("res://fps/v66/cobralock/lock.gd").prompt(game.possession.seat)   # V66 COBRALOCK: the same line names a vehicle's mode key in its seat ("Press [ Z ] to LOCK DOWN"), Costa 28 Nov: "can't find how to enter lockdown mode" [V70 PERFLOAD: loaded once]
++	if txt == "" and not bool(game.get("paused")) and game.get("possession") != null and String(game.possession.mode) == "ROVER" and game.possession.seat != null and PerfLoadV70.ld("res://fps/v66/elephantdeploy/loader.gd").on():   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
++		txt = PerfLoadV70.ld("res://fps/v66/elephantdeploy/deploy.gd").prompt(game.possession.seat)   # J-90 ELEPHANTDEPLOY: the same line names the deploy key in the Elephant's driver seat [V70 PERFLOAD: loaded once]
+ 	if txt != _shown:
+ 		_shown = txt
+ 		text = "[center]" + txt + "[/center]" if txt != "" else ""
+@@ -97,3 +97,4 @@ func _process(_dt: float) -> void:
+ ## the plate's own prompt chip leaves a seat to this line (the same words twice would read as noise)
+ func owns_prompt() -> bool:
+ 	return visible
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/vehsweep/clips.gd b/fps/v66/vehsweep/clips.gd
+index 69ac7ba0..6314286e 100644
+--- a/fps/v66/vehsweep/clips.gd
++++ b/fps/v66/vehsweep/clips.gd
+@@ -176,13 +176,13 @@ func _physics_process(dt: float) -> void:
+ 			if bool(craft.get("occupied")) or not _parked() or v.length() > 0.5:
+ 				var load_k := clampf(maxf(float(craft.get("throttle")), absf(fwd) / hover_top) + absf(v.y) / 8.0, 0.0, 1.0)
+ 				want = idle + (full - idle) * load_k
+-			if load("res://fps/v66/l2feel/settle.gd").engines_off(craft):   # J-97 #32 (settle_v66): empty and powered down: the rotors spin down
++			if PerfLoadV70.ld("res://fps/v66/l2feel/settle.gd").engines_off(craft):   # J-97 #32 (settle_v66): empty and powered down: the rotors spin down [V70 PERFLOAD: loaded once]
+ 				want = 0.0
+ 			spin_rps = move_toward(spin_rps, want, dt * 3.0)
+ 			ap.speed_scale = spin_rps * float(ch.len)
+ 		elif k == "mode":
+ 			var b := _mode_b()
+-			if absf(b - float(ch.v)) > 0.002 or load("res://fps/v66/pelmode/pelmode.gd").repose():   # V66 PELMODE (pelmodefx_v66, #91 pkg_2): re-posed every tick (dropmode's rig writes the same nodes)
++			if absf(b - float(ch.v)) > 0.002 or PerfLoadV70.ld("res://fps/v66/pelmode/pelmode.gd").repose():   # V66 PELMODE (pelmodefx_v66, #91 pkg_2): re-posed every tick (dropmode's rig writes the same nodes) [V70 PERFLOAD: loaded once]
+ 				ch.v = b
+ 				_pose(ap, String(ch.clip), b * float(ch.len))
+ 		elif k == "pivot":
+@@ -191,16 +191,16 @@ func _physics_process(dt: float) -> void:
+ 				(ch.node as Node3D).basis = (ch.base as Basis) * Basis(Vector3.RIGHT, deg_to_rad(float(ch.deg)) * parked_b)
+ 		elif k == "gear":
+ 			var down := 1.0 if (_parked() or _agl() < float(L.value("gear_agl_m", 30.0))) else 0.0
+-			if down > 0.0 and not _parked() and load("res://fps/v67/s4fix/s4fix.gd").gear_fast(craft):   # V67S4e #104 (gearfast_v67): no gear in fast flight near the ground (off: false)
++			if down > 0.0 and not _parked() and PerfLoadV70.ld("res://fps/v67/s4fix/s4fix.gd").gear_fast(craft):   # V67S4e #104 (gearfast_v67): no gear in fast flight near the ground (off: false) [V70 PERFLOAD: loaded once]
+ 				down = 0.0
+ 			var gb: float = move_toward(float(ch.get("b", down)), down, dt / maxf(float(L.value("gear_s", 2.0)), 0.01))
+ 			ch["b"] = gb
+ 			if absf(gb - float(ch.v)) > 0.002:
+ 				ch.v = gb
+ 				_pose(ap, String(ch.clip), gb * float(ch.len))
+-				load("res://fps/v66/pelmode/pelmode.gd").after_gear(self)   # V66 PELMODE (pelmodefx_v66, #91 pkg_3): the gear clip also keys the nacelles: the mode pose goes last
++				PerfLoadV70.ld("res://fps/v66/pelmode/pelmode.gd").after_gear(self)   # V66 PELMODE (pelmodefx_v66, #91 pkg_3): the gear clip also keys the nacelles: the mode pose goes last [V70 PERFLOAD: loaded once]
+ 		elif k == "stroke":   # DRBC12GEAR (drbc12gear_v70): the C12 gear compresses and bounces on touchdown
+-			load("res://fps/v69/drbc12/drbc12.gd").stroke_tick(self, ch, dt)
++			PerfLoadV70.ld("res://fps/v69/drbc12/drbc12.gd").stroke_tick(self, ch, dt)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 		elif k == "parked":
+ 			if absf(parked_b - float(ch.v)) > 0.002:
+ 				ch.v = parked_b
+@@ -212,4 +212,5 @@ func _physics_process(dt: float) -> void:
+ 				ch.v = s
+ 				_pose(ap, String(ch.clip), maxf(s, 0.0) * float(ch.len))
+ 				_pose(ch.ap2 as AnimationPlayer, String(ch.clip2), maxf(-s, 0.0) * float(ch.len2))
+-				if s > 0.0 and load("res://fps/v68/clipstrip/clipstrip.gd").on(): _pose(ap, String(ch.clip), s * float(ch.len))   # CLIPSTRIP_V68: the active (FWD) side last, or the AFT player at 0 holds the fans at rest
++				if s > 0.0 and PerfLoadV70.ld("res://fps/v68/clipstrip/clipstrip.gd").on(): _pose(ap, String(ch.clip), s * float(ch.len))   # CLIPSTRIP_V68: the active (FWD) side last, or the AFT player at 0 holds the fans at rest [V70 PERFLOAD: loaded once]
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/vehsweep/missiles.gd b/fps/v66/vehsweep/missiles.gd
+index 5f055321..13c49661 100644
+--- a/fps/v66/vehsweep/missiles.gd
++++ b/fps/v66/vehsweep/missiles.gd
+@@ -167,19 +167,20 @@ func _physics_process(dt: float) -> void:
+ 			near = Geometry3D.get_closest_point_to_segment(cpos, prev, m.pos).distance_to(cpos)
+ 		if near < _v("fuse_m", 18.0):
+ 			_burst(m, true)
+-			var A = load("res://fps/v66/crash/airdmg.gd")
++			var A = PerfLoadV70.ld("res://fps/v66/crash/airdmg.gd")   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 			if c == game.get("player"):
+ 				preload("res://fps/combat/damage.gd").player_hit(game, 1000.0, "Super MAC missile", "foot", "missile")   # Step 6f-2   # a man on foot does not survive a hit
+ 			elif not A.is_craft(c): # CLAUDE1 #47: a ground vehicle past the line: it and whoever drives it
+-				load("res://fps/v58/vehdmg_v58.gd").damage(game, c, 100000.0, "heavy", {"team": "reach", "id": -2001, "label": "Super MAC missile"})
++				PerfLoadV70.ld("res://fps/v58/vehdmg_v58.gd").damage(game, c, 100000.0, "heavy", {"team": "reach", "id": -2001, "label": "Super MAC missile"})   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 				if game.possession.seat == c:
+ 					preload("res://fps/combat/damage.gd").player_hit(game, 1000.0, "Super MAC missile", "seated", "missile")   # Step 6f-2
+ 			elif A.on():
+ 				A.damage(game, c, float(A.st(c).max) * _v("hit_frac", 0.6), "missile", {"team": "reach", "id": -2001, "label": "Super MAC missile"})
+-			load("res://fps/v66/vehsweep/edge.gd").stats["hits"] = int(load("res://fps/v66/vehsweep/edge.gd").stats["hits"]) + 1
++			PerfLoadV70.ld("res://fps/v66/vehsweep/edge.gd").stats["hits"] = int(PerfLoadV70.ld("res://fps/v66/vehsweep/edge.gd").stats["hits"]) + 1   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 			continue
+ 		if float(m.t) > _v("fuel_s", 20.0):
+ 			_burst(m, false)
+ 			continue
+ 		keep.append(m)
+ 	list = keep
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/vehsweep/tilt.gd b/fps/v66/vehsweep/tilt.gd
+index ad61a193..ae42e065 100644
+--- a/fps/v66/vehsweep/tilt.gd
++++ b/fps/v66/vehsweep/tilt.gd
+@@ -49,7 +49,7 @@ func _process(dt: float) -> void:
+ 	var model := craft.get("model") as Node3D
+ 	if model == null:
+ 		return
+-	var A = load("res://fps/v66/crash/airdmg.gd")
++	var A = PerfLoadV70.ld("res://fps/v66/crash/airdmg.gd")   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 	if A.on() and craft.has_meta("cr66") and String(A.state(craft)) != "ok":
+ 		return
+ 	var v: Vector3 = craft.get("velocity") if craft.get("velocity") is Vector3 else Vector3.ZERO
+@@ -74,8 +74,8 @@ func _process(dt: float) -> void:
+ 		var rm := deg_to_rad(_cfg("roll_max_deg", 20.0))
+ 		want_p = clampf(want_p, -pm, pm)
+ 		want_r = clampf(want_r, -rm, rm)
+-		want_p = load("res://fps/v66/heliclean/heliclean.gd").cap(want_p)   # V66 HELICLEAN (tiltcap_v66): <= 3 deg, eased by the spring below
+-		want_r = load("res://fps/v66/heliclean/heliclean.gd").cap(want_r)   # V66 HELICLEAN (tiltcap_v66)
++		want_p = PerfLoadV70.ld("res://fps/v66/heliclean/heliclean.gd").cap(want_p)   # V66 HELICLEAN (tiltcap_v66): <= 3 deg, eased by the spring below [V70 PERFLOAD: loaded once]
++		want_r = PerfLoadV70.ld("res://fps/v66/heliclean/heliclean.gd").cap(want_r)   # V66 HELICLEAN (tiltcap_v66) [V70 PERFLOAD: loaded once]
+ 	var w := _cfg("spring_hz", 3.0) * TAU
+ 	pv += (w * w * (want_p - pitch) - 2.0 * w * pv) * dt   # critically damped
+ 	pitch += pv * dt
+@@ -84,10 +84,11 @@ func _process(dt: float) -> void:
+ 	if p0 == null:
+ 		p0 = model.position
+ 	var bb := Basis.from_euler(Vector3(pitch, 0.0, roll))
+-	if load("res://fps/v66/heliclean/heliclean.gd").hand_lean(craft, Transform3D(bb, bb * (p0 as Vector3))):   # V66 HELICLEAN (tiltinterp_v66, #86): manualinterp draws this craft: ONE writer (it puts the lean on the drawn pose)
++	if PerfLoadV70.ld("res://fps/v66/heliclean/heliclean.gd").hand_lean(craft, Transform3D(bb, bb * (p0 as Vector3))):   # V66 HELICLEAN (tiltinterp_v66, #86): manualinterp draws this craft: ONE writer (it puts the lean on the drawn pose) [V70 PERFLOAD: loaded once]
+ 		last.pitch_deg = rad_to_deg(pitch)
+ 		last.roll_deg = rad_to_deg(roll)
+ 		return
+ 	model.transform = Transform3D(bb, bb * (p0 as Vector3))
+ 	last.pitch_deg = rad_to_deg(pitch)
+ 	last.roll_deg = rad_to_deg(roll)
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/vulghost/vulengines.gd b/fps/v66/vulghost/vulengines.gd
+index d38fb43c..82a6d788 100644
+--- a/fps/v66/vulghost/vulengines.gd
++++ b/fps/v66/vulghost/vulengines.gd
+@@ -282,7 +282,7 @@ func _process(dt: float) -> void:
+ 			target = 1.6
+ 	elif occupied:
+ 		target = 0.12   # idle on the ground with a pilot aboard
+-	if load("res://fps/v70/engoff/engoff.gd").off(craft):   # V70 ENGOFF (engoff_v70): engines shut off on the ground (off: never)
++	if PerfLoadV70.ld("res://fps/v70/engoff/engoff.gd").off(craft):   # V70 ENGOFF (engoff_v70): engines shut off on the ground (off: never) [V70 PERFLOAD: loaded once]
+ 		target = 0.0
+ 	burn = lerpf(burn, target, 1.0 - exp(-7.0 * dt))
+ 	var dm = craft.get("dropmode_v65")
+@@ -341,3 +341,4 @@ func _process(dt: float) -> void:
+ 			var g: Vector3 = craft.global_position
+ 			dust.global_position = Vector3(g.x, g.y - agl + 0.6, g.z)
+ 			dust.speed_scale = clampf(1.4 - agl / wash, 0.5, 1.4)   # nearer the sand, a harder, faster wash
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v66/wfxwarm/warm.gd b/fps/v66/wfxwarm/warm.gd
+index d9cdb329..eaaa3210 100644
+--- a/fps/v66/wfxwarm/warm.gd
++++ b/fps/v66/wfxwarm/warm.gd
+@@ -442,7 +442,7 @@ func _process(dt: float) -> void:
+ 		return
+ 	if queue.is_empty():
+ 		if lit6b_state == 0:
+-			if load("res://fps/v70/n18/n18.gd").on():   # V70 N18 (REACH_N18_V70): off = no lit6b pass, as before
++			if PerfLoadV70.ld("res://fps/v70/n18/n18.gd").on():   # V70 N18 (REACH_N18_V70): off = no lit6b pass, as before [V70 PERFLOAD: loaded once]
+ 				_lit6b_begin()
+ 			else:
+ 				lit6b_state = 2
+@@ -455,8 +455,8 @@ func _process(dt: float) -> void:
+ 		if not _lit6b_step():   # V69 LANE FPS patch 6b: one extra pass under the load screen, spread over frames (V70 N18 switch, REACH_N18_V70)
+ 			return
+ 		done = true
+-		if muted_bus >= 0 and load("res://fps/v66/sndguard/sndguard.gd").on():   # V66 SNDGUARD B (#73)
+-			load("res://fps/v66/sndguard/sndguard.gd").release(muted_bus)
++		if muted_bus >= 0 and PerfLoadV70.ld("res://fps/v66/sndguard/sndguard.gd").on():   # V66 SNDGUARD B (#73) [V70 PERFLOAD: loaded once]
++			PerfLoadV70.ld("res://fps/v66/sndguard/sndguard.gd").release(muted_bus)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 			muted_bus = -1
+ 		elif muted_bus >= 0:
+ 			AudioServer.set_bus_mute(muted_bus, false)
+@@ -959,3 +959,4 @@ func _lit6b_spawn(item: Dictionary, slot: int) -> Node3D:
+ 		holder.add_child(gi)
+ 	holder.transform = Transform3D(Basis.from_scale(Vector3.ONE * sc), off) * Transform3D(Basis.IDENTITY, -aabb.get_center())
+ 	return holder
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v67/crashobj/crashobj.gd b/fps/v67/crashobj/crashobj.gd
+index 961d58b6..9fcd3de4 100644
+--- a/fps/v67/crashobj/crashobj.gd
++++ b/fps/v67/crashobj/crashobj.gd
+@@ -344,7 +344,7 @@ func _physics_process(dt: float) -> void:
+ 		return
+ 	if bool(game.get("paused")):
+ 		return
+-	if ResourceLoader.exists("res://fps/v67/dropin/dropin.gd") and load("res://fps/v67/dropin/dropin.gd").holding_clock(game):
++	if ResourceLoader.exists("res://fps/v67/dropin/dropin.gd") and PerfLoadV70.ld("res://fps/v67/dropin/dropin.gd").holding_clock(game):   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 		return   # the run clock starts when the player has control (S2)
+ 	clock += dt
+ 	if stage == "wait":
+@@ -514,3 +514,4 @@ func _place(m: Label, cam: Camera3D, at: Vector3, text: String, p: Node3D) -> vo
+ 	sp.y = clampf(sp.y, 40.0, vs.y - 40.0)
+ 	m.position = sp
+ 	m.visible = true
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v67/firstshot/firstshot.gd b/fps/v67/firstshot/firstshot.gd
+index c1a4ee5b..22d2ce62 100644
+--- a/fps/v67/firstshot/firstshot.gd
++++ b/fps/v67/firstshot/firstshot.gd
+@@ -296,7 +296,7 @@ func _process(_dt: float) -> void:
+ 		hud_done = true
+ 		if not serve_mode and control() != "nofeel" and ResourceLoader.exists("res://fps/v65/hud2/art_fmx02.gd"):
+ 			var ah := Time.get_ticks_usec()
+-			stats.hud2 = String(load("res://fps/v65/hud2/art_fmx02.gd").preload_all()) + " in %.0f ms" % ((Time.get_ticks_usec() - ah) / 1000.0)
++			stats.hud2 = String(PerfLoadV70.ld("res://fps/v65/hud2/art_fmx02.gd").preload_all()) + " in %.0f ms" % ((Time.get_ticks_usec() - ah) / 1000.0)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 			return
+ 	# v3: once the models are held, one ready-built wreck spare per frame (serve: all at once)
+ 	if pending.is_empty() and spare_plan == null:
+@@ -640,3 +640,4 @@ static func reset() -> void:
+ 	spares.clear()
+ 	holder = null
+ 	mesh_cache.clear()
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index 7bf057d4..37a95cb4 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -363,9 +363,9 @@ func paused() -> bool:
+ func _physics_process(dt: float) -> void:
+ 	if game == null or not is_instance_valid(game) or paused():
+ 		return
+-	if load("res://fps/v68/survnet/survnet.gd").mirror_tick(self, dt):   # V68 SURVNET: a joiner's mirror runs no director (the host's clock, bombs and state come over the network)
++	if PerfLoadV70.ld("res://fps/v68/survnet/survnet.gd").mirror_tick(self, dt):   # V68 SURVNET: a joiner's mirror runs no director (the host's clock, bombs and state come over the network) [V70 PERFLOAD: loaded once]
+ 		return
+-	if load("res://fps/v67/dropin/dropin.gd").holding_clock(game): return   # V67 DROPIN / n08: the run clock starts at spawn when the player has control
++	if PerfLoadV70.ld("res://fps/v67/dropin/dropin.gd").holding_clock(game): return   # V67 DROPIN / n08: the run clock starts at spawn when the player has control [V70 PERFLOAD: loaded once]
+ 	if not clock_held and not lost:
+ 		clock += dt
+ 		started = true
+@@ -382,7 +382,7 @@ func _physics_process(dt: float) -> void:
+ 			_warn_ui.visible = false
+ 	for p in ships:
+ 		p.tick(dt)
+-	load("res://fps/v68/aaridge/ride.gd").tick(self, dt)   # V68 AARIDGE ride-in: set down, seats, drive in, unload (off: returns at once)
++	PerfLoadV70.ld("res://fps/v68/aaridge/ride.gd").tick(self, dt)   # V68 AARIDGE ride-in: set down, seats, drive in, unload (off: returns at once) [V70 PERFLOAD: loaded once]
+ 	for b in bombers:
+ 		b.tick(dt)
+ 	for e in beetles:
+@@ -920,3 +920,4 @@ static func _nopool() -> bool:
+ ## sets it back. Red: REACH_SURVIVAL_CONTROL=poolticks (occupied = true while pooled, the V67S2 behaviour).
+ func pool_occupied() -> bool:
+ 	return control() == "poolticks"
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v67/survival/survend.gd b/fps/v67/survival/survend.gd
+index 29552977..f7446911 100644
+--- a/fps/v67/survival/survend.gd
++++ b/fps/v67/survival/survend.gd
+@@ -153,7 +153,7 @@ func hurt(amount: float, kind: String, why := "") -> void:
+ func _physics_process(dt: float) -> void:
+ 	if surv == null or surv.paused() or surv.lost:
+ 		return
+-	if load("res://fps/v68/survnet/survnet.gd").mirror():   # V68 SURVNET: a joiner's mirror: the host's health (and loss) come over the network
++	if PerfLoadV70.ld("res://fps/v68/survnet/survnet.gd").mirror():   # V68 SURVNET: a joiner's mirror: the host's health (and loss) come over the network [V70 PERFLOAD: loaded once]
+ 		return
+ 	_t -= dt
+ 	if _t > 0.0:
+@@ -296,3 +296,4 @@ func summary() -> Dictionary:
+ 	s["at"] = [snappedf(at.x, 0.1), snappedf(at.z, 0.1)]
+ 	s["shown"] = shown
+ 	return s
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v70/bastion/helm.gd b/fps/v70/bastion/helm.gd
+index 1b610643..4ae9567c 100644
+--- a/fps/v70/bastion/helm.gd
++++ b/fps/v70/bastion/helm.gd
+@@ -167,11 +167,11 @@ func _physics_process(dt: float) -> void:
+ 	var seated: bool = game.get("possession") != null and game.possession.seat == self
+ 	var cmd: Dictionary = {}
+ 	if seated:
+-		cmd = game.test_command if bool(game.get("qa_mode")) else load("res://fps/systems/input_router.gd").command(false)
++		cmd = game.test_command if bool(game.get("qa_mode")) else PerfLoadV70.ld("res://fps/systems/input_router.gd").command(false)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 		if cmd.has("bastion_aim"):   # gauge only: a probe aims by a hull-frame yaw / pitch (radians)
+ 			aim_yaw = float((cmd.bastion_aim as Vector2).x)
+ 			aim_pitch = float((cmd.bastion_aim as Vector2).y)
+-	if load("res://fps/v68/survnet/survnet.gd").live() and load("res://fps/v68/survnet/survnet.gd").mirror():
++	if PerfLoadV70.ld("res://fps/v68/survnet/survnet.gd").live() and PerfLoadV70.ld("res://fps/v68/survnet/survnet.gd").mirror():   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 		return   # LAN: a joiner's copy does not drive (the Bastion has no net sync yet: gap, host-only)
+ 	var t0 := Time.get_ticks_usec()
+ 	drive(dt, cmd)
+@@ -328,3 +328,4 @@ func hud() -> String:
+ 	var gun := "gun ready" if gun_cool <= 0.0 else "gun %.1f s" % gun_cool
+ 	var blk := "  BLOCKED (%s)" % last_block if speed == 0.0 and last_block != "" and stats.blocked > 0 else ""
+ 	return "BASTION  %.1f m/s  ·  %s  ·  V view  ·  hold E leave%s" % [speed, gun, blk]
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v70/followlan/followlan.gd b/fps/v70/followlan/followlan.gd
+index c2395646..1a107979 100644
+--- a/fps/v70/followlan/followlan.gd
++++ b/fps/v70/followlan/followlan.gd
+@@ -57,7 +57,7 @@ func _physics_process(dt: float) -> void:
+ 	if _t < float(val("step_s", 0.5)):
+ 		return
+ 	_t = 0.0
+-	step(game, load("res://fps/v67/net/boot.gd").world)
++	step(game, PerfLoadV70.ld("res://fps/v67/net/boot.gd").world)   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 
+ 
+ ## one follow step: every joiner Marine's post goes to its slot behind his joiner once it is move_m off. Returns the posts moved.
+@@ -101,3 +101,4 @@ static func step(g: Node, w) -> int:
+ 				moved += 1
+ 	stats.moved = int(stats.moved) + moved
+ 	return moved
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/fps/v70/perfload/perfload.gd b/fps/v70/perfload/perfload.gd
+new file mode 100644
+index 00000000..de40aae2
+--- /dev/null
++++ b/fps/v70/perfload/perfload.gd
+@@ -0,0 +1,45 @@
++## V70 PERFLOAD (perfload_v70, R3 follow-up, 14 Dec). Per-frame code (_process / _physics_process bodies) used to call load("res://...") every
++## frame (~2.2 us a call on the cloud CPU, ~0.3 us through a kept reference). On: ld(path) loads a script once and keeps it; the resource is the
++## same one load() hands back from its cache, so nothing the game does changes (goldens identical A/B). A path that fails to load is not kept,
++## so it fails and logs every call exactly as before. Off: ld() is plain load() (PLAY_SAFE). Default ON in data/v70/perfload.json; env
++## REACH_PERFLOAD_V70=on|off wins. No dependencies (safe to preload from anywhere: no load cycles). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/perfload.json"
++static var override := -1         ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _cache: Dictionary = {}
++static var stats := {"calls": 0, "loads": 0}   ## gauge: ld() calls, and the real load() calls they made
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_PERFLOAD_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 0
++			if FileAccess.file_exists(PATH):
++				var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++				if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("perfload_v70", false)):
++					_v = 1
++	return _v == 1
++
++
++## load(p), kept after the first success while on
++static func ld(p: String):
++	stats.calls = int(stats.calls) + 1
++	if not on():
++		stats.loads = int(stats.loads) + 1
++		return load(p)
++	var res = _cache.get(p)
++	if res == null:
++		stats.loads = int(stats.loads) + 1
++		res = load(p)
++		if res != null:
++			_cache[p] = res
++	return res
+diff --git a/fps/v70/stormwarm/stormwarm.gd b/fps/v70/stormwarm/stormwarm.gd
+index 0da396ff..63b1af05 100644
+--- a/fps/v70/stormwarm/stormwarm.gd
++++ b/fps/v70/stormwarm/stormwarm.gd
+@@ -50,7 +50,7 @@ func _process(_dt: float) -> void:
+ 		var host: Node = storm.get_parent()
+ 		var dw = host.get_node_or_null("DesWarm") if host != null else null
+ 		if waited < 3600:   # after DesWarm, which runs behind the load screen (its no-light pass and ours never share a frame); a cap so it always runs
+-			if dw == null and load("res://fps/v66/desert/deswarm.gd").on():
++			if dw == null and PerfLoadV70.ld("res://fps/v66/desert/deswarm.gd").on():   # V70 PERFLOAD (perfload_v70): loaded once (off: load() every frame)
+ 				return   # not created yet (the storm is built before the load screen goes up)
+ 			if dw != null and not bool(dw.get("done")):
+ 				return
+@@ -315,3 +315,4 @@ func _spawn(q: Dictionary, slot: int) -> Node3D:
+ 			gi.transform = Transform3D(Basis.from_scale(Vector3.ONE * (0.25 / sz)), off) * Transform3D(Basis.IDENTITY, -aabb.get_center())
+ 			node = gi
+ 	return node
++const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70)
+diff --git a/tests/v70perfload/ri_perfload.gd b/tests/v70perfload/ri_perfload.gd
+new file mode 100644
+index 00000000..95e1ce22
+--- /dev/null
++++ b/tests/v70perfload/ri_perfload.gd
+@@ -0,0 +1,33 @@
++## V70 PERFLOAD runtime gauge (perfload_v70). Fiction: a video game. Test code only.
++##   godot --headless --path . --script res://tests/v70perfload/ri_perfload.gd
++## Rows: P1 on() follows env/data; P2 100 ld() calls of one script = 1 real load while on (100 while off); P3 ld() hands back the very object
++## load() does; P4 a missing path is not kept (every call loads again and returns null, as load() does).
++## Red: REACH_PERFLOAD_V70=off -> P1 and P2 FAIL. Prints "PERFLOAD <row> PASS|FAIL ..." and "PERFLOAD RESULT PASS|FAIL".
++extends SceneTree
++
++const PL := preload("res://fps/v70/perfload/perfload.gd")
++var fails: Array = []
++
++
++func _row(name: String, ok: bool, note: String) -> void:
++	print("PERFLOAD %s %s %s" % [name, "PASS" if ok else "FAIL", note])
++	if not ok:
++		fails.append(name)
++
++
++func _initialize() -> void:
++	var p := "res://fps/v70/engoff/engoff.gd"
++	_row("P1", PL.on(), "on() = %s (want true: data default ON, env %s)" % [PL.on(), OS.get_environment("REACH_PERFLOAD_V70")])
++	var l0 := int(PL.stats.loads)
++	var got = null
++	for i in 100:
++		got = PL.ld(p)
++	var n := int(PL.stats.loads) - l0
++	_row("P2", n == 1, "100 ld() calls made %d real load() calls (want 1)" % n)
++	_row("P3", got != null and got == load(p), "ld() returns the same resource as load(): %s" % (got == load(p)))
++	var l1 := int(PL.stats.loads)
++	var miss = PL.ld("res://fps/v70/perfload/_no_such_file.gd")
++	var miss2 = PL.ld("res://fps/v70/perfload/_no_such_file.gd")
++	_row("P4", miss == null and miss2 == null and int(PL.stats.loads) - l1 == 2, "missing path: null both times, loaded %d times (want 2: not kept)" % (int(PL.stats.loads) - l1))
++	print("PERFLOAD RESULT %s %s" % ["PASS" if fails.is_empty() else "FAIL", fails])
++	quit(0 if fails.is_empty() else 1)
+diff --git a/tests/v70perfload/run.sh b/tests/v70perfload/run.sh
+new file mode 100755
+index 00000000..3aa39bef
+--- /dev/null
++++ b/tests/v70perfload/run.sh
+@@ -0,0 +1,17 @@
++#!/usr/bin/env bash
++# V70 PERFLOAD gauge: static scan (0 per-frame load() sites) + runtime rows ON, then the reds: env off (runtime FAIL) and one site put back
++# (scan FAIL, in a scratch copy of one file, restored after). GODOT=path. Prints PERFLOAD GAUGE PASS|FAIL. Fiction: a video game.
++cd "$(dirname "$0")/../.."; G="${GODOT:?GODOT=path}"; bad=0
++python3 -I tests/v70perfload/scan_perframe_load.py | tail -1 | grep -q PASS || { echo "ON scan FAIL"; bad=1; }
++"$G" --headless --path . --script res://tests/v70perfload/ri_perfload.gd 2>&1 | grep "^PERFLOAD"
++"$G" --headless --path . --script res://tests/v70perfload/ri_perfload.gd 2>&1 | grep -q "PERFLOAD RESULT PASS" || { echo "ON rows FAIL"; bad=1; }
++echo "-- red 1: REACH_PERFLOAD_V70=off (must FAIL)"
++REACH_PERFLOAD_V70=off "$G" --headless --path . --script res://tests/v70perfload/ri_perfload.gd 2>&1 | grep -E "^PERFLOAD (P1|P2|RESULT)"
++REACH_PERFLOAD_V70=off "$G" --headless --path . --script res://tests/v70perfload/ri_perfload.gd 2>&1 | grep -q "PERFLOAD RESULT FAIL" || { echo "red 1 did not fail"; bad=1; }
++echo "-- red 2: one per-frame site put back to load() (must FAIL)"
++f=fps/v70/bastion/helm.gd; cp "$f" /tmp/perfload_red.bak
++sed -i '0,/PerfLoadV70\.ld("res:\/\/fps\/systems\/input_router.gd")/s//load("res:\/\/fps\/systems\/input_router.gd")/' "$f"
++python3 -I tests/v70perfload/scan_perframe_load.py | tail -2
++python3 -I tests/v70perfload/scan_perframe_load.py | tail -1 | grep -q FAIL || { echo "red 2 did not fail"; bad=1; }
++cp /tmp/perfload_red.bak "$f"
++echo "PERFLOAD GAUGE $([ $bad = 0 ] && echo PASS || echo FAIL)"
+diff --git a/tests/v70perfload/scan_perframe_load.py b/tests/v70perfload/scan_perframe_load.py
+new file mode 100644
+index 00000000..507ab34c
+--- /dev/null
++++ b/tests/v70perfload/scan_perframe_load.py
+@@ -0,0 +1,22 @@
++"""V70 PERFLOAD static gauge: every load("res://...") written directly inside a _process / _physics_process / _integrate_forces body in
++fps/ and sim/ (a call per frame). PASS = 0 (they go through PerfLoadV70.ld). Run from the game dir: python3 -I tests/v70perfload/scan_perframe_load.py
++Prints PERFLOAD-SCAN <n> sites + each file:line, and PERFLOAD-SCAN PASS|FAIL. Fiction: a video game."""
++import re,glob,sys,json
++def scan(root='.'):
++    rows=[]
++    for f in sorted(glob.glob('fps/**/*.gd',recursive=True)+glob.glob('sim/**/*.gd',recursive=True)):
++        L=open(f,errors='ignore').read().split('\n'); fn=None
++        for i,l in enumerate(L):
++            m=re.match(r'(static )?func (\w+)\(',l)
++            if m: fn=m.group(2); continue
++            if l and not l[0].isspace() and not l.startswith('#'): fn=None
++            if fn in ('_process','_physics_process','_integrate_forces'):
++                code=l.split('#')[0] if '"#' not in l else l
++                if re.search(r'(?<![\w.])load\("res://',code): rows.append((f,i+1))
++    return rows
++if __name__=='__main__':
++    r=scan()
++    print('PERFLOAD-SCAN %d sites' % len(r))
++    for f,n in r: print('  %s:%d' % (f,n))
++    print('PERFLOAD-SCAN', 'PASS' if not r else 'FAIL')
++    sys.exit(0 if not r else 1)

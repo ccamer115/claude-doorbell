@@ -1,1 +1,2 @@
 2026-12-14T14:18Z R3_1 DONE (cloud, fec5a422): 18 unreferenced symbols deleted in fps/v66-v70 (13 files), deadcode gate (red fails before), parse OK, boot_world identical; 4 MISSING HOOKS reported (survnet.on_fire, e2hold.wreck_from, fortturret.end_line, desfront_v66 inert). HANDBACK.md
+2026-12-14T14:27Z R3_1 HOOKS DONE: wreck_from + end_line WIRED ON (wreckaboard_v70, ftendline_v70; HOOKWIRE PASS, red env off FAIL bad=2; PLAY_SAFE 2 lines), on_fire REMOVED (base guns gone), desfront REMOVED (confirmed). hooks/HANDBACK.md

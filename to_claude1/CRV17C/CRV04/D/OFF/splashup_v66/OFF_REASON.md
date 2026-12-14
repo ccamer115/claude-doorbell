@@ -1,0 +1,4 @@
+# splashup_v66: STAYS OFF, superseded (reason written 2026-12-14T14:43Z)
+Playtest #65 (Costa: tank-shell splash "a little bit more") was answered by splashup_v67 (V67S4e, fps/v67/s4fix/s4fix.gd:208, Claude1 16:09Z "raise a bit more"), which is ON in data/v67/s4fix.json (radius x1.25, splash damage x1.25, Wraith row per Claude1 19:06Z).
+splashup_v66 is the earlier J-101 try: it scales other rows (vehdmg_v58 shell spec for vehicles, the AI crew splash gun, the drawn blast ball in fps/v61/veh/shell.gd) by its own UNRATIFIED x1.25 guesses. Turning it ON now would stack a second, unreviewed +25 % on vehicle damage and blast size on top of the #65 fix that shipped: a balance change nobody asked for.
+Decision needed: none for ON. Proposed (Costa OK needed, nothing deleted here): retire splashup_v66 + fps/v66/splashup/ in a fold batch (its two call sites: fps/v58/vehdmg_v58.gd:263, fps/v61/veh/shell.gd). No ON date.

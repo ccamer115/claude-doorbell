@@ -1,0 +1,6 @@
+# noseout_v581: stays OFF, with a written reason. It goes to the post-demo Spirit of Fire fold (2026-12-14T14:39Z, Claude2 cloud, OFF backlog row)
+- What it is: the Spirit of Fire hangar's craft park nose-out, tail to the wall (R-P58-HANGAR-1). Sub-switch of hangar_v581. Read by sim/v581/loader_sim.gd, fps/merge02/hangar_v572.gd:97 and fps/v58/mapspirit_v58.gd:143.
+- Why OFF (written in data/v581/hangar.json since V58_1): only the Pelican's nose-west stand passes the heading rule. With noseout ON, PARKED58's take-off lane and PELICANDROP go red, because the Sabre's box and a cover prop sit in its lane (docs/notes/v581/hangar/TRADE_pelican.md, TRADE_sabre.md, TRADE_seraph.md).
+- Why not ON for the demo: the demo is the desert (Desert Firebase), and nospirit_v70 (ON) takes the Spirit of Fire out of desert play. This switch can't change anything a demo player sees, and turning it ON breaks two hangar gates.
+- Deciding row / date: none needed for 26 Dec. It belongs in the post-demo Spirit-of-Fire leftovers fold (Q22 proposal / refill 2 item N). That fold either removes the arm (V58 layout stays) or fixes the Pelican lane first.
+- test_old_model.gd:546 already lists it with hangar_v581/ceiling_v581 (put-back entry). Nothing to change in code or data today.

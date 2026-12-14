@@ -1,0 +1,82 @@
+diff --git a/data/v67/vehnet.json b/data/v67/vehnet.json
+index 7fd5e7d0..9eccd2c2 100644
+--- a/data/v67/vehnet.json
++++ b/data/v67/vehnet.json
+@@ -1,7 +1,7 @@
+ {
+   "_doc": "VEHNET (vehnet_v67, Claude1, 2 Dec 2026): vehicles over the network on net v67 (netcore v2). Read only by fps/v67/vehnet/vehnet.gd. Switch vehnet_v67 (env REACH_VEHNET_V67=on|off); OFF = net as before (vehicles unsynced). Host owns every vehicle's state, seats and damage; a joiner drives its own vehicle locally (predicted) and the host checks it. Proto 3 while on. Message types 28-36 (see APPLY.md). Fiction: a video game. Slice 2: the joiner's rounds (VHIT 35) and shells/bursts (VBOOM 33) are claims the host re-checks (hit_rate/boom_rate per second, the joiner's body within claim_reach_m, raw capped at claim_raw_max, a burst at boom_radius_max/boom_dmg_max) and runs through vehdmg; the host's hull and wrecks go out on VHULL 34 (hull_hz on change, all every hull_full_s). A wreck with a joiner in it: seat freed, the joiner hurt wreck_seated_dmg (10000 = dies, as the host's own seated player does).",
+   "flags": {
+-    "vehnet_v67": false
++    "vehnet_v67": true
+   },
+   "values": {
+     "snap_hz": 20,
+diff --git a/data/v68/survnet.json b/data/v68/survnet.json
+index 4f6d0f30..4f5928cd 100644
+--- a/data/v68/survnet.json
++++ b/data/v68/survnet.json
+@@ -1,7 +1,7 @@
+ {
+   "_doc": "SURVNET (survnet_v68, Claude1, 5 Dec 2026): the survival run over the network (net_v67 + vehnet_v67 both on). Read only by fps/v68/survnet/survnet.gd. Switch survnet_v68 (env REACH_SURVNET_V68=on|off wins). OFF = net and vehnet exactly as V67S4e (proto 3). ON = proto 4. The joiner runs the run as a MIRROR when its own survival_v67 is on too (the SURVIVAL_JOIN bat sets REACH_SURVIVAL_V67=on with survnet): the same pools, base layout, guns and HUD, no director (no clock of its own, no launches, no rounds of its own making, no damage). The host's vehicle table goes out keyed (node name | row id), resent when it grows; a pooled / put-away vehicle's hidden state rides VSNAP's flags (16). One message type, 37 SURV, with a sub-op byte. Fiction: a video game. Every number a GUESS.",
+   "flags": {
+-    "survnet_v68": false
++    "survnet_v68": true
+   },
+   "values": {
+     "state_hz": 2,
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5c03e251..dada32f1 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -7678,7 +7678,7 @@
+   "survnet_v68": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 68,
+-   "default": false,
++   "default": true,
+    "expires": 71,
+    "files": [
+     "data/v68/survnet.json"
+@@ -8715,7 +8715,7 @@
+   "vehnet_v67": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 67,
+-   "default": false,
++   "default": true,
+    "expires": 70,
+    "files": [
+     "data/v67/vehnet.json"
+diff --git a/tests/v70offrows/lanflags.sh b/tests/v70offrows/lanflags.sh
+new file mode 100755
+index 00000000..8f5fb337
+--- /dev/null
++++ b/tests/v70offrows/lanflags.sh
+@@ -0,0 +1,28 @@
++#!/usr/bin/env bash
++# OFF backlog rows vehnet_v67 + survnet_v68 (14 Dec): both ON in data. Gauge: the R7 pad-buy LAN pair (tests/v70padbuy/pb.gd, from
++# CRV17C/RED/R7/padbuy) with SURVIVAL_JOIN.bat's env MINUS its REACH_VEHNET_V67 / REACH_SURVNET_V68 lines, so the data alone must carry
++# vehicles + survival over the net. PASS = PB-POS host + joiner + PB-BOARD PASS. Red: lanflags.sh red = REACH_VEHNET_V67=off
++# REACH_SURVNET_V68=off (the PLAY_SAFE lines) -> the joiner never gets a copy -> FAIL.
++# Usage: GODOT=path lanflags.sh <label> <port> [red]. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; G="${GODOT:?GODOT=path}"; mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++unset REACH_VEHNET_V67 REACH_SURVNET_V68 REACH_NET_NAME_V67
++[ "${3:-}" = red ] && export REACH_VEHNET_V67=off REACH_SURVNET_V68=off
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1200 "$G" --headless --path . --script res://tests/v70padbuy/pb.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "PB host loaded" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1200 "$G" --headless --path . --script res://tests/v70padbuy/pb.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp $jp
++grep -h "^PB-POS\|^PB-BOARD\|VEHNET on\|SURVNET on\|^PB RESULT\|^PB FAIL" "logs/${label}_host.txt" "logs/${label}_join.txt"
++n=$(grep -h "^PB-POS host PASS\|^PB-POS joiner PASS\|^PB-BOARD joiner PASS" "logs/${label}_host.txt" "logs/${label}_join.txt" | wc -l)
++echo "LANFLAGS $label $([ "$n" = 3 ] && echo PASS || echo FAIL) ($n/3 rows)"

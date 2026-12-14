@@ -1,0 +1,1 @@
+2026-12-14T14:40Z DONE mothfx_v70 ON (data): probe PASS from data; red FAIL on MF-TEX only (cloud Moth never reaches top speed: SIZE/BOOST red owed on the PC); PLAY_SAFE line missing from the full bat: add

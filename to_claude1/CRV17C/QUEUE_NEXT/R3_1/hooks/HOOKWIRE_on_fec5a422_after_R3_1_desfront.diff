@@ -1,0 +1,254 @@
+diff --git a/data/v70/hookwire.json b/data/v70/hookwire.json
+new file mode 100644
+index 00000000..d484cdd2
+--- /dev/null
++++ b/data/v70/hookwire.json
+@@ -0,0 +1,7 @@
++{
++ "_comment": "V70 HOOKWIRE (CRV17C R3_1 follow-up, 14 Dec 2026; Claude1 ask 14:24Z 'nothing stays half-wired'): wreckaboard_v70 = a wreck remembers who was aboard its craft (e2hold.wreck_from, E2 ADD1) so it does not crush them for 10 s; ftendline_v70 = the survival end screen names each fortress turret's kills and craft (fortturret.end_line, CTR01-FORT add1). Reader fps/v70/hookwire/hookwire.gd. Default ON (Costa 14 Dec 14:07Z no-OFF rule). PLAY_SAFE: set REACH_WRECKABOARD_V70=off and set REACH_FTENDLINE_V70=off. Gauge tests/v70hookwire/g_hookwire.gd. Fiction: a video game.",
++ "flags": {
++  "wreckaboard_v70": true,
++  "ftendline_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 526a0187..600c6c0c 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9250,6 +9250,24 @@
+    "files": [
+     "data/v67/s4fix.json"
+    ]
++  },
++  "wreckaboard_v70": {
++   "owner": "Claude2 (CRV17C R3_1 hookwire)",
++   "born": 70,
++   "default": true,
++   "expires": 72,
++   "files": [
++    "data/v70/hookwire.json"
++   ]
++  },
++  "ftendline_v70": {
++   "owner": "Claude2 (CRV17C R3_1 hookwire)",
++   "born": 70,
++   "default": true,
++   "expires": 72,
++   "files": [
++    "data/v70/hookwire.json"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/v66/crash/mgr.gd b/fps/v66/crash/mgr.gd
+index 164b51e3..498318dd 100644
+--- a/fps/v66/crash/mgr.gd
++++ b/fps/v66/crash/mgr.gd
+@@ -588,6 +588,7 @@ func _to_wreck(c, kind: String) -> void:
+ 	w.collision_mask = 0
+ 	game.add_child(w)
+ 	w.global_transform = (c as Node3D).global_transform
++	load("res://fps/v70/hookwire/hookwire.gd").wreck(w, c)   # V70 HOOKWIRE (wreckaboard_v70): the wreck remembers who was aboard c, so it does not crush them (off: nothing)
+ 	for part in c.get("parts"):
+ 		var cs := part as CollisionShape3D
+ 		if cs == null or cs.shape == null:
+diff --git a/fps/v67/survival/survend.gd b/fps/v67/survival/survend.gd
+index 29552977..f845f203 100644
+--- a/fps/v67/survival/survend.gd
++++ b/fps/v67/survival/survend.gd
+@@ -246,6 +246,7 @@ func lines() -> PackedStringArray:
+ 	out.append("Kills  %d    Highest rank faced  %s" % [killed, String(s.get("rank_peak", "")) if String(s.get("rank_peak", "")) != "" else "-"])   # V67 talk: time survived, kills, highest rank faced
+ 	out.append("Dropships downed  %d" % int(s.ships_downed))
+ 	out.append("Amalgam killed  %d  (Command %d, corners %d)" % [killed, gun_kills, corner_kills])
++	load("res://fps/v70/hookwire/hookwire.gd").end_line(surv, out)   # V70 HOOKWIRE (ftendline_v70): each fortress turret's kills and craft (off: nothing)
+ 	out.append("Aircraft disabled or downed by Command  %d" % command_downs)
+ 	out.append("Bombers downed  %d    Titan Beetles killed  %d" % [int(s.bombers_downed), int(s.beetles_killed)])
+ 	out.append("Crash site recovered  %s" % ("yes" if crash_recovered() else "no"))
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index 537feaf1..a5aa724b 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -510,23 +510,6 @@ static func air_list(bg) -> bool:
+ 	return true
+ 
+ 
+-## baseguns._fire (after the round is made, one line): the host's shot goes out to be drawn; a joiner's goes to the host and its end will be a claim
+-static func on_fire(bg, t: Dictionary, r: Dictionary) -> void:
+-	if not live() or not on():
+-		return
+-	var slot := int(t.get("slot", 0))
+-	var b: StreamPeerBuffer = node._buf(OP_SHOT)
+-	b.put_u8(slot)
+-	_put_v3(b, r.p)
+-	_put_v3(b, r.v)
+-	if L.is_host():
+-		node._to_all(b, true)
+-	elif mirror():
+-		r["claim"] = true
+-		node._send(1, b, true)
+-	node.stats.shots_tx = int(node.stats.shots_tx) + 1
+-
+-
+ ## baseguns._flak (first line): true = handled here (a drawn-only round: the burst only; a joiner's own round: the burst and a claim)
+ static func flak_end(bg, r: Dictionary, craft, at: Vector3) -> bool:
+ 	if not live() or not on() or not (r.has("vis") or r.has("claim")):
+diff --git a/fps/v70/hookwire/hookwire.gd b/fps/v70/hookwire/hookwire.gd
+new file mode 100644
+index 00000000..118e0ab5
+--- /dev/null
++++ b/fps/v70/hookwire/hookwire.gd
+@@ -0,0 +1,54 @@
++## V70 HOOKWIRE (CRV17C QUEUE_NEXT R3_1 follow-up, Claude1 ask 14 Dec 14:24Z "nothing stays half-wired"). The R3_1 dead code sweep found
++## functions whose own comments name a caller that was never folded in. Two are real behaviour Costa approved, so they are wired here:
++##   wreckaboard_v70  fps/v66/crash/mgr.gd _to_wreck: the wreck remembers who was walking inside the craft (e2hold.wreck_from, E2 ADD1), so a
++##                    falling wreck does not crush its own crew/passengers for WRECK_SPARE_S (mgr._crush(w) asks e2hold.aboard(w, body)). Off: the
++##                    wreck crushes everyone in its box, its own people too (the tree before).
++##   ftendline_v70    fps/v67/survival/survend.gd lines(): the end screen names each fortress turret's kills and craft (fortturret.end_line,
++##                    CTR01-FORT add1 "per-turret kill credit"). Off: no such line (the tree before).
++## (The third, survnet.on_fire, was the removed base guns' shot sync: deleted, no caller can exist.)
++## Default ON in data/v70/hookwire.json; env REACH_WRECKABOARD_V70 / REACH_FTENDLINE_V70 = on|off wins (PLAY_SAFE). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/hookwire.json"
++const E2Hold := preload("res://fps/v68/e2hold/e2hold.gd")
++const FortTurret := preload("res://fps/v68/fortturret/fortturret.gd")
++static var override := {}   ## gauges: {"wreckaboard_v70": true|false}
++static var _d = null
++static var stats := {"wrecks": 0, "end_lines": 0}
++
++
++static func on(name: String) -> bool:
++	if override.has(name):
++		return bool(override[name])
++	var env := OS.get_environment("REACH_" + name.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return bool((_d.get("flags", {}) as Dictionary).get(name, false))
++
++
++static func reset() -> void:
++	override = {}
++	_d = null
++
++
++## mgr.gd _to_wreck, right after the wreck body is placed (before any _crush(w)): wreck w of craft c remembers who was aboard c (off: nothing)
++static func wreck(w, c) -> void:
++	if not on("wreckaboard_v70"):
++		return
++	E2Hold.wreck_from(w, c)
++	stats.wrecks = int(stats.wrecks) + 1
++
++
++## survend.gd lines(), after the "Amalgam killed" line: one line naming each fortress turret's kills and craft (off: nothing)
++static func end_line(surv, out: PackedStringArray) -> void:
++	if not on("ftendline_v70"):
++		return
++	var n0 := out.size()
++	FortTurret.end_line(surv, out)
++	if out.size() > n0:
++		stats.end_lines = int(stats.end_lines) + 1
+diff --git a/tests/v70hookwire/g_hookwire.gd b/tests/v70hookwire/g_hookwire.gd
+new file mode 100644
+index 00000000..d9867f9a
+--- /dev/null
++++ b/tests/v70hookwire/g_hookwire.gd
+@@ -0,0 +1,80 @@
++extends SceneTree
++## V70 HOOKWIRE gauge (wreckaboard_v70 + ftendline_v70; CRV17C R3_1 follow-up). Test code only. Fiction: a video game.
++## Run: godot --headless --path . -s res://tests/v70hookwire/g_hookwire.gd
++## Red: REACH_WRECKABOARD_V70=off REACH_FTENDLINE_V70=off in the env: WA1 and FT1 FAIL (no override here: data + env, as the game reads them).
++##   WA1   a craft with soldier A walking inside it (CraftW1.aboard) becomes a wreck through the hook's own call: e2hold.aboard(wreck, A) is true,
++##         so mgr._crush(wreck) skips him (the same call mgr._crush makes)
++##   WA2   soldier B, not aboard: still crushable (aboard false)
++##   FT1   survend's end screen gets "Fortress turrets  <vid> <k> kills, <d> craft ..." from the hook (two stand-in turrets)
++##   WIRE  mgr.gd _to_wreck carries the hook once, right after the wreck is placed; survend.gd lines() carries its hook once, after "Amalgam killed";
++##         survnet.on_fire is gone (no caller could exist: the base guns' node was removed 12 Dec)
++## Verdict "HOOKWIRE PASS|FAIL bad=<n>".
++const HW := preload("res://fps/v70/hookwire/hookwire.gd")
++const E2Hold := preload("res://fps/v68/e2hold/e2hold.gd")
++const FortTurret := preload("res://fps/v68/fortturret/fortturret.gd")
++var bad := 0
++
++
++func _initialize() -> void:
++	HW.reset()
++	_go.call_deferred()
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("HOOKWIRE %-5s %s  %s" % [n, "ok  " if ok else "FAIL", what])
++
++
++func _script(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _go() -> void:
++	print("HOOKWIRE switches: wreckaboard_v70 %s, ftendline_v70 %s" % [HW.on("wreckaboard_v70"), HW.on("ftendline_v70")])
++	# WA: a craft, two soldiers, one aboard
++	var craft := Node3D.new()
++	craft.name = "Craft"
++	get_root().add_child(craft)
++	var cw := Node.new()
++	cw.set_script(_script("extends Node\nvar aboard := {}\n"))
++	cw.name = "CraftW1"
++	craft.add_child(cw)
++	var a := Node3D.new()
++	a.name = "SoldierA"
++	var b := Node3D.new()
++	b.name = "SoldierB"
++	get_root().add_child(a)
++	get_root().add_child(b)
++	cw.aboard = {a.get_instance_id(): true}
++	var w := StaticBody3D.new()
++	w.name = "WreckV66_Craft_0"
++	get_root().add_child(w)
++	HW.wreck(w, craft)   # the hook's call in mgr._to_wreck
++	_row("WA1", E2Hold.aboard(w, a), "the wreck spares soldier A, who was aboard its craft")
++	_row("WA2", not E2Hold.aboard(w, b), "soldier B (not aboard) is still crushable by the wreck")
++	# FT: two stand-in fortress turrets under the survival node
++	var sv := Node.new()
++	get_root().add_child(sv)
++	var ft := Node.new()
++	ft.set_script(_script("extends Node\nvar turrets := []\n"))
++	ft.name = FortTurret.FT_NODE
++	sv.add_child(ft)
++	ft.turrets = [{"vid": "v0", "kills": 7, "downs": 1}, {"vid": "v16", "kills": 3, "downs": 0}]
++	var out := PackedStringArray()
++	HW.end_line(sv, out)   # the hook's call in survend.lines()
++	var line := out[0] if out.size() > 0 else ""
++	_row("FT1", line.begins_with("Fortress turrets") and line.find("v0 7 kills, 1 craft") >= 0 and line.find("v16 3 kills, 0 craft") >= 0, "end screen line: '%s'" % line)
++	var mgr := FileAccess.get_file_as_string("res://fps/v66/crash/mgr.gd")
++	var hook := 'load("res://fps/v70/hookwire/hookwire.gd").wreck(w, c)'
++	var placed := mgr.find("\tw.global_transform = (c as Node3D).global_transform\n\t" + hook)
++	var se := FileAccess.get_file_as_string("res://fps/v67/survival/survend.gd")
++	var sh := 'load("res://fps/v70/hookwire/hookwire.gd").end_line(surv, out)'
++	var sn := FileAccess.get_file_as_string("res://fps/v68/survnet/survnet.gd")
++	_row("WIRE", mgr.count(hook) == 1 and placed >= 0 and se.count(sh) == 1 and se.find(sh) > se.find('out.append("Amalgam killed') and sn.find("func on_fire(") < 0,
++		"mgr hook x%d (after the wreck is placed: %s), survend hook x%d, survnet.on_fire %s" % [mgr.count(hook), str(placed >= 0), se.count(sh), "gone" if sn.find("func on_fire(") < 0 else "STILL THERE"])
++	print("HOOKWIRE %s bad=%d (wrecks %d, end lines %d)" % ["PASS" if bad == 0 else "FAIL", bad, int(HW.stats.wrecks), int(HW.stats.end_lines)])
++	quit(0 if bad == 0 else 1)
+diff --git a/tools/v70/deadcode/deadcode.py b/tools/v70/deadcode/deadcode.py
+index 3be9affc..216c40ea 100644
+--- a/tools/v70/deadcode/deadcode.py
++++ b/tools/v70/deadcode/deadcode.py
+@@ -33,9 +33,6 @@ KEEP = {
+     "fps/v67/net/safe_buf.gd:v3_i16": "SafeBuf reader API (as count_u32)",
+     "fps/v67/net/world.gd:KIND_VEHICLE": "wire protocol constant (kind byte 2 is sent by the host's vehicle rows); documents the value",
+     "fps/v67/net/boot.gd:pump_now": "netstall_v67 public API for long synchronous loops (documented entry point)",
+-    "fps/v68/survnet/survnet.gd:on_fire": "MISSING HOOK, not dead: its doc names baseguns._fire as the caller; no caller exists (R1 finding 1, owner call)",
+-    "fps/v68/e2hold/e2hold.gd:wreck_from": "MISSING HOOK: its doc names mgr.gd _to_wreck as the caller; none exists (R1 finding 2)",
+-    "fps/v68/fortturret/fortturret.gd:end_line": "MISSING HOOK: its doc names survend.gd as the caller (end_kills is hooked, end_line is not) (R1 finding 3)",
+ }
+ 
+ 

@@ -1,0 +1,11 @@
+# survadmit_v70: HOLD OFF, written reason + deciding PC row (flip diff ready). 2026-12-14T14:45Z (date -u), Claude2 cloud thread "Clear red items"
+- Reason it stays OFF today: the switch exists to raise the live Amalgam count. Ships may launch while earlier ships' troops are still aboard, so the live total goes from about 140 (cap 80 + 60 Marines) to about 188, under a firm ceiling of 200. That is +48 live soldiers with brains, a real frame cost by design. Costa's rule (14 Dec 02:08Z) needs a before/after frame row first. The cloud host bench can't stand in: it is CPU-only with no renderer, and the survival clock has to run past the cap point (~10-15 game minutes) in each arm. The PC's 200-soldier sizing is the target.
+- Logic re-checked on fec5a422 (tests/v70survadmit/survadmit.gd):
+  - --force-on: RESULT PASS (AIRHOLD launches; GROUND keeps the cap; CEILING holds at 208 > 200; LAPTOP is never stricter; RUN peak 188, never over 200).
+  - --control=off (red): FAIL AIRHOLD + RUN (peak 140).
+- Deciding row (PC, same session as tonight's AIBUDGET row for aifiremove/aigren):
+  - Survival standard as LAN host, run to 15:30 on the clock, ON vs REACH_SURVADMIT_V70=off.
+  - Record fps p50/p99, worst frame, and peak live soldiers (both teams).
+  - ON if p99 stays within the AIBUDGET line (Rule 11, 100+ soldiers; target 200 NPCs ~120 fps). Else keep OFF and cut total_max.
+- ON date: the morning after that row (15 Dec), by applying survadmit_ON_flip_READY_on_fec5a422.diff (sha256 139b297c...; one line, data/v70/survadmit.json flag true).
+- PLAY_SAFE: set "REACH_SURVADMIT_V70=off" (the data note says PLAY_SAFE already carries it; keep it).

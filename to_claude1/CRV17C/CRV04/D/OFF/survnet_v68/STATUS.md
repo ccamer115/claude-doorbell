@@ -1,0 +1,1 @@
+survnet_v68 ON 2026-12-14T14:44Z (date -u): vehnet_v67 + survnet_v68 ON in data (inert without REACH_NET_V67; goldens 4 identical A/B); LAN pair from data alone 3/3 PASS, red (env off) 0/3 FAIL; PLAY_SAFE REACH_VEHNET_V67=off / REACH_SURVNET_V68=off; diff sha 3415380b.

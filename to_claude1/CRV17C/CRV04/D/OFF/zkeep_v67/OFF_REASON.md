@@ -1,0 +1,3 @@
+# zkeep_v67: STAYS OFF, superseded by zkeep2_v67 (ON) (reason written 2026-12-14T14:44Z)
+Both answer #103 ("Z from hover into fast mode kills speed"). fps/vehicles/flight_model.gd:47 calls zkeep2_enter(c, v, zkeep_speed(v, plane_speed)). zkeep_speed (zkeep_v67) returns max(along, |v|); zkeep2_enter (zkeep2_v67, ON in data/v67/s4fix.json, Claude1 21:07Z ruling) returns |v| for every |v| >= 0.5 m/s and ignores its input, and below 0.5 m/s both give the same tiny number. So with zkeep2 ON, zkeep_v67 ON or OFF is the same game (inert).
+Proposed (Costa OK, nothing deleted here): retire zkeep_v67 (flag + zkeep_speed) in a fold batch. No ON date.

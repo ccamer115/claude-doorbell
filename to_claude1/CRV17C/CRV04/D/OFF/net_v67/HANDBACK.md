@@ -1,0 +1,7 @@
+# net_v67: REMOVED the dead data flag (no code ever read it). 2026-12-14T14:38Z (date -u), Claude2 cloud thread "Clear red items"
+- Finding: data/v67/net.json "flags": {"net_v67": false} is read by nothing. Net play is env-only: REACH_NET_V67=host|join, through fps/v67/net/loader.gd mode(); unset or off means single player. The only "net_v67" strings in code are pointer-mode owner tags in boot.gd:164/170 (set_mode), not reads. So the OFF flag read like a switch that could be turned ON, but it switched nothing: a code-review offender.
+- Change: the flag is replaced by a "_switch" note in data/v67/net.json, saying it is env-only and why the flag went. Its swreg entry is removed (data/v70/swreg.json, -9 lines). No game code touched, so nothing can change at runtime: mode() never read the json flags.
+- Gauge: tests/v70offrows/deadflag.py net_v67 data/v67/net.json, PASS (absent). Red: put the flag back, FAIL ("present (False), readers 0"). Sanity: vehnet_v67 PASS (reader vehnet.gd:122).
+- PLAY_SAFE: none needed. Single player is already the default with REACH_NET_V67 unset, and no PLAY_SAFE line can turn a non-reader on or off.
+- Diff: net_v67_remove_deadflag_on_fec5a422+perfload.diff (sha256 e3eadb49). Order: on fec5a422 + perfload_v70 (QUEUE_NEXT/R3_5/perfload, sha 611c3007); it touches swreg.json after perfload's entry. Files: data/v67/net.json, data/v70/swreg.json, tests/v70offrows/deadflag.py.
+- Also found: 16 more OFF flags that no code names (DEADFLAG_SCAN.md here). Not claimed by this thread.

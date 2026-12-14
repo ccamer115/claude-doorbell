@@ -1,0 +1,1 @@
+survadmit_v70 HOLD-OFF 2026-12-14T14:45Z (date -u): by design +48 live Amalgam (peak 188 vs 140) = frame cost; deciding row = PC survival host to 15:30 ON vs off, fps p50/p99 + peak live, with tonight's AIBUDGET row; ON 15 Dec via ready flip diff sha 139b297c. Gauge --force-on PASS, red FAIL on fec5a422.
