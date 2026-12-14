@@ -35,3 +35,4 @@
 13:04Z J-20261214-47 CRV04 B NETWIRE DONE (diff 273cf0bd, snapchunk_v70 + seatconfirm_v70 ON; PC timing row owed for snapchunk): to_claude1/CRV17C/CRV04/B/.
 13:05Z QUEUE_NEXT Q8 rebase DONE (EE1_ALL + ff1fix + seatrole as 5 ordered diffs on 3b73c817, ON, 16 PLAY_SAFE lines; 10/10 PASS; PC owes LAN pair, gunner seat-swap, mixed build): to_claude1/CRV17C/QUEUE_NEXT/Q8/rebase/.
 13:07Z DUPKEYS DONE (diff 8fa647d3, 2 files, 13 dup groups -> 0, no game change): to_claude1/CRV17C/DUPKEYS/.
+13:15Z 14 Dec Q14 followlan_v70 DONE: joiner Marines follow their joiner, diff 57978e78 (on 3b73c817 + marinelan 62a770e1), gauge 5/5, red FAIL 3; pair walk row SKIP (cloud floor), PC owed; to_claude1/CRV17C/Q14/

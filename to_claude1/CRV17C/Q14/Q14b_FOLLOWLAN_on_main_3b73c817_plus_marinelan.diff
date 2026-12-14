@@ -1,0 +1,302 @@
+diff --git a/data/v70/followlan.json b/data/v70/followlan.json
+new file mode 100644
+index 00000000..477ebce1
+--- /dev/null
++++ b/data/v70/followlan.json
+@@ -0,0 +1,12 @@
++{
++  "flags": {
++    "followlan_v70": true
++  },
++  "values": {
++    "step_s": 0.5,
++    "trail_m": 4.0,
++    "ring_m": 2.0,
++    "move_m": 3.0
++  },
++  "_note": "V70 FOLLOWLAN (QUEUE_NEXT Q14 follow-up, on marinelan_v70): on a LAN host, the Marines a joiner bought follow that joiner: every step_s their post (where an idle UNSC soldier walks back to) moves to a slot trail_m behind the joiner's body (spread on a ring_m circle) once it is more than move_m away. Fighting, cover and fleeing are the brain's own as before. env REACH_FOLLOWLAN_V70=off = they hold where they were called. Fiction: a video game."
++}
+diff --git a/fps/v70/followlan/followlan.gd b/fps/v70/followlan/followlan.gd
+new file mode 100644
+index 00000000..c2395646
+--- /dev/null
++++ b/fps/v70/followlan/followlan.gd
+@@ -0,0 +1,103 @@
++## V70 FOLLOWLAN (followlan_v70, QUEUE_NEXT Q14 follow-up). marinelan_v70 makes a joiner's Marines on the host, but the follow squad
++## (squad_v58) is the host player's only, so they held where they were called. On: a small node on the host moves each joiner Marine's post
++## (brain.post: where an idle UNSC soldier walks back to, brain.gd "return") to a slot behind that joiner's body, so they trail him the way
++## an idle soldier returns to his post. Fights, cover and fleeing stay the brain's own. A joiner who left: his Marines keep their last post.
++## Default ON in data/v70/followlan.json; env REACH_FOLLOWLAN_V70=on|off wins (PLAY_SAFE: off = hold where called). Fiction: a video game.
++extends Node
++
++const PATH := "res://data/v70/followlan.json"
++const ML := preload("res://fps/v70/marinelan/marinelan.gd")
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d: Dictionary = {}
++static var stats := {"steps": 0, "moved": 0}
++var game: Node
++var _t := 0.0
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_FOLLOWLAN_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_load()
++			_v = 1 if bool((_d.get("flags", {}) as Dictionary).get("followlan_v70", false)) else 0
++	return _v == 1
++
++
++static func _load() -> void:
++	if _d.is_empty() and FileAccess.file_exists(PATH):
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH))
++		if d is Dictionary:
++			_d = d
++
++
++static func val(key: String, fallback):
++	_load()
++	return (_d.get("values", {}) as Dictionary).get(key, fallback)
++
++
++## marinelan host_marines, after a fire team is made: one follow node per game (off: nothing)
++static func attach(g: Node) -> void:
++	if not on() or g == null or g.get_node_or_null("FollowLanV70") != null:
++		return
++	var n: Node = load("res://fps/v70/followlan/followlan.gd").new()
++	n.name = "FollowLanV70"
++	n.game = g
++	g.add_child(n)
++
++
++func _physics_process(dt: float) -> void:
++	_t += dt
++	if _t < float(val("step_s", 0.5)):
++		return
++	_t = 0.0
++	step(game, load("res://fps/v67/net/boot.gd").world)
++
++
++## one follow step: every joiner Marine's post goes to its slot behind his joiner once it is move_m off. Returns the posts moved.
++static func step(g: Node, w) -> int:
++	if not on() or g == null or w == null or not is_instance_valid(w) or String(w.get("role")) != "host":
++		return 0
++	var d = g.get("soldiers")
++	if d == null:
++		return 0
++	stats.steps = int(stats.steps) + 1
++	var by_pid: Dictionary = {}
++	for s in d.soldiers:
++		if s != null and is_instance_valid(s) and bool(s.alive) and s.has_meta(ML.META) and s.get("brain") != null:
++			var pid := int(s.get_meta(ML.META))
++			if not by_pid.has(pid):
++				by_pid[pid] = []
++			by_pid[pid].append(s)
++	var trail := float(val("trail_m", 4.0))
++	var ring := float(val("ring_m", 2.0))
++	var move := float(val("move_m", 3.0))
++	var moved := 0
++	var rs: Dictionary = w.get("remotes")
++	for pid in by_pid:
++		if not rs.has(pid):
++			continue
++		var body = rs[pid].get("body")
++		if body == null or not is_instance_valid(body):
++			continue
++		var bp: Vector3 = (body as Node3D).global_position
++		var yaw: float = (body as Node3D).rotation.y
++		var centre: Vector3 = bp + Vector3(sin(yaw), 0.0, cos(yaw)) * trail
++		var team: Array = by_pid[pid]
++		for i in team.size():
++			var a := TAU * float(i) / float(maxi(team.size(), 1))
++			var slot: Vector3 = centre + Vector3(cos(a), 0.0, sin(a)) * ring
++			slot.y = 0.0
++			var b = team[i].brain
++			var cur: Vector3 = b.post
++			if cur == Vector3.INF or Vector2(cur.x - slot.x, cur.z - slot.z).length() > move:
++				b.post = slot
++				moved += 1
++	stats.moved = int(stats.moved) + moved
++	return moved
+diff --git a/fps/v70/marinelan/marinelan.gd b/fps/v70/marinelan/marinelan.gd
+index 8dc39d74..e8ca74e8 100644
+--- a/fps/v70/marinelan/marinelan.gd
++++ b/fps/v70/marinelan/marinelan.gd
+@@ -5,7 +5,7 @@
+ ## On: a joiner's Marine buy goes to the host like a pad buy (lanveh.joiner_buy: REQBUY#marines, points reserved, settled on the host's answer).
+ ## The host makes the fire team behind that joiner's body on the host (host soldiers reach every machine through the normal snapshots), checks
+ ## and charges the joiner's seat (reqpoints rule), and caps the joiner's live Marines at values.squad_cap. They hold where they were called
+-## (brain.post): the follow squad machine (squad_v58) is the host player's only. Single player and the host's own buy are unchanged.
++## (brain.post) unless followlan_v70 trails them behind their joiner. Single player and the host's own buy are unchanged.
+ ## Default ON in data/v70/marinelan.json; env REACH_MARINELAN_V70=on|off wins (PLAY_SAFE: off = the old paths). Fiction: a video game.
+ extends RefCounted
+ 
+@@ -119,6 +119,7 @@ static func host_marines(req: Node, seat: String, row: Dictionary) -> Dictionary
+ 		return _refuse(req, seat, id, "The Marines could not be made")
+ 	if charge:
+ 		PointsV58.ledger.spend(seat, "requisition " + id, price)
++	load("res://fps/v70/followlan/followlan.gd").attach(game)   # V70 FOLLOWLAN: they trail their joiner (off: they hold where called)
+ 	req.stats.spawned = int(req.stats.spawned) + 1
+ 	stats.host_made = int(stats.host_made) + 1
+ 	req.requests.append({"seat": seat, "item": id, "ok": true, "reason": "", "pad": "", "ms": Time.get_ticks_msec(), "marines": made})
+diff --git a/tests/v70followlan/ri_followlan.gd b/tests/v70followlan/ri_followlan.gd
+new file mode 100644
+index 00000000..60648eb8
+--- /dev/null
++++ b/tests/v70followlan/ri_followlan.gd
+@@ -0,0 +1,99 @@
++extends SceneTree
++## V70 FOLLOWLAN gauge (QUEUE_NEXT Q14 follow-up). One process, headless, no art. The marinelan stand-ins (tests/v70marinelan/stub_*.gd):
++## a host LAN world with joiners 2 and 3, a soldiers director whose spawn() counts. Marines are bought through the REAL lanveh.apply(REQBUY#marines).
++## Rows:
++##   MF-1  after a joiner's buy the host has its follow node (FollowLanV70)
++##   MF-2  joiner 2 walks 30 m: one step puts all his Marines' posts behind him (within trail_m + ring_m + 0.5 m of his body)
++##   MF-3  joiner 2 shuffles 1 m: no post moves (no churn)
++##   MF-4  joiner 3 walked 30 m too: his Marines go to joiner 3, not to joiner 2
++##   MF-5  joiner 2 leaves: a step moves none of his Marines' posts, no error
++## PASS = all. Red control: REACH_FOLLOWLAN_V70=off -> no node, posts stay where called (MF-1/MF-2/MF-4 FAIL).
++##   godot --headless --path . -s res://tests/v70followlan/ri_followlan.gd      (red: REACH_FOLLOWLAN_V70=off)
++## Exit 0 = PASS, 1 = FAIL. Fiction: a video game. Test code only.
++
++var out: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(name: String, ok: bool, note: String) -> void:
++	out.append([name, ok, note])
++
++
++func _flat(a: Vector3, b: Vector3) -> float:
++	return Vector2(a.x - b.x, a.z - b.z).length()
++
++
++func _posts(d: Node, pid: int) -> Array:
++	var o: Array = []
++	for s in d.soldiers:
++		if s.has_meta("marinelan_v70") and int(s.get_meta("marinelan_v70")) == pid:
++			o.append(s.brain.post)
++	return o
++
++
++func _run() -> void:
++	OS.set_environment("REACH_NET_V67", "host")
++	var P = load("res://fps/points/points.gd")
++	var LV = load("res://fps/v69/lanveh/lanveh.gd")
++	var MF = load("res://fps/v70/followlan/followlan.gd")
++	var w: Node = load("res://tests/v70marinelan/stub_world.gd").new()
++	w.role = "host"
++	root.add_child(w)
++	load("res://fps/v67/net/boot.gd").world = w
++	var vn: Node = load("res://tests/v70marinelan/stub_vn.gd").new(); root.add_child(vn); load("res://fps/v67/vehnet/vehnet.gd").node = vn
++	var sn := Node.new(); root.add_child(sn); load("res://fps/v68/survnet/survnet.gd").node = sn
++	var g: Node3D = load("res://tests/v70marinelan/stub_game.gd").new()
++	root.add_child(g)
++	g.player = Node3D.new(); g.add_child(g.player)
++	var d: Node = load("res://tests/v70marinelan/stub_dir.gd").new()
++	g.add_child(d)
++	g.soldiers = d
++	var req: Node = load("res://fps/v58/req/req.gd").new()
++	req.game = g
++	req.name = "ReqV58"
++	g.add_child(req)
++	var b2 := Node3D.new(); root.add_child(b2); b2.global_position = Vector3(100.0, 0.0, 50.0)
++	var b3 := Node3D.new(); root.add_child(b3); b3.global_position = Vector3(-200.0, 0.0, -80.0)
++	w.remotes = {2: {"body": b2, "net_id": 7, "hp": 100.0}, 3: {"body": b3, "net_id": 8, "hp": 100.0}}
++	for ns in ["net:2", "net:3"]:
++		P.ledger.points(ns); P.ledger.seats[ns].points = 1000000
++	var r2: String = LV.apply(g, {"kind": "REQBUY#marines", "peer": 2})
++	var r3: String = LV.apply(g, {"kind": "REQBUY#marines", "peer": 3})
++	var node = g.get_node_or_null("FollowLanV70")
++	_row("MF-1 follow node on the host", node != null and r2 == "" and r3 == "", "node %s, buys '%s' '%s'" % [str(node != null), r2, r3])
++	if node != null:
++		node.set_physics_process(false)   # the gauge steps it by hand
++	var lim := float(MF.val("trail_m", 4.0)) + float(MF.val("ring_m", 2.0)) + 0.5
++	b2.global_position = Vector3(130.0, 0.0, 50.0)
++	b3.global_position = Vector3(-200.0, 0.0, -50.0)   # joiner 3 walks 30 m the other way in the same step
++	var m2: int = MF.step(g, w)
++	var far := 0
++	for p in _posts(d, 2):
++		if _flat(p, b2.global_position) > lim:
++			far += 1
++	_row("MF-2 posts follow a 30 m walk", far == 0 and _posts(d, 2).size() == 4, "posts moved %d, of 4 still > %.1f m from him %d (posts %s)" % [m2, lim, far, str(_posts(d, 2))])
++	b2.global_position = Vector3(131.0, 0.0, 50.0)
++	var m3: int = MF.step(g, w)
++	_row("MF-3 no churn on a 1 m shuffle", m3 == 0, "posts moved %d" % m3)
++	var wrong := 0
++	for p in _posts(d, 3):
++		if _flat(p, b3.global_position) > lim:
++			wrong += 1
++	_row("MF-4 joiner 3's Marines go to joiner 3", wrong == 0 and _posts(d, 3).size() == 4, "of 4 > %.1f m from joiner 3: %d" % [lim, wrong])
++	var before: Array = _posts(d, 2)
++	w.remotes.erase(2)
++	b3.global_position += Vector3(0.0, 0.0, 1.0)   # joiner 3 stays put (under move_m): only joiner 2's posts could move
++	var m5: int = MF.step(g, w)
++	_row("MF-5 joiner left: his Marines keep their posts", m5 == 0 and _posts(d, 2) == before, "posts moved %d" % m5)
++	var bad := []
++	for o in out:
++		print("FOLLOWLAN %s %s: %s" % [o[0], "OK" if o[1] else "FAIL", o[2]])
++		if not o[1]:
++			bad.append(String(o[0]).split(" ")[0])
++	print("FOLLOWLAN switch %s, stats %s" % ["on" if MF.on() else "off", str(MF.stats)])
++	print("FOLLOWLAN RESULT %s" % ("PASS" if bad.is_empty() else "FAIL " + ", ".join(bad)))
++	load("res://fps/v67/net/boot.gd").world = null
++	quit(0 if bad.is_empty() else 1)
+diff --git a/tests/v70marinelan/ml_pair.gd b/tests/v70marinelan/ml_pair.gd
+index b58f1aea..143e9c74 100644
+--- a/tests/v70marinelan/ml_pair.gd
++++ b/tests/v70marinelan/ml_pair.gd
+@@ -4,6 +4,7 @@ extends SceneTree
+ ## Rows: MLPAIR-JOIN joiner: the host answered "delivered", NO Marine was made on the joiner's own director, and the host's T_SPAWN records for
+ ##   squad net_marines_<my id> reached this machine (>= the row's count). MLPAIR-HOST host: it made them for net:<peer>; where they stand is printed
+ ##   with a yardstick (the host's own buy through the same door): a cloud world without the desert height files remaps every spawn (r7 posts).
++##   MLPAIR-FOLLOW host: in 30 s the joiner's Marines close >= 10 m on his body (SKIP when this world dropped them through a missing floor) (followlan_v70; red: REACH_FOLLOWLAN_V70=off on the host).
+ ## red: REACH_MARINELAN_V70=off on both (the joiner makes them locally, the host never hears). Fiction: a video game. Test code only.
+ const L := preload("res://fps/v67/net/loader.gd")
+ const B := preload("res://fps/v67/net/boot.gd")
+@@ -120,11 +121,35 @@ func _host(_s) -> void:
+ 				if not s2 in before and is_instance_valid(s2):
+ 					hd.append(snappedf(Vector2((s2 as Node3D).global_position.x - demo.player.global_position.x, (s2 as Node3D).global_position.z - demo.player.global_position.z).length(), 0.1))
+ 			print("MLPAIR host yardstick: host's own Marine buy ok %s '%s', host player %s, distances %s" % [str(r.get("ok")), String(r.get("reason", "")), str(demo.player.global_position.round()), str(hd)])
+-			await _secs(15.0)
++			# FOLLOWLAN: the real brains walk toward their joiner (a post behind him) or stay where called (off)
++			var d0 := _mean_d(jp, jb)
++			await _secs(30.0)
++			var d1 := _mean_d(jp, jb)
++			var MF = load("res://fps/v70/followlan/followlan.gd")
++			var falling := 0
++			for s4 in demo.soldiers.soldiers:
++				if is_instance_valid(s4) and s4.has_meta(ML.META) and (s4 as Node3D).global_position.y < -50.0:
++					falling += 1
++			print("MLPAIR-FOLLOW %s: mean flat distance to the joiner body %.1f -> %.1f m in 30 s (closed %.1f m, needs >= 10), Marines below -50 m (no floor where this world put them) %d, follow steps %d posts moved %d (switch %s)" % [
++				("SKIP" if falling > 0 else ("PASS" if d0 - d1 >= 10.0 else "FAIL")), d0, d1, d0 - d1, falling, int(MF.stats.steps), int(MF.stats.moved), str(MF.on())])
++			for s3 in demo.soldiers.soldiers:
++				if is_instance_valid(s3) and s3.has_meta(ML.META):
++					var br = s3.brain
++					print("MLPAIR follow-debug: director enabled %s, nav built %s, marine at %s vel %s alive %s, brain state %s post %s, on_floor %s" % [str(demo.soldiers.get("enabled")), str(demo.soldiers.nav != null and demo.soldiers.nav.built), str((s3 as Node3D).global_position.round()), str(s3.velocity.round()), str(s3.alive), str(br.get("state")), str(br.post), str(s3.is_on_floor())])
++					break
+ 			return
+ 		await _secs(1.0)
+ 	print("MLPAIR-HOST FAIL: no Marines made for net:%d in 60 s (switch %s)" % [jp, str(ML.on())])
+ 
++func _mean_d(jp: int, jb: Node3D) -> float:
++	var t := 0.0
++	var n := 0
++	for s in demo.soldiers.soldiers:
++		if is_instance_valid(s) and s.alive and s.has_meta(ML.META) and int(s.get_meta(ML.META)) == jp and jb != null:
++			t += Vector2((s as Node3D).global_position.x - jb.global_position.x, (s as Node3D).global_position.z - jb.global_position.z).length()
++			n += 1
++	return t / float(maxi(n, 1))
++
+ func _local_marines() -> int:
+ 	var n := 0
+ 	if demo.soldiers == null:
