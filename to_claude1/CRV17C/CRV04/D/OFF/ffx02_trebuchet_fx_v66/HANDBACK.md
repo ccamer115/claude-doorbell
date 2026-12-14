@@ -1,0 +1,4 @@
+# ffx02_trebuchet_fx_v66: STAYS OFF on purpose for now (14:45Z 14 Dec, date -u, cloud)
+- NOT dead: loader.craft('vulture') reads it through the row's "flag". vulengines.gd:63 steps aside when bind.takes() is true. g19fix trebfan_v70 (ON, Costa 14 Dec 01:39Z 'fans don't spin') attaches a spin-only bind exactly because this full FX row is OFF.
+- ON would replace vulengines' engine FX with the FFX-02 propulsion FX on the E2 sockets (trebuchet_e2.json) and drive the fans itself: a visible engine-look change on Costa's main craft.
+- Decide row + date: PC row TREB_FX (E2 Trebuchet, env on vs off, look from behind + hover/flight, frame row), Tue 15 Dec by 14:00Z. ON in the 15 Dec cut if Costa prefers it over vulengines (trebfan then stands aside on its own). If not, remove the flag + craft/vulture FX keys Wed 16 Dec (trebfan stays).
