@@ -13,3 +13,6 @@
 - NIGHTLOSS (same file, same data): PASS 3/3 before and after.
 - Touched tests: ci/verify.sh (2 RETASK rows removed) and tests/operational/test_old_model.gd (key dropped from the NIGHTFIX row).
 - Left for the lander: tests/v58/test_nightfix.gd's --arm=retask block (lines 118-235) is now unreachable; delete it in the same landing or leave it as a dead arm. tests/v58/hourtwo_lib.gd:23 is a comment only.
+
+## Missing-flag check (15:07Z 14 Dec, date -u; LAN thread: V58 loaders read a missing flag as ON)
+- Safe. With f7952762 applied, grep finds NO reader of raider_retask_v58 in fps/ sim/ client/. The only reader (director.gd:753, hard-wired false) and every retask branch are removed in the same diff, so nothing can flip ON. nightfix.json stays registered in both v58 loaders for night_loss_v58 (unchanged).

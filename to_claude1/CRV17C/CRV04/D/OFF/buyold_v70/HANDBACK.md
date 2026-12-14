@@ -8,3 +8,6 @@
 - It never goes ON: it is inverted, so ON brings back the cards Costa asked to hide. The decision is to REMOVE it.
 - Deciding row: Costa's first play of a cut with buynew_v70 ON (tonight's 14 Dec cut). Check: the buy menu shows Coyote + Jackrabbit and no "(old)" card, and both spawn. PC check row: PC_ROW BUYMENU_NEW in tests/v58 req stubs, or just the eye check in his play.
 - Date: Tue 15 Dec. If the play passes, the removal diff (2 card rows + flag + PLAY_SAFE line) lands with the 15 Dec cut. Latest removal: Wed 16 Dec (friend build).
+
+## Missing-flag trap for the planned removal (15:07Z 14 Dec, date -u)
+- req cfg.gd reads card-row flags through V58.flag, where a MISSING flag reads ON. Removing only the flag line would bring the old cards back. The planned removal deletes the 2 old card rows together with the flag, so nothing is left to read it. Never land a flag-only removal.

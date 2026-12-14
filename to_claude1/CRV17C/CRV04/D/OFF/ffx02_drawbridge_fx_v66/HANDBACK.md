@@ -11,3 +11,6 @@
   - Both run in the cloud. The PC-only goldens (hit/damage, soldier_trace, flight_tape) don't read these flags.
 - Touched tests: tests/operational/outside_frozen_2026-12-02.json (row dropped).
 - The pelican row keeps its "_flag_removed" note. loader.gd craft() now passes "" to flag() (false), so the row draws exactly when engfx_v68 is on, as today.
+
+## Missing-flag check (15:07Z 14 Dec, date -u)
+- Safe. fps/v66/ffx02/loader.gd flag() reads a missing flag as FALSE (flags.get(name, false), line 30), not the V58 missing = ON rule. No v58 loader reads ffx02 flags.
