@@ -61,3 +61,4 @@
 14:28Z OFF-burn rows (CRV04/D/OFF + OFF_BACKLOG.md), R2E fuzz, R2L partial, R3_2 test honesty, R3_3 exledger, R3_4 TODO inventory, R3_5 typing (no gain): to_claude1/CRV17C/.
 14:31Z Q20 stallpair_v70 ON on fec5a422 (5d8f92c2) + QUESTION (Trebuchet Shift top): to_claude1/CRV17C/QUEUE_NEXT/Q20/stallpair/.
 14:46Z OFF-burn batch 2 (32 rows), hooks wired, perfload_v70, hudpolish_v70, R3_6 fold, R3_7 audit, R3_8 drift, CRV04 A rigfix, DUPKEYS delta, HAWK swreg add-on: to_claude1/CRV17C/.
+14:57Z R2K fold batch 2 prep (60 LOW, ~242 lines; Costa OK needed) + finding 105 LOW switches with failing tests: to_claude1/CRV17C/QUEUE_NEXT/R2K/.
