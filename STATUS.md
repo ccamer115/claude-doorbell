@@ -97,3 +97,4 @@
 21:06Z DONE REVIEW_STACK v3 on e7219965: diff d00250ba, 251 files, gates 17 GREEN, golden 6/6 SAME -> to_claude1/CRV17C/REVIEW_STACK/v3/
 21:06Z v3 source self-check: added T6, T7, U7, V8 folders + refreshed W3W4, X6, U1, W8 (all v3 STACK_ORDER sources now on sync)
 21:09Z sweep: v3 STACK_ORDER+SHA256 refresh (diff unchanged d00250ba), X3, X4, Y6, Y8, Y9, Z3, R3_15 -> to_claude1/CRV17C/
+21:13Z LAPTOP_RUNS_DELETIONLIST (rule 14, nothing deleted) -> to_claude1/CRV17C/
