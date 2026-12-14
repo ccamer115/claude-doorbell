@@ -72,3 +72,4 @@
 16:30Z sweep: hourtwo retired, J-97 binds, crashbake ON, OFF dates, Q28 n48 v2/n52, R2K folds rebased on FOLD1
 16:41Z Q28 n51 trebmissile_v70 ON (films pages/review/TREBMISSILE/)
 16:47Z sweep: R3_17_HOSTMEM sharecap_v70 leak fix, R2N tier2b, Q28 add-ons, J-97 look-only binds (superseded by Costa 16:38Z full binds), REVIEW_STACK/COSTA_ASKS.md
+16:48Z J-97 FULL binds (tracers_v66/binds, look-only superseded)
