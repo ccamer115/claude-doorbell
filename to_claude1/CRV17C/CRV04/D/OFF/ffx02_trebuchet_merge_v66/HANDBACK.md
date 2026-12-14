@@ -1,0 +1,3 @@
+# ffx02_trebuchet_merge_v66: removal candidate, dead since Trebuchet E2 (14:19Z 14 Dec, date -u, cloud, main fec5a422)
+- It is the merge_flag of the Trebuchet T1 model row (models/vulture). loader.model('vulture') picks the vulture_e2 row whenever e2() is on (fps/v66/ffx02/loader.gd:68), and ffx02_trebuchet_e2_v66 is ON in data (E2 approved by Costa 7 Dec). So the T1 row and this flag are never read.
+- Proposal after Costa's OK: remove models/vulture (T1) + this flag. ffx02_trebuchet_t1_v66 (row 57) goes in the same removal, except its 'needs' use in craft('vulture'), which e2() already bypasses. Nothing deleted now.
