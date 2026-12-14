@@ -1,0 +1,222 @@
+diff --git a/tests/v70fortpick/ri_fortpick.gd b/tests/v70fortpick/ri_fortpick.gd
+new file mode 100644
+index 00000000..ded9451c
+--- /dev/null
++++ b/tests/v70fortpick/ri_fortpick.gd
+@@ -0,0 +1,164 @@
++extends SceneTree
++## QUEUE_NEXT Q21 gauge: who the crewless guns shoot at. The REAL fps/v68/fortturret/fortturret.gd _pick (the fortress hex's two auto turrets)
++## and fps/v70/bastion/aa.gd _pick (the Bastion's two auto flak guns, bastionaa_v70) on hand-placed targets in a real physics world
++## (line-of-fire rays are real). Rows:
++##   FT-1 fort: a craft in air range beats a nearer Amalgam soldier (priority air > beetle > vehicle > soldier)
++##   FT-2 fort: no craft -> a Titan Beetle beats a nearer soldier
++##   FT-3 fort: a craft past air range_m (1,500 m) is ignored -> the soldier
++##   FT-4 fort: the nearest craft behind a wall -> the next clear craft
++##   FT-5 fort: a disabled craft (the crash lane's) is skipped -> the next craft
++##   FT-6 fort: two turrets (v0, v16 spots) pick independently: each takes its own nearest clear craft
++##   BA-1 Bastion flak: only Amalgam soldiers and a Beetle in reach -> no target (air only)
++##   BA-2 Bastion flak: two craft -> the nearest clear one
++##   BA-3 Bastion flak: a craft at 1,400 m (inside air range) is taken
++## Red control (test side; this code has no switch): Q21_RED=priority puts soldiers first in the turret table -> FT-1/FT-2 FAIL;
++##   Q21_RED=nowall leaves the wall out (the nearer craft is then clear) -> FT-4 FAIL (shows the row reads the real ray).
++##   godot --headless --path . -s res://tests/v70fortpick/ri_fortpick.gd
++## Exit 0 = PASS, 1 = FAIL. Fiction: a video game. Test code only.
++
++var out: Array = []
++var red := OS.get_environment("Q21_RED")
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _row(n: String, ok: bool, note: String) -> void:
++	out.append([n, ok, note])
++
++func _box(at: Vector3, size: Vector3) -> StaticBody3D:
++	var b := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bs := BoxShape3D.new()
++	bs.size = size
++	cs.shape = bs
++	b.add_child(cs)
++	root.add_child(b)
++	b.global_position = at
++	return b
++
++func _craft(at: Vector3) -> Node3D:
++	var c: CharacterBody3D = load("res://tests/v70fortpick/stub_craft.gd").new()
++	var cs := CollisionShape3D.new()
++	cs.shape = SphereShape3D.new()
++	c.add_child(cs)
++	root.add_child(c)
++	c.global_position = at
++	return c
++
++func _soldier(d: Node, at: Vector3) -> Node3D:
++	var s: Node3D = load("res://tests/v70fortpick/stub_soldier.gd").new()
++	root.add_child(s)
++	s.global_position = at
++	d.soldiers.append(s)
++	return s
++
++func _turret(at: Vector3) -> Dictionary:
++	var r := Node3D.new()
++	root.add_child(r)
++	r.global_position = at
++	var m := Node3D.new()
++	r.add_child(m)
++	m.position = Vector3(0, 4.0, 0)
++	var body := _box(at + Vector3(0, 1.0, 0), Vector3(2, 2, 2))
++	var head := _box(at + Vector3(0, 3.0, 0), Vector3(1, 1, 1))
++	return {"root": r, "muzzle": m, "body": body, "head_body": head, "target": null, "tkind": ""}
++
++func _name(x, names: Dictionary) -> String:
++	return String(names.get(x, "none")) if x != null else "none"
++
++func _run() -> void:
++	var FTL = load("res://fps/v68/fortturret/loader.gd")
++	if red == "priority":
++		(FTL.doc().get("values", {}) as Dictionary)["priority"] = ["soldier", "vehicle", "beetle", "air"]
++	var g: Node3D = load("res://tests/v70fortpick/stub_game.gd").new()
++	root.add_child(g)
++	var d: Node = load("res://tests/v70fortpick/stub_dir.gd").new()
++	g.add_child(d)
++	g.soldiers = d
++	var sv: Node = load("res://tests/v70fortpick/stub_surv.gd").new()
++	sv.game = g
++	root.add_child(sv)
++	var fort: Node = load("res://fps/v68/fortturret/fortturret.gd").new()
++	fort.surv = sv
++	fort.game = g
++	var t0 := _turret(Vector3(0, 0, 0))
++	var t1 := _turret(Vector3(400, 0, 0))
++	var sol := _soldier(d, Vector3(30, 0, 0))
++	var c_near := _craft(Vector3(0, 300, 200))        # 360 m up and out: in air range
++	var names := {sol: "soldier", c_near: "craft_near"}
++	await physics_frame
++	await physics_frame
++	fort._air = [[c_near, 12.0]]
++	fort._pick(t0)
++	_row("FT-1 air beats a nearer soldier", t0.target == c_near, "picked %s (%s)" % [_name(t0.target, names), String(t0.tkind)])
++	var bt = load("res://tests/v70fortpick/stub_surv.gd").Beetle.new()
++	bt.v = Node3D.new(); root.add_child(bt.v); bt.v.global_position = Vector3(0, 0, 120)
++	names[bt.v] = "beetle"
++	sv.beetles = [bt]
++	fort._air = []
++	fort._pick(t0)
++	_row("FT-2 a Beetle beats a nearer soldier", t0.target == bt.v, "picked %s" % _name(t0.target, names))
++	sv.beetles = []
++	var c_far := _craft(Vector3(0, 400, 1600))
++	names[c_far] = "craft_1700m"
++	fort._air = [[c_far, 12.0]]
++	fort._pick(t0)
++	_row("FT-3 a craft past air range is ignored", t0.target == sol, "picked %s (craft at %.0f m)" % [_name(t0.target, names), c_far.global_position.distance_to(Vector3(0, 4, 0))])
++	var c_hid := _craft(Vector3(-200, 60, 0))
++	var c_open := _craft(Vector3(0, 250, -500))
++	names[c_hid] = "craft_behind_wall"; names[c_open] = "craft_open"
++	if red != "nowall":
++		_box(Vector3(-100, 20, 0), Vector3(4, 80, 80))   # a wall between the turret and the nearer craft (the red arm leaves it out: the row must then FAIL)
++	await physics_frame
++	await physics_frame
++	fort._air = [[c_hid, 12.0], [c_open, 12.0]]
++	fort._pick(t0)
++	_row("FT-4 a craft behind a wall is skipped", t0.target == c_open, "picked %s (the hidden one is nearer: %.0f vs %.0f m)" % [_name(t0.target, names), c_hid.global_position.length(), c_open.global_position.length()])
++	var c_dis := _craft(Vector3(0, 150, 100))
++	names[c_dis] = "craft_disabled"
++	load("res://fps/v66/crash/airdmg.gd").st(c_dis).state = "disabled"
++	fort._air = [[c_dis, 12.0], [c_open, 12.0]]
++	fort._pick(t0)
++	_row("FT-5 a disabled craft is skipped", t0.target == c_open, "picked %s" % _name(t0.target, names))
++	var c_east := _craft(Vector3(450, 150, 0))
++	names[c_east] = "craft_east"
++	await physics_frame
++	await physics_frame
++	fort._air = [[c_near, 12.0], [c_east, 12.0]]
++	fort._pick(t0)
++	fort._pick(t1)
++	_row("FT-6 two turrets pick their own nearest", t0.target == c_near and t1.target == c_east, "turret0 %s, turret1 %s" % [_name(t0.target, names), _name(t1.target, names)])
++	# ---- the Bastion's flak
++	var ba: Node = load("res://fps/v70/bastion/aa.gd").new()
++	ba.surv = sv
++	ba.game = g
++	var tb := _turret(Vector3(1000, 20, 1000))
++	sv.beetles = [bt]
++	_soldier(d, Vector3(1010, 20, 1000))
++	ba._air = []
++	ba._pick(tb)
++	_row("BA-1 Bastion flak ignores ground targets", tb.target == null, "picked %s" % _name(tb.target, names))
++	var b1 := _craft(Vector3(1000, 400, 1300))
++	var b2 := _craft(Vector3(1000, 300, 1100))
++	names[b1] = "craft_500m"; names[b2] = "craft_300m"
++	await physics_frame
++	await physics_frame
++	ba._air = [[b1, 12.0], [b2, 12.0]]
++	ba._pick(tb)
++	_row("BA-2 Bastion flak takes the nearest craft", tb.target == b2, "picked %s" % _name(tb.target, names))
++	var b3 := _craft(Vector3(1000, 600, 2300))
++	names[b3] = "craft_1400m"
++	await physics_frame
++	await physics_frame
++	ba._air = [[b3, 12.0]]
++	ba._pick(tb)
++	_row("BA-3 Bastion flak reaches 1,400 m", tb.target == b3, "picked %s at %.0f m" % [_name(tb.target, names), b3.global_position.distance_to((tb.muzzle as Node3D).global_position)])
++	var bad := []
++	for o in out:
++		print("FORTPICK %s %s: %s" % [o[0], "OK" if o[1] else "FAIL", o[2]])
++		if not o[1]:
++			bad.append(String(o[0]).split(" ")[0])
++	print("FORTPICK red arm '%s'" % red)
++	print("FORTPICK RESULT %s" % ("PASS" if bad.is_empty() else "FAIL " + ", ".join(bad)))
++	fort.free(); ba.free()
++	quit(0 if bad.is_empty() else 1)
+diff --git a/tests/v70fortpick/stub_craft.gd b/tests/v70fortpick/stub_craft.gd
+new file mode 100644
+index 00000000..a56c8eb2
+--- /dev/null
++++ b/tests/v70fortpick/stub_craft.gd
+@@ -0,0 +1,4 @@
++extends CharacterBody3D
++## Q21 gauge helper: a dropship-class craft stand-in (AirDmg.is_craft reads kind). Test code only.
++var kind := "DROPSHIP"
++var actor_id := "pelican"
+diff --git a/tests/v70fortpick/stub_dir.gd b/tests/v70fortpick/stub_dir.gd
+new file mode 100644
+index 00000000..ffb40d07
+--- /dev/null
++++ b/tests/v70fortpick/stub_dir.gd
+@@ -0,0 +1,3 @@
++extends Node
++## Q21 gauge helper. Test code only.
++var soldiers: Array = []
+diff --git a/tests/v70fortpick/stub_game.gd b/tests/v70fortpick/stub_game.gd
+new file mode 100644
+index 00000000..deb8f032
+--- /dev/null
++++ b/tests/v70fortpick/stub_game.gd
+@@ -0,0 +1,3 @@
++extends Node3D
++## Q21 gauge helper: a game with a soldiers director stand-in (soldiers list only). Test code only.
++var soldiers: Node
+diff --git a/tests/v70fortpick/stub_soldier.gd b/tests/v70fortpick/stub_soldier.gd
+new file mode 100644
+index 00000000..066805f0
+--- /dev/null
++++ b/tests/v70fortpick/stub_soldier.gd
+@@ -0,0 +1,4 @@
++extends Node3D
++## Q21 gauge helper. Test code only.
++var alive := true
++var team := "cov"
+diff --git a/tests/v70fortpick/stub_surv.gd b/tests/v70fortpick/stub_surv.gd
+new file mode 100644
+index 00000000..17d8a840
+--- /dev/null
++++ b/tests/v70fortpick/stub_surv.gd
+@@ -0,0 +1,8 @@
++extends Node
++## Q21 gauge helper: the survival run's lists the turrets read (Titan Beetles). Test code only.
++var beetles: Array = []
++var game: Node
++class Beetle extends RefCounted:
++	var v: Node3D
++	func busy() -> bool:
++		return true
