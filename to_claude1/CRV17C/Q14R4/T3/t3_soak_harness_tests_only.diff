@@ -1,0 +1,129 @@
+From 679bf7c5ec948c98c61e838f42e66b99d1a3f34c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 17:59:43 +0000
+Subject: [PATCH] T3 soak harness: Kerel soak probe, scan_tree, skirmish mode
+ (tests only)
+
+---
+ tests/v70hostmem/pair_mem.sh     |  3 +-
+ tests/v70hostmem/sscan.gd        | 19 ++++++++++
+ tests/v70memsoak/ri_kerelsoak.gd | 61 ++++++++++++++++++++++++++++++++
+ 3 files changed, 82 insertions(+), 1 deletion(-)
+ create mode 100644 tests/v70memsoak/ri_kerelsoak.gd
+
+diff --git a/tests/v70hostmem/pair_mem.sh b/tests/v70hostmem/pair_mem.sh
+index 15f792d3..efa16e30 100755
+--- a/tests/v70hostmem/pair_mem.sh
++++ b/tests/v70hostmem/pair_mem.sh
+@@ -9,12 +9,13 @@ G="${GODOT:?GODOT=path}"; O=logs/hostmem_$arm_dir; rm -rf $O; mkdir -p $O
+ while IFS= read -r line; do line="${line%$'\r'}"
+   [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+ done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++[ "${HM_MODE:-}" = skirmish ] && export REACH_SURVIVAL_V67=off   # T3: desert skirmish (survival off), the rest of the LAN bat as is
+ unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port" PS_SSCAN=1
+ sd=$(mktemp -d)
+ F='^PS|^NET host'
+ run() { local nm=$1; shift; ( export "$@"; exec timeout 2400 "$G" --headless --path . --script res://tests/v70lanreh/lr.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> "$O/$nm.txt" & }
+ R=2; [ "$arm" = alone ] && R=1
+-run host PS_ROLE=host PS_ROSTER=$R REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host PS_FIGHT_S=${PS_FIGHT_S:-540}
++run host PS_MAX_S=${PS_MAX_S:-1800} PS_ROLE=host PS_ROSTER=$R REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host PS_FIGHT_S=${PS_FIGHT_S:-540}
+ if [ "$arm" = pair ]; then
+   for i in $(seq 1 900); do grep -q "PSH loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
+   run A PS_ROLE=A REACH_SETTINGS_DIR=$sd/a REACH_SAVES_ROOT_V53=$sd/as REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port REACH_NET_NAME_V67=FriendA PS_PLAN=rifle,rifle,grenade,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle,rifle
+diff --git a/tests/v70hostmem/sscan.gd b/tests/v70hostmem/sscan.gd
+index 5ffffbe1..ed324576 100644
+--- a/tests/v70hostmem/sscan.gd
++++ b/tests/v70hostmem/sscan.gd
+@@ -91,3 +91,22 @@ static func growers(a: Dictionary, b: Dictionary, n := 12) -> Array:
+ 			rows.append([g, k, int(b[k])])
+ 	rows.sort_custom(func(x, y): return x[0] > y[0])
+ 	return rows.slice(0, n)
++
++
++## {"script.gd::prop": summed deep size over every node in the tree that carries that script} (T3 soaks: node-held containers too)
++static func scan_tree(top: Node) -> Dictionary:
++	var out := {}
++	for n in top.find_children("*", "", true, false):
++		var s = n.get_script()
++		if s == null:
++			continue
++		var sp: String = String((s as Script).resource_path).trim_prefix("res://")
++		for pr in n.get_property_list():
++			if not (int(pr.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE):
++				continue
++			var v = n.get(pr.name)
++			var t := typeof(v)
++			if t == TYPE_ARRAY or t == TYPE_DICTIONARY or t >= TYPE_PACKED_BYTE_ARRAY:
++				var key := sp + "::" + String(pr.name)
++				out[key] = int(out.get(key, 0)) + deep(v)
++	return out
+diff --git a/tests/v70memsoak/ri_kerelsoak.gd b/tests/v70memsoak/ri_kerelsoak.gd
+new file mode 100644
+index 00000000..c9b5903e
+--- /dev/null
++++ b/tests/v70memsoak/ri_kerelsoak.gd
+@@ -0,0 +1,61 @@
++## T3 (refill 4, 14 Dec): memory soak of the Kerel ship fight (fps/board/board.tscn, ship "kerel", board mode), shipping switches (data), no LAN
++## (the net code has no Kerel path). Every --every s: MEMORY_STATIC, objects, nodes, orphans, and the growers among static caches and every
++## node's script containers since the start (tests/v70hostmem/sscan.gd). -- --mins=30 --every=60. Prints KSOAK lines. Fiction: a video game.
++extends SceneTree
++const SS := preload("res://tests/v70hostmem/sscan.gd")
++const Scene := preload("res://fps/board/board.tscn")
++var b
++
++func _initialize() -> void:
++	OS.set_environment("REACH_BOARD_MODE", "board")
++	_run.call_deferred()
++
++func _arg(k: String, d: float) -> float:
++	for s in OS.get_cmdline_user_args():
++		if s.begins_with("--" + k + "="):
++			return float(s.split("=")[1])
++	return d
++
++func _scan() -> Dictionary:
++	var cur := SS.scan_static()
++	cur.merge(SS.scan_tree(root))
++	return cur
++
++func _run() -> void:
++	var mins := _arg("mins", 30.0)
++	var every := _arg("every", 60.0)
++	b = Scene.instantiate()
++	b.ship_id = "kerel"
++	root.add_child(b)
++	for i in 120: await process_frame
++	var k = b.get("kerel")
++	print("KSOAK setup kerel %s framed %s soldiers %s" % [k != null, k != null and bool(k.get("framed")), str(k.d.soldiers.size()) if k != null and k.get("d") != null else "?"])
++	var t0 := Time.get_ticks_msec()
++	var first := _scan()
++	var prev := first
++	var s0 := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
++	var next := every
++	while true:
++		await process_frame
++		var t := float(Time.get_ticks_msec() - t0) / 1000.0
++		if t < next:
++			continue
++		next += every
++		var cur := _scan()
++		var st := Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0
++		var alive := -1
++		if k != null and k.get("d") != null:
++			alive = 0
++			for s in k.d.soldiers:
++				if is_instance_valid(s) and bool(s.get("alive") if s.get("alive") != null else true):
++					alive += 1
++		print("KSOAK t %.0f static_mb %.1f (+%.1f) objs %d nodes %d orphans %d frames %d alive %d" % [t, st, st - s0, Performance.get_monitor(Performance.OBJECT_COUNT), Performance.get_monitor(Performance.OBJECT_NODE_COUNT), Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT), Engine.get_process_frames(), alive])
++		for g in SS.growers(prev, cur, 6):
++			print("KSOAK grow t %.0f +%d %s (now %d)" % [t, g[0], g[1], g[2]])
++		for g in SS.growers(first, cur, 8):
++			print("KSOAK growall t %.0f +%d %s (now %d)" % [t, g[0], g[1], g[2]])
++		prev = cur
++		if t >= mins * 60.0:
++			break
++	print("KSOAK END static %.1f -> %.1f MB over %.1f min" % [s0, Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, mins])
++	quit(0)
+-- 
+2.43.0
+

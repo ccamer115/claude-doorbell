@@ -1,0 +1,127 @@
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c1d7e199..bcc33a96 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -10215,6 +10215,16 @@
+    ],
+    "note": "red arm (never set in the game): salvoseat = the old salvo seat rule (any bound salvo for the driver); tests/v70seatrole/g_seatrole.gd A1/L5 must FAIL with it"
+   },
++  "REACH_SKYSKIP_CONTROL": {
++   "owner": "Claude2 (T1 self-review, 14 Dec)",
++   "born": 70,
++   "expires": 73,
++   "files": [
++    "fps/v70/skyskip/skyskip.gd",
++    "fps/v66/desert/terrain_collide.gd"
++   ],
++   "note": "red arm (never set in the game): churn = a skipped body frees its ring at once (the pre-fix code); gauge tests/v70skyskip row S3 FAILs"
++  },
+   "REACH_TURNHOLD_CONTROL": {
+    "owner": "Claude2 (CRV04 D OFF turnhold_post_holders_v63, Claude1 ruling)",
+    "born": 61,
+diff --git a/fps/v66/desert/terrain_collide.gd b/fps/v66/desert/terrain_collide.gd
+index a07f10ab..6f64e018 100644
+--- a/fps/v66/desert/terrain_collide.gd
++++ b/fps/v66/desert/terrain_collide.gd
+@@ -72,9 +72,13 @@ func refresh() -> void:
+ 	for b in watched:
+ 		if not is_instance_valid(b):
+ 			continue
+-		if _sky_skip.has(b.get_instance_id()):   # V70 SKYSKIP
+-			continue
+ 		var t := tile_of(b.global_position.x, b.global_position.z)
++		if _sky_skip.has(b.get_instance_id()):   # V70 SKYSKIP: no new tiles for a skipped body, but the ones it already has stay (keep ring below)
++			if SkySkipV70.keeps_ring():   # T1 self-review: a craft bobbing across the skip line no longer frees and rebuilds its ring each crossing
++				for dz in range(-ring - 1, ring + 2):
++					for dx in range(-ring - 1, ring + 2):
++						keep[Vector2i(clampi(t.x + dx, rg45.x, rg45.y), clampi(t.y + dz, rg45.x, rg45.y))] = true
++			continue
+ 		for dz in range(-ring, ring + 1):
+ 			for dx in range(-ring, ring + 1):
+ 				var k := Vector2i(clampi(t.x + dx, rg45.x, rg45.y), clampi(t.y + dz, rg45.x, rg45.y))
+diff --git a/fps/v70/skyskip/skyskip.gd b/fps/v70/skyskip/skyskip.gd
+index c2477fbe..a87afcbe 100644
+--- a/fps/v70/skyskip/skyskip.gd
++++ b/fps/v70/skyskip/skyskip.gd
+@@ -52,6 +52,13 @@ static func ground(x: float, z: float) -> float:
+ 	return g
+ 
+ 
++## terrain_collide.refresh: a skipped body keeps the tiles it already has (its ring + 1 keep zone); only new builds are skipped.
++## T1 self-review (14 Dec): without this a craft cruising at the skip line (about min_height_m over rolling ground) freed its ring on every
++## crossing and rebuilt it on the next (gauge row S3: 410 tiles built in 10 s vs 27 with the switch off). Red: REACH_SKYSKIP_CONTROL=churn.
++static func keeps_ring() -> bool:
++	return OS.get_environment("REACH_SKYSKIP_CONTROL") != "churn"
++
++
+ ## terrain_collide.refresh, first: {instance id: true} of the watched bodies whose ring is skipped this tick. Off: {} (and no state kept).
+ static func skips(tc: Object, watched: Array) -> Dictionary:
+ 	var out := {}
+diff --git a/tests/v70skyskip/g_skyskip.gd b/tests/v70skyskip/g_skyskip.gd
+index 2be1b44a..2da68fbf 100644
+--- a/tests/v70skyskip/g_skyskip.gd
++++ b/tests/v70skyskip/g_skyskip.gd
+@@ -85,6 +85,28 @@ func _dive(ang_deg: float) -> int:
+ 	await physics_frame
+ 	return f - have_since if have_since >= 0 else 0
+ 
++## T1 self-review row S3: a craft cruising at the skip line (about min_height_m over the ground, a few metres of bob) must not free and
++## rebuild its ring each time it crosses the line. Want: tiles built with the switch on <= built with it off (+2 slack).
++func _bob() -> int:
++	var tc = TC.new()
++	root.add_child(tc)
++	await physics_frame
++	var b := Node3D.new()
++	root.add_child(b)
++	tc.watch(b)
++	var b0: int = tc.built_total
++	for f in 600:
++		var x := -400.0 + float(f) * 80.0 / 60.0
++		var z := 300.0
++		var bob := 3.0 if int(f / 4.0) % 2 == 0 else -3.0
++		b.global_position = Vector3(x, SkyV70.ground(x, z) + SkyV70.value("min_height_m", 150.0) + bob, z)
++		await physics_frame
++	var built: int = tc.built_total - b0
++	b.queue_free()
++	tc.queue_free()
++	await physics_frame
++	return built
++
+ func _run() -> void:
+ 	var args := OS.get_cmdline_user_args()
+ 	if "red" in args:
+@@ -110,5 +132,14 @@ func _run() -> void:
+ 		var ok2: bool = lead >= bar and lead >= 30
+ 		print("SKYSKIP S2 dive %d deg at 250 m/s from 1,200 m: impact tile built %d frames before contact (switch off: %d; bar %d, floor 30): %s" % [int(ang), lead, lead_off, bar, "PASS" if ok2 else "FAIL"])
+ 		if not ok2: fails += 1
++	if not "off" in args:
++		var keep_s3: int = SkyV70.override
++		SkyV70.override = 0
++		var bob_off: int = await _bob()
++		SkyV70.override = keep_s3
++		var bob_on: int = await _bob()
++		var ok3: bool = bob_on <= bob_off + 2
++		print("SKYSKIP S3 cruise at the skip line (+-3 m bob), tiles built in 10 s: off %d, on %d: %s" % [bob_off, bob_on, "PASS" if ok3 else "FAIL"])
++		if not ok3: fails += 1
+ 	print("SKYSKIP: %s (%d failed)%s" % ["PASS" if fails == 0 else "FAIL", fails, " [red: margin 0]" if "red" in args else ""])
+ 	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70skyskip/run.sh b/tests/v70skyskip/run.sh
+index 47c06ccc..f5112faf 100755
+--- a/tests/v70skyskip/run.sh
++++ b/tests/v70skyskip/run.sh
+@@ -1,4 +1,5 @@
+ #!/bin/bash
+ # V70 SKYSKIP gauge. run.sh = PASS (on); run.sh red = margin 0 -> S2 FAIL; run.sh off = the S1 off number only. GODOT=path.
++set -o pipefail   # T1 self-review: the exit code is the gauge's, not grep's (a FAIL used to exit 0)
+ G=${GODOT:-godot}; cd "$(dirname "$0")/../.."
+ timeout 900 "$G" --headless --path . -s tests/v70skyskip/g_skyskip.gd -- "$@" 2>&1 | grep -aE "^SKYSKIP|SCRIPT ERROR"
+diff --git a/tests/v70tilecap/run.sh b/tests/v70tilecap/run.sh
+index 371b11ec..98a3a0dd 100755
+--- a/tests/v70tilecap/run.sh
++++ b/tests/v70tilecap/run.sh
+@@ -1,4 +1,5 @@
+ #!/bin/bash
+ # V70 TILECAP gauge. PASS on; red REACH_TILECAP_V70=off -> T1 FAIL (the cache keeps every tile visited). GODOT=path.
++set -o pipefail   # T1 self-review: the exit code is the gauge's, not grep's (a FAIL used to exit 0)
+ G=${GODOT:-godot}; cd "$(dirname "$0")/../.."
+ timeout 600 "$G" --headless --path . -s tests/v70tilecap/g_tilecap.gd 2>&1 | grep -aE "^TILECAP|SCRIPT ERROR"

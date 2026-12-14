@@ -1,0 +1,166 @@
+diff --git a/data/v64/wfx.json b/data/v64/wfx.json
+index 7ac27ff..8221585 100644
+--- a/data/v64/wfx.json
++++ b/data/v64/wfx.json
+@@ -9,6 +9,8 @@
+  "values": {
+   "_recoil": "vrecoil_v64: per vehicle id (the vehicle row's id). Drawn only: the package's MESH nodes move, never the TURRET / BARREL / MUZZLE markers, the body or a collider, so the shot, the aim and the sim are untouched. Costa, 24 Nov 20:35 (after the first cut): 'goofy, did not make it feel like multiple tons of steel were being pushed around. It needs heavy recoil but with massive weight behind it. The recoil distance traveled ... was also too far.' So: short travel, a hard kick (kick_s), then a critically damped return (decay = its rate, 1/s; hz 0 = no spring, never past rest). Parts: barrel (the mesh children of BARREL, or of the package's RECOIL node when it has one: barrel_nodes), turret (the meshes under TURRET), hull (every mesh but the planted tracks, about the rear of the hull, nose up). m = metres back at the peak, deg = degrees of kick at the peak. window_s = everything is exactly at rest by then. All UNRATIFIED guesses (D-V64-WFX-1, revised D-V64-WFX-5), mirrored in TUNING.md.",
+   "recoil": {
++   "warthog_gauss": {"barrel": {"m": 0.09, "deg": 0.35, "kick_s": 0.03, "decay": 7.0, "hz": 0.0}, "turret": {"m": 0.03, "deg": 0.0, "kick_s": 0.04, "decay": 5.5, "hz": 0.0}, "hull": {"m": 0.02, "deg": 0.4, "kick_s": 0.05, "decay": 4.0, "hz": 0.0}, "planted": [], "barrel_nodes": [], "window_s": 1.4, "_note": "14 Dec 2026 (T1 follow-up): the M12G1 Gauss Warthog's recoilfeel bind (tracked_light, Costa FULL binds 16:38Z) was inert: no row here and the hog's gun never kicked. GUESS values, lighter than the Scorpion (a gauss cannon on a light hull); the hull rock itself comes from recoilsusp (the bound weight class)."},
++   "rhino": {"barrel": {"m": 0.25, "deg": 0.6, "kick_s": 0.035, "decay": 5.5, "hz": 0.0}, "turret": {"m": 0.08, "deg": 0.0, "kick_s": 0.045, "decay": 4.0, "hz": 0.0}, "hull": {"m": 0.05, "deg": 0.8, "kick_s": 0.06, "decay": 3.0, "hz": 0.0}, "planted": ["TRACK_PORT", "TRACK_STARBOARD"], "barrel_nodes": ["RECOIL"], "window_s": 2.2, "_note": "14 Dec 2026 (T1 follow-up): the Rhino's recoilfeel bind (tracked_heavy) was inert because it had no row here (kick() returns first). GUESS: the Grizzly's heavy-tank row."},
+    "scorpion": {
+     "barrel": {
+      "m": 0.22,
+diff --git a/fps/v58/hog_v58.gd b/fps/v58/hog_v58.gd
+index 452b055..e50325c 100644
+--- a/fps/v58/hog_v58.gd
++++ b/fps/v58/hog_v58.gd
+@@ -14,6 +14,7 @@ const SeatV58 := preload("res://fps/v58/seat_v58.gd")   # V58 VEHEXIT: ai_drives
+ const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")   # V58 VEHDMG: a round on a vehicle wears its hit points
+ const WfxVoices := preload("res://fps/v64/wfx/voices.gd")   # V64 WFX (sndtail_v64)
+ const WfxImpact := preload("res://fps/v64/wfx/impact3d.gd")   # V64 WFX (impact3d_v64)
++const WfxRecoil := preload("res://fps/v64/wfx/recoil.gd")   # V64 WFX (vrecoil_v64) + J-97 recoilfeel_v66 on the Warthog variants (the Gauss Warthog's bound weight class)
+ const GunLookJ97 := preload("res://fps/v66/gunlook/gunlook.gd")   # J-97 FX on the Warthog variants (salvo_v66 + salvofire_v70: the Rocket Warthog's bound salvo; rotary_v66 likewise)
+ ## V58 REQVAR: a Warthog VARIANT (the rover controller with variant_v58 set, fps/v58/reqvar/warthog_var_v58.gd) uses this same node. It does not build the code chaingun, steering wheel or
+ ## shocks: it ADOPTS what Astra's model carries (TURRET yaw / BARREL pitch / MUZZLE, STEERING_WHEEL / STEERING_SPIN, SEAT_* nodes), so the seats, the slew, the crew's aim and the
+@@ -73,6 +74,9 @@ var actor_id := ""                          # the variant row's id ("warthog_roc
+ var astra: Node3D                           # the variant's model (bound muzzle names are looked up in it)
+ var muzzle_nodes: Array = []                # fallback launch points: the weapon's own MUZZLE
+ var display_name := ""                      # the variant's display name (kill feed / sound rows)
++var turret_node: Node3D                     # recoil.gd reads these names (vehicle_v58's): the variant's TURRET / BARREL
++var barrel_node: Node3D
++var row: Dictionary = {"length": 6.06, "width": 3.43}   # recoil + recoilfeel read row.length/width (Astra N09 M12 hull extent, I2_BUILD_MANIFEST)
+ 
+ 
+ static func seats_on() -> bool:
+@@ -134,6 +138,8 @@ func _adopt_variant() -> void:
+ 			astra = m
+ 			muzzle_nodes = [muzzle]
+ 			display_name = String(variant.get("display", "Warthog"))
++			turret_node = turret
++			barrel_node = pitch_node
+ 	wheel_node = m.find_child("STEERING_WHEEL", true, false) as Node3D
+ 	if wheel_node == null:   # the importer may suffix or rename the empty: take the first node whose name starts with it
+ 		for ch in m.find_children("STEERING_WHEEL*", "Node3D", true, false):
+@@ -483,6 +489,8 @@ func _fire_variant() -> void:
+ 	if game.fx != null:
+ 		game.fx.muzzle(xf, "rifle", muzzle)
+ 	_play_shot(xf.origin)
++	if WfxRecoil.on():   # V64 WFX + J-97 recoilfeel_v66: the bound variant's hull rocks and its gun kicks (no-op without a recoil row: only warthog_gauss has one)
++		WfxRecoil.kick(self)
+ 
+ 
+ ## V58 REQVAR: the rocket's burst (and its drawn flash).
+@@ -589,6 +597,8 @@ func _play_shot(where: Vector3, sound := "") -> void:   # `sound`: J-97 FX's sal
+ 
+ func _process(_dt: float) -> void:
+ 	_blast_tick(_dt)   # V58 REQVAR
++	if WfxRecoil.on() and actor_id != "":   # V64 WFX + J-97 recoilfeel_v66: the drawn jolt after a kick (a no-op until kick() ran)
++		WfxRecoil.tick(self, _dt)
+ 	for s in shocks:
+ 		var w: Node3D = s.wheel
+ 		var top: Vector3 = s.top
+diff --git a/tests/v70hogsalvo/g_hogsalvo.gd b/tests/v70hogsalvo/g_hogsalvo.gd
+index d417ad4..532da96 100644
+--- a/tests/v70hogsalvo/g_hogsalvo.gd
++++ b/tests/v70hogsalvo/g_hogsalvo.gd
+@@ -8,7 +8,13 @@
+ ##   HS-3 LANDS   the rockets come down: >= 1 blast on the floor within 8 s
+ ##   HS-4 DRIVER  the driver's seat holding LMB launches nothing (the bind is the gunner's)
+ ## arm off (env REACH_SALVOFIRE_V70=off, the PLAY_SAFE line): HS-OFF no rocket launched and the variant's own gun fires (last_hit set).
+-## control unbind (actor_id cleared after adopt = the pre-fix hog that had no bind key): HS-1 and HS-2 FAIL (red).
++## arm gauss (the M12G1 Gauss Warthog's recoilfeel bind, tracked_light; also inert before: the hog's gun never kicked and wfx had no row):
++##   RC-1 BIND    the real variant row adopted by HogV58: actor_id warthog_gauss, a recoilfeel weight class and a vrecoil row
++##   RC-2 KICK    the gunner holding LMB 1 s: the variant's gauss gun fires and every shot kicks (WfxRecoil.kicks and RecoilFeel.kicks rise)
++##   RC-3 ROCK    the drawn hull mesh moves off its rest during the window and is back at rest after it
++##   RC-OTHERS    the other bound tanks/Warthogs reach a kick: warthog_lrv rotary is a vehicle_v58 package (factory_veh) whose tick calls
++##                GunLookJ97; rhino now has its vrecoil row (it had none, so its recoilfeel bind never kicked)
++## control unbind (actor_id cleared after adopt = the pre-fix hog that had no bind key): HS-1 and HS-2 FAIL (red); in arm gauss RC-1..3 FAIL.
+ ## The fixture: a stand-in rover body + model nodes (TURRET/BARREL/MUZZLE, MUZZLE_A1..B2, SEAT_*), a stub game with no fx/soldiers, a floor.
+ extends SceneTree
+ 
+@@ -18,6 +24,8 @@ const GL := preload("res://fps/v66/gunlook/loader.gd")
+ const Salvo := preload("res://fps/v66/gunlook/salvo.gd")
+ const RoverStub := preload("res://tests/v70hogsalvo/rover_stub.gd")
+ const GameStub := preload("res://tests/v70hogsalvo/game_stub.gd")
++const WfxRecoil := preload("res://fps/v64/wfx/recoil.gd")
++const Feel := preload("res://fps/v66/gunlook/recoilfeel.gd")
+ 
+ var fails := 0
+ var arm := "on"
+@@ -63,8 +71,9 @@ func _initialize() -> void:
+ 	var game: Node3D = GameStub.new()   # stub game: no fx, rifle, soldiers (salvo and hog check each for null)
+ 	game.name = "GameStub"
+ 	world.add_child(game)
+-	var row: Dictionary = Factory.variant_row("warthog_rocket")
+-	_ok("HS-0 ROW", not row.is_empty() and String((row.get("weapon", {}) as Dictionary).get("kind", "")) == "rocket", "data/v58/reqvar.json variant warthog_rocket: weapon %s" % str((row.get("weapon", {}) as Dictionary).get("name", "?")))
++	var vid := "warthog_gauss" if arm == "gauss" else "warthog_rocket"
++	var row: Dictionary = Factory.variant_row(vid)
++	_ok("HS-0 ROW", not row.is_empty() and String((row.get("weapon", {}) as Dictionary).get("kind", "")) == ("gauss" if arm == "gauss" else "rocket"), "data/v58/reqvar.json variant %s: weapon %s" % [vid, str((row.get("weapon", {}) as Dictionary).get("name", "?"))])
+ 	var rover: VehicleBody3D = RoverStub.new()
+ 	rover.position = Vector3(0, 1.0, 0)
+ 	world.add_child(rover)
+@@ -78,6 +87,10 @@ func _initialize() -> void:
+ 		k += 1
+ 	for s in ["SEAT_DRIVER", "SEAT_PASSENGER", "SEAT_GUNNER"]:
+ 		_n(m, s, Vector3(0, 1, 0))
++	var hull_mesh := MeshInstance3D.new()   # a drawn hull part (the recoil moves MESH nodes only)
++	hull_mesh.name = "HULL"
++	hull_mesh.mesh = BoxMesh.new()
++	m.add_child(hull_mesh)
+ 	rover.model = m
+ 	rover.variant_v58 = row
+ 	var hog = HogV58.new()
+@@ -85,6 +98,9 @@ func _initialize() -> void:
+ 	hog.setup(rover, game)
+ 	if control == "unbind":
+ 		hog.actor_id = ""   # red: the hog with no bind key (the path before the fix)
++	if arm == "gauss":
++		await _gauss_arm(rover, hog, hull_mesh)
++		return
+ 	_ok("HS-1 BIND", str(hog.get("actor_id")) == "warthog_rocket" and not Salvo.profile(hog).is_empty() and String(hog.variant_error) == "",
+ 		"actor_id '%s', salvo profile %s, variant_error '%s'" % [str(hog.get("actor_id")), str(Salvo.profile(hog).get("tubes", "none")), String(hog.variant_error)])
+ 	rover.occupied = true
+@@ -114,5 +130,42 @@ func _initialize() -> void:
+ 	else:
+ 		_ok("HS-OFF", fired == 0 and hog.last_hit != "", "salvofire off: %d rockets (want 0); own gun last_hit '%s' (want set)" % [fired, hog.last_hit])
+ 	OS.unset_environment("REACH_SALVOFIRE_V70")
++	_finish()
++
++
++func _finish() -> void:
+ 	print("HOGSALVO %s: %s" % [arm, "PASS" if fails == 0 else "FAIL (%d)" % fails])
+ 	quit(0 if fails == 0 else 1)
++
++
++func _gauss_arm(rover, hog, hull_mesh: MeshInstance3D) -> void:
++	await process_frame   # in the tree and processing before the first tick
++	_ok("RC-1 BIND", str(hog.get("actor_id")) == "warthog_gauss" and not Feel.profile("warthog_gauss").is_empty() and not WfxRecoil.cfg("warthog_gauss").is_empty() and WfxRecoil.on(),
++		"actor_id '%s', recoilfeel class %s, vrecoil row %s, vrecoil on %s" % [str(hog.get("actor_id")), str(Feel.profile("warthog_gauss").get("hz", "none")), str(not WfxRecoil.cfg("warthog_gauss").is_empty()), str(WfxRecoil.on())])
++	rover.occupied = true
++	hog.role = "gunner"
++	var k0 := WfxRecoil.kicks
++	var f0 := Feel.kicks
++	var s0 := int(hog.shots_fired)
++	var rest: Transform3D = hull_mesh.transform
++	var moved := 0.0
++	for i in 60:
++		hog._tick_turret(1.0 / 60.0, {"fire": true})
++		await process_frame
++		moved = maxf(moved, hull_mesh.transform.origin.distance_to(rest.origin) + (hull_mesh.transform.basis.get_euler() - rest.basis.get_euler()).length())
++	var shots := int(hog.shots_fired) - s0
++	_ok("RC-2 KICK", shots >= 1 and WfxRecoil.kicks - k0 >= 1 and Feel.kicks - f0 >= 1,
++		"%d gauss shots, %d vrecoil kicks, %d recoilfeel kicks" % [shots, WfxRecoil.kicks - k0, Feel.kicks - f0])
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < 3500:   # the recoil runs on _process's real delta: wait out window_s (1.4 s) by the clock
++		hog._tick_turret(1.0 / 60.0, {"fire": false})
++		await process_frame
++	var back: bool = hull_mesh.transform.is_equal_approx(rest)
++	_ok("RC-3 ROCK", moved > 0.0005 and back, "hull mesh moved up to %.4f off rest, back at rest after the window: %s" % [moved, str(back)])
++	var lrv_ok: bool = false
++	var src := FileAccess.get_file_as_string("res://data/v58/req.json")
++	var vsrc := FileAccess.get_file_as_string("res://fps/v58/vehicle_v58.gd")
++	lrv_ok = src.contains('"factory": "res://fps/v58/req/factory_veh.gd",\n     "vehicle": "warthog_lrv"') and vsrc.contains("GunLookJ97.fire_tick(self, cmd)") and vsrc.contains("GunLookJ97.step(self, dt)")
++	_ok("RC-OTHERS", lrv_ok and not WfxRecoil.cfg("rhino").is_empty() and not Feel.profile("rhino").is_empty(),
++		"warthog_lrv built by factory_veh (vehicle_v58 calls GunLookJ97 fire_tick/step): %s; rhino vrecoil row %s, recoilfeel class %s" % [str(lrv_ok), str(not WfxRecoil.cfg("rhino").is_empty()), str(not Feel.profile("rhino").is_empty())])
++	_finish()

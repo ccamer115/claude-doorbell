@@ -1,0 +1,2 @@
+18:13Z T3 DONE: skirmish pair 30 min ~0.012 MB/s after load (nothing to fix); Kerel 30 min ~0.043 MB/s: smlogcap_v70 ON shipped (sha 0cfe6f56, gauge PASS/red FAIL, goldens 6/6 same); Kerel residual ~0.05 MB/s engine-side, PC row written
+18:27Z SUPERSEDED: smlogcap_v70 is now row G15 of growcap_v70 (T2 thread, Q14R4/T2/SUPERSEDES.md); do not ship smlogcap_v70 or its PLAY_SAFE line. Findings above stand.

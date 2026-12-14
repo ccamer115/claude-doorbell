@@ -1,0 +1,174 @@
+From 6746f6eb276cd543761c48cfeb4cc82b0c4a353b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 17:39:54 +0000
+Subject: [PATCH] smlogcap_v70 ON: weapon state-machine debug log keeps newest
+ 2000 lines
+
+---
+ data/v70/smlogcap.json          | 11 ++++++++
+ data/v70/swreg.json             | 11 ++++++++
+ fps/v70/smlogcap/smlogcap.gd    | 45 +++++++++++++++++++++++++++++++++
+ fps/weapons/weapon_sm.gd        |  3 +++
+ tests/v70smlogcap/g_smlogcap.gd | 28 ++++++++++++++++++++
+ tests/v70smlogcap/run.sh        |  4 +++
+ 6 files changed, 102 insertions(+)
+ create mode 100644 data/v70/smlogcap.json
+ create mode 100644 fps/v70/smlogcap/smlogcap.gd
+ create mode 100644 tests/v70smlogcap/g_smlogcap.gd
+ create mode 100755 tests/v70smlogcap/run.sh
+
+diff --git a/data/v70/smlogcap.json b/data/v70/smlogcap.json
+new file mode 100644
+index 00000000..fb1c77f5
+--- /dev/null
++++ b/data/v70/smlogcap.json
+@@ -0,0 +1,11 @@
++{
++ "_comment": "V70 SMLOGCAP (smlogcap_v70, T3 memory soak 14 Dec 2026): the FPS guns' state-machine debug log (fps/weapons/weapon_sm.gd log; no game code reads it) keeps its newest values.cap lines instead of up to 20,000 (~0.9 KB a line: 9-18 MB held in a long fight). Reader fps/v70/smlogcap/smlogcap.gd. DEFAULT ON; PLAY_SAFE: set REACH_SMLOGCAP_V70=off. Gauge tests/v70smlogcap/run.sh. Fiction: a video game.",
++ "flags": {
++  "smlogcap_v70": true
++ },
++ "values": {
++  "cap": 2000,
++  "slack": 500,
++  "_doc": "cap 2000 lines ~1.9 MB at most (+ slack 500 before each cut). Gauges that read the log (tests/v58/test_sm_weapon.gd) clear it first."
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 90dcc6ad..11733a5d 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -7147,6 +7147,17 @@
+     "data/v68/bulltrack.json"
+    ]
+   },
++  "smlogcap_v70": {
++   "owner": "Claude2 (cloud thread Clear red items; T3 memory soaks)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/smlogcap.json",
++    "fps/v70/smlogcap/smlogcap.gd",
++    "fps/weapons/weapon_sm.gd"
++   ]
++  },
+   "smp1_v58": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 58,
+diff --git a/fps/v70/smlogcap/smlogcap.gd b/fps/v70/smlogcap/smlogcap.gd
+new file mode 100644
+index 00000000..4edb7081
+--- /dev/null
++++ b/fps/v70/smlogcap/smlogcap.gd
+@@ -0,0 +1,45 @@
++## V70 SMLOGCAP (smlogcap_v70, T3 memory soak, 14 Dec). The FPS guns' state-machine log (fps/weapons/weapon_sm.gd `log`, a debug aid no game
++## code reads) keeps up to sim/common/sm/machine.gd LOG_CAP = 20,000 lines, ~0.9 KB each: a fight fills it in minutes, so a long session holds
++## 9-18 MB of it (measured 937 B a line). On: weapon_sm keeps the newest values.cap lines (cut back to cap once it passes cap + values.slack).
++## Gauges that read the log clear it first and log far fewer lines than cap in a run. Off: the machine's own 20,000-line cap only (as before).
++## Default ON in data/v70/smlogcap.json; env REACH_SMLOGCAP_V70=on|off wins. PLAY_SAFE: set REACH_SMLOGCAP_V70=off. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/smlogcap.json"
++static var override := -1
++static var _v := -1
++static var _d = null
++
++
++static func data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SMLOGCAP_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((data().get("flags", {}) as Dictionary).get("smlogcap_v70", false)) else 0
++	return _v == 1
++
++
++## weapon_sm.go, after each move: trim the log in place to its newest cap lines once it passes cap + slack
++static func trim(log: Array) -> void:
++	if not on():
++		return
++	var vals: Dictionary = data().get("values", {})
++	var cap := int(vals.get("cap", 2000))
++	if log.size() <= cap + int(vals.get("slack", 500)):
++		return
++	var keep: Array = log.slice(log.size() - cap)
++	log.clear()
++	log.append_array(keep)
+diff --git a/fps/weapons/weapon_sm.gd b/fps/weapons/weapon_sm.gd
+index cd08d104..7b6e4643 100644
+--- a/fps/weapons/weapon_sm.gd
++++ b/fps/weapons/weapon_sm.gd
+@@ -49,6 +49,7 @@ static func on() -> bool:
+ 
+ static func go(holder, event: StringName, t: float, why: String = "") -> bool:
+ 	var ok := SmMachine.move(holder, &"sm_state", MOVES, event, t, why, log, &"weapon", _id_of(holder))
++	SmLogCapV70.trim(log)   # V70 SMLOGCAP (smlogcap_v70): the debug log keeps its newest cap lines (off: the machine's 20,000)
+ 	if not ok:
+ 		refusals += 1
+ 	return ok
+@@ -112,3 +113,5 @@ static func from_legacy(f: Dictionary) -> StringName:
+ 	if float(f.get("cooldown", f.get("cd", 0.0))) > 0.0:
+ 		return &"firing"
+ 	return &"ready"
++
++const SmLogCapV70 := preload("res://fps/v70/smlogcap/smlogcap.gd")   # V70 SMLOGCAP
+diff --git a/tests/v70smlogcap/g_smlogcap.gd b/tests/v70smlogcap/g_smlogcap.gd
+new file mode 100644
+index 00000000..fba29ec4
+--- /dev/null
++++ b/tests/v70smlogcap/g_smlogcap.gd
+@@ -0,0 +1,28 @@
++## V70 SMLOGCAP gauge (14 Dec): 5,000 moves through the real fps/weapons/weapon_sm.gd go() (refused events log one line each, as in a fight).
++##  L1 the log stays within cap + slack lines; L2 the newest line is the last move (nothing new is dropped); L3 memory: the log's own static cost.
++## Red: REACH_SMLOGCAP_V70=off -> L1 FAIL (5,000 lines kept). Fiction: a video game. Test code only.
++extends SceneTree
++const WSM := preload("res://fps/weapons/weapon_sm.gd")
++const Cap := preload("res://fps/v70/smlogcap/smlogcap.gd")
++
++func _init() -> void:
++	_run.call_deferred()
++
++func _run() -> void:
++	WSM.log.clear()
++	var h := {"sm_state": &"ready", "sm_state_t": 0.0, "id": 7}
++	var s0 := Performance.get_monitor(Performance.MEMORY_STATIC)
++	for i in 5000:
++		WSM.go(h, &"r2k_no_such_event", float(i), "gauge")
++	var s1 := Performance.get_monitor(Performance.MEMORY_STATIC)
++	var v: Dictionary = Cap.data().get("values", {})
++	var bound := int(v.get("cap", 2000)) + int(v.get("slack", 500))
++	var n := WSM.log.size()
++	var l1 := n <= bound
++	var l2 := n > 0 and is_equal_approx(float(WSM.log[n - 1].get("t", -1.0)), 4999.0)
++	print("SMLOGCAP L1 log lines %d after 5000 moves (bound %d, on %s): %s" % [n, bound, Cap.on(), "PASS" if l1 else "FAIL"])
++	print("SMLOGCAP L2 newest line is the last move: %s" % ("PASS" if l2 else "FAIL"))
++	print("SMLOGCAP L3 static memory for the log: %.2f MB" % ((s1 - s0) / 1048576.0))
++	WSM.log.clear()
++	print("SMLOGCAP: %s" % ("PASS" if l1 and l2 else "FAIL"))
++	quit(0 if l1 and l2 else 1)
+diff --git a/tests/v70smlogcap/run.sh b/tests/v70smlogcap/run.sh
+new file mode 100755
+index 00000000..af3749ba
+--- /dev/null
++++ b/tests/v70smlogcap/run.sh
+@@ -0,0 +1,4 @@
++#!/bin/bash
++# V70 SMLOGCAP gauge. PASS on; red REACH_SMLOGCAP_V70=off -> L1 FAIL. GODOT=path.
++G=${GODOT:-godot}; cd "$(dirname "$0")/../.."
++timeout 300 "$G" --headless --path . -s tests/v70smlogcap/g_smlogcap.gd 2>&1 | grep -aE "^SMLOGCAP|SCRIPT ERROR"
+-- 
+2.43.0
+
