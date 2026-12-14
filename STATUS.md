@@ -76,3 +76,4 @@
 17:04Z sweep: R2K TRIAGE table + fixes, ruling copies in OFF rows
 17:15Z REVIEW_STACK v1 (diff 50280536, 605 files, on fec5a422)
 17:21Z sweep: tilecap_v70 + caps_v70 ON, mem_why PC row, deswarm note, rangex2 gauge skip + ledger, held removal diffs (8-13)
+17:35Z URGENT: FOLD1_33 diff + hovercamlock chain10 diff (were missing)

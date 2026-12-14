@@ -1,0 +1,105 @@
+From 9e37c776d654631ac009236bdacfb8bb87ce6d67 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 14 Dec 2026 15:31:52 +0000
+Subject: [PATCH] hovercamlock_v70 ON: hover mouse Y does nothing, camera
+ locked (Claude1 ruling 15:24Z)
+
+---
+ data/v67/flightctl.json        |  4 +++-
+ data/v70/swreg.json            | 10 ++++++++++
+ fps/v67/flightctl/flightctl.gd |  8 ++++++++
+ tests/v70hovercam/run.sh       | 19 +++++++++++++++++++
+ 4 files changed, 40 insertions(+), 1 deletion(-)
+ create mode 100755 tests/v70hovercam/run.sh
+
+diff --git a/data/v67/flightctl.json b/data/v67/flightctl.json
+index 0c4a6cd5..0c544146 100644
+--- a/data/v67/flightctl.json
++++ b/data/v67/flightctl.json
+@@ -2,8 +2,10 @@
+   "_doc": "V67S4b FLIGHT lane (Claude1, 5 Dec 2026): Costa's own control schemes for every player-flown craft, one path (Rule 10). Read only by fps/v67/flightctl/flightctl.gd. Env REACH_FLIGHTCTL_V67=on|off and REACH_BOMBARDLAG_V67=on|off win. Both OFF = V67S3 exactly. Numbers are GUESSES until Costa flies it. Fiction: a video game.",
+   "flags": {
+     "flightctl_v67": true,
+-    "bombardlag_v67": true
++    "bombardlag_v67": true,
++    "hovercamlock_v70": true
+   },
++  "_hovercamlock_doc": "hovercamlock_v70 (V70, Costa's #87 rule via Claude1 15:24Z 14 Dec): a hover craft in HOVER: mouse Y does nothing and the chase camera stays locked behind the craft (no mouse pitch); Alt free look unchanged. Env REACH_HOVERCAMLOCK_V70=off = V67S4b (mouse Y pitches the camera, the gun follows it). Gauge tests/v70hovercam/run.sh.",
+   "_flags_doc": "flightctl_v67: hover craft in HOVER (bfheli's tilt-thrust physics, unchanged): W/S pitch the nose forward/back, A/D roll (no strafe), mouse X yaws, mouse Y moves the camera only (the gimballed gun follows the camera inside its arc), Space/Ctrl climb/descend, hold Alt = free camera with the heading held. Nothing levels the hull when a key is let go (no assists, Costa 26 Nov / R-T27-30). Jets and craft in FLIGHT mode: mouse X yaw, A/D roll, mouse Y pitch (the yaw-mouse mapping, forced on), the look invert option as before. Drawbridge: X (the swap_weapon key, as on foot) swaps the chin gun and the roof missiles. bombardlag_v67: see the doc in values.bombardlag.",
+   "values": {
+     "yaw_mouse_x": 2.0,
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index bbf16d2a..b7f5b0a1 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -4082,6 +4082,16 @@
+     "data/ui/ui_v53.json"
+    ]
+   },
++  "hovercamlock_v70": {
++   "owner": "Claude2 (cloud thread Clear red items; hover camera rule 14 Dec)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v67/flightctl.json",
++    "fps/v67/flightctl/flightctl.gd"
++   ]
++  },
+   "hoverdrop_v67": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 67,
+diff --git a/fps/v67/flightctl/flightctl.gd b/fps/v67/flightctl/flightctl.gd
+index 7624377c..ecddcf50 100644
+--- a/fps/v67/flightctl/flightctl.gd
++++ b/fps/v67/flightctl/flightctl.gd
+@@ -70,6 +70,11 @@ static func lag_on() -> bool:
+ 	return flag("bombardlag_v67")
+ 
+ 
++## V70 HOVERCAMLOCK: env REACH_HOVERCAMLOCK_V70=on|off wins, else data/v67/flightctl.json flags.hovercamlock_v70 (true). Off = V67S4b: mouse Y pitches the hover camera.
++static func camlock_on() -> bool:
++	return flag("hovercamlock_v70")
++
++
+ static func v(k: String, d: float) -> float:
+ 	return float((data().get("values", {}) as Dictionary).get(k, d))
+ 
+@@ -103,6 +108,9 @@ static func mouse(c, yaw_amount: float, pitch_amount: float) -> bool:
+ 	s["fc_yaw"] = clampf(float(s.get("fc_yaw", 0.0)) + yaw_amount, -1.5, 1.5)
+ 	if control == "mousey":
+ 		c.pitch_pending = clampf(float(c.pitch_pending) + pitch_amount, -0.8, 0.8)   # red control only: mouse Y flies the hull again
++	elif camlock_on():
++		s["fc_cam"] = 0.0   # V70 HOVERCAMLOCK (hovercamlock_v70, Costa's #87 rule via Claude1 15:24Z 14 Dec): mouse Y does NOTHING in hover; the camera stays locked behind the craft (Alt free look is flight.free_look, before this)
++		c.pitch_pending = 0.0
+ 	else:
+ 		s["fc_cam"] = clampf(float(s.get("fc_cam", 0.0)) + pitch_amount, deg_to_rad(v("cam_pitch_min_deg", -60.0)), deg_to_rad(v("cam_pitch_max_deg", 30.0)))
+ 		c.pitch_pending = 0.0
+diff --git a/tests/v70hovercam/run.sh b/tests/v70hovercam/run.sh
+new file mode 100755
+index 00000000..27209966
+--- /dev/null
++++ b/tests/v70hovercam/run.sh
+@@ -0,0 +1,19 @@
++#!/bin/bash
++# V70 HOVERCAMLOCK gauge (14 Dec, Claude1 ruling 15:24Z: in hover mouse Y does nothing, the camera stays locked to the craft, Alt free look unaffected).
++# Runs the AXES probe (tests/v70offrows/ri_hoveraxes.gd: a seated Drawbridge in hover, real input only) and needs these bars YES:
++#   mouse Y moves the camera not at all, mouse Y moves the craft not at all, W/S pitch, A/D roll, mouse X yaw, camera follows craft yaw, Alt free look (camera yaw > 2 deg).
++# Red: REACH_HOVERCAMLOCK_V70=off -> "mouse Y moves the camera not at all" NO (the camera swings 60 deg) -> FAIL.
++G=${GODOT:-godot}
++cd "$(dirname "$0")/../.."
++out=$(timeout 600 "$G" --headless --fixed-fps 60 --path . -s tests/v70offrows/ri_hoveraxes.gd 2>&1)
++echo "$out" | grep -a "HOVERAXES"
++fail=0
++for bar in "mouse Y moves the camera not at all" "mouse Y moves the craft not at all" "W/S pitch" "A/D roll" "mouse X yaw" "camera follows craft yaw (mouse X)"; do
++  echo "$out" | grep -aF "HOVERAXES VERDICT $bar" | grep -q "YES$" || { echo "HOVERCAM bar NO: $bar"; fail=1; }
++done
++# Alt free look: the camera swings (> 2 deg) while the craft holds its heading (2 deg noise bar, as the ruling probe)
++alt=$(echo "$out" | grep -a "HOVERAXES Alt+mX")
++cy=$(echo "$alt" | sed -E 's/.*camera-vs-craft yaw +([-+0-9.]+).*/\1/'); ky=$(echo "$alt" | sed -E 's/.* yaw +([-+0-9.]+) +roll.*/\1/')
++python3 -c "import sys; cy=abs(float('$cy' or 0)); ky=abs(float('$ky' or 99)); sys.exit(0 if cy>2 and ky<2.5 else 1)" || { echo "HOVERCAM bar NO: Alt free look (camera $cy, craft yaw $ky)"; fail=1; }
++if [ $fail = 0 ]; then echo "HOVERCAM: PASS"; exit 0; fi
++echo "HOVERCAM: FAIL"; exit 1
+-- 
+2.43.0
+
