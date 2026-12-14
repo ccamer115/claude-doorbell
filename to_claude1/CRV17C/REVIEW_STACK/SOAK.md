@@ -47,12 +47,10 @@ Frame times are cloud CPU (4 cores, headless, 3 Godot processes). Compare them o
      - tests/v70aigren rows TOKEN/STALE PASS. Its ERRORS row fails in the cloud only on the missing grenade_plasma.glb, which is a rig limit.
 - Stack-only loads of missing glbs (Badger R10, Pelican wreck, frontier gun, grenade_plasma): cloud rig, models not in the cloud tree.
 
-## Open (not fixed; PC LAN rehearsal row)
-- **Host player-squad tracks:** on the stack the host's squad_v58 recorded 212 rows in the first ~4 min and then none. On bare it recorded for all 30 min (~19.5k rows).
-  - Not aigren: a 7-min stack run with REACH_AIGREN_V70=off shows the same, soak30 stack_nogren.
-  - A host-alone boot spawns no player squad in either tree, so this comes from the LAN/survival path.
-  - Not diagnosed in time. It may only be the squad wiped early; it may also mean the host's Marines leave him.
-  - PC row: in the LAN rehearsal, check the host still has his Marines after 5 and 15 min of endless survival, stack vs bare.
+## Host player-squad tracks: RESOLVED in CRV17C/Q14R5/U1 (19:30Z)
+- Cause: the Marines were made inside the host's crashed fly-in Pelican while it was still skidding, and crash/mgr _crush killed all four.
+- Stack-only because scrapecrash_v70 turns the unflown soak Pelican's 178 m/s ground touch into a crash skid, which is by design.
+- Fix spawnslide_v70: the squad waits until the skid settles. In game the Marines are 4/4 alive at +5 and +16 min; the red is 0/4.
 
 ## Not in this soak
 - Titan Beetle leg/static memory (R2H): the endless window had Beetles. The stack stayed flat at +3.7 MB/min after warm-up, against the R2H base +38 MB/min. That run had no sharecap, so the difference is not Beetle-specific.

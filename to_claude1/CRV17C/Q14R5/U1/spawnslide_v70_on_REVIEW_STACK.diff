@@ -1,0 +1,153 @@
+diff -ruN a/data/v70/spawnslide.json b/data/v70/spawnslide.json
+--- a/data/v70/spawnslide.json	1970-01-01 00:00:00.000000000 +0000
++++ b/data/v70/spawnslide.json	2026-12-14 19:05:19.237188471 +0000
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 SPAWNSLIDE (Q14R5 U1, Claude2 cloud, 14 Dec 2026): the player's Marines were made beside him while his craft was still skidding after touchdown, and the skid crushed all four (REVIEW_STACK 30-min LAN soak). On: the squad waits while the player stands inside a still-skidding craft and is made once it settles; nothing is made immune. Reader fps/v70/spawnslide/spawnslide.gd. DEFAULT ON. PLAY_SAFE: set REACH_SPAWNSLIDE_V70=off. Gauge tests/v70spawnslide/g_spawnslide.gd (red: -- off). Fiction: a video game.",
++ "flags": {
++  "spawnslide_v70": true
++ }
++}
+diff -ruN a/fps/v58/squad_v58.gd b/fps/v58/squad_v58.gd
+--- a/fps/v58/squad_v58.gd	2026-12-14 19:05:19.213574488 +0000
++++ b/fps/v58/squad_v58.gd	2026-12-14 19:05:19.230361664 +0000
+@@ -447,6 +447,8 @@
+ 		return
+ 	if d.nav == null or not d.nav.built:
+ 		return
++	if load("res://fps/v70/spawnslide/spawnslide.gd").wait(g, g.player.global_position):   # V70 SPAWNSLIDE (spawnslide_v70, U1): not inside a craft that is still skidding (its crush killed all four); off: made at once
++		return
+ 	spawn_squad(g.player.global_position, g.player.rotation.y)
+ 	SquadDropV59.after_spawn(self)   # V59 FEELB1 (squaddrop_v59): the squad made by a drop follows you; a no-op with the switch off
+ 
+diff -ruN a/fps/v70/spawnslide/spawnslide.gd b/fps/v70/spawnslide/spawnslide.gd
+--- a/fps/v70/spawnslide/spawnslide.gd	1970-01-01 00:00:00.000000000 +0000
++++ b/fps/v70/spawnslide/spawnslide.gd	2026-12-14 19:05:19.235463210 +0000
+@@ -0,0 +1,53 @@
++## V70 SPAWNSLIDE (spawnslide_v70, Q14R5 U1, Claude2 cloud, 14 Dec 2026). Found by the REVIEW_STACK 30-min LAN soak: the player's four Marines
++## (squad_v58 spawn_squad, made beside the player the first tick he is ON_FOOT) were made while the craft he rode in was still SKIDDING after its
++## touchdown (crash/mgr.gd sliding). The skid's _crush then killed all four at once (10,000 "crushed", no shooter); the player was spared as aboard.
++## The host lost his squad in the first minute of every such drop. On: the squad waits (one tick at a time) while the player stands inside the
++## box (+6 m, the squad ring) of a craft that is still skidding, and is made beside him once it has settled. Nothing is made immune: a Marine under a falling or sliding
++## craft is crushed as before. OFF = the old code (made at once). Default ON in data/v70/spawnslide.json; env REACH_SPAWNSLIDE_V70=on|off wins
++## (PLAY_SAFE: off). Gauge tests/v70spawnslide/g_spawnslide.gd (red: -- off). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/spawnslide.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"waits": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_SPAWNSLIDE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("spawnslide_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	stats.waits = 0
++
++
++## squad_v58 _maybe_spawn: true = do not make the squad this tick (the player stands inside a craft that is still skidding). off: false
++static func wait(g, at: Vector3) -> bool:
++	if not on() or g == null or not is_instance_valid(g):
++		return false
++	var m = (g as Node).get_node_or_null("CrashMgrV66")
++	if m == null:
++		return false
++	for e in (m.get("sliding") as Array):
++		var c = (e as Dictionary).get("craft")
++		if c == null or not is_instance_valid(c) or float((e as Dictionary).get("settled_t", 0.0)) >= 0.0:
++			continue
++		var box: AABB = m._local_box(c).grow(6.0)   # the squad is made on a ring up to ~5.5 m behind the player (spawn_behind_m 3 + spawn_ring_m 2.5); crush uses grow(0.3)
++		var inv: Transform3D = (c as Node3D).global_transform.affine_inverse()
++		if box.has_point(inv * at) or box.has_point(inv * (at + Vector3.UP)):
++			stats.waits = int(stats.waits) + 1
++			return true
++	return false
+diff -ruN a/tests/v70spawnslide/g_spawnslide.gd b/tests/v70spawnslide/g_spawnslide.gd
+--- a/tests/v70spawnslide/g_spawnslide.gd	1970-01-01 00:00:00.000000000 +0000
++++ b/tests/v70spawnslide/g_spawnslide.gd	2026-12-14 19:05:19.238858797 +0000
+@@ -0,0 +1,70 @@
++## V70 SPAWNSLIDE gauge (Q14R5 U1). godot --headless --path . --script res://tests/v70spawnslide/g_spawnslide.gd [-- off]
++## Rows: W1 the player inside a craft that is still skidding: the squad waits; W2 the same craft settled: made at once; W3 the player 40 m from
++## the skidding craft: made at once; W4 squad_v58 _maybe_spawn asks spawnslide.wait before spawn_squad; W5 the real crash/mgr _crush still kills
++## a soldier standing in the skidding craft's box (nothing made immune). Red: -- off (W1 fails: made inside the skid).
++## In game: the soak rows U1-5 / U1-15 (tests/v70spawnslide/u1_soak.sh, host + 2 joiners, Marines alive 5 and 15 min after they are made).
++## Fiction: a video game. Test code only.
++extends SceneTree
++const SS := preload("res://fps/v70/spawnslide/spawnslide.gd")
++var bad := 0
++
++func row(name: String, ok: bool, detail: String) -> void:
++	print("SPAWNSLIDE %-64s %s  %s" % [name, "PASS" if ok else "FAIL", detail])
++	if not ok:
++		bad += 1
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _run() -> void:
++	await process_frame
++	var off := "off" in OS.get_cmdline_user_args()
++	SS.override = 0 if off else 1
++	var g := Node3D.new()
++	g.name = "GaugeGame"
++	get_root().add_child(g)
++	var m = load("res://fps/v66/crash/mgr.gd").get_for(g)
++	var craft := CharacterBody3D.new()
++	craft.name = "GaugeCraft"
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(6, 4, 14)
++	cs.shape = bx
++	craft.add_child(cs)
++	g.add_child(craft)
++	craft.global_position = Vector3(100, 0, 100)
++	await process_frame
++	var ent := {"craft": craft, "t": 0.0, "outcome": "skid", "severity": 0.5, "settled_t": -1.0}
++	(m.sliding as Array).append(ent)
++	var inside := Vector3(100, 0.5, 101)
++	row("W1 player inside a skidding craft: the squad waits", SS.wait(g, inside), "wait %s (want true)" % str(SS.wait(g, inside)))
++	ent.settled_t = 1.0
++	row("W2 the craft has settled: made at once", not SS.wait(g, inside), "wait %s (want false)" % str(SS.wait(g, inside)))
++	ent.settled_t = -1.0
++	row("W3 player 40 m from the skidding craft: made at once", not SS.wait(g, Vector3(140, 0.5, 100)), "")
++	var src := FileAccess.get_file_as_string("res://fps/v58/squad_v58.gd")
++	var i0 := src.find("func _maybe_spawn()")
++	var body := src.substr(i0, 1200)
++	row("W4 squad_v58 _maybe_spawn asks spawnslide.wait before spawn_squad", body.contains("spawnslide.gd\").wait(") and body.find("spawnslide") < body.find("spawn_squad("), "")
++	var mk := GDScript.new()
++	mk.source_code = "extends Node3D\nvar alive := true\nvar hits := []\nfunc take_damage(a, part, fp, sid, gun := \"\", shot := -1):\n\thits.append([a, gun])\n\talive = false\n\treturn a\n"
++	mk.reload()
++	var sd = mk.new()
++	g.add_child(sd)
++	sd.global_position = inside
++	var hold := GDScript.new()
++	hold.source_code = "extends Node\nvar soldiers := []\n"
++	hold.reload()
++	var sold = hold.new()
++	sold.soldiers = [sd]
++	var gs := GDScript.new()   # a stand-in game with the fields _crush reads
++	gs.source_code = "extends Node3D\nvar soldiers = null\nvar player = null\nvar possession = null\n"
++	gs.reload()
++	var g2 = gs.new()
++	get_root().add_child(g2)
++	g2.soldiers = sold
++	m.game = g2
++	m._crush(craft)
++	row("W5 crash/mgr _crush still kills a soldier in the skidding box (no immunity)", not bool(sd.alive) and (sd.hits as Array).size() == 1, "hits %s" % str(sd.hits))
++	print("SPAWNSLIDE RESULT %s (%d bad, arm %s)" % ["PASS" if bad == 0 else "FAIL", bad, "off" if off else "on"])
++	quit(0 if bad == 0 else 1)
