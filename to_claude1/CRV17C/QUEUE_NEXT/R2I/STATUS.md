@@ -1,1 +1,2 @@
 2026-12-14T14:07Z R2I DONE cloud: v70 files 97 warnings / 58 files, 0 parse errors (fec5a422); warnscan gate GREEN, planted red RED; diff 413ceb04 (tool only); swreg RED on fec: 24 switches unregistered (side finding)
+2026-12-14T14:14Z R2I fix DONE cloud: v70 warnings 97 -> 31 (4 ordered diffs on fec5a422, 0 fold-batch overlap), warnscan GREEN, golden A/B identical (damage PASS, hit_table same bytes, waves PASS)

@@ -1,0 +1,354 @@
+diff --git a/fps/v66/aggro/aggro.gd b/fps/v66/aggro/aggro.gd
+index bf3420c0..da7c65c5 100644
+--- a/fps/v66/aggro/aggro.gd
++++ b/fps/v66/aggro/aggro.gd
+@@ -38,7 +38,6 @@ const VERSION := "J-96 r6"   ## J-96 r4: printed at boot by both probes (the PC
+ const AiProf := preload("res://fps/v66/aggro/aiprof.gd")   ## J-96 r4 AIPROF: gauge-only self-times (off unless REACH_AIPROF_V66=on)
+ 
+ const PATH := "res://data/v66/aggro.json"
+-const PLAYER_ID := -1000
+ 
+ static var _doc: Dictionary = {}
+ static var _loaded := false
+diff --git a/fps/v66/bfflight/flight.gd b/fps/v66/bfflight/flight.gd
+index 376716d1..c2294d82 100644
+--- a/fps/v66/bfflight/flight.gd
++++ b/fps/v66/bfflight/flight.gd
+@@ -19,9 +19,6 @@ const FC := preload("res://fps/v67/flightctl/flightctl.gd")   # V67 FLIGHTCTL (f
+ const Heli2V66 := preload("res://fps/v66/heli2/heli2.gd")
+ const YawMouseV66 := preload("res://fps/v66/yawmouse/yawmouse.gd")
+ const NoHandoverV68 := preload("res://fps/v68/nohandover/nohandover.gd")
+-const HoverWeightV69 := preload("res://fps/v69/hoverweight/hoverweight.gd")
+-const DbSlideV68 := preload("res://fps/v68/dbslide/dbslide.gd")
+-const VtolKeepV66 := preload("res://fps/v66/vtolkeep/vtolkeep.gd")
+ const S4FixV67 := preload("res://fps/v67/s4fix/s4fix.gd")
+ const HudcV66 := preload("res://fps/v66/hudc/hudc.gd")
+ const TacMapV66 := preload("res://fps/v66/desert/tacmap.gd")
+diff --git a/fps/v66/desert/tacmap3d.gd b/fps/v66/desert/tacmap3d.gd
+index 0ef42672..ff63036c 100644
+--- a/fps/v66/desert/tacmap3d.gd
++++ b/fps/v66/desert/tacmap3d.gd
+@@ -43,7 +43,6 @@ var contacts = null
+ var contact_next := 0.0
+ var clock := 0.0
+ var hidden_world := false
+-var draws_note := ""
+ var prof := {"contacts_us": 0, "contacts_n": 0, "open_us": 0, "open_n": 0}   ## script time of the map's own work (gauge read-out)
+ 
+ var svc: SubViewportContainer
+@@ -62,7 +61,6 @@ var overlay: Control
+ var layer: CanvasLayer                    ## the map sits on its own canvas layer above the HUD (radar, ammo, crosshair stay under it)
+ var vinfo: Dictionary = {}                ## vehicle instance id -> {model, side, air, local: Transform3D, len, fill}
+ var shown_veh: Array = []                 ## [[screen pos, label, colour]] for hover and labels
+-var shown_groups: Array = []
+ var warm_left := 0
+ var orders = null                         ## TACORDERS (tacorders_v66): fps/v66/desert/tacorders.gd, or null when the switch is off
+ var declutter: Dictionary = {"total": 0, "shown": 0, "pairs": []}   ## last frame: vehicles that could show, shown, [folded length, keeper length]
+@@ -795,10 +793,6 @@ func _visual_box(v: Node3D) -> AABB:   # from the drawn vertices (sampled), not
+ 	return AABB(lo, hi - lo)
+ 
+ 
+-func _cov_vehicle(v: Node3D) -> bool:
+-	return String(info_of(v).side) == "cov"
+-
+-
+ ## the friendly sensors (x, z, range) and the enemy units ([uid, group, x, z]) the contacts book needs
+ func gather() -> Dictionary:
+ 	var sens := PackedFloat32Array()
+diff --git a/fps/v66/floorwalk/floorwalk.gd b/fps/v66/floorwalk/floorwalk.gd
+index 9e7e3e97..d9b887d3 100644
+--- a/fps/v66/floorwalk/floorwalk.gd
++++ b/fps/v66/floorwalk/floorwalk.gd
+@@ -156,28 +156,6 @@ static func _build(f: Field) -> void:
+ 	f.ok = true
+ 
+ 
+-## the v66 fields file (tools/v66fw/bake_fields.py): a JSON header line, then per sheet ring (float32) and wd (uint8); {} when absent or stale
+-static func _read_fields(path: String) -> Dictionary:
+-	if path == "" or not FileAccess.file_exists(path):
+-		push_warning("FLOORWALK: no fields file %s (floorbake_v66 falls back to the bake's clearance)" % path)
+-		return {}
+-	var fa := FileAccess.open(path, FileAccess.READ)
+-	var hdr = JSON.parse_string(fa.get_line())
+-	if not (hdr is Dictionary):
+-		return {}
+-	var ring: Array = []
+-	var wd: Array = []
+-	var fh: Array = []
+-	var kk := int(round(1.0 / float(hdr.fine)))
+-	var v2 := String(hdr.get("schema", "")).ends_with("/2")
+-	for s in hdr.sheets:
+-		var n := int(s.w) * int(s.h)
+-		ring.append(fa.get_buffer(n * 4).to_float32_array())
+-		wd.append(fa.get_buffer(n * kk * kk))
+-		fh.append(fa.get_buffer(n * kk * kk * 4).to_float32_array() if v2 else PackedFloat32Array())
+-	return {"fine": float(hdr.fine), "sheets": hdr.sheets, "ring": ring, "wd": wd, "fh": fh, "floor_sha": String(hdr.get("floor_sha", ""))}
+-
+-
+ static func _find_ship(nav) -> Node3D:
+ 	if debug_ship != null:
+ 		return debug_ship
+@@ -772,34 +750,6 @@ static func _hull_ok(f: Field, p: Vector3, q: Vector3, r: float, same: bool) ->
+ 	return true
+ 
+ 
+-## STRIPFIX 2 (first try, replaced by _hull_ok: the 1 m cells blocked at corners, holding Marine 17 at a parked vehicle): may a body of radius r step p -> q beside the stamps: for every runtime-stamped cell (stamp or shut door) within r of q, q must not
+-## be closer to it than p was (a body never comes nearer a stamped cell it is within reach of; moving along or away is fine)
+-static func _stamp_ok(f: Field, si: int, p: Vector3, q: Vector3, r: float, same: bool) -> bool:
+-	var sh: Sheet = f.sheets[si]
+-	var nav = f.nav
+-	var cx := int(floor(q.x - sh.x0)) - 1
+-	var cz := int(floor(q.z - sh.z0)) - 1
+-	var aw := int(nav.w)
+-	for dz in range(-1, 2):
+-		for dx in range(-1, 2):
+-			var lx := cx + dx
+-			var lz := cz + dz
+-			if lx < 0 or lz < 0 or lx >= sh.w - 2 or lz >= sh.h - 2:
+-				continue
+-			var ai: int = (sh.az + lz) * aw + sh.ax + lx
+-			if nav.solid[ai] == 1 and nav.base_solid[ai] == 0:
+-				var x0 := sh.x0 + 1.0 + lx
+-				var z0 := sh.z0 + 1.0 + lz
+-				var dq := Vector2(q.x - clampf(q.x, x0, x0 + 1.0), q.z - clampf(q.z, z0, z0 + 1.0)).length()
+-				if dq < r:
+-					if not same:
+-						return false
+-					var dp := Vector2(p.x - clampf(p.x, x0, x0 + 1.0), p.z - clampf(p.z, z0, z0 + 1.0)).length()
+-					if dq < dp - 1e-4:
+-						return false
+-	return true
+-
+-
+ ## STRIPFIX 2: distance from (x, z) to the nearest runtime-stamped cell (stamp or shut door: solid now, free in the bake) among the 5 x 5 round it
+ static func _stamp_d(f: Field, si: int, x: float, z: float) -> float:
+ 	var sh: Sheet = f.sheets[si]
+diff --git a/fps/v66/highborn7/highborn7.gd b/fps/v66/highborn7/highborn7.gd
+index 38e8a072..c9f79426 100644
+--- a/fps/v66/highborn7/highborn7.gd
++++ b/fps/v66/highborn7/highborn7.gd
+@@ -113,12 +113,6 @@ static func glow_energy(rank) -> float:
+ 	return float(rank_row(rank).get("glow_energy", val("glow_energy", 4.0)))
+ 
+ 
+-## true when the rank's paint comes from a file Costa has given a verdict on (Vassal and Exalted have none yet).
+-static func source_approved(rank) -> bool:
+-	var src = rank_row(rank).get("source", {})
+-	return src is Dictionary and bool(src.get("approved", false))
+-
+-
+ ## "res://..." of a rank's separate attachment model (the Windborn jetpack), or "" when the switch is off or the rank has none.
+ ## The game attaches it where it attaches the jetpack today; this module does not.
+ static func attachment_path(rank) -> String:
+diff --git a/fps/v66/spawnhitch/spawnhitch.gd b/fps/v66/spawnhitch/spawnhitch.gd
+index fb0a89f5..67968ef7 100644
+--- a/fps/v66/spawnhitch/spawnhitch.gd
++++ b/fps/v66/spawnhitch/spawnhitch.gd
+@@ -12,7 +12,6 @@ static var _control := "?"
+ static var stats := {"queued": 0, "made": 0, "max_per_tick": 0, "caps": 0, "restores": 0}
+ static var _q: Array = []          ## [director, type, gun, pos, yaw, squad, leader, goal]
+ static var _wait := 0
+-static var _made_tick := 0
+ 
+ 
+ static func _read() -> Dictionary:
+diff --git a/fps/v67/dropin/basedrop.gd b/fps/v67/dropin/basedrop.gd
+index 2922fa23..5d9d3969 100644
+--- a/fps/v67/dropin/basedrop.gd
++++ b/fps/v67/dropin/basedrop.gd
+@@ -289,10 +289,6 @@ func prewarm(cam: Camera3D) -> void:
+ 		per -= 1
+ 
+ 
+-func _final_centre() -> Vector3:
+-	return pieces[0].final.origin if not pieces.is_empty() else Vector3.ZERO
+-
+-
+ ## u < 0: the waiting pose; 0..1 along the fall (orbit) or the rise.
+ func _pose(p: Piece, u: float) -> Transform3D:
+ 	var xf := p.final
+diff --git a/fps/v67/firstshot/firstshot.gd b/fps/v67/firstshot/firstshot.gd
+index c1a4ee5b..471f545f 100644
+--- a/fps/v67/firstshot/firstshot.gd
++++ b/fps/v67/firstshot/firstshot.gd
+@@ -86,11 +86,6 @@ static func control() -> String:
+ 	return OS.get_environment("REACH_FIRSTSHOT_CONTROL").strip_edges().to_lower()
+ 
+ 
+-## true when there is nothing left to wait for (off, or done)
+-static func ready_all() -> bool:
+-	return not on() or done
+-
+-
+ ## desload.gd, every frame after the warm sweep is done: true when there is nothing left to wait for
+ static func pump(g: Node) -> bool:
+ 	if not on() or done:
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index f079a212..59fd1de5 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -158,7 +158,6 @@ var order_results: Array = []
+ var _order_id := 0
+ var _view_t := 0.0
+ var cw: Node = null                   ## client_world.gd (game.soldiers)
+-var _jump_latch := false
+ 
+ 
+ func setup(g: Node, s: Node) -> void:
+diff --git a/fps/v68/mammoth/mammoth_floor.gd b/fps/v68/mammoth/mammoth_floor.gd
+index da4e7db0..e1dac1da 100644
+--- a/fps/v68/mammoth/mammoth_floor.gd
++++ b/fps/v68/mammoth/mammoth_floor.gd
+@@ -311,10 +311,6 @@ func _ok(g: Grid, n: int, need := -1) -> bool:
+ 	return g.wd[n] >= (need_cm if need < 0 else need) and (g.tag[n] != T_TURRET or _turret_home())
+ 
+ 
+-func _cok(g: Grid, c: int) -> bool:
+-	return g.tag[g.crep[c]] != T_TURRET or _turret_home()
+-
+-
+ func lpos(g: Grid, n: int) -> Vector3:
+ 	var ci := g.col[n]
+ 	return Vector3(g.x0 + (ci % g.nx + 0.5) * g.cell, g.y[n], g.z0 + (ci / g.nx + 0.5) * g.cell)
+diff --git a/fps/v69/hexgrid/hexgrid.gd b/fps/v69/hexgrid/hexgrid.gd
+index 3221cc0e..b29370af 100644
+--- a/fps/v69/hexgrid/hexgrid.gd
++++ b/fps/v69/hexgrid/hexgrid.gd
+@@ -156,10 +156,6 @@ static func corner(c: Vector2, k: int) -> Vector2:   ## flat-top: corner 0 on +X
+ 
+ # ---- MAP (3D tactical map terrain) ------------------------------------------------------------------------------------------------------------------------
+ 
+-static func map_wanted() -> bool:
+-	return on() and bool(value("map_on", true)) and control() != "nomap"
+-
+-
+ static func map_alpha(cam_d: float) -> float:   ## 1 = full lines, 0 = none, by the map camera's distance in metres
+ 	if not on():
+ 		return 0.0
+diff --git a/fps/v70/netcap/netcap.gd b/fps/v70/netcap/netcap.gd
+index 3570bc25..0a4368cd 100644
+--- a/fps/v70/netcap/netcap.gd
++++ b/fps/v70/netcap/netcap.gd
+@@ -77,13 +77,6 @@ static func trim(a: Array) -> void:
+ 	stats.trimmed = int(stats.trimmed) + cut
+ 
+ 
+-## Every array value of a dictionary (view_err {"player": [], "squad": []}, view_by_shift {"cat|ms": []}).
+-static func trim_dict(d: Dictionary) -> void:
+-	for k in d:
+-		if d[k] is Array:
+-			trim(d[k])
+-
+-
+ ## host: a freed (despawned) net id, for the quiet window
+ static func freed(nid: int, now: int) -> void:
+ 	_freed[nid] = now
+diff --git a/fps/v70/veltrace/veltrace.gd b/fps/v70/veltrace/veltrace.gd
+index 57604b60..0627dd15 100644
+--- a/fps/v70/veltrace/veltrace.gd
++++ b/fps/v70/veltrace/veltrace.gd
+@@ -21,7 +21,6 @@ static var SUPERSEDES := {
+ 
+ static var on := OS.get_environment("REACH_VELTRACE") == "1"
+ static var report_ticks := int(OS.get_environment("REACH_VELTRACE_EVERY")) if OS.get_environment("REACH_VELTRACE_EVERY").is_valid_int() else 120
+-static var _tick_id := -1
+ static var _last := Vector3.ZERO
+ static var _changed: Array = []
+ static var pairs: Dictionary = {}     ## "a>b" -> count
+diff --git a/tools/v70/deadcode/deadcode.py b/tools/v70/deadcode/deadcode.py
+new file mode 100644
+index 00000000..1494f3d0
+--- /dev/null
++++ b/tools/v70/deadcode/deadcode.py
+@@ -0,0 +1,91 @@
++#!/usr/bin/env python3
++"""V70 DEADCODE gate (CRV17C QUEUE_NEXT refill 3 item R1, dead code sweep). Test/tool code only. Fiction: a video game.
++
++Lists top-level funcs, consts, signals and vars in fps/v66 .. fps/v70 whose name appears NOWHERE else in the project (fps, sim, tests,
++tools, scenes, data, project.godot; any token, quoted strings included, so call("x") / has_method("x") / Callable(o, "x") count as uses).
++A name in KEEP is reported but allowed (written reason each). Anything else unreferenced FAILS the gate (exit 1).
++Usage: python3 tools/v70/deadcode/deadcode.py [project root]   (run from the project root; ~10 s)
++Red: on fec5a422 before the R1 sweep the gate FAILS (18 unreferenced symbols); after it passes.
++"""
++import collections
++import os
++import re
++import sys
++
++ROOT = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
++SCAN = ["fps/v66", "fps/v67", "fps/v68", "fps/v69", "fps/v70"]
++LOOK = ["fps", "sim", "tests", "tools", "scenes", "data", "addons", "project.godot"]
++EXT = (".gd", ".tscn", ".tres", ".json", ".godot", ".cfg", ".py")
++VIRTUAL = set("""_ready _process _physics_process _init _input _unhandled_input _enter_tree _exit_tree _notification _initialize _finalize _draw
++_gui_input _to_string _get _set _get_property_list _integrate_forces _unhandled_key_input _shortcut_input _get_configuration_warnings
++_validate_property _can_drop_data _drop_data _get_drag_data _make_custom_tooltip _has_point""".split())
++
++## file:name -> written reason (kept although no other token names it)
++KEEP = {
++    "fps/v66/names/names_translation.gd:_get_message": "engine virtual of Translation (TranslationServer calls it)",
++    "fps/v66/names/names_translation.gd:_get_plural_message": "engine virtual of Translation (TranslationServer calls it)",
++    "fps/v70/ringstrip/ringstrip.gd:ringcover_switch": "PLAY_SAFE gate anchor: tools/v70/cut/playsafe_gate.py reads the env name from its body text",
++    "fps/v70/rockcell/rockcell.gd:rockcell_switch": "PLAY_SAFE gate anchor (as ringcover_switch)",
++    "fps/v69/drbc12/drbc12.gd:aft_switch": "PLAY_SAFE gate anchor for drbc12aft_v70",
++    "fps/v69/drbc12/drbc12.gd:turret_switch": "PLAY_SAFE gate anchor for drbc12turret_v70",
++    "fps/v67/net/safe_buf.gd:count_u32": "SafeBuf reader API (bounds-checked mirror of the writer); kept whole so a new packet field needs no new reader",
++    "fps/v67/net/safe_buf.gd:i64": "SafeBuf reader API (as count_u32)",
++    "fps/v67/net/safe_buf.gd:v3_i16": "SafeBuf reader API (as count_u32)",
++    "fps/v67/net/world.gd:KIND_VEHICLE": "wire protocol constant (kind byte 2 is sent by the host's vehicle rows); documents the value",
++    "fps/v67/net/boot.gd:pump_now": "netstall_v67 public API for long synchronous loops (documented entry point)",
++    "fps/v68/survnet/survnet.gd:on_fire": "MISSING HOOK, not dead: its doc names baseguns._fire as the caller; no caller exists (R1 finding 1, owner call)",
++    "fps/v68/e2hold/e2hold.gd:wreck_from": "MISSING HOOK: its doc names mgr.gd _to_wreck as the caller; none exists (R1 finding 2)",
++    "fps/v68/fortturret/fortturret.gd:end_line": "MISSING HOOK: its doc names survend.gd as the caller (end_kills is hooked, end_line is not) (R1 finding 3)",
++    "fps/v66/aggro/aggro.gd:wave_radius": "MISSING HOOK: desfront_v66 (data OFF) is read by nothing outside aggro.gd; OFF backlog row (R1 finding 4)",
++}
++
++
++def main() -> int:
++    files = []
++    for d in LOOK:
++        p = os.path.join(ROOT, d)
++        if os.path.isfile(p):
++            files.append(p)
++            continue
++        for dp, _dn, fn in os.walk(p):
++            if "/.godot" in dp:
++                continue
++            files += [os.path.join(dp, f) for f in fn if f.endswith(EXT) and os.path.join(dp, f) != os.path.abspath(__file__)]   # its own KEEP names are not uses
++    words = collections.Counter()
++    defs = collections.Counter()
++    text = {}
++    for f in files:
++        t = open(f, errors="ignore").read()
++        text[f] = t
++        words.update(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", t))
++        defs.update(re.findall(r"func\s+([A-Za-z_][A-Za-z0-9_]*)", t))
++    dead, kept = [], []
++    for d in SCAN:
++        for dp, _dn, fn in os.walk(os.path.join(ROOT, d)):
++            for f in sorted(fn):
++                if not f.endswith(".gd"):
++                    continue
++                p = os.path.join(dp, f)
++                rel = os.path.relpath(p, ROOT)
++                t = text.get(p, "")
++                rows = []
++                for m in re.finditer(r"^(?:static )?func\s+([A-Za-z_][A-Za-z0-9_]*)", t, re.M):
++                    if m.group(1) not in VIRTUAL and words[m.group(1)] <= defs[m.group(1)]:
++                        rows.append((m, "func"))
++                for m in re.finditer(r"^(?:static )?(?:const|signal|var)\s+([A-Za-z_][A-Za-z0-9_]*)", t, re.M):
++                    if words[m.group(1)] <= 1:
++                        rows.append((m, "decl"))
++                for m, kind in rows:
++                    key = "%s:%s" % (rel, m.group(1))
++                    line = t[: m.start()].count("\n") + 1
++                    (kept if key in KEEP else dead).append("%s:%d %s %s%s" % (rel, line, kind, m.group(1), ("  KEEP: " + KEEP[key]) if key in KEEP else ""))
++    for k in kept:
++        print("KEEP  " + k)
++    for k in dead:
++        print("DEAD  " + k)
++    print("DEADCODE %s: %d unreferenced (not kept), %d kept with a reason, scanned %s" % ("PASS" if not dead else "FAIL", len(dead), len(kept), " ".join(SCAN)))
++    return 0 if not dead else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
