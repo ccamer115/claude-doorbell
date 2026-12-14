@@ -1,0 +1,1 @@
+2026-12-14T14:07Z R2I DONE cloud: v70 files 97 warnings / 58 files, 0 parse errors (fec5a422); warnscan gate GREEN, planted red RED; diff 413ceb04 (tool only); swreg RED on fec: 24 switches unregistered (side finding)
