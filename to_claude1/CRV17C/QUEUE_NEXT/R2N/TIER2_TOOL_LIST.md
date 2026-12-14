@@ -1,6 +1,14 @@
 # R2N TIER 2 list (rule 14): what each item is, newer one, who runs it. Delete NOTHING until Costa OKs. Base main fec5a422 + tier 1 (0a494fbe).
 Method: first ## doc line; "newer" = same file name elsewhere or a stated successor in its doc line; "runs it" = grep of the file path / file stem over every tracked .gd/.json/.bat/.sh/.py/.ps1/.tscn (docs excluded). CI = ci/verify.sh, ci/v61_rows/* and .apply_all*.json (no .github/workflows); the Tests page = data/ui/tests_menu*.json. Fiction: a video game.
 
+**Summary (14:15Z 14 Dec, date -u):** Of the 43 scripts, 20 are run by CI (ci/verify.sh, ci/v61_rows, .apply_all) or by a bat or the Tests page, and 15 are only called by other scripts. 8 have no runner found. Seven of those are candidates once Costa OKs: test_old_model.gd.allv67.bak, tests/v63/memory/run_rm.sh, tests/v65/flyfeel/run_fix1.sh, tools/merge02/w1_run_all.sh, tools/v572_merge_gauges.sh, tools/v59/mapa/run_checks.sh, tools/v61/ma_core.sh. The 8th is my new tests/v70r2n/fold_probe.gd, which stays.
+- 'newer' lists files with the same name in other version folders; the higher version is the newer one (e.g. tools/v62/alloff supersedes v61).
+- '?' means a shell, env or md file with no ## doc line.
+- No HTML viewer or Crash Lab is among the 43.
+- The gauges CI runs (test_old_model, test_mapspirit*, test_samehangar, ...) must be re-aimed, not deleted, because they hold the r7/mapa ON checks.
+- 38 game call sites are listed below; removing their dead OFF branch is tier 2.
+- Nothing deleted; this waits on Costa's OK.
+
 ## 43 test/tool scripts that set REACH_SOF_R7_V61 / SOF_CANON_M02 / MAPSPIRIT_* (their OFF arms stop meaning anything after tier 1)
 - `tests/merge02/test_topdown98.gd`: MERGE-02 lane B (T1) gauge TOPDOWN98, the CAPTURE half (R-T17-8, G19): straight down, the 3D view must look about 98 % like the 2D game | newer: none found | referenced by 4 file(s): tests/merge021/test_topdown98_wave.gd, tools/merge02/t1_topdown98.sh, tools/merge02/t1_topdown98_compare.py
 - `tests/merge021/test_topdown98_wave.gd`: MERGE-02_1 lane G1: a COPY of tests/merge02/test_topdown98.gd with the Spirit wave on screen (FL-7: the commander's straight-down still must match the | newer: none found | referenced by 1 file(s): tools/merge021/t1_topdown98_wave.sh
