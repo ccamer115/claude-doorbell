@@ -1,6 +1,6 @@
 diff --git a/tests/v70drift/report.py b/tests/v70drift/report.py
 new file mode 100644
-index 00000000..5f4edd75
+index 00000000..fe9b9a76
 --- /dev/null
 +++ b/tests/v70drift/report.py
 @@ -0,0 +1,61 @@
@@ -47,7 +47,7 @@ index 00000000..5f4edd75
 +        if sus:
 +            bad.append(key)
 +        print("DRIFT %-13s first %9.1f last %9.1f slope %+9.2f /min%s" % (key, ys[0], ys[-1], slope(xs, ys), "  LEAK SUSPECT" if sus else ""))
-+    for sub in ["groups", "scripts"]:
++    for sub in ["groups", "scripts", "arrays"]:
 +        names = set()
 +        for x in w:
 +            names |= set(x.get(sub, {}))
@@ -67,16 +67,16 @@ index 00000000..5f4edd75
 +    main()
 diff --git a/tests/v70drift/ri_drift.gd b/tests/v70drift/ri_drift.gd
 new file mode 100644
-index 00000000..3450c0d6
+index 00000000..67fc3bb2
 --- /dev/null
 +++ b/tests/v70drift/ri_drift.gd
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,211 @@
 +extends SceneTree
 +## R2H (QUEUE_NEXT refill 2 item H, 14 Dec 2026): node / object drift over a long headless survival run. Report-only gauge.
 +## Boots the real game (fps/scenes/main.tscn) on the desert survival row from clock 0, Firebase Command kept alive (REACH_SURVEND_V67=off, the
 +## I11 / M6 way), and samples every --every seconds of RUN clock (default 60) up to --mins (default 30):
 +##   Performance object / node / orphan node / resource counts, static memory, the Amalgam + Marines alive, and the node count per group and per
-+##   script file (a walk of the whole tree).
++##   script file, and the summed size of every script Array / Dictionary member per script file (a walk of the whole tree).
 +## End: least-squares slope per minute (samples after --warm minutes, default 5) for each total, and the 12 groups / scripts that grew most.
 +## A row is a LEAK SUSPECT when it grew in every one of the last 10 intervals (never fell) by 20+ in total: a pile that only goes up, while waves
 +## come and go. DRIFT-CHECK PASS = no suspect; the verdict is a report, not a ship gate.
@@ -160,7 +160,7 @@ index 00000000..3450c0d6
 +	quit(0)
 +
 +
-+func _walk(n: Node, groups: Dictionary, scripts: Dictionary) -> void:
++func _walk(n: Node, groups: Dictionary, scripts: Dictionary, arrays: Dictionary) -> void:
 +	for g in n.get_groups():
 +		var gs := String(g)
 +		if not gs.begins_with("_"):
@@ -169,14 +169,21 @@ index 00000000..3450c0d6
 +	if sc is Script and String(sc.resource_path) != "":
 +		var p := String(sc.resource_path)
 +		scripts[p] = int(scripts.get(p, 0)) + 1
++		for pr in n.get_property_list():   # the script's own Array / Dictionary members, summed per script file: piles that are not Objects (static memory)
++			if int(pr.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE and (int(pr.type) == TYPE_ARRAY or int(pr.type) == TYPE_DICTIONARY):
++				var val = n.get(pr.name)
++				if val is Array or val is Dictionary:
++					var key := "%s:%s" % [p.get_file(), pr.name]
++					arrays[key] = int(arrays.get(key, 0)) + val.size()
 +	for c in n.get_children():
-+		_walk(c, groups, scripts)
++		_walk(c, groups, scripts, arrays)
 +
 +
 +func _sample(wall_s: float) -> void:
 +	var groups := {}
 +	var scripts := {}
-+	_walk(root, groups, scripts)
++	var arrays := {}
++	_walk(root, groups, scripts, arrays)
 +	var s := {
 +		"clock_min": snappedf(float(surv.clock) / 60.0, 0.01), "wall_s": snappedf(wall_s, 0.1),
 +		"objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
@@ -185,7 +192,7 @@ index 00000000..3450c0d6
 +		"resources": int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
 +		"static_mb": snappedf(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, 0.1),
 +		"amalgam_alive": int(surv.alive_cov), "queue": int(surv.queue.size()),
-+		"groups": groups, "scripts": scripts}
++		"groups": groups, "scripts": scripts, "arrays": arrays}
 +	samples.append(s)
 +	var f := FileAccess.open("user://drift_samples.json", FileAccess.WRITE)   # every sample, so a killed run can still be read
 +	if f != null:
@@ -249,7 +256,7 @@ index 00000000..3450c0d6
 +		print("DRIFT slope %-14s %+9.2f /min (after %.0f min; first %s, last %s, max %s)%s" % [key, _slope(xs, yw), warm, str(ys[0]), str(ys[-1]), str(ys.max()),
 +			"  LEAK SUSPECT" if _suspect(ys) else ""])
 +	var suspects := []
-+	for sub in ["groups", "scripts"]:
++	for sub in ["groups", "scripts", "arrays"]:
 +		var names := {}
 +		for s in samples:
 +			for k in (s[sub] as Dictionary):
@@ -267,7 +274,7 @@ index 00000000..3450c0d6
 +		rows.sort_custom(func(a, b): return float(a.slope) > float(b.slope))
 +		for r in rows.slice(0, 12):
 +			print("DRIFT top %-7s %+8.2f /min  first %5d last %5d max %5d  %s%s" % [sub, r.slope, r.first, r.last, r.max, r.name, "  LEAK SUSPECT" if r.suspect else ""])
-+	for key in ["objects", "nodes", "orphans"]:
++	for key in ["objects", "nodes", "orphans", "resources", "static_mb"]:
 +		if _suspect(_series(key)):
 +			suspects.append(key)
 +	print("DRIFT-CHECK: %s (%d samples, %.1f min of run clock, %.0f s wall; suspects %s)" % ["PASS" if suspects.is_empty() else "FAIL", samples.size(),

@@ -68,3 +68,4 @@
 15:53Z HAWKBEETLE/HAWK/laptop_triage (hawkfloat gauge v2, for the laptop)
 15:56Z sweep: AI group ON (aifiremove/aigren/squadbrain/squaddecide/soldierstore/hitcache), tacboard/tacpilot, visrange/shadowcut ON, more stays-OFF reasons, Q28 DONE, R2H interim, R3_12/13, HAWK triage corrected
 16:13Z sweep: FOLD1 final, perf_v61/sightnative ON, simlod removed, hitlod held for AIBUDGET, HAWKFLOAT closed, Q28 n50/n68/craftgunsnd, R2K triage_redthread
+16:22Z R2H memory growth localised to walking Titan Beetles (probe d3e151e3)

@@ -1,1 +1,1 @@
-R2H | INTERIM 2026-12-14T15:45:45Z: nodes/objects/orphans flat (follow population); static memory +600 MB in 8 min from the ENDLESS phase (clock 19-26) = LEAK SUSPECT; probe diff 870f6307; final at min 30
+R2H | DONE 2026-12-14T16:22:02Z: static memory leak +38 MB/min in ENDLESS (512->1,515 MB at 30 min), counts flat; bisect: needs Titan Beetles (no beetles = flat), not their guns/firing, not script arrays; suspects walker rig/physics, terrain_collide shape cache; PC row: same probe 30 min +/- beetles; probe diff d3e151e3
