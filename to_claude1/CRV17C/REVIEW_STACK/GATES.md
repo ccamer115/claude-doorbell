@@ -33,7 +33,7 @@ Stack fixes made here so the gates stay green (each its own commit, "RS gate fix
 The PC must re-bless soldier_trace and boot_world with these reasons (golden rule: every move has a written reason). In the cloud the checked-in goldens already differ from the base because of stand-in art (the same 50 SCRIPT ERRORs, missing glb/png, on base and stack), so the comparison is stack vs base on the same rig.
 
 ## Not in the stack (pending, with reason)
-- R2K fold batch 2 (QUEUE_NEXT/R2K/folds/on_fold1/fold_b2_ALL_on_fec5a422_gates_fold1.diff, b331d28c): needs Costa's OK.
+- R2K fold batch 2 (QUEUE_NEXT/R2K/folds/on_fold1/fold_b2_ALL_on_fec5a422_gates_fold1.diff, b331d28c) and ee417803: handed to the PC lander by the coordinator ruling at 17:07Z. They are not in this cloud stack.
 - ffx02_movers_v66 ON: reverted in the stack (RS 64). Stays OFF until the PC row Tue 15 Dec.
 - rockrange_v70 / rockvar_v70: stay OFF, PC TIMING_TERRAIN_S1S2 row tonight or Tue 15 Dec.
 - survadmit: held.

@@ -1,0 +1,121 @@
+diff --git a/fps/v70/dbmissilefx/dbmissilefx.gd b/fps/v70/dbmissilefx/dbmissilefx.gd
+index 94ae8d57..5bd489e4 100644
+--- a/fps/v70/dbmissilefx/dbmissilefx.gd
++++ b/fps/v70/dbmissilefx/dbmissilefx.gd
+@@ -15,6 +15,8 @@ extends RefCounted
+ const PATH := "res://data/v70/dbmissilefx.json"
+ const TRAIL := "DbmTrail_v70"
+ const STREAK := "DbmStreak_v70"
++const TAIL_M := 1.6    ## the missile tail sits this far behind its origin (+Z): streak start and puff emitter (vehsweep body length)
++const FLAME_H := 2.2   ## exhaust cone height (vehsweep missiles.gd _body); its shader fades along this length
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+ static var _v := -1
+ static var _d = null
+@@ -34,7 +36,7 @@ varying float tail;
+ varying float across;
+ void vertex() {
+ 	vec3 axis = normalize(MODEL_MATRIX[2].xyz);
+-	vec3 p = MODEL_MATRIX[3].xyz + axis * (UV.y * len + 1.6);
++	vec3 p = MODEL_MATRIX[3].xyz + axis * (UV.y * len + TAIL_M);
+ 	vec3 to_cam = normalize(CAMERA_POSITION_WORLD - p);
+ 	vec3 side = cross(axis, to_cam);
+ 	side = length(side) > 0.001 ? normalize(side) : vec3(1.0, 0.0, 0.0);
+@@ -69,7 +71,7 @@ class Streak extends MeshInstance3D:
+ 		if not started:
+ 			started = true
+ 			start = global_position
+-		set_instance_shader_parameter("len", minf(cap, maxf(0.0, start.distance_to(global_position) - 1.6)))
++		set_instance_shader_parameter("len", minf(cap, maxf(0.0, start.distance_to(global_position) - TAIL_M)))
+ static var stats := {"dressed": 0, "left": 0}
+ 
+ 
+@@ -104,21 +106,21 @@ static func _assets() -> void:
+ 	var fc := CylinderMesh.new()   # vehsweep missiles.gd _body's exhaust cone
+ 	fc.bottom_radius = 0.2
+ 	fc.top_radius = 0.02
+-	fc.height = 2.2
++	fc.height = FLAME_H
+ 	fc.radial_segments = 10
+ 	fc.rings = 1
+ 	_flame_mesh = fc
+ 	var fsh := Shader.new()
+-	fsh.code = """shader_type spatial;
++	fsh.code = ("""shader_type spatial;
+ render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled;
+ varying float a;
+-void vertex() { a = clamp(0.5 + VERTEX.y / 2.2, 0.0, 1.0); }
++void vertex() { a = clamp(0.5 + VERTEX.y / FLAME_H, 0.0, 1.0); }
+ void fragment() {
+ 	float edge = pow(clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 1.2);
+ 	ALBEDO = mix(vec3(1.0, 0.95, 0.8), vec3(1.0, 0.45, 0.12), a);
+ 	ALPHA = clamp((1.0 - a) * edge * 1.4, 0.0, 1.0);
+ }
+-"""
++""").replace("FLAME_H", str(FLAME_H))
+ 	_flame_mat = ShaderMaterial.new()
+ 	_flame_mat.shader = fsh
+ 	var pm := ShaderMaterial.new()   # vehsweep's camera-facing puff (torch.gd PUFF_SHADER)
+@@ -128,7 +130,7 @@ void fragment() {
+ 	_puff_mesh = QuadMesh.new()
+ 	_puff_mesh.material = pm
+ 	var ssh := Shader.new()
+-	ssh.code = STREAK_SHADER
++	ssh.code = STREAK_SHADER.replace("TAIL_M", str(TAIL_M))
+ 	_streak_mat = ShaderMaterial.new()
+ 	_streak_mat.shader = ssh
+ 	_streak_mesh = QuadMesh.new()
+@@ -189,7 +191,7 @@ static func dress(node: Node3D) -> bool:
+ 	gr.set_color(1, Color(0.8, 0.78, 0.76, 0.0))
+ 	sm.color_ramp = gr
+ 	sm.mesh = _puff_mesh
+-	sm.position = Vector3(0, 0, 1.6)
++	sm.position = Vector3(0, 0, TAIL_M)
+ 	sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+ 	sm.emitting = true
+ 	node.add_child(sm)
+diff --git a/fps/v70/hawkfloat/hawkfloat.gd b/fps/v70/hawkfloat/hawkfloat.gd
+index 148bb016..fd33563b 100644
+--- a/fps/v70/hawkfloat/hawkfloat.gd
++++ b/fps/v70/hawkfloat/hawkfloat.gd
+@@ -22,6 +22,10 @@ extends RefCounted
+ 
+ const PATH := "res://data/v70/hawkfloat.json"
+ const META := "hawkfloat_v70"
++const LIGHT_MATCH_M := 3.0   ## a collision point within this XZ distance of a lights_xz spot counts as the hull under that light
++const LIGHT_SINK_M := 0.06   ## light bulbs sit this far below the lowest hull point there (half-buried, reads as a fitting)
++const BULB_SQUASH := 1.2     ## bulb sphere height = radius x this (flattened lens)
++const GLOW_BELOW_M := 0.4    ## the shared omni hangs this far below hull_min
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+ static var _v := -1
+ static var _d = null
+@@ -126,10 +130,10 @@ static func _light_points(collision: Dictionary, sit_drop: float) -> Array:
+ 		var lo := INF
+ 		for part in collision.get("parts", []):
+ 			for p in part:
+-				if Vector2(float(p[0]) - float(xz[0]), float(p[2]) - float(xz[1])).length() < 3.0:
++				if Vector2(float(p[0]) - float(xz[0]), float(p[2]) - float(xz[1])).length() < LIGHT_MATCH_M:
+ 					lo = minf(lo, float(p[1]))
+ 		if is_finite(lo):
+-			out.append(Vector3(float(xz[0]), lo - sit_drop - 0.06, float(xz[1])))
++			out.append(Vector3(float(xz[0]), lo - sit_drop - LIGHT_SINK_M, float(xz[1])))
+ 	return out
+ 
+ 
+@@ -146,7 +150,7 @@ static func attach(c) -> void:
+ 	var r := float(value("light_radius_m", 0.22))
+ 	var sph := SphereMesh.new()
+ 	sph.radius = r
+-	sph.height = r * 1.2
++	sph.height = r * BULB_SQUASH
+ 	sph.radial_segments = 10
+ 	sph.rings = 5
+ 	var arr := sph.get_mesh_arrays()
+@@ -175,7 +179,7 @@ static func attach(c) -> void:
+ 		omni.light_color = mat.albedo_color
+ 		omni.omni_range = float(value("omni_range_m", 7.0))
+ 		omni.shadow_enabled = false
+-		omni.position = Vector3(0.0, float(s.hull_min) - 0.4, 0.0)
++		omni.position = Vector3(0.0, float(s.hull_min) - GLOW_BELOW_M, 0.0)
+ 		node.add_child(omni)
+ 	node.visible = false
+ 	if c.model != null:

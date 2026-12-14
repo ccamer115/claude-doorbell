@@ -1,0 +1,61 @@
+diff --git a/tests/v70tokenbucket/g_tokenbucket.gd b/tests/v70tokenbucket/g_tokenbucket.gd
+new file mode 100644
+index 00000000..9553bac0
+--- /dev/null
++++ b/tests/v70tokenbucket/g_tokenbucket.gd
+@@ -0,0 +1,55 @@
++## Pre-review follow-up (14 Dec): unit rows for the folded token bucket (fps/v70/tokenbucket/tokenbucket.gd, R3_6) and netseat
++## (fps/v70/netseat/netseat.gd), which had no direct test (the EE1 gauges only reach them through their callers). Fiction: a video game.
++## Run: godot --headless --path . -s res://tests/v70tokenbucket/g_tokenbucket.gd
++##   TB1 a new key starts full: take(10) of bank 5 gives 5        TB2 empty right after: take gives 0
++##   TB3 refills at rate: 2 s at 1.5/s gives 3                    TB4 never above bank: 60 s later take(99) gives 5
++##   TB5 a clock that steps back credits nothing (gives 0)        TB6 keys are independent
++##   NS1 netseat finds a driver row, NS2 a LAN15 rider row, NS3 an index past the list or a freed vehicle gives {}
++## Verdict "TOKENBUCKET PASS|FAIL bad=<n>"; exit 1 on FAIL. Red: change take()'s refill to "rate * 2" -> TB3 FAIL.
++extends SceneTree
++
++const TB := preload("res://fps/v70/tokenbucket/tokenbucket.gd")
++const NS := preload("res://fps/v70/netseat/netseat.gd")
++var bad := 0
++
++
++func _row(n: String, got, want) -> void:
++	var ok: bool = str(got) == str(want)
++	if not ok:
++		bad += 1
++	print("TOKENBUCKET %-4s %s got %s want %s" % [n, "ok  " if ok else "FAIL", str(got), str(want)])
++
++
++class VN extends Node:
++	var list: Array = []
++	var drive: Dictionary = {}
++	var seats: Dictionary = {}
++	var riders: Dictionary = {}
++
++
++func _initialize() -> void:
++	var st := {}
++	_row("TB1", TB.take(st, "a", 1.5, 5.0, 10.0, 1000), 5.0)
++	_row("TB2", TB.take(st, "a", 1.5, 5.0, 10.0, 1000), 0.0)
++	_row("TB3", TB.take(st, "a", 1.5, 5.0, 10.0, 3000), 3.0)
++	_row("TB4", TB.take(st, "a", 1.5, 5.0, 99.0, 63000), 5.0)
++	_row("TB5", TB.take(st, "a", 1.5, 5.0, 10.0, 62000), 0.0)
++	_row("TB6", TB.take(st, "b", 1.5, 5.0, 2.0, 62000), 2.0)
++	var vn := VN.new()
++	root.add_child(vn)
++	var v0 := Node3D.new()
++	var v1 := Node3D.new()
++	vn.add_child(v0)
++	vn.add_child(v1)
++	vn.list = [v0, v1]
++	vn.drive = {0: {"peer": 7, "role": "driver"}}
++	vn.riders = {"r": {"peer": 9, "i": 1, "role": "door_l"}}
++	var a := NS.of(vn, 7)
++	_row("NS1", [a.get("v") == v0, a.get("role")], [true, "driver"])
++	var b := NS.of(vn, 9)
++	_row("NS2", [b.get("v") == v1, b.get("role")], [true, "door_l"])
++	vn.seats = {5: {"peer": 11, "role": "gunner"}}
++	v1.free()
++	_row("NS3", [NS.of(vn, 11), NS.of(vn, 9), NS.of(vn, 42)], [{}, {}, {}])
++	print("TOKENBUCKET %s bad=%d" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)

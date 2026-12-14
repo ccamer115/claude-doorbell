@@ -77,3 +77,4 @@
 17:15Z REVIEW_STACK v1 (diff 50280536, 605 files, on fec5a422)
 17:21Z sweep: tilecap_v70 + caps_v70 ON, mem_why PC row, deswarm note, rangex2 gauge skip + ledger, held removal diffs (8-13)
 17:35Z URGENT: FOLD1_33 diff + hovercamlock chain10 diff (were missing)
+17:36Z STACK_ORDER self-check: pushed missing R2J, 4 OFF retire diffs, REVIEW_STACK net_fix/prereview_fix/vff_fix/ff3_exitcode/integration

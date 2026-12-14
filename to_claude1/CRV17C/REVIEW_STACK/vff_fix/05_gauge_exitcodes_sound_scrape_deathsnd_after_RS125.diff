@@ -1,0 +1,74 @@
+diff --git a/tests/v70basegunsnd/run_gauge.sh b/tests/v70basegunsnd/run_gauge.sh
+index 5612f3e1..d4eef348 100755
+--- a/tests/v70basegunsnd/run_gauge.sh
++++ b/tests/v70basegunsnd/run_gauge.sh
+@@ -3,7 +3,13 @@
+ T=${1:?tree}; O=${2:-/tmp/bgs_out}; mkdir -p $O
+ row(){ tag=$1; shift; P=$(mktemp -d)
+   (cd $T && env XDG_DATA_HOME=$P XDG_CONFIG_HOME=$P XDG_CACHE_HOME=$P REACH_SETTINGS_DIR=$P/s REACH_SAVES_ROOT_V53=$P/v REACH_NOGRAB=1 "$@" timeout 600 \
+-    ${GODOT:-godot} --path $T --headless --audio-driver Dummy --script res://tests/v70basegunsnd/g_basegunsnd.gd </dev/null > $O/$tag.log 2>&1)
+-  grep "BASEGUNSND" $O/$tag.log | sed "s/^/$tag: /" || echo "$tag: NOLINE"; }
++    ${GODOT:-godot} --path $T --headless --audio-driver Dummy --script res://tests/v70basegunsnd/g_basegunsnd.gd </dev/null > $O/$tag.log 2>&1); rc=$?
++  grep "BASEGUNSND" $O/$tag.log | sed "s/^/$tag: /" || echo "$tag: NOLINE"
++  # verdict = exit code: the on row must exit 0 with a PASS line, the red must exit 1 with a FAIL line (2+ = crash/timeout = wrong both ways)
++  if [ $tag = on ]; then want=0; word=PASS; else want=1; word=FAIL; fi
++  if [ $rc != $want ] || ! grep -q "^BASEGUNSND: $word" $O/$tag.log; then echo "BASEGUNSND-GAUGE wrong: $tag exit $rc (want $want, line $word)"; bad=1; fi; }
++bad=0
+ row on
+ row red REACH_BASEGUNSND_V70=off
++if [ $bad = 0 ]; then echo "BASEGUNSND-GAUGE: PASS"; exit 0; fi
++echo "BASEGUNSND-GAUGE: FAIL"; exit 1
+diff --git a/tests/v70craftgunsnd/run_gauge.sh b/tests/v70craftgunsnd/run_gauge.sh
+index 06d614f0..50a33514 100755
+--- a/tests/v70craftgunsnd/run_gauge.sh
++++ b/tests/v70craftgunsnd/run_gauge.sh
+@@ -3,7 +3,13 @@
+ T=${1:?tree}; O=${2:-/tmp/cgs_out}; mkdir -p $O
+ row(){ tag=$1; shift; P=$(mktemp -d)
+   (cd $T && env XDG_DATA_HOME=$P XDG_CONFIG_HOME=$P XDG_CACHE_HOME=$P REACH_SETTINGS_DIR=$P/s REACH_SAVES_ROOT_V53=$P/v REACH_NOGRAB=1 "$@" timeout 600 \
+-    ${GODOT:-godot} --path $T --headless --audio-driver Dummy --script res://tests/v70craftgunsnd/g_craftgunsnd.gd </dev/null > $O/$tag.log 2>&1)
+-  grep "CRAFTGUNSND" $O/$tag.log | sed "s/^/$tag: /" || echo "$tag: NOLINE"; }
++    ${GODOT:-godot} --path $T --headless --audio-driver Dummy --script res://tests/v70craftgunsnd/g_craftgunsnd.gd </dev/null > $O/$tag.log 2>&1); rc=$?
++  grep "CRAFTGUNSND" $O/$tag.log | sed "s/^/$tag: /" || echo "$tag: NOLINE"
++  # verdict = exit code: the on row must exit 0 with a PASS line, the red must exit 1 with a FAIL line (2+ = crash/timeout = wrong both ways)
++  if [ $tag = on ]; then want=0; word=PASS; else want=1; word=FAIL; fi
++  if [ $rc != $want ] || ! grep -q "^CRAFTGUNSND: $word" $O/$tag.log; then echo "CRAFTGUNSND-GAUGE wrong: $tag exit $rc (want $want, line $word)"; bad=1; fi; }
++bad=0
+ row on
+ row red REACH_CRAFTGUNSND_V70=off
++if [ $bad = 0 ]; then echo "CRAFTGUNSND-GAUGE: PASS"; exit 0; fi
++echo "CRAFTGUNSND-GAUGE: FAIL"; exit 1
+diff --git a/tests/v70deathsnd/probe_deathsnd.gd b/tests/v70deathsnd/probe_deathsnd.gd
+index 10cdfb1f..583bf8cd 100644
+--- a/tests/v70deathsnd/probe_deathsnd.gd
++++ b/tests/v70deathsnd/probe_deathsnd.gd
+@@ -158,7 +158,7 @@ func _wait_alive() -> void:
+ 	await _f(60)
+ 
+ 
+-func _window(row: String) -> void:
++func _window(_row: String) -> void:
+ 	events.clear()
+ 	t0 = Time.get_ticks_msec()
+ 	f0 = Engine.get_physics_frames()
+diff --git a/tests/v70scrapecrash/run_scrape.sh b/tests/v70scrapecrash/run_scrape.sh
+index c4b93e4c..abefb69f 100755
+--- a/tests/v70scrapecrash/run_scrape.sh
++++ b/tests/v70scrapecrash/run_scrape.sh
+@@ -4,9 +4,15 @@
+ G="$1"; OUT="$2"; MODE="${3:-on}"
+ cd "$(dirname "$0")/../.."
+ mkdir -p "$OUT"
++bad=0
+ if [ "$MODE" = "off" ]; then export REACH_SCRAPECRASH_V70=off; else unset REACH_SCRAPECRASH_V70; fi
+ for row in "ok none" "full none" "full pull"; do
+   set -- $row
+-  timeout 600 "$G" --headless --path . --script res://tests/v70scrapecrash/probe_scrape.gd -- --scen=$1 --cmd=$2 > "$OUT/${MODE}_$1_$2.log" 2>&1
++  timeout 600 "$G" --headless --path . --script res://tests/v70scrapecrash/probe_scrape.gd -- --scen=$1 --cmd=$2 > "$OUT/${MODE}_$1_$2.log" 2>&1; rc=$?
+   grep -E '^SCRAPEGAUGE|^SCRAPE END' "$OUT/${MODE}_$1_$2.log" || echo "SCRAPEGAUGE $1/$2 NO VERDICT"
++  # verdict = exit code: on rows must exit 0 with PASS, off (red) rows must exit 1 with FAIL; 2/3 (setup error) or a timeout is wrong both ways
++  if [ "$MODE" = "off" ]; then want=1; word=FAIL; else want=0; word=PASS; fi
++  if [ $rc != $want ] || ! grep -q "^SCRAPEGAUGE .* $word:" "$OUT/${MODE}_$1_$2.log"; then echo "SCRAPEGAUGE-RUN wrong: $MODE $1/$2 exit $rc (want $want, $word)"; bad=1; fi
+ done
++if [ $bad = 0 ]; then echo "SCRAPEGAUGE-RUN $MODE: PASS"; exit 0; fi
++echo "SCRAPEGAUGE-RUN $MODE: FAIL"; exit 1

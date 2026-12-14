@@ -1,0 +1,64 @@
+diff --git a/data/v66/c1/radarriders.json b/data/v66/c1/radarriders.json
+deleted file mode 100644
+index 957c5e75..00000000
+--- a/data/v66/c1/radarriders.json
++++ /dev/null
+@@ -1,4 +0,0 @@
+-{
+- "on": false,
+- "_doc": "#49. Riders of your own vehicle are hidden; another vehicle's riders are one dot per side, moved with the vehicle every drawn frame."
+-}
+diff --git a/fps/v66/c1/radarriders.gd b/fps/v66/c1/radarriders.gd
+index 7a258868..b7267a28 100644
+--- a/fps/v66/c1/radarriders.gd
++++ b/fps/v66/c1/radarriders.gd
+@@ -1,15 +1,9 @@
+ ## CLAUDE1 playtest lane (S-2026-11-29-C1), switch radarriders_v66: playtest #49, troops riding inside a vehicle no longer stream dots off its back on the radar. Everything here is fiction (a video game).
+-## Switch: env REACH_RADARRIDERS_V66=on|off, else data/v66/c1/radarriders.json "on", default OFF.
++## Always on: Step 6d folded radarriders_v66 (on() returns true; no env, no data). The old data file (data/v66/c1/radarriders.json, "on": false)
++## and cfg() had no reader and were removed 14 Dec (pre-review); REACH_RADARRIDERS_V66 lines left in bats do nothing.
+ extends RefCounted
+ 
+ 
+-
+-static func cfg() -> Dictionary:
+-	var f := FileAccess.open("res://data/v66/c1/radarriders.json", FileAccess.READ)
+-	var d = JSON.parse_string(f.get_as_text()) if f != null else null
+-	return d if d is Dictionary else {}
+-
+-
+ static func on() -> bool:
+ 	return true
+ 
+diff --git a/tests/v70r2k/ri_radarseat.gd b/tests/v70r2k/ri_radarseat.gd
+index 7d901f4d..96f5c0d6 100644
+--- a/tests/v70r2k/ri_radarseat.gd
++++ b/tests/v70r2k/ri_radarseat.gd
+@@ -1,6 +1,7 @@
+ ## R2K triage (14 Dec, cloud): radarriders.filter on the Kerel hall's game (KPoss has no `seat`). Everything here is fiction (a video game).
+ ## Rows: RS1 Kerel possession (no seat) -> filter returns an Array (before the fix: SCRIPT ERROR, null to the caller, every radar build).
+-##       RS2 a possession WITH a seat -> filter still reads it (own-vehicle rider hidden).
++##       RS2 a possession WITH a seat -> filter still reads it: a friendly rider of that seat (meta seat_v59 host = the seat) is hidden as
++##           "own vehicle", a plain contact is kept. Red 2: make filter ignore possession.seat (mine = null) -> RS2 FAIL (the rider stays).
+ ## Red: put `game.possession.seat` back in radarriders.gd:25 -> RS1 FAIL (null + SCRIPT ERROR).
+ extends SceneTree
+ const RR := preload("res://fps/v66/c1/radarriders.gd")
+@@ -32,9 +33,15 @@ func _run() -> void:
+ 	root.add_child(host)
+ 	sp.seat = host
+ 	g2.possession = sp
+-	var out2 = RR.filter(radar, g2, [{"node": null, "friendly": true, "id": 1, "pos": Vector2.ZERO, "seen": true, "spotted": false, "own": false}])
+-	var ok2: bool = out2 is Array and (out2 as Array).size() == 1
+-	print("RADARSEAT RS2 seated possession reads seat, plain contact kept: %s" % ("PASS" if ok2 else "FAIL"))
++	var rider := Node3D.new()
++	root.add_child(rider)
++	rider.set_meta("seat_v59", {"host": host, "role": "passenger"})   # a friendly soldier riding in OUR seat (SeatDoor.seat_of reads this meta)
++	var hidden0 := int(RR.stats.hidden_own)
++	var out2 = RR.filter(radar, g2, [{"node": null, "friendly": true, "id": 1, "pos": Vector2.ZERO, "seen": true, "spotted": false, "own": false},
++		{"node": rider, "friendly": true, "id": 2, "pos": Vector2.ZERO, "seen": true, "spotted": false, "own": false}])
++	var ok2: bool = out2 is Array and (out2 as Array).size() == 1 and int((out2 as Array)[0].id) == 1 and int(RR.stats.hidden_own) == hidden0 + 1
++	print("RADARSEAT RS2 seated possession reads seat: own rider hidden, plain contact kept: %s (kept %s, hidden_own +%d)" % ["PASS" if ok2 else "FAIL",
++		str((out2 as Array).map(func(c): return int(c.id))) if out2 is Array else "null", int(RR.stats.hidden_own) - hidden0])
+ 	if not ok2: fails += 1
+ 	print("RADARSEAT: %s (%d failed)" % ["PASS" if fails == 0 else "FAIL", fails])
+ 	quit(0 if fails == 0 else 1)
