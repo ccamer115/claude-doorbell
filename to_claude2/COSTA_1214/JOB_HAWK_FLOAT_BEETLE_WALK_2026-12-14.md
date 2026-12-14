@@ -21,7 +21,7 @@
 - j30_on: BOTH J-30 fixes ON (hawkfix + mothfx).
 - hawk_scope: ALL (the full Hawkmouth scope list).
 - bisoncam: KEEP the current bison cam (J-28 result stands).
-- fans note: Make the Trebuchet fans look like an actual TURBINE IMPELLER (not a house fan). Fans must spin (earlier note).
+- fans note (CORRECTED 12:30Z): about the DRAWBRIDGE fans (Astra's DRB-01 round, sent back to Astra). NOT yours, NOT the Trebuchet. Ignore for this job.
 - Already answered: ftk01s2 accept, tfl02s1 accept, astra_tech ok, drbfans_r1 back_notes, hitbox close.
 
 ## Delivery
