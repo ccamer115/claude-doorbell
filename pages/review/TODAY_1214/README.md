@@ -1,0 +1,4 @@
+# TODAY_1214 phone film (Claude2 cloud, Hawkmoth thread, 2026-12-14 ~17:25Z). Fiction: a video game.
+TODAY_1214_visible_changes.mp4: 1280x720, 30 fps, 95 s, normal speed, no sound, 1.6 MB. Push to pages/review/TODAY_1214/.
+Segments: title; 1 hudpolish_v70 (before/after still, R3_14); 2 dbmissilefx_v70 n50 (fresh render on the full review stack + vff_fix 01-05: Trebuchet bay rounds behind the shooter, trebmissile off, dbmissilefx off vs on); 3 trebmissile_v70 n51 (the Q28/n51 film); 4 hawkfloat_v70 (HAWK/media off/on clips side by side); 5 hovercamlock_v70 (numbers card: ri_hoveraxes on the full stack, mouse Y camera pitch OFF -60.00 deg, ON -0.31 deg; no flyable art in the cloud); end card.
+Caveats (on the cards): cloud stand-in, untextured models, flat sand, software renderer (smoke and fireballs read thin/faint), no sound. PC look + listen owed.
