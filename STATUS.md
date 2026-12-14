@@ -103,3 +103,4 @@
 22:01Z CRV17C sweep: B10 headclaim, B7 churn, C1 redtable, C6 cleanup, C7 batdead, Z3, Q14R7/C2 walk59
 22:11Z REVIEW_STACK v4 DONE: v4_on_v3 d05fc6bf (97 files), v3v4_on_e7219965 20627932 (330 files), 24 commits, gates 19 GREEN, golden 6/6 SAME, bat 1c308bf7 214/0
 23:05Z E3 PCTIME: one-command PC timing rows SPLITS_AB.bat, SEATCAP_AB.bat (Tue rows C18/C19) -> to_claude1/CRV17C/Q14R7/PCTIME/
+23:08Z REVIEW_STACK v5 DONE on 9eafa8af: diff ccb06e1d (35 files), gates 20 GREEN, golden 6/6 SAME, bat 82ab1681 217/0

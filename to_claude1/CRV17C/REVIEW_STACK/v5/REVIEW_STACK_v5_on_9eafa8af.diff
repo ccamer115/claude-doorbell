@@ -1,0 +1,1860 @@
+diff --git a/client/diagnostics/recorder.gd b/client/diagnostics/recorder.gd
+index 829c4a50..00dbd648 100644
+--- a/client/diagnostics/recorder.gd
++++ b/client/diagnostics/recorder.gd
+@@ -440,7 +440,18 @@ static func _count(a) -> int:
+ 
+ 
+ static func _is_script_run() -> bool:
++	var short := _scriptrun_on()   # V70 SCRIPTRUN (scriptrun_v70): Godot's short "-s" is the same flag as "--script" (off: only the long form, so a "-s" gauge armed this autoload)
+ 	for a in OS.get_cmdline_args():
+ 		if a == "--script" or a.begins_with("--script="):
+ 			return true
++		if short and (a == "-s" or a.begins_with("-s=")):
++			return true
+ 	return false
++
++
++## V70 SCRIPTRUN (scriptrun_v70, Claude2 14 Dec 2026, from D8): a gauge started with "-s" (the short form of --script, used by many v70 gauges)
++## was not seen as a script run, so this autoload opened user://logs heartbeat (rewriting the died-last-run evidence) and took _live from a
++## gauge's own recorder (ri_fps3drec TRAIL failed under -s). Default ON in data/v70/scriptrun.json; env REACH_SCRIPTRUN_V70=on|off wins.
++## Gauge tests/v70scriptrun/run.sh. Fiction: a video game.
++static func _scriptrun_on() -> bool:   # reader lives in fps/v70/scriptrun/scriptrun.gd (the PLAY_SAFE gate scans fps/)
++	return bool(load("res://fps/v70/scriptrun/scriptrun.gd").on())
+diff --git a/data/v66/drawmerge/livemerge.json b/data/v66/drawmerge/livemerge.json
+index 217959b9..60b469c4 100644
+--- a/data/v66/drawmerge/livemerge.json
++++ b/data/v66/drawmerge/livemerge.json
+@@ -4,8 +4,7 @@
+   "livemerge_v66": true,
+   "_livemerge_doc": "A craft or vehicle that is flown, driven or moving (not the parked merge's case) draws each rigid group of parts as one mesh per material: a group is everything that moves with one moving node (animated by a clip, named ramp/door/gear/rotor..., or turned by code), the rest with the hull. Built ahead (one a tick while the opening warm-up runs, cached per vehicle), never while hurt: the first hull damage puts the parts back.",
+   "_dessplit2_doc": "The desert sun casts with 2 shadow splits (was 4) out to split2_shadow_m. Measured J-91: 2 splits at 300 m took 383 draws off at the Pelican spot.",
+-  "tilefast_v66": true,
+-  "_tilefast_doc": "J-107 queue (perf #5): the desert ground collision tile (64 x 64 cells, 128 m) samples 4,225 heights; each sample called load() on the far-ground script (farground_v66 hook). Looked up once per tile instead; same heights. Measured: a 128 m tile crossing cost one ~52 ms frame every 128 m travelled (BURSTS gate).",
++  "_tilefast_doc": "tilefast_v66 is plain code since 12 Dec (fps/v66/desert/terrain_collide.gd); flag key removed 14 Dec (C6 cleanup). J-107 queue (perf #5): the desert ground collision tile (64 x 64 cells, 128 m) samples 4,225 heights; each sample called load() on the far-ground script (farground_v66 hook). Looked up once per tile instead; same heights. Measured: a 128 m tile crossing cost one ~52 ms frame every 128 m travelled (BURSTS gate).",
+   "interpvis_v66": true,
+   "_interpvis_doc": "J-110 queue: with physics interpolation on (bfinterp_v66), the desert world is hidden and shown once as the load screen lifts: the renderer drew ~700 extra objects for a world built under interpolation (1,552 vs 816 draws on foot; one hide/show -> 841).",
+   "manualinterp_v66": true,
+diff --git a/data/v68/hovertrim.json b/data/v68/hovertrim.json
+index 85fda366..9e0436d8 100644
+--- a/data/v68/hovertrim.json
++++ b/data/v68/hovertrim.json
+@@ -1,6 +1,3 @@
+ {
+- "_doc": "HOVERTRIM (10 Dec 2026, MOTH_V68e; fiction: a video game). With flightdmg_v67 on, a hover craft's engines make a torque about the centre of mass along the nozzles' live axis, and nothing trims it (Costa: no assists). That is right for LOST thrust, but a craft whose engines do not sit evenly around its centre of mass (the Moth: both engines aft) gets a torque with every engine healthy: it pitched over 70 deg within 2 s of takeoff and ENGDMG called 'Engine failure' on an undamaged craft (cloud 10 Dec, mo01). ON: the torque of the craft with all engines whole is taken out (a healthy craft is built in trim); only what an engine loss changes is left. A craft whose engines balance (the Drawbridge) is unchanged. Switch hovertrim_v68; env REACH_HOVERTRIM_V68=on|off wins. REACH_HOVERTRIM_CONTROL=notrim is the red.",
+- "flags": {
+-  "hovertrim_v68": true
+- }
++ "_doc": "HOVERTRIM (10 Dec 2026, MOTH_V68e; fiction: a video game). With flightdmg_v67 on, a hover craft's engines make a torque about the centre of mass along the nozzles' live axis, and nothing trims it (Costa: no assists). That is right for LOST thrust, but a craft whose engines do not sit evenly around its centre of mass (the Moth: both engines aft) gets a torque with every engine healthy: it pitched over 70 deg within 2 s of takeoff and ENGDMG called 'Engine failure' on an undamaged craft (cloud 10 Dec, mo01). ON: the torque of the craft with all engines whole is taken out (a healthy craft is built in trim); only what an engine loss changes is left. A craft whose engines balance (the Drawbridge) is unchanged. Switch hovertrim_v68 FOLDED ON (Step 6d, 12 Dec 2026): the code is always on, no env, no data flag; flag key removed 14 Dec (C6 cleanup, data/v70/removed_flags.json). REACH_HOVERTRIM_CONTROL=notrim is the red."
+ }
+diff --git a/data/v68/tiltsafe.json b/data/v68/tiltsafe.json
+index d487836f..0b8e2bd1 100644
+--- a/data/v68/tiltsafe.json
++++ b/data/v68/tiltsafe.json
+@@ -1,8 +1,5 @@
+ {
+- "_doc": "TILTSAFE (10 Dec 2026; fiction: a video game). Costa 10 Dec 12:07Z after the Crossbow eject: 'you need a certain level of speed, not just tilt, to blow up the plane'. ON: (1) a hover craft tipping past upset_disable_deg is no longer called an 'Engine failure' and disabled (fps/v66/enginedmg/engines.gd _hover_post); physics and the pilot decide, and if it meets the ground the speed rules judge it. (2) the touchdown rule (fps/v66/crash/deadstick.gd outcome) lets the TILT column make a touchdown hard at most, never fatal: only sink speed or ground speed past the hard line make it fatal. The blow-up-on-contact speed (data/v58 contact rule, 120 m/s; airbal_v68 proposes 160) is not touched here. Env REACH_TILTSAFE_V68=on|off wins; red REACH_TILTSAFE_CONTROL=old. v1.2 (Costa 10 Dec 12:17Z: 'under a certain speed, you shouldn't take damage, no matter the tilt ... if you're upside down and not moving, it should kick you out, and you'll have to do the halo hold E to flip'): ON also (3) drops the tilt column from the touchdown rule entirely (speed alone decides belly/hard/fatal and the hurt), (4) a damaged hover craft touching at <= soft_land_mps is a landing whatever its tilt, (5) an impact (sink+slide) under no_hurt_mps hurts nobody aboard, (6) a craft lying on its side/roof at rest joins FLIPEJECT (flipeject_v59): crew thrown out after flip_settle_s, E beside it flips it back. v1.3: a flipped craft is righted by HOLDING E for flip_hold_s (1 s, the game's other holds); ground vehicles keep the tap.",
+- "flags": {
+-  "tiltsafe_v68": true
+- },
++ "_doc": "TILTSAFE (10 Dec 2026; fiction: a video game). Costa 10 Dec 12:07Z after the Crossbow eject: 'you need a certain level of speed, not just tilt, to blow up the plane'. ON: (1) a hover craft tipping past upset_disable_deg is no longer called an 'Engine failure' and disabled (fps/v66/enginedmg/engines.gd _hover_post); physics and the pilot decide, and if it meets the ground the speed rules judge it. (2) the touchdown rule (fps/v66/crash/deadstick.gd outcome) lets the TILT column make a touchdown hard at most, never fatal: only sink speed or ground speed past the hard line make it fatal. The blow-up-on-contact speed (data/v58 contact rule, 120 m/s; airbal_v68 proposes 160) is not touched here. Switch tiltsafe_v68 FOLDED ON (Step 6d, 12 Dec 2026): the code is always on, no env, no data flag; flag key removed 14 Dec (C6 cleanup, data/v70/removed_flags.json). red REACH_TILTSAFE_CONTROL=old. v1.2 (Costa 10 Dec 12:17Z: 'under a certain speed, you shouldn't take damage, no matter the tilt ... if you're upside down and not moving, it should kick you out, and you'll have to do the halo hold E to flip'): ON also (3) drops the tilt column from the touchdown rule entirely (speed alone decides belly/hard/fatal and the hurt), (4) a damaged hover craft touching at <= soft_land_mps is a landing whatever its tilt, (5) an impact (sink+slide) under no_hurt_mps hurts nobody aboard, (6) a craft lying on its side/roof at rest joins FLIPEJECT (flipeject_v59): crew thrown out after flip_settle_s, E beside it flips it back. v1.3: a flipped craft is righted by HOLDING E for flip_hold_s (1 s, the game's other holds); ground vehicles keep the tap.",
+  "values": {
+   "no_hurt_mps": 6.0,
+   "flip_rest_mps": 1.0,
+diff --git a/data/v69/hoverweight.json b/data/v69/hoverweight.json
+index 11abddfc..6662d71a 100644
+--- a/data/v69/hoverweight.json
++++ b/data/v69/hoverweight.json
+@@ -1,6 +1,5 @@
+ {
+-  "_doc": "V69 HOVERWEIGHT (hoverweight_v69, 10 Dec 2026). Costa 10 Dec 11:48Z after flying V68_2: hover has no weight, is far too responsive, stops far too quickly; carry the Crash Lab feel into HOVER for every hover craft. The Crash Lab hover model (lab.js tickHover; spec crash-lab/CROSSBOW_HOVER_FOR_GAME.md) replaces the helicopter tick's physics for the seated pilot of a hover aircraft flying the flightctl_v67 keys. Keys unchanged (W/S pitch, A/D roll, mouse X yaw, mouse Y nothing, Alt free look, Space/Ctrl lift). No assists: nothing levels the hull or holds height. Read ONLY by fps/v69/hoverweight/hoverweight.gd. Env REACH_HOVERWEIGHT_V69=on|off wins. OFF = the build before exactly. Fiction: a video game.",
+-  "flags": {"hoverweight_v69": true},
++  "_doc": "V69 HOVERWEIGHT (hoverweight_v69, 10 Dec 2026). Costa 10 Dec 11:48Z after flying V68_2: hover has no weight, is far too responsive, stops far too quickly; carry the Crash Lab feel into HOVER for every hover craft. The Crash Lab hover model (lab.js tickHover; spec crash-lab/CROSSBOW_HOVER_FOR_GAME.md) replaces the helicopter tick's physics for the seated pilot of a hover aircraft flying the flightctl_v67 keys. Keys unchanged (W/S pitch, A/D roll, mouse X yaw, mouse Y nothing, Alt free look, Space/Ctrl lift). No assists: nothing levels the hull or holds height. Read ONLY by fps/v69/hoverweight/hoverweight.gd. Switch hoverweight_v69 FOLDED ON (Step 6d, 12 Dec 2026): the code is always on, no env, no data flag; flag key removed 14 Dec (C6 cleanup, data/v70/removed_flags.json). OFF = the build before exactly. Fiction: a video game.",
+   "values": {
+     "g": 9.8,
+     "yaw_gain": 6.0,
+diff --git a/data/v70/fps3drec.json b/data/v70/fps3drec.json
+index 1798e79d..c7e8e6c3 100644
+--- a/data/v70/fps3drec.json
++++ b/data/v70/fps3drec.json
+@@ -1 +1,8 @@
+-{"_comment": "FPS3DREC_V70 (CRV17 item 14): the flight recorder (client/diagnostics/recorder.gd) reads the 3D FPS / Survival game: tick, build, seed, wave, clock, net role and a breadcrumb per event. Env REACH_FPS3DREC_V70=on|off wins (off = the red control and the off switch). REACH_SEED=<int> replays a recorded seed. REACH_BUILD_SHA=<sha> (set by the cut's bats) names the build. Fiction: a video game.", "flags": {"fps3drec_v70": true}}
++{
++ "_comment": "FPS3DREC_V70 (CRV17 item 14): the flight recorder (client/diagnostics/recorder.gd) reads the 3D FPS / Survival game: tick, build, seed, wave, clock, net role and a breadcrumb per event. Env REACH_FPS3DREC_V70=on|off wins (off = the red control and the off switch). REACH_SEED=<int> replays a recorded seed. REACH_BUILD_SHA=<sha> (set by the cut's bats) names the build. Fiction: a video game.",
++ "flags": {
++  "fps3drec_v70": true,
++  "crashpeer_v70": true
++ },
++ "_comment_crashpeer": "D8 CRASHPEER (Claude2 14 Dec 2026, Gemini CRV-03 area 14): crashpeer_v70 adds peer_id / net_name / host_name to the fps3d snapshot (crash JSON), so a LAN crash file names its machine. Env REACH_CRASHPEER_V70=on|off wins; off is the red. Gauge tests/v70crashpeer/g_crashpeer.gd."
++}
+diff --git a/data/v70/removed_flags.json b/data/v70/removed_flags.json
+index 0649337a..8fcf5afc 100644
+--- a/data/v70/removed_flags.json
++++ b/data/v70/removed_flags.json
+@@ -474,6 +474,30 @@
+     "true"
+    ],
+    "removed_by": "CRV04/D/OFF/REMOVALS_SPACE_STACK 06 (Costa OK 17:50Z)"
++  },
++  "hovertrim_v68": {
++   "was": [
++    "true"
++   ],
++   "removed_by": "C6 cleanup 14 Dec (Claude2 cloud): folded ON in Step 6d / plain code 12 Dec, reader ignored the key"
++  },
++  "hoverweight_v69": {
++   "was": [
++    "true"
++   ],
++   "removed_by": "C6 cleanup 14 Dec (Claude2 cloud): folded ON in Step 6d / plain code 12 Dec, reader ignored the key"
++  },
++  "tiltsafe_v68": {
++   "was": [
++    "true"
++   ],
++   "removed_by": "C6 cleanup 14 Dec (Claude2 cloud): folded ON in Step 6d / plain code 12 Dec, reader ignored the key"
++  },
++  "tilefast_v66": {
++   "was": [
++    "true"
++   ],
++   "removed_by": "C6 cleanup 14 Dec (Claude2 cloud): folded ON in Step 6d / plain code 12 Dec, reader ignored the key"
+   }
+  }
+ }
+diff --git a/data/v70/scriptrun.json b/data/v70/scriptrun.json
+new file mode 100644
+index 00000000..d2633436
+--- /dev/null
++++ b/data/v70/scriptrun.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 SCRIPTRUN (Claude2 14 Dec 2026, from D8): FlightRecorder._is_script_run also takes Godot's short -s flag, so a -s gauge leaves the Recorder autoload inert as a --script one does. Reader client/diagnostics/recorder.gd; env REACH_SCRIPTRUN_V70=on|off wins; off is the red. Gauge tests/v70scriptrun/run.sh. Goldens use --script and are unchanged. Fiction: a video game.",
++ "flags": {
++  "scriptrun_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index de2ae6cc..1335c4cb 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -1092,7 +1092,7 @@
+    "born": 70,
+    "default": true,
+    "gauge": "tests/v70savesafe/g_savesafe.gd",
+-   "red": "tests/v70savesafe/g_savesafe.gd:186 | REACH_CFGMIGRATE_V70=off: C1 rows FAIL (CRV04 C)",
++   "red": "tests/v70savesafe/g_savesafe.gd:66 | env REACH_CFGMIGRATE_V70=off: C1-OLD and C1-FUTURE FAIL (measured 14 Dec, QUEUE_NEXT/D8_CRASHPEER/cfgmigrate_check)",
+    "expires": 73,
+    "files": [
+     "data/v70/cfgmigrate.json"
+@@ -3783,24 +3783,6 @@
+     "data/v66/vulghost/vulghost.json"
+    ]
+   },
+-  "hovertrim_v68": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 68,
+-   "default": true,
+-   "expires": 71,
+-   "files": [
+-    "data/v68/hovertrim.json"
+-   ]
+-  },
+-  "hoverweight_v69": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 69,
+-   "default": true,
+-   "expires": 72,
+-   "files": [
+-    "data/v69/hoverweight.json"
+-   ]
+-  },
+   "hud_clock_v58": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 58,
+@@ -7345,15 +7327,6 @@
+     "data/ui/theme.json"
+    ]
+   },
+-  "tilefast_v66": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 66,
+-   "default": true,
+-   "expires": 69,
+-   "files": [
+-    "data/v66/drawmerge/livemerge.json"
+-   ]
+-  },
+   "tiltcap_v66": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 66,
+@@ -7372,15 +7345,6 @@
+     "data/v66/heliclean.json"
+    ]
+   },
+-  "tiltsafe_v68": {
+-   "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+-   "born": 68,
+-   "default": true,
+-   "expires": 71,
+-   "files": [
+-    "data/v68/tiltsafe.json"
+-   ]
+-  },
+   "toewedge_v66": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 66,
+@@ -9355,17 +9319,6 @@
+     "data/v70/tokenkick.json"
+    ]
+   },
+-  "squadwatch_v70": {
+-   "owner": "Claude2 (CRV17C REFILL9 Y6)",
+-   "born": 70,
+-   "default": true,
+-   "gauge": "tests/v70squadwatch/run.sh",
+-   "red": "tests/v70squadwatch/run.sh:3 | # Red: REACH_SQUADWATCH_V70=off tests/v70squadwatch/run.sh -> the Marines fall, SQW FAIL.",
+-   "expires": 73,
+-   "files": [
+-    "data/v70/squadwatch.json"
+-   ]
+-  },
+   "squadreturn_v70": {
+    "owner": "Claude2 (CRV17C REFILL11 A2)",
+    "born": 70,
+@@ -9403,6 +9356,39 @@
+     "fps/v67/net/world.gd",
+     "tests/v70headclaim/g_headclaim.gd"
+    ]
++  },
++  "crashpeer_v70": {
++   "owner": "Claude2 (D8 Gemini area 14)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70crashpeer/g_crashpeer.gd",
++   "red": "tests/v70crashpeer/g_crashpeer.gd:8 | ## Red: REACH_CRASHPEER_V70=off -> CP1-CP3 FAIL.",
++   "expires": 73,
++   "files": [
++    "data/v70/fps3drec.json"
++   ]
++  },
++  "scriptrun_v70": {
++   "owner": "Claude2 (D8 follow-up)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70scriptrun/run.sh",
++   "red": "tests/v70scriptrun/run.sh:3 | # unarmed (no user://logs heartbeat opened). Red: REACH_SCRIPTRUN_V70=off -> the -s row FAILS (armed). GODOT=path. Exit 0 = PASS.",
++   "expires": 73,
++   "files": [
++    "data/v70/scriptrun.json"
++   ]
++  },
++  "squadwatch_v70": {
++   "owner": "Claude2 (CRV17C REFILL9 Y6)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70squadwatch/run.sh",
++   "red": "tests/v70squadwatch/run.sh:3 | # Red: REACH_SQUADWATCH_V70=off tests/v70squadwatch/run.sh -> the Marines fall, SQW FAIL.",
++   "expires": 73,
++   "files": [
++    "data/v70/squadwatch.json"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/docs/v70_switches.md b/docs/v70_switches.md
+index 91a2288c..abee917d 100644
+--- a/docs/v70_switches.md
++++ b/docs/v70_switches.md
+@@ -2,7 +2,7 @@
+ 
+ Written by `python -I tools/v70/swdoc/swdoc.py write` from data/v70/swreg.json and the tree (data/**/*.json flags, fps/client/sim .gd env readers, tests/). Rerun after any switch change; `swdoc.py check` is RED when this file is stale. Fiction: a video game.
+ 
+-PLAY_SAFE input: `PLAY_SAFE.bat`
++PLAY_SAFE input: `PLAY_SAFE_9eafa8af_full.bat`
+ 
+ Status / PC row input: none given (column says '-')
+ 
+@@ -10,11 +10,11 @@ Status / PC row input: none given (column says '-')
+ 
+ | what | count |
+ |---|---|
+-| registered switches | 992 |
+-| v70 switches registered | 228; v70 ON in data (registered or not) 222 |
++| registered switches | 990 |
++| v70 switches registered | 230; v70 ON in data (registered or not) 224 |
+ | v70 ON with no test dir naming it | 4 |
+ | v70 ON with no env reader found | 0 |
+-| v70 ON with no PLAY_SAFE off line | 2 |
++| v70 ON with no PLAY_SAFE off line | 0 |
+ | register default differs from data now | 1 |
+ | in data, NOT registered (swreg RED) | 0 |
+ | registered, no longer in data | 0 |
+@@ -52,7 +52,7 @@ none
+ | brainfixlag_v70 | ON | ON | data/v66/brains.json | fps/v66/brains/brains.gd | tests/v70replay | off line | BRAINTHREADS (S-2026-11-27, Experiments/ | Claude2 | 70 / 73 | - |
+ | brainsafe_v70 | ON | ON | data/v70/a6fix.json | (composed) fps/v70/a6fix/a6fix.gd | tests/v70a6fix | exempt (must stay ON) | CRV17C A6 | Claude1 | 70 / 73 | - |
+ | buycap_v70 | ON | ON | data/v70/netred2.json | (composed) fps/v70/netred2/netred2.gd | tests/v70netred2 | off line | W4 | Claude2 | 70 / 73 | - |
+-| buyold_v70 | OFF | OFF | data/v58/req.json | (composed) fps/v58/loader.gd +1 | none | - | REQ1 | Claude1 | 70 / 73 | - |
++| buyold_v70 | OFF | OFF | data/v58/req.json | (composed) fps/v58/loader.gd +1 | none | REACH_BUYOLD_V70=on | REQ1 | Claude1 | 70 / 73 | - |
+ | c12safe_v70 | ON | ON | data/v70/c12safe.json | fps/v70/c12safe/c12safe.gd | tests/v70c12safe | off line | CRV17C | Claude1 | 70 / 73 | - |
+ | camcast_v70 | ON | ON | data/v70/camcast.json | fps/v70/camcast/camcast.gd | tests/v70camcast | off line | CRV17C F5 | Claude1 | 70 / 73 | - |
+ | cfgmigrate_v70 | ON | ON | data/v70/cfgmigrate.json | fps/v70/savesafe/sw.gd | none | off line | CRV04 C1 | Claude2 | 70 / 73 | - |
+@@ -61,6 +61,7 @@ none
+ | cmdbudget_v70 | ON | ON | data/v70/cmdbudget.json | fps/v70/cmdbudget/cmdbudget.gd | tests/v70cmdbudget | off line | CRV04 A | Claude1 | 70 / 73 | - |
+ | coyoteboard_v70 | ON | ON | data/v70/crv17b_c2.json | (composed) fps/v70/c2b/flags.gd | tests/v58, tests/v70board | off line | CRV17B | Claude1 | 70 / 73 | - |
+ | craftgunsnd_v70 | ON | ON | data/v70/craftgunsnd.json | fps/v70/craftgunsnd/craftgunsnd.gd | tests/v70craftgunsnd | off line | Q28 | Claude2 | 70 / 73 | - |
++| crashpeer_v70 | ON | ON | data/v70/fps3drec.json | fps/v70/fps3drec/fps3drec.gd | tests/v70crashpeer | off line | CRV17 | Claude2 | 70 / 73 | - |
+ | crv11_safecfg | ON | ON | data/v70/crv17.json | fps/v70/crv/cfg11.gd | tests/crv17, tests/v70oldsave | off line |  | Claude1 | 70 / 73 | - |
+ | crv13_hangarstrip | ON | ON | data/v70/crv17.json | fps/v70/crv/hangarstrip13.gd | tests/crv17b, tests/v70oldsave, tests/v70z1 | off line |  | Claude1 | 70 / 73 | - |
+ | crv16_desertroute | ON | ON | data/v70/crv17.json | (composed) fps/v70/crv/crv.gd | tests/v58 | off line |  | Claude1 | 70 / 73 | - |
+@@ -80,7 +81,7 @@ none
+ | drbc12aft_v70 | ON | ON | data/v69/drbc12.json | fps/v69/drbc12/drbc12.gd | tests/v69drbc12 | off line | DRBC12 | Claude1 | 70 / 73 | - |
+ | drbc12gear_v70 | ON | ON | data/v69/drbc12.json | fps/v69/drbc12/drbc12.gd | tests/v69drbc12 | off line | DRBC12 | Claude1 | 70 / 73 | - |
+ | drbc12onepane_v70 | ON | ON | data/v69/drbc12.json | fps/v69/drbc12/drbc12.gd | tests/v69drbc12, tests/v70drbfan | off line | DRBC12 | Claude1 | 70 / 73 | - |
+-| drbc12pit_v70 | ON | ON | data/v69/drbc12.json | fps/v69/drbc12/drbc12.gd | tests/v69drbc12, tests/v70c12pit | MISSING | DRBC12 | Claude1 | 70 / 73 | - |
++| drbc12pit_v70 | ON | ON | data/v69/drbc12.json | fps/v69/drbc12/drbc12.gd | tests/v69drbc12, tests/v70c12pit | off line | DRBC12 | Claude1 | 70 / 73 | - |
+ | drbc12turret_v70 | ON | ON | data/v69/drbc12.json | fps/v69/drbc12/drbc12.gd | tests/v69drbc12 | off line | DRBC12 | Claude1 | 70 / 73 | - |
+ | drbfan_v70 | ON | ON | data/v70/drbfan.json | fps/v70/drbfan/binding.gd | tests/v70drbfan | off line | DRB-01 | Claude1 | 70 / 73 | - |
+ | drivepace_v70 | ON | ON | data/v70/drivepace.json | fps/v70/drivepace/drivepace.gd | tests/v70ee1, tests/v70ff1 | off line | CRV17C | Claude1 | 70 / 73 | - |
+@@ -125,7 +126,7 @@ none
+ | hitfill_v70 | ON | ON | data/v70/hitfill.json | (composed) fps/v70/hitfill/hitfill.gd | tests/v58 | data-only (R-T30-28) |  | Claude1 | 70 / 73 | - |
+ | holdwalk_v70 | ON | ON | data/v70/holdwalk.json | fps/v70/holdwalk/holdwalk.gd | tests/v70holdwalk | off line | J-20261214-20 | Claude1 | 70 / 73 | - |
+ | hostlost_v70 | ON | ON | data/v70/hostlost.json | fps/v70/hostlost/hostlost.gd | tests/v70friendhost | off line | MON_2 | Claude1 | 70 / 73 | - |
+-| hovercamlock_v70 | ON | ON | data/v67/flightctl.json | fps/v67/flightctl/flightctl.gd | tests/v70hovercam | MISSING |  | Claude2 | 70 / 73 | - |
++| hovercamlock_v70 | ON | ON | data/v67/flightctl.json | fps/v67/flightctl/flightctl.gd | tests/v70hovercam | off line |  | Claude2 | 70 / 73 | - |
+ | hoverground_v70 | ON | ON | data/v70/mon5.json | (composed) fps/v70/mon5/mon5.gd | tests/v70mon5 | off line | MON_5 | Claude1 | 70 / 73 | - |
+ | hovernoboost_v70 | ON | ON | data/v70/hovernoboost.json | fps/v70/hovernoboost/hovernoboost.gd | tests/v70hovernoboost | off line | CRV17C | Claude1 | 70 / 73 | - |
+ | hudcache_v70 | ON | ON | data/v70/hudcache.json | fps/v70/hudcache/hudcache.gd | tests/operational, tests/v70hudcache | off line |  | Claude1 | 70 / 73 | - |
+@@ -151,7 +152,7 @@ none
+ | mergecap_v70 | ON | ON | data/v70/mergecap.json | fps/v70/mergecap/mergecap.gd | tests/v70mergecap | off line | CRV17B | Claude1 | 70 / 73 | - |
+ | moralebreak_v70 | ON | ON | data/v70/moralebreak.json | fps/v70/moralebreak/moralebreak.gd | tests/v70i132bench, tests/v70moralebreak | off line |  | Claude2 | 70 / 73 | - |
+ | mothfx_v70 | ON | ON | data/v70/mothfx.json | fps/v70/mothfx/mothfx.gd | tests/v70mothfx | off line |  | Claude1 | 70 / 73 | - |
+-| n18_v70 | OFF | OFF | data/v70/n18.json | fps/v66/desert/storm/storm_view.gd +2 | tests/v70n18 | - | N18 | Claude1 | 70 / 73 | - |
++| n18_v70 | OFF | OFF | data/v70/n18.json | fps/v66/desert/storm/storm_view.gd +2 | tests/v70n18 | off line | N18 | Claude1 | 70 / 73 | - |
+ | navbakesafe_v70 | ON | ON | data/v70/navbakesafe.json | fps/v70/navbakesafe/navbakesafe.gd | tests/v70navbakesafe | off line | CRV-02 | Claude1 | 70 / 73 | - |
+ | nearmiss_v70 | ON | ON | data/v70/nearmiss.json | fps/v70/nearmiss/nearmiss.gd | tests/v70i132bench, tests/v70nearmiss | off line |  | Claude2 | 70 / 73 | - |
+ | netcap_v70 | ON | ON | data/v70/netcap.json | fps/v70/netcap/netcap.gd | tests/v70netcap | off line | MON_2 | Claude2 | 70 / 73 | - |
+@@ -159,7 +160,7 @@ none
+ | nocapaim_v70 | ON | ON | data/v70/g19fix.json | (composed) fps/v70/g19fix/g19fix.gd | tests/v70g19fix | off line |  | Claude1 | 70 / 73 | - |
+ | opseq_v70 | ON | ON | data/v70/opseq.json | fps/v70/opseq/opseq.gd | tests/v70opseq | off line | CRV04 A | Claude1 | 70 / 73 | - |
+ | orderrate_v70 | ON | ON | data/v70/netauth2.json | (composed) fps/v70/netauth2/netauth2.gd | tests/v70netauth2 | off line | U3 | Claude1 | 70 / 73 | - |
+-| packsign_v70 | OFF | OFF | data/v70/packsign.json | fps/v70/packsign/packsign.gd | tests/v70packsign | off line |  | Claude1 | 70 / 73 | - |
++| packsign_v70 | OFF | OFF | data/v70/packsign.json | fps/v70/packsign/packsign.gd | tests/v70packsign | - |  | Claude1 | 70 / 73 | - |
+ | padseam_v70 | ON | ON | data/v70/mon5.json | fps/v70/mon5/mon5.gd | tests/v70mon5 | off line | MON_5 | Claude1 | 70 / 73 | - |
+ | padspawn_v70 | ON | ON | data/v70/padspawn.json | fps/v70/padspawn/padspawn.gd | tests/v70padspawn | off line |  | Claude1 | 70 / 73 | - |
+ | payloadmig_v70 | ON | ON | data/v70/payloadmig.json | fps/v70/savesafe/sw.gd | none | off line | CRV04 C4 | Claude2 | 70 / 73 | - |
+@@ -168,7 +169,7 @@ none
+ | pktcap_v70 | ON | ON | data/v70/netred2.json | (composed) fps/v70/netred2/netred2.gd | tests/v70netred2 | off line | W4 | Claude2 | 70 / 73 | - |
+ | pktrate_v70 | ON | ON | data/v70/netred2.json | (composed) fps/v70/netred2/netred2.gd | tests/v70netred2 | off line | W4 | Claude2 | 70 / 73 | - |
+ | pointsfresh_v70 | ON | ON | data/v70/pointsfresh.json | fps/v70/pointsfresh/pointsfresh.gd | tests/v70pointsfresh | off line | CRV17C | Claude1 | 70 / 73 | - |
+-| poolwarm_v70 | OFF | OFF | data/v70/crv17b_c2.json | fps/v70/c2b/poolwarm.gd | tests/v70poolwarm | off line | CRV17B | Claude1 | 70 / 73 | - |
++| poolwarm_v70 | OFF | OFF | data/v70/crv17b_c2.json | fps/v70/c2b/poolwarm.gd | tests/v70poolwarm | - | CRV17B | Claude1 | 70 / 73 | - |
+ | poseguard_v70 | ON | ON | data/v70/poseguard.json | fps/v70/poseguard/poseguard.gd | tests/v70poseguard | off line | CRV17B | Claude1 | 70 / 73 | - |
+ | poseskip_v70 | ON | ON | data/v70/poseskip.json | fps/v70/poseskip/poseskip.gd | tests/v70poseskip | off line | CRV17B | Claude1 | 70 / 73 | - |
+ | rampwall_v70 | ON | ON | data/v70/mon5.json | (composed) fps/v70/mon5/mon5.gd | tests/v70mon5 | off line | MON_5 | Claude1 | 70 / 73 | - |
+@@ -186,7 +187,7 @@ none
+ | rockall_v70 | ON | ON | data/v70/rockall.json | fps/v70/rockall/rockall.gd | tests/v70rockall | off line | MON_3 | Claude1 | 70 / 73 | - |
+ | rockcell_v70 | ON | ON | data/v70/rockcell.json | fps/v70/rockcell/rockcell.gd | tests/v70rockcell, tests/v70rockfar, tests/v70rockrange | off line | CRV17C | Claude1 | 70 / 73 | - |
+ | rockfade_v70 | ON | ON | data/v70/rockfade.json | fps/v70/rockfade/rockfade.gd | tests/v70rockcell, tests/v70rockfade | off line | CRV17C N2 | Claude1 | 70 / 73 | - |
+-| rockfar_v70 | OFF | OFF | data/v70/rockfar.json | fps/v70/rockfar/rockfar.gd | tests/v70rockcell, tests/v70rockfar | off line | CRV17C | Claude1 | 70 / 73 | - |
++| rockfar_v70 | OFF | OFF | data/v70/rockfar.json | fps/v70/rockfar/rockfar.gd | tests/v70rockcell, tests/v70rockfar | - | CRV17C | Claude1 | 70 / 73 | - |
+ | rockpal_v70 | ON | ON | data/v70/rockpal.json | fps/v70/rockpal/rockpal.gd | tests/v70rockcell, tests/v70rockpal | off line | J-20261214-42 | Claude1 | 70 / 73 | - |
+ | rockrange_v70 | ON | ON | data/v70/rockrange.json | fps/v70/rockrange/rockrange.gd | tests/v70rockrange | off line | J-20261214-21 | Claude1 | 70 / 73 | - |
+ | rockvar_v70 | OFF | OFF | data/v70/rockvar.json | fps/v70/rockvar/rockvar.gd | tests/v70rockvar | off line | J-20261214-22 | Claude1 | 70 / 73 | - |
+@@ -197,6 +198,7 @@ none
+ | salvofire_v70 | ON | ON | data/v66/gunlook.json | (composed) fps/v66/gunlook/loader.gd +1 | tests/v66gunlook, tests/v70hogsalvo | off line | J-20261128-97 | Claude2 | 70 / 73 | - |
+ | saveblobsha_v70 | ON | ON | data/v70/saveblobsha.json | fps/v70/saveblobsha/saveblobsha.gd | tests/v70oldsave, tests/v70saveblobsha, tests/v70savesafe | off line | CRV17C E9 | Claude1 | 70 / 73 | - |
+ | scrapecrash_v70 | ON | ON | data/v70/scrapecrash.json | fps/v70/scrapecrash/scrapecrash.gd | tests/v70scrapecrash | off line |  | Claude2 | 70 / 73 | - |
++| scriptrun_v70 | ON | ON | data/v70/scriptrun.json | client/diagnostics/recorder.gd +1 | tests/v70scriptrun | off line | V70 SCRIPTRUN (Claude2 14 Dec 2026, from | Claude2 | 70 / 73 | - |
+ | seatbool_v70 | ON | ON | data/v70/seatbool.json | fps/v70/seatbool/seatbool.gd | tests/v70seatbool | off line | CRV17C X2 | Claude1 | 70 / 73 | - |
+ | seatcap_v70 | ON | ON | data/v70/seatcap.json | fps/v70/seatcap/seatcap.gd | tests/v70seatcap | off line |  | Claude1 | 70 / 73 | - |
+ | seatconfirm_v70 | ON | ON | data/v70/seatconfirm.json | fps/v70/seatconfirm/seatconfirm.gd | tests/v70seatconfirm | off line | CRV04 B | Claude1 | 70 / 73 | - |
+@@ -261,7 +263,7 @@ none
+ 
+ | switch | default (reg) | data now | data file | env reader | tests | PLAY_SAFE | job | owner | born / expires | status / PC row |
+ |---|---|---|---|---|---|---|---|---|---|---|
+-| aaridge_v68 | ON | ON | data/v68/aaridge.json | fps/v68/aaridge/aaridge.gd | tests/operational | off line |  | Claude1 | 68 / 71 | - |
++| aaridge_v68 | ON | ON | data/v68/aaridge.json | fps/v68/aaridge/aaridge.gd | tests/operational | MISSING |  | Claude1 | 68 / 71 | - |
+ | adopt_on_order_v54 | ON | ON | data/movement/travel_v54.json | none found | tests, tests/operational, tests/v54 | MISSING |  | Claude1 | 54 / 57 | - |
+ | aftermath_v50 | ON | ON | data/combat/aftermath_v50.json | (composed) sim/operational/aftermath/loader.gd | tests/operational, tests/v50 | MISSING |  | Claude1 | 50 / 53 | - |
+ | aggro_air_v66 | ON | ON | data/v66/aggro.json | fps/v68/amalair/amalair.gd | tests/v66aggro, tests/v66aggroair, tests/v68amalair +1 | off line | J-20261128-96 | Claude1 | 66 / 69 | - |
+@@ -295,7 +297,7 @@ none
+ | b8_npc_v58 | ON | ON | data/v58/astra2.json | (composed) fps/v58/loader.gd +1 | tests/operational | MISSING | ASTRA2 | Claude1 | 58 / 61 | - |
+ | badger_r9_v68 | ON | ON | data/v68/badger.json | fps/v68/badger/badger.gd | tests/operational | off line |  | Claude1 | 68 / 71 | - |
+ | balance_bench_x28 | ON | ON | data/bench/bench_x28.json | client/bench/bench_view.gd +1 | tests/operational, tests/v54, tests/v55 +3 | MISSING |  | Claude1 | None / 70 | - |
+-| banshee_nohandover_v68 | ON | ON | data/v68/nohandover.json | (composed) fps/v68/nohandover/nohandover.gd | tests/v68/oldmodel, tests/v68jetstall, tests/v68moth | off line |  | Claude1 | 68 / 71 | - |
++| banshee_nohandover_v68 | ON | ON | data/v68/nohandover.json | (composed) fps/v68/nohandover/nohandover.gd | tests/v68/oldmodel, tests/v68jetstall, tests/v68moth | MISSING |  | Claude1 | 68 / 71 | - |
+ | banshee_nolegs_v60 | ON | ON | data/v60/look.json | (composed) fps/v60/look/loader.gd | tests/architecture, tests/operational, tests/v60 +3 | MISSING | P59 | Claude1 | 60 / 63 | - |
+ | banshee_v59 | ON | ON | data/v59/banshee.json | fps/v59/banshee/loader.gd | tests/architecture, tests/operational, tests/v59 +4 | MISSING | C-13 | Claude1 | 59 / 62 | - |
+ | bansheesit_v61 | ON | ON | data/v61/look2.json | (composed) fps/v61/look2/loader.gd | tests/architecture, tests/operational, tests/v61 +3 | MISSING | LOOK2 | Claude1 | 61 / 64 | - |
+@@ -323,7 +325,7 @@ none
+ | bfinvert_v66 | ON | ON | data/v66/bfflight.json | (composed) fps/v66/bfflight/loader.gd +1 | tests/v66bfflight, tests/v66bfinvert, tests/v67s4_flight +1 | off line |  | Claude1 | 66 / 69 | - |
+ | bfjet_v66 | ON | ON | data/v66/bfflight.json | (composed) fps/v66/bfflight/loader.gd +1 | tests/v66bfflight, tests/v66hudc, tests/v66yawmouse +2 | REACH_BFJET_V66=on |  | Claude1 | 66 / 69 | - |
+ | bfland_terrain_v66 | ON | ON | data/v66/bfflight.json | (composed) fps/v66/bfflight/loader.gd +1 | tests/v66bfflight | MISSING |  | Claude1 | 66 / 69 | - |
+-| bfmantle_v66 | ON | ON | data/v66/bfflight.json | (composed) fps/v66/bfflight/loader.gd +1 | tests/v66bfflight | MISSING |  | Claude1 | 66 / 69 | - |
++| bfmantle_v66 | ON | ON | data/v66/bfflight.json | (composed) fps/v66/bfflight/loader.gd +1 | tests/v66bfflight | off line |  | Claude1 | 66 / 69 | - |
+ | bfmapzoom_v66 | ON | ON | data/v66/bfflight.json | (composed) fps/v66/bfflight/loader.gd +1 | tests/v66bfflight | REACH_BFMAPZOOM_V66=on |  | Claude1 | 66 / 69 | - |
+ | bfnoq_v66 | ON | ON | data/v66/bfflight.json | (composed) fps/v66/bfflight/loader.gd +1 | tests/v66bfflight | REACH_BFNOQ_V66=on |  | Claude1 | 66 / 69 | - |
+ | bframpfit_v66 | ON | ON | data/v66/bfflight.json | (composed) fps/v66/bfflight/loader.gd +1 | tests/v66bfflight, tests/v66rampfit | off line |  | Claude1 | 66 / 69 | - |
+@@ -455,7 +457,7 @@ none
+ | dps_half_v54 | ON | ON | data/combat/weapons_v54.json | none found | tests, tests/operational, tests/v53 +1 | MISSING |  | Claude1 | 54 / 57 | - |
+ | draw_min_12_v56 | ON | ON | data/combat/combatfix_v56.json | (composed) sim/operational/weapons/v56_combatfix/loader.gd | tests, tests/operational, tests/v56 | MISSING |  | Claude1 | 56 / 59 | - |
+ | drbc12_merge_v69 | ON | ON | data/v69/drbc12.json | fps/v69/drbc12/drbc12.gd | tests/v70drbfan, tests/v70g19fix | MISSING | DRBC12 | Claude1 | 69 / 72 | - |
+-| drbc12_v69 | OFF | OFF | data/v69/drbc12.json | fps/v69/drbc12/drbc12.gd | tests/v69drbc12, tests/v70c12pit, tests/v70c12safe +2 | - | DRBC12 | Claude1 | 69 / 72 | - |
++| drbc12_v69 | OFF | OFF | data/v69/drbc12.json | fps/v69/drbc12/drbc12.gd | tests/v69drbc12, tests/v70c12pit, tests/v70c12safe +2 | off line | DRBC12 | Claude1 | 69 / 72 | - |
+ | drop_points_v58 | ON | ON | data/v58/roles.json | (composed) fps/v58/loader.gd +1 | tests/operational | MISSING | N13 | Claude1 | 58 / 61 | - |
+ | dropin_v67 | ON | ON | data/v67/dropin.json | (composed) fps/v67/dropin/loader.gd +1 | tests/golden, tests/operational, tests/v67/dropin +14 | REACH_DROPIN_V67=on | T26 | Claude1 | 67 / 70 | - |
+ | dropmode_v65 | ON | ON | data/v65/dropmode/modes.json | none found | tests, tests/engglow, tests/operational +33 | MISSING |  | Claude1 | 65 / 68 | - |
+@@ -470,7 +472,7 @@ none
+ | elevup_v68 | ON | ON | data/v68/elevup.json | fps/v68/elevup/elevup.gd | tests/v68elevup | off line |  | Claude1 | 68 / 71 | - |
+ | engdmg2_v68 | ON | ON | data/v68/engdmg2.json | fps/v68/engdmg2/engdmg2.gd | tests/operational, tests/v66/enginedmg, tests/v68/ri_flight | MISSING |  | Claude1 | 68 / 71 | - |
+ | engfx_v68 | ON | ON | data/v68/engfx.json | fps/v68/engfx/engfx.gd | tests/operational, tests/v68engfx, tests/v69drbc12 | REACH_ENGFX_V68=on | ENGFX V68 (PM-20261206-01, Claude2 6 Dec | Claude1 | 68 / 71 | - |
+-| engglow_sockets_v68 | ON | ON | data/v68/engglow.json | fps/v68/engglow/engglow.gd | tests/engglow, tests/engsock, tests/operational +1 | off line |  | Claude1 | 68 / 71 | - |
++| engglow_sockets_v68 | ON | ON | data/v68/engglow.json | fps/v68/engglow/engglow.gd | tests/engglow, tests/engsock, tests/operational +1 | MISSING |  | Claude1 | 68 / 71 | - |
+ | enginedmg_v66 | ON | ON | data/v66/enginedmg.json | fps/v66/enginedmg/loader.gd | tests/golden, tests/golden/s3, tests/v66/enginedmg +5 | MISSING |  | Claude1 | 66 / 69 | - |
+ | enginehold_v67 | ON | ON | data/v67/s4fix.json | (composed) fps/v67/s4fix/s4fix.gd | tests/operational, tests/v67s4_fix | off line |  | Claude2 | 67 / 70 | - |
+ | engines | ON | ON | data/archer/tunables.json | (composed) sim/operational/weapons/archer_v2/loader.gd | tests/client, tests/data, tests/engglow +42 | MISSING |  | Claude1 | None / 70 | - |
+@@ -506,7 +508,7 @@ none
+ | ffx02_movers_v66 | OFF | OFF | data/v66/ffx02/ffx02.json | (composed) fps/v66/ffx02/loader.gd | tests/operational, tests/v66ffx02 | - | FFX02 | Claude1 | 66 / 69 | - |
+ | ffx02_shearpose_v68 | ON | ON | data/v66/ffx02/ffx02.json | (composed) fps/v66/ffx02/loader.gd | tests/v66ffx02, tests/v68/r4bcheck | off line | FFX02 | Claude1 | 68 / 71 | - |
+ | ffx02_trebuchet_e2_merge_v66 | ON | ON | data/v66/ffx02/ffx02.json | (composed) fps/v66/ffx02/loader.gd | tests/operational | MISSING | FFX02 | Claude1 | 66 / 69 | - |
+-| ffx02_trebuchet_e2_v66 | ON | ON | data/v66/ffx02/ffx02.json | (composed) fps/v66/ffx02/loader.gd | tests/operational, tests/trbe2_smoke, tests/v68trbscreens | MISSING | FFX02 | Claude1 | 66 / 69 | - |
++| ffx02_trebuchet_e2_v66 | ON | ON | data/v66/ffx02/ffx02.json | (composed) fps/v66/ffx02/loader.gd | tests/operational, tests/trbe2_smoke, tests/v68trbscreens | off line | FFX02 | Claude1 | 66 / 69 | - |
+ | ffx02_trebuchet_fx_v66 | OFF | OFF | data/v66/ffx02/ffx02.json | (composed) fps/v66/ffx02/loader.gd | tests/trbe2_smoke | - | FFX02 | Claude1 | 66 / 69 | - |
+ | ffx02_trebuchet_t1_v66 | OFF | OFF | data/v66/ffx02/ffx02.json | (composed) fps/v66/ffx02/loader.gd | tests/trbe2_smoke, tests/v66ffx02, tests/v68/r4bcheck | - | FFX02 | Claude1 | 66 / 69 | - |
+ | fighter_swarm_x5 | ON | ON | data/craft/fighter_swarm_x5.json | sim/operational/craft/swarm/loader.gd | tests/operational, tests/x18 | MISSING |  | Claude1 | None / 70 | - |
+@@ -547,9 +549,9 @@ none
+ | gait_v61 | ON | ON | data/v61/look2.json | (composed) fps/v61/look2/loader.gd | tests/architecture, tests/operational, tests/v58 +2 | MISSING | LOOK2 | Claude1 | 61 / 64 | - |
+ | geardmg_v67 | OFF | OFF | data/v67/gear.json | fps/v67/gear/gear.gd | tests/operational, tests/v67gear, tests/v67putback +1 | - |  | Claude1 | 67 / 70 | - |
+ | gearfast_v67 | ON | ON | data/v67/s4fix.json | (composed) fps/v67/s4fix/s4fix.gd | tests/operational, tests/v67s4_fix, tests/v70gearlow | REACH_GEARFAST_V67=on |  | Claude1 | 67 / 70 | - |
+-| gearself_v66 | ON | ON | data/v66/pelmode.json | fps/v66/pelmode/pelmode.gd | tests/operational, tests/v66pelmode, tests/v70gearself | off line |  | Claude2 | 66 / 69 | - |
++| gearself_v66 | ON | ON | data/v66/pelmode.json | fps/v66/pelmode/pelmode.gd | tests/operational, tests/v66pelmode, tests/v70gearself | MISSING |  | Claude2 | 66 / 69 | - |
+ | getin_v59 | ON | ON | data/v59/feelb2.json | (composed) fps/v59/feelb2/loader.gd | tests/architecture, tests/operational | MISSING | FEELB2 | Claude1 | 59 / 62 | - |
+-| gfxlevel_v69 | ON | ON | data/v69/gfxlevel.json | fps/v69/gfxlevel/gfxlevel.gd | tests/v69gfx | MISSING |  | Claude1 | 69 / 72 | - |
++| gfxlevel_v69 | ON | ON | data/v69/gfxlevel.json | fps/v69/gfxlevel/gfxlevel.gd | tests/v69gfx | off line |  | Claude1 | 69 / 72 | - |
+ | ghost_fix_v54 | ON | ON | data/bench/bench_v54.json | (composed) sim/bench/bench_v54/loader.gd | tests/operational, tests/v54 | MISSING |  | Claude1 | 54 / 57 | - |
+ | ghost_v58 | ON | ON | data/v58/vehicles.json | (composed) fps/v58/loader.gd +1 | tests/operational | MISSING | N07 | Claude1 | 58 / 61 | - |
+ | ghostfix_v66 | ON | ON | data/v66/vulghost/vulghost.json | (composed) fps/v66/vulghost/loader.gd | tests/v66vulghost | REACH_GHOSTFIX_V66=on | VULGHOST lane (S-2026-11-28, Costa's des | Claude1 | 66 / 69 | - |
+@@ -598,8 +600,6 @@ none
+ | hover_lag_v53 | ON | ON | data/ui/ui_v53.json | client/hud/ui_v53/loader.gd | tests/operational, tests/v53 | MISSING |  | Claude1 | 53 / 56 | - |
+ | hoverdrop_v67 | ON | ON | data/v67/s4fix.json | (composed) fps/v67/s4fix/s4fix.gd | tests/operational, tests/v67s4_fix | REACH_HOVERDROP_V67=on |  | Claude1 | 67 / 70 | - |
+ | hoverproxy_v66 | ON | ON | data/v66/vulghost/vulghost.json | (composed) fps/v66/vulghost/loader.gd | tests/v66turn, tests/v66vulghost, tests/v67s4_flight +2 | REACH_HOVERPROXY_V66=on | VULGHOST lane (S-2026-11-28, Costa's des | Claude1 | 66 / 69 | - |
+-| hovertrim_v68 | ON | ON | data/v68/hovertrim.json | (composed) fps/v68/hovertrim/hovertrim.gd | tests/v70swgap | off line |  | Claude1 | 68 / 71 | - |
+-| hoverweight_v69 | ON | ON | data/v69/hoverweight.json | fps/v69/hoverweight/hoverweight.gd | tests/v69hoverweight | off line |  | Claude1 | 69 / 72 | - |
+ | hud_clock_v58 | ON | ON | data/v58/hudkeys.json | (composed) fps/v58/loader.gd +1 | tests/operational, tests/v58 | MISSING | V58 lane HUDKEYS switches and numbers, r | Claude1 | 58 / 61 | - |
+ | hud_impeccable_v67 | ON | ON | data/v67/hud_impeccable.json | fps/v67/hudimp/hudimp.gd | tests/operational, tests/v67hudimp | MISSING |  | Claude1 | 67 / 70 | - |
+ | hud_theme_v58 | ON | ON | data/v58/hudkeys.json | (composed) fps/v58/loader.gd +1 | tests/operational, tests/v581, tests/v59 +1 | MISSING | V58 lane HUDKEYS switches and numbers, r | Claude1 | 58 / 61 | - |
+@@ -662,7 +662,7 @@ none
+ | mac_fx04 | ON | ON | data/combat/unsc_v47.json | none found | tests, tests/client, tests/operational +3 | MISSING |  | Claude1 | None / 70 | - |
+ | mac_ladder_v54 | ON | ON | data/combat/weapons_v54.json | none found | tests, tests/operational, tests/v54 | MISSING |  | Claude1 | 54 / 57 | - |
+ | mac_tight_v53 | ON | ON | data/combat/mac_tight_v53.json | sim/operational/combat/mac_tight_v53/loader.gd | tests/client, tests/operational, tests/v49 +1 | MISSING |  | Claude1 | 53 / 56 | - |
+-| mammoth_greybox_v68 | ON | ON | data/v68/mammoth_greybox.json | fps/v68/mammoth/mammoth_greybox.gd +1 | tests/v68/mammoth | MISSING |  | Claude1 | 68 / 71 | - |
++| mammoth_greybox_v68 | ON | ON | data/v68/mammoth_greybox.json | fps/v68/mammoth/mammoth_greybox.gd +1 | tests/v68/mammoth | off line |  | Claude1 | 68 / 71 | - |
+ | manualinterp_v66 | ON | ON | data/v66/drawmerge/livemerge.json | (composed) fps/v66/drawmerge/loader.gd | tests/v66nose, tests/v66onew, tests/v67crew77 +1 | REACH_MANUALINTERP_V66=on | J-20261128-95 | Claude1 | 66 / 69 | - |
+ | mapfix_v60 | ON | ON | data/v60/mapfix_a.json +1 | fps/v60/mapfix_a/loader.gd +1 | tests/architecture, tests/operational, tests/v60/mapfix_a +1 | MISSING | P59 | Claude1 | 60 / 63 | - |
+ | mapspirit_v59 | ON | ON | data/v59/mapa.json | (composed) fps/v59/mapa/loader.gd | tests/architecture, tests/operational, tests/v58 +5 | MISSING | C-2 | Claude1 | 59 / 62 | - |
+@@ -742,13 +742,13 @@ none
+ | range_x2_v54 | ON | ON | data/combat/weapons_v54.json | none found | tests, tests/operational, tests/v54 | MISSING |  | Claude1 | 54 / 57 | - |
+ | react_v571 | ON | ON | data/merge021/slice_flight_v571.json | none found | tests, tests/merge021, tests/operational | MISSING |  | Claude1 | 57 / 60 | - |
+ | readonly_map_v58 | ON | ON | data/v58/roles.json | (composed) fps/v58/loader.gd +1 | tests/operational | MISSING | N13 | Claude1 | 58 / 61 | - |
+-| recoilfeel_v66 | ON | ON | data/v66/gunlook.json | (composed) fps/v66/gunlook/loader.gd +1 | tests/v66gunlook | MISSING | J-20261128-97 | Claude1 | 66 / 69 | - |
++| recoilfeel_v66 | ON | ON | data/v66/gunlook.json | (composed) fps/v66/gunlook/loader.gd +1 | tests/v66gunlook | off line | J-20261128-97 | Claude1 | 66 / 69 | - |
+ | recoilsusp_v66 | ON | ON | data/v66/l2feel.json | (composed) fps/v66/l2feel/loader.gd | tests/v66gunlook, tests/v66l2 | REACH_RECOILSUSP_V66=on | J-20261128-97 | Claude1 | 66 / 69 | - |
+ | regen_overrides | ON | ON | data/combat/model.json | (composed) sim/operational/combat/loader.gd | tests/operational, tests/v54 | MISSING |  | Claude1 | None / 70 | - |
+ | reload_class_v64 | ON | ON | data/v64/feel/feel.json | fps/v64/feel/reload_class.gd | tests/operational, tests/v64/feel1 | MISSING | FEEL1 | Claude1 | 64 / 67 | - |
+ | reqclose_v59 | ON | ON | data/v59/feelb2.json | (composed) fps/v59/feelb2/loader.gd | tests/architecture, tests/operational, tests/v58 | MISSING | FEELB2 | Claude1 | 59 / 62 | - |
+ | reqinside_v68 | ON | ON | data/v68/reqinside.json | fps/v68/reqinside/reqinside.gd | tests/v68reqinside | REACH_REQINSIDE_V68=on |  | Claude1 | 68 / 71 | - |
+-| requisition_v65 | ON | ON | data/v65/vehu/switches.json | fps/v65/vehu/vehu.gd | none | MISSING | VEH0 | Claude1 | 65 / 68 | - |
++| requisition_v65 | ON | ON | data/v65/vehu/switches.json | fps/v65/vehu/vehu.gd | none | off line | VEH0 | Claude1 | 65 / 68 | - |
+ | reserve_footprints | ON | ON | data/stations/site_stations.json | (composed) sim/stations/loader.gd | tests/operational | MISSING |  | Claude1 | None / 70 | - |
+ | reversesteer_v61 | ON | ON | data/v61/veh.json | fps/v61/veh/reverse.gd | tests/operational, tests/v61, tests/v65/veh0 | MISSING | P60 | Claude1 | 61 / 64 | - |
+ | rider77_v67 | ON | ON | data/v67/rider77.json | fps/v67/rider77/rider77.gd | tests/operational, tests/v67crew77, tests/v67putback +1 | MISSING |  | Claude1 | 67 / 70 | - |
+@@ -763,7 +763,7 @@ none
+ | roles_v55 | ON | ON | data/combat/playbook_v55.json | sim/operational/ai/playbook_v55/loader.gd | tests/operational, tests/v54, tests/v55 +1 | MISSING |  | Claude1 | 55 / 58 | - |
+ | rollland_v69 | ON | ON | data/v69/rolltakeoff.json | (composed) fps/v69/rolltakeoff/rolltakeoff.gd | tests/v69rolltakeoff, tests/v70foldforce | off line |  | Claude1 | 69 / 72 | - |
+ | rolltakeoff_v69 | ON | ON | data/v69/rolltakeoff.json | (composed) fps/v69/rolltakeoff/rolltakeoff.gd | tests/v69boost, tests/v69rolltakeoff, tests/v69stallflight +1 | off line |  | Claude1 | 69 / 72 | - |
+-| rotary_v66 | ON | ON | data/v66/gunlook.json | (composed) fps/v66/gunlook/loader.gd +1 | tests/v66gunlook | MISSING | J-20261128-97 | Claude1 | 66 / 69 | - |
++| rotary_v66 | ON | ON | data/v66/gunlook.json | (composed) fps/v66/gunlook/loader.gd +1 | tests/v66gunlook | off line | J-20261128-97 | Claude1 | 66 / 69 | - |
+ | rotorspool_v68 | ON | ON | data/v68/rotorspool.json | fps/v68/rotorspool/loader.gd | tests/operational, tests/v66/enginedmg, tests/v68/ri_flight +1 | MISSING | V68 ROTORSPOOL (rotorspool_v68) | Claude1 | 68 / 71 | - |
+ | route_jump_v55 | ON | ON | data/movement/travel_v55.json | none found | tests, tests/operational, tests/v55 | MISSING |  | Claude1 | 55 / 58 | - |
+ | runfix_v60 | ON | ON | data/v60/look.json | (composed) fps/v60/look/loader.gd | tests/architecture, tests/operational, tests/v60 | MISSING | P59 | Claude1 | 60 / 63 | - |
+@@ -781,7 +781,7 @@ none
+ | salvage_fx_v49 | ON | ON | data/economy/salvage.json | sim/operational/salvage/loader.gd | tests/operational | MISSING |  | Claude1 | 49 / 52 | - |
+ | salvage_x15 | ON | ON | data/economy/salvage.json | sim/operational/salvage/loader.gd | tests/data, tests/operational | MISSING |  | Claude1 | None / 70 | - |
+ | salvage_zoom_v50 | ON | ON | data/combat/aftermath_v50.json | (composed) sim/operational/aftermath/loader.gd | tests/operational, tests/v50, tests/v51 +1 | MISSING |  | Claude1 | 50 / 53 | - |
+-| salvo_v66 | ON | ON | data/v66/gunlook.json | (composed) fps/v66/gunlook/loader.gd +1 | tests/v66gunlook, tests/v70hogsalvo | MISSING | J-20261128-97 | Claude1 | 66 / 69 | - |
++| salvo_v66 | ON | ON | data/v66/gunlook.json | (composed) fps/v66/gunlook/loader.gd +1 | tests/v66gunlook, tests/v70hogsalvo | off line | J-20261128-97 | Claude1 | 66 / 69 | - |
+ | save_banks_v49 | ON | ON | data/save/save_x16.json | sim/save/banks.gd +1 | tests/operational | MISSING |  | Claude1 | 49 / 52 | - |
+ | save_compat_v60 | ON | ON | data/v60/save_compat.json | client/save/save_ui.gd +1 | tests/architecture, tests/operational, tests/v60 | MISSING | V60 lane LOAD (S-2026-11-15-V60, the lea | Claude1 | 60 / 63 | - |
+ | save_galaxy_v50 | ON | ON | data/save/save_x16.json | sim/save/loader.gd | tests/operational | MISSING |  | Claude1 | 50 / 53 | - |
+@@ -887,13 +887,13 @@ none
+ | survpad_v67 | ON | ON | data/v67/survpad.json | (composed) fps/v67/survpad/survpad.gd | tests/operational | REACH_SURVPAD_V67=on |  | Claude1 | 67 / 70 | - |
+ | swarm_flow_x18 | ON | ON | data/craft/swarm_flow_x18.json | sim/operational/craft/swarm_flow/loader.gd | tests/operational, tests/x18 | MISSING |  | Claude1 | None / 70 | - |
+ | swing_late_v51 | ON | ON | data/combat/hold_v50.json | sim/operational/ai/hold_fire/loader.gd | tests/operational, tests/v50 | MISSING |  | Claude1 | 51 / 54 | - |
+-| tacboard_v68 | ON | ON | data/v68/pt66.json | (composed) fps/v68/pt66/pt66.gd | tests/operational, tests/v70tacboard | off line |  | Claude2 | 68 / 71 | - |
+-| tacbox_v67 | ON | ON | data/v67/s4fix.json | (composed) fps/v67/s4fix/s4fix.gd | tests/operational, tests/v67s4_fix, tests/v70tacbox | off line |  | Claude2 | 67 / 70 | - |
++| tacboard_v68 | ON | ON | data/v68/pt66.json | (composed) fps/v68/pt66/pt66.gd | tests/operational, tests/v70tacboard | MISSING |  | Claude2 | 68 / 71 | - |
++| tacbox_v67 | ON | ON | data/v67/s4fix.json | (composed) fps/v67/s4fix/s4fix.gd | tests/operational, tests/v67s4_fix, tests/v70tacbox | MISSING |  | Claude2 | 67 / 70 | - |
+ | tacmap3d_v66 | ON | ON | data/v66/desert/desert.json | (composed) sim/v66/desert/loader.gd | tests/v66c1, tests/v66desert, tests/v67s4_fix | REACH_TACMAP3D_V66=on | DESERTMAP lane (S-2026-11-26-DFBMAP). Ev | Claude1 | 66 / 69 | - |
+ | tacmapreal_v69 | OFF | OFF | data/v69/tacmapreal.json | fps/v69/tacmapreal/tacmapreal.gd | tests/v69tacmapreal | off line | V69 TACMAPREAL (tacmapreal_v69; Costa 10 | Claude1 | 69 / 72 | - |
+ | tacmodels_v67 | ON | ON | data/v67/s4fix.json | (composed) fps/v67/s4fix/s4fix.gd | tests/operational, tests/v67s4_fix | REACH_TACMODELS_V67=on |  | Claude1 | 67 / 70 | - |
+ | tacorders_v66 | ON | ON | data/v66/desert/desert.json | (composed) sim/v66/desert/loader.gd | tests/v66c1, tests/v66desert | REACH_TACORDERS_V66=on | DESERTMAP lane (S-2026-11-26-DFBMAP). Ev | Claude1 | 66 / 69 | - |
+-| tacpilot_v68 | ON | ON | data/v68/pt66.json | (composed) fps/v68/pt66/pt66.gd | tests/operational, tests/v70tacboard | off line |  | Claude2 | 68 / 71 | - |
++| tacpilot_v68 | ON | ON | data/v68/pt66.json | (composed) fps/v68/pt66/pt66.gd | tests/operational, tests/v70tacboard | MISSING |  | Claude2 | 68 / 71 | - |
+ | tacwasd_v66 | ON | ON | data/v66/tacwasd.json | fps/v66/tacwasd/tacwasd.gd | tests/v66tacwasd | REACH_TACWASD_V66=on |  | Claude1 | 66 / 69 | - |
+ | tankcam_v67 | ON | ON | data/v67/tankcam.json | fps/v67/tankcam/tankcam.gd | tests/operational, tests/v67s4_tankcam, tests/v70bisoncam | REACH_TANKCAM_V67=on |  | Claude1 | 67 / 70 | - |
+ | tankfollow_v68 | ON | ON | data/v68/tankfollow.json | fps/v68/tankfollow/tankfollow.gd | tests/v70swgap | off line |  | Claude1 | 68 / 71 | - |
+@@ -918,16 +918,14 @@ none
+ | texcap_v58 | ON | ON | data/v58/perf.json | (composed) fps/v58/loader.gd +1 | tests/operational | MISSING | V58 lane PERF switches and numbers, read | Claude1 | 58 / 61 | - |
+ | texture_stream_v54 | ON | ON | data/render/stream_v54.json | client/render/stream_v54/loader.gd | tests/operational, tests/v54 | MISSING |  | Claude1 | 54 / 57 | - |
+ | theme_v46 | ON | ON | data/ui/theme.json | client/hud/style.gd +1 | tests/client, tests/operational, tests/v41 +1 | MISSING |  | Claude1 | 46 / 49 | - |
+-| tilefast_v66 | ON | ON | data/v66/drawmerge/livemerge.json | (composed) fps/v66/drawmerge/loader.gd | none | REACH_TILEFAST_V66=on | J-20261128-95 | Claude1 | 66 / 69 | - |
+ | tiltcap_v66 | ON | ON | data/v66/heliclean.json | (composed) fps/v66/heliclean/heliclean.gd | tests/v66onew | MISSING |  | Claude1 | 66 / 69 | - |
+ | tiltinterp_v66 | ON | ON | data/v66/heliclean.json | (composed) fps/v66/heliclean/heliclean.gd | tests/v66nose, tests/v66onew | MISSING |  | Claude1 | 66 / 69 | - |
+-| tiltsafe_v68 | ON | ON | data/v68/tiltsafe.json | none found | tests/v68tiltsafe | off line |  | Claude1 | 68 / 71 | - |
+ | toewedge_v66 | ON | ON | data/v66/elephantfix/elephantfix.json | fps/v66/elephantfix/toewedge.gd | tests/v68/edgecaps | MISSING |  | Claude1 | 66 / 69 | - |
+ | topdown_m02 | ON | ON | data/merge02/merge02_t1.json | none found | tests, tests/operational, tests/v572 | MISSING |  | Claude1 | None / 70 | - |
+ | towercoll_v68 | ON | ON | data/v68/towercoll/towercoll.json | fps/v68/towercoll/towercoll.gd | tests/v68groundsweep | MISSING | TOWERCOLL_V68 (Costa NO INVISIBLE WALLS; | Claude1 | 68 / 71 | - |
+ | tracer_r2 | ON | ON | data/j50/aircraft_fx.json | none found | tests/j50r2, tests/operational | MISSING | J-20261128-50 | Claude2 | None / 70 | - |
+ | tracer_r3 | ON | ON | data/j50/aircraft_fx.json | none found | tests/j50r3, tests/operational | MISSING | J-20261128-50 | Claude1 | None / 70 | - |
+-| tracers_v66 | ON | ON | data/v66/gunlook.json | (composed) fps/v66/gunlook/loader.gd +1 | tests/v66gunlook | MISSING | J-20261128-97 | Claude1 | 66 / 69 | - |
++| tracers_v66 | ON | ON | data/v66/gunlook.json | (composed) fps/v66/gunlook/loader.gd +1 | tests/v66gunlook | off line | J-20261128-97 | Claude1 | 66 / 69 | - |
+ | tracksnd_v66 | ON | ON | data/v66/tracksnd.json | fps/v66/tracksnd/tracksnd.gd | tests/v66tracksnd | REACH_TRACKSND_V66=on |  | Claude1 | 66 / 69 | - |
+ | trails2d_v572 | ON | ON | data/v572/flight.json | none found | tests, tests/operational, tests/v572 +1 | MISSING |  | Claude1 | 57 / 60 | - |
+ | trails_v571 | ON | ON | data/merge021/slice_flight_v571.json | none found | tests, tests/operational | MISSING |  | Claude1 | 57 / 60 | - |
+@@ -955,7 +953,7 @@ none
+ | ui_scale_v49 | ON | ON | data/ui/ui_v49.json | none found | tests, tests/operational, tests/v49 | MISSING |  | Claude1 | 49 / 52 | - |
+ | unflat_j50 | ON | ON | data/j50/aircraft_fx.json | fps/merge02/director.gd +2 | tests/j41, tests/j50, tests/j50r2 +1 | MISSING | J-20261128-50 | Claude1 | None / 70 | - |
+ | units_skin_v66 | OFF | OFF | data/v66/skinfold.json | fps/v66/skinfold/skinfold.gd | tests/v66skinfold | - | J-20261128-122 | Claude1 | 66 / 69 | - |
+-| unpausecap_v66 | ON | ON | data/v66/spawnhitch.json | (composed) fps/v66/spawnhitch/spawnhitch.gd | tests/v66pre, tests/v66sh | off line | J-20261128-107 | Claude2 | 66 / 69 | - |
++| unpausecap_v66 | ON | ON | data/v66/spawnhitch.json | (composed) fps/v66/spawnhitch/spawnhitch.gd | tests/v66pre, tests/v66sh | MISSING | J-20261128-107 | Claude2 | 66 / 69 | - |
+ | unsc_guns_v2 | ON | ON | data/combat/unsc_v47.json | none found | tests, tests/client, tests/operational +3 | MISSING |  | Claude1 | None / 70 | - |
+ | unsc_match_v54 | ON | ON | data/combat/weapons_v54.json | none found | tests, tests/operational, tests/v54 | MISSING |  | Claude1 | 54 / 57 | - |
+ | unsc_soldiers_v572 | ON | ON | data/v572/soldiers.json | fps/merge02/kit_v572/loader.gd | tests/operational, tests/v572 | MISSING |  | Claude1 | 57 / 60 | - |
+diff --git a/fps/v69/hoverweight/hoverweight.gd b/fps/v69/hoverweight/hoverweight.gd
+index cdfb5eea..0605c5bd 100644
+--- a/fps/v69/hoverweight/hoverweight.gd
++++ b/fps/v69/hoverweight/hoverweight.gd
+@@ -5,7 +5,7 @@
+ ##   drag sized per craft so top_tilt_deg held level settles at top_mps: the pilot stops by tilting back, not by drag;
+ ##   turn rates build at their own slow accelerations (pitch lazier than roll); nothing levels the hull, nothing holds height (no assists);
+ ##   above hover top (speed carried out of FLIGHT) the drag stops growing and the rotors add no more speed along the travel.
+-## Numbers: data/v69/hoverweight.json (Crossbow = Costa's signed-off lab rev 19). Switch env REACH_HOVERWEIGHT_V69=on|off. Off = nothing here runs.
++## Numbers: data/v69/hoverweight.json (Crossbow = Costa's signed-off lab rev 19). Switch hoverweight_v69 folded ON (Step 6d, 12 Dec): no env, no data flag (_flag below is for tests only).
+ ## Hooks (insert-only): flight.gd heli_tick x3, engines.gd _hover_post x1 (the engine-damage layer's own tilt push is dropped: this model takes the
+ ## engines' live share into its lift instead). Fiction: a video game.
+ extends RefCounted
+diff --git a/fps/v70/c2b/flags.gd b/fps/v70/c2b/flags.gd
+index b9257f14..9bcbcff6 100644
+--- a/fps/v70/c2b/flags.gd
++++ b/fps/v70/c2b/flags.gd
+@@ -2,7 +2,7 @@
+ # what: CRV17B switches (Claude2 items 10, 11, 12, 14, 15): data/v70/crv17b_c2.json "flags", env REACH_<NAME>=on|off wins. Fiction: a video game.
+ # switch: boostfx_v70 = ON (data/v70/crv17b_c2.json); coyoteboard_v70 = ON (data/v70/crv17b_c2.json); foldforce_v70 = ON (data/v70/crv17b_c2.json); perid_v70 = ON (data/v70/crv17b_c2.json); poolwarm_v70 = OFF (data/v70/crv17b_c2.json) +2 more
+ # test: tests/v70bombardfx, tests/v70boostfx, tests/v58, tests/v70board +6
+-# PLAY_SAFE: REACH_BOOSTFX_V70=off; REACH_COYOTEBOARD_V70=off; REACH_FOLDFORCE_V70=off; REACH_PERID_V70=off +3
++# PLAY_SAFE: REACH_BOOSTFX_V70=off; REACH_COYOTEBOARD_V70=off; REACH_FOLDFORCE_V70=off; REACH_PERID_V70=off +2
+ # job: CRV17B
+ ## CRV17B switches (Claude2 items 10, 11, 12, 14, 15): data/v70/crv17b_c2.json "flags", env REACH_<NAME>=on|off wins. Fiction: a video game.
+ extends RefCounted
+diff --git a/fps/v70/fps3drec/fps3drec.gd b/fps/v70/fps3drec/fps3drec.gd
+index dbce613b..39590a2c 100644
+--- a/fps/v70/fps3drec/fps3drec.gd
++++ b/fps/v70/fps3drec/fps3drec.gd
+@@ -1,8 +1,8 @@
+ # V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
+ # what: FPS3DREC_V70 (CRV17 item 14, Claude2 13 Dec 2026; switch fps3drec_v70 in data/v70/fps3drec.json, data default ON per Claude1 16:56Z;
+-# switch: fps3drec_v70 = ON (data/v70/fps3drec.json)
+-# test: tests/v70fps3drec
+-# PLAY_SAFE: REACH_FPS3DREC_V70=off
++# switch: crashpeer_v70 = ON (data/v70/fps3drec.json); fps3drec_v70 = ON (data/v70/fps3drec.json)
++# test: tests/v70crashpeer, tests/v70fps3drec
++# PLAY_SAFE: REACH_CRASHPEER_V70=off; REACH_FPS3DREC_V70=off
+ # job: CRV17
+ ## FPS3DREC_V70 (CRV17 item 14, Claude2 13 Dec 2026; switch fps3drec_v70 in data/v70/fps3drec.json, data default ON per Claude1 16:56Z;
+ ## env REACH_FPS3DREC_V70=off is the off switch and the red control). Fiction: a video game.
+@@ -123,7 +123,34 @@ func snapshot() -> Dictionary:
+ 		"lost": bool(s.lost) if s != null else false, "alive_cov": int(s.alive_cov) if s != null else -1,
+ 		"players": _players(), "paused": bool(game.get("paused")) if game != null and is_instance_valid(game) else false,
+ 		"last_event": last_event,
+-	}
++	}.merged(_peer())   # D8 CRASHPEER (crashpeer_v70): which machine of the LAN game wrote this (off: {})
++
++
++## D8 CRASHPEER (crashpeer_v70, Claude2 14 Dec 2026; Gemini CRV-03 area 14 "missing peer_id in crash JSON"): a LAN game's crash file and
++## heartbeat said host / joiner but not WHICH joiner, so a friend's crash file could not be matched to the host's log (NETREJOIN / seat lines
++## name peers by id and name). On: the snapshot (crash JSON "fps3d" block) carries peer_id (host 1, joiner its ENet id, solo 0), net_name
++## (this machine's player name) and host_name. Default ON in data/v70/fps3drec.json flags.crashpeer_v70; env REACH_CRASHPEER_V70=on|off wins.
++static func crashpeer_on() -> bool:   # the switch (static, so the PLAY_SAFE gate can read it)
++	var env := OS.get_environment("REACH_CRASHPEER_V70").strip_edges().to_lower()
++	return env == "on" if env in ["on", "off"] else bool(_crashpeer_flag())
++
++
++func _peer() -> Dictionary:
++	if not crashpeer_on():
++		return {}
++	var se = load("res://fps/v67/net/boot.gd").session
++	if se == null or not is_instance_valid(se):
++		return {"peer_id": 0, "net_name": "", "host_name": ""}
++	return {"peer_id": int(se.get("my_id")) if se.get("my_id") != null else 0, "net_name": str(se.get("my_name")) if se.get("my_name") != null else "",
++		"host_name": str(se.get("host_name")) if se.get("host_name") != null else ""}
++
++
++static var _cp = null
++static func _crashpeer_flag() -> bool:
++	if _cp == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string("res://data/v70/fps3drec.json")) if FileAccess.file_exists("res://data/v70/fps3drec.json") else null
++		_cp = bool(((d.get("flags", {}) as Dictionary).get("crashpeer_v70", false))) if d is Dictionary and d.get("flags") is Dictionary else false
++	return bool(_cp)
+ 
+ 
+ ## one compact heartbeat field
+diff --git a/fps/v70/n18/n18.gd b/fps/v70/n18/n18.gd
+index d9c91d52..a2e0b572 100644
+--- a/fps/v70/n18/n18.gd
++++ b/fps/v70/n18/n18.gd
+@@ -2,7 +2,7 @@
+ # what: V70 N18 (REACH_N18_V70, 13 Dec 2026, RB-G16 diff 04F): the desert storm stutter fix.
+ # switch: n18_v70 = OFF (data/v70/n18.json)
+ # test: tests/v70n18
+-# PLAY_SAFE: - (all OFF in data)
++# PLAY_SAFE: REACH_N18_V70=off
+ # job: -
+ ## V70 N18 (REACH_N18_V70, 13 Dec 2026, RB-G16 diff 04F): the desert storm stutter fix.
+ ##   on: storm_view.gd keeps a tiny bolt mesh from _ready (so the load-screen warm compiles storm_bolt.gdshader), preloads the picked thunder
+diff --git a/fps/v70/packsign/packsign.gd b/fps/v70/packsign/packsign.gd
+index be97e407..74eded69 100644
+--- a/fps/v70/packsign/packsign.gd
++++ b/fps/v70/packsign/packsign.gd
+@@ -2,7 +2,7 @@
+ # what: V70 PACKSIGN (packsign_v70, CRV-03 quick win 5; Astra/Gemini line 19 "raw_bundle.pck mounts unsigned when .sha256 is absent").
+ # switch: packsign_v70 = OFF (data/v70/packsign.json)
+ # test: tests/v70packsign
+-# PLAY_SAFE: REACH_PACKSIGN_V70=off
++# PLAY_SAFE: - (all OFF in data)
+ # job: CRV-03
+ ## V70 PACKSIGN (packsign_v70, CRV-03 quick win 5; Astra/Gemini line 19 "raw_bundle.pck mounts unsigned when .sha256 is absent").
+ ## friendpack_v70 (E8) already mounts the bundle without replacing and checks raw_bundle.pck.sha256 WHEN it is there; a missing sidecar still
+diff --git a/fps/v70/rockfar/rockfar.gd b/fps/v70/rockfar/rockfar.gd
+index 24dc020c..7dd7f67f 100644
+--- a/fps/v70/rockfar/rockfar.gd
++++ b/fps/v70/rockfar/rockfar.gd
+@@ -2,7 +2,7 @@
+ # what: V70 ROCKFAR (rockfar_v70, CRV17C REFILL 32 item 2; J-20261214-42: data OFF until the PC row (it adds draws; its triangle gain vs import LODs is unmeas...
+ # switch: rockfar_v70 = OFF (data/v70/rockfar.json)
+ # test: tests/v70rockcell, tests/v70rockfar
+-# PLAY_SAFE: REACH_ROCKFAR_V70=off
++# PLAY_SAFE: - (all OFF in data)
+ # job: CRV17C
+ ## V70 ROCKFAR (rockfar_v70, CRV17C REFILL 32 item 2; J-20261214-42: data OFF until the PC row (it adds draws; its triangle gain vs import LODs is unmeasured); ON line REACH_ROCKFAR_V70=on). Fiction: a video game.
+ ## Works inside rockcell_v70 (needs its mode on): the big rock kinds (longest side >= min_size_m: outcrops, cliffs, the big ringshape / F3
+diff --git a/fps/v70/scriptrun/scriptrun.gd b/fps/v70/scriptrun/scriptrun.gd
+new file mode 100644
+index 00000000..f8627989
+--- /dev/null
++++ b/fps/v70/scriptrun/scriptrun.gd
+@@ -0,0 +1,19 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 SCRIPTRUN (scriptrun_v70, Claude2 14 Dec 2026, from D8): the switch reader for client/diagnostics/recorder.gd _is_script_run.
++# switch: scriptrun_v70 = ON (data/v70/scriptrun.json)
++# test: tests/v70scriptrun
++# PLAY_SAFE: REACH_SCRIPTRUN_V70=off
++# job: -
++## V70 SCRIPTRUN (scriptrun_v70, Claude2 14 Dec 2026, from D8): the switch reader for client/diagnostics/recorder.gd _is_script_run.
++## A gauge started with "-s" (the short form of --script) was not seen as a script run, so the recorder autoload armed itself.
++## Default ON in data/v70/scriptrun.json; env REACH_SCRIPTRUN_V70=on|off wins. Gauge tests/v70scriptrun/run.sh. Fiction: a video game.
++extends RefCounted
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_SCRIPTRUN_V70").strip_edges().to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	var p := "res://data/v70/scriptrun.json"
++	var d = JSON.parse_string(FileAccess.get_file_as_string(p)) if FileAccess.file_exists(p) else null
++	return bool(((d.get("flags", {}) as Dictionary).get("scriptrun_v70", false))) if d is Dictionary and d.get("flags") is Dictionary else false
+diff --git a/tests/v67s4_beetlegun/run_bg.sh b/tests/v67s4_beetlegun/run_bg.sh
+index 35499f50..3e09e3d8 100644
+--- a/tests/v67s4_beetlegun/run_bg.sh
++++ b/tests/v67s4_beetlegun/run_bg.sh
+@@ -2,7 +2,7 @@
+ # BEETLEGUN gauge runner: the V67S3 PLAY.bat env + REACH_SETTINGS_DIR + the caller's extra env, through the shared Godot lock.
+ #   bash run_bg.sh <label> <gate> [headless|window] [extra godot user args...]     env passthrough: REACH_BEETLEGUNS_V67, REACH_BEETLEGUNS_CONTROL
+ set -u
+-REPO="C:/Users/costa/Project Reach - Installation 00"
++REPO="${REACH_INSTALL_DIR:?set REACH_INSTALL_DIR to the PC install folder (the one holding Experiments and Test Builds)}"   # V70 PERSPATH: no user name in the file
+ X="$REPO/Experiments/x_v67s4_c1_2026-12-05"
+ LANE="$X/lanes/BEETLEGUN"
+ label="$1"; gate="$2"; mode="${3:-headless}"; shift 3 || shift $#
+diff --git a/tests/v70crashpeer/g_crashpeer.gd b/tests/v70crashpeer/g_crashpeer.gd
+new file mode 100644
+index 00000000..ee154731
+--- /dev/null
++++ b/tests/v70crashpeer/g_crashpeer.gd
+@@ -0,0 +1,44 @@
++extends SceneTree
++## D8 CRASHPEER gauge (crashpeer_v70). godot --headless --path . -s res://tests/v70crashpeer/g_crashpeer.gd. Fiction: a video game. Test code only.
++## The real fps3drec node (no game attached), a stand-in net session in boot.session:
++##   CP1 joiner (my_id 7, "Friend", host "Host"): snapshot() carries peer_id 7, net_name Friend, host_name Host
++##   CP2 host (my_id 1): peer_id 1
++##   CP3 solo (no session): peer_id 0
++##   CP4 the snapshot still has its old keys (tick, build, net, last_event)
++## Red: REACH_CRASHPEER_V70=off -> CP1-CP3 FAIL. Exit 0 = PASS.
++var bad := 0
++
++func _row(n: String, ok: bool, why: String) -> void:
++	if not ok:
++		bad += 1
++	print("CRASHPEER %s %s  %s" % [n, "ok" if ok else "FAIL", why])
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++func _stub(id: int, nm: String, hn: String) -> Node:
++	var g := GDScript.new()
++	g.source_code = "extends Node\nvar my_id := %d\nvar my_name := \"%s\"\nvar host_name := \"%s\"\n" % [id, nm, hn]
++	g.reload()
++	var n: Node = g.new()
++	root.add_child(n)
++	return n
++
++func _run() -> void:
++	var rec: Node = load("res://fps/v70/fps3drec/fps3drec.gd").new()
++	root.add_child(rec)
++	var B = load("res://fps/v67/net/boot.gd")
++	var keep = B.session
++	B.session = _stub(7, "Friend", "Host")
++	var s1: Dictionary = rec.snapshot()
++	_row("CP1 joiner names itself", int(s1.get("peer_id", -1)) == 7 and String(s1.get("net_name", "")) == "Friend" and String(s1.get("host_name", "")) == "Host", JSON.stringify(s1))
++	B.session = _stub(1, "Host", "Host")
++	var s2: Dictionary = rec.snapshot()
++	_row("CP2 host is peer 1", int(s2.get("peer_id", -1)) == 1, "peer_id %s" % str(s2.get("peer_id")))
++	B.session = null
++	var s3: Dictionary = rec.snapshot()
++	_row("CP3 solo is peer 0", int(s3.get("peer_id", -1)) == 0, "peer_id %s" % str(s3.get("peer_id")))
++	_row("CP4 old keys kept", s3.has("tick") and s3.has("build") and s3.has("net") and s3.has("last_event"), str(s3.keys()))
++	B.session = keep
++	print("CRASHPEER %s bad=%d switch %s" % ["PASS" if bad == 0 else "FAIL", bad, OS.get_environment("REACH_CRASHPEER_V70")])
++	quit(0 if bad == 0 else 1)
+diff --git a/tests/v70riderlos/g_riderlos.gd b/tests/v70riderlos/g_riderlos.gd
+index ef9336db..e59d445b 100644
+--- a/tests/v70riderlos/g_riderlos.gd
++++ b/tests/v70riderlos/g_riderlos.gd
+@@ -43,7 +43,7 @@ func _chk(tag: String, ok: bool, msg: String) -> void:
+ 
+ func _end(why: String) -> void:
+ 	print("RIDERLOS %s (%d fail, %s, switch %s) stats %s" % ["PASS" if fails == 0 and why == "done" else "FAIL", fails, why, "on" if RL.on() else "off", str(RL.stats)])
+-	quit(0 if fails == 0 and why == "done" else 1)
++	quit((0 if fails == 0 else 1) if why == "done" else (2 if why == "watchdog" else 3))   # C4/D2: a set-up stop (no body box, no Millipede) is inconclusive (3), a watchdog 2; only judged rows give 0/1, so a red cannot "fail" at set-up
+ 
+ 
+ func _pool(s) -> float:
+diff --git a/tests/v70riderlos/run.sh b/tests/v70riderlos/run.sh
+index e88f0e3f..538698b5 100755
+--- a/tests/v70riderlos/run.sh
++++ b/tests/v70riderlos/run.sh
+@@ -1,9 +1,22 @@
+ #!/bin/bash
+ # V70 RIDERLOS gauge + reds. ./tests/v70riderlos/run.sh <godot> [red]
++# ON: exit 0 = PASS, 1 = FAIL. red: every red arm (off, noblock, nopass) must FAIL a real check row ("RIDERLOS FAIL (<n> fail, done", n > 0):
++# exit 0 = all three bite, 1 = a red passed, 3 = a red never ran its checks (rig: no crew manager / no Millipede = blind, proves nothing).
++# D6 test honesty (14 Dec): red mode used to exit 0 whatever the arms printed.
+ set -o pipefail
+ G=${1:-godot}
+ r() { "$G" --headless --path . --script res://tests/v70riderlos/g_riderlos.gd "$@" 2>&1 | grep -E '^RLOS|^RIDERLOS|^BENCH'; }
+ if [ "$2" = red ]; then
+-  r -- off; REACH_RIDERLOS_CONTROL=noblock r; REACH_RIDERLOS_CONTROL=nopass r; exit 0
++  bad=0; blind=0
++  for arm in off noblock nopass; do
++    if [ $arm = off ]; then out=$(r -- off); rc=$?; else out=$(REACH_RIDERLOS_CONTROL=$arm r); rc=$?; fi
++    echo "$out"
++    if [ $rc -eq 0 ]; then echo "RIDERLOS RED $arm: PASSED (red does not bite)"; bad=1
++    elif echo "$out" | grep -qE '^RIDERLOS FAIL \([1-9][0-9]* fail, done'; then echo "RIDERLOS RED $arm: bites"
++    else echo "RIDERLOS RED $arm: BLIND (no check row failed: $(echo "$out" | grep -oE '\([0-9]+ fail, [^,]*' | head -1))"; blind=1; fi
++  done
++  [ $bad -eq 1 ] && exit 1
++  [ $blind -eq 1 ] && exit 3
++  exit 0
+ fi
+ r
+diff --git a/tests/v70scriptrun/p_scriptrun.gd b/tests/v70scriptrun/p_scriptrun.gd
+new file mode 100644
+index 00000000..6a1232d2
+--- /dev/null
++++ b/tests/v70scriptrun/p_scriptrun.gd
+@@ -0,0 +1,11 @@
++extends SceneTree
++## V70 SCRIPTRUN probe (run.sh starts it with -s and with --script). Prints SCRIPTRUN <form> is_script_run=<bool> autoload_armed=<bool>.
++## Fiction: a video game. Test code only.
++func _initialize() -> void:
++	_go.call_deferred()
++
++func _go() -> void:
++	await process_frame
++	var rec = root.get_node_or_null("Recorder")
++	print("SCRIPTRUN %s is_script_run=%s autoload_armed=%s" % [OS.get_environment("SR_FORM"), str(FlightRecorder._is_script_run()), str(rec != null and bool(rec.get("armed")))])
++	quit(0)
+diff --git a/tests/v70scriptrun/run.sh b/tests/v70scriptrun/run.sh
+new file mode 100755
+index 00000000..46bc5c1b
+--- /dev/null
++++ b/tests/v70scriptrun/run.sh
+@@ -0,0 +1,11 @@
++#!/usr/bin/env bash
++# V70 SCRIPTRUN gauge: the probe started with "-s" and with "--script" must both say is_script_run=true and leave the Recorder autoload
++# unarmed (no user://logs heartbeat opened). Red: REACH_SCRIPTRUN_V70=off -> the -s row FAILS (armed). GODOT=path. Exit 0 = PASS.
++cd "$(dirname "$0")/../.."
++G="${GODOT:-godot}"; bad=0
++for form in -s --script; do
++  out=$(SR_FORM=$form timeout 120 "$G" --headless --path . $form res://tests/v70scriptrun/p_scriptrun.gd 2>&1 | grep "^SCRIPTRUN")
++  echo "$out"
++  if echo "$out" | grep -q "is_script_run=true autoload_armed=false"; then echo "SCRIPTRUN row $form PASS"; else echo "SCRIPTRUN row $form FAIL"; bad=$((bad+1)); fi
++done
++[ $bad = 0 ] && { echo "SCRIPTRUN GAUGE PASS"; exit 0; }; echo "SCRIPTRUN GAUGE FAIL ($bad)"; exit 1   # TESTSKIP-OK: exit 0 only when no row failed (bad=0); the FAIL text above is the per-row report
+diff --git a/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat b/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
+index 0f964841..7c10b429 100644
+--- a/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++++ b/tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
+@@ -30,7 +30,6 @@ set "REACH_BFWALKINPILOT_V66=on"
+ set "REACH_CITYMERGE_V66=on"
+ set "REACH_COBRALOCK_V66=on"
+ set "REACH_COVLIGHT_V66=on"
+-set "REACH_CPFOLLOW_V66=on"
+ set "REACH_CPPSOLDIER_V66=on"
+ set "REACH_CPWARM_V66=on"
+ set "REACH_CRAFTGROUND_V66=on"
+@@ -42,9 +41,7 @@ set "REACH_CRAFTW1_V66=on"
+ set "REACH_CRAFTW1_WALK_V66=on"
+ set "REACH_CRASHCONTACT_V66=on"
+ set "REACH_CRASHROCKWARM_V66=on"
+-set "REACH_CRASHSITE_V66=on"
+ set "REACH_CRASHWARM_V66=on"
+-set "REACH_DEATHCAM_V66=on"
+ set "REACH_DEATHCLIPS_V66=on"
+ set "REACH_DESDRAW_V66=on"
+ set "REACH_DESERT_SOLDIERS=medium"
+@@ -61,20 +58,16 @@ set "REACH_DESSCALE_V66=on"
+ set "REACH_DESUNCAP_V66=on"
+ set "REACH_DESWARM_V66=on"
+ set "REACH_DOORGUN_V66=on"
+-set "REACH_EDGERESET_V66=on"
+ set "REACH_ELEPHANTAA_V66=on"
+ set "REACH_ELEPHANTARMS_V66=on"
+ set "REACH_ELEPHANTDEPLOY_V66=on"
+ set "REACH_ELEPHANTDROP_V66=off"
+-set "REACH_ELEPHANTSOLID_V66=on"
+ set "REACH_ELEPHANTSPAWN_V66=on"
+ set "REACH_ENTRYZONE_V66=on"
+ set "REACH_EXITHOLD_V66=on"
+ set "REACH_EXITLATCH_V66=on"
+-set "REACH_FARGROUND_V66=on"
+ set "REACH_GHOSTFIX_V66=on"
+ set "REACH_GUNCACHE_V66=on"
+-set "REACH_HEALTHPOP_V66=on"
+ set "REACH_HIGHBORN7_V66=on"
+ set "REACH_HITLERP_V66=on"
+ set "REACH_HOVERPROXY_V66=on"
+@@ -88,34 +81,27 @@ set "REACH_LEGREST_V66=on"
+ set "REACH_LIVEMERGE_V66=on"
+ set "REACH_LSSTRIP_V66=on"
+ set "REACH_MANUALINTERP_V66=on"
+-set "REACH_MAPTELEPORT_V66=on"
+ set "REACH_MOVMERGE_V66=on"
+ set "REACH_NAMES_V1=on"
+-set "REACH_PARKSETTLE_V66=on"
+ set "REACH_PELCRAB_V66=on"
+ set "REACH_PELICAN77_V66=on"
+ set "REACH_PELSITE_V66=on"
+ set "REACH_PRELOAD_V66=on"
+-set "REACH_RADARRIDERS_V66=on"
+ set "REACH_RAMFEEL_V66=on"
+ set "REACH_RAMGATE_V66=on"
+-set "REACH_RAMKILL_V66=on"
+ set "REACH_RECOILSUSP_V66=on"
+ set "REACH_ROCKCELL_V66=on"
+-set "REACH_SABREENTRY_V66=on"
+ set "REACH_SETTLE_V66=on"
+ set "REACH_SHELLKILL_V66=on"
+ set "REACH_SKINSOLDIER_V66=on"
+ set "REACH_SNDGUARD_V66=on"
+ set "REACH_SOLDIERCLOCK30_V66=on"
+-set "REACH_SPARTANJUMP_V66=on"
+ set "REACH_SPBPAINT_V66=on"
+ set "REACH_TACMAP3D_V66=on"
+ set "REACH_TACORDERS_V66=on"
+ set "REACH_TACWASD_V66=on"
+ set "REACH_TANKREPORT_V66=on"
+ set "REACH_TRACKSND_V66=on"
+-set "REACH_TWINSALVO_V66=on"
+ set "REACH_VEHSWEEP_CLIPS_V66=on"
+ set "REACH_VEHSWEEP_EDGE_V66=on"
+ set "REACH_VEHSWEEP_EXIT_V66=on"
+@@ -136,9 +122,6 @@ set "REACH_WALLMERGE_V66=on"
+ set "REACH_WARMSWEEP_V66=on"
+ set "REACH_WFXSHARE_V66=on"
+ set "REACH_WFXWARM_V66=on"
+-set "REACH_WHEELCAMBER_V66=on"
+-set "REACH_WRAITHFX_V66=on"
+-set "REACH_WRAITHSHOT_V66=on"
+ set "REACH_ANVIL_LAYOUT_V66=on"
+ set "REACH_ANVILCOLL_V66=on"
+ set "REACH_ANVIL_SURVONLY=off"
+@@ -190,7 +173,6 @@ set "REACH_NOSEFWD_V68=on"
+ set "REACH_HEXGRID_V69=on"
+ set "REACH_BEETLESLOW_V68=on"
+ set "REACH_RIDGEFIX_V68=on"
+-set "REACH_CRUSHCOVER_V68=on"
+ set "REACH_AMALAIR_V68=on"
+ set "REACH_TANKFOLLOW_V68=on"
+ set "REACH_FARSHELL_V68=on"
+@@ -220,11 +202,9 @@ set "REACH_VEHSMOKE_MORE_V68=on"
+ set "REACH_WRECKREST_V68=on"
+ set "REACH_AIRBAL_V68=on"
+ set "REACH_BLASTWALL_V68=on"
+-set "REACH_HOVERWEIGHT_V69=on"
+ set "REACH_BAYEXIT_V69=on"
+ set "REACH_BOOST_V69=on"
+ set "REACH_LABELFIX_V68=on"
+-set "REACH_SPREADPAIRS_V68=on"
+ set "REACH_HEARNATIVE_V68=on"
+ set "REACH_BANSHEE_NOHANDOVER_V68=on"
+ set "REACH_JETSTALL_NODOUBLE_V68=on"
+diff --git a/tools/m01_play.sh b/tools/m01_play.sh
+index 995446fe..039231be 100644
+--- a/tools/m01_play.sh
++++ b/tools/m01_play.sh
+@@ -4,8 +4,9 @@
+ #   PLAY_DRYRUN=1 prints the command and stops.
+ set -euo pipefail
+ cd "$(dirname "$0")/.."
+-G="${GODOT:-C:/Users/costa/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64.exe}"
+-[[ -f "$G" ]] || G="C:/Users/costa/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64_console.exe"
++GDL="${USERPROFILE:-$HOME}"; GDL="${GDL//\\//}/Downloads/Godot_v4.7.2-stable_win64.exe"   # V70 PERSPATH: the machine's own home, no user name
++G="${GODOT:-$GDL/Godot_v4.7.2-stable_win64.exe}"
++[[ -f "$G" ]] || G="$GDL/Godot_v4.7.2-stable_win64_console.exe"
+ if [[ ! -d .godot/imported ]]; then
+   bash tools/v38_godot.sh shared M01-first-import --headless --import
+ fi
+diff --git a/tools/merge02/m02_net.sh b/tools/merge02/m02_net.sh
+index 91930a4a..cc9ecbc5 100644
+--- a/tools/merge02/m02_net.sh
++++ b/tools/merge02/m02_net.sh
+@@ -14,8 +14,9 @@
+ # `--m02-port` (a normal game start with --scenario=merge02_reach; client/app.gd calls M02Seat.prepare). REACH_NET_M02=off disables them.
+ set -uo pipefail
+ cd "$(dirname "$0")/../.."
+-G="${GODOT:-C:/Users/costa/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64.exe}"
+-[[ -f "$G" ]] || G="C:/Users/costa/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64_console.exe"
++GDL="${USERPROFILE:-$HOME}"; GDL="${GDL//\\//}/Downloads/Godot_v4.7.2-stable_win64.exe"   # V70 PERSPATH: the machine's own home, no user name
++G="${GODOT:-$GDL/Godot_v4.7.2-stable_win64.exe}"
++[[ -f "$G" ]] || G="$GDL/Godot_v4.7.2-stable_win64_console.exe"
+ QUIT=0; PORT=47202; SCEN=merge02_reach; PILOT=1; CMDR=1; HEADLESS=0
+ for a in "$@"; do
+   case "$a" in
+diff --git a/tools/merge02/m02_play.sh b/tools/merge02/m02_play.sh
+index 3110f4ee..2446bef4 100644
+--- a/tools/merge02/m02_play.sh
++++ b/tools/merge02/m02_play.sh
+@@ -11,8 +11,9 @@ set -uo pipefail
+ cd "$(dirname "$0")/../.."
+ SCEN="${M02_SCENARIO:-merge02_reach}"
+ PORT="${M02_PORT:-47202}"
+-G="${GODOT:-C:/Users/costa/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64.exe}"
+-[[ -f "$G" ]] || G="C:/Users/costa/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64_console.exe"
++GDL="${USERPROFILE:-$HOME}"; GDL="${GDL//\\//}/Downloads/Godot_v4.7.2-stable_win64.exe"   # V70 PERSPATH: the machine's own home, no user name
++G="${GODOT:-$GDL/Godot_v4.7.2-stable_win64.exe}"
++[[ -f "$G" ]] || G="$GDL/Godot_v4.7.2-stable_win64_console.exe"
+ opt="${1:-1}"
+ case "$opt" in
+   1) exec bash tools/merge02/m02_net.sh --scenario="$SCEN" --port="$PORT" ;;
+diff --git a/tools/names_v1/run_names_probe.ps1 b/tools/names_v1/run_names_probe.ps1
+index 8bd759f8..58e830b0 100644
+--- a/tools/names_v1/run_names_probe.ps1
++++ b/tools/names_v1/run_names_probe.ps1
+@@ -1,9 +1,9 @@
+ ## J-20261128-111 NAMES_V1 laptop runner (modelled on x_sync\tools\run_c1.ps1). Three arms of tests/v66names/probe_names.gd, one Godot at a time,
+ ## laptop_health.ps1 before each, RAM guard, Godot stopped by its own pid only. Logs: x_sync\runs\names_*.log / .out. Fiction: a video game.
+-## Run:  powershell -NoProfile -ExecutionPolicy Bypass -File "C:\Users\costa\Project Reach - Laptop\x_sync\source\tools\names_v1\run_names_probe.ps1"
+-$x="C:\Users\costa\Project Reach - Laptop\x_sync"; $src="$x\source"; $runs="$x\runs"
+-$godot="C:\Users\costa\Downloads\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64.exe"
+-$health="C:\Users\costa\OneDrive\Project Reach\Claude2\tools\laptop_health.ps1"
++## Run:  powershell -NoProfile -ExecutionPolicy Bypass -File "<game folder>\tools\names_v1\run_names_probe.ps1"   (V70 PERSPATH: paths come from this file's folder and the machine's own variables; set $env:GODOT to use another Godot)
++$src=(Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path; $x=Split-Path $src -Parent; $runs="$x\runs"
++$godot=$(if($env:GODOT){$env:GODOT}else{"$env:USERPROFILE\Downloads\Godot_v4.7.2-stable_win64.exe\Godot_v4.7.2-stable_win64.exe"})
++$od=$(if($env:OneDrive){$env:OneDrive}else{"$env:USERPROFILE\OneDrive"}); $health="$od\Project Reach\Claude2\tools\laptop_health.ps1"
+ $log="$runs\names_run_log.txt"
+ New-Item -ItemType Directory -Force $runs | Out-Null
+ function L($m){ "$((Get-Date).ToUniversalTime().ToString('HH:mm:ssZ')) $m" | Tee-Object -FilePath $log -Append }
+diff --git a/tools/v38_godot.sh b/tools/v38_godot.sh
+index c4e31fc2..797035e4 100644
+--- a/tools/v38_godot.sh
++++ b/tools/v38_godot.sh
+@@ -27,7 +27,8 @@
+ set -uo pipefail
+ export GODOT_LOCK_OWNER_PID=$$   # LOCK PATCH 13 Oct 2026: this process owns the holds it takes (liveness by pid)
+ cd "$(dirname "$0")/.."
+-GODOT="${GODOT:-C:/Users/costa/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64_console.exe}"
++GDL="${USERPROFILE:-$HOME}"; GDL="${GDL//\\//}/Downloads/Godot_v4.7.2-stable_win64.exe"   # V70 PERSPATH: the machine's own home, no user name
++GODOT="${GODOT:-$GDL/Godot_v4.7.2-stable_win64_console.exe}"
+ # The repo root is derived (source -> v38 -> Versions -> root), never hard-coded.
+ LOCKSH="$(cd ../../.. && pwd)/godot_lock.sh"
+ mode="${1:?mode: shared|exclusive}"; shift
+diff --git a/tools/v38_lockmodes.sh b/tools/v38_lockmodes.sh
+index 62979690..356e8f1f 100644
+--- a/tools/v38_lockmodes.sh
++++ b/tools/v38_lockmodes.sh
+@@ -48,7 +48,8 @@ set -uo pipefail
+ export GODOT_LOCK_OWNER_PID=$$   # LOCK PATCH 13 Oct 2026: every hold this gauge takes (also from its ( ) & subshells) is owned by the gauge, so the sweep never changes an arm
+ cd "$(dirname "$0")/.."
+ LOCKSH="$(cd ../../.. && pwd)/godot_lock.sh"
+-GODOT="${GODOT:-C:/Users/costa/Downloads/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64_console.exe}"
++GDL="${USERPROFILE:-$HOME}"; GDL="${GDL//\\//}/Downloads/Godot_v4.7.2-stable_win64.exe"   # V70 PERSPATH: the machine's own home, no user name
++GODOT="${GODOT:-$GDL/Godot_v4.7.2-stable_win64_console.exe}"
+ TMPD="$(mktemp -d)"
+ cleanup() { jobs -p | xargs -r kill 2>/dev/null; rm -rf "$TMPD"; }
+ trap cleanup EXIT
+diff --git a/tools/v70/batenv/batenv.py b/tools/v70/batenv/batenv.py
+index 35f99a5f..77999abf 100644
+--- a/tools/v70/batenv/batenv.py
++++ b/tools/v70/batenv/batenv.py
+@@ -102,6 +102,32 @@ READER_EXT = (".gd", ".cpp", ".h", ".py")
+ PREFIX = re.compile(r'"(REACH_[A-Z0-9_]*_)"')
+ 
+ 
++def strip_comments(text, fname):
++    """Code only: a name that is only in a comment ("env REACH_X=on|off" in a folded switch's header) is not a reader (D5)."""
++    mark = "//" if fname.endswith((".cpp", ".h")) else "#"
++    out = []
++    for ln in text.splitlines():
++        q = None
++        cut = len(ln)
++        i = 0
++        while i < len(ln):
++            c = ln[i]
++            if q:
++                if c == "\\":
++                    i += 2
++                    continue
++                if c == q:
++                    q = None
++            elif c in "\"'":
++                q = c
++            elif ln.startswith(mark, i):
++                cut = i
++                break
++            i += 1
++        out.append(ln[:cut])
++    return "\n".join(out)
++
++
+ def code_blob(tree):
+     """Every game source file of the tree (not tests, not tools, not .bak/.orig copies, not .git)."""
+     parts = []
+@@ -110,7 +136,7 @@ def code_blob(tree):
+         for f in files:
+             if f.endswith(READER_EXT):
+                 try:
+-                    parts.append(open(os.path.join(root, f), encoding="utf-8", errors="replace").read())
++                    parts.append(strip_comments(open(os.path.join(root, f), encoding="utf-8", errors="replace").read(), f))
+                 except OSError:
+                     pass
+     for root, dirs, files in os.walk(os.path.join(tree, "data")):   # data rows that name their switch ("flag": "<name>", e.g. ffx02.json): the loader reads REACH_ + it
+@@ -123,6 +149,14 @@ def code_blob(tree):
+     return "\n".join(parts)
+ 
+ 
++## Test-harness switches: a data/v70 flag that only tests read (by design, written in its data _comment). playsafe_gate wants their
++## PLAY_SAFE line (every ON v70 flag), so the line stays; the game never reads it (D5).
++TESTONLY = {
++    "REACH_COYOTEBOARD_V70": "data/v70/crv17b_c2.json _comment: TEST-HARNESS switch, read by tests/v70board and tests/v58 only",
++    "REACH_CRV16_DESERTROUTE": "data/v70/crv17.json: read only by tests/v58 test_reqvar/test_vehdmg/test_vehcrew through crv.gd on()",
++}
++
++
+ def dead_names(lst, blob, extra=()):
+     """List names nothing reads: not the literal env name, not the flag name as a quoted string (the loaders build "REACH_" + name.to_upper()),
+     and no quoted "REACH_<PREFIX>_" that composes it (e.g. deslight's REACH_DESLIGHT_<KEY>)."""
+@@ -131,7 +165,7 @@ def dead_names(lst, blob, extra=()):
+     out = []
+     for n in sorted(names):
+         low = n[len("REACH_"):].lower()
+-        if n in blob or ('"%s"' % low) in blob or re.search(r'"flag"\s*:\s*"%s"' % re.escape(low), blob) or any(n.startswith(p) for p in prefixes):
++        if n in TESTONLY or n in blob or ('"%s"' % low) in blob or re.search(r'"flag"\s*:\s*"%s"' % re.escape(low), blob) or any(n.startswith(p) for p in prefixes):
+             continue
+         out.append(n)
+     return out
+@@ -172,6 +206,7 @@ def selftest():
+         print("red as meant: a setting missing from the join bat")
+         dl = {"env": [["REACH_NOBODYREADS_V70", "off"]] + lst["env"], "roles": lst["roles"]}
+         assert "REACH_NOBODYREADS_V70" in dead_names(dl, 'OS.get_environment("REACH_NET_V67")'), "dead"
++        assert "REACH_NOBODYREADS_V70" in dead_names(dl, strip_comments('x = 1   # env REACH_NOBODYREADS_V70=on|off (folded)', "a.gd")), "comment"
+         assert "REACH_DESLIGHT_SUN_COLOR" not in dead_names({"env": [["REACH_DESLIGHT_SUN_COLOR", "1"]], "roles": {"host": {}, "join": {}}}, 'OS.get_environment("REACH_DESLIGHT_" + k.to_upper())'), "prefix"
+         print("red as meant: a list name that no code reads")
+         print("SELFTEST GREEN")
+diff --git a/tools/v70/batenv/play_env.json b/tools/v70/batenv/play_env.json
+index 8a065d9e..3ff69d5e 100644
+--- a/tools/v70/batenv/play_env.json
++++ b/tools/v70/batenv/play_env.json
+@@ -109,10 +109,6 @@
+    "REACH_COVLIGHT_V66",
+    "on"
+   ],
+-  [
+-   "REACH_CPFOLLOW_V66",
+-   "on"
+-  ],
+   [
+    "REACH_CPPSOLDIER_V66",
+    "on"
+@@ -157,18 +153,10 @@
+    "REACH_CRASHROCKWARM_V66",
+    "on"
+   ],
+-  [
+-   "REACH_CRASHSITE_V66",
+-   "on"
+-  ],
+   [
+    "REACH_CRASHWARM_V66",
+    "on"
+   ],
+-  [
+-   "REACH_DEATHCAM_V66",
+-   "on"
+-  ],
+   [
+    "REACH_DEATHCLIPS_V66",
+    "on"
+@@ -233,10 +221,6 @@
+    "REACH_DOORGUN_V66",
+    "on"
+   ],
+-  [
+-   "REACH_EDGERESET_V66",
+-   "on"
+-  ],
+   [
+    "REACH_ELEPHANTAA_V66",
+    "on"
+@@ -253,10 +237,6 @@
+    "REACH_ELEPHANTDROP_V66",
+    "off"
+   ],
+-  [
+-   "REACH_ELEPHANTSOLID_V66",
+-   "on"
+-  ],
+   [
+    "REACH_ELEPHANTSPAWN_V66",
+    "on"
+@@ -273,10 +253,6 @@
+    "REACH_EXITLATCH_V66",
+    "on"
+   ],
+-  [
+-   "REACH_FARGROUND_V66",
+-   "on"
+-  ],
+   [
+    "REACH_GHOSTFIX_V66",
+    "on"
+@@ -285,10 +261,6 @@
+    "REACH_GUNCACHE_V66",
+    "on"
+   ],
+-  [
+-   "REACH_HEALTHPOP_V66",
+-   "on"
+-  ],
+   [
+    "REACH_HIGHBORN7_V66",
+    "on"
+@@ -341,10 +313,6 @@
+    "REACH_MANUALINTERP_V66",
+    "on"
+   ],
+-  [
+-   "REACH_MAPTELEPORT_V66",
+-   "on"
+-  ],
+   [
+    "REACH_MOVMERGE_V66",
+    "on"
+@@ -353,10 +321,6 @@
+    "REACH_NAMES_V1",
+    "on"
+   ],
+-  [
+-   "REACH_PARKSETTLE_V66",
+-   "on"
+-  ],
+   [
+    "REACH_PELCRAB_V66",
+    "on"
+@@ -373,10 +337,6 @@
+    "REACH_PRELOAD_V66",
+    "on"
+   ],
+-  [
+-   "REACH_RADARRIDERS_V66",
+-   "on"
+-  ],
+   [
+    "REACH_RAMFEEL_V66",
+    "on"
+@@ -385,10 +345,6 @@
+    "REACH_RAMGATE_V66",
+    "on"
+   ],
+-  [
+-   "REACH_RAMKILL_V66",
+-   "on"
+-  ],
+   [
+    "REACH_RECOILSUSP_V66",
+    "on"
+@@ -397,10 +353,6 @@
+    "REACH_ROCKCELL_V66",
+    "on"
+   ],
+-  [
+-   "REACH_SABREENTRY_V66",
+-   "on"
+-  ],
+   [
+    "REACH_SETTLE_V66",
+    "on"
+@@ -421,10 +373,6 @@
+    "REACH_SOLDIERCLOCK30_V66",
+    "on"
+   ],
+-  [
+-   "REACH_SPARTANJUMP_V66",
+-   "on"
+-  ],
+   [
+    "REACH_SPBPAINT_V66",
+    "on"
+@@ -449,10 +397,6 @@
+    "REACH_TRACKSND_V66",
+    "on"
+   ],
+-  [
+-   "REACH_TWINSALVO_V66",
+-   "on"
+-  ],
+   [
+    "REACH_VEHSWEEP_CLIPS_V66",
+    "on"
+@@ -533,18 +477,6 @@
+    "REACH_WFXWARM_V66",
+    "on"
+   ],
+-  [
+-   "REACH_WHEELCAMBER_V66",
+-   "on"
+-  ],
+-  [
+-   "REACH_WRAITHFX_V66",
+-   "on"
+-  ],
+-  [
+-   "REACH_WRAITHSHOT_V66",
+-   "on"
+-  ],
+   [
+    "REACH_ANVIL_LAYOUT_V66",
+    "on"
+@@ -749,10 +681,6 @@
+    "REACH_RIDGEFIX_V68",
+    "on"
+   ],
+-  [
+-   "REACH_CRUSHCOVER_V68",
+-   "on"
+-  ],
+   [
+    "REACH_AMALAIR_V68",
+    "on"
+@@ -869,10 +797,6 @@
+    "REACH_BLASTWALL_V68",
+    "on"
+   ],
+-  [
+-   "REACH_HOVERWEIGHT_V69",
+-   "on"
+-  ],
+   [
+    "REACH_BAYEXIT_V69",
+    "on"
+@@ -885,10 +809,6 @@
+    "REACH_LABELFIX_V68",
+    "on"
+   ],
+-  [
+-   "REACH_SPREADPAIRS_V68",
+-   "on"
+-  ],
+   [
+    "REACH_HEARNATIVE_V68",
+    "on"
+diff --git a/tools/v70/c1rows/c1rows.py b/tools/v70/c1rows/c1rows.py
+new file mode 100644
+index 00000000..4c607850
+--- /dev/null
++++ b/tools/v70/c1rows/c1rows.py
+@@ -0,0 +1,340 @@
++#!/usr/bin/env python3
++"""C1ROWS (refill 14 D1, 14 Dec 2026): every PC/laptop row left in CRV17C/QUEUE_NEXT/C1_REDTABLE as one command. Fiction: a video game.
++Tooling only; it runs the gauges that already exist in the tree and changes nothing in the game.
++
++  python -I tools/v70/c1rows/c1rows.py list                  every row: who runs it, steps, what is still by hand or Costa's
++  python -I tools/v70/c1rows/c1rows.py <ROW> [<ROW> ...]      run those rows (ids as in REDTABLE.md / X7 PC_ROWS_TUE: A1 B6 N1 ...)
++  python -I tools/v70/c1rows/c1rows.py all [--who=PC|LAP]     every runnable row (PAIR / COSTA / CLAUDE1 rows are listed, not run)
++  options: --dry (print the commands only)  --bat=<PLAY_SAFE.bat> (A2; default the first PLAY_SAFE*.bat in the tree root)
++           --godot=<exe> (else env GODOT, else Godot_v4.7.2-stable_win64_console.exe / _linux.x86_64 in the tree, bin/ or one folder up)
++
++Each step prints   C1STEP <row> <arm> PASS|FAIL rc=<n> (<why>)  log logs/c1rows/<row>_<k>_<arm>.log
++each row prints    C1ROW <row> PASS|FAIL|READOUT|NEEDS-COSTA|BY-HAND (<n>/<m> steps) [by hand: ...]
++Exit 0 when no run row FAILs. A red arm is a step that must FAIL (rc != 0 or its pass line absent): it PASSES when the gauge bites.
++Windowed steps: on Windows just a window; on Linux xvfb-run + --rendering-driver opengl3. Bash steps use Git Bash on Windows.
++Red control of this tool: C1ROWS_SELFTEST=1 python -I tools/v70/c1rows/c1rows.py selftest  (a planted always-fail gauge must read FAIL).
++"""
++import glob, hashlib, os, re, shutil, subprocess, sys, time
++
++TREE = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
++WIN = os.name == "nt"
++SJ = "tools/buildloop/bats_lan/SURVIVAL_JOIN.bat"
++
++def G(script, *args, env=None, red=False, want=None, dont=None, win=False, ff=None, t=1800, arm="on", grab=None, audio=False, meas=False):
++    return dict(kind="godot", script=script, args=list(args), env=env or {}, red=red, want=want, dont=dont, win=win, ff=ff, t=t,
++                arm=arm, grab=grab, audio=audio, meas=meas)
++
++def SH(script, *args, env=None, red=False, want=None, t=3600, arm="on", grab=None):
++    return dict(kind="bash", script=script, args=list(args), env=env or {}, red=red, want=want, dont=None, t=t, arm=arm, grab=grab)
++
++def PY(script, *args, env=None, red=False, want=None, t=3600, arm="on"):
++    return dict(kind="py", script=script, args=list(args), env=env or {}, red=red, want=want, dont=None, t=t, arm=arm, grab=None)
++
++def SHA(path, prefix, arm="sha"):
++    return dict(kind="sha", path=path, prefix=prefix, arm=arm, red=False)
++
++# who: PC | LAP | PAIR (PC host + laptop joiner, people playing) | COSTA (his look/word) | CLAUDE1 (a verdict, no run)
++ROWS = {
++ "A1": dict(who="PC", what="Golden 6/6 on the stack", steps=[PY("tests/golden/run_golden.py", "check", t=5400)],
++            hand="boot_world moves only for the re-records the stack names (NOSPIRIT, stallpair flight_tape, bfland gear ray)"),
++ "A2": dict(who="PC", what="Rule gates (swreg, dupkeys, PLAY_SAFE, warnscan, approved sounds, test honesty)", steps=[
++            PY("tools/v70/swreg/swreg.py", "check", "{TREE}", arm="swreg"),
++            PY("tools/v70/swreg/swreg.py", "selftest", arm="swreg_selftest"),
++            PY("tools/v70/dupkeys/dupkeys.py", "check", "{TREE}", arm="dupkeys"),
++            PY("tools/v70/dupkeys/dupkeys.py", "selftest", arm="dupkeys_selftest"),
++            PY("tools/v70/cut/playsafe_gate.py", "{TREE}", "{BAT}", "--dataonly", "hitfill_v70", arm="playsafe", want=r"PLAYSAFE RESULT GREEN"),
++            PY("tools/v70/warnscan/warnscan.py", "gate", "{GODOT}", "{TREE}", arm="warnscan"),
++            PY("tools/rules/v70_sound_approved.py", "--tree", "{TREE}", arm="sound_tree"),
++            PY("tools/rules/v70_sound_approved.py", "--selftest", "{TREE}", arm="sound_selftest"),
++            PY("tests/v70testskip/lint_skip.py", "tests", arm="testskip")]),
++ "A3": dict(who="PC", what="C++ DLL pair + sight gate (copy CRV17B/DLL into bin first, SHA256.txt)", steps=[
++            PY("tools/v70/nativestamp/native_stamp.py", "check", "{TREE}", arm="nativestamp"),
++            G("tests/v70poseguard/poseguard.gd", arm="poseguard", want=r"POSEGUARD RESULT PASS"),
++            G("tests/v70sightcast/sightcast_gauge.gd", arm="sightcast", want=r"SIGHTCAST-GAUGE PASS"),
++            SH("tests/v70sightgate/run.sh", "{GODOT}", arm="sightgate")]),
++ "B1": dict(who="PC", what="AAR close: riders leave a ride that lost its driver (aarexit_v70)", steps=[
++            G("tests/v70aarexit/g_aarexit.gd", arm="aarexit", want=r"AAREXIT RESULT PASS"),
++            G("tests/v70aarexit/g_aarexit.gd", "off", arm="aarexit_red_off", red=True),
++            G("tests/v68aaridge/probe_aaridge.gd", env={"REACH_AAR_RIDE_ROWS": "on"}, arm="aaridge", want=r"AAR-CLOSE: PASS", ff=60, t=3600),
++            G("tests/v68aaridge/probe_aaridge.gd", env={"REACH_AAR_RIDE_ROWS": "on", "AAR_CLOSE_RED": "trapped"}, arm="aaridge_red_trapped", red=True, ff=60, t=3600)],
++            hand="send back the 'fates' / 'lost its driver' lines from logs/c1rows/B1_*aaridge.log"),
++ "B2": dict(who="PC", what="Bastion trio on Rim heights", steps=[
++            G("tests/v70bastion/g_bastion.gd", env={"BASTION_PART": p}, arm=p, want=r"BASTION RESULT PASS", t=2400) for p in ("drive", "nav", "aa")] + [
++            G("tests/v70bastion/g_bastion.gd", env={"BASTION_PART": "nav", "BASTION_N2_BUYPOSE": "1"}, arm="red_n2_buypose", red=True, t=2400)]),
++ "B3": dict(who="PC", what="Respawnauth pair (CHEAT/REALFALL/HOSTKILL), desert heights present", steps=[
++            SH("tests/v70respawnauth/run_pair.sh", arm="pair"),
++            SH("tests/v70respawnauth/run_pair.sh", "off", arm="red_off", red=True),
++            SH("tests/v70respawnauth/run_pair.sh", env={"REACH_RESPAWNAUTH_RIG": "old"}, arm="ctl_rig_old", red=True)]),
++ "B5": dict(who="PC", what="Seraph lift-off and landing (bfland, i71)", steps=[
++            G("tests/v66bfflight/probe_seraph.gd", "--craft=seraph", env={"REACH_BFLAND_TERRAIN_V66": "on"}, ff=60, arm="seraph", want=r"landing_solution ok"),
++            G("tests/v66bfflight/probe_seraph.gd", "--craft=seraph", env={"REACH_BFLAND_V70": "off"}, ff=60, arm="red_bfland_off", red=True, want=r"landing_solution ok")],
++            hand="one hand landing on the pad and one on a dune slope under 25 deg"),
++ "B6": dict(who="PC", what="Pelican dark (i93) + checker textures (i94)", steps=[
++            SHA("assets/official/UNSC/craft/pelican_d77/air01_r4/D77_Pelican_AIR01_R4.glb", "7fdb73af"),
++            G("tests/v67pel93/probe_pel93.gd", arm="pel93", want=r"PEL93: PASS"),
++            G("tests/v67pel93/probe_pel93.gd", env={"REACH_PELSITEPAINT_V66": "off"}, arm="red_pelsitepaint_off", red=True)],
++            hand="python tools\\apply93.py <root> <pkg> --dry must say 'already' for every file (needs the pkg path on the PC)"),
++ "B7": dict(who="PC", what="Moth flight gauge (lightcap + zkeepsink)", steps=[
++            G("tests/v68moth/gauge_moth.gd", "--craft=banshee", "--hz=60,30", arm="moth", want=r"MOTHFLY: PASS", t=2400),
++            G("tests/v68moth/gauge_moth.gd", "--craft=banshee", "--hz=60", env={"REACH_LIGHTCAP_V70": "off"}, arm="red_lightcap_off", red=True, t=2400),
++            G("tests/v68moth/gauge_moth.gd", "--craft=banshee", "--hz=60", env={"REACH_ZKEEPSINK_V70": "off"}, arm="red_zkeepsink_off", red=True, t=2400)]),
++ "B8": dict(who="PC", what="Stallpair flown rows (Trebuchet top 150 / Ballista 180, stall 40)", steps=[
++            G("tests/v69stallflight/ri_stallflight.gd", "--row=" + r, win=True, audio=True, arm=r, t=2400) for r in ("sf_fly", "sf_engine", "sf_handover")],
++            hand="Ballista hover->flight with Shift (235), Trebuchet HEAVY PUSH to 32 m/s; re-record flight_tape golden"),
++ "B9": dict(who="PC", what="Gear damage rows (apply Q14R7/W6 geardmg_v67_ON_on_cdd5b0f4_HELD.diff first)", steps=[
++            G("tests/v67gear/gear_core.gd", env={"REACH_GEARDMG_V67": "on"}, arm="core", want=r"GEAR-CORE PASS", t=2400),
++            G("tests/v67gear/gear_core.gd", env={"REACH_GEARDMG_V67": "on", "GEAR_CORE_CONTROL": "nozone"}, arm="red_nozone", red=True, t=2400)],
++            hand="gear_pair.gd host + joiner (two processes, GEAR_NET_CONTROL reds) as in its header"),
++ "B14": dict(who="PC", what="Storm queue stand-down (stormq_v70, i140)", steps=[
++            G("tests/v70stormq/stormq.gd", arm="stormq", want=r"STORMQ: PASS"),
++            G("tests/v70stormq/stormq.gd", env={"REACH_STORMQ_V70": "off"}, arm="red_off", red=True)],
++            hand="survival to 20:00 with troops alive: 'ENDLESS stand-down: D ...' line"),
++ "B18": dict(who="PC", what="Sound playlog, 10 min survival (approved sounds only)", steps=[
++            G("tests/v70approvedsnd/g_playlog.gd", "--secs=600", win=True, audio=True, ff=60, arm="playlog", t=3600)]),
++ "C1": dict(who="PC", what="AIBUDGET 100 + 200 (EXCLUSIVE, quiet PC) + the V70 arms + bound/hitlod", steps=[
++            SH("tests/v63/aibudget/run.sh", "--arm=on", "--ns=100 200", "--batch=c1_on_%d" % i, arm="on_%d" % i, t=5400) for i in (1, 2, 3)] + [
++            SH("tests/v63/aibudget/run.sh", "--arm=on", "--ns=100", "--batch=c1_" + n.lower(), env=e, arm=n, t=3600) for n, e in (
++                ("SQUAD_OFF", {"REACH_SQUADBRAIN_V66": "off", "REACH_SQUADDECIDE_V66": "off"}),
++                ("AIGREN_OFF", {"REACH_AIGREN_V70": "off"}), ("AIFIREMOVE_OFF", {"REACH_AIFIREMOVE_V70": "off"}),
++("NEARMISS_FRIENDREACT_OFF", {"REACH_NEARMISS_V70": "off", "REACH_FRIENDREACT_V70": "off"}),
++                ("BOUND_ON", {"REACH_BOUND_V64": "on"}), ("HITLOD_ON", {"REACH_HITLOD_V66": "on", "REACH_BRAINTHREADS_V66": "on"}))],
++            hand="hitfill_v70 is data-only: its arm = flip data/v70/hitfill.json false on a scratch copy and rerun --ns=100; each V70 arm within 0.5 ms of the ON runs (tables in logs/aibudget_c1_*_table.txt); hitlod result goes to Costa (A/B/C)"),
++ "C2": dict(who="PC", what="Survadmit (MON_3): gauge + host frame row", steps=[
++            G("tests/v70survadmit/survadmit.gd", "--force-on", arm="survadmit", want=r"SURVADMIT RESULT PASS"),
++            G("tests/v70survadmit/survadmit.gd", "--control=off", arm="red_off", red=True)],
++            hand="survival host to 15:30, REACH_SURVADMIT_V70=on vs off: fps p50/p99 + peak live (decides ON 15 Dec)"),
++ "C5": dict(who="PC", what="DRAWMERGE_4 readout: citylod, vehcard, vehlot, vehparts each on vs off (pck walk is the official one)", steps=[
++            G("tests/v66desert/perf_game.gd", "--secs=60", win=True, env={"REACH_%s_V66" % s.upper(): v}, arm="%s_%s" % (s, v), t=1200,
++              grab=r"(?i)draw[^0-9]*([0-9]+)") for s in ("citylod", "vehcard", "vehlot", "vehparts") for v in ("off", "on")],
++            judge="readout", hand="ON the ones that save draws with no frame loss; the rest removed 16 Dec"),
++ "C6": dict(who="PC", what="DESTICK30 readout: 30 Hz soldier tick vs 60, ABAB", steps=[
++            G("tests/v66desert/perf_game.gd", "--secs=60", win=True, env={"REACH_DESTICK30_V66": v}, arm="destick30_%s_%d" % (v, i), t=1200,
++              grab=r"(?i)frame[^0-9]*([0-9.]+) *ms") for i in (1, 2) for v in ("off", "on")],
++            judge="readout", hand="ON only if the frame wins and GAIT holds; else removed 16 Dec"),
++ "C16": dict(who="PC", what="Q27 timing leftovers: i132 hook rows, tacmap shader (i135)", steps=[
++            SH("tests/v70i132bench/rows.sh", "{GODOT}", "100", "60", arm="i132_rows", t=3600),
++            G("tests/v70tacmap/shader_bench.gd", "--n=240", "--rings=16", win=True, arm="tacmap_shader", t=1200)],
++            judge="readout", hand="snapchunk send ms, joiner-hit, bastion frame, packsign boot: as Q27 B5, B10-B13, B15"),
++ "E6": dict(who="PC", what="tacmapreal splat in the real desert (M key)", steps=[
++            G("tests/v69tacmapreal/ri_tacmapreal.gd", win=True, env={"REACH_RIDGEFIX_V68": "on", "REACH_TACMAPREAL_V69": "on"}, arm="tacmapreal",
++              want=r"TACMAPREAL-RI-ALL PASS", t=1800)]),
++ "L1": dict(who="LAP", what="n18 storm spike count, ABAB (stormwarm ON in both arms)", steps=[
++            G("tests/v70n18/n18_switch.gd", "--expect=on", env={"REACH_N18_V70": "on"}, arm="switch", want=r"N18-SWITCH .*PASS"),
++            G("tests/v70n18/n18_switch.gd", "--expect=on", env={"REACH_N18_V70": "off"}, arm="red_switch_off", red=True)] + [
++            G("tests/v70stormwarm/ri_stormwarm.gd", win=True, env={"REACH_N18_V70": v, "REACH_STORMWARM_V70": "on"}, arm="storm_%s_%d" % (v, i),
++              grab=r"frames_over_50 ([0-9]+)", t=900, meas=True) for i in (1, 2) for v in ("on", "off")],
++            judge="n18", hand="PASS -> land Q14R7/W6 n18_v70_ON diff the same day; FAIL -> remove the arm Wed 16 Dec"),
++ "L2": dict(who="LAP", what="poolwarm wiring + Vulkan compile count", steps=[
++            G("tests/v70poolwarm/g_poolwarm.gd", env={"REACH_POOLWARM_V70": "on"}, arm="poolwarm", want=r"POOLWARM PASS"),
++            G("tests/v70poolwarm/g_poolwarm.gd", env={"REACH_POOLWARM_V70": "off"}, arm="red_off", red=True)],
++            hand="CRV17B/10 README step 2: probe_ship_death windowed ON vs OFF, A19 LONG frame at first arrival, WFXWARM ON-OFF under 300 ms"),
++ "L3": dict(who="PC", what="PACKSIGN after the first reach_build cut that ships raw_bundle.pck.sha256", steps=[
++            G("tests/v70packsign/ri_packsign.gd", env={"PS_ROW": r, "REACH_PACKSIGN_V70": "on"}, arm=r, want=r"PACKSIGN %s PASS" % r.upper())
++            for r in ("pinok", "forged", "sidecar")], hand="then land Q14R7/W6 packsign ON diff"),
++ "N1": dict(who="PC", what="x-netquit: host quits LAN survival 3 times, exit 0 (apply C1_netquit_gauge diff first)", steps=[
++            SH("tests/v70netquit/nq.sh", "c1", "3", arm="netquit", want=r"NETQUIT c1 PASS clean 3/3")],
++            hand="red (scratch copy only): git apply tests/v70netquit/red_noclear.patch -> crash 0xC0000005; git apply -R after"),
++ "N2": dict(who="PC", what="i107 Drawbridge roof missiles (chingunner_v70), real Marine + E2 art", steps=[
++            G("tests/v70chingun/probe_cg.gd", ff=60, arm="probe_cg", want=r"CGPROBE: PASS"),
++            G("tests/v70chingun/probe_cg.gd", ff=60, env={"REACH_CHINGUNNER_CONTROL": "pilotgun"}, arm="red_pilotgun", red=True)]),
++ "N3": dict(who="PC", what="Badger R10 glbs + seat view + tank gunner view (i115)", steps=[
++            SHA("assets/official/UNSC/vehicles/badger_r10_2026-12-08/SP42_Badger_R10_retract.glb", "f7110220", arm="glb_r10"),
++            G("tests/cobralock/probe_cobra.gd", "--view=seat", win=True, arm="cobra_seat", t=1200),
++            G("tests/cobralock/probe_cobra.gd", "--view=seat", "--control=unbind", win=True, arm="red_unbind", red=True, t=1200),
++            G("tests/cobralock/probe_cobra.gd", "--view=seat", win=True, env={"REACH_BADGER_R9_V68": "off"}, arm="putback_r5", t=1200)],
++            hand="first copy the 5 glbs from sync to_claude1/CRV17C/library/BADGER_R10/models/ into assets/official/UNSC/vehicles/badger_r10_2026-12-08/ "
++                 "and let Godot import (glb_r10 checks one sha); one look at the lock clip (lock 3.0 s); i115 Badger: on a scratch copy move cobra from "
++                 "ids_pending to ids in data/v70/tankfp.json, run probe_bisoncam.gd with TANKCAM_VEH=cobra, all PASS -> land that data line"),
++ "N4": dict(who="PC", what="i109 Crossbow feel (optional)", steps=[],
++            hand="hover the Crossbow ~2 km out over the Rim, brush slopes: no climb or bounce; hold Space on the pad: steady spool"),
++ "N5": dict(who="CLAUDE1", what="a-redo6 rim tunnels: name the verdict or drop it", steps=[], hand="no run; a word on record"),
++ "D1-D7": dict(who="PAIR", what="LAN play rows (PLAY_SAFE A/B, seats, respawn, 45+ vehicles, Marines, Bastion rider, rejoin crew)", steps=[],
++            hand="X7 D1-D7 / Q27 C1-C12: PC host + laptop joiner, people playing; B21 netpair run_all.sh is the scripted part"),
++ "COSTA": dict(who="COSTA", what="Costa's word or look", steps=[],
++            hand="E1 Crossbow swap look, E2 Drawbridge R4b look, E3 Trebuchet FX look, E4 Elephantdrop wall line, E8 listen rows (6 sound picks), "
++                 "drbc12 host-check, removal list (attack_land, fire_lanes, flak, flux_charge, orbital_slots), hitlod A/B/C after C1, "
++                 "tracker A (a-astraq, a-drb01, n-hitbox, w-pborder, pc-hf01b, x-tan, c1-sq2/sq3, x3-*, b-spirecheck), a-f2/a-ff/a-dmg re-date or cut"),
++}
++
++def find_godot(opt):
++    if opt:
++        return opt
++    if os.environ.get("GODOT"):
++        return os.environ["GODOT"]
++    names = ["Godot_v4.7.2-stable_win64_console.exe", "Godot_v4.7.2-stable_win64.exe"] if WIN else ["Godot_v4.7.2-stable_linux.x86_64", "godot"]
++    for d in (TREE, os.path.join(TREE, "bin"), os.path.dirname(TREE)):
++        for n in names:
++            if os.path.isfile(os.path.join(d, n)):
++                return os.path.join(d, n)
++    for n in names:
++        if shutil.which(n):
++            return shutil.which(n)
++    return names[0]
++
++def find_bash():
++    b = shutil.which("bash")
++    if b:
++        return b
++    for p in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files (x86)\Git\bin\bash.exe"):
++        if os.path.isfile(p):
++            return p
++    return "bash"
++
++def bat_env(path):
++    out = {}
++    p = os.path.join(TREE, path)
++    if os.path.isfile(p):
++        for line in open(p, encoding="utf-8", errors="replace"):
++            m = re.match(r'^set "?(REACH_[A-Z0-9_]+)=([^"\r\n]*)"?\s*$', line.strip())
++            if m:
++                out[m.group(1)] = m.group(2)
++    return out
++
++def subst(a, ctx):
++    return a.replace("{TREE}", TREE).replace("{GODOT}", ctx["godot"]).replace("{BAT}", ctx["bat"])
++
++def command(st, ctx):
++    if st["kind"] == "godot":
++        cmd = [ctx["godot"]]
++        if not st["win"]:
++            cmd.append("--headless")
++        elif not WIN:
++            cmd = ["xvfb-run", "-a", "-s", "-screen 0 1280x720x24", ctx["godot"], "--rendering-driver", "opengl3"]
++        if st.get("audio"):
++            cmd += ["--audio-driver", "Dummy"]
++        if st.get("ff"):
++            cmd += ["--fixed-fps", str(st["ff"])]
++        cmd += ["--path", TREE, "--script", "res://" + st["script"]]
++        if st["args"]:
++            cmd += ["--"] + [subst(a, ctx) for a in st["args"]]
++        return cmd
++    if st["kind"] == "bash":
++        return [find_bash(), os.path.join(TREE, st["script"])] + [subst(a, ctx) for a in st["args"]]
++    if st["kind"] == "py":
++        return [sys.executable, "-I", os.path.join(TREE, st["script"])] + [subst(a, ctx) for a in st["args"]]
++    return None
++
++def run_step(rid, k, st, ctx):
++    arm = st["arm"]
++    if st["kind"] == "sha":
++        p = os.path.join(TREE, st["path"])
++        if not os.path.isfile(p):
++            return False, "missing %s" % st["path"], None
++        h = hashlib.sha256(open(p, "rb").read()).hexdigest()
++        ok = h.startswith(st["prefix"])
++        return ok, "sha %s (want %s...)" % (h[:12], st["prefix"] or "any"), None
++    cmd = command(st, ctx)
++    env = dict(os.environ)
++    for kk in list(env):   # no leaked switch env from the shell: each step sets exactly its own (X7 rule)
++        if kk.startswith("REACH_") and kk.endswith("_CONTROL"):
++            env.pop(kk)
++    env["GODOT"] = ctx["godot"]
++    env.setdefault("REACH_NOGRAB", "1")
++    env.update(st["env"])
++    if ctx["dry"]:
++        print("C1DRY %s %s: %s %s" % (rid, arm, " ".join("%s=%s" % kv for kv in st["env"].items()), " ".join('"%s"' % c if " " in c else c for c in cmd)))
++        return True, "dry", None
++    os.makedirs(os.path.join(TREE, "logs", "c1rows"), exist_ok=True)
++    log = os.path.join(TREE, "logs", "c1rows", "%s_%d_%s.log" % (rid, k, arm))
++    t0 = time.time()
++    try:
++        with open(log, "w", encoding="utf-8", errors="replace") as f:
++            rc = subprocess.run(cmd, cwd=TREE, env=env, stdout=f, stderr=subprocess.STDOUT, timeout=st["t"]).returncode
++    except subprocess.TimeoutExpired:
++        rc = "timeout"
++    except FileNotFoundError as e:
++        rc = "nobinary"
++        open(log, "a").write("\nC1ROWS: %s\n" % e)
++    text = open(log, encoding="utf-8", errors="replace").read()
++    seen = bool(re.search(st["want"], text)) if st.get("want") else None
++    green = rc == 0 and (seen is not False)
++    if st.get("meas"):   # a measuring arm: its own verdict is not the row's; it must run and print the number
++        green = rc not in ("timeout", "nobinary") and bool(st.get("grab") and re.search(st["grab"], text))
++    if st.get("dont") and re.search(st["dont"], text):
++        green = False
++    got = None
++    if st.get("grab"):
++        got = [m.group(1) for m in re.finditer(st["grab"], text)]
++    ok = (not green) if st["red"] else green
++    if st["red"] and rc in ("timeout", "nobinary"):
++        ok = False   # a red that never ran proves nothing
++    why = "rc=%s%s%s %.0f s%s" % (rc, "" if seen is None else (" pass-line seen" if seen else " pass-line absent"),
++                                 " (red arm: must fail)" if st["red"] else "", time.time() - t0, (" grab %s" % ",".join(got[-3:])) if got else "")
++    return ok, why, got
++
++def judge(rid, row, grabs):
++    if row.get("judge") == "n18":
++        on = sum(int(v[-1]) for a, v in grabs.items() if v and "_on_" in a)
++        off = sum(int(v[-1]) for a, v in grabs.items() if v and "_off_" in a)
++        return on <= off, "frames over 50 ms: n18 on %d vs off %d (want on <= off)" % (on, off)
++    return None, ""
++
++def run_row(rid, ctx):
++    row = ROWS[rid]
++    if not row["steps"]:
++        tag = "NEEDS-COSTA" if row["who"] == "COSTA" else "BY-HAND"
++        print("C1ROW %s %s (%s, %s): %s" % (rid, tag, row["who"], row["what"], row.get("hand", "")))
++        return None
++    n_ok, grabs = 0, {}
++    for k, st in enumerate(row["steps"], 1):
++        ok, why, got = run_step(rid, k, st, ctx)
++        grabs[st["arm"]] = got
++        n_ok += ok
++        print("C1STEP %s %s %s %s  log logs/c1rows/%s_%d_%s.log" % (rid, st["arm"], "PASS" if ok else "FAIL", why, rid, k, st["arm"]))
++        sys.stdout.flush()
++    m = len(row["steps"])
++    ok = n_ok == m
++    jv, jwhy = judge(rid, row, grabs)
++    if jv is not None:
++        ok = ok and jv
++    verdict = "PASS" if ok else "FAIL"
++    if row.get("judge") == "readout" and n_ok == m:
++        verdict = "READOUT"
++    if ctx["dry"]:
++        verdict = "DRY"
++    print("C1ROW %s %s (%d/%d steps)%s%s" % (rid, verdict, n_ok, m, (" " + jwhy) if jwhy else "",
++                                           (" | by hand: " + row["hand"]) if row.get("hand") else ""))
++    return verdict != "FAIL"
++
++def selftest(ctx):
++    d = os.path.join(TREE, "tests", "_c1rows_red")
++    os.makedirs(d, exist_ok=True)
++    open(os.path.join(d, "red.gd"), "w").write('extends SceneTree\nfunc _initialize() -> void:\n\tprint("PLANT PASS")\n\tquit(1)\n')
++    ROWS["_RED"] = dict(who="PC", what="planted always-fail gauge", steps=[G("tests/_c1rows_red/red.gd", want=r"PLANT PASS", arm="plant")])
++    ROWS["_REDARM"] = dict(who="PC", what="planted red arm that does not bite", steps=[
++        dict(kind="py", script="tools/v70/c1rows/c1rows.py", args=["list"], env={}, red=True, want=None, dont=None, t=60, arm="nobite", grab=None)])
++    a = run_row("_RED", ctx)
++    b = run_row("_REDARM", ctx)
++    shutil.rmtree(d, ignore_errors=True)
++    ok = a is False and b is False
++    print("C1ROWS SELFTEST %s (planted fail -> %s, red arm that does not bite -> %s)" % ("PASS" if ok else "FAIL", a, b))
++    return 0 if ok else 1
++
++def main(a):
++    opts = {x.split("=", 1)[0]: (x.split("=", 1)[1] if "=" in x else "1") for x in a if x.startswith("--")}
++    ids = [x for x in a if not x.startswith("--")]
++    bats = sorted(glob.glob(os.path.join(TREE, "PLAY_SAFE*.bat")))
++    ctx = dict(godot=find_godot(opts.get("--godot")), bat=opts.get("--bat") or (bats[0] if bats else os.path.join(TREE, "PLAY_SAFE.bat")),
++               dry="--dry" in opts)
++    if not ids or ids == ["list"]:
++        for rid, row in ROWS.items():
++            print("%-6s %-7s %2d steps  %s%s" % (rid, row["who"], len(row["steps"]), row["what"], ("  | by hand: " + row["hand"]) if row.get("hand") else ""))
++        return 0
++    if ids == ["selftest"]:
++        return selftest(ctx)
++    if ids == ["all"]:
++        who = opts.get("--who")
++        ids = [r for r, row in ROWS.items() if row["steps"] and row["who"] in ("PC", "LAP") and (who is None or row["who"] == who)]
++    bad = [r for r in ids if r not in ROWS]
++    if bad:
++        print("C1ROWS unknown row(s): %s (see: list)" % " ".join(bad))
++        return 2
++    print("C1ROWS tree %s godot %s bat %s" % (TREE, ctx["godot"], ctx["bat"]))
++    res = [run_row(r, ctx) for r in ids]
++    fails = [r for r, v in zip(ids, res) if v is False]
++    print("C1ROWS RESULT %s (%d rows run, %d FAIL%s)" % ("FAIL" if fails else "PASS", sum(v is not None for v in res), len(fails),
++                                                     (": " + " ".join(fails)) if fails else ""))
++    return 1 if fails else 0
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+diff --git a/tools/v70/nativestamp/native_stamp.py b/tools/v70/nativestamp/native_stamp.py
+index 1f7ebe9d..656122be 100644
+--- a/tools/v70/nativestamp/native_stamp.py
++++ b/tools/v70/nativestamp/native_stamp.py
+@@ -12,6 +12,12 @@ native/NATIVE_STAMP.json now records, per library, the sha256 of its source (src
+           - a stamped binary is missing from bin/ (--allow-missing turns that into a note: cloud trees have no DLLs).
+         GREEN (exit 0) otherwise. One line per library: NATIVESTAMP <lib> GREEN|RED <why>.
+   python -I tools/v70/nativestamp/native_stamp.py stamp  <game dir> <lib> <binary>...   after a build: record the source sha + these binaries
++  python -I tools/v70/nativestamp/native_stamp.py stamp  <game dir> <lib> --add --builder <who> <binary>...
++        add another builder's build of the SAME source (the PC's / laptop's own DLLs): the source sha must already match.
++NATIVESTAMP v2 (22:55Z 14 Dec, PC red: the PC's DLLs differ from the cloud stamp): a binary's sha is compared with every build recorded
++for its name (each with its builder), not with the one machine that stamped first. Native builds are not byte-reproducible across
++compilers (cloud mingw-gcc vs laptop llvm-mingw), so one sha per name made every honest PC build RED. The G19 guard stays: the binary must
++still carry the source's version string, and a sha nobody recorded is still RED.
+   python -I tools/v70/nativestamp/native_stamp.py selftest                                 reds seen failing (1.0 DLL vs 1.1 source, edited source, missing)
+ For rule_checks.py: run `check <cut dir's source tree>` against the cut's bin/ (see README) and treat exit 1 as RED. env REACH_NATIVESTAMP_V70=off
+ makes check print the lines but exit 0 (the old behaviour: nothing checked).
+@@ -82,6 +88,7 @@ def check(game, libs=None, allow_missing=False):
+             ver = src_version(game, lib)
+             seen = 0
+             for name, want in sorted(row.get("bin", {}).items()):
++                builds = _builds(want)
+                 p = os.path.join(game, "bin", name)
+                 if not os.path.isfile(p):
+                     if not allow_missing:
+@@ -89,8 +96,9 @@ def check(game, libs=None, allow_missing=False):
+                     continue
+                 seen += 1
+                 got = sha_file(p)
+-                if got != want:
+-                    why.append("%s sha %s is not the stamped %s (stale/foreign binary)" % (name, got[:12], want[:12]))
++                if got not in builds:
++                    why.append("%s sha %s is not a recorded build (%s) (stale/foreign binary; a new honest build: stamp --add)" % (
++                        name, got[:12], ", ".join("%s %s" % (b[:12], w) for b, w in sorted(builds.items()))))
+                 if ver and ver.encode() not in open(p, "rb").read():
+                     why.append("%s does not carry '%s' (source version)" % (name, ver))
+             for f in sorted(os.listdir(os.path.join(game, "bin")) if os.path.isdir(os.path.join(game, "bin")) else []):
+@@ -102,6 +110,36 @@ def check(game, libs=None, allow_missing=False):
+     return ok_all
+ 
+ 
++def _builds(want):
++    """a stamp row value: "<sha>" (v1, one build) or {"<sha>": "<builder>", ...} (v2)"""
++    return dict(want) if isinstance(want, dict) else {str(want): "first stamp"}
++
++
++def stamp_add(game, lib, builder, bins):
++    st = load(game)
++    row = st.get("libs", {}).get(lib)
++    if row is None:
++        print("NATIVESTAMP cannot --add: %s is not stamped" % lib)
++        return 1
++    now = src_sha(game, lib)
++    if now != row.get("src_sha"):
++        print("NATIVESTAMP cannot --add: source %s != stamped %s (a different source needs a full stamp)" % (now[:12], str(row.get("src_sha"))[:12]))
++        return 1
++    ver = row.get("version", "")
++    for b in bins:
++        if ver and ver.encode() not in open(b, "rb").read():
++            print("NATIVESTAMP cannot --add %s: it does not carry '%s'" % (os.path.basename(b), ver))
++            return 1
++    for b in bins:
++        name = os.path.basename(b)
++        builds = _builds(row.setdefault("bin", {}).get(name, {})) if name in row["bin"] else {}
++        builds[sha_file(b)] = builder
++        row["bin"][name] = builds
++    json.dump(st, open(os.path.join(game, STAMP), "w", encoding="utf-8", newline="\n"), indent=1, sort_keys=True)
++    print("NATIVESTAMP added %d %s build(s) of %s (builder %s)" % (len(bins), lib, row["src_sha"][:12], builder))
++    return 0
++
++
+ def stamp(game, lib, bins):
+     st = load(game)
+     st.setdefault("libs", {})[lib] = {"src_sha": src_sha(game, lib), "version": src_version(game, lib),
+@@ -139,6 +177,18 @@ def selftest():
+         open(os.path.join(t, "bin", "reach_x.windows.template_debug.x86_64.dll"), "wb").write(b"MZ")
+         assert not check(t), "unstamped extra"
+         print("red as meant: an unstamped DLL beside it")
++        os.remove(os.path.join(t, "bin", "reach_x.windows.template_debug.x86_64.dll"))
++        assert check(t)
++        open(dll, "wb").write(b"MZ..reach_x 1.1 (cast fix).. other compiler")   # same source, another builder's bytes
++        assert not check(t), "unrecorded honest build"
++        print("red as meant: another builder's build before it is recorded")
++        assert stamp_add(t, "reach_x", "pc", [dll]) == 0
++        assert check(t), "both builds recorded"
++        open(dll, "wb").write(b"MZ..reach_x 1.1 (cast fix).. cloud")
++        assert not check(t), "a third, unrecorded build"
++        open(dll, "wb").write(b"MZ..reach_x 1.0 (old)..")
++        assert stamp_add(t, "reach_x", "pc", [dll]) == 1, "--add refuses a binary without the source version"
++        print("red as meant: --add refuses a 1.0 binary (the G19 guard holds)")
+         print("SELFTEST GREEN")
+     finally:
+         shutil.rmtree(t, ignore_errors=True)
+@@ -155,6 +205,14 @@ def main(a):
+             return 0
+         print("NATIVESTAMP RESULT %s" % ("GREEN" if ok else "RED"))
+         return 0 if ok else 1
++    if len(a) >= 4 and a[0] == "stamp" and "--add" in a:
++        rest = [x for x in a[3:] if x != "--add"]
++        builder = "unnamed"
++        if "--builder" in rest:
++            i = rest.index("--builder")
++            builder = rest[i + 1]
++            rest = rest[:i] + rest[i + 2:]
++        return stamp_add(a[1], a[2], builder, rest)
+     if len(a) >= 4 and a[0] == "stamp":
+         stamp(a[1], a[2], a[3:])
+         return 0
+diff --git a/tools/v70/perspath/perspath.py b/tools/v70/perspath/perspath.py
+new file mode 100644
+index 00000000..cd6c5851
+--- /dev/null
++++ b/tools/v70/perspath/perspath.py
+@@ -0,0 +1,100 @@
++#!/usr/bin/env python3
++"""V70 PERSPATH gate (Gemini README v3 row 19, "personal paths in the launchers"). Fiction: a video game.
++
++Scans every tracked launcher (*.bat, *.cmd, *.ps1) and every script a launcher starts (followed through
++.sh/.py/.ps1/.bat names they mention, any depth) for a hard-coded personal home folder: C:\\Users\\<name>,
++/c/Users/<name>, /Users/<name>, /home/<name>. A launcher must find things from its own folder (%~dp0,
++$PSScriptRoot, dirname "$0") or from the machine's own variables (%USERPROFILE%, %OneDrive%, $USERPROFILE, $HOME, $env:...).
++Comment lines (rem / :: / #) are skipped. Exit 0 = GREEN, 1 = RED (each hit listed).
++
++  python3 tools/v70/perspath/perspath.py [--root DIR] [--red]
++  --red  also scans a built-in fixture launcher holding C:\\Users\\someone\\... : the gate must go RED.
++"""
++import argparse, os, re, subprocess, sys
++
++LAUNCH_EXT = (".bat", ".cmd", ".ps1")
++FOLLOW_EXT = (".sh", ".py", ".ps1", ".bat", ".cmd")
++# a home folder with a literal user name (not a variable, not Public/Default/All Users)
++PERS = re.compile(r"(?i)(?:\b[a-z]:[\\/]+|(?<![\w.])/(?:[a-z]/)?)(?:users|home)[\\/]+(?!public\b|default\b|all users\b|\.\.\.|\.\.)([a-z0-9][a-z0-9._-]*)")
++REF = re.compile(r"([A-Za-z0-9_./\\-]+\.(?:sh|py|ps1|bat|cmd))\b")
++FIXTURE = ("tools/v70/perspath/_red_fixture.bat",
++           '@echo off\r\nset "GODOT=C:\\Users\\someone\\Downloads\\Godot.exe"\r\n"%GODOT%" --path .\r\n')
++
++
++def is_comment(line, ext):
++    s = line.strip().lower()
++    if ext in (".bat", ".cmd"):
++        return s.startswith("rem ") or s == "rem" or s.startswith("::") or s.startswith("@rem")
++    return s.startswith("#")
++
++
++def tracked(root):
++    try:
++        out = subprocess.run(["git", "-C", root, "ls-files"], capture_output=True, text=True, check=True).stdout
++        if out.strip():
++            return set(out.splitlines())
++    except Exception:
++        pass
++    if True:  # not a git tree (or nothing tracked yet): every file on disk
++        found = set()
++        for d, _, fs in os.walk(root):
++            if "/.git" in d:
++                continue
++            for f in fs:
++                found.add(os.path.relpath(os.path.join(d, f), root).replace(os.sep, "/"))
++        return found
++
++
++def read(root, rel, extra):
++    if rel in extra:
++        return extra[rel]
++    try:
++        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as fh:
++            return fh.read()
++    except OSError:
++        return ""
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--root", default=".")
++    ap.add_argument("--red", action="store_true")
++    a = ap.parse_args()
++    root = os.path.abspath(a.root)
++    files = tracked(root)
++    extra = {}
++    if a.red:
++        extra[FIXTURE[0]] = FIXTURE[1]
++        files.add(FIXTURE[0])
++    by_base = {}
++    for f in files:
++        by_base.setdefault(os.path.basename(f), []).append(f)
++    todo = sorted(f for f in files if f.lower().endswith(LAUNCH_EXT))
++    seen, hits = set(), []
++    while todo:
++        rel = todo.pop()
++        if rel in seen:
++            continue
++        seen.add(rel)
++        ext = os.path.splitext(rel)[1].lower()
++        for n, line in enumerate(read(root, rel, extra).splitlines(), 1):
++            if is_comment(line, ext):
++                continue
++            for m in PERS.finditer(line):
++                hits.append((rel, n, m.group(0)))
++            for m in REF.finditer(line):
++                ref = m.group(1).replace("\\", "/").lstrip("./")
++                cands = [ref] if ref in files else by_base.get(os.path.basename(ref), [])
++                for c in cands:
++                    if c.lower().endswith(FOLLOW_EXT) and c not in seen:
++                        todo.append(c)
++    print("PERSPATH scanned %d files (%d launchers + the scripts they start)%s" % (
++        len(seen), sum(1 for f in seen if f.lower().endswith(LAUNCH_EXT)), " + red fixture" if a.red else ""))
++    for rel, n, txt in hits:
++        print("PERSPATH HIT %s:%d %s" % (rel, n, txt))
++    print("PERSPATH %s (%d personal paths)" % ("GREEN" if not hits else "RED", len(hits)))
++    return 0 if not hits else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
