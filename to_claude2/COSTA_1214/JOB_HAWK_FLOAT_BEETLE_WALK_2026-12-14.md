@@ -33,3 +33,6 @@ Both behind switches (REACH_HAWKFLOAT_V70, REACH_BEETLEWALK_V70) with =off red c
 3. bisoncam: keep as built (driver gets the sight, same as the Bull).
 4. Titan Beetle vs the 33 boulders: neither re-aim nor clearing. Walker rig steps over/onto small boulders: feet adapt to terrain and rocks; the rig no longer refuses poses that meet small rocks (diagnose first: rig.gd pose refusal; see lane-fps notes). Keep the walker NO-FOOT-SLIDE rule. Behind a switch, proof films for Costa.
 5. Sound picks are still open (Costa answers at his computer); do not act on sounds.
+
+## ADDENDUM 2, 12:33Z (coordinator): Beetle passability no longer drives rock placement
+Because the Beetle now walks over rocks (Costa's ruling), Beetle passability must NOT drive rock placement any more, and wide heavy gates are no longer required. With beetlewalk ON, re-check the R1v3 Beetle rows (12/16 from 4 sides, 0 new-piece crossings, gate widths 80.7/79.9 m, bodies) and report which of them become moot, which stay (e.g. hop/vehicle rows for tanks, AA1), and a proposed updated condition set for REFILL 30 / the ring. Do not remove any existing rule yet; propose only.
