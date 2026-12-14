@@ -1,0 +1,164 @@
+diff --git a/tests/v70i132bench/hookcost.gd b/tests/v70i132bench/hookcost.gd
+new file mode 100644
+index 00000000..643f085a
+--- /dev/null
++++ b/tests/v70i132bench/hookcost.gd
+@@ -0,0 +1,136 @@
++## V70 RED i132 hook cost (cloud stand-in for the frame row; the desert skirmish rows need the nav bakes + C++ brains the cloud tree lacks:
++## tests/v70i132bench/rows.sh is the laptop/PC row, owed). Times the real hooks ALL_OFF vs ALL_ON, ABAB, on the gauges' stand-in brains, then projects
++## the cost per 60 Hz frame at a 100-soldier fight's rates (GUESS, stated: 1,500 threat scores/s = 100 soldiers x 3 Hz x 5 enemies; 60 hits/s;
++## 200 near misses/s; 2 deaths/s). Pass = the projected ON - OFF under 0.5 ms/frame. Fiction: a video game.
++##   godot --headless --path . --script res://tests/v70i132bench/hookcost.gd
++extends SceneTree
++
++const TG := preload("res://fps/v63/ai/target.gd")
++const HS := preload("res://fps/v70/hurtswing/hurtswing.gd")
++const NM := preload("res://fps/v70/nearmiss/nearmiss.gd")
++const FR := preload("res://fps/v70/friendreact/friendreact.gd")
++const MB := preload("res://fps/v70/moralebreak/moralebreak.gd")
++const SQ := preload("res://fps/merge02/squad.gd")
++const RATES := {"score": 1500.0, "hit": 60.0, "near": 200.0, "death": 2.0}
++var solsrc: GDScript
++var dirsrc: GDScript
++var gunsrc: GDScript
++var brsrc: GDScript
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _switch(v: int) -> void:
++	HS.override = v
++	NM.override = v
++	FR.override = v
++	MB.override = v
++
++
++func _arm() -> Dictionary:
++	var d := Node3D.new()
++	d.set_script(dirsrc)
++	root.add_child(d)
++	var sq = SQ.new()
++	sq.id = "u"
++	sq.team = "unsc"
++	sq.state = "HOLD"
++	sq.control_mute_barks = true
++	var bs: Array = []
++	for i in 8:
++		var s := Node3D.new()
++		s.set_script(solsrc)
++		d.add_child(s)
++		s.id = i + 1
++		s.team = "unsc"
++		s.global_position = Vector3(float(i) * 4.0, 0, 0)
++		s.weapon = gunsrc.new()
++		d.by_id[s.id] = s
++		sq.members.append(s.id)
++		var b = load("res://fps/merge02/brain.gd").new()
++		b.s = s
++		b.d = d
++		b.squad = sq
++		b.ai = {"belief": {"stale_s": 12.0}, "target": {"revenge_s": 3.0}}
++		s.brain = b
++		bs.append(b)
++	for k in 5:
++		var e := Node3D.new()
++		e.set_script(solsrc)
++		d.add_child(e)
++		e.id = 900 + k
++		e.team = "cov"
++		e.type_id = "cov_elite"
++		e.global_position = Vector3(float(k) * 10.0, 0, -60)
++		e.weapon = gunsrc.new()
++		d.by_id[e.id] = e
++		for b in bs:
++			b.beliefs[e.id] = {"pos": e.global_position, "vel": Vector3.ZERO, "t_seen": 0.0, "los": true, "t_los": 0.0, "src": "seen", "t_first": 0.0}
++	var t := {}
++	var N := 3000
++	var t0 := Time.get_ticks_usec()
++	for i in N:
++		d.clock = 1.0 + i * 0.001
++		TG.score(bs[i % 8], 900 + i % 5, d.clock)
++	t["score"] = float(Time.get_ticks_usec() - t0) / N
++	t0 = Time.get_ticks_usec()
++	for i in N:
++		d.clock = 5.0 + i * 0.001
++		TG.on_damaged(bs[i % 8], Vector3.ZERO, 900 + i % 5, 5.0)
++	t["hit"] = float(Time.get_ticks_usec() - t0) / N
++	t0 = Time.get_ticks_usec()
++	for i in N:
++		d.clock = 9.0 + i * 0.001
++		NM.set_shooter(900 + i % 5, Vector3(0, 1.4, -60))
++		bs[i % 8].on_near_miss(0.25)
++	t["near"] = float(Time.get_ticks_usec() - t0) / N
++	var dn := 200
++	var tot := 0
++	for i in dn:   # a death on a fresh 8-man squad each time (the squad's own on_member_death: bark muted, man-down, leader, morale, friendreact)
++		var vic = d.by_id[1 + i % 8]
++		vic.last_attacker = 900
++		vic.alive = false
++		d.clock = 20.0 + i * 3.0
++		var a := Time.get_ticks_usec()
++		sq.on_member_death(d, vic)
++		tot += Time.get_ticks_usec() - a
++		vic.alive = true
++	t["death"] = float(tot) / dn
++	d.queue_free()
++	return t
++
++
++func _run() -> void:
++	solsrc = _stub("extends Node3D\nvar id := 0\nvar team := \"\"\nvar type_id := \"unsc_marine\"\nvar alive := true\nvar max_hp := 100.0\nvar max_shield := 0.0\nvar hp := 100.0\nvar shield := 0.0\nvar weapon\nvar brain\nvar last_attacker := -1\nvar recent_hits: Array = []\nvar flinch_t := 0.0\nfunc flinch(dur: float) -> void:\n\tflinch_t = dur\nfunc gesture_start(_t) -> void:\n\tpass\n")
++	dirsrc = _stub("extends Node3D\nvar clock := 0.0\nvar by_id := {}\nfunc emit(_a, _b, _c) -> void:\n\tpass\nfunc target_by_id(i):\n\treturn by_id.get(i)\n")
++	gunsrc = _stub("extends RefCounted\nfunc range_m() -> float:\n\treturn 120.0\n")
++	await process_frame
++	var res := {"off": [], "on": []}
++	for rep in 2:
++		for arm in ["off", "on"]:
++			_switch(0 if arm == "off" else 1)
++			var t := _arm()
++			res[arm].append(t)
++			await process_frame
++	var proj := {}
++	for arm in ["off", "on"]:
++		var ms := 0.0
++		var line := ""
++		for k in RATES:
++			var us := (float(res[arm][0][k]) + float(res[arm][1][k])) / 2.0
++			ms += us * float(RATES[k]) / 60.0 / 1000.0
++			line += " %s %.2f us" % [k, us]
++		proj[arm] = ms
++		print("I132COST-ARM %s:%s -> %.3f ms per 60 Hz frame at the stated rates" % [arm, line, ms])
++	var dms: float = proj["on"] - proj["off"]
++	print("I132COST: %s ON - OFF = %+.3f ms/frame (bar 0.5 ms; rates %s)" % ["PASS" if dms < 0.5 else "FAIL", dms, str(RATES)])
++	quit(0)
+diff --git a/tests/v70i132bench/rows.sh b/tests/v70i132bench/rows.sh
+new file mode 100644
+index 00000000..fffc2076
+--- /dev/null
++++ b/tests/v70i132bench/rows.sh
+@@ -0,0 +1,16 @@
++#!/usr/bin/env bash
++# V70 RED i132 frame-cost rows (hurtswing, moralebreak, friendreact, nearmiss: the per-hit / per-death / per-near-miss AI hooks; widefront and
++# ridgeline run once per squad in survival and are not timed here). The desert skirmish (same seed, close fight --close=80), n soldiers, secs s,
++# ALL_OFF vs ALL_ON, ABAB. Pass = ON's soldier tick within 0.5 ms of OFF (or under the AIBUDGET bar). Cloud: a readout (shared CPU); the laptop/PC
++# row is the official one (Costa 14 Dec 02:08Z). Fiction: a video game.   bash tests/v70i132bench/rows.sh [godot] [n] [secs]
++cd "$(dirname "$0")/../.."
++G="${1:-godot}"; N="${2:-100}"; S="${3:-68}"
++mkdir -p logs/v70i132bench
++row() {  # name on|off pass
++  REACH_HURTSWING_V70=$2 REACH_MORALEBREAK_V70=$2 REACH_FRIENDREACT_V70=$2 REACH_NEARMISS_V70=$2 "$G" --headless --fixed-fps 60 --path . --script res://tests/v66desert/des_skirmish.gd -- --n=$N --secs=$S --seed=2 --close=80 --perf > logs/v70i132bench/$1_n${N}_$3.txt 2>&1
++  echo "pass $3 n=$N $1: $(grep -E '^DESKIRMISH perf' logs/v70i132bench/$1_n${N}_$3.txt)"
++}
++for pass in A B; do
++  row ALL_OFF off $pass
++  row ALL_ON on $pass
++done

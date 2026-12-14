@@ -1,0 +1,258 @@
+diff --git a/data/v70/friendreact.json b/data/v70/friendreact.json
+new file mode 100644
+index 00000000..f97e553d
+--- /dev/null
++++ b/data/v70/friendreact.json
+@@ -0,0 +1,10 @@
++{
++ "_doc": "V70 FRIENDREACT (RED i132 step 6 'friendlies reacting'). Reader fps/v70/friendreact/friendreact.gd, hooks in fps/merge02/squad.gd (on_member_death) and fps/v70/nearmiss/nearmiss.gd (a near miss). Read: when a Marine falls, his squad barks 'man down' and nothing else: squadmates who did not see the shooter keep their own targets; a near miss on one Marine tells the others nothing. On: living squadmates of a listed side within react_m of a fallen squadmate (or of one a round just missed) learn where the shooter is (a belief at his body, or the hit's origin) and re-score their target at once, so they turn toward the fire and shoot back. At most once per every_s per soldier. Env REACH_FRIENDREACT_V70=on|off wins; PLAY_SAFE sets off. Fiction: a video game.",
++ "flags": {"friendreact_v70": true},
++ "values": {
++  "react_m": 30.0,
++  "every_s": 1.5,
++  "sides": ["unsc"],
++  "_values_doc": "GUESS D-FR-1 (unratified): the tracker's 30 m; once per 1.5 s per soldier; Marines only (the tracker's 'Marines'), add \"cov\" to try the Amalgam."
++ }
++}
+diff --git a/fps/merge02/squad.gd b/fps/merge02/squad.gd
+index dc6bc19f..6b0a07c7 100644
+--- a/fps/merge02/squad.gd
++++ b/fps/merge02/squad.gd
+@@ -10,6 +10,7 @@ const SqV58 := preload("res://fps/merge02/squad_v58.gd")      # V58 PATHS: lanes
+ const SquadMindV59 := preload("res://fps/v59/squadmind/mind.gd")   # V59 L3 (squadmind_v59)
+ const AmalAirSq := preload("res://fps/v68/amalair/amalair.gd")   # S3 FPS (lane/fps): was a load() per member per belief in the 2 Hz coordination
+ const MoraleBreakV70 := preload("res://fps/v70/moralebreak/moralebreak.gd")   # V70 MORALEBREAK (moralebreak_v70, RED i132): a quick mauling breaks the squad for a few seconds
++const FriendReactV70 := preload("res://fps/v70/friendreact/friendreact.gd")   # V70 FRIENDREACT (friendreact_v70, RED i132)
+ const LadderV63 := preload("res://fps/v63/ai/ladder.gd")   # V63 CONTRACT: the soldier-AI lanes' one plug (all flags off = unchanged)
+ 
+ var id := ""
+@@ -155,6 +156,7 @@ func on_member_death(d: Node, victim: Node) -> void:
+ 	if victim.id == leader_id:
+ 		_leader_down(d, victim, alive)
+ 	MoraleBreakV70.on_death(d, self, was_leader, alive)   # V70 MORALEBREAK (RED i132): half lost in window_s, or the leader: fall back for hold_s (off: nothing)
++	FriendReactV70.on_death(d, self, victim)   # V70 FRIENDREACT (RED i132): squadmates within react_m learn the killer and re-score now (off: nothing)
+ 
+ 
+ func _leader_down(d: Node, leader: Node, alive: Array) -> void:
+diff --git a/fps/v70/friendreact/friendreact.gd b/fps/v70/friendreact/friendreact.gd
+new file mode 100644
+index 00000000..bd44c356
+--- /dev/null
++++ b/fps/v70/friendreact/friendreact.gd
+@@ -0,0 +1,91 @@
++## V70 FRIENDREACT (friendreact_v70; RED i132 step 6 "friendlies reacting"; Claude2 cloud 14 Dec 2026). Fiction: a video game.
++## Read: squad.on_member_death barks "man down"; squadmates who did not see the shooter keep their targets, and a near miss on one Marine tells the
++## others nothing. On: living squadmates of a listed side within react_m of a squadmate who fell (squad.on_member_death: the killer = victim.last_attacker,
++## at his body when he is known, else the hit's from_pos) or whom a round just missed (nearmiss.gd: the pass's shooter) learn where the shooter is and
++## re-score their target now (target.gd's tn63), so they turn toward the fire. Once per every_s per soldier. Beliefs only: no rays, no moves.
++## Env REACH_FRIENDREACT_V70=on|off wins over data/v70/friendreact.json. Gauge tests/v70friendreact/friendreact.gd; red = REACH_FRIENDREACT_V70=off.
++extends RefCounted
++
++const PATH := "res://data/v70/friendreact.json"
++static var override := -1
++static var _v := -1
++static var _d = null
++static var stats := {"deaths": 0, "near": 0, "told": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func val(k: String, dflt):
++	return (_data().get("values", {}) as Dictionary).get(k, dflt)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_FRIENDREACT_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("friendreact_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	_d = null
++	stats = {"deaths": 0, "near": 0, "told": 0}
++
++
++static func _tell(d, sq, at: Vector3, except, eid: int, pos: Vector3, now: float) -> int:
++	var n := 0
++	var rm := float(val("react_m", 30.0))
++	for mid in sq.members:
++		var m = d.by_id.get(mid)
++		if m == null or m == except or not m.alive or m.brain == null:
++			continue
++		if (m.global_position as Vector3).distance_to(at) > rm:
++			continue
++		var b = m.brain
++		if now - float(b.get_meta("fr70_t", -99.0)) < float(val("every_s", 1.5)):
++			continue
++		b.set_meta("fr70_t", now)
++		b.learn(eid, pos, Vector3.ZERO, now, "friend")
++		b.set_meta("tn63", now)   # re-score now (target.gd's schedule)
++		n += 1
++	stats.told = int(stats.told) + n
++	return n
++
++
++## squad.on_member_death (after the hooks before it)
++static func on_death(d, sq, victim) -> void:
++	if not on() or not (val("sides", ["unsc"]) as Array).has(String(sq.team)):
++		return
++	var eid := int(victim.get("last_attacker")) if victim.get("last_attacker") != null else -1
++	if eid == -1 or eid == int(victim.id):
++		return
++	var pos := Vector3.INF
++	var t = d.target_by_id(eid) if d.has_method("target_by_id") else null
++	if t != null and is_instance_valid(t) and t is Node3D:
++		pos = (t as Node3D).global_position
++	elif victim.get("recent_hits") != null and not (victim.recent_hits as Array).is_empty():
++		pos = (victim.recent_hits as Array).back()[1]
++	if pos == Vector3.INF:
++		return
++	stats.deaths = int(stats.deaths) + 1
++	_tell(d, sq, victim.global_position, victim, eid, pos, float(d.clock))
++
++
++## nearmiss.gd: a round just missed b (shooter eid at pos)
++static func on_near_miss(b, eid: int, pos: Vector3, now: float) -> void:
++	if not on() or b.squad == null or not (val("sides", ["unsc"]) as Array).has(String(b.s.team)):
++		return
++	stats.near = int(stats.near) + 1
++	_tell(b.d, b.squad, b.s.global_position, b.s, eid, pos, now)
+diff --git a/tests/v70friendreact/friendreact.gd b/tests/v70friendreact/friendreact.gd
+new file mode 100644
+index 00000000..555497b3
+--- /dev/null
++++ b/tests/v70friendreact/friendreact.gd
+@@ -0,0 +1,119 @@
++## V70 FRIENDREACT gauge (RED i132 step 6). Headless: godot --headless --path . --script res://tests/v70friendreact/friendreact.gd
++##   ON: every row PASS, exit 0.   REACH_FRIENDREACT_V70=off: DEATH, RESCORE, NEAR FAIL, exit 1 (the red).
++## The real squad.gd on_member_death (bark, leader-down, morale, the hook) with stand-in Marines (brains record learn()) and a stand-in director.
++##   DEATH    Marine 1 falls to Elite 900 (80 m off): the 4 squadmates within 30 m learn Elite 900 at his body
++##   FAR      the squadmate 50 m away learns nothing (both arms)
++##   RESCORE  the told squadmates' next target re-score is now (tn63 = the death's clock)
++##   NEAR     a round from Elite 901 just misses Marine 2: squadmates within 30 m learn 901 (the shooter's muzzle)
++##   AMALGAM  an Amalgam squad losing one learns nothing (sides = unsc; both arms)
++##   REAL     squad.gd calls FriendReactV70.on_death in on_member_death
++## Fiction: a video game.
++extends SceneTree
++
++const FR := preload("res://fps/v70/friendreact/friendreact.gd")
++const SQ := preload("res://fps/merge02/squad.gd")
++var rows := {}
++var solsrc: GDScript
++var brsrc: GDScript
++var dirsrc: GDScript
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _row(k: String, ok: bool, t: String) -> void:
++	rows[k] = [ok, t]
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _squad(d, team: String, base: int, xs: Array):
++	var sq = SQ.new()
++	sq.id = "%s_%d" % [team, base]
++	sq.team = team
++	sq.state = "HOLD"
++	for i in xs.size():
++		var s := Node3D.new()
++		s.set_script(solsrc)
++		d.add_child(s)
++		s.id = base + i
++		s.team = team
++		s.type_id = "unsc_marine" if team == "unsc" else "cov_elite"
++		s.global_position = Vector3(float(xs[i]), 0, 0)
++		var b = brsrc.new()
++		b.s = s
++		b.d = d
++		b.squad = sq
++		s.brain = b
++		d.by_id[s.id] = s
++		sq.members.append(s.id)
++	sq.initial = xs.size()
++	sq.leader_id = base + xs.size() - 1
++	return sq
++
++
++func _run() -> void:
++	FR.reset()
++	print("FRIENDREACT switch on() = %s" % FR.on())
++	solsrc = _stub("extends Node3D\nvar id := 0\nvar team := \"\"\nvar alive := true\nvar type_id := \"\"\nvar brain = null\nvar last_attacker := -1\nvar recent_hits: Array = []\nfunc gesture_start(_t) -> void:\n\tpass\n")
++	brsrc = _stub("extends RefCounted\nvar s\nvar d\nvar squad\nvar beliefs := {}\nfunc learn(eid: int, pos: Vector3, _vel: Vector3, t: float, src: String, _los := false) -> void:\n\tbeliefs[eid] = {\"pos\": pos, \"t_seen\": t, \"src\": src}\n")
++	dirsrc = _stub("extends Node3D\nvar clock := 0.0\nvar by_id := {}\nfunc emit(_a, _b, _c) -> void:\n\tpass\nfunc target_by_id(i):\n\treturn by_id.get(i)\n")
++	var d := Node3D.new()
++	d.set_script(dirsrc)
++	root.add_child(d)
++	var e := Node3D.new()
++	e.set_script(solsrc)
++	d.add_child(e)
++	e.id = 900
++	e.team = "cov"
++	e.global_position = Vector3(0, 0, -80)
++	d.by_id[900] = e
++	var sq = _squad(d, "unsc", 1, [0.0, 5.0, 10.0, 15.0, 20.0, 50.0])
++	d.clock = 10.0
++	var v = d.by_id[1]
++	v.last_attacker = 900
++	v.recent_hits = [[9.9, Vector3(0, 0, -70)]]
++	v.alive = false
++	sq.on_member_death(d, v)
++	var told := 0
++	var at_body := 0
++	var now_rescore := 0
++	for id in [2, 3, 4, 5]:
++		var b = d.by_id[id].brain
++		if b.beliefs.has(900):
++			told += 1
++			if (b.beliefs[900].pos as Vector3).distance_to(e.global_position) < 0.01:
++				at_body += 1
++		if absf(float(b.get_meta("tn63", -1.0)) - 10.0) < 0.001:
++			now_rescore += 1
++	_row("DEATH", told == 4 and at_body == 4, "%d/4 squadmates within 30 m learn Elite 900 (%d at his body)" % [told, at_body])
++	_row("FAR", not d.by_id[6].brain.beliefs.has(900), "the squadmate 50 m off learns %s" % ("it" if d.by_id[6].brain.beliefs.has(900) else "nothing"))
++	_row("RESCORE", now_rescore == 4, "%d/4 re-score at the death's clock" % now_rescore)
++	d.clock = 13.0
++	FR.on_near_miss(d.by_id[2].brain, 901, Vector3(30, 1.5, -90), 13.0)
++	var near := 0
++	for id in [3, 4, 5]:
++		if d.by_id[id].brain.beliefs.has(901):
++			near += 1
++	_row("NEAR", near == 3, "a round from 901 misses Marine 2: %d/3 squadmates within 30 m learn 901" % near)
++	var c = _squad(d, "cov", 500, [0.0, 5.0, 10.0])
++	var cv = d.by_id[500]
++	cv.last_attacker = 77
++	cv.alive = false
++	c.on_member_death(d, cv)
++	_row("AMALGAM", not d.by_id[501].brain.beliefs.has(77), "an Amalgam squadmate learns %s" % ("the killer" if d.by_id[501].brain.beliefs.has(77) else "nothing"))
++	var src := FileAccess.get_file_as_string("res://fps/merge02/squad.gd")
++	_row("REAL", src.find("FriendReactV70.on_death(d, self, victim)") >= 0, "squad.gd hook found %s" % (src.find("FriendReactV70.on_death(d, self, victim)") >= 0))
++	var fails := 0
++	for k in rows:
++		print("FRIENDREACT-%s: %s %s" % [k, "PASS" if rows[k][0] else "FAIL", rows[k][1]])
++		if not rows[k][0]:
++			fails += 1
++	print("FRIENDREACT: %s (%d row(s) failed)  deaths %d near %d told %d" % ["PASS" if fails == 0 else "FAIL", fails, int(FR.stats.deaths), int(FR.stats.near), int(FR.stats.told)])
++	quit(0 if fails == 0 else 1)

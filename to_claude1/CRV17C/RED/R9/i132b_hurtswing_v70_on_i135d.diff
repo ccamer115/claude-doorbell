@@ -1,0 +1,285 @@
+diff --git a/data/v70/hurtswing.json b/data/v70/hurtswing.json
+new file mode 100644
+index 00000000..0ea0c1b9
+--- /dev/null
++++ b/data/v70/hurtswing.json
+@@ -0,0 +1,11 @@
++{
++ "_doc": "V70 HURTSWING (RED i132 step 2 'fire swings toward whoever hurts them most'). Reader fps/v70/hurtswing/hurtswing.gd, hooks in fps/v63/ai/target.gd (on_damaged, score). Read: the threat score (target.gd) already adds the damage a shooter did ME lately (w_hurt), so only the soldier who was hit swings; his squadmates keep their own picks and the line never turns as one. On: every hit on a squad member is also booked on the squad (shooter -> damage, decaying over decay_s); each member's danger for that shooter adds share x the squad's booked damage (on top of his own), and squadmates within nudge_m re-score within nudge_s instead of waiting for their 3 Hz turn. The line's fire swings to whoever is hurting the squad most. Env REACH_HURTSWING_V70=on|off wins; PLAY_SAFE sets off. Fiction: a video game.",
++ "flags": {"hurtswing_v70": true},
++ "values": {
++  "share": 1.0,
++  "decay_s": 5.0,
++  "nudge_m": 60.0,
++  "nudge_s": 0.4,
++  "_values_doc": "GUESS D-HS-1 (unratified): share 1.0 = a hit on any member counts for every member as if it hit him (his own hits count twice: once as before, once via the squad); 0.6 left the gauge's 4 x 40 swing exactly at the 25 % switch margin, so the line would not turn; decay_s 5 = target.hurt_decay_s; nudge 0.4 s, staggered by id, so a squad of 8 re-scores over 0.4 s, not on one tick (load guard kept: only on a hit)."
++ }
++}
+diff --git a/fps/v63/ai/target.gd b/fps/v63/ai/target.gd
+index 5c441857..d42da058 100644
+--- a/fps/v63/ai/target.gd
++++ b/fps/v63/ai/target.gd
+@@ -26,6 +26,7 @@ const Ctc65 := preload("res://fps/v63/ai/contacts.gd")   # V65 R7WAVE (alarmone_
+ const L := preload("res://fps/v63/ai/loader.gd")
+ const SML := preload("res://fps/v59/squadmind/loader.gd")
+ const Bound := preload("res://fps/v63/ai/bound.gd")
++const HurtSwingV70 := preload("res://fps/v70/hurtswing/hurtswing.gd")   # V70 HURTSWING (hurtswing_v70, RED i132): the squad shares who hurts it
+ 
+ ## TGTLOAD counters (read by tests/v63/ladder and AIBUDGET; never by the game)
+ static var prof_us := 0            ## microseconds spent inside the scorer
+@@ -449,6 +450,7 @@ static func score(b, eid: int, now: float) -> float:
+ 	if (hm as Dictionary).has(eid):
+ 		var hv: Array = hm[eid]
+ 		hurt = float(hv[0]) * exp(-(now - float(hv[1])) / maxf(0.1, float(_v("hurt_decay_s", 5.0))))
++	hurt += HurtSwingV70.extra(b, eid, now)   # V70 HURTSWING (RED i132): + share x what he did my squad lately (off: 0)
+ 	var my_max: float = maxf(1.0, float(b.s.max_hp) + float(b.s.max_shield))
+ 	var danger: float = clampf(float(_v("range_ref_m", 15.0)) / maxf(2.0, dist), 0.2, 3.0) * (1.0 + float(_side("w_hurt", team, 1.0)) * hurt / my_max)
+ 	var rng_m: float = maxf(1.0, float(b.s.weapon.range_m()))
+@@ -558,5 +560,6 @@ static func on_damaged(b, _from_pos: Vector3, shooter_id: int, amount: float) ->
+ 		prev = float(hv[0]) * exp(-(now - float(hv[1])) / dk)
+ 	hm[shooter_id] = [prev + maxf(0.0, amount), now]
+ 	b.set_meta("hurt63", hm)
++	HurtSwingV70.note(b, shooter_id, maxf(0.0, amount), now)   # V70 HURTSWING (RED i132): book it on the squad, near squadmates re-score soon (off: nothing)
+ 	if shooter_id != int(b.target_id):
+ 		b.set_meta("tn63", now)
+diff --git a/fps/v70/hurtswing/hurtswing.gd b/fps/v70/hurtswing/hurtswing.gd
+new file mode 100644
+index 00000000..6cc4e0a9
+--- /dev/null
++++ b/fps/v70/hurtswing/hurtswing.gd
+@@ -0,0 +1,83 @@
++## V70 HURTSWING (hurtswing_v70; RED i132 step 2 "fire swings toward whoever hurts them most"; Claude2 cloud 14 Dec 2026). Fiction: a video game.
++## Read: target.gd's threat score adds the damage a shooter did ME lately (w_hurt x hurt63), so only the soldier who was hit swings to his shooter;
++## the rest of his squad keep their picks and wait for their own 3 Hz re-score. On: target.on_damaged also books the hit on the squad (meta hurtsq70:
++## shooter id -> [damage, time], decaying over decay_s); target.score adds share x that squad damage to the hurt term, for every member; squadmates
++## within nudge_m get their next re-score pulled to within nudge_s (staggered by id). No rays, no new moves: the normal pick (margin, cap, hold) decides.
++## Env REACH_HURTSWING_V70=on|off wins over data/v70/hurtswing.json. Gauge tests/v70hurtswing/hurtswing.gd; red = REACH_HURTSWING_V70=off.
++extends RefCounted
++
++const PATH := "res://data/v70/hurtswing.json"
++static var override := -1
++static var _v := -1
++static var _d = null
++static var stats := {"booked": 0, "nudged": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func val(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_HURTSWING_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("hurtswing_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	_d = null
++
++
++## target.on_damaged (after the soldier's own hurt63 booking): book the hit on the squad, pull near squadmates' next re-score forward
++static func note(b, shooter_id: int, amount: float, now: float) -> void:
++	if not on() or b.squad == null or amount <= 0.0:
++		return
++	var sq = b.squad
++	var dk := maxf(0.1, val("decay_s", 5.0))
++	var hs: Dictionary = sq.get_meta("hurtsq70", {})
++	var prev := 0.0
++	if hs.has(shooter_id):
++		var hv: Array = hs[shooter_id]
++		prev = float(hv[0]) * exp(-(now - float(hv[1])) / dk)
++	hs[shooter_id] = [prev + amount, now]
++	sq.set_meta("hurtsq70", hs)
++	stats.booked = int(stats.booked) + 1
++	var me: Vector3 = b.s.global_position
++	var nm := val("nudge_m", 60.0)
++	var ns := maxf(0.05, val("nudge_s", 0.4))
++	for mid in sq.members:
++		var m = b.d.by_id.get(mid)
++		if m == null or m == b.s or not m.alive or m.brain == null:
++			continue
++		if (m.global_position as Vector3).distance_to(me) > nm or int(m.brain.target_id) == shooter_id:
++			continue
++		var due: float = now + fmod(float(m.id) * 0.618034, 1.0) * ns
++		if not m.brain.has_meta("tn63") or float(m.brain.get_meta("tn63")) > due:
++			m.brain.set_meta("tn63", due)
++			stats.nudged = int(stats.nudged) + 1
++
++
++## target.score: the squad's booked damage from eid (x share), added to my own hurt term
++static func extra(b, eid: int, now: float) -> float:
++	if not on() or b.squad == null or not b.squad.has_meta("hurtsq70"):
++		return 0.0
++	var hs: Dictionary = b.squad.get_meta("hurtsq70")
++	if not hs.has(eid):
++		return 0.0
++	var hv: Array = hs[eid]
++	return val("share", 1.0) * float(hv[0]) * exp(-(now - float(hv[1])) / maxf(0.1, val("decay_s", 5.0)))
+diff --git a/tests/v70hurtswing/hurtswing.gd b/tests/v70hurtswing/hurtswing.gd
+new file mode 100644
+index 00000000..dd58d70b
+--- /dev/null
++++ b/tests/v70hurtswing/hurtswing.gd
+@@ -0,0 +1,146 @@
++## V70 HURTSWING gauge (RED i132 step 2). Headless: godot --headless --path . --script res://tests/v70hurtswing/hurtswing.gd
++##   ON: every row PASS, exit 0.   REACH_HURTSWING_V70=off: SWING, NUDGE, MOST FAIL, exit 1 (the red).
++## The real target.gd score() and on_damaged() on stand-in brains (a Marine squad of 4, Elites as enemies, all believed and seen); picks = the best score,
++## and a swing must also beat the kept target by target.switch_margin (the real re-score's rule).
++##   SWING  Marine 1 takes 4 x 40 from Elite A (55 m) in 1.5 s; Marines 2-4 (unhurt, on Elite B at 45 m, the better pick before) now score A over B by
++##          more than the switch margin
++##   NUDGE  Marines 2-4 have their next re-score pulled to within nudge_s of the hit (was 99 s away)
++##   DECAY  15 s later the squad's booking has faded: B is the pick again (both arms)
++##   MOST   a fresh squad: Elite A (50 m) hurt it for 40, Elite C (55 m) for 120: the unhurt members pick C (off: A, the closer one)
++## Fiction: a video game.
++extends SceneTree
++
++const TG := preload("res://fps/v63/ai/target.gd")
++const HS := preload("res://fps/v70/hurtswing/hurtswing.gd")
++var rows := {}
++var solsrc: GDScript
++var brsrc: GDScript
++var dirsrc: GDScript
++var gunsrc: GDScript
++var sqsrc: GDScript
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(k: String, ok: bool, t: String) -> void:
++	rows[k] = [ok, t]
++
++
++func _sol(d, id: int, team: String, ty: String, p: Vector3):
++	var s := Node3D.new()
++	s.set_script(solsrc)
++	d.add_child(s)
++	s.id = id
++	s.team = team
++	s.type_id = ty
++	s.global_position = p
++	s.weapon = gunsrc.new()
++	d.by_id[id] = s
++	return s
++
++
++## a squad of 4 Marines at the origin facing enemies at the given positions (id -> pos)
++func _scene(enemies: Dictionary) -> Array:
++	var d := Node3D.new()
++	d.set_script(dirsrc)
++	root.add_child(d)
++	var sq = sqsrc.new()
++	var bs: Array = []
++	for i in 4:
++		var s = _sol(d, i + 1, "unsc", "unsc_marine", Vector3(float(i) * 5.0, 0, 0))
++		sq.members.append(i + 1)
++		var b = brsrc.new()
++		b.s = s
++		b.d = d
++		b.squad = sq
++		b.ai = {"belief": {"stale_s": 12.0}, "target": {"revenge_s": 3.0}}
++		s.brain = b
++		b.set_meta("tn63", 99.0)
++		bs.append(b)
++	for eid in enemies:
++		_sol(d, int(eid), "cov", "cov_elite", enemies[eid])
++		for b in bs:
++			b.beliefs[int(eid)] = {"pos": enemies[eid], "t_seen": 0.0, "los": true, "t_los": 0.0}
++	return [d, bs]
++
++
++func _pick(b, ids: Array, now: float) -> int:
++	var best := -1
++	var bs := -1.0
++	for e in ids:
++		var sc: float = TG.score(b, int(e), now)
++		if sc > bs:
++			bs = sc
++			best = int(e)
++	return best
++
++
++func _run() -> void:
++	HS.reset()
++	TG.reset_prof()
++	print("HURTSWING switch on() = %s" % HS.on())
++	gunsrc = _stub("extends RefCounted\nfunc range_m() -> float:\n\treturn 120.0\n")
++	solsrc = _stub("extends Node3D\nvar id := 0\nvar team := \"\"\nvar type_id := \"\"\nvar alive := true\nvar max_hp := 100.0\nvar max_shield := 0.0\nvar hp := 100.0\nvar shield := 0.0\nvar weapon\nvar brain\n")
++	brsrc = _stub("extends RefCounted\nvar s\nvar d\nvar squad\nvar ai := {}\nvar beliefs := {}\nvar target_id := -1\nvar last_hit_by := -1\nvar last_hit_t := -99.0\n")
++	sqsrc = _stub("extends RefCounted\nvar members: Array = []\n")
++	dirsrc = _stub("extends Node3D\nvar clock := 0.0\nvar by_id := {}\nfunc target_by_id(i):\n\treturn by_id.get(i)\n")
++	var margin := float(TG._v("switch_margin", 0.25))
++	# SWING / NUDGE / DECAY
++	var sc := _scene({101: Vector3(0, 0, -55), 102: Vector3(0, 0, -45)})
++	var d = sc[0]
++	var bs: Array = sc[1]
++	for b in bs:
++		b.target_id = 102
++	var before := _pick(bs[1], [101, 102], 0.0)
++	for k in 4:
++		d.clock = 0.5 * k
++		TG.on_damaged(bs[0], Vector3(0, 0, -55), 101, 40.0)
++	var now := 2.0
++	var swung := 0
++	var ratio_min := 99.0
++	var nudged := 0
++	for i in [1, 2, 3]:
++		var r: float = TG.score(bs[i], 101, now) / maxf(0.0001, TG.score(bs[i], 102, now))
++		ratio_min = minf(ratio_min, r)
++		if r > 1.0 + margin:
++			swung += 1
++		if float(bs[i].get_meta("tn63")) <= 1.5 + float(HS.val("nudge_s", 0.4)) + 0.001:
++			nudged += 1
++	_row("SWING", before == 102 and swung == 3, "before the hits Marine 2 picks %d (want 102, the closer); after: %d/3 unhurt Marines score A/B %.2f (want > %.2f)" % [before, swung, ratio_min, 1.0 + margin])
++	_row("NUDGE", nudged == 3, "%d/3 unhurt Marines re-score within %.1f s of the last hit (was 99 s)" % [nudged, HS.val("nudge_s", 0.4)])
++	for e in [101, 102]:   # still seen 15 s on
++		bs[2].beliefs[e].t_seen = 17.0
++		bs[2].beliefs[e].t_los = 17.0
++	var later := _pick(bs[2], [101, 102], 17.0)
++	_row("DECAY", later == 102, "15 s on, Marine 3 picks %d (want 102: the booking faded)" % later)
++	d.queue_free()
++	# MOST
++	var sc2 := _scene({201: Vector3(0, 0, -50), 203: Vector3(0, 0, -55)})
++	var d2 = sc2[0]
++	var bs2: Array = sc2[1]
++	d2.clock = 0.0
++	TG.on_damaged(bs2[0], Vector3.ZERO, 201, 40.0)
++	d2.clock = 0.5
++	TG.on_damaged(bs2[0], Vector3.ZERO, 203, 120.0)
++	var most := 0
++	for i in [1, 2, 3]:
++		if _pick(bs2[i], [201, 203], 1.0) == 203:
++			most += 1
++	_row("MOST", most == 3, "%d/3 unhurt Marines pick C (hurt the squad 120) over A (closer, hurt it 40)" % most)
++	d2.queue_free()
++	var fails := 0
++	for k in rows:
++		print("HURTSWING-%s: %s %s" % [k, "PASS" if rows[k][0] else "FAIL", rows[k][1]])
++		if not rows[k][0]:
++			fails += 1
++	print("HURTSWING: %s (%d row(s) failed)  booked %d nudged %d" % ["PASS" if fails == 0 else "FAIL", fails, int(HS.stats.booked), int(HS.stats.nudged)])
++	quit(0 if fails == 0 else 1)

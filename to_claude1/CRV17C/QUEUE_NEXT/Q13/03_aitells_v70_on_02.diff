@@ -1,0 +1,374 @@
+diff --git a/data/v70/aitells.json b/data/v70/aitells.json
+new file mode 100644
+index 00000000..d6134652
+--- /dev/null
++++ b/data/v70/aitells.json
+@@ -0,0 +1,10 @@
++{
++ "_comment": "V70 AITELLS (AIR-01 plan item 6, CRV17C QUEUE_NEXT Q13): readable intent (Halo 1 'Illusion of Intelligence'; F.E.A.R.: the callout is chosen AFTER the decision). Each decision gets one squad callout through the existing bark arbiter (squad.gd bark: the 'bark' event + the speaker's gesture): 'grenade' when an infantry grenade wind-up starts (aigren_v70), 'flank' when a soldier is sent round a flank, 'fallback' when a soldier falls back. 'grenade' and 'flank' join the key barks (announced even inside the squad's 1.5 s bark cooldown, so the cue lands with the decision). Existing barks only: the game has no voice lines for barks today, so a tell is the gesture + event (+ telemetry); no sound is added or generated (Rule 10). Stimulus window: when an Amalgam squad leader dies, each surviving Elite goes berserk for berserk_s: reaction cleared and burst gaps x berserk_gap_x (Grunts already break and flee, unchanged). Default ON; PLAY_SAFE.bat sets REACH_AITELLS_V70=off (off = the old code exactly). Fiction: a video game.",
++ "flags": {
++  "aitells_v70": true
++ },
++ "values": {
++  "berserk_s": 1.5,
++  "berserk_gap_x": 0.5
++ }
++}
+diff --git a/fps/merge02/brain.gd b/fps/merge02/brain.gd
+index c6df5a9b..8404cfae 100644
+--- a/fps/merge02/brain.gd
++++ b/fps/merge02/brain.gd
+@@ -9,6 +9,7 @@ extends RefCounted
+ const AiGrenV70 := preload("res://fps/v70/aigren/aigren.gd")   # V70 AIGREN (AIR-01 #2)
+ const AiFireMoveV70 := preload("res://fps/v70/aifiremove/aifiremove.gd")   # V70 AIFIREMOVE (AIR-01 #1)
+ const AiDiffV70 := preload("res://fps/v70/aidiff/aidiff.gd")   # V70 AIDIFF (AIR-01 #3)
++const AiTellsV70 := preload("res://fps/v70/aitells/aitells.gd")   # V70 AITELLS (AIR-01 #6)
+ const RayBudgetV70 := preload("res://fps/v70/raybudget/raybudget.gd")   # V70 RAYBUDGET (MON_3 item 3)
+ const FloorWalkV66 := preload("res://fps/v66/floorwalk/floorwalk.gd")   # FLOORWALK (cover against the wall)
+ const Ctc65 := preload("res://fps/v63/ai/contacts.gd")   # V65 R7WAVE (alarmone_v65): circle ids (contacts.gd CIRCLE_BASE) are skipped where beliefs are read as enemies
+@@ -63,6 +64,7 @@ var hit_times: Array = []
+ var hidden_hits: Array = []
+ var suppression := 0.0
+ var aidiff_v70 = null                          # V70 AIDIFF: this soldier's difficulty profile (worked out once; null = not yet)
++var aitells_berserk_until := -1.0             # V70 AITELLS: an Elite whose leader just died fights berserk until then
+ var contact_announced := false
+ var lost_announced := false
+ 
+@@ -195,6 +197,8 @@ func _set_state(to: String) -> void:
+ 		return
+ 	d.emit(s.id, "state_change", {"from": state, "to": to})
+ 	state = to
++	if to == "FALLBACK":
++		AiTellsV70.tell(self, "fallback")   # V70 AITELLS (aitells_v70): the squad calls the fallback (off: nothing)
+ 
+ 
+ ## ---- knowledge ----------------------------------------------------------------------------------------------------
+@@ -1033,6 +1037,7 @@ func order_spread(dest: Vector3, q: Dictionary, hold_s: float) -> void:
+ 
+ ## V58 PATHS (squads_v58): the flanker's route, a path through `mid` to `end`; the order is kept until the move is done or flank_hold_s (the way a spread-out order is)
+ func order_flank(end: Vector3, mid: Vector3) -> void:
++	AiTellsV70.tell(self, "flank")   # V70 AITELLS (aitells_v70): the squad calls the flank as it is ordered (off: nothing)
+ 	_release_cover("flank")
+ 	_set_state("ADVANCE")
+ 	_move_to(end, "run", "flank", false, mid)
+@@ -1629,7 +1634,7 @@ func _fire_control(tgt, now: float) -> void:
+ 	if now >= burst_until:
+ 		in_burst = false
+ 		var gp: Array = ai.aim.gap_s
+-		gap_until = now + s.rng.randf_range(float(gp[0]), float(gp[1])) * AiDiffV70.gap_x(self)   # V70 AIDIFF (aidiff_v70): rhythm per species and level (off: x1)
++		gap_until = now + s.rng.randf_range(float(gp[0]), float(gp[1])) * AiDiffV70.gap_x(self) * AiTellsV70.gap_x(self, now)   # V70 AIDIFF (aidiff_v70): rhythm per species and level (off: x1)   # V70 AITELLS: shorter gaps while berserk (off: x1)
+ 		return
+ 	s.trigger = true
+ 	LadderV63.on_trigger(self, now)      # V63 CONTRACT (hearing_v63)
+diff --git a/fps/merge02/squad.gd b/fps/merge02/squad.gd
+index caf2795e..a1d17ed0 100644
+--- a/fps/merge02/squad.gd
++++ b/fps/merge02/squad.gd
+@@ -112,7 +112,7 @@ func bark(d: Node, speaker: Node, type: String, extra: Dictionary = {}) -> int:
+ 		same_cd = 3.0
+ 	if now - float(bark_last.get(type, -99.0)) < same_cd:
+ 		return -1
+-	var key_bark: bool = type in ["contact", "lost", "flee", "fallback", "man_down"]
++	var key_bark: bool = type in ["contact", "lost", "flee", "fallback", "man_down"] or load("res://fps/v70/aitells/aitells.gd").key(type)   # V70 AITELLS (aitells_v70): grenade and flank calls are key barks (off: false)
+ 	if now - any_bark_last < float(ai.squad_cd_s) and not key_bark:
+ 		return -1
+ 	var who: Node = speaker
+@@ -155,6 +155,7 @@ func on_member_death(d: Node, victim: Node) -> void:
+ 
+ 
+ func _leader_down(d: Node, leader: Node, alive: Array) -> void:
++	load("res://fps/v70/aitells/aitells.gd").leader_down(d, alive)   # V70 AITELLS (aitells_v70): the surviving Elites go berserk for 1.5 s (off: nothing)
+ 	var ai: Dictionary = Cfg.doc().ai.flee
+ 	broken = true
+ 	if team != "cov" or control_no_break:
+diff --git a/fps/v70/aigren/aigren.gd b/fps/v70/aigren/aigren.gd
+index 7b7278b5..27853655 100644
+--- a/fps/v70/aigren/aigren.gd
++++ b/fps/v70/aigren/aigren.gd
+@@ -127,6 +127,7 @@ static func try_throw(b, tgt, now: float) -> bool:
+ 	aim += flat.cross(Vector3.UP) * s.rng.randfn(0.0, sig) + flat * s.rng.randfn(0.0, sig)
+ 	b.set_meta("aigren_wu", [now + val("windup_s", 0.6), aim])
+ 	b.in_burst = false
++	load("res://fps/v70/aitells/aitells.gd").tell(b, "grenade")   # V70 AITELLS (aitells_v70): the squad calls "grenade!" as the wind-up starts (before the throw gesture, so the thrower keeps it; off: nothing)
+ 	if s.has_method("gesture_start"):
+ 		s.gesture_start("throw")
+ 	d.emit(s.id, "grenade_windup", {"why": why, "aim": aim, "release_s": val("windup_s", 0.6)})
+diff --git a/fps/v70/aitells/aitells.gd b/fps/v70/aitells/aitells.gd
+new file mode 100644
+index 00000000..bfb260bf
+--- /dev/null
++++ b/fps/v70/aitells/aitells.gd
+@@ -0,0 +1,77 @@
++## V70 AITELLS (aitells_v70, AIR-01 plan item 6; CRV17C QUEUE_NEXT Q13). One callout per decision through squad.gd's bark arbiter
++## ("grenade", "flank", "fallback"), and a leader-death berserk window for Elites. Env REACH_AITELLS_V70=on|off wins (read once);
++## off: no new barks, no key-bark change, gap x1. Values: data/v70/aitells.json. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/aitells.json"
++const KEY := ["grenade", "flank"]
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc = null
++static var stats := {"grenade": 0, "flank": 0, "fallback": 0, "berserk": 0}
++
++
++static func _data() -> Dictionary:
++	if _doc == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_doc = d if d is Dictionary else {}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_AITELLS_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("aitells_v70", false)) else 0
++	return _v == 1
++
++
++static func val(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++## squad.bark: is this type a key bark (spoken inside the squad cooldown)? off: false (the old list alone)
++static func key(type: String) -> bool:
++	return on() and KEY.has(type)
++
++
++## a decision was just made by brain b: its squad calls it out (returns the speaker id, -1 = none)
++static func tell(b, type: String) -> int:
++	if not on() or b.squad == null:
++		return -1
++	var who: int = b.squad.bark(b.d, b.s, type)
++	if who != -1:
++		stats[type] = int(stats.get(type, 0)) + 1
++	return who
++
++
++## squad._leader_down (any team): the surviving Amalgam Elites go berserk for berserk_s
++static func leader_down(d: Node, alive: Array) -> void:
++	if not on():
++		return
++	for s in alive:
++		if String(s.get("type_id")) == "cov_elite" and s.get("brain") != null:
++			s.brain.aitells_berserk_until = float(d.clock) + val("berserk_s", 1.5)
++			s.brain.react_until = minf(float(s.brain.react_until), float(d.clock))
++			s.brain.gap_until = minf(float(s.brain.gap_until), float(d.clock))
++			stats.berserk = int(stats.berserk) + 1
++
++
++## brain._fire_control: the burst gap multiplier (berserk: berserk_gap_x; else 1)
++static func gap_x(b, now: float) -> float:
++	if now < float(b.aitells_berserk_until) and on():
++		return val("berserk_gap_x", 0.5)
++	return 1.0
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	_doc = null
++	stats = {"grenade": 0, "flank": 0, "fallback": 0, "berserk": 0}
+diff --git a/tests/v70aitells/aitells.gd b/tests/v70aitells/aitells.gd
+new file mode 100644
+index 00000000..019f7251
+--- /dev/null
++++ b/tests/v70aitells/aitells.gd
+@@ -0,0 +1,190 @@
++## V70 AITELLS gauge (aitells_v70, AIR-01 plan item 6; CRV17C Q13). Headless: godot --headless --path . --script res://tests/v70aitells/aitells.gd [-- --control=off]
++## Real squad.gd (bark arbiter, on_member_death/_leader_down), real brain.gd (_set_state, _fire_control) and real aigren.try_throw on stand-in
++## soldiers and a stand-in director that records events.
++##   GRENADE   an Elite's infantry-grenade wind-up (aigren on): a 'grenade' bark from his squad within 0.5 s of the wind-up       red: none
++##   KEYCD     the squad barked 'contact' 0.2 s ago (inside its 1.5 s cooldown): a 'flank' call still lands at once (key bark)       red: none
++##   FALLBACK  a soldier's state goes to FALLBACK: a 'fallback' bark within 0.5 s                                                    red: none
++##   FLANKHOOK order_flank's first line makes the flank call (source check; the move itself needs nav: the eyes-on row is a PC row)
++##   BERSERK   the squad leader dies: each surviving Elite gets 1.5 s berserk; in that window his trigger share beats a calm Elite's  red: equal
++## Fiction: a video game.
++extends SceneTree
++
++const AT := preload("res://fps/v70/aitells/aitells.gd")
++const AG := preload("res://fps/v70/aigren/aigren.gd")
++var solsrc: GDScript
++var dirsrc: GDScript
++var gunsrc: GDScript
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _dir() -> Node3D:
++	var d := Node3D.new()
++	d.set_script(dirsrc)
++	root.add_child(d)
++	return d
++
++
++func _sol(d: Node, team: String, id: int, at: Vector3, sq) -> Node3D:
++	var s := Node3D.new()
++	s.set_script(solsrc)
++	d.add_child(s)
++	s.team = team
++	s.id = id
++	s.squad = sq.id if sq != null else ""
++	s.type_id = "cov_elite" if team == "cov" else "unsc_marine"
++	s.rng = RandomNumberGenerator.new()
++	s.rng.seed = 11 + id
++	s.weapon = gunsrc.new()
++	s.director = d
++	s.global_position = at
++	d.soldiers.append(s)
++	d.by_id[id] = s
++	if sq != null:
++		sq.members.append(id)
++	return s
++
++
++func _brain(d: Node, s: Node, tgt: Node, sq) -> Object:
++	var b = load("res://fps/merge02/brain.gd").new()
++	b.s = s
++	b.d = d
++	b.squad = sq
++	b.ai = load("res://fps/merge02/cfg.gd").doc().ai
++	b.state = "OPEN"
++	b.target_id = int(tgt.id)
++	b.target_los = true
++	b.last_target_los_t = 0.0
++	b.react_until = -1.0
++	b.beliefs[int(tgt.id)] = {"pos": (tgt as Node3D).global_position + Vector3.UP * 1.2, "vel": Vector3.ZERO, "t_seen": 0.0, "los": true}
++	s.brain = b
++	return b
++
++
++func _squad(d: Node, id: String) -> Object:
++	var sq = load("res://fps/merge02/squad.gd").new()
++	sq.setup(d, id, "cov")
++	return sq
++
++
++func _barks(d: Node, kind: String) -> Array:
++	var out := []
++	for e in d.events:
++		if e[1] == "bark" and String(e[2].get("bark", "")) == kind:
++			out.append(float(e[0]))
++	return out
++
++
++func _first(d: Node, kind: String) -> float:
++	for e in d.events:
++		if e[1] == kind:
++			return float(e[0])
++	return -1.0
++
++
++func _run() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	if off:
++		OS.set_environment("REACH_AITELLS_V70", "off")
++	else:
++		OS.unset_environment("REACH_AITELLS_V70")
++	OS.set_environment("REACH_AIGREN_V70", "on")   # main 3b73c817 ships aigren OFF in data; the grenade tell needs the wind-up
++	AT.reset()
++	AG.reset()
++	print("AITELLS gauge: switch reads %s (aigren %s)" % ["ON" if AT.on() else "OFF", "ON" if AG.on() else "OFF"])
++	solsrc = _stub("extends Node3D\nvar id := 1\nvar team := \"cov\"\nvar type_id := \"cov_elite\"\nvar alive := true\nvar squad := \"\"\nvar rng\nvar brain\nvar weapon\nvar director\nvar aim_target := Vector3.ZERO\nvar aim_dir := Vector3.FORWARD\nvar aim_error_deg := 0.0\nvar trigger := false\nvar target_id_now := -1\nvar charge_wanted := false\nvar friend_in_line_now := false\nvar crouch := 0.0\nvar velocity := Vector3.ZERO\nfunc eye_pos() -> Vector3:\n\treturn global_position + Vector3.UP * 1.7\nfunc muzzle_pos() -> Vector3:\n\treturn global_position + Vector3.UP * 1.4\nfunc chest_pos() -> Vector3:\n\treturn global_position + Vector3.UP * 1.2\nfunc forward() -> Vector3:\n\treturn Vector3.FORWARD\nfunc gesture_start(_g) -> void:\n\tpass\nfunc begin_burst(_t) -> void:\n\tpass\n")
++	dirsrc = _stub("extends Node3D\nvar clock := 0.0\nvar seed_used := 5\nvar soldiers: Array = []\nvar by_id := {}\nvar squads := {}\nvar events: Array = []\nvar include_player := false\nvar player_proxy = null\nvar nav = null\nvar tick_count := 0\nfunc emit(_id, kind, data) -> void:\n\tevents.append([clock, kind, data])\nfunc _shot_exclusions(_s) -> Array:\n\treturn []\nfunc target_by_id(_i):\n\treturn null\nfunc los(_a, _b) -> bool:\n\treturn true\n")
++	gunsrc = _stub("extends RefCounted\nvar def := {}\nfunc range_m() -> float:\n\treturn 45.0\nfunc has_charge() -> bool:\n\treturn false\nfunc kind() -> String:\n\treturn \"hitscan\"\n")
++	var ok := true
++	# GRENADE
++	var d := _dir()
++	var sq = _squad(d, "cov:g")
++	var el := _sol(d, "cov", 1, Vector3.ZERO, sq)
++	var el2 := _sol(d, "cov", 2, Vector3(2, 0, 0), sq)
++	var tg := _sol(d, "unsc", 50, Vector3(0, 0, -15), null)
++	var b := _brain(d, el, tg, sq)
++	b.target_los = false
++	for i in 80:
++		d.clock = i / 10.0
++		AG.try_throw(b, tg, d.clock)
++	var wu := _first(d, "grenade_windup")
++	var gb := _barks(d, "grenade")
++	var g_ok: bool = wu >= 0.0 and not gb.is_empty() and absf(float(gb[0]) - wu) <= 0.5
++	print("AITELLS GRENADE wind-up at %.1f s, 'grenade' barks at %s (want one within 0.5 s) -> %s" % [wu, str(gb), "PASS" if g_ok else "FAIL"])
++	ok = ok and g_ok
++	d.queue_free()
++	# KEYCD
++	d = _dir()
++	sq = _squad(d, "cov:k")
++	el = _sol(d, "cov", 1, Vector3.ZERO, sq)
++	el2 = _sol(d, "cov", 2, Vector3(2, 0, 0), sq)
++	tg = _sol(d, "unsc", 50, Vector3(0, 0, -15), null)
++	b = _brain(d, el, tg, sq)
++	d.clock = 10.0
++	sq.bark(d, el2, "contact")
++	d.clock = 10.2
++	AT.tell(b, "flank")
++	var fb := _barks(d, "flank")
++	var k_ok: bool = not fb.is_empty() and float(fb[0]) <= 10.25
++	print("AITELLS KEYCD 'contact' at 10.0 s, flank ordered at 10.2 s: 'flank' barks at %s (want at 10.2) -> %s" % [str(fb), "PASS" if k_ok else "FAIL"])
++	ok = ok and k_ok
++	# FALLBACK
++	d.clock = 20.0
++	b._set_state("FALLBACK")
++	var fbb := _barks(d, "fallback")
++	var f_ok: bool = not fbb.is_empty() and absf(float(fbb[0]) - 20.0) <= 0.5
++	print("AITELLS FALLBACK state FALLBACK at 20.0 s: 'fallback' barks at %s -> %s" % [str(fbb), "PASS" if f_ok else "FAIL"])
++	ok = ok and f_ok
++	d.queue_free()
++	# FLANKHOOK (source check)
++	var src := FileAccess.get_file_as_string("res://fps/merge02/brain.gd")
++	var at_i := src.find("func order_flank(")
++	var h_ok: bool = at_i >= 0 and src.substr(at_i, 220).find("AiTellsV70.tell(self, \"flank\")") >= 0
++	print("AITELLS FLANKHOOK order_flank makes the flank call first: %s -> %s" % [str(h_ok), "PASS" if h_ok else "FAIL"])
++	# BERSERK
++	d = _dir()
++	sq = _squad(d, "cov:b")
++	var ld := _sol(d, "cov", 1, Vector3(4, 0, 0), sq)
++	var e1 := _sol(d, "cov", 2, Vector3.ZERO, sq)
++	var calm_d := _dir()
++	var calm := _sol(calm_d, "cov", 2, Vector3.ZERO, null)   # same id and seed as e1: the only difference is the leader death
++	tg = _sol(d, "unsc", 50, Vector3(0, 0, -20), null)
++	var tg2 := _sol(calm_d, "unsc", 51, Vector3(0, 0, -20), null)
++	for s in [e1, calm]:
++		s.aim_target = Vector3(0, 1.2, -20)
++		s.aim_dir = (s.aim_target - s.muzzle_pos()).normalized()
++	var be := _brain(d, e1, tg, sq)
++	var bc := _brain(calm_d, calm, tg2, null)
++	_brain(d, ld, tg, sq)
++	sq.leader_id = 1
++	var held := [0, 0]
++	for i in 240:
++		var t := i / 60.0
++		d.clock = t
++		calm_d.clock = t
++		if i == 60:
++			ld.alive = false
++			sq.on_member_death(d, ld)
++		for k in 2:
++			var bb = [be, bc][k]
++			bb.s.trigger = false
++			bb._fire_control(bb.s if false else (tg if k == 0 else tg2), t)
++			if bb.s.trigger and t >= 1.0 and t < 2.5:
++				held[k] += 1
++	var bz_ok: bool = float(be.aitells_berserk_until) > 0.0 and held[0] > held[1]
++	print("AITELLS BERSERK leader dies at 1.0 s: berserk until %.2f; trigger ticks 1.0-2.5 s: berserk %d vs calm %d (want more) -> %s" % [be.aitells_berserk_until, held[0], held[1], "PASS" if bz_ok else "FAIL"])
++	ok = ok and bz_ok
++	d.queue_free()
++	calm_d.queue_free()
++	print("AITELLS stats %s" % str(AT.stats))
++	print("AITELLS RESULT %s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)

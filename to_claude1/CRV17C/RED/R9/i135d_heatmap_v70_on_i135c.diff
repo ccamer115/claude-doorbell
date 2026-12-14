@@ -1,0 +1,300 @@
+diff --git a/data/v70/heatmap.json b/data/v70/heatmap.json
+new file mode 100644
+index 00000000..38508765
+--- /dev/null
++++ b/data/v70/heatmap.json
+@@ -0,0 +1,12 @@
++{
++ "_doc": "V70 HEATMAP (RED i135 step 4; Costa's drive-home talk 10 Dec R-T29: 'traffic heat map from seen movement only'). Reader fps/v70/heatmap/heatmap.gd, hooks in fps/v66/desert/tacmap3d.gd (contacts step) and tacmap3d_terrain.gdshader (heat_* uniforms). On: a grid x grid map over the 12 km desert counts enemy movement the map has SEEN: at each contacts step (2 Hz) an enemy unit the map shows that moved at least move_m since it was last seen adds 1 to its cell; nothing unseen ever counts (no true positions). The count halves every half_life_s. The terrain is tinted toward the enemy colour by the count (full at full_n). Layer key 9 / Alt+9 in the key panel (tackey_v70). Env REACH_HEATMAP_V70=on|off wins; PLAY_SAFE sets off. Fiction: a video game.",
++ "flags": {"heatmap_v70": true},
++ "values": {
++  "grid": 64,
++  "move_m": 4.0,
++  "half_life_s": 180.0,
++  "full_n": 40.0,
++  "tint": 0.45,
++  "_values_doc": "GUESS D-HM-1 (unratified): 64 cells = 187.5 m each; full_n 40 seen moves (about a squad walking through for 2-3 s at 2 Hz x 8 men) = full tint; tint 0.45 = at most 45 % toward the enemy colour, so relief still reads."
++ }
++}
+diff --git a/fps/v66/desert/tacmap3d.gd b/fps/v66/desert/tacmap3d.gd
+index 134b826c..d8783d9d 100644
+--- a/fps/v66/desert/tacmap3d.gd
++++ b/fps/v66/desert/tacmap3d.gd
+@@ -12,6 +12,7 @@ extends Control
+ const TacSortV70 := preload("res://fps/v70/tacsort/tacsort.gd")   # V70 TACSORT (backlog F3)
+ const TacKeyV70 := preload("res://fps/v70/tackey/tackey.gd")   # V70 TACKEY (tackey_v70, RED i135): the layer key panel
+ const FogDarkV70 := preload("res://fps/v70/fogdark/fogdark.gd")   # V70 FOGDARK (fogdark_v70, RED i135): light fog outside sensor rings
++const HeatMapV70 := preload("res://fps/v70/heatmap/heatmap.gd")   # V70 HEATMAP (heatmap_v70, RED i135): seen-movement heat
+ const TacFlyerV70 := preload("res://fps/v70/tacflyer/tacflyer.gd")   # V70 TACFLYER (tacflyer_v70, RED i135): spotted flyers' fading paths
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const Loader := preload("res://sim/v66/desert/loader.gd")
+@@ -37,6 +38,7 @@ var style := "A"
+ var vex := 2.0
+ var sensor_layer := false
+ var v70_layers := {}   ## V70 TACKEY: flyers / heat / fog shown + panel shown (tackey.gd fills it)
++var heat_book := {}   ## V70 HEATMAP: the seen-movement grid (heatmap.gd note / upload)
+ var flyer_book := {}   ## V70 TACFLYER: enemy aircraft sightings (tacflyer.gd note / plan)
+ var cam_c := {"x": 0.0, "z": 0.0, "d": 3200.0, "yaw": 0.0, "pitch": 56.0}   ## where the camera is
+ var cam_t := {"x": 0.0, "z": 0.0, "d": 3200.0, "yaw": 0.0, "pitch": 56.0}   ## where it is easing to
+@@ -858,6 +860,9 @@ func _process(dt: float) -> void:
+ 		var t0 := Time.get_ticks_usec()
+ 		var gd := gather()
+ 		contacts.step(clock, gd.sensors, gd.enemies, gd.tagged)
++		HeatMapV70.note(heat_book, clock, gd.enemies, contacts.unit_vis)   # V70 HEATMAP (RED i135): seen movement only (off: nothing)
++		if is_open or HeatMapV70.on():
++			HeatMapV70.upload(self, heat_book, is_open and TacKeyV70.shown(self, "heat"))
+ 		if is_open or FogDarkV70.on():   # V70 FOGDARK (RED i135): the sensor rings go to the terrain shader (off: fog_on false, once)
+ 			FogDarkV70.update(self, gd.sensors, is_open and TacKeyV70.shown(self, "fog"))
+ 		if TacFlyerV70.on():   # V70 TACFLYER (RED i135): each enemy aircraft the map shows extends its sighting line (off: nothing)
+diff --git a/fps/v66/desert/tacmap3d_terrain.gdshader b/fps/v66/desert/tacmap3d_terrain.gdshader
+index c167bdc7..fa3ba6e2 100644
+--- a/fps/v66/desert/tacmap3d_terrain.gdshader
++++ b/fps/v66/desert/tacmap3d_terrain.gdshader
+@@ -45,6 +45,9 @@ uniform int fog_n = 0;
+ uniform vec4 fog_c[16];             // V70 FOGDARK: x, z, ring radius m (16 = cap: 48 cost +44 % on the llvmpipe row, 16 +10 %, the game saw 9)
+ uniform float fog_dim = 0.14;
+ uniform float fog_edge = 80.0;
++uniform bool heat_on = false;       // V70 HEATMAP (heatmap_v70, RED i135): seen enemy movement, a grid over the map (set by fps/v70/heatmap/heatmap.gd)
++uniform sampler2D heat_tex : filter_linear, repeat_disable;
++uniform float heat_tint = 0.45;
+ 
+ varying float v_h;
+ varying vec2 v_w;
+@@ -206,6 +209,11 @@ void fragment() {
+ 	// the map's edge line
+ 	float e = max(abs(v_w.x), abs(v_w.y));
+ 	if (v_skirt < 0.5) col = mix(col, style == 0 ? vec3(0.455, 0.843, 0.933) : vec3(0.11, 0.1, 0.08), ring_px(e, half_m - 4.0, 2.5));
++	if (heat_on && v_skirt < 0.5) {   // V70 HEATMAP: tint toward the enemy colour by the seen-movement count
++		vec2 huv = (clamp(v_w, vec2(-half_m), vec2(half_m)) + vec2(half_m)) / (2.0 * half_m);
++		float hv = texture(heat_tex, huv).r;
++		col = mix(col, col_cov, clamp(hv, 0.0, 1.0) * heat_tint);
++	}
+ 	if (fog_on && v_skirt < 0.5) {   // V70 FOGDARK: very light darkening outside every sensor ring (soft edge)
+ 		float lit = 0.0;
+ 		for (int i = 0; i < 16; i++) {
+diff --git a/fps/v70/heatmap/heatmap.gd b/fps/v70/heatmap/heatmap.gd
+new file mode 100644
+index 00000000..6a98a534
+--- /dev/null
++++ b/fps/v70/heatmap/heatmap.gd
+@@ -0,0 +1,134 @@
++## V70 HEATMAP (heatmap_v70; RED i135 step 4 "traffic heat map from seen movement only"; Claude2 cloud 14 Dec 2026). Fiction: a video game.
++## Read: the M map keeps only last-seen markers per enemy group; nothing remembers where enemies have been moving. On: note() at the map's contacts step
++## (2 Hz, map open or closed) adds 1 to the cell of every enemy unit the map shows (contacts.unit_vis) that moved >= move_m since it was last seen;
++## unseen units are skipped and their last point forgotten (no true positions). The grid decays by half every half_life_s. When the map is open the grid
++## goes to the terrain shader as a grid x grid R8 texture (count / full_n), tinting the ground toward the enemy colour. Book = the map's heat_book.
++## Env REACH_HEATMAP_V70=on|off wins over data/v70/heatmap.json. Gauge tests/v70heatmap/heatmap.gd; red = REACH_HEATMAP_V70=off.
++extends RefCounted
++
++const PATH := "res://data/v70/heatmap.json"
++const HALF := 6000.0
++static var override := -1
++static var _v := -1
++static var _d = null
++static var stats := {"steps": 0, "counted": 0, "skipped_unseen": 0, "uploads": 0, "us_max": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func val(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_HEATMAP_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("heatmap_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	_d = null
++
++
++static func _grid(book: Dictionary) -> PackedFloat32Array:
++	var n := int(val("grid", 64.0))
++	if not book.has("g") or (book.g as PackedFloat32Array).size() != n * n:
++		var g := PackedFloat32Array()
++		g.resize(n * n)
++		book["g"] = g
++		book["last"] = {}
++		book["t"] = -1.0
++	return book.g
++
++
++static func cell(x: float, z: float) -> int:
++	var n := int(val("grid", 64.0))
++	var cx := clampi(int(floor((x + HALF) / (2.0 * HALF) * n)), 0, n - 1)
++	var cz := clampi(int(floor((z + HALF) / (2.0 * HALF) * n)), 0, n - 1)
++	return cz * n + cx
++
++
++## enemies: [[uid, gid, x, z], ...] (tacmap3d.gather); vis: contacts.unit_vis (uid -> true for each enemy shown this step)
++static func note(book: Dictionary, t: float, enemies: Array, vis: Dictionary) -> void:
++	if not on():
++		return
++	var t0 := Time.get_ticks_usec()
++	var g := _grid(book)
++	var last: Dictionary = book["last"]
++	var prev_t := float(book.get("t", -1.0))
++	if prev_t >= 0.0 and t > prev_t:
++		var k := pow(0.5, (t - prev_t) / maxf(val("half_life_s", 180.0), 1.0))
++		for i in g.size():
++			if g[i] > 0.0:
++				g[i] *= k
++	book["t"] = t
++	var mv := val("move_m", 4.0)
++	var seen := {}
++	for e in enemies:
++		var uid = e[0]
++		if not vis.has(uid):
++			stats.skipped_unseen = int(stats.skipped_unseen) + 1
++			continue
++		seen[uid] = true
++		var p := Vector2(float(e[2]), float(e[3]))
++		if last.has(uid) and (last[uid] as Vector2).distance_to(p) >= mv:
++			g[cell(p.x, p.y)] += 1.0
++			stats.counted = int(stats.counted) + 1
++		if not last.has(uid) or (last[uid] as Vector2).distance_to(p) >= mv:
++			last[uid] = p
++	for uid in last.keys():
++		if not seen.has(uid):
++			last.erase(uid)   # out of sight: its next sighting starts fresh (a jump while unseen is not "seen movement")
++	book["g"] = g
++	stats.steps = int(stats.steps) + 1
++	stats.us_max = maxi(int(stats.us_max), Time.get_ticks_usec() - t0)
++
++
++## map open: push the grid to the terrain shader (off / layer hidden: heat_on false)
++static func upload(map, book: Dictionary, shown: bool) -> void:
++	var m = map.get("tmat")
++	if m == null:
++		return
++	var sm := m as ShaderMaterial
++	if not on() or not shown or not book.has("g"):
++		sm.set_shader_parameter("heat_on", false)
++		return
++	var n := int(val("grid", 64.0))
++	var g: PackedFloat32Array = book.g
++	var full := maxf(val("full_n", 40.0), 0.001)
++	var bytes := PackedByteArray()
++	bytes.resize(n * n)
++	for i in n * n:
++		bytes[i] = clampi(int(g[i] / full * 255.0), 0, 255)
++	var img := Image.create_from_data(n, n, false, Image.FORMAT_R8, bytes)
++	var tex = book.get("tex")
++	if tex is ImageTexture and (tex as ImageTexture).get_width() == n:
++		(tex as ImageTexture).update(img)
++	else:
++		tex = ImageTexture.create_from_image(img)
++		book["tex"] = tex
++	sm.set_shader_parameter("heat_tex", tex)
++	sm.set_shader_parameter("heat_on", true)
++	sm.set_shader_parameter("heat_tint", val("tint", 0.45))
++	stats.uploads = int(stats.uploads) + 1
++
++
++## the grid value (0..1 of full) at a world point, for the gauge
++static func level(book: Dictionary, x: float, z: float) -> float:
++	if not book.has("g"):
++		return 0.0
++	return (book.g as PackedFloat32Array)[cell(x, z)] / maxf(val("full_n", 40.0), 0.001)
+diff --git a/tests/v70heatmap/heatmap.gd b/tests/v70heatmap/heatmap.gd
+new file mode 100644
+index 00000000..286ce696
+--- /dev/null
++++ b/tests/v70heatmap/heatmap.gd
+@@ -0,0 +1,80 @@
++## V70 HEATMAP in-game gauge (RED i135 step 4). Real desert game, M map opened through the real input path (tests/v70tacmap/open_map.gd).
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v70heatmap/heatmap.gd      -> ON: every row PASS, exit 0
++##   REACH_HEATMAP_V70=off (same)                                                             -> red: SEEN, DECAY, UPLOAD, TOGGLE FAIL, exit 1
++## Rows: SEEN   on a fresh book: a shown enemy walking 6 steps x 10 m adds 5 to its cell; an unseen one walking the same adds 0; a shown one standing
++##              still adds 0; a unit seen, then unseen while it jumps 500 m, then seen again adds 0 for the jump (seen movement only)
++##       DECAY  one half-life later the cell holds half (+-2 %)
++##       UPLOAD the open map's terrain material has heat_on and a grid x grid heat texture; the live book has been stepping (steps > 0)
++##       TOGGLE Alt+9 (the key panel's heat row) turns heat_on off at the next contacts step, Alt+9 again back on
++## The look and frame cost: tests/v70tacmap/shader_bench.gd (xvfb + opengl3). Fiction: a video game.
++extends SceneTree
++
++const OM := preload("res://tests/v70tacmap/open_map.gd")
++const HM := preload("res://fps/v70/heatmap/heatmap.gd")
++var game
++var rows := {}
++
++
++func _initialize() -> void:
++	game = OM.boot(self)
++	_run.call_deferred()
++
++
++func _row(k: String, ok: bool, t: String) -> void:
++	rows[k] = [ok, t]
++
++
++func _seen_rows() -> void:
++	var b := {}
++	var t := 100.0
++	for i in 6:
++		var en := [["walker", 1, 1000.0 + 10.0 * i, 2000.0], ["ghost", 2, -1000.0 + 10.0 * i, 2000.0], ["still", 3, 3000.0, 3000.0]]
++		HM.note(b, t, en, {"walker": true, "still": true})
++		t += 0.001   # no decay inside the walk
++	var walk := HM.level(b, 1030.0, 2000.0) * HM.val("full_n", 40.0)
++	var ghost := HM.level(b, -970.0, 2000.0) * HM.val("full_n", 40.0)
++	var still := HM.level(b, 3000.0, 3000.0) * HM.val("full_n", 40.0)
++	# seen at A, unseen while it jumps 500 m, seen at B: no count for the jump
++	var b2 := {}
++	HM.note(b2, 1.0, [["j", 1, 0.0, 0.0]], {"j": true})
++	HM.note(b2, 1.5, [["j", 1, 250.0, 0.0]], {})
++	HM.note(b2, 2.0, [["j", 1, 500.0, 0.0]], {"j": true})
++	var jump := 0.0
++	if b2.has("g"):
++		for v in (b2.g as PackedFloat32Array):
++			jump += v
++	_row("SEEN", absf(walk - 5.0) < 0.05 and ghost == 0.0 and still == 0.0 and jump < 0.01, "walker %.2f (want 5), unseen %.2f, still %.2f, jump while unseen %.2f (want 0)" % [walk, ghost, still, jump])
++	var hl := HM.val("half_life_s", 180.0)
++	HM.note(b, t + hl, [], {})
++	var after := HM.level(b, 1030.0, 2000.0) * HM.val("full_n", 40.0)
++	_row("DECAY", walk > 0.0 and absf(after / walk - 0.5) < 0.02, "after %.0f s: %.2f of %.2f (want half)" % [hl, after, walk])
++
++
++func _run() -> void:
++	_seen_rows()
++	var t3 = await OM.open(self, game)
++	if t3 == null:
++		print("HEATMAP: FAIL (map not open)")
++		quit(1)
++		return
++	await OM.RI.frames(self, 90)
++	var m: ShaderMaterial = t3.tmat
++	var tex = m.get_shader_parameter("heat_tex")
++	var n := int(HM.val("grid", 64.0))
++	var tex_ok: bool = tex is Texture2D and (tex as Texture2D).get_width() == n
++	_row("UPLOAD", bool(m.get_shader_parameter("heat_on")) and tex_ok and int(HM.stats.steps) > 0, "heat_on %s, texture %s, live steps %d, counted %d, unseen skipped %d, note max %d us" % [str(m.get_shader_parameter("heat_on")), "%dx%d" % [n, n] if tex_ok else "none", int(HM.stats.steps), int(HM.stats.counted), int(HM.stats.skipped_unseen), int(HM.stats.us_max)])
++	await OM.key_mod(self, KEY_9, true)
++	await OM.RI.frames(self, 60)
++	var off_now := not bool(m.get_shader_parameter("heat_on"))
++	await OM.key_mod(self, KEY_9, true)
++	await OM.RI.frames(self, 60)
++	var back := bool(m.get_shader_parameter("heat_on"))
++	_row("TOGGLE", off_now and back, "Alt+9: heat_on off %s, Alt+9 again: on %s" % [off_now, back])
++	print("HEATMAP switch on() = %s" % HM.on())
++	var fails := 0
++	for k in rows:
++		print("HEATMAP-%s: %s %s" % [k, "PASS" if rows[k][0] else "FAIL", rows[k][1]])
++		if not rows[k][0]:
++			fails += 1
++	print("HEATMAP: %s (%d row(s) failed)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)

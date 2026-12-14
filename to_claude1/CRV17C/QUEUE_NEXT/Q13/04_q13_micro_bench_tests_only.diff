@@ -1,0 +1,90 @@
+diff --git a/tests/v70aibench/q13_micro.gd b/tests/v70aibench/q13_micro.gd
+new file mode 100644
+index 00000000..de7c66ff
+--- /dev/null
++++ b/tests/v70aibench/q13_micro.gd
+@@ -0,0 +1,84 @@
++## CRV17C Q13 micro cost (cloud): the real brain._fire_control on 200 stand-in Amalgam soldiers for 600 ticks (aidiff + aitells hooks inside),
++## and aipulse's 1 Hz tick over 200 soldiers x 4 players. Run with REACH_AIDIFF_V70 / REACH_AITELLS_V70 / REACH_AIPULSE_V70 =on or =off.
++## NOT the AIBUDGET row: the soldier tick, sight and nav are not in it. Prints us per call. Fiction: a video game.
++extends SceneTree
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var gunsrc := _stub("extends RefCounted\nvar def := {}\nfunc range_m() -> float:\n\treturn 45.0\nfunc has_charge() -> bool:\n\treturn false\nfunc kind() -> String:\n\treturn \"hitscan\"\n")
++	var solsrc := _stub("extends Node3D\nvar id := 1\nvar team := \"cov\"\nvar type_id := \"cov_elite\"\nvar alive := true\nvar director\nvar weapon\nvar rng\nvar aim_target := Vector3.ZERO\nvar aim_dir := Vector3.FORWARD\nvar aim_error_deg := 0.0\nvar trigger := false\nvar target_id_now := -1\nvar charge_wanted := false\nvar friend_in_line_now := false\nvar crouch := 0.0\nvar velocity := Vector3.ZERO\nvar squad := \"\"\nfunc muzzle_pos() -> Vector3:\n\treturn global_position + Vector3.UP * 1.4\nfunc chest_pos() -> Vector3:\n\treturn global_position + Vector3.UP * 1.2\nfunc begin_burst(_t) -> void:\n\tpass\n")
++	var dirsrc := _stub("extends Node3D\nvar clock := 0.0\nvar soldiers: Array = []\nvar squads := {}\nvar include_player := false\nvar player_proxy = null\nvar nav = null\nvar tick_count := 0\nfunc emit(_a, _b, _c) -> void:\n\tpass\nfunc target_by_id(_i):\n\treturn null\n")
++	var d := Node3D.new()
++	d.set_script(dirsrc)
++	root.add_child(d)
++	var t := Node3D.new()
++	t.set_script(solsrc)
++	d.add_child(t)
++	t.team = "unsc"
++	t.id = 999
++	t.global_position = Vector3(0, 0, -20)
++	load("res://fps/merge02/brain.gd").control_ignore_friends = true   # all stand-ins share one spot; the friend-line answer is the same in both arms
++	var brains := []
++	var cfg = load("res://fps/merge02/cfg.gd").doc().ai
++	for i in 200:
++		var s := Node3D.new()
++		s.set_script(solsrc)
++		d.add_child(s)
++		s.id = i + 1
++		s.type_id = "cov_elite" if i % 2 == 0 else "cov_grunt"
++		s.director = d
++		s.weapon = gunsrc.new()
++		s.rng = RandomNumberGenerator.new()
++		s.rng.seed = i
++		s.aim_target = t.global_position + Vector3.UP * 1.2
++		s.aim_dir = (s.aim_target - s.muzzle_pos()).normalized()
++		d.soldiers.append(s)
++		var b = load("res://fps/merge02/brain.gd").new()
++		b.s = s
++		b.d = d
++		b.ai = cfg
++		b.state = "OPEN"
++		b.target_id = 999
++		b.target_los = true
++		b.react_until = -1.0
++		brains.append(b)
++	var best := 1e18
++	for rep in 3:
++		var t0 := Time.get_ticks_usec()
++		for k in 600:
++			d.clock = k / 60.0
++			for b in brains:
++				b.last_target_los_t = d.clock
++				b._fire_control(t, d.clock)
++		best = minf(best, float(Time.get_ticks_usec() - t0))
++	print("Q13MICRO fire_control: %.3f us per call (best of 3 x 120,000 calls); %.3f ms per 60 Hz frame at 200" % [best / 120000.0, best / 600.0 / 1000.0])
++	# aipulse 1 Hz
++	var sv := Node.new()
++	sv.set_script(load("res://fps/v67/survival/surv.gd"))
++	var gm: Node = _stub("extends Node\nvar soldiers\nvar vitals = null\nvar player = null\n").new()
++	gm.soldiers = d
++	sv.game = gm
++	var AP = load("res://fps/v70/aipulse/aipulse.gd")
++	var best2 := 1e18
++	for rep in 3:
++		var t1 := Time.get_ticks_usec()
++		for k in 200:
++			sv.clock = float(k)
++			AP.tick(sv, 1.0)
++		best2 = minf(best2, float(Time.get_ticks_usec() - t1))
++	print("Q13MICRO aipulse tick (1 Hz, 200 soldiers, host only): %.1f us per second of play" % (best2 / 200.0))
++	print("Q13MICRO switches aidiff=%s aitells=%s aipulse=%s" % [OS.get_environment("REACH_AIDIFF_V70"), OS.get_environment("REACH_AITELLS_V70"), OS.get_environment("REACH_AIPULSE_V70")])
++	gm.free()
++	sv.free()
++	quit(0)

@@ -1,0 +1,290 @@
+diff --git a/data/v70/aipulse.json b/data/v70/aipulse.json
+new file mode 100644
+index 00000000..fd84f774
+--- /dev/null
++++ b/data/v70/aipulse.json
+@@ -0,0 +1,19 @@
++{
++ "_comment": "V70 AIPULSE (AIR-01 plan item 4, CRV17C QUEUE_NEXT Q13): survival pacing reads how the players are doing (AIR-01 Part 1 #4 'flat pressure, no lulls'). The wave clock table stays the spine. Host only, once a second: a pressure score rises with health lost by the host player (per 100), player deaths, Command damage (per command_per) and Amalgam soldiers within near_m of any player (host or joiner), and decays by decay_per_s. A PEAK (score >= peak_at) starts a lull: no new table entry and no ship launch for lull_s (at most once per lull_every_s, so a long fight can never stall the waves). CALM (score < calm_at for calm_s, no lull) lets the next table entry come up to early_s early. Launches still pass the cap check (survadmit/cap_alive): never above the cap. Not built: picking the landing side the group has not been hit from (needs a landing-zone choice; post-freeze). Default ON; PLAY_SAFE.bat sets REACH_AIPULSE_V70=off (off = the old clock exactly). Numbers are GUESSES until the PULSE eyes-on row. Fiction: a video game.",
++ "flags": {
++  "aipulse_v70": true
++ },
++ "values": {
++  "near_m": 15.0,
++  "near_each": 0.05,
++  "near_max": 0.5,
++  "command_per": 200.0,
++  "decay_per_s": 0.92,
++  "peak_at": 1.0,
++  "lull_s": 30.0,
++  "lull_every_s": 60.0,
++  "calm_at": 0.1,
++  "calm_s": 20.0,
++  "early_s": 20.0
++ }
++}
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index ab3e041c..848221da 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -372,6 +372,7 @@ func _physics_process(dt: float) -> void:
+ 	_count_alive(dt)
+ 	_troop_warm_free()
+ 	if not lost:
++		load("res://fps/v70/aipulse/aipulse.gd").tick(self, dt)   # V70 AIPULSE (aipulse_v70, AIR-01 #4): pressure score, peaks and lulls (off: nothing)
+ 		_due()
+ 		_hold()
+ 		_endless()
+@@ -500,9 +501,16 @@ func beetles_busy() -> int:
+ 
+ 
+ func _due() -> void:
+-	while plan_i < plan.size() and float(plan[plan_i].t) <= clock:
++	var AP = load("res://fps/v70/aipulse/aipulse.gd")   # V70 AIPULSE (aipulse_v70, AIR-01 #4): a lull holds new entries; calm lets the next one come early (off: the clock alone)
++	if AP.lull(self):
++		return
++	var early: float = AP.early_s(self)
++	while plan_i < plan.size() and float(plan[plan_i].t) <= clock + early:
+ 		var e: Dictionary = (plan[plan_i] as Dictionary).duplicate()
+ 		plan_i += 1
++		if float(e.t) > clock:
++			AP.note_early(self)
++			early = 0.0
+ 		if endless_on:
+ 			continue   # the endless wave owns the sky from 20:00
+ 		match String(e.get("kind", "ship")):
+@@ -534,6 +542,8 @@ func _launch_queue() -> void:
+ 		return
+ 	if clock - last_launch < float(val("launch_gap_s", 6.0)):
+ 		return
++	if load("res://fps/v70/aipulse/aipulse.gd").lull(self):   # V70 AIPULSE (aipulse_v70): no launch in a lull after a peak (off: false)
++		return
+ 	var e: Dictionary = queue[0]
+ 	var n := load_n(e.load)
+ 	_alive_t = 0.0
+diff --git a/fps/v70/aipulse/aipulse.gd b/fps/v70/aipulse/aipulse.gd
+new file mode 100644
+index 00000000..b952f817
+--- /dev/null
++++ b/fps/v70/aipulse/aipulse.gd
+@@ -0,0 +1,131 @@
++## V70 AIPULSE (aipulse_v70, AIR-01 plan item 4; CRV17C QUEUE_NEXT Q13). Survival pacing with peaks and lulls on top of the wave clock table.
++## surv.gd calls tick() every physics frame (it works once a second, host only: a LAN joiner's mirror runs no director), early_s() in _due
++## and lull() in _due and _launch_queue. State lives on the director's meta "aipulse_v70". Env REACH_AIPULSE_V70=on|off wins (read once);
++## off: early_s() = 0 and lull() = false, the old clock exactly. Values: data/v70/aipulse.json. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/aipulse.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc = null
++static var stats := {"lulls": 0, "early": 0, "peak_score": 0.0}
++
++
++static func _data() -> Dictionary:
++	if _doc == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_doc = d if d is Dictionary else {}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_AIPULSE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("aipulse_v70", false)) else 0
++	return _v == 1
++
++
++static func val(k: String, dflt: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, dflt))
++
++
++static func _st(sv: Object) -> Dictionary:
++	if not sv.has_meta("aipulse_v70"):
++		sv.set_meta("aipulse_v70", {"acc": 0.0, "score": 0.0, "hp": -1.0, "deaths": -1, "cmd": -1.0, "lull_until": -1.0, "last_lull": -1e9, "calm_since": 0.0})
++	return sv.get_meta("aipulse_v70")
++
++
++## the pressure inputs as one dictionary (gauges replace this with sv.aipulse_probe, a Callable returning the same keys)
++static func _sample(sv: Object) -> Dictionary:
++	if sv.has_meta("aipulse_probe"):
++		return (sv.get_meta("aipulse_probe") as Callable).call()
++	var out := {"hp": -1.0, "deaths": -1, "cmd": -1.0, "near": 0}
++	var game = sv.get("game")
++	if game != null and game.get("vitals") != null:
++		out.hp = float(game.vitals.health)
++		out.deaths = int(game.vitals.deaths)
++	if sv.has_node("SurvEnd"):
++		out.cmd = float(sv.get_node("SurvEnd").hp)
++	var eyes: Array = sv._player_points() if sv.has_method("_player_points") else []
++	var d = game.get("soldiers") if game != null else null
++	if d != null and not eyes.is_empty():
++		var r2 := val("near_m", 15.0) * val("near_m", 15.0)
++		for s in d.soldiers:
++			if is_instance_valid(s) and s.alive and String(s.team) == "cov":
++				for e in eyes:
++					if (e as Vector3).distance_squared_to((s as Node3D).global_position) < r2:
++						out.near = int(out.near) + 1
++						break
++	return out
++
++
++## surv._physics_process (host, run clock going): once a second, update the score and the phase
++static func tick(sv: Object, dt: float) -> void:
++	if not on():
++		return
++	var st := _st(sv)
++	st.acc = float(st.acc) + dt
++	if float(st.acc) < 1.0:
++		return
++	st.acc = float(st.acc) - 1.0
++	var now := float(sv.clock)
++	var smp := _sample(sv)
++	var add := 0.0
++	if float(smp.hp) >= 0.0 and float(st.hp) >= 0.0 and float(smp.hp) < float(st.hp):
++		add += (float(st.hp) - float(smp.hp)) / 100.0
++	if int(smp.deaths) >= 0 and int(st.deaths) >= 0 and int(smp.deaths) > int(st.deaths):
++		add += float(int(smp.deaths) - int(st.deaths))
++	if float(smp.cmd) >= 0.0 and float(st.cmd) >= 0.0 and float(smp.cmd) < float(st.cmd):
++		add += (float(st.cmd) - float(smp.cmd)) / val("command_per", 200.0)
++	add += minf(val("near_max", 0.5), float(smp.near) * val("near_each", 0.05))
++	st.hp = smp.hp
++	st.deaths = smp.deaths
++	st.cmd = smp.cmd
++	st.score = float(st.score) * val("decay_per_s", 0.92) + add
++	stats.peak_score = maxf(float(stats.peak_score), float(st.score))
++	if float(st.score) >= val("peak_at", 1.0) and now >= float(st.lull_until) and now - float(st.last_lull) >= val("lull_every_s", 60.0):
++		st.lull_until = now + val("lull_s", 30.0)
++		st.last_lull = now
++		stats.lulls = int(stats.lulls) + 1
++		if sv.has_method("say"):
++			sv.say("SURVIVAL %s AIPULSE peak (pressure %.2f): lull %.0f s" % [sv.mmss(now) if sv.has_method("mmss") else str(now), float(st.score), val("lull_s", 30.0)])
++	if float(st.score) >= val("calm_at", 0.1) or now < float(st.lull_until):
++		st.calm_since = now
++
++
++## surv._due / _launch_queue: hold back new entries and launches (a lull after a peak)
++static func lull(sv: Object) -> bool:
++	if not on() or not sv.has_meta("aipulse_v70"):
++		return false
++	return float(sv.clock) < float((sv.get_meta("aipulse_v70") as Dictionary).lull_until)
++
++
++## surv._due: how many seconds early the next table entry may come (calm for calm_s, no lull)
++static func early_s(sv: Object) -> float:
++	if not on() or not sv.has_meta("aipulse_v70"):
++		return 0.0
++	var st: Dictionary = sv.get_meta("aipulse_v70")
++	if float(sv.clock) < float(st.lull_until) or float(sv.clock) - float(st.calm_since) < val("calm_s", 20.0):
++		return 0.0
++	return val("early_s", 20.0)
++
++
++## surv._due: an entry came early: the calm clock starts again (one early entry per calm spell)
++static func note_early(sv: Object) -> void:
++	if sv.has_meta("aipulse_v70"):
++		(sv.get_meta("aipulse_v70") as Dictionary).calm_since = float(sv.clock)
++	stats.early = int(stats.early) + 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	_doc = null
++	stats = {"lulls": 0, "early": 0, "peak_score": 0.0}
+diff --git a/tests/v70aipulse/aipulse.gd b/tests/v70aipulse/aipulse.gd
+new file mode 100644
+index 00000000..9c23e693
+--- /dev/null
++++ b/tests/v70aipulse/aipulse.gd
+@@ -0,0 +1,83 @@
++## V70 AIPULSE gauge (aipulse_v70, AIR-01 plan item 4; CRV17C Q13). Headless: godot --headless --path . --script res://tests/v70aipulse/aipulse.gd [-- --control=off]
++## The real survival director (fps/v67/survival/surv.gd, not in a scene: no game, no ships) runs its real _due() against a 6-entry table
++## (ships at 1:00, 2:00 ... 6:00) for 7 minutes at 10 Hz, with aipulse's real tick(). The pressure inputs come from a scripted probe:
++##   WINNING     no damage, nobody near: every entry comes early (by <= early_s 20 s), never more than one per calm spell        red: on time
++##   STRUGGLING  one Amalgam always within 15 m (never calm), and the host loses 15 health/s 0:50-0:58 and 2:50-2:58 (two peaks): the 1:00 and
++##               3:00 ships wait for the lull (released 15-35 s late); the others come on time (no lull, no early)                red: on time
++##   NEARPEAK    12 Amalgam within 15 m for 30 s from 0:30 (no damage): the near term alone reaches the peak -> a lull                red: none
++## Off is the old clock: every release == its table time (checked in the red arm). Fiction: a video game.
++extends SceneTree
++
++const AP := preload("res://fps/v70/aipulse/aipulse.gd")
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _arm(kind: String) -> Array:
++	var sv := Node.new()
++	sv.set_script(load("res://fps/v67/survival/surv.gd"))
++	var plan := []
++	for k in 6:
++		plan.append({"t": 60.0 * (k + 1), "kind": "ship", "load": {"cov_grunt": 2}, "wave": k + 1, "k": 0, "n": 1, "rank": ""})
++	sv.plan = plan
++	sv.plan_i = 0
++	var hp := [100.0]
++	var near := [0]
++	sv.set_meta("aipulse_probe", func(): return {"hp": hp[0], "deaths": 0, "cmd": -1.0, "near": near[0]})
++	var rel := {}
++	var seen := 0
++	for i in 4200:
++		var t := i * 0.1
++		sv.clock = t
++		if kind == "STRUGGLING" and ((t >= 50.0 and t < 58.0) or (t >= 170.0 and t < 178.0)):
++			hp[0] = maxf(0.0, hp[0] - 1.5)
++		elif hp[0] < 100.0:
++			hp[0] = 100.0 if hp[0] <= 0.0 else hp[0]
++		near[0] = 12 if kind == "NEARPEAK" and t >= 30.0 and t < 60.0 else (1 if kind == "STRUGGLING" else 0)
++		AP.tick(sv, 0.1)
++		sv._due()
++		while seen < sv.queue.size():
++			rel[int(sv.queue[seen].wave)] = t
++			seen += 1
++	var lulls: int = AP.stats.lulls
++	sv.free()
++	return [rel, lulls]
++
++
++func _run() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	if off:
++		OS.set_environment("REACH_AIPULSE_V70", "off")
++	else:
++		OS.unset_environment("REACH_AIPULSE_V70")
++	var ok := true
++	var all_on_time := true
++	for kind in ["WINNING", "STRUGGLING", "NEARPEAK"]:
++		AP.reset()
++		var r := _arm(kind)
++		var rel: Dictionary = r[0]
++		var lt := []
++		for w in range(1, 7):
++			var late := float(rel.get(w, 9999.0)) - 60.0 * w
++			lt.append(snappedf(late, 0.1))
++			if absf(late) > 0.15:
++				all_on_time = false
++		var good := false
++		match kind:
++			"WINNING":
++				good = true
++				for x in lt:
++					good = good and float(x) < -0.5 and float(x) >= -20.05
++			"STRUGGLING":
++				good = float(lt[0]) >= 15.0 and float(lt[0]) <= 35.0 and float(lt[2]) >= 15.0 and float(lt[2]) <= 35.0
++				for w in [1, 3, 4, 5]:
++					good = good and float(lt[w]) >= -0.15 and float(lt[w]) <= 0.15
++			"NEARPEAK":
++				good = int(r[1]) >= 1
++		print("AIPULSE %-10s release minus table time per ship (s): %s, lulls %d -> %s" % [kind, str(lt), r[1], "PASS" if good else "FAIL"])
++		ok = ok and good
++	print("AIPULSE OFFCLOCK every release on its table time: %s (the red arm must show true; the on arm false)" % str(all_on_time))
++	print("AIPULSE RESULT %s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)

@@ -1,0 +1,267 @@
+diff --git a/data/v70/moralebreak.json b/data/v70/moralebreak.json
+new file mode 100644
+index 00000000..14054b19
+--- /dev/null
++++ b/data/v70/moralebreak.json
+@@ -0,0 +1,14 @@
++{
++ "_doc": "V70 MORALEBREAK (RED i132 step 4 'morale breaks' under the wall of fire). Reader fps/v70/moralebreak/moralebreak.gd, hooks in fps/merge02/squad.gd (on_member_death end, tick first line). Read: a squad falls back once, when its casualties reach half its starting size (any time span; Amalgam press again after 22 s, Marines never return), and only Grunts flee when their leader falls. A squad losing half of what it had in a few seconds keeps fighting forward. On: when a squad of a listed side loses at least half the members it had window_s ago (and at least min_deaths), or loses its leader, it breaks: state FALLBACK (the soldiers' own fallback: cover behind them or a 12 m sprint away, in waves), a fallback bark, for hold_s (random in the range), then it rallies to the state it had. At most once per cooldown_s. Env REACH_MORALEBREAK_V70=on|off wins; PLAY_SAFE sets off. Fiction: a video game.",
++ "flags": {"moralebreak_v70": true},
++ "values": {
++  "window_s": 10.0,
++  "frac": 0.5,
++  "min_deaths": 2,
++  "leader": true,
++  "hold_s": [6.0, 10.0],
++  "cooldown_s": 20.0,
++  "sides": ["cov"],
++  "_values_doc": "GUESS D-MB-1 (unratified): the tracker's numbers (half in 10 s, or the leader; 6-10 s). Amalgam only: Marines 'never flee' is an earlier design line (squad.gd), so they are left out; add \"unsc\" to sides to try it."
++ }
++}
+diff --git a/fps/merge02/squad.gd b/fps/merge02/squad.gd
+index caf2795e..dc6bc19f 100644
+--- a/fps/merge02/squad.gd
++++ b/fps/merge02/squad.gd
+@@ -9,6 +9,7 @@ const Cfg := preload("res://fps/merge02/cfg.gd")
+ const SqV58 := preload("res://fps/merge02/squad_v58.gd")      # V58 PATHS: lanes, slots, staggered starts, the flanker, retreat in waves
+ const SquadMindV59 := preload("res://fps/v59/squadmind/mind.gd")   # V59 L3 (squadmind_v59)
+ const AmalAirSq := preload("res://fps/v68/amalair/amalair.gd")   # S3 FPS (lane/fps): was a load() per member per belief in the 2 Hz coordination
++const MoraleBreakV70 := preload("res://fps/v70/moralebreak/moralebreak.gd")   # V70 MORALEBREAK (moralebreak_v70, RED i132): a quick mauling breaks the squad for a few seconds
+ const LadderV63 := preload("res://fps/v63/ai/ladder.gd")   # V63 CONTRACT: the soldier-AI lanes' one plug (all flags off = unchanged)
+ 
+ var id := ""
+@@ -150,8 +151,10 @@ func on_member_death(d: Node, victim: Node) -> void:
+ 			nd = dd
+ 			near = s
+ 	bark(d, near, "man_down", {"victim": victim.id})
++	var was_leader: bool = victim.id == leader_id
+ 	if victim.id == leader_id:
+ 		_leader_down(d, victim, alive)
++	MoraleBreakV70.on_death(d, self, was_leader, alive)   # V70 MORALEBREAK (RED i132): half lost in window_s, or the leader: fall back for hold_s (off: nothing)
+ 
+ 
+ func _leader_down(d: Node, leader: Node, alive: Array) -> void:
+@@ -184,6 +187,7 @@ func _leader_down(d: Node, leader: Node, alive: Array) -> void:
+ 
+ 
+ func tick(d: Node, dt: float) -> void:
++	MoraleBreakV70.tick(d, self)   # V70 MORALEBREAK (RED i132): the break's hold over -> rally (off / not broken: nothing)
+ 	LadderV63.squad_tick(d, self, dt)      # V63 CONTRACT (alarm_v63 / threattgt_v63): every squad, the mind's too
+ 	if SquadMindV59.owns(d, id):   # V59 L3 (squadmind_v59): the squad mind runs this squad (off = today)
+ 		return
+diff --git a/fps/v70/moralebreak/moralebreak.gd b/fps/v70/moralebreak/moralebreak.gd
+new file mode 100644
+index 00000000..283c46b9
+--- /dev/null
++++ b/fps/v70/moralebreak/moralebreak.gd
+@@ -0,0 +1,95 @@
++## V70 MORALEBREAK (moralebreak_v70; RED i132 step 4 "morale breaks"; Claude2 cloud 14 Dec 2026). Fiction: a video game.
++## Read: squad.gd falls a squad back once, at half its STARTING size over any time span (Amalgam press again after 22 s), and only Grunts flee when the
++## leader dies; a squad shot to half its size in a few seconds by a wide front keeps coming. On: squad.on_member_death books the death; when a squad
++## of a listed side has lost >= frac of what it had window_s ago (and >= min_deaths), or its leader, it breaks: state FALLBACK (the brains' own
++## fallback: cover behind or a 12 m sprint, in V58 waves; a fresh fallback_t so each soldier answers the new order), a fallback bark, for hold_s; then
++## squad.tick's first line rallies it to the state it had (and its old fallback_t, so the half-strength fallback can still come). Once per cooldown_s.
++## Env REACH_MORALEBREAK_V70=on|off wins over data/v70/moralebreak.json. Gauge tests/v70moralebreak/moralebreak.gd; red = REACH_MORALEBREAK_V70=off.
++extends RefCounted
++
++const PATH := "res://data/v70/moralebreak.json"
++static var override := -1
++static var _v := -1
++static var _d = null
++static var stats := {"breaks": 0, "rallies": 0, "by_leader": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func val(k: String, dflt):
++	return (_data().get("values", {}) as Dictionary).get(k, dflt)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_MORALEBREAK_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("moralebreak_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	_d = null
++	stats = {"breaks": 0, "rallies": 0, "by_leader": 0}
++
++
++static func broken(sq) -> bool:
++	return sq.has_meta("mb70_until")
++
++
++## squad.on_member_death, last line. was_leader: the victim led the squad when he fell. alive: the living members after the death.
++static func on_death(d, sq, was_leader: bool, alive: Array) -> void:
++	if not on() or not ((val("sides", ["cov"]) as Array).has(String(sq.team))):
++		return
++	var now: float = float(d.clock)
++	var dl: Array = sq.get_meta("mb70_log", [])
++	dl.append(now)
++	var win := float(val("window_s", 10.0))
++	while not dl.is_empty() and now - float(dl[0]) > win:
++		dl.pop_front()
++	sq.set_meta("mb70_log", dl)
++	if alive.is_empty() or broken(sq) or now - float(sq.get_meta("mb70_last", -1.0e9)) < float(val("cooldown_s", 20.0)):
++		return
++	var had: int = alive.size() + dl.size()   # members alive window_s ago (deaths since + the living)
++	var quick: bool = dl.size() >= int(val("min_deaths", 2)) and float(dl.size()) >= float(had) * float(val("frac", 0.5))
++	var lead: bool = was_leader and bool(val("leader", true))
++	if not quick and not lead:
++		return
++	sq.set_meta("mb70_prev", [String(sq.state), float(sq.fallback_t)])
++	var hs: Array = val("hold_s", [6.0, 10.0])
++	sq.set_meta("mb70_until", now + sq.rng.randf_range(float(hs[0]), float(hs[1])))
++	sq.set_meta("mb70_last", now)
++	sq.state = "FALLBACK"
++	sq.fallback_t = now
++	stats.breaks = int(stats.breaks) + 1
++	if lead and not quick:
++		stats.by_leader = int(stats.by_leader) + 1
++	d.emit(-1, "morale_break", {"squad": sq.id, "lost": dl.size(), "had": had, "leader": lead})
++	sq.bark(d, alive[0], "fallback")
++
++
++## squad.tick, first line: the break's hold is over -> rally to the state it had
++static func tick(d, sq) -> void:
++	if not broken(sq):
++		return
++	if float(d.clock) < float(sq.get_meta("mb70_until")):
++		return
++	var prev: Array = sq.get_meta("mb70_prev", ["ADVANCE", -99.0])
++	sq.remove_meta("mb70_until")
++	if String(sq.state) == "FALLBACK":
++		sq.state = String(prev[0]) if String(prev[0]) != "FALLBACK" else "FALLBACK"
++		sq.fallback_t = float(prev[1])
++	stats.rallies = int(stats.rallies) + 1
++	d.emit(-1, "morale_rally", {"squad": sq.id})
+diff --git a/tests/v70moralebreak/moralebreak.gd b/tests/v70moralebreak/moralebreak.gd
+new file mode 100644
+index 00000000..66724859
+--- /dev/null
++++ b/tests/v70moralebreak/moralebreak.gd
+@@ -0,0 +1,109 @@
++## V70 MORALEBREAK gauge (RED i132 step 4). Headless: godot --headless --path . --script res://tests/v70moralebreak/moralebreak.gd
++##   ON: every row PASS, exit 0.   REACH_MORALEBREAK_V70=off: QUICK, LEADER, RALLY FAIL, exit 1 (the red).
++## The real squad.gd on_member_death (man-down bark, leader-down, the hook) with stand-in soldiers (Elites) and a stand-in director clock.
++##   QUICK   an Amalgam squad of 6 loses 3 in 4 s: it breaks (state FALLBACK, a fresh fallback_t, a morale_break row)
++##   SLOW    a squad of 6 loses 2, 12 s apart: no break (both arms)
++##   LEADER  a squad of 6 loses only its leader: it breaks
++##   RALLY   hold_s later squad.tick's first-line call rallies the QUICK squad to ADVANCE with its old fallback_t
++##   MARINES a Marine squad losing 3 in 4 s holds (sides = cov only; both arms)
++##   REAL    squad.gd calls MoraleBreakV70.on_death in on_member_death and MoraleBreakV70.tick on tick's first line
++## Fiction: a video game.
++extends SceneTree
++
++const MB := preload("res://fps/v70/moralebreak/moralebreak.gd")
++const SQ := preload("res://fps/merge02/squad.gd")
++var rows := {}
++var dirsrc: GDScript
++var solsrc: GDScript
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _row(k: String, ok: bool, t: String) -> void:
++	rows[k] = [ok, t]
++
++
++func _squad(d, team: String, base: int):
++	var sq = SQ.new()
++	sq.id = "%s_%d" % [team, base]
++	sq.team = team
++	sq.state = "ADVANCE" if team == "cov" else "HOLD"
++	sq.rng.seed = base
++	for i in 6:
++		var s := Node3D.new()
++		s.set_script(solsrc)
++		d.add_child(s)
++		s.id = base + i
++		s.type_id = "cov_elite" if team == "cov" else "unsc_marine"
++		s.global_position = Vector3(float(i) * 3.0, 0, 0)
++		d.by_id[s.id] = s
++		sq.members.append(s.id)
++	sq.initial = 6
++	sq.leader_id = base
++	return sq
++
++
++func _kill(d, sq, id: int, t: float) -> void:
++	d.clock = t
++	d.by_id[id].alive = false
++	sq.on_member_death(d, d.by_id[id])
++
++
++func _broke(d, sq) -> bool:
++	for e in d.events:
++		if String(e[0]) == "morale_break" and String(e[1].get("squad", "")) == sq.id:
++			return true
++	return false
++
++
++func _initialize() -> void:
++	_run.call_deferred()   # nodes join the tree only once the loop runs (global_position needs it)
++
++
++func _run() -> void:
++	MB.reset()
++	print("MORALEBREAK switch on() = %s" % MB.on())
++	solsrc = _stub("extends Node3D\nvar id := 0\nvar alive := true\nvar type_id := \"\"\nvar brain = null\nfunc gesture_start(_t) -> void:\n\tpass\n")
++	dirsrc = _stub("extends Node3D\nvar clock := 0.0\nvar by_id := {}\nvar events: Array = []\nfunc emit(_id, type, data) -> void:\n\tevents.append([type, data])\n")
++	var d := Node3D.new()
++	d.set_script(dirsrc)
++	root.add_child(d)
++	var q = _squad(d, "cov", 100)
++	_kill(d, q, 103, 10.0)
++	_kill(d, q, 104, 12.0)
++	_kill(d, q, 105, 14.0)
++	_row("QUICK", String(q.state) == "FALLBACK" and absf(float(q.fallback_t) - 14.0) < 0.01 and _broke(d, q), "lost 3 of 6 in 4 s: state %s, fallback_t %.1f, morale_break row %s" % [q.state, q.fallback_t, _broke(d, q)])
++	var s2 = _squad(d, "cov", 200)
++	_kill(d, s2, 203, 10.0)
++	_kill(d, s2, 204, 22.0)
++	_row("SLOW", String(s2.state) == "ADVANCE" and not _broke(d, s2), "lost 2 of 6, 12 s apart: state %s (want ADVANCE)" % s2.state)
++	var s3 = _squad(d, "cov", 300)
++	_kill(d, s3, 300, 10.0)
++	_row("LEADER", String(s3.state) == "FALLBACK" and _broke(d, s3), "lost its leader: state %s" % s3.state)
++	var until := float(q.get_meta("mb70_until", 14.0))
++	d.clock = until - 0.1
++	MB.tick(d, q)
++	var still: String = q.state
++	d.clock = until + 0.1
++	MB.tick(d, q)
++	_row("RALLY", still == "FALLBACK" and String(q.state) == "ADVANCE" and float(q.fallback_t) < 0.0, "held %.1f s (FALLBACK just before: %s), then state %s, fallback_t %.0f (want ADVANCE, the old -99)" % [until - 14.0, still == "FALLBACK", q.state, q.fallback_t])
++	var m = _squad(d, "unsc", 400)
++	_kill(d, m, 403, 10.0)
++	_kill(d, m, 404, 12.0)
++	_kill(d, m, 405, 14.0)
++	_row("MARINES", String(m.state) == "HOLD" and not _broke(d, m), "Marines lost 3 in 4 s: state %s (want HOLD)" % m.state)
++	var src := FileAccess.get_file_as_string("res://fps/merge02/squad.gd")
++	var tick_first := src.find("func tick(d: Node, dt: float) -> void:\n\tMoraleBreakV70.tick(d, self)") >= 0
++	_row("REAL", src.find("MoraleBreakV70.on_death(d, self, was_leader, alive)") >= 0 and tick_first, "on_death hook %s, tick first line %s" % [src.find("MoraleBreakV70.on_death") >= 0, tick_first])
++	var fails := 0
++	for k in rows:
++		print("MORALEBREAK-%s: %s %s" % [k, "PASS" if rows[k][0] else "FAIL", rows[k][1]])
++		if not rows[k][0]:
++			fails += 1
++	print("MORALEBREAK: %s (%d row(s) failed)  breaks %d (by leader %d) rallies %d" % ["PASS" if fails == 0 else "FAIL", fails, int(MB.stats.breaks), int(MB.stats.by_leader), int(MB.stats.rallies)])
++	quit(0 if fails == 0 else 1)

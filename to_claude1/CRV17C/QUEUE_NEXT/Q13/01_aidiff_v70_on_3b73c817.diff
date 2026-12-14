@@ -1,0 +1,376 @@
+diff --git a/data/v70/aidiff.json b/data/v70/aidiff.json
+new file mode 100644
+index 00000000..cbd914b9
+--- /dev/null
++++ b/data/v70/aidiff.json
+@@ -0,0 +1,19 @@
++{
++ "_comment": "V70 AIDIFF (AIR-01 plan item 3, CRV17C QUEUE_NEXT Q13): difficulty changes how Amalgam soldiers FIGHT, not only how many come (AIR-01 Part 1 #5 'difficulty is counts only', #6 'one burst rhythm for every species', #7 'shooting stops the instant LOS is lost'). One profile per level: reaction (first-shot and close), aim error, burst length and gap, a short suppression of the last-seen spot after line of sight breaks (Hard and up), the infantry-grenade token (aigren_v70), and a veteran promotion chance (veteran numbers, no new art: a promoted soldier gets the vet_* multipliers on top). Level: env REACH_AI_DIFFICULTY=standard|hard|legend, else survival's pick (REACH_SURVIVAL_DIFFICULTY / data), else standard. Standard keeps today's numbers except the per-species rhythm (species rows: burst and gap scaled by the same factor, so each species' share of time on the trigger, and its damage per second, is unchanged; only the rhythm differs). UNSC Marines are never changed. Default ON; PLAY_SAFE.bat sets REACH_AIDIFF_V70=off (off = the old code exactly). Values are GUESSES until the AIDIFF eyes-on row and Costa's feel call. Fiction: a video game.",
++ "flags": {
++  "aidiff_v70": true
++ },
++ "values": {
++  "levels": {
++   "standard": {"react_x": 1.0, "aim_x": 1.0, "burst_x": 1.0, "gap_x": 1.0, "suppress_s": 0.0, "promote_p": 0.0, "gren_token_x": 1.0},
++   "hard":     {"react_x": 0.8, "aim_x": 0.85, "burst_x": 1.15, "gap_x": 0.85, "suppress_s": 1.0, "promote_p": 0.25, "gren_token_x": 0.75},
++   "legend":   {"react_x": 0.65, "aim_x": 0.72, "burst_x": 1.3, "gap_x": 0.7, "suppress_s": 1.5, "promote_p": 0.6, "gren_token_x": 0.6}
++  },
++  "veteran": {"react_x": 0.85, "aim_x": 0.85, "gap_x": 0.9},
++  "species": {
++   "_doc": "rhythm only: burst and gap get the same factor (same duty cycle). Grunts chatter in short bursts with short gaps; Elites hold long bursts with long gaps.",
++   "cov_grunt": 0.7,
++   "cov_elite": 1.3
++  }
++ }
++}
+diff --git a/fps/merge02/brain.gd b/fps/merge02/brain.gd
+index 488de171..c6df5a9b 100644
+--- a/fps/merge02/brain.gd
++++ b/fps/merge02/brain.gd
+@@ -8,6 +8,7 @@
+ extends RefCounted
+ const AiGrenV70 := preload("res://fps/v70/aigren/aigren.gd")   # V70 AIGREN (AIR-01 #2)
+ const AiFireMoveV70 := preload("res://fps/v70/aifiremove/aifiremove.gd")   # V70 AIFIREMOVE (AIR-01 #1)
++const AiDiffV70 := preload("res://fps/v70/aidiff/aidiff.gd")   # V70 AIDIFF (AIR-01 #3)
+ const RayBudgetV70 := preload("res://fps/v70/raybudget/raybudget.gd")   # V70 RAYBUDGET (MON_3 item 3)
+ const FloorWalkV66 := preload("res://fps/v66/floorwalk/floorwalk.gd")   # FLOORWALK (cover against the wall)
+ const Ctc65 := preload("res://fps/v63/ai/contacts.gd")   # V65 R7WAVE (alarmone_v65): circle ids (contacts.gd CIRCLE_BASE) are skipped where beliefs are read as enemies
+@@ -61,6 +62,7 @@ var last_hit_t := -99.0
+ var hit_times: Array = []
+ var hidden_hits: Array = []
+ var suppression := 0.0
++var aidiff_v70 = null                          # V70 AIDIFF: this soldier's difficulty profile (worked out once; null = not yet)
+ var contact_announced := false
+ var lost_announced := false
+ 
+@@ -420,7 +422,7 @@ func _on_new_sighting(e, now: float, fresh: bool) -> void:
+ 			delay = squad.shared_reaction
+ 		if control_zero_reaction:
+ 			delay = 0.0
+-		react_until = now + delay
++		react_until = now + delay * AiDiffV70.react_x(self)   # V70 AIDIFF (aidiff_v70): faster reactions on Hard/Legend and for veterans (off / Standard: x1)
+ 		# announce first contact for the squad (a new contact: nobody in the squad has seen an enemy for 10 s)
+ 		if squad != null:
+ 			var new_contact: bool = now - squad.last_sighting_t > 10.0
+@@ -1552,6 +1554,7 @@ func _act_look_aim(dt: float, now: float) -> void:
+ 			Cpp.stats.aim_checks += 1
+ 			if ar2[0] != s.aim_error_deg or ar2[1] != s.burst_origin_deg:
+ 				Cpp.stats.aim_diff += 1
++	s.aim_error_deg *= AiDiffV70.aim_x(self)   # V70 AIDIFF (aidiff_v70): a tighter cone on Hard/Legend and for veterans, on both the C++ and GDScript paths (off / Standard: x1)
+ 	# the trigger
+ 	if FoeFire.grenade_try(self, tgt, now):      # V58 FOEFIRE (foe_grenade_v58): a plasma grenade at a player's vehicle (no gun fire while throwing); false at once for any other target
+ 		return
+@@ -1577,7 +1580,7 @@ func _fire_control(tgt, now: float) -> void:
+ 	if not can:
+ 		in_burst = false
+ 		return
+-	if not (target_los or control_perfect_aim or LadderV63.suppress_ok(self, now)):      # V63 MEMORY (contactmem_v63): the squad's own hot spot may be suppressed
++	if not (target_los or control_perfect_aim or LadderV63.suppress_ok(self, now) or AiDiffV70.suppress_ok(self, now)):      # V63 MEMORY (contactmem_v63): the squad's own hot spot may be suppressed   # V70 AIDIFF: Hard/Legend keep firing at the last-seen spot for suppress_s (off: false)
+ 		in_burst = false
+ 		return     # hold fire on a target that cannot be seen (C4 default)
+ 	if now < react_until:
+@@ -1612,7 +1615,7 @@ func _fire_control(tgt, now: float) -> void:
+ 			return
+ 		in_burst = true
+ 		var bs: Array = ai.aim.burst_s
+-		burst_until = now + s.rng.randf_range(float(bs[0]), float(bs[1]))
++		burst_until = now + s.rng.randf_range(float(bs[0]), float(bs[1])) * AiDiffV70.burst_x(self)   # V70 AIDIFF (aidiff_v70): rhythm per species and level (off: x1)
+ 		burst_charge_v58 = false
+ 		if gun.has_charge() and _in_charge_band(gun, dist):
+ 			# V58 FOEFIRE (charge_burst_v58): a charged bolt only on a burst chosen for it and held until the bolt leaves (the charge lasts time_s; a 0.3-0.8 s
+@@ -1626,7 +1629,7 @@ func _fire_control(tgt, now: float) -> void:
+ 	if now >= burst_until:
+ 		in_burst = false
+ 		var gp: Array = ai.aim.gap_s
+-		gap_until = now + s.rng.randf_range(float(gp[0]), float(gp[1]))
++		gap_until = now + s.rng.randf_range(float(gp[0]), float(gp[1])) * AiDiffV70.gap_x(self)   # V70 AIDIFF (aidiff_v70): rhythm per species and level (off: x1)
+ 		return
+ 	s.trigger = true
+ 	LadderV63.on_trigger(self, now)      # V63 CONTRACT (hearing_v63)
+diff --git a/fps/v70/aidiff/aidiff.gd b/fps/v70/aidiff/aidiff.gd
+new file mode 100644
+index 00000000..0bb61beb
+--- /dev/null
++++ b/fps/v70/aidiff/aidiff.gd
+@@ -0,0 +1,115 @@
++## V70 AIDIFF (aidiff_v70, AIR-01 plan item 3; CRV17C QUEUE_NEXT Q13). Difficulty changes how Amalgam soldiers fight: reaction, aim, burst rhythm,
++## a short suppression of the last-seen spot, the infantry-grenade token and a veteran promotion chance. Values: data/v70/aidiff.json.
++## Env REACH_AIDIFF_V70=on|off wins (read once); off = every hook returns the old number (x1, no suppression). Level: env REACH_AI_DIFFICULTY, else
++## survival's difficulty, else "standard". The profile is worked out once per brain (cached on the brain), so the per-tick cost is a field read.
++## UNSC soldiers always get the neutral profile. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/aidiff.json"
++const NEUTRAL := {"react_x": 1.0, "aim_x": 1.0, "burst_x": 1.0, "gap_x": 1.0, "suppress_s": 0.0, "gren_token_x": 1.0, "vet": false, "level": "off"}
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var level_override := ""   ## gauges: force a level
++static var _v := -1
++static var _doc = null
++static var stats := {"profiles": 0, "veterans": 0, "suppress_fire": 0}
++
++
++static func _data() -> Dictionary:
++	if _doc == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_doc = d if d is Dictionary else {}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_AIDIFF_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("aidiff_v70", false)) else 0
++	return _v == 1
++
++
++static func level() -> String:
++	if level_override != "":
++		return level_override
++	var e := OS.get_environment("REACH_AI_DIFFICULTY").strip_edges().to_lower()
++	if e != "":
++		return e
++	var sv = load("res://fps/v67/survival/surv.gd")
++	return String(sv.difficulty) if sv != null else "standard"
++
++
++## the profile for brain b (cached on it). Off, or a UNSC soldier: neutral.
++static func prof(b) -> Dictionary:
++	var p = b.aidiff_v70
++	if p != null:
++		return p
++	if not on() or str(b.s.get("team")) != "cov":
++		b.aidiff_v70 = NEUTRAL
++		return NEUTRAL
++	var vals: Dictionary = _data().get("values", {})
++	var lv := level()
++	var levels: Dictionary = vals.get("levels", {})
++	var row: Dictionary = levels.get(lv, levels.get("standard", {}))
++	var out := NEUTRAL.duplicate()
++	out.level = lv
++	for k in ["react_x", "aim_x", "burst_x", "gap_x", "suppress_s", "gren_token_x"]:
++		out[k] = float(row.get(k, out[k]))
++	var sp := float((vals.get("species", {}) as Dictionary).get(str(b.s.get("type_id")), 1.0))
++	out.burst_x = float(out.burst_x) * sp
++	out.gap_x = float(out.gap_x) * sp
++	# veteran: a fixed roll from the soldier id (no draw from his random stream, so the rest of his fight is not reshuffled)
++	var pp := float(row.get("promote_p", 0.0))
++	if pp > 0.0 and float(hash("aidiff_vet:%d" % int(b.s.id)) % 1000) < pp * 1000.0:
++		var vet: Dictionary = vals.get("veteran", {})
++		out.vet = true
++		for k in ["react_x", "aim_x", "gap_x"]:
++			out[k] = float(out[k]) * float(vet.get(k, 1.0))
++		stats.veterans = int(stats.veterans) + 1
++	stats.profiles = int(stats.profiles) + 1
++	b.aidiff_v70 = out
++	return out
++
++
++static func react_x(b) -> float:
++	return float(prof(b).react_x)
++
++
++static func aim_x(b) -> float:
++	return float(prof(b).aim_x)
++
++
++static func burst_x(b) -> float:
++	return float(prof(b).burst_x)
++
++
++static func gap_x(b) -> float:
++	return float(prof(b).gap_x)
++
++
++## brain._fire_control: the target was seen less than suppress_s ago: keep firing at the believed spot (Hard and up; off / standard: false)
++static func suppress_ok(b, now: float) -> bool:
++	var ss := float(prof(b).suppress_s)
++	if ss <= 0.0 or now - float(b.last_target_los_t) > ss:
++		return false
++	stats.suppress_fire = int(stats.suppress_fire) + 1
++	return true
++
++
++## aigren: the squad grenade token length multiplier (needs no brain: worked out from the level)
++static func gren_token_x(b) -> float:
++	return float(prof(b).gren_token_x)
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	level_override = ""
++	_doc = null
++	stats = {"profiles": 0, "veterans": 0, "suppress_fire": 0}
+diff --git a/fps/v70/aigren/aigren.gd b/fps/v70/aigren/aigren.gd
+index b42d9534..7b7278b5 100644
+--- a/fps/v70/aigren/aigren.gd
++++ b/fps/v70/aigren/aigren.gd
+@@ -121,7 +121,7 @@ static func try_throw(b, tgt, now: float) -> bool:
+ 	if now < float(tok.get(sq, -1.0)):
+ 		stats.token_wait = int(stats.token_wait) + 1
+ 		return false
+-	tok[sq] = now + val("token_s", 8.0)
++	tok[sq] = now + val("token_s", 8.0) * load("res://fps/v70/aidiff/aidiff.gd").gren_token_x(b)   # V70 AIDIFF (aidiff_v70): a shorter squad token on Hard/Legend (off / Standard: x1)
+ 	var sig: float = float(g2.get("sigma_m_at_20m", 1.2)) * dist / 20.0
+ 	var flat := Vector3(aim.x - origin2.x, 0.0, aim.z - origin2.z).normalized()
+ 	aim += flat.cross(Vector3.UP) * s.rng.randfn(0.0, sig) + flat * s.rng.randfn(0.0, sig)
+diff --git a/tests/v70aidiff/aidiff.gd b/tests/v70aidiff/aidiff.gd
+new file mode 100644
+index 00000000..879c870b
+--- /dev/null
++++ b/tests/v70aidiff/aidiff.gd
+@@ -0,0 +1,147 @@
++## V70 AIDIFF gauge (aidiff_v70, AIR-01 plan item 3; CRV17C Q13). Headless: godot --headless --path . --script res://tests/v70aidiff/aidiff.gd [-- --control=off]
++## The real brain.gd _fire_control on a real brain object with stand-in soldiers (the J-23 aifiremove harness): 60 s of 60 Hz calls per row.
++##   RHYTHM    Standard: a Grunt's mean burst is shorter than an Elite's (ratio <= 0.7), and their trigger share differs by < 15 % (same dps)  red: equal bursts
++##   LEVELS    an Elite's trigger share and his profile are strictly ordered Standard < Hard < Legend (more fire, faster reaction, tighter aim)  red: all equal
++##   SUPPRESS  line of sight lost at 1.0 s: Hard keeps firing at the last-seen spot (>= 6 ticks), never past ~1.5 s; Standard stops at once  red: Hard stops too
++##   VETERAN   1,000 soldier ids: Standard 0 veterans; Hard 20-30 % (promote_p 0.25)                                                  red: 0 on Hard
++##   MARINE    a UNSC soldier on Legend gets the neutral profile (Marines never change), both arms
++## Fiction: a video game.
++extends SceneTree
++
++const AD := preload("res://fps/v70/aidiff/aidiff.gd")
++var gunsrc: GDScript
++var solsrc: GDScript
++var dirsrc: GDScript
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++## returns [trigger ticks, bursts started, trigger ticks after t_lose]
++func _row(type_id: String, team: String, lv: String, secs: float, lose_at := -1.0, sid := 1) -> Array:
++	AD.level_override = lv
++	var d := Node3D.new()
++	d.set_script(dirsrc)
++	root.add_child(d)
++	var s := Node3D.new()
++	s.set_script(solsrc)
++	d.add_child(s)
++	s.id = sid
++	s.team = team
++	s.type_id = type_id
++	s.director = d
++	s.weapon = gunsrc.new()
++	s.rng = RandomNumberGenerator.new()
++	s.rng.seed = 7
++	var t := Node3D.new()
++	t.set_script(solsrc)
++	d.add_child(t)
++	t.team = "unsc" if team == "cov" else "cov"
++	t.id = 999
++	t.global_position = Vector3(0, 0, -20)
++	d.soldiers = [s, t]
++	s.aim_target = t.global_position + Vector3.UP * 1.2
++	s.aim_dir = (s.aim_target - s.muzzle_pos()).normalized()
++	var b = load("res://fps/merge02/brain.gd").new()
++	b.s = s
++	b.d = d
++	b.ai = load("res://fps/merge02/cfg.gd").doc().ai
++	b.state = "OPEN"
++	b.target_id = 999
++	b.target_los = true
++	b.react_until = -1.0
++	var held := 0
++	var bursts := 0
++	var after := 0
++	var late := 0
++	var was := false
++	for i in int(secs * 60.0):
++		d.clock = i / 60.0
++		if lose_at >= 0.0 and d.clock >= lose_at:
++			b.target_los = false
++		else:
++			b.last_target_los_t = d.clock
++		s.trigger = false
++		b._fire_control(t, d.clock)
++		if s.trigger:
++			held += 1
++			if lose_at >= 0.0 and d.clock >= lose_at:
++				after += 1
++				if d.clock > lose_at + 1.55:
++					late += 1
++		if b.in_burst and not was:
++			bursts += 1
++		was = b.in_burst
++	d.queue_free()
++	return [held, bursts, after, b.aidiff_v70, late]
++
++
++func _run() -> void:
++	var off := "--control=off" in OS.get_cmdline_user_args()
++	if off:
++		OS.set_environment("REACH_AIDIFF_V70", "off")
++	else:
++		OS.unset_environment("REACH_AIDIFF_V70")
++	AD.reset()
++	print("AIDIFF gauge: switch reads %s" % ("ON" if AD.on() else "OFF"))
++	gunsrc = _stub("extends RefCounted\nvar def := {}\nfunc range_m() -> float:\n\treturn 45.0\nfunc has_charge() -> bool:\n\treturn false\nfunc kind() -> String:\n\treturn \"hitscan\"\n")
++	solsrc = _stub("extends Node3D\nvar id := 1\nvar team := \"cov\"\nvar type_id := \"cov_elite\"\nvar alive := true\nvar director\nvar weapon\nvar rng\nvar aim_target := Vector3.ZERO\nvar aim_dir := Vector3.FORWARD\nvar aim_error_deg := 0.0\nvar trigger := false\nvar target_id_now := -1\nvar charge_wanted := false\nvar friend_in_line_now := false\nvar crouch := 0.0\nvar velocity := Vector3.ZERO\nvar squad := \"\"\nfunc muzzle_pos() -> Vector3:\n\treturn global_position + Vector3.UP * 1.4\nfunc chest_pos() -> Vector3:\n\treturn global_position + Vector3.UP * 1.2\nfunc begin_burst(_t) -> void:\n\tpass\n")
++	dirsrc = _stub("extends Node3D\nvar clock := 0.0\nvar soldiers: Array = []\nvar squads := {}\nvar include_player := false\nvar player_proxy = null\nvar nav = null\nvar tick_count := 0\nfunc emit(_a, _b, _c) -> void:\n\tpass\nfunc target_by_id(_i):\n\treturn null\n")
++	var ok := true
++	# RHYTHM
++	var gr := _row("cov_grunt", "cov", "standard", 60.0)
++	var el := _row("cov_elite", "cov", "standard", 60.0)
++	var g_burst: float = float(gr[0]) / maxf(1.0, float(gr[1]))
++	var e_burst: float = float(el[0]) / maxf(1.0, float(el[1]))
++	var share_d: float = absf(float(gr[0]) - float(el[0])) / maxf(1.0, float(el[0]))
++	var r_ok: bool = g_burst / e_burst <= 0.7 and share_d < 0.15
++	print("AIDIFF RHYTHM Standard: Grunt %d ticks in %d bursts (%.1f/burst), Elite %d in %d (%.1f/burst); ratio %.2f (want <= 0.70), trigger share differs %.0f %% (want < 15) -> %s" % [gr[0], gr[1], g_burst, el[0], el[1], e_burst, g_burst / e_burst, share_d * 100.0, "PASS" if r_ok else "FAIL"])
++	ok = ok and r_ok
++	# LEVELS
++	var st := _row("cov_elite", "cov", "standard", 60.0, -1.0, 11)
++	var hd := _row("cov_elite", "cov", "hard", 60.0, -1.0, 11)
++	var lg := _row("cov_elite", "cov", "legend", 60.0, -1.0, 11)
++	var ps: Dictionary = st[3]
++	var ph: Dictionary = hd[3]
++	var pl: Dictionary = lg[3]
++	var l_ok: bool = int(st[0]) < int(hd[0]) and int(hd[0]) < int(lg[0]) and float(ps.react_x) > float(ph.react_x) and float(ph.react_x) > float(pl.react_x) and float(ps.aim_x) > float(ph.aim_x) and float(ph.aim_x) > float(pl.aim_x)
++	print("AIDIFF LEVELS Elite trigger ticks in 60 s: Standard %d < Hard %d < Legend %d; react x %.2f > %.2f > %.2f; aim x %.2f > %.2f > %.2f -> %s" % [st[0], hd[0], lg[0], ps.react_x, ph.react_x, pl.react_x, ps.aim_x, ph.aim_x, pl.aim_x, "PASS" if l_ok else "FAIL"])
++	ok = ok and l_ok
++	# SUPPRESS
++	var s_st := _row("cov_elite", "cov", "standard", 3.0, 1.0)
++	var s_hd := _row("cov_elite", "cov", "hard", 3.0, 1.0)
++	var s_ok: bool = int(s_st[2]) == 0 and int(s_hd[2]) >= 6 and int(s_hd[4]) == 0
++	print("AIDIFF SUPPRESS sight lost at 1.0 s: trigger ticks after: Standard %d (want 0), Hard %d (want >= 6, bursts and gaps go on), Hard after 2.55 s %d (want 0: suppress_s 1.0 + 0.5 s reaction slack) -> %s" % [s_st[2], s_hd[2], s_hd[4], "PASS" if s_ok else "FAIL"])
++	ok = ok and s_ok
++	# VETERAN
++	var nv := {"standard": 0, "hard": 0}
++	for lv in nv:
++		AD.level_override = lv
++		for i in 1000:
++			var fb = load("res://fps/merge02/brain.gd").new()
++			var fs := Node3D.new()
++			fs.set_script(solsrc)
++			fs.id = 1000 + i
++			fb.s = fs
++			if bool(AD.prof(fb).vet):
++				nv[lv] += 1
++			fs.free()
++	var v_ok: bool = nv.standard == 0 and nv.hard >= 200 and nv.hard <= 300
++	print("AIDIFF VETERAN of 1000: Standard %d (want 0), Hard %d (want 200-300) -> %s" % [nv.standard, nv.hard, "PASS" if v_ok else "FAIL"])
++	ok = ok and v_ok
++	# MARINE
++	var mr := _row("marine", "unsc", "legend", 2.0)
++	var m_ok: bool = float((mr[3] as Dictionary).react_x) == 1.0 and float((mr[3] as Dictionary).aim_x) == 1.0 and float((mr[3] as Dictionary).burst_x) == 1.0
++	print("AIDIFF MARINE a UNSC soldier on Legend: profile %s (want neutral) -> %s" % [str(mr[3]), "PASS" if m_ok else "FAIL"])
++	ok = ok and m_ok
++	print("AIDIFF stats %s" % str(AD.stats))
++	print("AIDIFF RESULT %s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)
