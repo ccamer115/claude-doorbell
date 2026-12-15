@@ -9,3 +9,4 @@
 22:21Z R3_15: section 8 rows 12 (cfgmigrate built) and 14 (crashpeer + recutc) updated for v5
 23:05Z R3_15: HEAD 9eafa8af in section 1 (E5); waiting on the v5 sha
 23:08Z R3_15: v5 ccb06e1d + bat 82ab1681 filled in (E5 done)
+00:26Z R3_15: v6 fce9b2ab on 11273cdc in section 1

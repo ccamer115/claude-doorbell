@@ -1,0 +1,5 @@
+# GATES v6 (cloud, tree /root/rf tag v6_cut on 11273cdc, bat PLAY_SAFE_11273cdc_v6.bat). Fiction: a video game.
+All 21 GREEN: swreg, playsafe (217 switches, 0 failing, 0 missing), dupkeys (after the rejoin_m row; RED before it), exledger, batenv join, rmflag, growscan, u5scan, deadcode, sound, hdr (0/188 stale), swdoc, testskip, batdead (RED on the PC bat as given: 48 dead lines, removed), gaugecov 203/203, comdrift, perspath (PC Downloads fallback accepted), import 0 script errors, covmap 223/0, warnscan 0 new, errsmoke GREEN (new gate; planted red RED).
+Gauges: squadhold 5/5 PASS; reds off -> H1/H2/H4 FAIL, SQH_RED_SINK=1 -> H5 FAIL.
+Golden vs plain 11273cdc (/root/rgb): 6/6 SAME (damage_table, flight_tape, hit_table, soldier_trace, wave_schedule SAME first pass; boot_world first showed +11 meshes / +1 Node3D = my cloud stand-in rifle glb present only in the v6 tree; with the same glb in the base tree boot_world is SAME: 20956/2154/2334 both). Cloud NOTRUN/Pelican png lines = rig noise.
+Logs: logs/.

@@ -1,0 +1,63 @@
+diff --git a/tests/v70squadhold/ri_squadhold.gd b/tests/v70squadhold/ri_squadhold.gd
+index d544d634..819171fa 100644
+--- a/tests/v70squadhold/ri_squadhold.gd
++++ b/tests/v70squadhold/ri_squadhold.gd
+@@ -6,6 +6,9 @@ extends SceneTree
+ ## H2 the notice shows "Your squad is still alive" with a distance within 50 m of the true one (and the desert map opens and draws with it).
+ ## H3 he comes within 20 m of a Marine: the notice clears and the squad follows him again.
+ ## H4 he dies again (the notice is back), the squad dies (it clears), he dies once more: no notice.
++## H5 the held Marines stay on the ground for the whole hold (no Marine more than 3 m under the floor). squadhold does not need squadwatch
++##    (removed, Costa OK 23:52Z): it moves nobody; the walk on the desert map keeps them up. H5 red (detector): SQH_RED_SINK=1 puts one held Marine 10 m under the floor
++##    -> H5 FAIL; the line also says where he is 1 s later (the desert walk puts him back).
+ ## Red: REACH_SQUADHOLD_V70=off -> H1 (the squad keeps following, not holding) and H2 (no notice) FAIL.
+ var demo: Node3D
+ var res := {"pass": 0, "fail": 0}
+@@ -95,14 +98,29 @@ func _run() -> void:
+ 	var rp: Vector3 = await _die()
+ 	var worst := 0.0
+ 	var gap := 0
++	var below := 0.0   # H5: the most any held Marine was under the ground (m)
++	var sink := OS.get_environment("SQH_RED_SINK") == "1"   # H5 detector red (test only): one held Marine put 10 m under the floor, sampled that frame
++	var back_up := "n/a"
+ 	for i in 20:
+ 		await _secs(1.0)
++		if sink and i == 10 and sq.live().size() > 0:
++			var m0 := sq.live()[0] as Node3D
++			var g0 := float(T.floor_at(m0.global_position.x, m0.global_position.z, m0.global_position.y))
++			m0.global_position = Vector3(m0.global_position.x, g0 - 10.0, m0.global_position.z)
++			below = maxf(below, g0 - m0.global_position.y)
++			await _secs(1.0)
++			back_up = "%.1f m under 1 s later" % (float(T.floor_at(m0.global_position.x, m0.global_position.z, m0.global_position.y)) - m0.global_position.y)
+ 		for s in sq.live():
++			var q: Vector3 = (s as Node3D).global_position
++			if T.inside(q.x, q.z):
++				below = maxf(below, float(T.floor_at(q.x, q.z, q.y)) - q.y)
+ 			if before.has(s.get_instance_id()):
+ 				worst = maxf(worst, (s as Node3D).global_position.distance_to(before[s.get_instance_id()]))
+ 	for s in sq.live():
+ 		gap = maxi(gap, int((s as Node3D).global_position.distance_to(demo.player.global_position)))
+ 	_row("H1_hold", String(sq.mode) == "guard" and worst <= 15.0 and gap > 1000, "respawned %s; squad mode %s, %d live, worst move %.1f m from the death spot over 20 s, %d m from him; stats %s" % [str(rp.round()), String(sq.mode), sq.live().size(), worst, gap, str(SH.stats)])
++	var SSl = load("res://fps/v70/spawnslide/spawnslide.gd")
++	_row("H5_ground", below <= 3.0, "held Marines at most %.1f m under the ground over the 20 s hold (sunk Marine: %s; squadwatch %s; spawnslide on %s, its far-snap guard snap_max_m 8 stats %s; desert walk %s)" % [below, back_up, "removed" if not ResourceLoader.exists("res://fps/v70/squadwatch/squadwatch.gd") else "present", str(SSl.on()) if SSl.has_method("on") else "?", str(SSl.stats), str(load("res://fps/v66/desert/deswalk.gd").stats)])
+ 	# H2 the notice with the distance; the desert map opens and draws it
+ 	var n: Dictionary = SH.notice()
+ 	var truth := 0.0
+diff --git a/tests/v70squadhold/run.sh b/tests/v70squadhold/run.sh
+index c03c265c..2e1d541d 100755
+--- a/tests/v70squadhold/run.sh
++++ b/tests/v70squadhold/run.sh
+@@ -1,6 +1,7 @@
+ #!/usr/bin/env bash
+-# squadhold_v70 gauge (CRV17C, Costa 23:20Z). GODOT=path. Survival desert env from SURVIVAL_JOIN.bat without LAN. ON: SQH SUM pass=4 fail=0, no squadhold script errors.
++# squadhold_v70 gauge (CRV17C, Costa 23:20Z). GODOT=path. Survival desert env from SURVIVAL_JOIN.bat without LAN. ON: SQH SUM pass=5 fail=0, no squadhold script errors.
+ # Red: REACH_SQUADHOLD_V70=off tests/v70squadhold/run.sh -> H1/H2 FAIL (the squad follows his respawn, no notice).
++# H5 red: SQH_RED_SINK=1 tests/v70squadhold/run.sh -> H5 FAIL (one held Marine put 10 m under the floor is seen).
+ # Needs the desert nav (data/v66/desert/nav_*.bin): the line "nav is desert true".
+ set -uo pipefail
+ cd "$(dirname "$0")/../.."
+@@ -14,4 +15,4 @@ rm -rf "$sd"
+ echo "$o" | grep -a "^SQH"
+ errs=$(echo "$o" | grep -a -A1 "SCRIPT ERROR" | grep -a -c "squadhold\|tacmap")
+ echo "SQH script errors in squadhold/tacmap: $errs"; echo "$o" | grep -a -B1 -A1 "SCRIPT ERROR" | grep -a -B1 "squadhold\|tacmap" | head -6
+-echo "$o" | grep -q "^SQH SUM pass=4 fail=0" && [ "$errs" = 0 ] && exit 0 || exit 1
++echo "$o" | grep -q "^SQH SUM pass=5 fail=0" && [ "$errs" = 0 ] && exit 0 || exit 1

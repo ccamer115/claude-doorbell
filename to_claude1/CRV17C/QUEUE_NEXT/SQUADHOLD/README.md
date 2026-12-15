@@ -42,3 +42,21 @@ Honest note on H1's red: in this rig a squad left following a player 6 km away d
 ## PC rows owed
 1. `tests/v70squadhold/run.sh` ON 4/4, and the red with REACH_SQUADHOLD_V70=off.
 2. A look at the banner and marker on screen. Headless runs have no camera, so the on-screen marker position is not checked in the cloud. The banner text and the map draws are checked.
+
+## v2 (00:19Z 15 Dec): squadwatch removed (Costa OK 23:52Z); squadhold standalone; new row H5
+- **squadhold_v2_with_squadwatch_removed_on_main_9eafa8af.diff** (sha256 36e3eb60, 17 files) = squadhold (45d008d4) + squadwatch removal (Y6 0a2ef040) + the H5 gauge row, in one diff on 9eafa8af. Increment on top of those two: squadhold_H5_gauge_on_top.diff (44f5929d, tests only).
+- **No squadwatch dependency.** squadhold.gd and its gauge never name squadwatch, and squadhold moves nobody (it gives the Guard order only). The gauge ran with squadwatch's files deleted and reports "squadwatch removed".
+- **What keeps Marines above the ground without squadwatch:**
+  - On the desert nav, the desert walk puts every Marine on the height map and puts a sunk one back. The H5 red pushed a held Marine 10 m under the floor, and 1 s later he was 0.0 m under.
+  - spawnslide_v70's far-snap guard (snap_max_m 8, the SOAK2/FF3 snap fix) covers squad spawns and was ON throughout.
+  - Extra arm with the desert nav bins taken away (the old cloud rig, logs/v2_extra_no_desert_nav.txt): over the 20 s hold no Marine went under the ground, and spawnslide's guard fired 4 times at the spawn. H1 failed there only because the Guard plan moved them up to 59 m on the fallback nav.
+- **Results:**
+
+| run | H1 | H5 | H2 | H3 | H4 | SUM |
+|---|---|---|---|---|---|---|
+| ON | PASS | PASS (0.0 m under) | PASS | PASS | PASS | 5/5 |
+| red REACH_SQUADHOLD_V70=off | FAIL | PASS | FAIL | PASS | FAIL | 2/5 |
+| red SQH_RED_SINK=1 (H5 detector) | PASS | FAIL (10.0 m under, back to 0.0 m 1 s later) | PASS | PASS | PASS | 4/5 |
+
+- **H5 note:** no switch in this rig makes held Marines fall. REACH_DESWALK_CONTROL=flat, REACH_DESWALK_V66=off and REACH_DESNAV_V66=off all left them on the ground (the desert flags did not change the walk in this boot). So H5's red is a detector red: it shows the check catches a Marine under the ground.
+- The base for v6 is 11273cdc, which I don't have in the cloud. The diff is on 9eafa8af; the touched hunks are squad_v58.gd tick, the two tacmap hook lines, swreg, the switch doc and new files.
