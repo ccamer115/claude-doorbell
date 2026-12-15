@@ -162,3 +162,4 @@
 08:29Z JOLT71_PC, P6 soak6, R7 LAN safe pair, U7 exportmeta, U9 v7e audit, VEHHITAUTH, WEAK4 A1 tunebake/A2 stepphases/P3 tickloads
 08:30Z V7E_QUITSTALL byeonce_v70 ON (host quit 705 -> 404 ms, no peer-null errors)
 08:36Z U6_ENVREAD ghoststep/ghostshake/survcapdata read env once + envonce gate
+08:39Z O1 rebased on v7d (940291bf, bat b54b37b5)
