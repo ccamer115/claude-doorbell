@@ -1,0 +1,246 @@
+diff --git a/tests/v70netbw/g_netbw.gd b/tests/v70netbw/g_netbw.gd
+new file mode 100644
+index 00000000..5168ce3b
+--- /dev/null
++++ b/tests/v70netbw/g_netbw.gd
+@@ -0,0 +1,128 @@
++## CC6 NETBW worst-case wave bandwidth per joiner (Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## Real encoders, synthetic worst case (a cloud soak never got past ~30 live soldiers): what ONE joiner receives from the host each second.
++##  soldiers: 200 soldiers + 6 players, EVERY record changes EVERY snapshot (all moving, turning, firing flag flipping, hp dropping), delta-coded
++##            on the previous snapshot with codec.encode_world per snapchunk bucket (snapchunk.nb() buckets, SEC bytes a section, HDR a datagram,
++##            datagrams cut at snapchunk limit()), at net snap_hz (20).
++##  craft:    every listed vehicle moving every tick (no keepalive skips): vehnet _put_state rows packed by vsnapchunk.pack, at vehnet snap_hz.
++##  shots:    every soldier firing NETBW_SHOTS_S a second (default 2: the CC6 soak measured ~0.65 a second per live soldier, so 3x that), world
++##            T_SHOTS: SHOT_REC_BYTES a shot + 6 B a packet, a packet a tick, cut at SHOT_PKT_MAX_BYTES.
++##  +8 % wire overhead (ENet/UDP; measured in the CC6 soak: wire 505 kbit/s vs payload 466).
++## NB-SOLDIERS / NB-CRAFT / NB-SHOTS print kbit/s; NB-TOTAL PASS when the sum is under limit_kbps (2,000). NB-FULL: the same with every bucket
++## sent on base 0 (a joiner whose acks are lost: the full-snapshot case), judged against the same limit. INFO rows (not judged): NB-ALLFIRE =
++## every soldier firing 10 a second without a pause, delta and full.
++## Red: NETBW_LIMIT_KBPS=100 (a limit the worst case is over): NB-TOTAL FAILS. Env NETBW_SOLDIERS / NETBW_CRAFT / NETBW_SHOTS_S change the load.
++## Exit: PASS 0, FAIL 1.
++extends SceneTree
++
++const C := preload("res://fps/v67/net/codec.gd")
++const SC := preload("res://fps/v70/snapchunk/snapchunk.gd")
++const VC := preload("res://fps/v70/vsnapchunk/vsnapchunk.gd")
++const VN := preload("res://fps/v67/vehnet/vehnet.gd")
++const W := preload("res://fps/v67/net/world.gd")
++const WIRE := 1.08
++var fails: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _env(k: String, d: float) -> float:
++	var v := OS.get_environment(k)
++	return float(v) if v != "" else d
++
++
++func _row(n: String, ok: bool, d: String) -> void:
++	print("NETBW ROW %s %s %s" % [n, "PASS" if ok else "FAIL", d])
++	if not ok:
++		fails.append(n)
++
++
++func _world(rng: RandomNumberGenerator, n: int, k: int) -> Dictionary:
++	var w := {}
++	for i in n:
++		var id := 10 + i
++		var a := float(i) * 0.7 + float(k) * 0.05
++		var pos := Vector3(cos(a) * (200.0 + i), 2.0 + rng.randf() * 0.5, sin(a) * (200.0 + i))
++		var vel := Vector3(rng.randf_range(-6.0, 6.0), 0.0, rng.randf_range(-6.0, 6.0))
++		var fl := C.F_ALIVE | (C.F_TRIGGER if (i + k) % 2 == 0 else 0) | (C.F_CROUCH if (i + k) % 5 == 0 else 0)
++		w[id] = C.make(pos, a + float(k) * 0.3, rng.randf_range(-0.5, 0.5), vel, 100.0 - float(k % 90), 50.0 - float(k % 40), fl)
++	return w
++
++
++## bytes one joiner gets for one snapshot: buckets as snapchunk sends them, packed into datagrams of at most lim
++func _snap_bytes(base: Dictionary, cur: Dictionary, full: bool) -> int:
++	var n := SC.nb()
++	var parts: Array = []
++	var bases: Array = []
++	for i in n:
++		parts.append({})
++		bases.append({})
++	for id in cur:
++		(parts[int(id) % n] as Dictionary)[id] = cur[id]
++	if not full:
++		for id in base:
++			(bases[int(id) % n] as Dictionary)[id] = base[id]
++	var lim := SC.limit()
++	var total := 0
++	var size := SC.HDR
++	var cnt := 0
++	for i in n:
++		var b := StreamPeerBuffer.new()
++		C.encode_world(bases[i], parts[i], b, [])
++		var body := b.data_array.size()
++		if cnt > 0 and size + SC.SEC + body > lim:
++			total += size
++			size = SC.HDR
++			cnt = 0
++		size += SC.SEC + body
++		cnt += 1
++	return total + size
++
++
++func _run() -> void:
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 7
++	var nsold := int(_env("NETBW_SOLDIERS", 200.0)) + 6
++	var ncraft := int(_env("NETBW_CRAFT", 80.0))
++	var shots_s := _env("NETBW_SHOTS_S", 2.0)
++	var limit := _env("NETBW_LIMIT_KBPS", 2000.0)
++	var net_hz := 20.0
++	var veh_hz := 20.0
++	# soldiers: 40 snapshots, each on the one before (all changed)
++	var prev := _world(rng, nsold, 0)
++	var sum := 0
++	var sum_full := 0
++	for k in range(1, 41):
++		var cur := _world(rng, nsold, k)
++		sum += _snap_bytes(prev, cur, false)
++		sum_full += _snap_bytes({}, cur, true)
++		prev = cur
++	var sold_k := float(sum) / 40.0 * net_hz * 8.0 / 1000.0 * WIRE
++	var full_k := float(sum_full) / 40.0 * net_hz * 8.0 / 1000.0 * WIRE
++	print("NETBW soldiers %d (+6 players): %.0f B a snapshot delta, %.0f B full, %d buckets, max_bytes %d" % [nsold - 6, float(sum) / 40.0, float(sum_full) / 40.0, SC.nb(), SC.limit()])
++	_row("NB-SOLDIERS", true, "%.0f kbit/s (every soldier changes every snapshot, %d Hz)" % [sold_k, int(net_hz)])
++	# craft: every row every tick
++	var rows: Array = []
++	for i in ncraft:
++		rows.append([i, 3, Vector3(100.0 + i * 3.0, 80.0, -50.0 + i), Quaternion(Vector3.UP, 0.1 * i), Vector3(60.0, 2.0, -10.0)])
++	var vb := 0
++	for dg in VC.pack(rows, VN.T_VSNAP, 123456, VN._put_state):
++		vb += (dg as PackedByteArray).size()
++	var craft_k := float(vb) * veh_hz * 8.0 / 1000.0 * WIRE
++	_row("NB-CRAFT", true, "%.0f kbit/s (%d vehicles all moving, %d B a VSNAP round, %d Hz)" % [craft_k, ncraft, vb, int(veh_hz)])
++	# shots: per tick (60 Hz physics) shots_s * soldiers / 60 shots, packets cut at SHOT_PKT_MAX_BYTES
++	var per_tick := float(nsold - 6) * shots_s / 60.0
++	var recs_per_pkt := floorf(float(W.SHOT_PKT_MAX_BYTES - 6) / float(W.SHOT_REC_BYTES))
++	var pkts := ceilf(per_tick / recs_per_pkt)
++	var shot_b := per_tick * float(W.SHOT_REC_BYTES) + pkts * 6.0
++	var shots_k := shot_b * 60.0 * 8.0 / 1000.0 * WIRE
++	_row("NB-SHOTS", true, "%.0f kbit/s (%d soldiers x %.0f shots/s = %.0f shots/s, %d B a shot)" % [shots_k, nsold - 6, shots_s, float(nsold - 6) * shots_s, W.SHOT_REC_BYTES])
++	var total := sold_k + craft_k + shots_k
++	_row("NB-TOTAL", total < limit, "%.0f kbit/s per joiner vs limit %.0f (soldiers %.0f + craft %.0f + shots %.0f)" % [total, limit, sold_k, craft_k, shots_k])
++	var tfull := full_k + craft_k + shots_k
++	_row("NB-FULL", tfull < limit, "%.0f kbit/s per joiner if every snapshot went full (acks lost): soldiers %.0f" % [tfull, full_k])
++	var all_k := shots_k * 10.0 / maxf(0.01, shots_s)
++	print("NETBW INFO NB-ALLFIRE every soldier firing 10/s non-stop: shots %.0f kbit/s, total %.0f delta / %.0f full (limit %.0f)" % [all_k, sold_k + craft_k + all_k, full_k + craft_k + all_k, limit])
++	print("NETBW %s (%d fails)" % ["PASS" if fails.is_empty() else "FAIL", fails.size()])
++	quit(0 if fails.is_empty() else 1)
+diff --git a/tests/v70netbw/run.sh b/tests/v70netbw/run.sh
+new file mode 100755
+index 00000000..44025eae
+--- /dev/null
++++ b/tests/v70netbw/run.sh
+@@ -0,0 +1,9 @@
++#!/usr/bin/env bash
++# run.sh: CC6 NETBW worst-case wave bandwidth gauge, then its red (NETBW_LIMIT_KBPS=100 must FAIL). Also the 140-live ceiling row. GODOT=path.
++cd "$(dirname "$0")/../.."
++G="${GODOT:?GODOT=path}"
++"$G" --headless --path . --script res://tests/v70netbw/g_netbw.gd; on=$?
++NETBW_SOLDIERS=140 "$G" --headless --path . --script res://tests/v70netbw/g_netbw.gd | grep -E "^NETBW (ROW NB-TOTAL|ROW NB-FULL|INFO)"
++NETBW_LIMIT_KBPS=100 "$G" --headless --path . --script res://tests/v70netbw/g_netbw.gd; off=$?
++echo "NETBW RUN on rc $on (want 0), red rc $off (want 1)"
++[ $on -eq 0 ] && [ $off -eq 1 ]
+diff --git a/tests/v70pairsoak/ps_soak.gd b/tests/v70pairsoak/ps_soak.gd
+index 4749e90f..9b2ca51c 100644
+--- a/tests/v70pairsoak/ps_soak.gd
++++ b/tests/v70pairsoak/ps_soak.gd
+@@ -50,6 +50,15 @@ var _jm_max := 0.0
+ var _jm_slow := 0
+ var _jm_sum := 0.0
+ var _jm_hitch := 0
++var _jm_bw_t := -1.0
++var _jm_bw_last := 0
++var _jm_bw_peak := 0.0
++var _jm_bw_sum := 0.0
++var _jm_bw_n := 0
++
++func _wire_in() -> int:   # CC6: this machine's received bytes (session.wire_in, ENet HOST_TOTAL_RECEIVED_DATA)
++	var se = B.session if B != null else null
++	return int(se.wire_in) if se != null else 0
+ 
+ ## X5: joiner monitor. PSJ W = the last 20 s window (frames, mean/max frame ms, frames over 50 ms, process ms, static memory MB, nodes);
+ ## PSJ HITCH = one frame over 100 ms with its time and what the frame cost (process / physics ms).
+@@ -62,11 +71,26 @@ func _jmon(dt_ms: float) -> void:
+ 	_jm_max = maxf(_jm_max, dt_ms)
+ 	if dt_ms > 50.0:
+ 		_jm_slow += 1
++	if _jm_bw_t < 0.0:
++		_jm_bw_t = now
++		_jm_bw_last = _wire_in()
++	elif now - _jm_bw_t >= 1.0:   # CC6: bytes from the host in this second (ENet's own count, headers included)
++		var wi := _wire_in()
++		var kb := float(wi - _jm_bw_last) * 8.0 / 1000.0 / (now - _jm_bw_t)
++		_jm_bw_peak = maxf(_jm_bw_peak, kb)
++		_jm_bw_sum += kb
++		_jm_bw_n += 1
++		_jm_bw_last = wi
++		_jm_bw_t = now
+ 	if dt_ms > 100.0 and _jm_hitch < 400:
+ 		_jm_hitch += 1
+ 		print("PSJ HITCH t %.1f frame %.0f ms proc %.1f phys %.1f nodes %d" % [now, dt_ms, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))])
+ 	if now - _jm_t0 >= 20.0:
+ 		print("PSJ W t %.0f frames %d mean %.1f max %.0f slow %d proc %.1f mem %.0f nodes %d objs %d" % [now, _jm_n, _jm_sum / maxf(1.0, float(_jm_n)), _jm_max, _jm_slow, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), int(Performance.get_monitor(Performance.OBJECT_COUNT))])
++		print("PSJ BW t %.0f in_kbps mean %.0f peak1s %.0f (from the host, 20 s window)" % [now, _jm_bw_sum / maxf(1.0, float(_jm_bw_n)), _jm_bw_peak])
++		_jm_bw_sum = 0.0
++		_jm_bw_n = 0
++		_jm_bw_peak = 0.0
+ 		_jm_t0 = now
+ 		_jm_n = 0
+ 		_jm_sum = 0.0
+@@ -669,6 +693,8 @@ func _leaks(w) -> void:   # R2F: what the host still holds for peers, gone or he
+ 		w.proxy_dir.get_child_count() if w.proxy_dir != null else -1, seats_n, riders_n, drive_n, seats_gone, str(mar), mar_gone,
+ 		book_n, book_gone, F3.left.size(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+ 		int(Performance.get_monitor(Performance.OBJECT_COUNT)), Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0])
++	if OS.get_environment("PS_NETBW") != "":   # CC6: host send per 20 s window: wire bytes, snapshots, by packet type, soldiers / craft alive
++		_netbw(w)
+ 	if OS.get_environment("PS_PERFMON") != "":   # P6 SOAK6 (tests only): perfmon_v70's readout + longrun pool stats + marker_rows, at the LEAK cadence
+ 		var PM = load("res://fps/v70/perfmon/perfmon.gd")
+ 		var LR = load("res://fps/v70/longrun/longrun.gd")
+@@ -733,3 +759,40 @@ func _st(m: String):
+ func _on_of(m: String):
+ 	var p := "res://fps/v70/%s/%s.gd" % [m, m]
+ 	return load(p).on() if ResourceLoader.exists(p) else "absent"
++
++
++var _bw_prev := {}
++
++## CC6: PSH NETBW t <host s> out_kbps <all joiners> per_joiner <out / remotes> snaps_s <snapshots a second> B_per_snap <snapshot bytes / snaps / remotes>
++## at20 <per-joiner kbps if the host sent its full 20 Hz> soldiers <alive> craft <vehnet rows> types {type: kbps}
++func _netbw(w) -> void:
++	var se = B.session
++	if se == null:
++		return
++	var now := Time.get_ticks_msec() / 1000.0
++	var pay: Dictionary = (se.payload_out as Dictionary).duplicate()
++	var cur := {"t": now, "wire": int(se.wire_out), "snap": int(w.snap_seq), "pay": pay}
++	if not _bw_prev.is_empty():
++		var dt := maxf(0.001, now - float(_bw_prev.t))
++		var rem := maxi(1, (w.remotes as Dictionary).size())
++		var out_k := float(int(cur.wire) - int(_bw_prev.wire)) * 8.0 / 1000.0 / dt
++		var snaps := float(int(cur.snap) - int(_bw_prev.snap)) / dt
++		var types := {}
++		var snap_b := 0
++		for k in pay:
++			var d := int(pay[k]) - int((_bw_prev.pay as Dictionary).get(k, 0))
++			if d > 0:
++				types[int(k)] = snappedf(float(d) * 8.0 / 1000.0 / dt, 0.1)
++			if int(k) in [40, 47]:   # T_SNAP, snapchunk T_SNAPPART
++				snap_b += d
++		var per_snap := float(snap_b) / maxf(1.0, snaps * dt) / float(rem)
++		var sold := 0
++		var d = demo.get("soldiers")
++		if d != null and d.get("soldiers") != null:
++			for x in d.soldiers:
++				if is_instance_valid(x) and bool(x.get("alive")):
++					sold += 1
++		var vn = _vn()
++		var craft: int = (vn.list as Array).size() if vn != null else -1
++		print("PSH NETBW t %.0f out_kbps %.0f per_joiner %.0f snaps_s %.1f B_per_snap %.0f at20 %.0f soldiers %d craft %d remotes %d types %s" % [_hs(), out_k, out_k / float(rem), snaps, per_snap, per_snap * 20.0 * 8.0 / 1000.0, sold, craft, rem, str(types)])
++	_bw_prev = cur

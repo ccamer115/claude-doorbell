@@ -191,3 +191,4 @@
 10:41Z AA4 DONE hotload+readdef ON (-2118 allocs/tick); AA6 host net 6p ~0.35 Mbit/s out, CPU first limit; K4_CT3 FAULTW worker-thread crash diagnosed + fix + WINSAFE diffs/DLLs
 11:03Z BB2 DONE no other stale-time refusals (holdclaim covers); CC1 host CPU top3 + flipscan_v70 ON (55.6->12.3 ms/s); CC5 friend Wi-Fi PC row W0-W7 + FRIEND_NETCHECK.ps1
 11:27Z HARD STOP 98%: all threads stopped, STOP_LIST_2026-12-15.md + 14 HANDOFF_STOP folders + v7f UNCUT WIP; L0 sync thread closed (SYNC_THREAD/HANDOFF_STOP.md)
+11:39Z CC6 folder pushed (CC6_netbw_tests_on_BB2.diff) for Astra JOINSMOOTH, under hard stop
