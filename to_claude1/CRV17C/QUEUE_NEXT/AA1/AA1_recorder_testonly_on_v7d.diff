@@ -1,0 +1,117 @@
+diff --git a/tests/v68moth/gauge_moth.gd b/tests/v68moth/gauge_moth.gd
+index 54ad8465..ed7fa7d4 100644
+--- a/tests/v68moth/gauge_moth.gd
++++ b/tests/v68moth/gauge_moth.gd
+@@ -319,6 +319,73 @@ func _arm_hover(c, tag: String) -> bool:
+ 	return _bar(tag + " hover", b1 and b2 and b3, "(HOVER 1 s after the takeoff %s; hands off 3 s lost %.2f m (bar <= 1.5), touchdown %s; W held 6 s: lowest %.2f m, top ground speed %.1f m/s (bar >= 5), touchdown %s, crash %s)" % [b1, y0 - low, touch, low_w, top, touch_w, _crashed(c)])
+ 
+ 
++## W2 (n09/n10/n64): boarded parked, the pilot holds Space 3 s (or taps it once), then hands off 4 s. Every 0.1 s: a trace line.
++## No craft may stick to the ground, pitch on its own past 20 deg or crash.
++## AA1 (15 Dec) PC recorder: env W2REC=1 prints a W2REC line every physics tick of the 7 s window (position step, velocity, pitch, supports,
++## stallflight contact reads / contactcap / norev counts, crash state, hull). Env W2_AT="x,z" first sets the craft down on the ground under (x, z)
++## (one ray from 2 km), so the row can be run on a slope or rock instead of the pad. Test-only; no game code.
++func _w2_place(c) -> void:
++	var at := OS.get_environment("W2_AT")
++	if at == "" or at.split(",").size() != 2:
++		return
++	var x := float(at.split(",")[0])
++	var z := float(at.split(",")[1])
++	var hit: Dictionary = (c as Node3D).get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(x, 2000.0, z), Vector3(x, -2000.0, z), 1, [(c as CollisionObject3D).get_rid()]))
++	if hit.is_empty():
++		print("W2REC place: no ground under %s" % at)
++		return
++	(c as Node3D).global_position = (hit.position as Vector3) + Vector3.UP * 0.6
++	c.velocity = Vector3.ZERO
++	for i in 30:
++		await physics_frame
++	if c.has_method("plane_mode") and c.plane_mode() and c.support_count() == 4:
++		c.flight_state = "parked"   # as the map leaves a parked craft: Space takes off
++		c.plane_speed = 0.0
++		c.throttle = 0.0
++	print("W2REC placed at %s ground %s normal %s" % [at, str((hit.position as Vector3).snapped(Vector3.ONE * 0.01)), str((hit.normal as Vector3).snapped(Vector3.ONE * 0.01))])
++
++
++func _w2_rec(c, tag: String, f: int, p_last: Vector3) -> void:
++	var sf: Dictionary = load("res://fps/v69/stallflight/stallflight.gd").stats
++	var pos := (c as Node3D).global_position
++	print("W2REC %s f %d pos %s step %.2f v %s |v| %.1f pitch %.1f sup %s state %s plane %s crash %s hull %s contact %d cap %d norev %d msg '%s'" % [tag, f, str(pos.snapped(Vector3.ONE * 0.01)), pos.distance_to(p_last), str((c.velocity as Vector3).snapped(Vector3.ONE * 0.1)), (c.velocity as Vector3).length(), _pitch(c), str(c.support_count()) if c.has_method("support_count") else "-", str(c.get("flight_state")), str(c.plane_mode()) if c.has_method("plane_mode") else "-", _crashed(c), str(c.get("hull_hp")), int(sf.get("contact", 0)), int(sf.get("contactcap", 0)), int(sf.get("norev", 0)), str(c.get("flight_message"))])
++
++
++func _arm_space(c, tag: String, hold: bool) -> bool:
++	await _w2_place(c)
++	var w2rec := OS.get_environment("W2REC") == "1"
++	var p_last := (c as Node3D).global_position
++	print("W2TRACE %s start (%s): %s supports %s" % [tag, "hold" if hold else "tap", _line(c), str(c.support_count()) if c.has_method("support_count") else "-"])
++	var p0 := _pitch(c)
++	var worst := 0.0
++	var top := _agl(c)
++	var vmax := 0.0   # W2/X7 CONTACTCAP: the fastest the craft went in the 7 s (a Space tap from rest: a few m/s; the old push-out read threw it at 330+)
++	if hold:
++		_key(KEY_SPACE, true)
++	else:
++		await _tapkey(KEY_SPACE)
++	for f in _secs(7.0):
++		await physics_frame
++		if hold and f == _secs(3.0):
++			_key(KEY_SPACE, false)
++		if not is_instance_valid(c):
++			break
++		if w2rec:
++			_w2_rec(c, tag, f, p_last)
++			p_last = (c as Node3D).global_position
++		worst = maxf(worst, absf(_pitch(c) - p0))
++		top = maxf(top, _agl(c))
++		vmax = maxf(vmax, (c.velocity as Vector3).length())
++		if f % _secs(0.1) == 0:
++			print("W2TRACE %s t %.1f: %s supports %s rot %s rise %s pmode %s occ %s paused %s msg '%s' landed %s" % [tag, float(f) / hz, _line(c), str(c.support_count()) if c.has_method("support_count") else "-", str((c as Node3D).global_rotation_degrees.snapped(Vector3.ONE)), str(Input.is_action_pressed("rise")), str(game.possession.mode), str(c.get("occupied")), str(game.get("paused")), str(c.get("flight_message")), str(c.get("landed"))])
++		if _crashed(c) != "ok":
++			break
++	_key(KEY_SPACE, false)
++	var cap_ok := vmax <= 40.0
++	print("CONTACTCAP %s: %s (top speed %.1f m/s, bar 40; highest %.1f m over the ground)" % [tag, "PASS" if cap_ok else "FAIL", vmax, top])
++	return _bar(tag + " space" + ("hold" if hold else "tap"), _crashed(c) == "ok" and worst <= 20.0 and cap_ok, "(highest %.2f m over the ground, top speed %.1f m/s (bar 40), worst pitch change %.0f deg (bar 20), crash %s)" % [top, vmax, worst, _crashed(c)])
++
++
+ func _arm_zspeed(c, tag: String) -> bool:
+ 	await _takeoff(c)
+ 	await _climb_to(c, ZSPEED_AGL, 45.0)
+@@ -573,6 +640,29 @@ func _run() -> void:
+ 		hz = int(r)
+ 		Engine.physics_ticks_per_second = hz
+ 		await _frames(10)
++		if "buyhold" in arms or "buytap" in arms:   # W2: Costa's path: buy the craft at its survival pad (seats the player), then Space
++			for id in crafts:
++				for arm in arms:
++					if game.possession.seat != null:
++						game.possession.release()
++						await _frames(20)
++					game.player.global_position = Vector3(95.0, Terrain.height_at(95.0, -150.0) + 1.5, -150.0)   # between the air pads
++					game.player.velocity = Vector3.ZERO
++					await _frames(20)
++					var rq: Dictionary = game.req_v58.request(String(load("res://fps/points/points.gd").local_seat), id)
++					await _frames(60)
++					var c2 = game.req_v58.spawned.back() if not game.req_v58.spawned.is_empty() else null
++					print("W2TRACE buy %s: %s; seat %s, craft %s at %s" % [id, str(rq).left(200), str(game.possession.seat.get("actor_id")) if game.possession.seat != null else "none", str(c2.get("actor_id")) if c2 != null else "none", str((c2 as Node3D).global_position.snapped(Vector3.ONE * 0.01)) if c2 != null else "-"])
++					if c2 == null or game.possession.seat != c2:
++						verdict_ok = _bar("%s %s" % [id, arm], false, "(not bought / not seated)") and verdict_ok
++						continue
++					verdict_ok = await _arm_space(c2, "%s %d Hz %s" % [id, hz, arm], arm == "buyhold") and verdict_ok
++					for k in [KEY_W, KEY_S, KEY_SPACE, KEY_Z]:
++						_key(k, false)
++					if game.possession.seat != null:
++						game.possession.release()
++					await _frames(30)
++			continue
+ 		for id in crafts:
+ 			var c = _craft(id)
+ 			if c == null:
+@@ -604,6 +694,8 @@ func _run() -> void:
+ 					"z0": ok = await _arm_z0(c, tag)
+ 					"zclimb": ok = await _arm_zclimb(c, tag)
+ 					"drop40": ok = await _arm_drop40(c, tag)
++					"spacehold": ok = await _arm_space(c, tag, true)
++					"spacetap": ok = await _arm_space(c, tag, false)
+ 				verdict_ok = verdict_ok and ok
+ 				for k in [KEY_W, KEY_S, KEY_SPACE, KEY_Z]:
+ 					_key(k, false)
