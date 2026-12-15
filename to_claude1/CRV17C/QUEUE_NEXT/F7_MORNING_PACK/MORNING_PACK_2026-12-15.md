@@ -1,10 +1,10 @@
 # Morning pack, Tue 15 Dec (for Costa and the Gemini review)
-Refreshed 02:15Z Tue 15 Dec (9:15 pm ET Mon; v7a added) by Claude2. Fiction: a video game. One page; details are in the files named in brackets. Earlier 00:15Z copy: superseded_0015Z_MORNING_PACK.md.
+Refreshed 04:00Z Tue 15 Dec (11 pm ET Mon; v7b and the Gemini fixes added) by Claude2. Fiction: a video game. One page; details are in the files named in brackets. Earlier 00:15Z copy: superseded_0015Z_MORNING_PACK.md.
 
 ## 1. What landed
 - The PC is on **HEAD 11273cdc**. Order: fec5a422, cdd5b0f4, e7219965, 9eafa8af, 11273cdc.
 - **Stack v6** on 11273cdc: REVIEW_STACK/v6/REVIEW_STACK_v6_on_11273cdc.diff (fce9b2ab), bat PLAY_SAFE_11273cdc_v6.bat (a69934f9). 21 gates green, 6 goldens unchanged. Holds squadhold_v70 (your 23:20Z call) and the three deletes you OK'd at 23:52Z.
-- **Stack v7a** is cut on 11273cdc + v6 (REVIEW_STACK/v7/): v7a diff 5e59e755, combined on 11273cdc 212fba9d, bat PLAY_SAFE_11273cdc_v7.bat (8466d8ca). It holds every CRV-05 fix below plus wavemix and wavebudget, all ON; the 4 code deletes you OK'd are listed in STACK_ORDER_v7a.md. All gates green (GATES_v7a.md). v7b adds review fixes for lanpick, survceil and loadfinish.
+- **Stack v7b** is cut (REVIEW_STACK/v7/): v7b diff fb6a54a3 on v6+v7a, combined v6+v7 35c1a255 on plain 11273cdc, bat PLAY_SAFE_11273cdc_v7.bat (36214d2c). v7a (5e59e755) holds the CRV-05 fixes below plus wavemix and wavebudget; v7b adds 15 more ON switches, including the first Gemini fixes (section 3). The 4 code deletes you OK'd are listed in STACK_ORDER_v7a.md.
 - Every change ships ON with a gauge, a red seen failing, and an off line in PLAY_SAFE.
 
 ## 2. Overnight: the CRV-05 review fixes (all ON, each with gauge + red)
@@ -23,23 +23,41 @@ Ten top risks checked against what we already had (CRV05/DEDUP.md): 4 new, 6 onl
 - **NEXT10** (CRV05/NEXT10_BUILD): 8 more fixes ON (vmapforget, logkeep, cmdtick, preloadfail, survctl, vrowsonce, riderhitphys, README/export text) plus **your OK'd deletes** (01:02Z): the impossible crawl branch in flight_plane.gd and the always-true gates early_on, stall_on and brains on(). vrowsonce cut host snapshot work 4.50 to 1.39 ms in the cloud (7 joiners, 40 vehicles).
 - CI: `ci/verify.sh --v70` now runs 112 v68-v70 gauges, green 112/112 (F8_V70TIER).
 
-## 3. Your answers tonight
+## 3. Overnight: the second review (Gemini CRV-05, scored 77/190), all ON with gauge + red
+Its top 10 were checked against our work (CRV05_GEMINI/DEDUP.md): none was already fixed. Item 4 (soldier cap 200) is held for the PC timing row C20. All other nine are built.
+| item | fix (switch) | where |
+|---|---|---|
+| 1 only one human per ground vehicle | crewseat: gunner and passenger seats for joiners | v7b |
+| 2 pilot leaves mid-flight, riders trapped | pilotlost | v7b |
+| 3 bombs fall through roofs and bridges | bombroof | v7b |
+| 5 blasts near dense walls do no splash | splashstarve | v7b |
+| 6 joiners left out of the AI (friendly fire, ignored in vehicles) | joinerai | CRV05_GEMINI/I6, needs a reach_soldier DLL rebuild |
+| 7 joiner hit boxes frozen past 60 m | proxyrig | CRV05_GEMINI/I7 |
+| 8 Alt-Tab soft-locks the host | focusmenu: losing focus opens the Esc menu | v7b |
+| 9 three-hour run slows down (churn, a marker list that grows) | longrun: host FX node churn -88%, new materials -92% (15-min cloud soak), marker list capped; fixedgun: aircraft gun rounds land on the fixed step, same at any frame rate | CRV05_GEMINI/09_LONGRUN, 09_FIXEDGUN |
+| 10 no native crash handler, relaunch wipes the log | crashtrail: crash file + minidump, died logs kept, C++ bound fixes | CRV05_GEMINI/I10, new DLLs |
+- **Your call (fixedgun):** aircraft guns fire slower than their data says, because a shot waits for a whole 60 Hz step. Rate 10 gives about 8.6 rounds/s, 8 gives 7.5, 6 gives 5.5 (computed from the code, not measured). Same at every frame rate. Left as is: say if guns should fire at their full data rate.
+- The PC swaps in the new reach_soldier DLL before any native row. A single set already carries both crashtrail and joinerai (I10_CRASHTRAIL/dll_with_I6_joinerai).
+
+## 4. Your answers tonight
 - **01:02Z, soldier cap:** 200 if the timing holds. PC row **C20** tests 140 vs 200 with 7 full squads. Pass moves the cap to 200; until then it stays 140.
 - **01:02Z, deletes:** done in NEXT10 (above).
 - **01:03Z, pools:** keep 10 Dragonflies and 10 Beetles (poolclamp at 10).
 - **01:03Z, wave variety:** **wavemix** is in v7a, ON: Bombardiers (the tank) plus Millipede and Cicada troop drops in endless waves, existing models only, inside the soldier ceiling. Needs one PC frame row.
 - **01:41Z, wave governor:** **wavebudget** is ON in v7a (same wave on any PC).
 
-## 4. What the PC runs at 13:00Z (8 am ET)
+## 5. What the PC runs at 13:00Z (8 am ET)
 - One command: `Q14R7/Y9/RUN_PC_ROWS.bat` (now **95 rows**, PC_ROWS_TUE.ps1). Single rows: `python -I tools\v70\c1rows\c1rows.py <rows>`.
-- **First:** goldens 6/6, gates, the DLL check (reach_sight 1.2 + `native_stamp.py stamp ... --add`), then `ci/verify.sh --v70`.
+- **First:** goldens 6/6, gates, the DLL swap and check (reach_sight 1.2, the new reach_soldier 0.5 from I10_CRASHTRAIL, `native_stamp.py check .`), then `ci/verify.sh --v70`.
+- **Gemini rows:** bombroof, splashstarve, focusmenu (Alt-Tab in a LAN game), crewseat, pilotlost (STACK_ORDER_v7b.md) crashtrail CT1-CT4 (I10_CRASHTRAIL/HANDBACK.md: the Windows minidump check), longrun (look row, 30-60 min churn row, boot_world re-record) and fixedgun (Falcon/Trebuchet feel at 144 Hz and 30 fps).
 - **Timing (quiet PC):** AIBUDGET 100/200, SPLITS_AB, SEATCAP_AB, **C20 soldier cap 140 vs 200** (Q14R7/PCTIME/SOLDIERCAP_AB.bat), brainmiss on/off at 200 soldiers, vrowsonce host frame in a 7-seat game, wavemix ramp, the wavebudget PC budget.
 - **Your eyes only:** Crossbow, Drawbridge, Trebuchet look checks and the gun binds feel.
 
-## 5. Held, and why (QUEUE_NEXT/D7_HELD/WHAT_LANDS_WHEN.md)
+## 6. Held, and why (QUEUE_NEXT/D7_HELD/WHAT_LANDS_WHEN.md)
 | item | waits for |
 |---|---|
 | Soldier cap 200 | PC row C20 |
+| Aircraft gun rate (fixedgun) | your call: keep about 86% of data rate, or fire at the full rate |
 | Crossbow, Drawbridge, Trebuchet FX | your look pass at the PC (today by 14:00Z) |
 | Movers, gear damage | PC unit rows today; fail = removed Wed |
 | Storm spike fix (n18), poolwarm | laptop rows today |
@@ -47,6 +65,6 @@ Ten top risks checked against what we already had (CRV05/DEDUP.md): 4 new, 6 onl
 | Ballista FX | an art socket remap first |
 | Old squadreturn code (OFF, still in the tree) | removal by 28 Dec, needs your OK |
 
-## 6. For the Gemini review
-- Read `CRV17C/QUEUE_NEXT/R3_15/GEMINI_REVIEW_PACK_README_v3.md` (section 8 maps the last review's 19 areas to proof). CRV-05 risk map: CRV05/DEDUP.md.
-- Still open: a native crash dump (Windows C++ build), render hot-path timers (today's PC rows), the build loop outside git (PC).
+## 7. For the Gemini review
+- Read `CRV17C/QUEUE_NEXT/R3_15/GEMINI_REVIEW_PACK_README_v3.md` (section 8 maps the last review's 19 areas to proof). CRV-05 risk maps: CRV05/DEDUP.md (first review) and CRV05_GEMINI/DEDUP.md (Gemini's).
+- Still open: the Windows minidump is built (crashtrail) but only proven on the PC (row CT2/CT3), render hot-path timers (today's PC rows), the build loop outside git (PC).

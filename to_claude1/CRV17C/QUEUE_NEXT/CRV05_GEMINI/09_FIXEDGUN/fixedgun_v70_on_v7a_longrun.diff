@@ -1,0 +1,297 @@
+diff --git a/data/v70/fixedgun.json b/data/v70/fixedgun.json
+new file mode 100644
+index 00000000..89ee2b2e
+--- /dev/null
++++ b/data/v70/fixedgun.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "CRV05-Gemini #9 timing part FIXEDGUN (fixedgun_v70, Claude2 cloud, 15 Dec 2026). The craft guns (craftguns.gd Falcon/Hawk/Pelican/Longsword, vulguns.gd Trebuchet chin cannon + missiles) fire on the fixed step, but each round's flight clock and landing (damage, missile splash) ran in the Runner's _process(dt), so landings followed the frame rate and waited out hitches. On: rounds step and land in _physics_process; _process only draws them between steps. Same ray, damage and flight time. Reader fps/v70/fixedgun/fixedgun.gd. DEFAULT ON. PLAY_SAFE: set REACH_FIXEDGUN_V70=off. Gauge tests/v70fixedgun/g_fixedgun.gd (red: -- off). Fiction: a video game.",
++ "flags": {
++  "fixedgun_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 474e7bab..76276860 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -3284,6 +3284,20 @@
+     "data/v66/desert/desert.json"
+    ]
+   },
++  "fixedgun_v70": {
++   "owner": "Claude2 (CRV05-Gemini #9 timing part, 15 Dec)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70fixedgun/g_fixedgun.gd",
++   "red": "tests/v70fixedgun/g_fixedgun.gd:8 | ## Red (-- off): the old Runner lands on drawn frames: 0.2333 s at 30 fps, 0.2083 at 144 fps, 0.3667 s behind the hitch (LAND FAIL x2).",
++   "expires": 73,
++   "files": [
++    "data/v70/fixedgun.json",
++    "fps/v70/fixedgun/fixedgun.gd",
++    "fps/v66/l2feel/craftguns.gd",
++    "fps/v66/vulghost/vulguns.gd"
++   ]
++  },
+   "growcap_v70": {
+    "owner": "Claude2 (cloud thread Find and cap unbounded memory growth; T2 + merged caps_v70 / smlogcap_v70)",
+    "born": 70,
+diff --git a/fps/v66/l2feel/craftguns.gd b/fps/v66/l2feel/craftguns.gd
+index 723a2ae2..2080cbc7 100644
+--- a/fps/v66/l2feel/craftguns.gd
++++ b/fps/v66/l2feel/craftguns.gd
+@@ -14,6 +14,7 @@ const SoldierHits := preload("res://fps/soldier_draw/soldier_hits.gd")   # rebui
+ const L := preload("res://fps/v66/l2feel/loader.gd")
+ const FCTL := preload("res://fps/v67/flightctl/flightctl.gd")   # V67 FLIGHTCTL (cached: no load() per tick)
+ const VG := preload("res://fps/v66/vulghost/vulguns.gd")
++const FixedGunV70 := preload("res://fps/v70/fixedgun/fixedgun.gd")   # V70 FIXEDGUN (fixedgun_v70, CRV05-Gemini #9): rounds land on the fixed step
+ const IDS := ["falcon", "hawk", "pelican", "longsword"]
+ 
+ static var stats := {"rounds": 0, "landed": 0, "soldier_hits": 0, "vehicle_hits": 0, "target_hits": 0, "ground_bolts": 0}
+@@ -177,6 +178,20 @@ class Runner extends Node:
+ 		var s: Dictionary = craft.get_meta("craftguns_v66")
+ 		var G = load("res://fps/v66/l2feel/craftguns.gd")
+ 		G.VG._fade_flashes(s, dt)
++		if FixedGunV70.on():   # V70 FIXEDGUN (fixedgun_v70, CRV05-Gemini #9): rounds step and land on the fixed step; here they are only drawn
++			for r in s.live:
++				if is_instance_valid(r.node):
++					(r.node as Node3D).global_position = (r.from as Vector3).lerp(r.to, clampf(FixedGunV70.drawn_t(float(r.t)) / float(r.T), 0.0, 1.0))
++			return
++		_step(dt)
++
++	func _physics_process(dt: float) -> void:   # V70 FIXEDGUN: off = nothing here (the old _process steps)
++		if FixedGunV70.on() and craft != null and craft.has_meta("craftguns_v66"):
++			_step(dt)
++
++	func _step(dt: float) -> void:   # the old _process body after the flash fade: advance every round, land the ones that arrived
++		var s: Dictionary = craft.get_meta("craftguns_v66")
++		var G = load("res://fps/v66/l2feel/craftguns.gd")
+ 		var live: Array = s.live
+ 		for i in range(live.size() - 1, -1, -1):
+ 			var r: Dictionary = live[i]
+diff --git a/fps/v66/vulghost/vulguns.gd b/fps/v66/vulghost/vulguns.gd
+index eb37aba1..999da691 100644
+--- a/fps/v66/vulghost/vulguns.gd
++++ b/fps/v66/vulghost/vulguns.gd
+@@ -6,6 +6,7 @@
+ ##   RMB  a missile pair from the engine drums (MUZZLE_DRUM_L / _R): a 3D missile body with a lit motor and a smoke trail, flying straight at the cross.
+ ## Muzzle flash: a 3D cone of fire + a short light, at the muzzle, for each round. Numbers are GUESSES (data/v66/vulghost/vulghost.json values.vulture).
+ extends RefCounted
++const FixedGunV70 := preload("res://fps/v70/fixedgun/fixedgun.gd")   # V70 FIXEDGUN (fixedgun_v70, CRV05-Gemini #9): rounds land on the fixed step
+ const SoldierHits := preload("res://fps/soldier_draw/soldier_hits.gd")   # rebuild 6a: queries on the hit layer (32) test soldier boxes here
+ 
+ const L := preload("res://fps/v66/vulghost/loader.gd")
+@@ -454,6 +455,32 @@ class Runner extends Node:
+ 		var s: Dictionary = craft.get_meta("vulguns_v66")
+ 		var G = load("res://fps/v66/vulghost/vulguns.gd")
+ 		G._fade_flashes(s, dt)
++		if G.FixedGunV70.on():   # V70 FIXEDGUN (fixedgun_v70, CRV05-Gemini #9): rounds step and land on the fixed step; here they are only drawn
++			_draw_between(s, G)
++			return
++		_step(dt)
++
++	func _physics_process(dt: float) -> void:   # V70 FIXEDGUN: off = nothing here (the old _process steps)
++		if craft != null and craft.has_meta("vulguns_v66") and load("res://fps/v66/vulghost/vulguns.gd").FixedGunV70.on():
++			_step(dt)
++
++	func _draw_between(s: Dictionary, G) -> void:   # V70 FIXEDGUN: the same placement as _step at the drawn clock (no clock change, no landing)
++		for r in s.live:
++			if not is_instance_valid(r.node):
++				continue
++			var t: float = G.FixedGunV70.drawn_t(float(r.t))
++			if r.has("leg") and t < 0.0:
++				(r.node as Node3D).global_position = (r.leg.from as Vector3).lerp(r.from, clampf(1.0 + t / float(r.leg.T), 0.0, 1.0))
++				continue
++			var k := clampf(t / float(r.T), 0.0, 1.0)
++			if r.has("arc"):
++				G.TrebMissileV70.place(r.node, r, k)
++			else:
++				(r.node as Node3D).global_position = (r.from as Vector3).lerp(r.to, k)
++
++	func _step(dt: float) -> void:   # the old _process body after the flash fade: advance every round, land the ones that arrived
++		var s: Dictionary = craft.get_meta("vulguns_v66")
++		var G = load("res://fps/v66/vulghost/vulguns.gd")
+ 		var live: Array = s.live
+ 		for i in range(live.size() - 1, -1, -1):
+ 			var r: Dictionary = live[i]
+diff --git a/fps/v70/fixedgun/fixedgun.gd b/fps/v70/fixedgun/fixedgun.gd
+new file mode 100644
+index 00000000..e95fed89
+--- /dev/null
++++ b/fps/v70/fixedgun/fixedgun.gd
+@@ -0,0 +1,42 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: CRV05-Gemini #9 (timing part) FIXEDGUN (fixedgun_v70, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++# switch: fixedgun_v70 = ON (data/v70/fixedgun.json)
++# test: tests/v70fixedgun
++# PLAY_SAFE: REACH_FIXEDGUN_V70=off
++# job: CRV05
++## CRV05-Gemini #9 (timing part) FIXEDGUN (fixedgun_v70, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## The craft guns (fps/v66/l2feel/craftguns.gd: Falcon, Hawk, Pelican, Longsword; fps/v66/vulghost/vulguns.gd: Trebuchet chin cannon and missiles,
++## the chin-gunner seat through fps/v70/chingun) already FIRE on the fixed step (demo._physics_process -> combat.tick), and each round's hit is one
++## ray at the shot. But the round's flight clock and its LANDING (damage, missile splash shape query, hit counts) ran in each gun's Runner
++## _process(dt): a round landed on the first drawn frame past its flight time, so when it landed (and in what order against the soldiers' 60 Hz
++## tick) depended on the frame rate, and a 250 ms hitch held every landing to the end of the hitch.
++## On: the Runner advances each round's clock and lands it in _physics_process (the fixed step, like the shot itself); _process only draws the
++## round between two steps (clock + the physics interpolation fraction, never landing). Same ray, same damage, same flight time: a round now lands
++## on the first fixed step past its flight time at any frame rate. Flash fades stay per drawn frame (looks only).
++## OFF = exactly the old Runner (_process steps and lands). Default ON in data/v70/fixedgun.json; env REACH_FIXEDGUN_V70=on|off wins
++## (PLAY_SAFE: off). Gauge tests/v70fixedgun/g_fixedgun.gd (red: -- off).
++extends RefCounted
++
++const PATH := "res://data/v70/fixedgun.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_FIXEDGUN_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("fixedgun_v70", false)) else 0
++	return _v == 1
++
++
++## The drawn clock of a round between two fixed steps: its stepped clock plus the part of a step already gone (looks only).
++static func drawn_t(t: float) -> float:
++	return t + Engine.get_physics_interpolation_fraction() / float(maxi(1, Engine.physics_ticks_per_second))
+diff --git a/tests/v70fixedgun/g_fixedgun.gd b/tests/v70fixedgun/g_fixedgun.gd
+new file mode 100644
+index 00000000..ff2a9e3c
+--- /dev/null
++++ b/tests/v70fixedgun/g_fixedgun.gd
+@@ -0,0 +1,128 @@
++extends SceneTree
++## CRV05-Gemini #9 timing gauge (fixedgun_v70). Fiction: a video game. Run: godot --headless --path . -s res://tests/v70fixedgun/g_fixedgun.gd [-- off]
++## The REAL gun Runners (craftguns.gd: the Falcon/Hawk/Pelican nose gun; vulguns.gd: the Trebuchet chin cannon) on a simulated clock: fixed steps
++## every 1/60 s and drawn frames at 30 fps, 144 fps, and 60 fps with one 250 ms hitch at 0.10 s, interleaved by time (the engine's order: steps
++## due before a frame run first). One round each, flight time 0.205 s, aimed at a target that records the clock when it is hit.
++## LAND   per gun, the hit lands at the SAME clock under all three frame patterns, on the first fixed step past the flight time (13/60 = 0.2167 s).
++## LIVE   the same round with the engine's own clocks (Runner left to _process / _physics_process): it lands (both arms; the engine calls the new step).
++## Red (-- off): the old Runner lands on drawn frames: 0.2333 s at 30 fps, 0.2083 at 144 fps, 0.3667 s behind the hitch (LAND FAIL x2).
++## Verdict: "FIXEDGUN PASS|FAIL bad=<n>".
++const FG := preload("res://fps/v70/fixedgun/fixedgun.gd")
++const CG := preload("res://fps/v66/l2feel/craftguns.gd")
++const VG := preload("res://fps/v66/vulghost/vulguns.gd")
++const STEP := 1.0 / 60.0
++const T := 0.205
++var bad := 0
++var clock := 0.0
++
++
++class Craft extends Node3D:
++	var actor_id := "falcon"
++
++
++class Target extends Node3D:
++	var at := -1.0
++	var g
++	func hit() -> void:
++		if at < 0.0:
++			at = float(g.clock)
++
++
++func _initialize() -> void:
++	FG.override = 0 if "off" in OS.get_cmdline_user_args() else 1
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var patterns := {"30fps": _frames(1.0 / 30.0, -1.0), "144fps": _frames(1.0 / 144.0, -1.0), "60fps+hitch": _frames(1.0 / 60.0, 0.10)}
++	for gun in ["craftguns", "vulguns"]:
++		var got := {}
++		for name in patterns:
++			got[name] = _one(gun, patterns[name])
++		var want := ceilf(T / STEP - 1e-6) * STEP
++		var ok := true
++		for name in got:
++			ok = ok and absf(float(got[name]) - want) < 1e-6
++		_row("LAND", ok, "%-9s landed at %s (want %.4f s at every frame rate)" % [gun, ", ".join(got.keys().map(func(k): return "%s %.4f" % [k, float(got[k])])), want])
++	for gun in ["craftguns", "vulguns"]:
++		var lv: float = await _live(gun)
++		_row("LIVE", lv >= 0.0, "%-9s landed %.3f s after the shot with the engine's own clocks" % [gun, lv])
++	print("FIXEDGUN %s bad=%d mode=%s" % ["PASS" if bad == 0 else "FAIL", bad, "on" if FG.on() else "off"])
++	quit(0 if bad == 0 else 1)
++
++
++## drawn-frame times up to 1 s: every `dt`, or with one 250 ms frame starting at `hitch_at`
++func _frames(dt: float, hitch_at: float) -> Array:
++	var out := []
++	var t := 0.0
++	while t < 1.0:
++		t += 0.25 if (hitch_at >= 0.0 and t >= hitch_at and t < hitch_at + dt) else dt
++		out.append(t)
++	return out
++
++
++func _live(gun: String) -> float:
++	var game := Node3D.new()
++	root.add_child(game)
++	var craft := Craft.new()
++	game.add_child(craft)
++	var tgt := Target.new()
++	tgt.g = self
++	game.add_child(tgt)
++	var r := {"node": null, "from": Vector3.ZERO, "to": Vector3(0, 0, -123.0), "t": 0.0, "T": T, "hit": {"position": Vector3(0, 0, -123.0), "normal": Vector3.UP, "collider": tgt}, "row": {}, "missile": false}
++	craft.set_meta("craftguns_v66" if gun == "craftguns" else "vulguns_v66", {"cd": 0.0, "side": 0, "muzzles": [], "flashes": [], "live": [r]})
++	var rn: Node = CG._runner(craft) if gun == "craftguns" else VG._runner(craft)
++	rn.set("craft", craft)
++	var t0 := Time.get_ticks_msec()
++	clock = 0.0
++	while tgt.at < 0.0 and Time.get_ticks_msec() - t0 < 2000:
++		await process_frame
++		clock = float(Time.get_ticks_msec() - t0) / 1000.0
++	var at := tgt.at
++	game.free()
++	return at
++
++
++func _one(gun: String, frames: Array) -> float:
++	var game := Node3D.new()
++	root.add_child(game)
++	var craft := Craft.new()
++	game.add_child(craft)
++	var tgt := Target.new()
++	tgt.g = self
++	game.add_child(tgt)
++	var key := "craftguns_v66" if gun == "craftguns" else "vulguns_v66"
++	var r := {"node": null, "from": Vector3.ZERO, "to": Vector3(0, 0, -123.0), "t": 0.0, "T": T, "hit": {"position": Vector3(0, 0, -123.0), "normal": Vector3.UP, "collider": tgt}}
++	if gun == "craftguns":
++		r["row"] = {"soldier_damage": 30.0, "vehicle_damage": 20.0}
++		craft.set_meta(key, {"cd": 0.0, "side": 0, "muzzles": [], "flashes": [], "live": [r]})
++	else:
++		r["missile"] = false
++		craft.set_meta(key, {"live": [r], "flashes": []})
++	var rn: Node = CG._runner(craft) if gun == "craftguns" else VG._runner(craft)
++	if gun == "craftguns":
++		rn.set("craft", craft)
++	rn.set_process(false)          # the gauge calls both clocks itself, in time order
++	rn.set_physics_process(false)
++	clock = 0.0
++	var steps_done := 0
++	var last_frame := 0.0
++	for f in frames:
++		while float(steps_done + 1) * STEP <= float(f) + 1e-9:   # the fixed steps due by this frame run first
++			steps_done += 1
++			clock = float(steps_done) * STEP
++			rn._physics_process(STEP)
++		clock = float(f)
++		rn._process(float(f) - last_frame)
++		last_frame = float(f)
++		if tgt.at >= 0.0:
++			break
++	var at := tgt.at
++	game.free()
++	return at
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("FIXEDGUN %-5s %s  %s" % [n, "ok  " if ok else "FAIL", what])

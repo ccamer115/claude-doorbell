@@ -11,3 +11,5 @@
 23:08Z R3_15: v5 ccb06e1d + bat 82ab1681 filled in (E5 done)
 00:26Z R3_15: v6 fce9b2ab on 11273cdc in section 1
 02:10Z 15 Dec: v7a line added (5e59e755 / 212fba9d / bat 8466d8ca) in title + section 1; README copy synced.
+03:56Z 15 Dec: v7b line (fb6a54a3 / 35c1a255 / bat 36214d2c) + CRV05-GEMINI items in section 1; README copy synced.
+03:57Z 15 Dec: Gemini #9 longrun + fixedgun added to section 1.

@@ -68,3 +68,10 @@ Fiction: a video game. Base 11273cdc + v6 + v7a (cloud tree /tmp/wt_g10). Also a
 ## Not done / notes
 - reach_ai is still not in NATIVE_STAMP.json (Gemini item 17). It can be added with `native_stamp.py stamp . reach_ai <bins>` once the PC holds the DLLs.
 - The build loop that runs stamp_build.py automatically lives outside git (PC). Until it does, CT4 is a manual step.
+
+## Item 6 (joinerai, FF3 thread) also edits reach_soldier: one DLL set for both (added 03:55Z)
+- I6_JOINERAI changes native/reach_soldier/src/brain_pool.cpp/.h. Its native part applies cleanly on top of crashtrail (checked on v7b + crashtrail).
+- `dll_with_I6_joinerai/`: reach_soldier built from crashtrail + I6 together. Windows debug 9715a2c8, release e3287448, Linux c6b76ad4. `NATIVE_STAMP_crashtrail_plus_I6.json` records those builds; use it as native/NATIVE_STAMP.json when both land.
+- On that .so: crashtrail gauge PASS 8/8 (logs/gauge_on_combined_i6.txt) and BRAINLAG PASS (logs/brain_pool_unit_combined_i6.txt).
+- I6's own pair gauge did not run here. This cloud tree has no soldier stand-ins (2,102 soldier.gd:157 errors before "host loaded"), so it needs FF3's rig.
+- Order rule for the stack: if both land, ship the dll_with_I6_joinerai set and that stamp. If only crashtrail lands, use dll/.

@@ -21,3 +21,5 @@ None.
 ## Refresh G7 (refill 17), 01:25Z 15 Dec
 Added CRV-05 risks 1-6, 8-10 + NEXT10 (8 fixes + 2 OK deletes), Costa 01:02Z/01:03Z answers (C20 cap row, deletes, poolclamp 10, wavemix next), 95 PC rows, held wavebudget (A/B/C) and squadreturn (28 Dec). v7 sha pending.
 - 02:15Z: v7a sha added, wavemix + wavebudget ON (Costa 01:41Z), wavebudget removed from held.
+- 04:00Z: v7b shas, Gemini CRV-05 section (items 1,2,3,5,6,7,8,10; 4 held), PC Gemini rows.
+- 04:05Z: Gemini #9 longrun + fixedgun added, fixedgun rate question in held + section 3.
