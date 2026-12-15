@@ -83,7 +83,7 @@ The frame rows follow, with JOLT71 first, as Y1 asked. Diagnostics and look shee
 | Y4 SAFE fallback: host lan/SAFE_HOST.bat, laptop lan/SAFE_JOIN.bat | 15 | joins, starts, spawns, HUD (J60-LOAD/SPAWN/HUD); J60 HOST/HITCH frame rows are PC-only | none: this IS the fallback |
 
 ## Files
-- G22_RUN.ps1 (Block A runner; PSLINT GREEN), G22_RUN.bat (CRLF wrapper; BATLINT GREEN).
+- G22_RUN.ps1 (Block A runner; PSLINT GREEN), G22_RUN.bat (CRLF wrapper; BATLINT GREEN). Hardened for Windows in BB8 (../BB8/HANDBACK.md: bat quoting via temp .cmd, per-row result folders, UTF-8, exit codes 0/1/2, preflight).
 - fixture_check/: the runner's own check in the cloud (pwsh 7 on Linux, stub scripts). Every other row SKIPPED, as designed.
   - Pass case: A02-A04 OK. A05 tier stub RED: FAIL, STOPPED at A05.
   - Red: golden stub with 5 PASS + 1 FAIL: FAIL "5 of 6", STOPPED at A04.

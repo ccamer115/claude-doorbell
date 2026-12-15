@@ -1,0 +1,201 @@
+14c14,15
+<   [switch]$NoStop
+---
+>   [switch]$NoStop,
+>   [string]$GitBash = "C:\Program Files\Git\bin\bash.exe"
+17c18,28
+< $GB = "C:\Program Files\Git\bin\bash.exe"
+---
+> $GB = $GitBash
+> # BB8 (Windows dry-read): native output is UTF-8 (Godot, python); the process cwd must be the tree for cmd/bash/python children
+> try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch { }
+> [Environment]::CurrentDirectory = (Get-Location).Path
+> $bad = @()
+> if (-not (Test-Path -LiteralPath $Godot)) { $bad += "Godot exe not found: $Godot" }
+> if (-not (Test-Path -LiteralPath $GB)) { $bad += "Git Bash not found: $GB (give -GitBash)" }
+> if (-not (Get-Command python -ErrorAction SilentlyContinue)) { $bad += "python not on PATH" }
+> if (-not (Test-Path -LiteralPath $Kit)) { $bad += "kit folder not found: $Kit" }
+> if (($Godot + $Kit) -match "'") { $bad += "Godot or kit path has a ' (breaks the bash quoting)" }
+> if ($bad.Count -gt 0) { $bad | ForEach-Object { Write-Host "G22_RUN PREFLIGHT FAIL: $_" }; exit 2 }
+25c36
+< "G22_RUN $Stamp godot=$Godot kit=$Kit from=$From only=$Only nostop=$NoStop" | Set-Content $Sum
+---
+> "G22_RUN $Stamp godot=$Godot kit=$Kit from=$From only=$Only nostop=$NoStop" | Set-Content -Encoding UTF8 $Sum
+28,29c39,57
+< function Bash([string]$cmd) { & $GB -c ("export GODOT='" + $GodotFwd + "'; " + $cmd) }
+< function Godot-Run([string[]]$a) { & $Godot @a }
+---
+> # bash -c gets ONE argument with no double quotes in it (Windows PowerShell 5.1 does not escape embedded " for native commands)
+> function Bash([string]$cmd) {
+>   if ($cmd.Contains('"')) { throw "Bash(): no double quotes allowed in: $cmd" }
+>   & $GB -c ("export GODOT='" + $GodotFwd + "'; " + $cmd)
+> }
+> # A .bat is run through a temp .cmd in %TEMP%: cmd /c strips the first and last quote when the bat path AND an argument are quoted
+> # (both have spaces here: "Project Reach - Installation 00", the OneDrive kit), so "& bat arg" breaks. Exit code comes back in $LASTEXITCODE.
+> function Run-Bat([string]$bat, [string[]]$batArgs) {
+>   if (-not (Test-Path -LiteralPath $bat)) { Write-Output ("RUNBAT MISSING " + $bat); $global:LASTEXITCODE = 9009; return }
+>   $q = @('"' + $bat + '"')
+>   foreach ($a in $batArgs) { if ($a.StartsWith("-")) { $q += $a } else { $q += ('"' + $a + '"') } }
+>   $tmp = Join-Path $env:TEMP ("g22_" + [guid]::NewGuid().ToString("N").Substring(0, 8) + ".cmd")
+>   $lines = @("@echo off", ('cd /d "' + (Get-Location).Path + '"'), ("call " + ($q -join " ")), "exit /b %errorlevel%")
+>   Set-Content -LiteralPath $tmp -Value $lines -Encoding Default
+>   & $env:ComSpec /d /c $tmp
+>   $rc = $LASTEXITCODE
+>   Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue
+>   $global:LASTEXITCODE = $rc
+> }
+50c78
+<    Run={ Bash "tests/v70crashtrail/run.sh" };
+---
+>    Run={ Bash "bash tests/v70crashtrail/run.sh" };
+53c81
+<    Run={ Bash ("WINFAULT_EXE='" + ((Join-Path $K4 "win_fault.exe") -replace '\\','/') + "' tests/v70crashtrail/win_guard.sh arm") };
+---
+>    Run={ Bash ("WINFAULT_EXE='" + ((Join-Path $K4 "win_fault.exe") -replace '\\','/') + "' bash tests/v70crashtrail/win_guard.sh arm") };
+56c84
+<    Run={ Bash "CS_BIN=bin CS_SYM=native/source/sym tests/v70crashsym/run.sh" };
+---
+>    Run={ Bash "CS_BIN=bin CS_SYM=native/source/sym bash tests/v70crashsym/run.sh" };
+59c87
+<    Run={ & (Join-Path $K4 "PC_ROW_BGNODRAW.bat") };
+---
+>    Run={ Run-Bat (Join-Path $K4 "PC_ROW_BGNODRAW.bat") @() };
+62c90
+<    Run={ & (Join-Path $K4 "PC_ROW_SURVCEILFLOOR.bat") };
+---
+>    Run={ Run-Bat (Join-Path $K4 "PC_ROW_SURVCEILFLOOR.bat") @() };
+65c93
+<    Run={ & tests\v70gearspawn\PC_ROW_GEARSPAWN.bat $Godot };
+---
+>    Run={ Run-Bat "tests\v70gearspawn\PC_ROW_GEARSPAWN.bat" @($Godot) };
+68c96
+<    Run={ & (Join-Path $Kit "I4_TRANSPORT_SHELL\PC_ROW_I4.bat") };
+---
+>    Run={ Run-Bat (Join-Path $Kit "I4_TRANSPORT_SHELL\PC_ROW_I4.bat") @() };Dir="logs\I4_ROW";
+71c99
+<    Run={ & (Join-Path $Kit "J8_SURVCAP\PC_ROW_SURVCAPDATA.bat") };
+---
+>    Run={ Run-Bat (Join-Path $Kit "J8_SURVCAP\PC_ROW_SURVCAPDATA.bat") @() };
+74c102
+<    Run={ Bash "tests/v70drawpass/run.sh" };
+---
+>    Run={ Bash "bash tests/v70drawpass/run.sh" };
+77c105
+<    Run={ Bash "tests/v70systick/systick_ab.sh '$GodotFwd' fight; tests/v70systick/systick_ab.sh '$GodotFwd' fight move" };
+---
+>    Run={ Bash "bash tests/v70systick/systick_ab.sh '$GodotFwd' fight; bash tests/v70systick/systick_ab.sh '$GodotFwd' fight move" };
+80c108
+<    Run={ & (Join-Path $Kit "S4_MF_PCROWS\PC_ROW_MOTIONFUSE.bat") $script:MfUse; Get-Content "logs\MF_ROW\SUMMARY.txt" };
+---
+>    Run={ Run-Bat (Join-Path $Kit "S4_MF_PCROWS\PC_ROW_MOTIONFUSE.bat") @($script:MfUse) };Dir="logs\MF_ROW";
+85c113
+<    Run={ & tests\v70joltbody\PC_ROW_JOLT71.bat };
+---
+>    Run={ Run-Bat "tests\v70joltbody\PC_ROW_JOLT71.bat" @() };Dir="logs\JOLT71_ROW";
+89c117
+<    Pass=@("AIBUDGET");Fail=@();Flip="REACH_SYSTICK_V70=off (ON mean > OFF +2 %)"},
+---
+>    Pass=@(@{Re="(?m)^AIBUDGET: (?!NORUN)";N=2});Fail=@("AIBUDGET: NORUN");Flip="REACH_SYSTICK_V70=off (ON mean > OFF +2 %)"},
+92c120
+<    Pass=@("AIBUDGET");Fail=@();Flip="REACH_SKINJOB_V70=off, then REACH_AIHOT_V70=off, REACH_FXBUF_V70=off"},
+---
+>    Pass=@(@{Re="(?m)^AIBUDGET: (?!NORUN)";N=8});Fail=@("AIBUDGET: NORUN");Flip="REACH_SKINJOB_V70=off, then REACH_AIHOT_V70=off, REACH_FXBUF_V70=off"},
+94c122
+<    Run={ Bash "DP_SECS=60 tests/v70drawpass/prof.sh logs/g22_prof200_off.tsv 6077 REACH_CROWDPASS_V70=off; DP_SECS=60 tests/v70drawpass/prof.sh logs/g22_prof200_on.tsv 6078 REACH_CROWDPASS_V70=on" };
+---
+>    Run={ Bash "DP_SECS=60 bash tests/v70drawpass/prof.sh logs/g22_prof200_off.tsv 6077 REACH_CROWDPASS_V70=off; DP_SECS=60 bash tests/v70drawpass/prof.sh logs/g22_prof200_on.tsv 6078 REACH_CROWDPASS_V70=on" };
+97c125
+<    Run={ & (Join-Path $K4 "FLYINFOG_AB.bat") -Godot $Godot };
+---
+>    Run={ Run-Bat (Join-Path $K4 "FLYINFOG_AB.bat") @("-Godot", $Godot) };
+100c128
+<    Run={ & tests\v70wavemix\PC_ROW_WAVEMIX.bat };
+---
+>    Run={ Run-Bat "tests\v70wavemix\PC_ROW_WAVEMIX.bat" @() };Dir="logs\WAVEMIX_ROW";
+103c131
+<    Run={ & (Join-Path $K4 "PC_ROW_WAVEVAR.bat") };
+---
+>    Run={ Run-Bat (Join-Path $K4 "PC_ROW_WAVEVAR.bat") @() };Dir="logs\WAVEVAR_ROW";
+106c134
+<    Run={ & (Join-Path $K4 "C20_SOLDIERCAP_V2.bat") -Godot $Godot };
+---
+>    Run={ Run-Bat (Join-Path $K4 "C20_SOLDIERCAP_V2.bat") @("-Godot", $Godot) };
+109c137
+<    Run={ & tests\v70w9\PC_ROW_W9_KILL.bat; Get-Content "logs\W9_KILL\SUMMARY.txt" -ErrorAction SilentlyContinue };
+---
+>    Run={ Run-Bat "tests\v70w9\PC_ROW_W9_KILL.bat" @() };Dir="logs\W9_KILL_ROW";
+112c140
+<    Run={ & tests\v70w9\PC_ROW_W9_AIR.bat };
+---
+>    Run={ Run-Bat "tests\v70w9\PC_ROW_W9_AIR.bat" @() };Dir="logs\W9_AIR_ROW";
+115c143
+<    Run={ & tests\v70coldload\PC_ROW_COLD.bat };
+---
+>    Run={ Run-Bat "tests\v70coldload\PC_ROW_COLD.bat" @() };Dir="logs\COLD_ROW";
+118c146
+<    Run={ & (Join-Path $K4 "PC_ROW_GEMINI_3_5.bat") $Godot };
+---
+>    Run={ Run-Bat (Join-Path $K4 "PC_ROW_GEMINI_3_5.bat") @($Godot) };
+121c149
+<    Run={ & tests\v70bastseat\PC_BASTION_ROWS.bat };
+---
+>    Run={ Run-Bat "tests\v70bastseat\PC_BASTION_ROWS.bat" @() };Dir="logs\BASTION_PC";
+124c152
+<    Run={ & (Join-Path $K4 "RUN_FLIGHTFEEL.bat") -Godot $Godot };
+---
+>    Run={ Run-Bat (Join-Path $K4 "RUN_FLIGHTFEEL.bat") @("-Godot", $Godot) };
+127c155
+<    Run={ & (Join-Path $Kit "AA1\RUN_AA1_N09N10.bat") };
+---
+>    Run={ Run-Bat (Join-Path $Kit "AA1\RUN_AA1_N09N10.bat") @() };
+130c158
+<    Run={ Bash "tests/v70w8look/run.sh"; Get-ChildItem w8look_out\sheets -ErrorAction SilentlyContinue | ForEach-Object { "SHEET " + $_.Name } };
+---
+>    Run={ Bash "bash tests/v70w8look/run.sh"; Get-ChildItem w8look_out\sheets -ErrorAction SilentlyContinue | ForEach-Object { "SHEET " + $_.Name } };
+143a172
+> $script:Stopped = $false
+150c179
+<   if ($miss.Count -gt 0) { ("{0} {1} SKIP (not in this tree: {2})" -f $r.Id, $r.Name, ($miss -join ", ")) | Add-Content $Sum; continue }
+---
+>   if ($miss.Count -gt 0) { ("{0} {1} SKIP (not in this tree: {2})" -f $r.Id, $r.Name, ($miss -join ", ")) | Add-Content -Encoding UTF8 $Sum; continue }
+154,155c183,193
+<   & $r.Run *>&1 | ForEach-Object { "$_" } | Set-Content $log
+<   $text = Get-Content $log -Raw
+---
+>   $global:LASTEXITCODE = 0
+>   & $r.Run *>&1 | ForEach-Object { "$_" } | Set-Content -Encoding UTF8 -LiteralPath $log
+>   $rc = $LASTEXITCODE
+>   # rows whose bat writes its results into its own folder (Dir): append the result-looking lines of every file written during this row
+>   if ($r.Dir -and (Test-Path -LiteralPath $r.Dir)) {
+>     Get-ChildItem -LiteralPath $r.Dir -Recurse -File -Include *.txt,*.log,*.json | Where-Object { $_.LastWriteTime -ge $t0 } | Sort-Object FullName | ForEach-Object {
+>       "== " + $_.FullName | Add-Content -Encoding UTF8 -LiteralPath $log
+>       Select-String -LiteralPath $_.FullName -Pattern 'PASS|FAIL|RESULT|GREEN|RED|VERDICT|SUMMARY|^[A-Z][A-Z0-9_-]{2,}[: ]' -Encoding UTF8 | Select-Object -First 400 | ForEach-Object { $_.Line } | Add-Content -Encoding UTF8 -LiteralPath $log
+>     }
+>   }
+>   $text = Get-Content -LiteralPath $log -Raw -Encoding UTF8
+160c198
+<     ("{0} {1} {2} OK ({3} min)" -f $r.Id, $r.Name, $r.Class, $mins) | Add-Content $Sum
+---
+>     ("{0} {1} {2} OK ({3} min, exit {4})" -f $r.Id, $r.Name, $r.Class, $mins, $rc) | Add-Content -Encoding UTF8 $Sum
+170,171c208,209
+<     ("{0} {1} DLL FAIL ({2}): S4 cloud DLLs copied into bin, NO SYMBOLS for this cut" -f $r.Id, $r.Name, $why) | Add-Content $Sum
+<     Copy-Item (Join-Path $MfDll "reach_soldier.windows.template_*.x86_64.dll") bin\ -Force
+---
+>     ("{0} {1} DLL FAIL ({2}): S4 cloud DLLs copied into bin, NO SYMBOLS for this cut" -f $r.Id, $r.Name, $why) | Add-Content -Encoding UTF8 $Sum
+>     Copy-Item -Path (Join-Path $MfDll "reach_soldier.windows.template_*.x86_64.dll") bin\ -Force
+174c212
+<   ("{0} {1} {2} FAIL ({3}) ({4} min). Flip OFF first: {5}" -f $r.Id, $r.Name, $r.Class, $why, $mins, $r.Flip) | Add-Content $Sum
+---
+>   ("{0} {1} {2} FAIL ({3}) ({4} min, exit {6}). Flip OFF first: {5}" -f $r.Id, $r.Name, $r.Class, $why, $mins, $r.Flip, $rc) | Add-Content -Encoding UTF8 $Sum
+176c214,215
+<     ("STOPPED at {0}. Read its log and R5/G22_PASS_CRITERIA.md; set the flip line, rerun only this row with -Only {0}; if it passes, resume with -From <next id>." -f $r.Id) | Add-Content $Sum
+---
+>     ("STOPPED at {0}. Read its log and R5/G22_PASS_CRITERIA.md; set the flip line, rerun only this row with -Only {0}; if it passes, resume with -From <next id>." -f $r.Id) | Add-Content -Encoding UTF8 $Sum
+>     $script:Stopped = $true
+180,181c219,221
+< "END " + (Get-Date -Format "HH:mm") | Add-Content $Sum
+< Get-Content $Sum
+---
+> "END " + (Get-Date -Format "HH:mm") | Add-Content -Encoding UTF8 $Sum
+> Get-Content -Encoding UTF8 $Sum
+> if ($script:Stopped) { exit 1 } else { exit 0 }
