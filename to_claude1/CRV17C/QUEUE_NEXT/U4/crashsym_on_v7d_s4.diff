@@ -1,0 +1,543 @@
+diff --git a/native/NATIVE_STAMP.json b/native/NATIVE_STAMP.json
+index 091abcbe..5e5c0ed4 100644
+--- a/native/NATIVE_STAMP.json
++++ b/native/NATIVE_STAMP.json
+@@ -25,7 +25,7 @@
+     "reach_soldier.windows.template_debug.x86_64.dll": "735441df55ed5aed0aaee524c30b694a844ad408d04d2ff13b4c2ab9a141a84f",
+     "reach_soldier.windows.template_release.x86_64.dll": "5eb1190e9af9632dad5d49cc9f96d5cc78419af009567028a9ed71f514167719"
+    },
+-   "src_sha": "149460da8e523e5ffb50cee79349aa29eaad67a796ac40ef24b6226640db9186",
++   "src_sha": "1bca29ddbce062e3dcc1b1710e1e411cf7a73884212288f46b2ba3b56cbd4da5",
+    "version": "reach_soldier 0.6"
+   }
+  }
+diff --git a/native/reach_soldier/SConstruct b/native/reach_soldier/SConstruct
+index 2ccecfee..1bcaec34 100644
+--- a/native/reach_soldier/SConstruct
++++ b/native/reach_soldier/SConstruct
+@@ -9,6 +9,29 @@ env = SConscript(os.path.join(GCPP, "SConstruct"))   # pass custom_api_file=<API
+ env.Append(CCFLAGS=["-ffp-contract=off", "-fno-fast-math"])
+ env.Append(CPPPATH=["src/"])
+ sources = Glob("src/*.cpp")
+-library = env.SharedLibrary("../source/bin/reach_soldier{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), source=sources)
++# V70 CRASHSYM (refill 30 U4): symbols=yes keeps symbols OUT of the shipped binary but next to it, so a crash file or minidump can be read back.
++#   llvm-mingw (PC):  CodeView PDB -> ../source/sym/reach_soldier<suffix>.pdb; the DLL gets an RSDS debug record (GUID+age) naming it.
++#   gcc mingw/linux:  DWARF split  -> ../source/sym/reach_soldier<suffix><ext>.debug; the binary is stripped and gets a .gnu_debuglink.
++#   Code is the same with or without symbols (-g only adds debug data; tests/v70crashsym/codesame.sh compares every object's code bytes).
++SYMBOLS = ARGUMENTS.get("symbols", "no") == "yes"
++name = "reach_soldier{}{}".format(env["suffix"], env["SHLIBSUFFIX"])
++if SYMBOLS:
++    os.makedirs(os.path.abspath("../source/sym"), exist_ok=True)
++    if env["platform"] == "windows" and env.get("use_llvm", False):
++        pdb = os.path.abspath("../source/sym/reach_soldier{}.pdb".format(env["suffix"]))
++        env.Append(CCFLAGS=["-g", "-gcodeview"], LINKFLAGS=["-g", "-Wl,--pdb=" + pdb, "-Wl,-Xlink=/pdbaltpath:%_PDB%"])
++        # -s stays: lld still writes the PDB and drops the CRT's DWARF. pdbaltpath: the DLL names only "<file>.pdb", never the build folder
++        # (no user folder path inside a shipped DLL); readers find the PDB by GUID + age (tools/v70/crashsym/crashread.py --sym).
++    else:
++        env["LINKFLAGS"] = [f for f in env["LINKFLAGS"] if f != "-s"]   # objcopy splits the DWARF off after the link
++        env.Append(CCFLAGS=["-g"])
++library = env.SharedLibrary("../source/bin/" + name, source=sources)
++if SYMBOLS and not (env["platform"] == "windows" and env.get("use_llvm", False)):
++    objcopy = "x86_64-w64-mingw32-objcopy" if env["platform"] == "windows" else "objcopy"
++    dbg = os.path.abspath("../source/sym/" + name + ".debug")
++    env.AddPostAction(library, [
++        "{} --only-keep-debug $TARGET {}".format(objcopy, dbg),
++        "{} --strip-debug --add-gnu-debuglink={} $TARGET".format(objcopy, dbg),
++    ])
+ env.NoCache(library)
+ Default(library)
+diff --git a/native/reach_soldier/build.sh b/native/reach_soldier/build.sh
+index 939dd191..ea891038 100644
+--- a/native/reach_soldier/build.sh
++++ b/native/reach_soldier/build.sh
+@@ -4,6 +4,6 @@ cd "$(dirname "$0")"
+ export PATH="$(cd ../../cpp_toolchain_2026-11-25/llvm-mingw/bin && pwd):$PATH"
+ API="$(cd ../../cpp_toolchain_2026-11-25/api_4.7.2 && pwd -W)/extension_api.json"
+ for t in ${TARGETS:-template_debug template_release}; do
+-  python -m SCons platform=windows use_mingw=yes use_llvm=yes target=$t api_version=4.7 custom_api_file="$API" -j${JOBS:-4} > build_$t.log 2>&1 || { echo "CPPBUILD: FAIL ($t, native/build_$t.log)"; exit 1; }
++  python -m SCons platform=windows use_mingw=yes use_llvm=yes target=$t symbols=${SYMBOLS:-yes} api_version=4.7 custom_api_file="$API" -j${JOBS:-4} > build_$t.log 2>&1 || { echo "CPPBUILD: FAIL ($t, native/build_$t.log)"; exit 1; }
+ done
+-echo "CPPBUILD: PASS (built: ${TARGETS:-template_debug template_release})"
++echo "CPPBUILD: PASS (built: ${TARGETS:-template_debug template_release}; symbols ${SYMBOLS:-yes}: PDBs in native/source/sym/, keep them with the build, never in bin/)"
+diff --git a/tests/v70crashsym/codesame.sh b/tests/v70crashsym/codesame.sh
+new file mode 100755
+index 00000000..b596b056
+--- /dev/null
++++ b/tests/v70crashsym/codesame.sh
+@@ -0,0 +1,17 @@
++#!/usr/bin/env bash
++# V70 CRASHSYM (refill 30 U4): symbols=yes must not change the code. Fiction: a video game.
++#   tests/v70crashsym/codesame.sh <objects dir built symbols=no> <objects dir built symbols=yes>
++# For every object in both dirs: disassembly + relocations (llvm-objdump -d -r, file header line dropped) must match byte for byte.
++# Exit 0 = CODESAME PASS. The red: give it a dir built with another -O level (or edit one .cpp) -> CODESAME FAIL, exit 1.
++A=$1; B=$2; OD=${OBJDUMP:-llvm-objdump}
++n=0; bad=0
++for fa in "$A"/*.os "$A"/*.o "$A"/*.obj; do
++  [ -f "$fa" ] || continue
++  fb="$B/$(basename "$fa")"; n=$((n+1))
++  if [ ! -f "$fb" ]; then echo "CODESAME missing $(basename "$fa")"; bad=$((bad+1)); continue; fi
++  if ! cmp -s <("$OD" -d -r "$fa" | tail -n +3) <("$OD" -d -r "$fb" | tail -n +3); then
++    echo "CODESAME differs $(basename "$fa")"; bad=$((bad+1))
++  fi
++done
++if [ "$n" -gt 0 ] && [ "$bad" -eq 0 ]; then echo "CODESAME PASS $n objects, code + relocations identical"; exit 0; fi
++echo "CODESAME FAIL $bad of $n objects differ"; exit 1
+diff --git a/tests/v70crashsym/mk_dump.py b/tests/v70crashsym/mk_dump.py
+new file mode 100644
+index 00000000..ca630f38
+--- /dev/null
++++ b/tests/v70crashsym/mk_dump.py
+@@ -0,0 +1,79 @@
++#!/usr/bin/env python3
++"""V70 CRASHSYM test helper (refill 30 U4): build a small Windows minidump that says "the DLL faulted at <function>+<n>", the shape
++ReachCrashGuard's MiniDumpWriteDump makes (exception stream, module list with each module's CodeView record, the faulting thread's stack).
++The cloud can't run Windows (Wine aborts), so crashread's minidump path is checked against this file; PC row CS2 reads a real one.
++  python3 -I tests/v70crashsym/mk_dump.py <dll> <pdb> <function substring> <out.dmp> [--flip-guid]
++Fiction: a video game.
++"""
++import os
++import struct
++import subprocess
++import sys
++
++sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools", "v70", "crashtrail"))
++import crashread as CR  # noqa: E402
++
++BASE = 0x7FF812340000
++
++
++def func_rva(dll, pdb, want):
++    """RVA of the first public symbol whose name contains want (llvm-pdbutil publics: addr = section:offset)."""
++    out = subprocess.run(["llvm-pdbutil", "dump", "--publics", pdb], capture_output=True, text=True).stdout.split("\n")
++    info = CR.pe_info(dll)
++    secs = []
++    with open(dll, "rb") as f:
++        b = f.read()
++    pe = struct.unpack_from("<I", b, 0x3C)[0]
++    nsec = struct.unpack_from("<H", b, pe + 6)[0]
++    opt_size = struct.unpack_from("<H", b, pe + 20)[0]
++    for i in range(nsec):
++        secs.append(struct.unpack_from("<I", b, pe + 24 + opt_size + i * 40 + 12)[0])
++    for i, line in enumerate(out):
++        if want in line and "S_PUB32" in line and i + 1 < len(out) and "addr = " in out[i + 1]:
++            seg, off = out[i + 1].split("addr = ")[1].strip().split(":")
++            return secs[int(seg) - 1] + int(off), info
++    raise SystemExit("no public symbol with " + want)
++
++
++def main():
++    dll, pdb, want, out = sys.argv[1:5]
++    flip = "--flip-guid" in sys.argv
++    rva, info = func_rva(dll, pdb, want)
++    guid = bytearray(info["guid"])
++    if flip:
++        guid[0] ^= 0xFF   # the red: a dump from another build of the same DLL
++    name = os.path.basename(dll).encode("utf-16-le")
++    blobs = bytearray()
++    hdr_size, dir_size = 32, 3 * 12
++    off0 = hdr_size + dir_size
++
++    def put(data):
++        rva_ = off0 + len(blobs)
++        blobs.extend(data)
++        while len(blobs) % 8:
++            blobs.append(0)
++        return rva_
++
++    name_rva = put(struct.pack("<I", len(name)) + name + b"\0\0")
++    cv = b"RSDS" + bytes(guid) + struct.pack("<I", info["age"]) + os.path.basename(info["pdb"] or "x.pdb").encode() + b"\0"
++    cv_rva = put(cv)
++    stack_start = 0x000000A1B2C3D000
++    fault = BASE + rva + 8
++    stack = struct.pack("<QQQQ", 0x1111, BASE + rva + 0x20, 0x2222, 0x3333)   # one return-looking value inside the DLL, the rest noise
++    stack_rva = put(stack)
++    ctx_rva = put(b"\0" * 64)
++    mod = struct.pack("<QIIII", BASE, info["size"], 0, 0, name_rva) + b"\0" * 52 + struct.pack("<II", len(cv), cv_rva) + b"\0" * 8 + b"\0" * 16
++    ml_rva = put(struct.pack("<I", 1) + mod)
++    th = struct.pack("<IIIIQ", 4242, 0, 0, 0, 0) + struct.pack("<QII", stack_start, len(stack), stack_rva) + struct.pack("<II", 64, ctx_rva)
++    tl_rva = put(struct.pack("<I", 1) + th)
++    exc = struct.pack("<II", 4242, 0) + struct.pack("<IIQQII", 0xC0000005, 0, 0, fault, 2, 0) + struct.pack("<15Q", *([1, 0] + [0] * 13)) + struct.pack("<II", 64, ctx_rva)
++    ex_rva = put(exc)
++    d = struct.pack("<III", 3, 4 + 48, tl_rva) + struct.pack("<III", 4, 4 + 108, ml_rva) + struct.pack("<III", 6, len(exc), ex_rva)
++    hdr = b"MDMP" + struct.pack("<IIIIIQ", 0xA793, 3, hdr_size, 0, 0, 0)
++    with open(out, "wb") as f:
++        f.write(hdr + d + bytes(blobs))
++    print("MKDUMP %s fault at %s+0x%x (%s+8)%s" % (out, os.path.basename(dll), rva + 8, want, " GUID FLIPPED" if flip else ""))
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tests/v70crashsym/run.sh b/tests/v70crashsym/run.sh
+new file mode 100755
+index 00000000..51eb4419
+--- /dev/null
++++ b/tests/v70crashsym/run.sh
+@@ -0,0 +1,38 @@
++#!/usr/bin/env bash
++# V70 CRASHSYM gauge (refill 30 U4): a native crash reads back to function + file:line with the kept symbols. Fiction: a video game.
++#   CS_BIN=<dir with reach_soldier DLL built symbols=yes> CS_SYM=<dir with its PDB / .debug> [GODOT=<exe>] tests/v70crashsym/run.sh
++#   defaults: CS_BIN=bin  CS_SYM=native/source/sym (where native/reach_soldier/build.sh puts them)
++# Rows: DMP  a minidump of a fault in rcg_fault (tests/v70crashsym/mk_dump.py; PC row CS2 uses a real one) -> frame 0 = rcg_fault, crash_guard_core.cpp
++#       TXT  the Windows crash .txt form (module= + module_offset=) -> rcg_fault
++#       LIN  (when GODOT is set and CS_SYM holds the linux .so.debug) a REAL fault in the game process (crashtrail FAULTM row) -> rcg_fault in the backtrace
++# Reds: CS_RED=flip (dump from another build: GUID differs) -> PDB-MISMATCH, FAIL; CS_RED=nosym (no symbols kept, today's state) -> UNSYMBOLIZED, FAIL.
++cd "$(dirname "$0")/../.."
++BIN=${CS_BIN:-bin}; SYM=${CS_SYM:-native/source/sym}; PY=${PYTHON:-python3}
++out=$(mktemp -d); fails=0
++[ "$CS_RED" = nosym ] && { mkdir -p "$out/empty"; SYM="$out/empty"; }
++DLL=$(ls "$BIN"/reach_soldier.windows.template_release.x86_64.dll 2>/dev/null | head -1)
++PDB=$(ls "${CS_SYM:-native/source/sym}"/reach_soldier.windows.template_release.x86_64.pdb 2>/dev/null | head -1)
++if [ -n "$DLL" ] && [ -n "$PDB" ]; then
++  $PY -I tests/v70crashsym/mk_dump.py "$DLL" "$PDB" rcg_fault "$out/f.dmp" $( [ "$CS_RED" = flip ] && echo --flip-guid ) | sed 's/^/  /'
++  $PY -I tools/v70/crashtrail/crashread.py --dmp "$out/f.dmp" --bin "$BIN" --sym "$SYM" > "$out/dmp.txt"; rc=$?
++  if [ $rc = 0 ] && grep -q "frame 0 .*rcg_fault.*crash_guard_core.cpp" "$out/dmp.txt"; then echo "CRASHSYM-ROW DMP PASS  $(grep -m1 'frame 0' "$out/dmp.txt" | cut -c1-160)"
++  else echo "CRASHSYM-ROW DMP FAIL  $(tail -1 "$out/dmp.txt")"; grep -m1 "frame 0" "$out/dmp.txt"; fails=$((fails+1)); fi
++  off=$(sed -n 's/^CRASHREAD frame 0 [^+]*+0x\([0-9a-f]*\).*/\1/p' "$out/dmp.txt")
++  [ -z "$off" ] && off=$($PY -I tests/v70crashsym/mk_dump.py "$DLL" "$PDB" rcg_fault "$out/g.dmp" | sed -n 's/.*+0x\([0-9a-f]*\) (.*/\1/p')
++  printf 'CRASHTRAIL native crash\ncode=0xc0000005\nmodule=C:\\game\\bin\\%s\nmodule_offset=0x%s\n' "$(basename "$DLL")" "$off" > "$out/win.txt"
++  $PY -I tools/v70/crashtrail/crashread.py --txt "$out/win.txt" --bin "$BIN" --sym "$SYM" > "$out/txt.txt"; rc=$?
++  if [ $rc = 0 ] && grep -q "frame 0 .*rcg_fault" "$out/txt.txt"; then echo "CRASHSYM-ROW TXT PASS  $(grep -m1 'frame 0' "$out/txt.txt" | cut -c1-160)"
++  else echo "CRASHSYM-ROW TXT FAIL  $(tail -1 "$out/txt.txt")"; fails=$((fails+1)); fi
++else
++  echo "CRASHSYM-ROW DMP FAIL  no symbols=yes release DLL + PDB (bin: '${DLL:-none}', sym: '${PDB:-none}')"; fails=$((fails+1))
++fi
++LDBG=$(ls "${CS_SYM:-native/source/sym}"/reach_soldier.linux.template_debug.x86_64.so.debug 2>/dev/null | head -1)
++if [ -n "$GODOT" ] && [ -n "$LDBG" ]; then
++  REACH_CRASHTRAIL_FAULT=1 timeout 120 "$GODOT" --headless --path . -s res://tests/v70crashtrail/g_crashtrail.gd -- --row=faultm > "$out/faultm.txt" 2>&1
++  stem=$(sed -n "s/^CRASHTRAIL-STEM //p" "$out/faultm.txt" | tr -d "\r" | head -1)
++  $PY -I tools/v70/crashtrail/crashread.py --txt "$stem.txt" --sym "$SYM" > "$out/lin.txt"; rc=$?
++  if [ $rc = 0 ] && grep -q "rcg_fault.*crash_guard_core.cpp" "$out/lin.txt"; then echo "CRASHSYM-ROW LIN PASS  $(grep -m1 'rcg_fault' "$out/lin.txt" | cut -c1-160)"
++  else echo "CRASHSYM-ROW LIN FAIL  $(tail -1 "$out/lin.txt")"; fails=$((fails+1)); fi
++fi
++if [ $fails = 0 ]; then echo "CRASHSYM: PASS"; exit 0; fi
++echo "CRASHSYM: FAIL ($fails)"; exit 1
+diff --git a/tools/v70/crashtrail/crashread.py b/tools/v70/crashtrail/crashread.py
+new file mode 100644
+index 00000000..ed3a9021
+--- /dev/null
++++ b/tools/v70/crashtrail/crashread.py
+@@ -0,0 +1,324 @@
++#!/usr/bin/env python3
++"""V70 CRASHSYM (refill 30 U4): read a native crash back to function + file:line. Fiction: a video game.
++
++Inputs come from crashtrail_v70 (reach_soldier ReachCrashGuard): native_crash_<pid>.dmp (Windows minidump) and/or native_crash_<pid>.txt.
++Symbols come from a build made with symbols=yes (native/reach_soldier/build.sh does it by default): CodeView PDBs (llvm-mingw, Windows)
++or split DWARF *.debug files (gcc / Linux), kept OUT of bin/ (native/source/sym/ or a copy kept with each cut).
++
++  python -I tools/v70/crashtrail/crashread.py --dmp <file.dmp> --bin <dir with the DLLs that crashed> --sym <dir with PDBs> [--all]
++  python -I tools/v70/crashtrail/crashread.py --txt <native_crash_N.txt> --bin <dir> --sym <dir>
++
++Windows minidump: the exception address and its module come from the dump; the module's CodeView record (GUID + age) must equal the
++PDB's own GUID + age (read from the PDB file itself), else PDB-MISMATCH: the symbols are from another build and would name the wrong code.
++Then the exception thread's stack is scanned for return addresses inside the same modules (marked "scan": candidates, not a true unwind).
++Windows .txt: module + module_offset, symbolized with the PDB that matches the DLL in --bin. Linux .txt: the backtrace lines.
++
++Last line: CRASHREAD RESULT SYMBOLIZED (exit 0) | UNSYMBOLIZED (exit 1: no matching symbols, frame reads "??") | PDB-MISMATCH (exit 1) |
++NOFRAME (exit 2: the file names no frame in a module we have).
++Needs llvm-symbolizer (llvm-mingw bin/ on the PC; the llvm package in the cloud) and, for Linux, addr2line.
++"""
++import argparse
++import os
++import re
++import shutil
++import struct
++import subprocess
++import sys
++import tempfile
++
++SYMBOLIZER = os.environ.get("LLVM_SYMBOLIZER", "llvm-symbolizer")
++
++
++# ---------- PE (DLL) ----------
++def pe_info(path):
++    """image base, size of image, CodeView (guid bytes, age, pdb name) of a PE file, or None fields."""
++    with open(path, "rb") as f:
++        b = f.read()
++    pe = struct.unpack_from("<I", b, 0x3C)[0]
++    if b[pe:pe + 4] != b"PE\0\0":
++        raise ValueError("not a PE file: " + path)
++    nsec = struct.unpack_from("<H", b, pe + 6)[0]
++    opt_size = struct.unpack_from("<H", b, pe + 20)[0]
++    opt = pe + 24
++    magic = struct.unpack_from("<H", b, opt)[0]
++    if magic == 0x20B:
++        base = struct.unpack_from("<Q", b, opt + 24)[0]
++        size = struct.unpack_from("<I", b, opt + 56)[0]
++        dd = opt + 112
++    else:
++        base = struct.unpack_from("<I", b, opt + 28)[0]
++        size = struct.unpack_from("<I", b, opt + 56)[0]
++        dd = opt + 96
++    dbg_rva, dbg_size = struct.unpack_from("<II", b, dd + 6 * 8)
++    secs = []
++    for i in range(nsec):
++        s = opt + opt_size + i * 40
++        vsize, va, rsize, rptr = struct.unpack_from("<IIII", b, s + 8)
++        secs.append((va, max(vsize, rsize), rptr, b[s:s + 8].rstrip(b"\0").decode("latin1")))
++
++    def rva2off(rva):
++        for va, sz, rptr, _ in secs:
++            if va <= rva < va + sz:
++                return rptr + rva - va
++        return None
++
++    cv = (None, None, None)
++    off = rva2off(dbg_rva) if dbg_rva else None
++    if off is not None:
++        for k in range(dbg_size // 28):
++            typ, sz, _rva, ptr = struct.unpack_from("<IIII", b, off + k * 28 + 12)
++            if typ == 2 and b[ptr:ptr + 4] == b"RSDS":   # IMAGE_DEBUG_TYPE_CODEVIEW
++                cv = (b[ptr + 4:ptr + 20], struct.unpack_from("<I", b, ptr + 20)[0], b[ptr + 24:ptr + sz].split(b"\0")[0].decode("utf-8", "replace"))
++                break
++    code = [(va, sz) for va, sz, _, name in secs if name.startswith(".text")]
++    return {"base": base, "size": size, "guid": cv[0], "age": cv[1], "pdb": cv[2], "code": code}
++
++
++# ---------- PDB (MSF 7.00) ----------
++MSF_MAGIC = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0"
++
++
++def pdb_ident(path):
++    """(guid bytes, age) from the PDB's own info stream (stream 1)."""
++    with open(path, "rb") as f:
++        b = f.read()
++    if not b.startswith(MSF_MAGIC):
++        raise ValueError("not an MSF 7.00 PDB: " + path)
++    bs, _fpm, _nblocks, dir_bytes, _unk, map_addr = struct.unpack_from("<IIIIII", b, 32)
++    ndir = (dir_bytes + bs - 1) // bs
++    dir_blocks = struct.unpack_from("<%dI" % ndir, b, map_addr * bs)
++    d = b"".join(b[x * bs:(x + 1) * bs] for x in dir_blocks)[:dir_bytes]
++    nstreams = struct.unpack_from("<I", d, 0)[0]
++    sizes = list(struct.unpack_from("<%dI" % nstreams, d, 4))
++    pos = 4 + 4 * nstreams
++    blocks = []
++    for sz in sizes:
++        n = 0 if sz == 0xFFFFFFFF else (sz + bs - 1) // bs
++        blocks.append(struct.unpack_from("<%dI" % n, d, pos))
++        pos += 4 * n
++    info = b"".join(b[x * bs:(x + 1) * bs] for x in blocks[1])[:sizes[1]]
++    _ver, _sig, age = struct.unpack_from("<III", info, 0)
++    return info[12:28], age
++
++
++def guid_str(g):
++    if g is None:
++        return "none"
++    d1, d2, d3 = struct.unpack_from("<IHH", g, 0)
++    return "%08X%04X%04X%s" % (d1, d2, d3, g[8:].hex().upper())
++
++
++def find_pdb(sym_dir, guid, age):
++    """the PDB under sym_dir whose own GUID + age equal the DLL's CodeView record; (path, why)"""
++    seen = 0
++    for root, _dirs, files in os.walk(sym_dir or ""):
++        for fn in files:
++            if fn.lower().endswith(".pdb"):
++                p = os.path.join(root, fn)
++                seen += 1
++                try:
++                    g, a = pdb_ident(p)
++                except (ValueError, struct.error):
++                    continue
++                if g == guid and a == age:
++                    return p, "match"
++    return None, ("no PDB under --sym" if seen == 0 else "%d PDB(s), none with GUID %s age %s" % (seen, guid_str(guid), age))
++
++
++def symbolize_pe(dll, pdb, rva, base):
++    """function + file:line for an RVA inside dll, with pdb placed next to a copy of it (llvm-symbolizer reads it from there)."""
++    if pdb is None:
++        return "??", "??:0"
++    tmp = tempfile.mkdtemp(prefix="crashread_")
++    try:
++        name = os.path.basename(dll)
++        shutil.copy(dll, os.path.join(tmp, name))
++        info = pe_info(dll)
++        shutil.copy(pdb, os.path.join(tmp, os.path.basename(info["pdb"] or (os.path.splitext(name)[0] + ".pdb"))))
++        out = subprocess.run([SYMBOLIZER, "--obj=" + os.path.join(tmp, name), "--demangle", "0x%x" % (base + rva)],
++                             capture_output=True, text=True).stdout.split("\n")
++        fn = out[0].strip() if out and out[0].strip() else "??"
++        loc = out[1].strip() if len(out) > 1 and out[1].strip() else "??:0"
++        return fn, loc
++    finally:
++        shutil.rmtree(tmp, ignore_errors=True)
++
++
++# ---------- minidump ----------
++def md_string(b, rva):
++    n = struct.unpack_from("<I", b, rva)[0]
++    return b[rva + 4:rva + 4 + n].decode("utf-16-le", "replace")
++
++
++def read_minidump(path):
++    with open(path, "rb") as f:
++        b = f.read()
++    if b[:4] != b"MDMP":
++        raise ValueError("not a minidump: " + path)
++    _ver, nstreams, dir_rva = struct.unpack_from("<III", b, 4)
++    streams = {}
++    for i in range(nstreams):
++        typ, size, rva = struct.unpack_from("<III", b, dir_rva + 12 * i)
++        streams[typ] = (size, rva)
++    mods = []
++    if 4 in streams:   # ModuleListStream
++        _s, rva = streams[4]
++        n = struct.unpack_from("<I", b, rva)[0]
++        for i in range(n):
++            m = rva + 4 + 108 * i
++            base, size, _ck, _ts, name_rva = struct.unpack_from("<QIIII", b, m)
++            cv_size, cv_rva = struct.unpack_from("<II", b, m + 24 + 52)
++            guid = age = None
++            if cv_size >= 24 and b[cv_rva:cv_rva + 4] == b"RSDS":
++                guid = b[cv_rva + 4:cv_rva + 20]
++                age = struct.unpack_from("<I", b, cv_rva + 20)[0]
++            mods.append({"base": base, "size": size, "name": md_string(b, name_rva), "guid": guid, "age": age})
++    exc = None
++    if 6 in streams:   # ExceptionStream
++        _s, rva = streams[6]
++        tid = struct.unpack_from("<I", b, rva)[0]
++        code, _flags, _rec, addr = struct.unpack_from("<IIQQ", b, rva + 8)
++        exc = {"tid": tid, "code": code, "addr": addr}
++    stack = None
++    if 3 in streams and exc is not None:   # ThreadListStream: the faulting thread's stack bytes
++        _s, rva = streams[3]
++        n = struct.unpack_from("<I", b, rva)[0]
++        for i in range(n):
++            t = rva + 4 + 48 * i
++            tid = struct.unpack_from("<I", b, t)[0]
++            start, msize, mrva = struct.unpack_from("<QII", b, t + 24)
++            if tid == exc["tid"]:
++                stack = (start, b[mrva:mrva + msize])
++    return mods, exc, stack
++
++
++def mod_of(mods, addr):
++    for m in mods:
++        if m["base"] <= addr < m["base"] + m["size"]:
++            return m
++    return None
++
++
++def run_dmp(a):
++    mods, exc, stack = read_minidump(a.dmp)
++    if exc is None:
++        print("CRASHREAD no exception stream in the dump")
++        return "NOFRAME"
++    print("CRASHREAD exception code=0x%08x address=0x%x thread=%d" % (exc["code"], exc["addr"], exc["tid"]))
++    have = {}   # module name (lower) -> (dll path, pdb path or None, why)
++    for m in mods:
++        bn = os.path.basename(m["name"].replace("\\", "/"))
++        p = os.path.join(a.bin, bn) if a.bin else ""
++        if not os.path.isfile(p):
++            continue
++        info = pe_info(p)
++        if info["guid"] != m["guid"] or info["age"] != m["age"]:
++            have[bn.lower()] = (p, None, "DLL in --bin is another build (dump GUID %s, DLL GUID %s)" % (guid_str(m["guid"]), guid_str(info["guid"])))
++            continue
++        pdb, why = find_pdb(a.sym, m["guid"], m["age"])
++        have[bn.lower()] = (p, pdb, why)
++    frames = [(exc["addr"], "exception")]
++    if stack is not None:
++        start, data = stack
++        for k in range(0, len(data) - 7, 8):
++            v = struct.unpack_from("<Q", data, k)[0]
++            m = mod_of(mods, v)
++            if m is not None and os.path.basename(m["name"].replace("\\", "/")).lower() in have:
++                frames.append((v - 1, "scan sp+0x%x" % k))   # return address - 1 = inside the call
++            if len(frames) >= (64 if a.all else 12):
++                break
++    return report(frames, mods, have)
++
++
++def report(frames, mods, have):
++    verdict = None
++    for i, (addr, how) in enumerate(frames):
++        m = mod_of(mods, addr)
++        if m is None:
++            print("CRASHREAD frame %d 0x%x (no module) [%s]" % (i, addr, how))
++            continue
++        bn = os.path.basename(m["name"].replace("\\", "/"))
++        rva = addr - m["base"]
++        h = have.get(bn.lower())
++        if h is None:
++            print("CRASHREAD frame %d %s+0x%x (not in --bin) [%s]" % (i, bn, rva, how))
++            continue
++        dll, pdb, why = h
++        if pdb is None:
++            print("CRASHREAD frame %d %s+0x%x ?? (%s) [%s]" % (i, bn, rva, why, how))
++            if verdict is None:
++                verdict = "PDB-MISMATCH" if ("GUID" in why or "another build" in why) else "UNSYMBOLIZED"
++            continue
++        fn, loc = symbolize_pe(dll, pdb, rva, pe_info(dll)["base"])
++        print("CRASHREAD frame %d %s+0x%x %s %s [%s]" % (i, bn, rva, fn, loc, how))
++        if verdict is None:
++            verdict = "SYMBOLIZED" if fn != "??" else "UNSYMBOLIZED"
++    return verdict or "NOFRAME"
++
++
++# ---------- .txt ----------
++def run_txt(a):
++    t = open(a.txt, encoding="utf-8", errors="replace").read()
++    mm = re.search(r"^module=(.*)$", t, re.M)
++    mo = re.search(r"^module_offset=0x([0-9a-fA-F]+)", t, re.M)
++    if mm and mo:   # Windows text file
++        bn = os.path.basename(mm.group(1).strip().replace("\\", "/"))
++        p = os.path.join(a.bin or "", bn)
++        if not os.path.isfile(p):
++            print("CRASHREAD %s not in --bin" % bn)
++            return "NOFRAME"
++        info = pe_info(p)
++        pdb, why = find_pdb(a.sym, info["guid"], info["age"])
++        mods = [{"base": info["base"], "size": info["size"], "name": bn, "guid": info["guid"], "age": info["age"]}]
++        print("CRASHREAD note: a .txt has no GUID; it trusts that --bin holds the DLL that crashed (the .dmp proves it)")
++        return report([(info["base"] + int(mo.group(1), 16), "txt")], mods, {bn.lower(): (p, pdb, why)})
++    # Linux text file: backtrace_symbols lines  /path/lib.so(+0x1234) [0x...]  or  /path/lib.so(name+0x12) [0x...]
++    verdict = None
++    n = 0
++    for line in t.split("\n"):
++        g = re.match(r"\s*(\S+\.so)\(([^)+]*)\+0x([0-9a-fA-F]+)\)", line)
++        if not g:
++            continue
++        lib, sym, off = os.path.basename(g.group(1)), g.group(2), int(g.group(3), 16)
++        dbg = None
++        for root, _d, files in os.walk(a.sym or ""):
++            if lib + ".debug" in files:
++                dbg = os.path.join(root, lib + ".debug")
++        if dbg is None:
++            continue
++        if sym:   # offset from an exported symbol: find the symbol's address in the debug file
++            nm = subprocess.run(["nm", dbg], capture_output=True, text=True).stdout
++            hit = re.search(r"^([0-9a-f]+) \w " + re.escape(sym) + r"$", nm, re.M)
++            if not hit:
++                continue
++            off += int(hit.group(1), 16)
++        out = subprocess.run(["addr2line", "-f", "-C", "-e", dbg, "0x%x" % max(off - (1 if n else 0), 0)], capture_output=True, text=True).stdout.split("\n")
++        fn = out[0].strip() or "??"
++        print("CRASHREAD frame %d %s+0x%x %s %s [backtrace]" % (n, lib, off, fn, out[1].strip() if len(out) > 1 else "??:0"))
++        if verdict is None:
++            verdict = "SYMBOLIZED" if fn != "??" else "UNSYMBOLIZED"
++        n += 1
++        if n >= (64 if a.all else 12):
++            break
++    if n == 0:
++        print("CRASHREAD no backtrace line in a library that has a .debug file under --sym")
++    return verdict or ("UNSYMBOLIZED" if "backtrace:" in t else "NOFRAME")
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--dmp")
++    ap.add_argument("--txt")
++    ap.add_argument("--bin")
++    ap.add_argument("--sym")
++    ap.add_argument("--all", action="store_true")
++    a = ap.parse_args()
++    if not (a.dmp or a.txt):
++        ap.error("give --dmp or --txt")
++    v = run_dmp(a) if a.dmp else run_txt(a)
++    print("CRASHREAD RESULT " + v)
++    return {"SYMBOLIZED": 0, "NOFRAME": 2}.get(v, 1)
++
++
++if __name__ == "__main__":
++    sys.exit(main())

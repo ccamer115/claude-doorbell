@@ -45,3 +45,21 @@ No fix is claimed without a quiet-PC reading (Rule 12). Files: w9_rows_on_v7d.di
 ## Not done / notes
 - The cloud tree is /home/user/w/v7d = 40c89b29 + v7d + viewgate. It has 9,443 gitignored stand-in art files (list v7d_standins.txt in the home dir) and real heights copied from the flyinfog rig.
 - The C29 and C30 row ids were taken as the next free C numbers (C20-C28 used today). Rename them if the stack's PC row list has moved on.
+
+## UPDATE ~10:15Z: killwarm_v70 built and ON (coordinator: ship it now and let C29 confirm on the PC)
+- What it does: data/v70/killwarm.json values.paths holds the 11 cold files. fps/v66/preload/preload.gd setup() adds them to the load-screen preload list, where they are loaded and kept.
+- PLAY_SAFE: set "REACH_KILLWARM_V70=off". The line goes after VIEWGATE in PLAY_SAFE_40c89b29_v7e_plus_viewgate_killwarm.bat (sha a4280cbe).
+- Gauge: tests/v70w9/kill_frames.gd -- --gauge. Headless has no load screen, so the gauge pumps the game's own preload the way desload does.
+  - ON: KILLWARM PASS. The preload list grows from 26 to 34 paths, and 0 of the 11 are cold at the first kill.
+  - Red (REACH_KILLWARM_V70=off): FAIL, 8 of 11 cold. The other 3 are already loaded by something else once preload runs.
+  - Cloud kill frame, single run each, noisy: ON kill1 +0 45.9 ms (kill2 20.4); OFF kill1 +0 90.7 ms (kill2 51.6).
+    That is not a PC number. Part of the first kill is still slower than the second, so C29's own COLD list says what is left.
+- Gates on v7e + viewgate + W9 rows + killwarm: all GREEN:
+  - register and docs: swreg, hdr, swdoc, dupkeys, gaugecov
+  - code scans: growscan, exledger, rmflag, u5scan, deadcode, ticklint, offaudit, swcopy
+  - env and bat: envgate (rebuilt with the v7e bat + SURVIVAL_JOIN), playsafe static 318
+  - warnscan (0 new) and TICKLOAD-SCAN
+  - swman row added by hand, as with viewgate.
+- Diffs:
+  - killwarm_on_v7e_viewgate_w9.diff (c5d09193)
+  - COMBINED viewgate_w9rows_killwarm_on_v7e.diff (a4b0aa76), checked to apply clean on v7e. Use this one: viewgate is not in v7e.

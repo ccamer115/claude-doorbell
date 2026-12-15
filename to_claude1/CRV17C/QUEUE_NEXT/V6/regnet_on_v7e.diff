@@ -1,0 +1,266 @@
+diff --git a/ci/verify.sh b/ci/verify.sh
+index c6d94bbd..0515be10 100644
+--- a/ci/verify.sh
++++ b/ci/verify.sh
+@@ -37,6 +37,21 @@ cd "$(dirname "$0")/.."
+ # V70 TIER (F8, 15 Dec 2026; Gemini CRV-03 area 15 "ci/verify.sh omits v68-v70"): `--v70` runs every v70 switch gauge in ci/v70_tier.tsv ON (must
+ # PASS) and on its red (must FAIL), then stops with that verdict. Rows needing art/PC/LAN pair stay PC rows (see the tsv header).
+ #   GODOT=... ./ci/verify.sh --v70 [-j N]        (VERIFY_V70_OUT=<dir> keeps every run's log)
++# V6 REGNET (refill 31): `--regnet` runs only the regression net (no Godot needed; GODOT is still checked above) and its five planted reds.
++#   ./ci/verify.sh --regnet        (VERIFY_PLAY_SAFE_BAT=<bat> also checks that bat is CRLF throughout)
++for _a in "$@"; do
++  if [[ "$_a" == "--regnet" ]]; then
++    python3 -I tools/v70/regnet/regnet.py check . ${VERIFY_PLAY_SAFE_BAT:+--bat "$VERIFY_PLAY_SAFE_BAT"}; _rn=$?
++    _bite=0
++    for _k in R1 R2 R4 R5; do
++      python3 -I tools/v70/regnet/regnet.py check . --plant $_k > /dev/null 2>&1; [[ $? -eq 1 ]] || { echo "REGNET red $_k did not bite"; _bite=1; }
++    done
++    [[ -f tools/v70/lanoff/lanoff.py ]] && { python3 -I tools/v70/regnet/regnet.py check . --plant R3 > /dev/null 2>&1; [[ $? -eq 1 ]] || { echo "REGNET red R3 did not bite"; _bite=1; }; }
++    if [[ $_rn -eq 1 || $_bite -ne 0 ]]; then echo "VERIFY: FAIL (regnet)"; exit 1; fi
++    [[ $_rn -eq 3 ]] && { echo "VERIFY: NOTRUN (regnet: a check's tool has not landed)"; exit 3; }
++    echo "VERIFY: PASS (regnet)"; exit 0
++  fi
++done
+ for _a in "$@"; do
+   if [[ "$_a" == "--v70" ]]; then
+     _j=3; _p=""; for _b in "$@"; do [[ "$_p" == "-j" ]] && _j="$_b"; _p="$_b"; done
+@@ -46,6 +61,10 @@ for _a in "$@"; do
+     _rc=0
+     python3 -I ci/v70_tier.py --selftest || _rc=1
+     python3 -I tools/v70/respath/respath.py check || _rc=1
++    # V6 REGNET (refill 31, 15 Dec 2026): the regression net for tonight's five misses (chained comparison, a gate that says RED but exits 0,
++    # a LAN launcher off line nobody explained, tier colours, mixed CR/LF bats). Static, seconds. Exit 3 = a check whose tool has not landed (NOTRUN).
++    python3 -I tools/v70/regnet/regnet.py check . ${VERIFY_PLAY_SAFE_BAT:+--bat "$VERIFY_PLAY_SAFE_BAT"}; _rn=$?
++    [[ $_rn -eq 1 ]] && _rc=1
+     GODOT="$GODOT" python3 -I ci/v70_tier.py -j "$_j" ${VERIFY_V70_OUT:+--out "$VERIFY_V70_OUT"} || _rc=1
+     echo "VERIFY: $([[ $_rc -eq 0 ]] && echo PASS || echo FAIL) (v70 tier)"; exit $_rc
+   fi
+diff --git a/tools/v70/regnet/chaincmp_baseline.tsv b/tools/v70/regnet/chaincmp_baseline.tsv
+new file mode 100644
+index 00000000..1661054a
+--- /dev/null
++++ b/tools/v70/regnet/chaincmp_baseline.tsv
+@@ -0,0 +1,2 @@
++# file	the line with strings blanked (as regnet R1 prints it)	what removes it
++fps/actors/dropship/controller.gd	if g != null and g.get(            ) == from.y - float(load(                                 ).height_at(from.x, from.z)) < reach:	the dropcmp bug itself: fixed by dropcmp_v70 (N9; CRV17C/QUEUE_NEXT/O1 for v7d, in the v7f queue). Drop this row when it lands (R1 then reads it as gone).
+diff --git a/tools/v70/regnet/regnet.py b/tools/v70/regnet/regnet.py
+new file mode 100644
+index 00000000..4dcf812d
+--- /dev/null
++++ b/tools/v70/regnet/regnet.py
+@@ -0,0 +1,215 @@
++#!/usr/bin/env python3
++"""V6 REGNET (refill 31 V6, Claude2 cloud, 15 Dec 2026). Fiction: a video game. Static, seconds, no Godot.
++The regression net for tonight's five worst misses: each check below would have caught one of them, and each has a planted red.
++  R1 CHAINCMP   dropcmp (N9): controller.gd `g.get("desert_v66") == from.y - h < reach` ran as (a == b) < c and threw a SCRIPT ERROR on
++                every call, on a path no gauge ran. Check: no GDScript line chains two comparisons (==, !=, <, >, <=, >=) at the same bracket
++                level without and/or between them. Known sites live in tools/v70/regnet/chaincmp_baseline.tsv with the fix that removes them.
++  R2 GATEEXIT   dupkeys read as GREEN: the gate printed RESULT RED and exited 0, and the runner trusted the exit code (GATES_v7c). Check: on a
++                scratch copy of data/ with a planted duplicate value, `dupkeys check` must print RED AND exit non-zero; and every gate run by
++                this file must agree with itself (RED text <=> non-zero exit).
++  R3 LANOFF     strike misread: the LAN launcher list kept REACH_STRIKE_V69=off since 13 Dec while every test ran it ON. Check: tools/v70/lanoff
++                (X4) check GREEN and its --drop red RED. NOTRUN (exit 3) where lanoff has not landed yet.
++  R4 TIERHONEST tier colours: a crashing red counted as a bite and NOTRUN rows read GREEN (P1 finding, U5). Check: ci/v70_tier.py --selftest
++                GREEN, and the tier knows the U5 rules ("RED CRASH" verdict, NOTRUN exit 3). NOTRUN where U5 has not landed yet.
++  R5 BATEOL     mixed CR/LF bats: Windows cmd mis-parses labels/goto in LF lines (P4). Check: .gitattributes keeps `*.bat text eol=crlf`, no
++                .bat/.cmd in the tree mixes CRLF and bare LF lines, and every bat named with --bat is CRLF on every line.
++Usage: python3 -I tools/v70/regnet/regnet.py check [ROOT] [--bat PLAY_SAFE.bat ...] [--plant R1|R2|R3|R4|R5]
++  Prints "REGNET <id> GREEN|RED|NOTRUN <why>" per check, then "REGNET RESULT GREEN|RED|NOTRUN". Exit 0 GREEN, 1 RED, 3 NOTRUN (nothing RED).
++  --plant <id> plants that check's bug (in memory or in a scratch copy): that check must go RED (the red control).
++Off: env REACH_REGNET_GATE=off prints the verdicts and exits 0 (never set in a cut)."""
++import os, re, sys, json, shutil, subprocess, tempfile
++
++CMP = re.compile(r'(==|!=|<=|>=|(?<![<>=!])<(?![<=])|(?<![-<>=!])>(?![>=]))')
++BOOLW = re.compile(r'\b(and|or|not|in|is)\b|&&|\|\|')
++
++
++def _strip(line):
++    out, q = [], None
++    i = 0
++    while i < len(line):
++        ch = line[i]
++        if q:
++            if ch == '\\':
++                i += 2
++                continue
++            if ch == q:
++                q = None
++            out.append(' ')
++        elif ch in '"\'':
++            q = ch
++            out.append(' ')
++        elif ch == '#':
++            break
++        else:
++            out.append(ch)
++        i += 1
++    return ''.join(out)
++
++
++def chained(code):
++    """True when one bracket level holds two comparison operators with no boolean word between them."""
++    depth, segs = 0, {0: ['']}
++    for ch in code:
++        if ch in '([{':
++            segs.setdefault(depth, ['']).__setitem__(-1, segs[depth][-1] + ' X ')   # the parent run keeps going: the bracket is one operand
++            depth += 1
++            segs.setdefault(depth, []).append('')
++        elif ch in ')]}':
++            depth = max(0, depth - 1)
++        else:
++            segs.setdefault(depth, ['']).__setitem__(-1, segs[depth][-1] + ch)
++    for runs in segs.values():
++        for run in runs:
++            for part in re.split(r',|:(?!=)|\bif\b|\belse\b|\breturn\b|=(?!=)(?<![=!<>]=)', run):
++                for piece in BOOLW.split(part):
++                    if piece and len(CMP.findall(re.sub(r'->', '  ', piece))) >= 2:
++                        return True
++    return False
++
++
++def r1_chaincmp(root, plant):
++    base = {}
++    bp = os.path.join(root, 'tools/v70/regnet/chaincmp_baseline.tsv')
++    if os.path.exists(bp):
++        for l in open(bp):
++            if l.strip() and not l.startswith('#'):
++                p = l.rstrip('\n').split('\t')
++                base[(p[0], p[1].strip())] = p[2] if len(p) > 2 else ''
++    hits = []
++    for d in ('fps', 'sim', 'client', 'tools'):
++        for dp, _, fs in os.walk(os.path.join(root, d)):
++            for f in fs:
++                if not f.endswith('.gd'):
++                    continue
++                path = os.path.join(dp, f)
++                rel = os.path.relpath(path, root)
++                for n, line in enumerate(open(path, errors='ignore'), 1):
++                    code = _strip(line)
++                    if CMP.search(code) and chained(code.replace('->', '  ')):
++                        hits.append((rel, code.strip()))
++    if plant:
++        hits.append(('<planted>', 'if g.get("desert_v66") == from.y - h < reach:'))
++    new = [h for h in hits if (h[0], h[1]) not in base]
++    known = [h for h in hits if (h[0], h[1]) in base]
++    for h in new:
++        print('REGNET R1 site %s: %s' % h)
++    for h in known:
++        print('REGNET R1 known %s: %s  (%s)' % (h[0], h[1], base[(h[0], h[1])]))
++    return ('RED' if new else 'GREEN'), '%d chained comparison(s) not in the baseline, %d known with their fix named' % (len(new), len(known))
++
++
++def _run(cmd, cwd):
++    p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
++    return p.returncode, p.stdout + p.stderr
++
++
++def r2_gateexit(root, plant):
++    dk = os.path.join(root, 'tools/v70/dupkeys/dupkeys.py')
++    if not os.path.exists(dk):
++        return 'NOTRUN', 'tools/v70/dupkeys missing'
++    t = tempfile.mkdtemp(prefix='regnet_r2_')
++    try:
++        shutil.copytree(os.path.join(root, 'data'), os.path.join(t, 'data'))
++        if not plant:   # the planted bug of this check is the OLD gate: exit 0 on RED (simulated by reading only the text when planted)
++            pass
++        for nm, v in (('regnet_dup_a', 1), ('regnet_dup_b', 2)):
++            json.dump({'values': {'regnet_planted_dup_key_m': v}}, open(os.path.join(t, 'data', nm + '.json'), 'w'))
++            json.dump({'values': {'regnet_planted_dup_key_m': v}}, open(os.path.join(t, 'data', 'v70', nm + '.json'), 'w'))
++        rc, out = _run([sys.executable, '-I', dk, 'check', t], root)
++        red_text = 'RESULT RED' in out
++        if plant:
++            rc = 0   # the red: a gate that says RED and exits 0 (what GATES_v7c trusted)
++        ok = red_text and rc != 0
++        rc0, out0 = _run([sys.executable, '-I', dk, 'check', root], root)
++        agree = ('RESULT RED' in out0) == (rc0 != 0)
++        why = 'planted duplicate: text %s, exit %d; real tree: text %s, exit %d' % ('RED' if red_text else 'not RED', rc, 'RED' if 'RESULT RED' in out0 else 'GREEN', rc0)
++        return ('GREEN' if ok and agree else 'RED'), why
++    finally:
++        shutil.rmtree(t, ignore_errors=True)
++
++
++def r3_lanoff(root, plant):
++    lo = os.path.join(root, 'tools/v70/lanoff/lanoff.py')
++    if not os.path.exists(lo):
++        return 'NOTRUN', 'tools/v70/lanoff (X4 premortem) not in this tree yet'
++    rc, out = _run([sys.executable, '-I', lo, 'check', root], root)
++    if plant:
++        rc, out = _run([sys.executable, '-I', lo, 'check', root, '--drop', 'strike_v69'], root)
++    ok = rc == 0 and 'RED' not in out.splitlines()[-1] if out.strip() else False
++    return ('GREEN' if ok else 'RED'), 'lanoff check exit %d: %s' % (rc, out.strip().splitlines()[-1][:160] if out.strip() else '(no output)')
++
++
++def r4_tier(root, plant):
++    tp = os.path.join(root, 'ci/v70_tier.py')
++    if not os.path.exists(tp):
++        return 'NOTRUN', 'ci/v70_tier.py missing'
++    src = open(tp, errors='ignore').read()
++    if plant:
++        src = src.replace('RED CRASH', 'BITE')
++    if 'RED CRASH' not in src:
++        return ('RED' if plant else 'NOTRUN'), 'the tier has no "RED CRASH" verdict (U5 tierhonesty not in this tree)'
++    rc, out = _run([sys.executable, '-I', tp, '--selftest'], root)
++    return ('GREEN' if rc == 0 else 'RED'), 'v70_tier --selftest exit %d' % rc
++
++
++def _eol(path):
++    b = open(path, 'rb').read()
++    crlf = b.count(b'\r\n')
++    lf = b.count(b'\n') - crlf
++    return crlf, lf
++
++
++def r5_bateol(root, bats, plant):
++    bad = []
++    ga = os.path.join(root, '.gitattributes')
++    if not os.path.exists(ga) or not re.search(r'^\*\.bat\s+text\s+eol=crlf', open(ga).read(), re.M):
++        bad.append('.gitattributes lacks "*.bat text eol=crlf"')
++    for dp, ds, fs in os.walk(root):
++        ds[:] = [d for d in ds if d not in ('.git', '.godot', 'logs')]
++        for f in fs:
++            if f.lower().endswith(('.bat', '.cmd')):
++                p = os.path.join(dp, f)
++                crlf, lf = _eol(p)
++                if crlf and lf:
++                    bad.append('%s mixes %d CRLF and %d LF lines' % (os.path.relpath(p, root), crlf, lf))
++    for b in bats:
++        crlf, lf = _eol(b)
++        if lf:
++            bad.append('%s has %d LF-only lines (a delivered bat must be CRLF throughout)' % (b, lf))
++    if plant:
++        bad.append('<planted> PLAY_SAFE.bat mixes 563 CRLF and 2 LF lines')
++    for x in bad:
++        print('REGNET R5 ' + x)
++    return ('RED' if bad else 'GREEN'), '%d problem(s); %d delivered bat(s) checked' % (len(bad), len(bats))
++
++
++def main(a):
++    if not a or a[0] != 'check':
++        print(__doc__)
++        return 2
++    root = a[1] if len(a) > 1 and not a[1].startswith('--') else '.'
++    bats, plant = [], ''
++    i = 1
++    while i < len(a):
++        if a[i] == '--bat':
++            bats.append(a[i + 1]); i += 1
++        elif a[i] == '--plant':
++            plant = a[i + 1]; i += 1
++        i += 1
++    res = [('R1', 'CHAINCMP') + r1_chaincmp(root, plant == 'R1'),
++           ('R2', 'GATEEXIT') + r2_gateexit(root, plant == 'R2'),
++           ('R3', 'LANOFF') + r3_lanoff(root, plant == 'R3'),
++           ('R4', 'TIERHONEST') + r4_tier(root, plant == 'R4'),
++           ('R5', 'BATEOL') + r5_bateol(root, bats, plant == 'R5')]
++    for k, n, v, why in res:
++        print('REGNET %s %-10s %-6s %s' % (k, n, v, why))
++    vs = [r[2] for r in res]
++    verdict = 'RED' if 'RED' in vs else ('NOTRUN' if 'NOTRUN' in vs else 'GREEN')
++    print('REGNET RESULT %s%s' % (verdict, ' (planted %s)' % plant if plant else ''))
++    if os.environ.get('REACH_REGNET_GATE', '').strip().lower() in ('off', '0', 'false'):
++        return 0
++    return {'GREEN': 0, 'RED': 1, 'NOTRUN': 3}[verdict]
++
++
++if __name__ == '__main__':
++    sys.exit(main(sys.argv[1:]))
