@@ -1,0 +1,173 @@
+diff --git a/tests/v70camcast/ri_camcast.gd b/tests/v70camcast/ri_camcast.gd
+index f972d609..e2a90e82 100644
+--- a/tests/v70camcast/ri_camcast.gd
++++ b/tests/v70camcast/ri_camcast.gd
+@@ -13,6 +13,8 @@ var plane := false
+ var tuning := {"cameraHeight": 2.5, "cameraLength": 10.0, "cameraMinimum": 19.0}
+ var look_yaw := 0.0
+ var look_pitch := 0.0
++var landed := false   # K1: the real DROPSHIP fields stormfeel/feel.gd _seat() reads (controller.gd:31/55)
++var flight_state := "flying"
+ func plane_mode() -> bool:
+ 	return plane
+ """
+diff --git a/tests/v70desfarall/desfarall.gd b/tests/v70desfarall/desfarall.gd
+index 42509f1d..61d84f7b 100644
+--- a/tests/v70desfarall/desfarall.gd
++++ b/tests/v70desfarall/desfarall.gd
+@@ -54,7 +54,7 @@ func _run() -> void:
+ 	game.add_child(pl)
+ 	game.player = pl
+ 	var d := Node.new()
+-	d.set_script(_stub("extends Node\nvar game\nvar nav = {\"desert_v66\": true}\n"))
++	d.set_script(_stub("extends Node\nvar game\nvar soldiers := []\nvar nav = {\"desert_v66\": true}\n"))
+ 	d.game = game
+ 	root.add_child(d)
+ 	var jb := Node3D.new()
+diff --git a/tests/v70frozenfix/frozenfix.gd b/tests/v70frozenfix/frozenfix.gd
+index 081114b9..a66378a0 100644
+--- a/tests/v70frozenfix/frozenfix.gd
++++ b/tests/v70frozenfix/frozenfix.gd
+@@ -52,7 +52,7 @@ func _run() -> void:
+ 	floor_b.add_child(cs)
+ 	root.add_child(floor_b)
+ 	floor_b.global_position = Vector3(0, -0.5, 0)
+-	bodysrc = _stub("extends CharacterBody3D\nvar eye: Node3D\nfunc _init():\n\teye = Node3D.new()\n\tadd_child(eye)\n\tcollision_layer = 0\n\tcollision_mask = 1\nfunc tick(_dt, _c): pass\n")
++	bodysrc = _stub("extends CharacterBody3D\nvar crouched := false\nvar eye: Node3D\nfunc _init():\n\teye = Node3D.new()\n\tadd_child(eye)\n\tcollision_layer = 0\n\tcollision_mask = 1\nfunc tick(_dt, _c): pass\n")
+ 	var game := Node3D.new()
+ 	game.set_script(_stub("extends Node3D\nvar player\nvar vehicles = []\n"))
+ 	root.add_child(game)
+diff --git a/tests/v70heli2once/heli2once.gd b/tests/v70heli2once/heli2once.gd
+index f5faf807..d84800f2 100644
+--- a/tests/v70heli2once/heli2once.gd
++++ b/tests/v70heli2once/heli2once.gd
+@@ -32,5 +32,7 @@ func _run() -> void:
+ 		else:
+ 			other += 1
+ 	print("HELI2ONCE: 'Old hover controls' boxes %d (want 1), other check boxes %d" % [n, other])
++	root.remove_child(game)   # K1: the gauge reads setup() only; no frame of the stub game's HUD (minimap, seat prompt) runs on a stub world
++	game.free()
+ 	print("HELI2ONCE RESULT %s" % ("PASS" if n == 1 else "FAIL"))
+ 	quit(0 if n == 1 else 1)
+diff --git a/tests/v70heli2once/stub_game.gd b/tests/v70heli2once/stub_game.gd
+index 9c9857a4..7fc718a8 100644
+--- a/tests/v70heli2once/stub_game.gd
++++ b/tests/v70heli2once/stub_game.gd
+@@ -22,6 +22,15 @@ var fx_quality := 1
+ var volumes := {"master": 1.0, "sfx": 1.0, "music": 1.0}
+ var review_starts: Array = ["gunnery"]
+ var interaction_prompt := ""
++var merged := false   # K1: demo.gd:76 has it; hud.gd setup -> level_menu_v58.body_quit_label reads it
++var vehicle_tuning = TunerStub.new()   # K1: demo.gd:47/103 has it; hud.gd setup -> vehicle_tuner.gd setup reads IDS / profile / ground / fields
++class TunerStub extends RefCounted:
++	var IDS: Array = []
++	func profile(_id) -> Dictionary: return {"displayName": "", "maximum": 0.0}
++	func ground(_id) -> bool: return true
++	func fields(_id) -> Array: return []
++	func set_value(_id, _key, _value, _persist := true) -> bool: return false
++	func reset(_id, _persist := true) -> void: pass
+ func save_settings() -> void: pass
+ func apply_settings() -> void: pass
+ func set_paused(_v: bool) -> void: pass
+diff --git a/tests/v70inputkeep/g_inputkeep.gd b/tests/v70inputkeep/g_inputkeep.gd
+index bfd64231..ffeb49a7 100644
+--- a/tests/v70inputkeep/g_inputkeep.gd
++++ b/tests/v70inputkeep/g_inputkeep.gd
+@@ -6,8 +6,11 @@ extends SceneTree
+ ##   IK3 no backlog (8 inputs, jump on seq 3): the jump runs on seq 3 as before     IK4 a backlog with no jump: no jump is made up
+ ## Red (-- red: inputkeep off): IK2 FAIL (0 jumps: the press was cut). Verdict "INPUTKEEP PASS|FAIL bad=<n>". Fiction: a video game.
+ const IK := preload("res://fps/v70/inputkeep/inputkeep.gd")
+-const BODY := "extends CharacterBody3D\nvar eye := Node3D.new()\nvar ran: Array = []\nfunc _init():\n\tadd_child(eye)\nfunc tick(dt, cmd):\n\tran.append(bool(cmd.get(\"jump\", false)))\n"
++const BODY := "extends CharacterBody3D\nvar crouched := false\nvar eye := Node3D.new()\nvar ran: Array = []\nfunc _init():\n\tadd_child(eye)\nfunc tick(dt, cmd):\n\tran.append(bool(cmd.get(\"jump\", false)))\n"
+ const PROXY := "extends Node\nvar by_id := {}\nfunc note_state(a, b):\n\tpass\n"
++## K1: a host world always has its game (with the player) and session (world.setup(g, s)); _host_tick's snapshot reads both
++const GAME := "extends Node3D\nvar player\n"
++const SESSION := "extends Node\nvar roster := {}\nvar role := \"host\"\nfunc send(_a, _b, _c, _d):\n\tpass\n"
+ var bad := 0
+ var red := false
+ 
+@@ -35,6 +38,20 @@ func _run(n: int, jump_seq: int) -> Dictionary:
+ 	gb.reload()
+ 	var body = gb.new()
+ 	get_root().add_child(body)
++	var gg := GDScript.new()
++	gg.source_code = GAME
++	gg.reload()
++	var game = gg.new()
++	get_root().add_child(game)
++	game.player = gb.new()
++	game.add_child(game.player)
++	var gs := GDScript.new()
++	gs.source_code = SESSION
++	gs.reload()
++	var ses = gs.new()
++	get_root().add_child(ses)
++	w.game = game
++	w.session = ses
+ 	var q: Array = []
+ 	for s in range(1, n + 1):
+ 		q.append({"seq": s, "mx": 0, "my": 0, "b": w.B_JUMP if s == jump_seq else 0, "yaw": 0.0, "pitch": 0.0})
+@@ -45,6 +62,8 @@ func _run(n: int, jump_seq: int) -> Dictionary:
+ 		seqs.append(int(w.remotes[2].last_seq))
+ 	var out := {"ran": (body.ran as Array).size(), "jumps": (body.ran as Array).count(true), "first_seq_after": seqs, "jump_at": (body.ran as Array).find(true)}
+ 	body.queue_free()
++	game.queue_free()
++	ses.queue_free()
+ 	w.proxy_dir.free()
+ 	w.free()
+ 	return out
+diff --git a/tests/v70joinhit/g_joinhit.gd b/tests/v70joinhit/g_joinhit.gd
+index 0ff05ef6..a884f673 100644
+--- a/tests/v70joinhit/g_joinhit.gd
++++ b/tests/v70joinhit/g_joinhit.gd
+@@ -20,6 +20,7 @@ var jgame         # joiner game stand-in
+ var vn            # vehicle table stand-in (vehnet.node)
+ var nid_next := 100
+ var host_by_nid := {}
++var claim_seq := 0   # K1: the joiner's claim number runs on over the whole run (world.send_hit: hits_out); restarting it per row let two rows in one host ms collide as a "replayed claim" (ff3mfix)
+ const PEER := 4242
+ 
+ 
+@@ -47,6 +48,7 @@ func _go() -> void:
+ 	jgame = mk("extends Node3D\nvar soldiers\nvar player\nvar possession\n")
+ 	get_root().add_child(jgame)
+ 	jgame.soldiers = cw
++	cw.game = jgame   # K1: as client_world.setup(g) does in the game (_fresh_shot reads game.player)
+ 	jgame.player = Node3D.new()
+ 	jgame.add_child(jgame.player)
+ 	jgame.possession = mk("extends Node\nvar seat\n")
+@@ -111,7 +113,8 @@ func deliver() -> Array:
+ 	for k in (jw.sent as Array).size():
+ 		var h: Dictionary = jw.sent[k]
+ 		var b := StreamPeerBuffer.new()
+-		b.put_u32(k + 1)
++		claim_seq += 1
++		b.put_u32(claim_seq)
+ 		b.put_u32(int(hw.now_ms()))
+ 		b.put_u16(int(h.nid))
+ 		b.put_utf8_string(String(h.part))
+diff --git a/tests/v70shellair/shellair.gd b/tests/v70shellair/shellair.gd
+index f528fcb0..9ad67a1d 100644
+--- a/tests/v70shellair/shellair.gd
++++ b/tests/v70shellair/shellair.gd
+@@ -8,7 +8,7 @@ const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
+ const SA := preload("res://fps/v70/shellair/shellair.gd")
+ 
+ var fails := []
+-var craft_src := "extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"vulture\"\n"
++var craft_src := "extends CharacterBody3D\nvar kind := \"DROPSHIP\"\nvar actor_id := \"vulture\"\nvar parts: Array = []\nvar tuning := {}\nvar board_anchor := Vector3.ZERO\nvar exit_candidates: Array = []\nvar occupied := false\nvar inspection_frozen := false\n"   # K1: parts..inspection_frozen: the dropship controller.gd fields crash/mgr.gd reads when a destroyed craft becomes a wreck
+ 
+ 
+ func _craft(aid: String) -> CharacterBody3D:
+@@ -54,6 +54,11 @@ func _shots(aid: String) -> Array:
+ 
+ 
+ func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	await physics_frame   # K1: in the game a craft is destroyed inside a physics tick; crash/mgr.gd's wreck rays need the space state (null outside one)
+ 	OS.set_environment("REACH_AIRBAL_V68", "on")
+ 	var red := SA.control()
+ 	print("SHELLAIR gauge: control '%s', airdmg %s, airbal on" % [red, str(AirDmg.on())])

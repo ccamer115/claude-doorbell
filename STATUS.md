@@ -134,3 +134,4 @@
 04:50Z REFILL20 J4/J5/J7 DONE on v7b b41d8750 (no deletes; lists await Costa OK; honest tier RED 21/114 in cloud)
 05:03Z I5 joiner60 DONE (hostgone_v70 ON), J9 brain tick/preset/seed, claims K1-K6 L2-L6 WIP
 05:08Z L3 boolfix + L7 OFF audit DONE, proxyrig FARHEAD diagnosis
+05:24Z K1 (0 real bugs, tier 99/14 cloud) K2 (NOTRUN guards) M1 (switch manual 267) M2 (Costa decisions sheet, 9 items) DONE
