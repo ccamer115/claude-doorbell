@@ -1,0 +1,182 @@
+diff --git a/data/v69/flyin.json b/data/v69/flyin.json
+index 8e0e495d..0dd61f6b 100644
+--- a/data/v69/flyin.json
++++ b/data/v69/flyin.json
+@@ -1,5 +1,5 @@
+ {
+- "_comment": "V69 FLYIN (flyin_v69): the survival run opens with the PLAYER flying the Drawbridge in to Firebase Anvil (Costa 10 Dec 2026: 'confirmed on the fly it yourself drop in'). Replaces the dropin_v67 scripted shot when ON; basedrop_v67 still drops the base, now in front of the pilot. OFF = V68 exactly. Env REACH_FLYIN_V69=on|off wins. Reader: fps/v69/flyin/loader.gd. Every number is Claude's guess for Costa to rule on. Fiction: a video game. v1.2 (Costa 10 Dec 11:44Z 'spawn all the way up ... coming from orbit'): start_alt_mode top = the flight box top (7,200 m world) minus start_top_margin_m; 'agl' = start_agl_m over the ground; ceiling_m > box top raises the box. start_dist_m is pulled in to stay edge_margin_m inside the battle line (vehsweep edge, +-6,000 m): 9,000 asked = ~7.8 km on bearing 225.",
++ "_comment": "V69 FLYIN (flyin_v69): the survival run opens with the PLAYER flying the Drawbridge in to Firebase Anvil (Costa 10 Dec 2026: 'confirmed on the fly it yourself drop in'). Replaces the dropin_v67 scripted shot when ON; basedrop_v67 still drops the base, now in front of the pilot. OFF = V68 exactly. Env REACH_FLYIN_V69=on|off wins. Reader: fps/v69/flyin/loader.gd. Every number is Claude's guess for Costa to rule on. Fiction: a video game. v1.2 (Costa 10 Dec 11:44Z 'spawn all the way up ... coming from orbit'): start_alt_mode top = the flight box top (7,200 m world) minus start_top_margin_m; 'agl' = start_agl_m over the ground; ceiling_m > box top raises the box. start_dist_m is pulled in to stay edge_margin_m inside the battle line (vehsweep edge, +-6,000 m): 9,000 asked = ~7.8 km on bearing 225. FLYINALT (Costa 15 Dec 01:58Z, G21b: 'a little too high. Bump it down by another 40%'): start_alt_mode 'agl', start_agl_m 4105 = 0.6 x the 6,841 m over the ground he started at (world 7,000 under mode 'top'); data only, gauge tests/v70flyinalt.",
+  "flags": {
+   "flyin_v69": true
+  },
+@@ -10,10 +10,10 @@
+   "approach_bearing_deg": 225.0,
+   "start_dist_m": 9000.0,
+   "edge_margin_m": 300.0,
+-  "start_alt_mode": "top",
++  "start_alt_mode": "agl",
+   "start_top_margin_m": 200.0,
+   "ceiling_m": 0.0,
+-  "start_agl_m": 300.0,
++  "start_agl_m": 4105.0,
+   "start_mps": 160.0,
+   "start_pitch_deg": -20.0,
+   "start_throttle": 0.0,
+diff --git a/tests/v70flyinalt/g_flyinalt.gd b/tests/v70flyinalt/g_flyinalt.gd
+new file mode 100644
+index 00000000..56217a1e
+--- /dev/null
++++ b/tests/v70flyinalt/g_flyinalt.gd
+@@ -0,0 +1,125 @@
++extends SceneTree
++## V70 FLYINALT gauge (Costa 15 Dec 2026 01:58Z, G21b survival fly-in: "I think we're a little too high. Bump it down by another 40%").
++## data/v69/flyin.json: start_alt_mode "agl", start_agl_m 4105 (= 0.6 x the 6,841 m over the ground of his run; mode "top" put him at world 7,000).
++## The real game (main.tscn, the survival fly-in as tests/v70g19fix arm far boots it). One arm per run; last line "FLYINALT-<ARM>: PASS|FAIL ...".
++## Fiction: a video game. Logic only (no timing).
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v70flyinalt/g_flyinalt.gd -- --arm=start|entry [--old] [--craft=<actor id>]
++##   start  the spawned craft's height over the ground under it is 4105 +-15 m.                       red: --old (mode top, margin 200 = the old start) must FAIL
++##   entry  from the new start, hands off down to 600 m over the ground (the nose held where the start left it, -20 deg): it never drops under
++##          0.8 x its stall speed and never crashes; then SETUP (a pilot's pull-out, stated): nose level, full lever, 20 s: still flying over stall,
++##          no crash. Prints the craft's flight top (stallreview_v70's speeds).                         red: --old --set=start_mps=20 (starts under stall) must FAIL
++##   --craft flies another actor in (FL override craft_actor, e.g. vulture, falcon, hawk); SKIP when the run has none on a pad.
++const RI := preload("res://tools/realinput/ri.gd")
++const FL := preload("res://fps/v69/flyin/loader.gd")
++const SF := preload("res://fps/v69/stallflight/stallflight.gd")
++const UNPAUSE := "res://tests/v66common/unpause_v66.gd"
++const WANT_AGL := 4105.0
++const TOL := 15.0
++var arm := "start"
++var game: Node = null
++var fly: Node = null
++var craft = null
++var Terrain = null
++var done := false
++var _where := "boot"
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		var s := String(a)
++		if s.begins_with("--arm="):
++			arm = s.substr(6).to_lower()
++		elif s == "--old":
++			FL.override["start_alt_mode"] = "top"
++			FL.override["start_top_margin_m"] = 200.0
++		elif s.begins_with("--craft="):
++			FL.override["craft_actor"] = s.substr(8)
++		elif s.begins_with("--set="):
++			var kv := s.substr(6).split("=")
++			FL.override[kv[0]] = float(kv[1])
++	print("FLYINALT data: mode %s, start_agl_m %s, override %s" % [str(FL.value("start_alt_mode", "?")), str(FL.value("start_agl_m", "?")), str(FL.override)])
++	create_timer(900.0, true, false, true).timeout.connect(func(): _finish("FAIL", "watchdog 900 s at '%s'" % _where))
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	if game.get("force_qa") != null:
++		game.set("force_qa", true)
++	root.add_child(game)
++	_run.call_deferred()
++
++
++func _finish(verdict: String, text: String) -> void:
++	if done:
++		return
++	done = true
++	print("FLYINALT-%s: %s %s" % [arm.to_upper(), verdict, text])
++	quit(0 if verdict != "FAIL" else 1)
++
++
++func agl() -> float:
++	var p: Vector3 = craft.global_position
++	return p.y - float(Terrain.height_at(p.x, p.z))
++
++
++func _run() -> void:
++	Terrain = load("res://sim/v66/desert/terrain.gd")
++	await RI.frames(self, 60)
++	_where = "unpause"
++	var w := 0
++	while w < 3600 and (not game.has_meta("dropin_v67_state") or String(game.get_meta("dropin_v67_state")) == "wait"):
++		if bool(game.get("paused")):
++			load(UNPAUSE).unpause(game)
++		await physics_frame
++		w += 1
++	await RI.frames(self, 30)
++	fly = root.get_node_or_null("DropInV67")
++	if fly == null or not String((fly.get_script() as Script).resource_path).ends_with("fps/v69/flyin/flyin.gd"):
++		_finish("FAIL", "no fly-in node")
++		return
++	craft = fly.craft
++	if craft == null:
++		_finish("SKIP" if FL.override.has("craft_actor") else "FAIL", "no craft: outcome %s" % String(fly.outcome))
++		return
++	var a0 := float(fly.start_agl)   # the fly-in's own spawn height over the ground (read at the spawn, before the dive moved it)
++	var t: Dictionary = craft.tuning
++	var top := float(t.get("maximum", 0.0))
++	var stall := float((craft.get_meta("sf69") as Dictionary).get("vs", 0.0)) if craft.has_meta("sf69") else 0.0   # the stall speed stall flight itself flies (own rows, dbstall50, derived)
++	if stall <= 0.0:
++		_finish("FAIL", "stall flight is not flying the craft (no sf69 state)")
++		return
++	print("FLYINALT start: actor %s, %.0f m over the ground (world %.0f), %.0f m/s, top %.0f / Shift %.0f, stall %.1f" % [String(craft.actor_id), a0, craft.global_position.y, (craft.velocity as Vector3).length(), top, float(t.get("boostMaximum", top)), stall])
++	if arm == "start":
++		var ok := absf(a0 - WANT_AGL) <= TOL
++		_finish("PASS" if ok else "FAIL", "spawned %.0f m over the ground (want %.0f +-%.0f; before: world 7,000, 6,841 m in Costa's G21b run)" % [a0, WANT_AGL, TOL])
++		return
++	_where = "entry"
++	var b: Basis = craft.global_basis
++	var vmin := INF
++	var k := 0
++	while k < 60 * 120 and is_instance_valid(craft) and agl() > 600.0 and String(craft.crash_state) == "":
++		craft.global_basis = b   # hands off: the nose stays where the start left it (no stick)
++		await physics_frame
++		k += 1
++		vmin = minf(vmin, (craft.velocity as Vector3).length())
++		if k % 600 == 0:
++			print("FLYINALT %.0f s: %.0f m over the ground, %.0f m/s" % [k / 60.0, agl(), (craft.velocity as Vector3).length()])
++	var down_s := k / 60.0
++	var crashed := not is_instance_valid(craft) or String(craft.crash_state) != ""
++	var a1 := agl() if is_instance_valid(craft) else -1.0
++	# SETUP (a pilot's pull-out, stated): nose level along the heading, full lever, 20 s
++	var vmin2 := INF
++	if not crashed:
++		var f: Vector3 = -craft.global_basis.z
++		f.y = 0.0
++		craft.global_basis = Basis.looking_at(f.normalized(), Vector3.UP)
++		craft.set("throttle", 1.0)
++		var lb: Basis = craft.global_basis
++		for i in 60 * 20:
++			craft.global_basis = lb
++			craft.set("throttle", 1.0)
++			await physics_frame
++			vmin2 = minf(vmin2, (craft.velocity as Vector3).length())
++			if not is_instance_valid(craft) or String(craft.crash_state) != "":
++				crashed = true
++				break
++	var ok2 := not crashed and vmin >= 0.8 * stall and vmin2 >= stall
++	_finish("PASS" if ok2 else "FAIL", "start %.0f m up; down to %.0f m in %.0f s, lowest %.0f m/s (bar 0.8 x stall %.1f = %.1f); level 20 s full lever lowest %.0f m/s (bar stall); crashed %s" % [a0, a1, down_s, vmin, stall, 0.8 * stall, vmin2, str(crashed)])
+diff --git a/tests/v70flyinalt/g_flyinalt.gd.uid b/tests/v70flyinalt/g_flyinalt.gd.uid
+new file mode 100644
+index 00000000..74f94c22
+--- /dev/null
++++ b/tests/v70flyinalt/g_flyinalt.gd.uid
+@@ -0,0 +1 @@
++uid://dd0nva5th0bng
+diff --git a/tests/v70flyinalt/run.sh b/tests/v70flyinalt/run.sh
+new file mode 100755
+index 00000000..dd53ba59
+--- /dev/null
++++ b/tests/v70flyinalt/run.sh
+@@ -0,0 +1,14 @@
++#!/bin/bash
++# V70 FLYINALT rows (Costa 15 Dec 01:58Z: the survival fly-in starts 40 % lower). The real game (main.tscn). Fiction: a video game.
++# start ON must PASS (4105 m over the ground); start --old (mode top, margin 200 = the old 7,000 m) must FAIL; entry must PASS;
++# entry red (--old --set=start_mps=20: starts under stall) must FAIL.
++cd "$(dirname "$0")/../.."
++set -o pipefail
++G=${GODOT:-godot}; bad=0
++row() { "$G" --headless --fixed-fps 60 --path . --script res://tests/v70flyinalt/g_flyinalt.gd -- "$@" 2>&1 | grep -E "^FLYINALT"; }
++row --arm=start || { echo "X6 start FAIL"; bad=1; }
++row --arm=start --old && { echo "X6 red start (old height) PASSED (blind)"; bad=1; }
++row --arm=entry || { echo "X6 entry FAIL"; bad=1; }
++row --arm=entry --old --set=start_mps=20 && { echo "X6 red entry PASSED (blind)"; bad=1; }
++echo "FLYINALT RUN $([ $bad = 0 ] && echo PASS || echo FAIL)"
++exit $bad

@@ -118,3 +118,4 @@
 02:22Z ENGOFFCLEAR (engoffclear_v70 ON), F7 morning pack refresh, R3_15, STALLREVIEW WIP, CRV05 updates
 02:23Z STORMFEEL DONE (stormfeel_v70 ON), film at pages/review/STORMFEEL/; CRV05 NB5 nearbudget
 02:32Z ORBITAL DONE (orbitalopen_v70 ON, clip pages/review/ORBITAL/), ENGOFFCLEAR final
+02:36Z STALLREVIEW (stallreview_v70 ON, 583da554) + FLYINALT (6841->4105 m, 5af991c8) DONE; STALLTABLE page v2

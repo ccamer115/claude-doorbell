@@ -1,0 +1,396 @@
+diff --git a/data/v70/stallreview.json b/data/v70/stallreview.json
+new file mode 100644
+index 00000000..95814610
+--- /dev/null
++++ b/data/v70/stallreview.json
+@@ -0,0 +1,24 @@
++{"_comment": "COSTA_CALLS_1215 STALLTABLE verdicts (stallreview_v70; Costa 15 Dec 2026 01:52Z on pages/review/STALLTABLE, 'N max (M shift)' = flight top N, Shift top M). stallreview_rows.<actor id>: top / shift = the FLOWN top and Shift top in m/s (shift 0 = the craft's Shift gives no faster top: the Trebuchet's HEAVY PUSH stays thrust only); a row also sets g19fix airbrake's flight top share to 1 (the Drawbridge flies Costa's 160, not 0.9 x 160). Stall: a craft keeps its own ruled stall (Lance 75 lancerow_v70, Moth 44 jetstall row, Drawbridge 50 dbstall50_v70, Crossbow 40, Ballista 40 and Trebuchet 40 stallpair_v70); a craft with none derives 28 % of the new top (Bombard 62.2, Dragonfly 73.5, Hawkmoth 62.2; CHOICE, see README; to keep the old 84.9 add \"stall_mps\": 84.9 to its row). stallreview_flight.<actor id>: stall-flight keys laid over data/v69/stallflight.json values.craft: F1 healthy wing (induced 0.8) for lich, seraph, gigas; F2 the Moth on stall flight (skip 0, induced 0.8); F3 the Lance's high-altitude push back to the fighters' 0.6 g (wins over lancerow_v70's 0.9). Lich and the Cicada/Amalgam dropship: approved unchanged (no row). Env REACH_STALLREVIEW_V70=on|off wins; off = the build before exactly (the red control). Reader fps/v70/stallreview/stallreview.gd. Fiction: a video game.",
++ "flags": {"stallreview_v70": true},
++ "values": {
++  "stallreview_rows": {
++   "sabre": {"top": 260.0, "shift": 300.0},
++   "longsword": {"top": 220.0, "shift": 250.0},
++   "banshee": {"top": 280.0, "shift": 320.0},
++   "space_banshee": {"top": 280.0, "shift": 320.0},
++   "seraph": {"top": 260.0, "shift": 300.0},
++   "gigas": {"top": 220.0, "shift": 250.0},
++   "pelican": {"top": 160.0, "shift": 200.0},
++   "falcon": {"top": 120.0, "shift": 160.0},
++   "hawk": {"top": 140.0, "shift": 180.0},
++   "vulture": {"top": 120.0, "shift": 0.0}
++  },
++  "stallreview_flight": {
++   "lich": {"induced": 0.8},
++   "seraph": {"induced": 0.8},
++   "gigas": {"induced": 0.8},
++   "banshee": {"skip": 0.0, "induced": 0.8},
++   "sabre": {"alt_static_g": 0.6}
++  }
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 6b9857fe..2cd6b771 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -6725,6 +6725,18 @@
+     "data/v70/stallpair.json"
+    ]
+   },
++  "stallreview_v70": {
++   "owner": "Claude2 (COSTA_CALLS_1215 STALLTABLE verdicts, Costa 15 Dec 01:52Z)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70stallreview/g_stallreview.gd",
++   "red": "tests/v70stallreview/g_stallreview.gd:4 | ## Fiction: a video game.  godot --headless --path . --script res://tests/v70stallreview/g_stallreview.gd   (red: REACH_STALLREVIEW_V70=off must FAIL)",
++   "expires": 73,
++   "files": [
++    "data/v70/stallreview.json",
++    "fps/v70/stallreview/stallreview.gd"
++   ]
++  },
+   "stalltp_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+diff --git a/fps/v66/bfflight/jetstall.gd b/fps/v66/bfflight/jetstall.gd
+index 01df2653..e8808b77 100644
+--- a/fps/v66/bfflight/jetstall.gd
++++ b/fps/v66/bfflight/jetstall.gd
+@@ -93,6 +93,9 @@ static func floor_of(c, old_floor: float) -> float:
+ ## The stall speed (m/s): the old floor's share of the craft's top speed (the number the floor used, whatever minspeed_v571 says).
+ static func stall_mps(c) -> float:
+ 	var id := String(c.get("actor_id"))
++	var rs: float = load("res://fps/v70/stallreview/stallreview.gd").stall_mps(id)   # COSTA_CALLS_1215 STALLREVIEW (stallreview_v70): the same ruled stall the new model uses (none today)
++	if rs > 0.0:
++		return rs
+ 	var sp: float = load("res://fps/v70/stallpair/stallpair.gd").mps(id)   # CRV17C Q20 STALLPAIR (stallpair_v70): the same 40 m/s the new stall model uses
+ 	if sp > 0.0:
+ 		return sp
+diff --git a/fps/v66/bfflight/loader.gd b/fps/v66/bfflight/loader.gd
+index e597742a..eb82fb2d 100644
+--- a/fps/v66/bfflight/loader.gd
++++ b/fps/v66/bfflight/loader.gd
+@@ -60,7 +60,9 @@ static func section(key: String) -> Dictionary:
+ ## The air table row for a craft id ({} = not in the table: the craft keeps its numbers).
+ static func air(id: String) -> Dictionary:
+ 	var r = section("air").get(id, {})
+-	return load("res://fps/v70/stallpair/stallpair.gd").air_row(id, r) if r is Dictionary else {}   # CRV17C Q20 STALLPAIR (stallpair_v70, Costa 14 Dec 13:35Z): Trebuchet top 150 (off: 243)
++	if not (r is Dictionary):
++		return {}
++	return load("res://fps/v70/stallreview/stallreview.gd").air_row(id, load("res://fps/v70/stallpair/stallpair.gd").air_row(id, r))   # COSTA_CALLS_1215 STALLREVIEW (stallreview_v70, Costa 15 Dec 01:52Z): his flown top / Shift top (off: the row as before)   # CRV17C Q20 STALLPAIR (stallpair_v70, Costa 14 Dec 13:35Z): Trebuchet top 150 (off: 243)
+ 
+ 
+ ## The ground top speed in m/s for a vehicle id (-1 = not in the table).
+diff --git a/fps/v69/stallflight/stallflight.gd b/fps/v69/stallflight/stallflight.gd
+index 10036fa8..275e306b 100644
+--- a/fps/v69/stallflight/stallflight.gd
++++ b/fps/v69/stallflight/stallflight.gd
+@@ -18,7 +18,8 @@ extends RefCounted
+ 
+ const DATA := "res://data/v69/stallflight.json"
+ const FF := preload("res://fps/v68/freefall/freefall.gd")
+-const G19 := preload("res://fps/v70/g19fix/g19fix.gd")   # V70 G19FIX (airbrake_v70): S air brake + per-craft top speed share (off: nothing)
++const G19 := preload("res://fps/v70/g19fix/g19fix.gd")
++const SR := preload("res://fps/v70/stallreview/stallreview.gd")   # COSTA_CALLS_1215 STALLREVIEW (stallreview_v70)   # V70 G19FIX (airbrake_v70): S air brake + per-craft top speed share (off: nothing)
+ const G := 9.8
+ 
+ static var _data = null
+@@ -46,6 +47,9 @@ static func val(k: String, d: float) -> float:
+ 		return float(override[k])
+ 	var vs: Dictionary = data().get("values", {})
+ 	if _cid != "":
++		var sr = SR.flight_val(_cid, k)   # COSTA_CALLS_1215 STALLREVIEW (stallreview_v70): F1 healthy wing, F2 Moth, F3 Lance high push (off: null)
++		if sr != null:
++			return float(sr)
+ 		var cr: Dictionary = (vs.get("craft", {}) as Dictionary).get(_cid, {})
+ 		var lance: Dictionary = cr.get("lancerow_v70", {})   # V70 G19FIX (lancerow_v70, Costa 14 Dec): the Lance's own wing row, laid over its row only while the flag is on
+ 		if lance.has(k) and G19.flag("lancerow_v70"):
+@@ -134,6 +138,9 @@ static func static_at(h: float, static_g: float, from_m: float, to_m: float, hig
+ ## values.jetstall.stall_mps_by_craft, only while jetstall_craftstall_v68 is on; env REACH_JETSTALL_CRAFTSTALL_V68 wins). Read, never copied.
+ static var _js_rows = null
+ static func own_stall_mps(id: String) -> float:
++	var rs: float = SR.stall_mps(id)   # COSTA_CALLS_1215 STALLREVIEW (stallreview_v70): a stall ruled in the review row (none today: the README's flip)
++	if rs > 0.0:
++		return rs
+ 	var sp: float = load("res://fps/v70/stallpair/stallpair.gd").mps(id)   # CRV17C Q20 STALLPAIR (stallpair_v70, Costa 14 Dec 13:35Z): Trebuchet and Ballista stall at 40 m/s (off: derived 68.7 / row 50)
+ 	if sp > 0.0:
+ 		return sp
+@@ -186,6 +193,9 @@ static func skips(id: String) -> bool:
+ 		return false
+ 	if override.has("skip_craft"):
+ 		return String(override["skip_craft"]) == id
++	var sr = SR.flight_val(id, "skip")   # COSTA_CALLS_1215 STALLREVIEW F2 (stallreview_v70): the Moth flies stall flight (off: null = the data row)
++	if sr != null:
++		return float(sr) > 0.5
+ 	var cr = ((data().get("values", {}) as Dictionary).get("craft", {}) as Dictionary).get(id, {})
+ 	return cr is Dictionary and float((cr as Dictionary).get("skip", 0.0)) > 0.5
+ 
+diff --git a/fps/v70/g19fix/g19fix.gd b/fps/v70/g19fix/g19fix.gd
+index 9db7c894..a8f607a1 100644
+--- a/fps/v70/g19fix/g19fix.gd
++++ b/fps/v70/g19fix/g19fix.gd
+@@ -87,6 +87,8 @@ static func air_brake(c, cmd: Dictionary) -> bool:
+ static func top_x(c) -> float:
+ 	if not flag("airbrake_v70") or c == null:
+ 		return 1.0
++	if load("res://fps/v70/stallreview/stallreview.gd").has_row(String(c.get("actor_id"))):   # COSTA_CALLS_1215 STALLREVIEW (stallreview_v70): Costa's top is the flown top (Drawbridge 160), no extra share (off: x0.9)
++		return 1.0
+ 	return clampf(float((value("top_x", {}) as Dictionary).get(String(c.get("actor_id")), 1.0)), 0.3, 1.5)
+ 
+ 
+diff --git a/fps/v70/stallreview/stallreview.gd b/fps/v70/stallreview/stallreview.gd
+new file mode 100644
+index 00000000..28acc6eb
+--- /dev/null
++++ b/fps/v70/stallreview/stallreview.gd
+@@ -0,0 +1,85 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: COSTA_CALLS_1215 STALLTABLE verdicts (stallreview_v70; Costa 15 Dec 2026 01:52Z): every craft's flight top and Shift top, F1 healthy wing, F2 Moth on stall flight, F3 Lance high push.
++# switch: stallreview_v70 = ON (data/v70/stallreview.json)
++# test: tests/v70stallreview
++# PLAY_SAFE: REACH_STALLREVIEW_V70=off
++# job: COSTA_CALLS_1215 part 2
++## COSTA_CALLS_1215 STALLTABLE (stallreview_v70; Costa's verdicts 15 Dec 2026 01:52Z, "N max (M shift)" = flight top N, Shift top M).
++## Data data/v70/stallreview.json:
++##   values.stallreview_rows.<actor id> {top, shift[, stall_mps]}: the FLOWN top and Shift top in m/s (shift 0 = no faster Shift top; the Trebuchet's HEAVY PUSH
++##     stays thrust only). A row also sets g19fix's flight top share to 1 for that craft (the Drawbridge's x0.9 is folded into Costa's 160).
++##     stall_mps (optional): a ruled stall speed; without it a craft keeps its own ruled stall (Lance 75, Moth 44, Drawbridge 50, Crossbow,
++##     Ballista and Trebuchet 40) or, with none, the derived 28 % of the new top (Bombard 62.2, Dragonfly 73.5, Hawkmoth 62.2).
++##   values.stallreview_flight.<actor id> {key: value}: stall-flight keys laid over data/v69/stallflight.json values.craft (F1 induced 0.8 for lich,
++##     seraph, gigas; F2 banshee skip 0 + induced 0.8; F3 sabre alt_static_g 0.6, which also wins over lancerow_v70's 0.9).
++## Env REACH_STALLREVIEW_V70=on|off wins; off = the build before exactly (the red control). Readers: bfflight loader.air (tops), stallflight val/skips/
++## own_stall_mps, jetstall stall_mps, g19fix top_x. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/stallreview.json"
++static var _d = null
++static var override = null   ## tests: true / false (null = data + env)
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override != null:
++		return bool(override)
++	var env := OS.get_environment("REACH_STALLREVIEW_V70").strip_edges().to_lower()
++	if env == "on":
++		return true
++	if env == "off":
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get("stallreview_v70", false))
++
++
++static func _section(name: String) -> Dictionary:
++	var s = (_data().get("values", {}) as Dictionary).get(name, {})
++	return s if s is Dictionary else {}
++
++
++## This craft's speed row (empty = no ruling or switch off).
++static func row(id: String) -> Dictionary:
++	if not on():
++		return {}
++	var r = _section("stallreview_rows").get(id, {})
++	return r if r is Dictionary else {}
++
++
++## True when Costa's flown top covers this craft (g19fix top_x then gives 1).
++static func has_row(id: String) -> bool:
++	return float(row(id).get("top", 0.0)) > 0.0
++
++
++## The air-table row with Costa's top and Shift top laid in (a copy). boost_x = shift / top; shift 0 keeps the row's own boost_x
++## when it is 0 (the Trebuchet's thrust-only push) and otherwise means no faster Shift top.
++static func air_row(id: String, r: Dictionary) -> Dictionary:
++	var t := float(row(id).get("top", 0.0))
++	if t <= 0.0 or r.is_empty():
++		return r
++	var out := r.duplicate()
++	out["top"] = t
++	var sh := float(row(id).get("shift", 0.0))
++	out["boost_x"] = sh / t if sh > t else 0.0
++	return out
++
++
++## A ruled stall speed from the row (0 = none: the craft's other rules decide).
++static func stall_mps(id: String) -> float:
++	return float(row(id).get("stall_mps", 0.0))
++
++
++## A stall-flight key for this craft, or null when the review does not set it.
++static func flight_val(id: String, k: String):
++	if not on() or id == "":
++		return null
++	var f = _section("stallreview_flight").get(id, {})
++	if f is Dictionary and (f as Dictionary).has(k):
++		return float(f[k])
++	return null
+diff --git a/fps/v70/stallreview/stallreview.gd.uid b/fps/v70/stallreview/stallreview.gd.uid
+new file mode 100644
+index 00000000..0f89bcc4
+--- /dev/null
++++ b/fps/v70/stallreview/stallreview.gd.uid
+@@ -0,0 +1 @@
++uid://cpycbfusofr5x
+diff --git a/tests/v66bfflight/run_bfflight_tests.gd b/tests/v66bfflight/run_bfflight_tests.gd
+index 669c0f65..1603c49d 100644
+--- a/tests/v66bfflight/run_bfflight_tests.gd
++++ b/tests/v66bfflight/run_bfflight_tests.gd
+@@ -32,6 +32,7 @@ class StubGame extends Node:
+ 
+ 
+ func _initialize() -> void:
++	load("res://fps/v70/stallreview/stallreview.gd").override = false   # COSTA_CALLS_1215: stallreview_v70 lays Costa's 15 Dec tops over the 29 Nov table this lane-3 gauge checks (tests/v70stallreview checks the new ones)
+ 	Input.use_accumulated_input = false
+ 	for f in ["bfdoorpilot_v66", "bfdoorseat_v66", "bfwalkin_v66", "bfseats_v66", "bfhatch_v66", "bfboard_v66", "bfcam_v66", "bfheli_v66", "bfjet_v66", "bfinvert_v66", "bfnoq_v66", "bfspeed_v66", "bfground_v66", "exithold_v66", "exitlatch_v66"]:
+ 		L.force(f, true)
+diff --git a/tests/v69stallflight/stallflight.gd b/tests/v69stallflight/stallflight.gd
+index 74d0e212..6ab17ddf 100644
+--- a/tests/v69stallflight/stallflight.gd
++++ b/tests/v69stallflight/stallflight.gd
+@@ -328,7 +328,8 @@ func arm_skip() -> void:
+ 	for id in ["dropship", "sabre", "longsword", "vulture"]:
+ 		others += " %s=%s" % [id, str(SF.skips(id))]
+ 		none_else = none_else and not SF.skips(id)
+-	_check("SKIP-DATA", SF.skips("banshee") and none_else, "data file: banshee (Moth) skipped %s; others:%s" % [str(SF.skips("banshee")), others])
++	var moth_want: bool = not load("res://fps/v70/stallreview/stallreview.gd").on()   # COSTA_CALLS_1215 F2 (stallreview_v70 ON): the Moth flies stall flight too; off = skipped as before
++	_check("SKIP-DATA", SF.skips("banshee") == moth_want and none_else, "data file: banshee (Moth) skipped %s (want %s, stallreview_v70 %s); others:%s" % [str(SF.skips("banshee")), str(moth_want), str(not moth_want), others])
+ 	var c := await spawn(1000.0, 150.0, 0.0)
+ 	SF.override["skip_craft"] = String(c.actor_id)   # the id the module itself reads (the Drawbridge is "pelican" there)
+ 	var t0 := int(SF.stats.ticks)
+diff --git a/tests/v70g19fix/test_g19fix.gd b/tests/v70g19fix/test_g19fix.gd
+index d146f05c..233628a8 100644
+--- a/tests/v70g19fix/test_g19fix.gd
++++ b/tests/v70g19fix/test_g19fix.gd
+@@ -92,6 +92,8 @@ func _initialize() -> void:
+ 	flags_txt = "airbrake_v70=%s flyinfar_v70=%s flyinstay_v70=%s" % [str(G19.flag("airbrake_v70")), str(G19.flag("flyinfar_v70")), str(G19.flag("flyinstay_v70"))]
+ 	print("G19FIX flags: " + flags_txt)
+ 	create_timer(900.0, true, false, true).timeout.connect(func(): _finish("FAIL", "watchdog 900 s at '%s'" % _where))
++	if arm == "top":
++		load("res://fps/v70/stallreview/stallreview.gd").override = false   # COSTA_CALLS_1215: stallreview_v70 folds the x0.9 into Costa's flown 160; this arm checks airbrake's own share (tests/v70stallreview checks 160)
+ 	if arm in ["brake", "nos", "top"]:
+ 		load("res://sim/v66/desert/terrain.gd").load_map()   # the G19 env's desert readers (flightctl open_air) ask the desert height map: loaded, as the game does
+ 		Inputs.install()
+diff --git a/tests/v70stallpair/g_stallpair.gd b/tests/v70stallpair/g_stallpair.gd
+index 96a3fcca..f5bdd638 100644
+--- a/tests/v70stallpair/g_stallpair.gd
++++ b/tests/v70stallpair/g_stallpair.gd
+@@ -25,6 +25,7 @@ func _ok(row: String, ok: bool, msg: String) -> void:
+ 
+ 
+ func _initialize() -> void:
++	load("res://fps/v70/stallreview/stallreview.gd").override = false   # COSTA_CALLS_1215: stallreview_v70 (Costa 15 Dec) lays Trebuchet 120 / Ballista 140 over these rows; this gauge checks stallpair's own rows (tests/v70stallreview checks the review)
+ 	print("STALLPAIR switch on() = %s" % str(load("res://fps/v70/stallpair/stallpair.gd").on()))
+ 	var lift_g := SF.FF.val("lift_g", 2.0)   # the game's own numbers (stallflight reads lift_g from freefall, vref_top_frac from its data), not copies
+ 	var frac := SF.val("vref_top_frac", 0.4)
+diff --git a/tests/v70stallreview/g_stallreview.gd b/tests/v70stallreview/g_stallreview.gd
+new file mode 100644
+index 00000000..c7e30c54
+--- /dev/null
++++ b/tests/v70stallreview/g_stallreview.gd
+@@ -0,0 +1,64 @@
++extends SceneTree
++## COSTA_CALLS_1215 STALLREVIEW gauge (stallreview_v70; Costa's STALLTABLE verdicts 15 Dec 2026 01:52Z). Reads the numbers every flight reader sees
++## (bfflight loader.air = tuning maximum / boostMaximum, stall flight's stall speed and craft keys, g19fix top share) and checks Costa's rows.
++## Fiction: a video game.  godot --headless --path . --script res://tests/v70stallreview/g_stallreview.gd   (red: REACH_STALLREVIEW_V70=off must FAIL)
++## Rows per craft: TOP (flown top, Shift top), STALL (the stall stall flight lays: own ruled stall, else 28 % of the new top), plus
++## F1 (induced 0.8: lich, seraph, gigas), F2 (Moth not skipped, induced 0.8), F3 (Lance alt_static_g 0.6), RULES (top >= 2.5 x stall).
++## The flown rows (the game's own controller) are tests/v70stallreview/run.sh.
++
++const L := preload("res://fps/v66/bfflight/loader.gd")
++const SF := preload("res://fps/v69/stallflight/stallflight.gd")
++const G19 := preload("res://fps/v70/g19fix/g19fix.gd")
++## id: [flown top, Shift top, stall]
++const WANT := {"sabre": [260.0, 300.0, 75.0], "longsword": [220.0, 250.0, 62.2], "banshee": [280.0, 320.0, 44.0], "space_banshee": [280.0, 320.0, 44.0],
++	"seraph": [260.0, 300.0, 73.5], "gigas": [220.0, 250.0, 62.2], "pelican": [160.0, 200.0, 50.0], "falcon": [120.0, 160.0, 40.0],
++	"hawk": [140.0, 180.0, 40.0], "vulture": [120.0, 120.0, 40.0], "lich": [122.0, 122.0, 34.5]}
++var fails := 0
++
++
++class Stub extends RefCounted:
++	var actor_id := ""
++
++
++func _ok(row: String, ok: bool, msg: String) -> void:
++	print("STALLREVIEW-%s: %s %s" % [row, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++## The stall speed stall flight lays for this craft (stallflight.travel's rule: own stall, the Drawbridge's dbstall50, else vref / sqrt(lift_g)).
++func stall_of(id: String, top: float) -> float:
++	var own := SF.own_stall_mps(id)
++	var db: float = load("res://fps/v70/dbstall50/dbstall50.gd").mps(id)
++	if db > 0.0:
++		own = db
++	if own > 0.0:
++		return own
++	SF._cid = id
++	var v := SF.val("vref_top_frac", 0.4) * top / sqrt(SF.FF.val("lift_g", 2.0))
++	SF._cid = ""
++	return v
++
++
++func _initialize() -> void:
++	print("STALLREVIEW switch on() = %s" % str(load("res://fps/v70/stallreview/stallreview.gd").on()))
++	for id in WANT:
++		var row := L.air(id)
++		var top := float(row.get("top", 0.0))
++		var bx := float(row.get("boost_x", 0.0))
++		var sh := top * bx if bx > 0.0 else top
++		var c := Stub.new()
++		c.actor_id = id
++		var flown := top * G19.top_x(c)
++		var st := stall_of(id, top)
++		var w: Array = WANT[id]
++		_ok("TOP-" + id, absf(flown - w[0]) < 0.05 and absf(sh - w[1]) < 0.05, "flown top %.1f (table %.1f x share %.2f), Shift top %.1f; want %.0f / %.0f" % [flown, top, G19.top_x(c), sh, w[0], w[1]])
++		_ok("STALL-" + id, absf(st - w[2]) < 0.1, "stall %.1f m/s (want %.1f)" % [st, w[2]])
++		_ok("RULES-" + id, flown >= 2.5 * st, "top / stall %.2f (>= 2.5)" % (flown / maxf(st, 0.1)))
++	for id in ["lich", "seraph", "gigas", "banshee"]:
++		_ok("F1F2-WING-" + id, absf(SF.val_for(id, "induced", 3.2) - 0.8) < 0.001, "induced %.2f (want 0.8, the healthy wing)" % SF.val_for(id, "induced", 3.2))
++	_ok("F2-MOTH", not SF.skips("banshee"), "the Moth skipped by stall flight: %s (want false)" % str(SF.skips("banshee")))
++	_ok("F3-LANCE", absf(SF.val_for("sabre", "alt_static_g", 0.9) - 0.6) < 0.001 and absf(SF.val_for("sabre", "thrust_static_g", 0.0) - 1.6) < 0.001, "Lance push %.2f g fading to %.2f g at 4 km (want 1.6 -> 0.6)" % [SF.val_for("sabre", "thrust_static_g", 0.0), SF.val_for("sabre", "alt_static_g", 0.9)])
++	_ok("KEEP-bombard-row", absf(SF.val_for("longsword", "induced", 3.2) - 3.2) < 0.001, "Bombard keeps its own wing (induced %.2f, not in Costa's F1)" % SF.val_for("longsword", "induced", 3.2))
++	print("STALLREVIEW: %s (%d row(s) failed)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70stallreview/g_stallreview.gd.uid b/tests/v70stallreview/g_stallreview.gd.uid
+new file mode 100644
+index 00000000..60ea29a2
+--- /dev/null
++++ b/tests/v70stallreview/g_stallreview.gd.uid
+@@ -0,0 +1 @@
++uid://0xx6u8ajim4h
+diff --git a/tests/v70stallreview/run.sh b/tests/v70stallreview/run.sh
+new file mode 100755
+index 00000000..cc4aa993
+--- /dev/null
++++ b/tests/v70stallreview/run.sh
+@@ -0,0 +1,25 @@
++#!/bin/bash
++# COSTA_CALLS_1215 STALLREVIEW rows: the static gauge ON (PASS) and red OFF (must FAIL), then the Drawbridge flown on the game's own
++# controller (tests/v69stallflight/stallflight.gd --table): ON it settles at Costa's 160 m/s, OFF at the old 0.9 x 225 = 202.
++# Needs data/v66/desert/height_2m.r16 (a stand-in is fine). Fiction: a video game.
++cd "$(dirname "$0")/../.."
++set -o pipefail   # X6 test honesty: the exit code is the verdict
++G=${GODOT:-godot}; bad=0
++for e in on off; do
++  REACH_STALLREVIEW_V70=$e "$G" --headless --path . --script res://tests/v70stallreview/g_stallreview.gd 2>&1 | grep -E "^STALLREVIEW"; rc=$?
++  if [ $e = on ] && [ $rc != 0 ]; then echo "X6 static gauge ON FAIL (rc $rc)"; bad=1; fi
++  if [ $e = off ] && [ $rc = 0 ]; then echo "X6 static gauge red PASSED (blind)"; bad=1; fi
++  for a in topspeed climb nostop dive; do
++    echo "-- $e drawbridge $a"
++    out=$(REACH_STALLREVIEW_V70=$e "$G" --headless --fixed-fps 60 --path . --script res://tests/v69stallflight/stallflight.gd -- --arm=$a --craft=drawbridge --table 2>&1 | grep -E "^\[|^STALLFLIGHT"); rc=$?
++    echo "$out"
++    if [ $rc != 0 ]; then echo "X6 flown $a $e FAIL (rc $rc)"; bad=1; fi
++    if [ $a = topspeed ]; then
++      v=$(echo "$out" | sed -n 's/.*TOP-CAP fastest \([0-9]*\) m\/s.*/\1/p')
++      if [ $e = on ] && { [ -z "$v" ] || [ "$v" -lt 152 ] || [ "$v" -gt 168 ]; }; then echo "X6 Drawbridge top $v not 160 +-5 %"; bad=1; fi
++      if [ $e = off ] && [ -n "$v" ] && [ "$v" -ge 152 ] && [ "$v" -le 168 ]; then echo "X6 red: switch off still flies 160 (blind)"; bad=1; fi
++    fi
++  done
++done
++echo "STALLREVIEW RUN $([ $bad = 0 ] && echo PASS || echo FAIL)"
++exit $bad
