@@ -1,0 +1,7 @@
+# Coordinator 20:00Z (PC data from Costa's G21b PLAY_JOLT log) for FLYINFOG + fly-in altitude jobs
+- STORM: none at fly-in. Clock starts at 0; wall comes from 10:05, arrives 13:00. So storm is NOT the fog (stormvol cleared).
+- FLY-IN: starts 15,600 m from the pad and 6,841 m up (world 7,000, box top 7,200) at 160 m/s. Base drop at 60.2 s, 1,600 m. data/v69/flyin.json: start_alt_mode "top", start_top_margin_m 200, start_dist_m 9000, pitch -20.
+  * BUG TO CHECK: 15.6 km start distance vs start_dist_m 9000 (why? map-corner clamp? map edge +-6000? spawn offset?). Fix or explain.
+  * The "-40 %" altitude cut applies to the 6,841 m: target ~4,105 m. start_alt_mode "top" derives height from the box top, so you need a data field (e.g. start_alt_frac 0.6 or start_alt_m) + gauge; report before/after heights.
+- FOG (suspect #1 confirmed by arithmetic): DESLIGHT is ON. fps/v66/desert/deslight.gd:126 sets exponential fog_density 0.00042 over the map's 0.00018. Godot exp fog = 1-exp(-density*dist): at 5 km 0.00042 -> 87.7 % fogged (map's own 0.00018 -> 59 %). VERIFY in the cloud rig, then decide the fix: fog distance matched to the streamed radius, and/or less fog for the fly-in approach (keep the DESLIGHT mood; readable base + terrain silhouette from 5 km: e.g. density scaled by altitude/speed, or a lower value while flying in). 
+- BAT SWITCHES all ON in his run: DESLIGHT_V66, DESFAR_V66, DESFARHIT_V66, FARGROUND_V66, FARSHELL_V68, FLYIN_V69, BASEDROP_V67. Far-terrain (DESFAR/FARGROUND/FARSHELL) pop-in = the "Minecraft chunks": check their radii vs flight speed.
