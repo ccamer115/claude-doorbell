@@ -27,7 +27,8 @@ Ending: the host quits from the Esc menu. Every friend gets "The host left the g
 
 ## Fallbacks (only if something breaks)
 - **NOFLYIN:** players start on the ground at the base instead of the dropship fly-in. Add `set "REACH_FLYIN_V69=off"` to the host bat and every join bat (same line on all PCs).
-- **PLAY_SAFE:** turns all new switches off. PLAY_SAFE_11273cdc_v7c.bat today is single-player only; a LAN pair (SAFE_HOST.bat + SAFE_JOIN.bat) still has to be cut on the PC. **Owed before the demo.**
+- **Safe mode for LAN (all new switches off): host runs SAFE_HOST.bat, every friend runs SAFE_JOIN.bat** (from CRV17C/QUEUE_NEXT/P5B_LANBATS/, in the same build folder). Never mix SAFE and normal bats in one game.
+- **Never use the single-player PLAY_SAFE bat for LAN:** it turns vehnet_v67 and survnet_v68 off, so friends load and walk but get no waves and no vehicles.
 - A single switch that misbehaves: its PLAY_SAFE off line (`REACH_<NAME>_V70=off`) goes into the host bat and every join bat, never just one side.
 
 ## Keys

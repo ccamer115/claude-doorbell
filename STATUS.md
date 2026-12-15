@@ -152,3 +152,4 @@
 07:21Z N4 6-player rehearsal script DONE, P5 demo runbook DONE, Q4 art-ready list DONE; P1 P2 P6 P8 Q2 Q3 claimed
 07:22Z WARNSCAN_40C DONE (7 test warnings from PC commits)
 07:27Z Q4 ART_READY_LIST corrected (058ae673): strike ON; LAN bats remainder noted
+07:43Z P5 runbook, P5B LAN SAFE bats, Q3 M4 items (seathelp ON), Q4, R2 morning page, R27 Q2 v7d FF3 bat, R3 stale rows, R4 C++ scout

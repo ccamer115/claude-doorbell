@@ -639,6 +639,10 @@ set "REACH_BLASTLOS_V70=off"
 set "REACH_LOGLEVEL_V70=off"
 rem FF3 O2/O5 (15 Dec): playerid, rings, pumpbudget, blastlos, loglevel, skinjob off (off = as before)
 set "REACH_SKINJOB_V70=off"
+rem V70 FARMARINE 15 Dec (Astra far Marine body past 60 m; off = the full rigid Marine body out to the card distance, as before)
+set "REACH_FARMARINE_V70=off"
+rem SPACETICK (14 Dec): off = parked ride-in Millipedes ticked again (the Jolt force errors come back)
+set "REACH_SPACETICK_V70=off"
 if "%~1"=="" (
   start "" "%~dp0ProjectReach.exe" --log-file "%~dp0play_last.log" res://fps/scenes/main.tscn
 ) else (

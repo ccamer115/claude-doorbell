@@ -1,0 +1,258 @@
+diff --git a/tests/v70cppscout/profsrv.gd b/tests/v70cppscout/profsrv.gd
+new file mode 100644
+index 00000000..eb969c1e
+--- /dev/null
++++ b/tests/v70cppscout/profsrv.gd
+@@ -0,0 +1,130 @@
++## R4 C++ SCOUT debugger server: listens on --port (6077), takes one game connection (godot --remote-debug tcp://127.0.0.1:<port>), answers
++## any break with "continue" (a script error must not stall the fight), keeps the script-function signatures and the profiler's accumulated
++## table ("servers:profile_total"), and writes --out (TSV: self_ms, total_ms, calls, function) sorted by self time. Counts per-frame script ms.
++##   godot --headless --script res://tests/v70cppscout/profsrv.gd -- --port=6077 --out=/tmp/prof.tsv
++## Measuring only. Fiction: a video game.
++extends SceneTree
++
++var port := 6077
++var out := "/tmp/prof.tsv"
++var srv := TCPServer.new()
++var peer: StreamPeerTCP = null
++var buf := PackedByteArray()
++var tid := 0
++var sigs := {}
++var total_got := false
++var frames := 0
++var script_s := 0.0
++var frame_s := 0.0
++var phys_s := 0.0
++var proc_s := 0.0
++var idle := 0
++var wait_s := 120.0   ## --wait=S: no game connection after S seconds = FAIL (the red: run without --remote-debug)
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		var s := String(a)
++		if s.begins_with("--port="): port = int(s.substr(7))
++		elif s.begins_with("--out="): out = s.substr(6)
++		elif s.begins_with("--wait="): wait_s = float(s.substr(7))
++	var e := srv.listen(port, "127.0.0.1")
++	print("PROFSRV listen %d -> %s" % [port, error_string(e)])
++	create_timer(wait_s).timeout.connect(func():
++		if peer == null:
++			print("PROFSRV FAIL no game connected in %.0f s" % wait_s)
++			quit(1))
++	create_timer(3600.0).timeout.connect(func(): print("PROFSRV FAIL watchdog"); quit(3))
++
++
++func _process(_dt: float) -> bool:
++	if peer == null:
++		if srv.is_connection_available():
++			peer = srv.take_connection()
++			peer.set_no_delay(true)
++			print("PROFSRV game connected")
++		return false
++	peer.poll()
++	var st := peer.get_status()
++	var avail := peer.get_available_bytes()
++	if avail > 0:
++		var r := peer.get_data(avail)
++		buf.append_array(r[1])
++		idle = 0
++	elif st != StreamPeerTCP.STATUS_CONNECTED:
++		idle += 1
++		if idle > 30:
++			_write()
++			quit(0 if total_got else 1)
++	while buf.size() >= 4:
++		var sz := buf.decode_u32(0)
++		if buf.size() < 4 + sz:
++			break
++		var msg = bytes_to_var(buf.slice(4, 4 + sz))
++		buf = buf.slice(4 + sz)
++		_on_msg(msg)
++	return false
++
++
++func _send(m: String, data: Array) -> void:
++	var b := var_to_bytes([m, tid, data])
++	var hdr := PackedByteArray()
++	hdr.resize(4)
++	hdr.encode_u32(0, b.size())
++	peer.put_data(hdr + b)
++
++
++func _on_msg(msg) -> void:
++	if not (msg is Array) or (msg as Array).size() < 3:
++		return
++	var name := String(msg[0])
++	tid = int(msg[1])
++	var data: Array = msg[2]
++	match name:
++		"debug_enter":
++			_send("continue", [])
++		"servers:function_signature":
++			sigs[int(data[1])] = String(data[0])
++		"servers:profile_frame":
++			_frame(data, false)
++		"servers:profile_total":
++			_frame(data, true)
++
++
++## ServersProfilerFrame.serialize(): frame_number, frame_time, process_time, physics_time, physics_frame_time, script_time,
++## servers.size(), per server (name, 2*nfuncs, name/time pairs), then 5*nfuncs, per function (sig_id, call_count, self, total, internal).
++func _frame(a: Array, final: bool) -> void:
++	var i := 0
++	i += 1
++	var ft := float(a[1]); var pt := float(a[2]); var ph := float(a[3])
++	var sct := float(a[5])
++	i = 6
++	var ns := int(a[i]); i += 1
++	for k in ns:
++		i += 1
++		var nf := int(a[i]); i += 1
++		i += nf
++	var nfun := int(a[i]) / 5; i += 1
++	if not final:
++		frames += 1
++		frame_s += ft; proc_s += pt; phys_s += ph; script_s += sct
++		return
++	total_got = true
++	var rows: Array = []
++	for k in nfun:
++		var sid := int(a[i]); var calls := int(a[i + 1]); var self_t := float(a[i + 2]); var tot := float(a[i + 3])
++		i += 5
++		rows.append([self_t, tot, calls, String(sigs.get(sid, "sig%d" % sid))])
++	rows.sort_custom(func(x, y): return x[0] > y[0])
++	var f := FileAccess.open(out, FileAccess.WRITE)
++	f.store_line("# frames %d  frame_ms_avg %.3f  process_ms_avg %.3f  physics_ms_avg %.3f  script_ms_avg(top funcs self) %.3f" % [frames, 1000.0 * frame_s / maxi(frames, 1), 1000.0 * proc_s / maxi(frames, 1), 1000.0 * phys_s / maxi(frames, 1), 1000.0 * script_s / maxi(frames, 1)])
++	f.store_line("self_ms\ttotal_ms\tcalls\tfunction")
++	for r in rows:
++		f.store_line("%.3f\t%.3f\t%d\t%s" % [1000.0 * float(r[0]), 1000.0 * float(r[1]), int(r[2]), r[3]])
++	f.close()
++	print("PROFSRV PASS total table %d functions, %d frames -> %s" % [rows.size(), frames, out])
++
++
++func _write() -> void:
++	if not total_got:
++		print("PROFSRV FAIL no profile_total (frames %d, sigs %d)" % [frames, sigs.size()])
+diff --git a/tests/v70cppscout/scout.gd b/tests/v70cppscout/scout.gd
+new file mode 100644
+index 00000000..23cea811
+--- /dev/null
++++ b/tests/v70cppscout/scout.gd
+@@ -0,0 +1,116 @@
++## R4 C++ SCOUT (refill 28): one seeded desert fight like tests/v70replay/replay_rec.gd (des_skirmish layout, real director, real C++ brains
++## when the library loads) with --n soldiers (default 200), headless at --fixed-fps 60. No per-tick hashing (the recorder's own cost stays out).
++## After --warm seconds it turns on Godot's script profiler through the remote debugger (EngineDebugger "servers" profiler, which carries the
++## GDScript function table) for --secs seconds, then turns it off: the debugger server (tests/v70cppscout/profsrv.gd) gets the accumulated
++## per-function self/total time and call counts. It also prints the director's own per-system timers (the ones perfmon_v70 shows) over the window.
++##   godot --headless --fixed-fps 60 --remote-debug tcp://127.0.0.1:6077 --path . --script res://tests/v70cppscout/scout.gd -- --n=200 --warm=10 --secs=60
++## Measuring only, cloud CPU: shares are a proxy, the PC gives the real ms. Fiction: a video game.
++extends SceneTree
++
++const Host := preload("res://fps/v66/desert/desert_host.gd")
++const Dir := preload("res://fps/merge02/director.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++
++var n := 200
++var secs := 60.0
++var warm := 10.0
++var close_m := 140.0
++var far_q := 2
++var d: Node3D
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		var s := String(a)
++		if s.begins_with("--n="): n = int(s.substr(4))
++		elif s.begins_with("--secs="): secs = float(s.substr(7))
++		elif s.begins_with("--warm="): warm = float(s.substr(7))
++		elif s.begins_with("--close="): close_m = float(s.substr(8))
++	seed(2)
++	create_timer(3000.0).timeout.connect(func(): print("SCOUT FAIL watchdog"); quit(3))
++	_run.call_deferred()
++
++
++func _p(pois: Dictionary, k: String) -> Vector3:
++	var v = pois.get(k, Vector3.ZERO)
++	if v is Vector3:
++		return v
++	return Vector3(float(v[0]), float(v[1]) if v.size() > 2 else 0.0, float(v[v.size() - 1]))
++
++
++func _timers() -> Dictionary:
++	var o := {}
++	for k in ["t_squads_us", "t_soldiers_us", "t_relax_us", "t_bolts_us", "step_us_sum"]:
++		o[k] = float((d.stats as Dictionary).get(k, 0))
++	return o
++
++
++func _run() -> void:
++	var host := Host.new()
++	root.add_child(host)
++	d = Dir.new()
++	host.add_child(d)
++	d.setup(host)
++	for i in 3:
++		await physics_frame
++	d.ensure_nav()
++	var pois: Dictionary = Terrain.pois()
++	var fb := _p(pois, "firebase_anvil")
++	var ki := fb + Vector3(close_m, 0, 0)
++	var squads := maxi(2, int(ceil(n / 6.0)))
++	var made := 0
++	for q in squads:
++		var unsc := q % 2 == 0
++		var start := fb if unsc else ki
++		var goal := ki if unsc else fb
++		if q >= squads - far_q:
++			start = _p(pois, "pelican_wreck") + Vector3(0, 0, 30.0 * float(q % 2))
++			goal = _p(pois, "relic_alpha")
++		var off := Vector3(float(floori(q / 2.0)) * 18.0 - 30.0, 0, (12.0 if unsc else -12.0))
++		var sid := ("u%d" if unsc else "c%d") % q
++		for k in 6:
++			if made >= n:
++				break
++			var t: String = "unsc_marine" if unsc else (["cov_elite", "cov_grunt", "cov_jackal", "cov_grunt", "cov_jackal", "cov_grunt"][k])
++			var gun: String = "assault_rifle" if unsc else ("plasma_rifle" if t != "cov_jackal" else "carbine")
++			var p: Vector3 = start + off + Vector3((k % 3) * 2.5, 0, floori(k / 3.0) * 2.5)
++			p.y = Terrain.height_at(p.x, p.z) + 0.05
++			var s = d.spawn(t, gun, p, 0.0, sid, k == 0)
++			if s != null:
++				made += 1
++				if unsc:
++					s.brain.post = goal + off + Vector3((k % 3) * 2.5, 0, floori(k / 3.0) * 2.5)
++		if d.squads.has(sid):
++			d.squads[sid].goal = goal + off
++	for i in int(warm * 60.0):
++		await physics_frame
++	var t0 := _timers()
++	var alive0 := _alive()
++	var w0 := Time.get_ticks_usec()
++	var dbg := EngineDebugger.is_active()
++	if dbg:
++		EngineDebugger.profiler_enable("servers", true, [400, false])
++	var ticks := int(secs * 60.0)
++	for i in ticks:
++		await physics_frame
++	if dbg:
++		EngineDebugger.profiler_enable("servers", false)
++	var wall_ms := float(Time.get_ticks_usec() - w0) / 1000.0
++	var t1 := _timers()
++	var parts := PackedStringArray()
++	for k in t1:
++		parts.append("%s=%.3f" % [String(k).trim_prefix("t_").trim_suffix("_us"), (t1[k] - t0[k]) / 1000.0 / ticks])
++	print("SCOUT n=%d spawned=%d alive=%d->%d ticks=%d wall_ms_per_tick=%.3f debugger=%s kills=%d shots=%d" % [n, made, alive0, _alive(), ticks, wall_ms / ticks, dbg, int(d.stats.kills), int(d.stats.shots)])
++	print("SCOUT director ms/tick " + " ".join(parts))
++	for i in 30:
++		await process_frame
++	print("SCOUT PASS done")
++	quit(0)
++
++
++func _alive() -> int:
++	var c := 0
++	for s in d.soldiers:
++		if is_instance_valid(s) and bool(s.alive):
++			c += 1
++	return c

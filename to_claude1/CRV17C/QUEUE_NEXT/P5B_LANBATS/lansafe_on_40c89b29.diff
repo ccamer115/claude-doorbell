@@ -1,0 +1,180 @@
+diff --git a/tests/v70lansafe/ls_pair.sh b/tests/v70lansafe/ls_pair.sh
+new file mode 100755
+index 00000000..50703323
+--- /dev/null
++++ b/tests/v70lansafe/ls_pair.sh
+@@ -0,0 +1,40 @@
++#!/usr/bin/env bash
++# ls_pair.sh <label> <port> <bat> [KEY=VAL ...]: the J60 lobby pair (tests/v70joiner60) with the REACH_* lines of <bat> (SAFE_JOIN.bat) on both sides instead of SURVIVAL_JOIN.bat (P5B LANSAFE); extra KEY=VAL go to both. Logs logs/<label>_host.txt, _join.txt
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; bat="$3"; shift 3
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < "$bat"
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70joiner60/j60_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "J60 host ready" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  if [ "${J60_WINDOWED:-0}" = "1" ]; then   # a windowed joiner (Xvfb + Mesa llvmpipe, GL compatibility): the load screen path a player sees, plus JPEGs; frame ms = software GPU, not a PC number
++    export J60_SHOTS="$PWD/logs/${label}_shots"
++    exec timeout 1600 xvfb-run -a -s "-screen 0 1280x720x24" "$G" --rendering-method gl_compatibility --rendering-driver opengl3 --path . --script res://tests/v70joiner60/j60_pair.gd
++  fi
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70joiner60/j60_pair.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp $jp
++grep -h "^J60 " "logs/${label}_host.txt" "logs/${label}_join.txt"
++# LS-CORE (P5B): the joiner runs the LAN survival game (vehicles + survival mirrored). A single-player PLAY_SAFE copy turns both off: the red.
++jf="logs/${label}_join.txt"
++if grep -q "^VEHNET on: join" "$jf" && grep -q "^SURVNET join: vehicle table" "$jf"; then
++  echo "LS LS-CORE PASS: joiner $(grep -m1 '^VEHNET on: join' "$jf" | cut -c1-60); $(grep -m1 '^SURVNET join: vehicle table' "$jf" | cut -c1-60)"
++else
++  echo "LS LS-CORE FAIL: joiner has no vehicle/survival mirror (VEHNET on: join $(grep -c '^VEHNET on: join' "$jf"), SURVNET vehicle table $(grep -c '^SURVNET join: vehicle table' "$jf")): the LAN core is off"
++fi | tee -a "$jf"
++# verdict: LS-CORE + the joiner's load/spawn rows (J60-HOST/HITCH frame rows are reported, not judged: cloud CPU, and two pairs may share it)
++o=$(grep -h "^LS \|^J60 J60-LOAD\|^J60 J60-SPAWN\|^J60 watchdog" "$jf")
++if echo "$o" | grep -q "FAIL\|watchdog"; then exit 1; fi
++if ! echo "$o" | grep -q "LS-CORE PASS"; then exit 3; fi
++exit 0
+diff --git a/tools/v70/lansafe/lansafe.py b/tools/v70/lansafe/lansafe.py
+new file mode 100644
+index 00000000..592e46e4
+--- /dev/null
++++ b/tools/v70/lansafe/lansafe.py
+@@ -0,0 +1,128 @@
++#!/usr/bin/env python3
++"""V70 LANSAFE (P5B, Claude2 cloud 15 Dec 2026; P5 demo runbook gap "a LAN pair SAFE_HOST.bat + SAFE_JOIN.bat still has to be cut"). Fiction: a video game.
++The single-player PLAY_SAFE bat turns every new switch off. A LAN pair cannot simply copy it: it also turns off the LAN core
++(vehnet_v67 = vehicles over the net, survnet_v68 = the survival run over the net), so joiners would see no waves and no vehicles.
++This writes SAFE_HOST.bat / SAFE_JOIN.bat as:
++  the LAN launcher from the one build list (tools/v70/batenv/play_env.json, batenv.write: same game env on every machine, the role lines,
++  the joiner's find-the-host script)  +  every REACH_* set line of the given PLAY_SAFE bat, in its order (last one wins, as cmd does),
++  EXCEPT the role keys (REACH_NET_V67, REACH_NET_NAME_V67: host/join) and the LAN core (KEEP_ON below), which stay as the list has them.
++  python3 -I lansafe.py write <PLAY_SAFE.bat> <out dir>     writes SAFE_HOST.bat and SAFE_JOIN.bat (CRLF)
++  python3 -I lansafe.py check <SAFE_HOST.bat> <SAFE_JOIN.bat> [<PLAY_SAFE.bat>]
++        RED (exit 1) when: the two differ in any REACH_* setting outside the role keys (batenv pair), a LAN core switch is off,
++        a role key is wrong, or (given the PLAY_SAFE bat) any of its off lines outside KEEP_ON is missing from either bat.
++  python3 -I lansafe.py selftest                            reds seen failing
++"""
++import os, re, sys, tempfile
++HERE = os.path.dirname(os.path.abspath(__file__))
++sys.path.insert(0, os.path.join(HERE, "..", "batenv"))
++import batenv as B
++
++KEEP_ON = {   # off here = the LAN survival game itself breaks (not a feature to fall back from)
++    "REACH_VEHNET_V67": "vehicles over the net (the joiner sees and boards the host's vehicles)",
++    "REACH_SURVNET_V68": "the survival run over the net (waves, Firebase Command, points on the joiner); needs vehnet",
++}
++HEAD = {
++    "host": "rem PLAY_SAFE, LAN HOST: every new switch off (as the single-player PLAY_SAFE bat), LAN core kept on. Friends run SAFE_JOIN.bat (same build). Fiction: a video game.",
++    "join": "rem PLAY_SAFE, LAN JOIN: every new switch off (as the single-player PLAY_SAFE bat), LAN core kept on. Use only with a host on SAFE_HOST.bat. Fiction: a video game.",
++}
++
++
++def overlay(playsafe, lst):
++    keys = B.role_keys(lst)
++    out = []
++    for ln in open(playsafe, encoding="utf-8", errors="replace").read().splitlines():
++        m = B.SET.match(ln)
++        if not m:
++            continue
++        k = m.group(1).upper()
++        if k in keys or k in KEEP_ON:
++            continue
++        out.append('set "%s=%s"' % (k, m.group(2)))
++    return out
++
++
++def write(playsafe, outdir):
++    lst = B.load()
++    ov = overlay(playsafe, lst)
++    src = os.path.basename(playsafe)
++    for role, name in (("host", "SAFE_HOST.bat"), ("join", "SAFE_JOIN.bat")):
++        r = dict(lst["roles"][role])
++        r["head"] = [HEAD[role]]
++        r["exe"] = r["exe"].replace("survival_host.log", "safe_host.log").replace("survival_join.log", "safe_join.log")
++        r["env"] = list(r.get("env", []))
++        lst2 = dict(lst)
++        lst2["roles"] = dict(lst["roles"])
++        # the PLAY_SAFE block goes after the role lines, before the joiner's script
++        r["script"] = ["rem V70 LANSAFE: written by tools/v70/lansafe/lansafe.py from %s (%d lines; LAN core kept on: %s)" % (src, len(ov), ", ".join(sorted(KEEP_ON)))] + ov + list(r.get("script", []))
++        lst2["roles"][role] = r
++        B.write(role, os.path.join(outdir, name), lst2)
++    return len(ov)
++
++
++def check(host, join, playsafe=None, quiet=False):
++    bad = []
++    h, j = B.bat_env(host), B.bat_env(join)
++    lst = B.load()
++    keys = B.role_keys(lst)
++    for k in sorted((set(h) | set(j)) - keys):
++        if h.get(k) != j.get(k):
++            bad.append("PAIR %s host %s join %s" % (k, h.get(k), j.get(k)))
++    for k in KEEP_ON:
++        for nm, e in (("host", h), ("join", j)):
++            if e.get(k, "").lower() in ("off", "0", "false"):
++                bad.append("CORE %s is off in %s (%s)" % (k, nm, KEEP_ON[k]))
++    if h.get("REACH_NET_V67") != "host":
++        bad.append("ROLE host bat REACH_NET_V67=%s" % h.get("REACH_NET_V67"))
++    if j.get("REACH_NET_V67") != "join":
++        bad.append("ROLE join bat REACH_NET_V67=%s" % j.get("REACH_NET_V67"))
++    if playsafe:
++        ps = B.bat_env(playsafe)
++        for k, v in ps.items():
++            if k in keys or k in KEEP_ON or v.lower() != "off":
++                continue
++            for nm, e in (("host", h), ("join", j)):
++                if e.get(k) != "off":
++                    bad.append("SAFE %s off in %s but %s in %s" % (k, os.path.basename(playsafe), e.get(k), nm))
++    if not quiet:
++        for b in bad:
++            print("LANSAFE RED " + b)
++        print("LANSAFE RESULT %s (%d settings each, %d problems)" % ("GREEN" if not bad else "RED", len(h), len(bad)))
++    off = os.environ.get("REACH_LANSAFE_V70", "").strip().lower() == "off"
++    return 0 if (not bad or off) else 1
++
++
++def selftest():
++    d = tempfile.mkdtemp()
++    ps = os.path.join(d, "PLAY_SAFE_t.bat")
++    open(ps, "w", newline="\r\n").write('@echo off\nset "REACH_FOO_V70=off"\nset "REACH_VEHNET_V67=off"\nset "REACH_NET_V67=off"\n')
++    write(ps, d)
++    H, J = os.path.join(d, "SAFE_HOST.bat"), os.path.join(d, "SAFE_JOIN.bat")
++    ok = []
++    ok.append(("written pair GREEN", check(H, J, ps, quiet=True) == 0))
++    t = open(J).read().replace('set "REACH_FOO_V70=off"', 'set "REACH_FOO_V70=on"')
++    J2 = os.path.join(d, "J2.bat"); open(J2, "w", newline="").write(t)
++    ok.append(("one side differs -> RED", check(H, J2, ps, quiet=True) == 1))
++    t = open(H).read().replace('set "REACH_FOO_V70=off"', 'set "REACH_FOO_V70=off"\nset "REACH_VEHNET_V67=off"')
++    t2 = open(J).read().replace('set "REACH_FOO_V70=off"', 'set "REACH_FOO_V70=off"\nset "REACH_VEHNET_V67=off"')
++    H3, J3 = os.path.join(d, "H3.bat"), os.path.join(d, "J3.bat")
++    open(H3, "w", newline="").write(t); open(J3, "w", newline="").write(t2)
++    ok.append(("LAN core off in both -> RED", check(H3, J3, ps, quiet=True) == 1))
++    t = open(H).read().replace('set "REACH_FOO_V70=off"\n', ''); t2 = open(J).read().replace('set "REACH_FOO_V70=off"\n', '')
++    H4, J4 = os.path.join(d, "H4.bat"), os.path.join(d, "J4.bat")
++    open(H4, "w", newline="").write(t); open(J4, "w", newline="").write(t2)
++    ok.append(("a PLAY_SAFE off line missing -> RED", check(H4, J4, ps, quiet=True) == 1))
++    ok.append(("role kept (host bat REACH_NET_V67=host)", B.bat_env(H).get("REACH_NET_V67") == "host"))
++    for n, v in ok:
++        print("LANSAFE SELFTEST %s %s" % ("PASS" if v else "FAIL", n))
++    return 0 if all(v for _, v in ok) else 1
++
++
++if __name__ == "__main__":
++    a = sys.argv[1:]
++    if a[:1] == ["write"] and len(a) == 3:
++        n = write(a[1], a[2]); print("LANSAFE wrote SAFE_HOST.bat + SAFE_JOIN.bat (%d PLAY_SAFE lines each)" % n); sys.exit(0)
++    if a[:1] == ["check"] and len(a) in (3, 4):
++        sys.exit(check(a[1], a[2], a[3] if len(a) == 4 else None))
++    if a[:1] == ["selftest"]:
++        sys.exit(selftest())
++    print(__doc__); sys.exit(2)
