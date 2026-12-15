@@ -164,3 +164,4 @@
 08:36Z U6_ENVREAD ghoststep/ghostshake/survcapdata read env once + envonce gate
 08:39Z O1 rebased on v7d (940291bf, bat b54b37b5)
 08:42Z V4 COSTA_WAITING_1215.md (20 rows, star picks)
+08:46Z W10_ALREADY_LANDED.md: most of W10 + W4-W6 already ON in v7d
