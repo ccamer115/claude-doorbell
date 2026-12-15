@@ -157,3 +157,4 @@
 08:06Z R6 soldier cap 200 proxy, RED40C norev/swdoc reds cleared, S3 walkin perfload
 08:09Z v7d CUT on PC main 40c89b29: diff 76c7ad88 (258 files, 27 items), bat f4727b09, gates GREEN, golden 6/6 SAME
 08:12Z R5 G22_PASS_CRITERIA.md (153b67c9): 27 PC row tables (K4 0-13 + v7d 14-26)
+08:17Z P1 v7d re-score 87/190 (+1 savehard); O1/J5/J7 not in v7d; 6 v7e findings (HIGH beacon 169.254/IPv6)
