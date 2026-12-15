@@ -179,3 +179,4 @@
 09:33Z N29 onevel, S4 MF PC rows, U4 crashsym, V6 regnet, W9 killwarm
 09:38Z Z_PERCEPTION verdict: no C++ perceive_gather (not bit-exact and fast); reach_sight 1.2 linux .so
 09:46Z Z_DRAWPASS crowdpass_v70 ON (draw work -26%, same output 600/600)
+09:49Z AA2 cold-load sweep: no real cold first-use in cloud; PC row C-COLD

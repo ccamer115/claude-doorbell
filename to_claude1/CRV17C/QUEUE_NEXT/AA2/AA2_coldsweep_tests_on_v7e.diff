@@ -1,0 +1,160 @@
+diff --git a/tests/v70coldload/PC_ROW_COLD.bat b/tests/v70coldload/PC_ROW_COLD.bat
+new file mode 100644
+index 00000000..2b71614e
+--- /dev/null
++++ b/tests/v70coldload/PC_ROW_COLD.bat
+@@ -0,0 +1,18 @@
++@echo off
++rem AA2 PC row C-COLD: cold first-use loads after the real load screen (refill 35, generalises S5). Quiet PC, windowed, nothing else running.
++rem   set GODOT=path\to\Godot_v4.7.2.exe   then   tests\v70coldload\PC_ROW_COLD.bat
++rem Run from the game folder (v7e applied, real art). One windowed survival boot; it waits for the load screen to lift (cap 300 s), then loads
++rem every resource path named in fps\ code or data\ JSON (plus every WFX-01 package) that is still NOT cached, one at a time, timed.
++rem Read: the COLD lines (load over 20 ms or file over 2 MB) and the COLDSWEEP summary. Survival-relevant COLD lines (craft, vehicle, weapon, FX)
++rem go into a preload list (killwarm pattern, switch coldwarm_v70); res://client\ and fps\board / builder / v58 split / ground_v58 are
++rem legacy (not loaded by the desert survival). Red: tests\v70coldload\PC_ROW_COLD.bat red  (--nowarm: skips the stages, more lines must show).
++rem Result: logs\COLD_ROW\SUMMARY.txt + cold_sweep.tsv (every timed load). Fiction: a video game.
++if "%GODOT%"=="" (echo set GODOT=path\to\godot.exe first & exit /b 1)
++set OUT=logs\COLD_ROW
++if not exist %OUT% mkdir %OUT%
++set ARM=
++if /I "%1"=="red" set ARM=--nowarm
++"%GODOT%" --path . --script res://tests/v70coldload/cold_sweep.gd -- --out=%CD%\%OUT%\cold_sweep%1.tsv %ARM% > %OUT%\run%1.txt 2>&1
++powershell -NoProfile -Command "Select-String -Path %OUT%\run%1.txt -Pattern ^COLD | ForEach-Object { $_.Line }" > %OUT%\SUMMARY%1.txt
++type %OUT%\SUMMARY%1.txt
++exit /b 0
+diff --git a/tests/v70coldload/cold_sweep.gd b/tests/v70coldload/cold_sweep.gd
+new file mode 100644
+index 00000000..41af636b
+--- /dev/null
++++ b/tests/v70coldload/cold_sweep.gd
+@@ -0,0 +1,130 @@
++extends SceneTree
++## AA2 COLD-LOAD SWEEP (refill 35, Claude2 cloud, 15 Dec 2026; generalises S5's 1.03 s pelican77 first-use load). Fiction: a video game. Test-only.
++## Boots the desert survival game (fps/scenes/main.tscn, play env) past its load screen: headless has no load screen, so the game's own preload is
++## pumped the way desload does (as tests/v70w9/kill_frames.gd --gauge). Then every resource path written in fps/ code or data/ JSON (scenes, glb,
++## tres, shaders, sounds, textures) that exists and is NOT yet in the cache is loaded once, in a fixed order (largest file first), and timed:
++## that time is what the game would pay in-line on that path's first use (its uncached dependencies included).
++##   PC (quiet PC, real art):  godot --path . --script res://tests/v70coldload/cold_sweep.gd -- --out=user://cold_sweep.tsv
++##   cloud proxy:              godot --headless --path . --script res://tests/v70coldload/cold_sweep.gd -- --out=/tmp/cold.tsv
++## Prints   COLD <ms> <bytes> <path> for every load over --ms (20) or file over --mb (2) MB, then
++##          COLDSWEEP paths N cached_after_boot C cold_loaded L over_ms K over_mb M worst W ms (<path>)
++## Windowed (PC) it waits for the real load screen to lift (DesLoadV66 gone, or firstshot done, cap --wait s); headless it pumps the
++##   preload and firstshot stages itself. Headless cloud caveat: wfxwarm only warms packages of vehicles whose models (glb) have muzzle nodes,
++##   so in a cloud tree without art the WFX-01 packages show as cold (artifact); the PC row is the real list.
++## Red control: --nowarm skips the load-screen stages (headless): the warmed files must show up cold (seen: preload paths, killwarm list).
++## No timing verdict (Rule 12: the PC row reads the real numbers).
++const G := preload("res://tests/golden/golden_lib.gd")
++const RI := preload("res://tools/realinput/ri.gd")
++var game: Node3D
++var keep: Array = []
++
++
++func _initialize() -> void:
++	for k in ["REACH_DESERTGAME_V66", "REACH_AIRDMG_V66", "REACH_SURVIVAL_V67"]:
++		if OS.get_environment(k) == "": OS.set_environment(k, "on")
++	for k in ["REACH_DROPIN_V67", "REACH_BASEDROP_V67", "REACH_FLYIN_V69"]:
++		if OS.get_environment(k) == "": OS.set_environment(k, "off")
++	G.watchdog(self, "aa2_cold_sweep", 1500.0)
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	_run.call_deferred()
++
++
++func _scan(dir: String, exts: Array, re: RegEx, out: Dictionary) -> void:
++	var stack: Array = [dir]
++	while not stack.is_empty():
++		var d: String = stack.pop_back()
++		for sub in DirAccess.get_directories_at(d):
++			stack.append(d + "/" + sub)
++		for f in DirAccess.get_files_at(d):
++			if exts.has(f.get_extension()):
++				if FileAccess.get_size(d + "/" + f) > 3000000:   # the big bakes (props, floors) are data, not resource lists
++					continue
++				for m in re.search_all(FileAccess.get_file_as_string(d + "/" + f)):
++					out[m.get_string()] = true
++
++
++func _paths() -> Array:
++	var out := {}
++	var re := RegEx.create_from_string("res://[A-Za-z0-9_./ -]+\\.(tscn|scn|glb|tres|res|gdshader|png|wav|ogg)")
++	_scan("res://fps", ["gd"], re, out)
++	_scan("res://data", ["json"], re, out)
++	for pk in DirAccess.get_directories_at("res://wfx01"):   # the WFX-01 vehicle-gun packages: their scene path is built from the package id ("res://wfx01/%s/effect.tscn"), so no file names it
++		if FileAccess.file_exists("res://wfx01/%s/effect.tscn" % pk):
++			out["res://wfx01/%s/effect.tscn" % pk] = true
++	var rows: Array = []
++	for p in out.keys():
++		if ResourceLoader.exists(p):
++			var sz := FileAccess.get_size(p) if FileAccess.file_exists(p) else 0
++			rows.append([sz, String(p)])
++	rows.sort_custom(func(a, b): return a[0] > b[0] or (a[0] == b[0] and a[1] < b[1]))
++	return rows
++
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	await RI.tap(self, KEY_ESCAPE, 4)
++	await RI.frames(self, 120)
++	var FS = load("res://fps/v67/firstshot/firstshot.gd")
++	var PRE = load("res://fps/v66/preload/preload.gd")
++	if "--nowarm" in OS.get_cmdline_user_args():
++		print("COLDSWEEP control nowarm: load-screen stages skipped")
++	elif DisplayServer.get_name() == "headless":   # no load screen headless: pump the game's own preload and first-shot warm as desload does
++		var tp := Time.get_ticks_msec()
++		while not PRE.pump(game) and Time.get_ticks_msec() - tp < 120000:
++			await process_frame
++		tp = Time.get_ticks_msec()
++		while not FS.pump(game) and Time.get_ticks_msec() - tp < 180000:
++			await process_frame
++		print("COLDSWEEP preload pumped: %s; firstshot done %s" % [str(PRE.stats), str(FS.done)])
++	else:   # windowed: the real load screen runs every stage; wait for it to lift
++		var tw := Time.get_ticks_msec()
++		var cap := int(float(G.arg("--wait", "300")) * 1000.0)
++		while Time.get_ticks_msec() - tw < cap and (game.find_child("DesLoadV66", true, false) != null or not FS.done):
++			await process_frame
++		print("COLDSWEEP load screen lifted after %.1f s; firstshot done %s; preload %s" % [(Time.get_ticks_msec() - tw) / 1000.0, str(FS.done), str(PRE.stats)])
++	await RI.frames(self, 30)
++	var lim_ms := float(G.arg("--ms", "20"))
++	var lim_b := int(float(G.arg("--mb", "2")) * 1000000.0)
++	var rows := _paths()
++	var cached := 0
++	var loaded := 0
++	var over_ms := 0
++	var over_b := 0
++	var worst := 0.0
++	var worst_p := ""
++	var tsv := PackedStringArray(["ms\tbytes\tpath"])
++	for r in rows:
++		var p: String = r[1]
++		if ResourceLoader.has_cached(p):
++			cached += 1
++			continue
++		var t0 := Time.get_ticks_usec()
++		var res = load(p)
++		var dt := (Time.get_ticks_usec() - t0) / 1000.0
++		if res == null:
++			continue
++		keep.append(res)
++		loaded += 1
++		tsv.append("%.2f\t%d\t%s" % [dt, int(r[0]), p])
++		if dt > lim_ms or int(r[0]) > lim_b:
++			print("COLD %.1f %d %s" % [dt, int(r[0]), p])
++			if dt > lim_ms:
++				over_ms += 1
++			if int(r[0]) > lim_b:
++				over_b += 1
++		if dt > worst:
++			worst = dt
++			worst_p = p
++		if loaded % 8 == 0:
++			await process_frame
++	var out := G.arg("--out", "")
++	if out != "":
++		var f := FileAccess.open(out, FileAccess.WRITE)
++		if f != null:
++			f.store_string("\n".join(tsv) + "\n")
++	print("COLDSWEEP paths %d cached_after_boot %d cold_loaded %d over_ms %d over_mb %d worst %.1f ms (%s)" % [rows.size(), cached, loaded, over_ms, over_b, worst, worst_p])
++	print("COLDSWEEP DONE")
++	quit(0)
++
