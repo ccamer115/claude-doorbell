@@ -1,0 +1,144 @@
+diff --git a/fps/soldier_draw/soldier_hits.gd b/fps/soldier_draw/soldier_hits.gd
+index 9db61f04..c4bc3026 100644
+--- a/fps/soldier_draw/soldier_hits.gd
++++ b/fps/soldier_draw/soldier_hits.gd
+@@ -80,6 +80,7 @@ static var _g_frame := -1
+ static var _g_cells: Dictionary = {}
+ static var _g_n := -1        ## LONGRAY: list size when the grid was built (a soldier registered since then forces a rebuild on the long path)
+ const LongRay := preload("res://fps/v70/longray/longray.gd")
++const BoltGridV70 := preload("res://fps/v70/boltgrid/boltgrid.gd")   # V70 BOLTGRID: the grid built natively (same cells, same order)
+ 
+ 
+ static func _grid_build() -> void:
+@@ -87,8 +88,12 @@ static func _grid_build() -> void:
+ 	if f == _g_frame:
+ 		return
+ 	_g_frame = f
+-	_g_cells.clear()
+ 	_g_n = _soldiers.size()
++	if BoltGridV70.live():   # V70 BOLTGRID (boltgrid_v70): one native pass; drops freed soldiers from _soldiers in place as below
++		_g_cells.clear()
++		BoltGridV70.hits().build_hits(_soldiers, CELL)
++		return
++	_g_cells.clear()
+ 	var i := 0
+ 	while i < _soldiers.size():
+ 		var s = _soldiers[i]
+@@ -113,6 +118,8 @@ static func _candidates(a: Vector3, b: Vector3) -> Array:
+ 		return _soldiers
+ 	_grid_build()
+ 	var r := REACH + MOVE_MARGIN
++	if BoltGridV70.live():   # V70 BOLTGRID: the same cells x then z, the same soldiers in the same order
++		return BoltGridV70.hits().box(a, b, r)
+ 	var x0 := floori((minf(a.x, b.x) - r) / CELL)
+ 	var x1 := floori((maxf(a.x, b.x) + r) / CELL)
+ 	var z0 := floori((minf(a.z, b.z) - r) / CELL)
+@@ -139,11 +146,14 @@ static func _corridor(a: Vector3, b: Vector3) -> Array:
+ 	var lim := REACH + MOVE_MARGIN + CELL * 0.70711
+ 	var lim2 := lim * lim
+ 	var out: Array = []
+-	for k in _g_cells:
+-		var c := Vector2((float(k.x) + 0.5) * CELL, (float(k.y) + 0.5) * CELL)
+-		var t := clampf((c - a2).dot(d2) / l2, 0.0, 1.0) if l2 > 0.0 else 0.0
+-		if (a2 + d2 * t).distance_squared_to(c) <= lim2:
+-			out.append_array(_g_cells[k])
++	if BoltGridV70.live():   # V70 BOLTGRID: the same cells in the same (first-met) order, the same float steps
++		out = BoltGridV70.hits().corridor(a, b, lim)
++	else:
++		for k in _g_cells:
++			var c := Vector2((float(k.x) + 0.5) * CELL, (float(k.y) + 0.5) * CELL)
++			var t := clampf((c - a2).dot(d2) / l2, 0.0, 1.0) if l2 > 0.0 else 0.0
++			if (a2 + d2 * t).distance_squared_to(c) <= lim2:
++				out.append_array(_g_cells[k])
+ 	stats["longray_rays"] = int(stats.get("longray_rays", 0)) + 1
+ 	stats["longray_cands"] = int(stats.get("longray_cands", 0)) + out.size()
+ 	return out
+diff --git a/fps/v58/npc60_perf_v58.gd b/fps/v58/npc60_perf_v58.gd
+index 60552898..bf6ba78a 100644
+--- a/fps/v58/npc60_perf_v58.gd
++++ b/fps/v58/npc60_perf_v58.gd
+@@ -10,6 +10,7 @@ extends RefCounted
+ 
+ const FpsV58 := preload("res://fps/v58/loader.gd")
+ const PerfV61 := preload("res://fps/v61/perf/loader.gd")   # V61 PERF
++const BoltGridV70 := preload("res://fps/v70/boltgrid/boltgrid.gd")   # V70 BOLTGRID: the 4 m grid built natively (same cells, same order)
+ 
+ const CELL := 4.0
+ const MARGIN := 1.0
+@@ -44,6 +45,32 @@ static func _cell(x: float, z: float) -> Vector2i:
+ 	return Vector2i(int(floor(x / CELL)), int(floor(z / CELL)))
+ 
+ 
++## V70 BOLTGRID: the native grid's key (director, tick, seed, soldier count, next id), as the meta key below.
++static var _nk_d := 0
++static var _nk_t := -1
++static var _nk_s := 0
++static var _nk_n := 0
++static var _nk_i := 0
++
++
++## V70 BOLTGRID: the native 4 m grid of every soldier with a brain, rebuilt when the key changes (same rule as _grid).
++static func _grid_native(d: Node) -> Object:
++	var g: Object = BoltGridV70.near()
++	var di := d.get_instance_id()
++	var t := int(d.tick_count)
++	var sd := int(d.seed_used)
++	var n: int = d.soldiers.size()
++	var ni := int(d.next_id)
++	if di != _nk_d or t != _nk_t or sd != _nk_s or n != _nk_n or ni != _nk_i:
++		_nk_d = di
++		_nk_t = t
++		_nk_s = sd
++		_nk_n = n
++		_nk_i = ni
++		g.build_brain(d.soldiers, CELL)
++	return g
++
++
+ ## The grid of every soldier with a brain, built once per physics tick (meta on the director: [tick, Dictionary cell -> Array]).
+ static func _grid(d: Node) -> Dictionary:
+ 	var key := [int(d.tick_count), int(d.seed_used), d.soldiers.size(), int(d.next_id)]   # a reset between fights restarts tick_count: the key changes with the fight
+@@ -77,21 +104,31 @@ static func near_miss(d: Node, shooter: Node, a: Vector3, b: Vector3, amount: fl
+ 	var reach := 0.0 if control_tight else 1.5 + MARGIN
+ 	var c0 := _cell(minf(a.x, b.x) - reach, minf(a.z, b.z) - reach)
+ 	var c1 := _cell(maxf(a.x, b.x) + reach, maxf(a.z, b.z) + reach)
+-	var cells: Dictionary = _grid(d)
+ 	var hits_new: Array = []
+-	for cx in range(c0.x, c1.x + 1):
+-		for cz in range(c0.y, c1.y + 1):
+-			var arr = cells.get(Vector2i(cx, cz))
+-			if arr == null:
++	if BoltGridV70.live():   # V70 BOLTGRID: the same cells x then z, the same soldiers in the same order, the same test
++		for o in _grid_native(d).box(a, b, reach):
++			visited_new += 1
++			if o == shooter or o == victim or not o.alive or o.team == shooter.team or o.brain == null:
+ 				continue
+-			for o in arr:
+-				visited_new += 1
+-				if o == shooter or o == victim or not o.alive or o.team == shooter.team or o.brain == null:
++			var cn: Vector3 = o.global_position + Vector3(0.0, 1.0, 0.0)
++			var tn: float = clampf((cn - a).dot(ab) / len2, 0.0, 1.0)
++			if (a + ab * tn).distance_squared_to(cn) < 2.25:
++				hits_new.append(o)
++	else:
++		var cells: Dictionary = _grid(d)
++		for cx in range(c0.x, c1.x + 1):
++			for cz in range(c0.y, c1.y + 1):
++				var arr = cells.get(Vector2i(cx, cz))
++				if arr == null:
+ 					continue
+-				var c: Vector3 = o.global_position + Vector3(0.0, 1.0, 0.0)
+-				var t: float = clampf((c - a).dot(ab) / len2, 0.0, 1.0)
+-				if (a + ab * t).distance_squared_to(c) < 2.25:
+-					hits_new.append(o)
++				for o in arr:
++					visited_new += 1
++					if o == shooter or o == victim or not o.alive or o.team == shooter.team or o.brain == null:
++						continue
++					var c: Vector3 = o.global_position + Vector3(0.0, 1.0, 0.0)
++					var t: float = clampf((c - a).dot(ab) / len2, 0.0, 1.0)
++					if (a + ab * t).distance_squared_to(c) < 2.25:
++						hits_new.append(o)
+ 	if compare:
+ 		calls += 1
+ 		var hits_old: Array = []

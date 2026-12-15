@@ -1,0 +1,345 @@
+diff --git a/fps/merge02/soldier.gd b/fps/merge02/soldier.gd
+index 7b52a4e1..30935b92 100644
+--- a/fps/merge02/soldier.gd
++++ b/fps/merge02/soldier.gd
+@@ -8,6 +8,7 @@ extends CharacterBody3D
+ 
+ const ProxyRigV70 := preload("res://fps/v70/proxyrig/proxyrig.gd")   # V70 PROXYRIG (CRV-05 Gemini 7)
+ const CrowdV66 := preload("res://fps/v66/crowd/crowd.gd")   # CROWD (crowdanim_v66)
++const CrowdFastV70 := preload("res://fps/v70/crowdfast/crowdfast.gd")   # V70 CROWDFAST (SOLDPROF)
+ const BrainsV66 := preload("res://fps/v66/brains/brains.gd")   # BRAINTHREADS (hitlod_v66)
+ const LodV58 := preload("res://fps/v58/lod_v58.gd")   # V58 PERF
+ const V58Det := preload("res://fps/v58/loader.gd")   # V58 DETERM: sim_muzzle_v58
+@@ -513,6 +514,16 @@ func tick(dt: float) -> void:
+ 	hurt_flash = maxf(0.0, hurt_flash - dt)
+ 
+ 
++## V70 CROWDFAST (crowdfast_v70): the director's crowd node, kept once found (was a get_node_or_null per soldier per drawn frame); off: CrowdV66.of
++var _crowd_v70: Node = null
++func _crowd_of_v70():
++	if not CrowdFastV70.on():
++		return CrowdV66.of(director)
++	if _crowd_v70 == null or not is_instance_valid(_crowd_v70) or _crowd_v70.get_parent() != director:
++		_crowd_v70 = CrowdV66.of(director)
++	return _crowd_v70
++
++
+ ## MERGE-02_1 S2: every RENDERED frame the drawn state is interpolated and the pose built (never stepped at the physics or AI rate).
+ func _process(delta: float) -> void:
+ 	if CrewV58.riding(self):      # V58 VEHCREW: drawn on the vehicle's drawn seat, posed seated
+@@ -527,7 +538,7 @@ func _process(delta: float) -> void:
+ 			director.get_node("CrowdV66").let_go(self)   # RV-4: the death clip plays on his own model, so the crowd must give it back first
+ 		if DeathClipsV66.render(self, delta):   # J-66 DEATHCLIPS: the dying body plays its clip on the drawn frame
+ 			return
+-	if motion != null and not Motion.external_render and director != null and CrowdV66.of(director).take(self): # CROWD crowdanim_v66: drawn in the far crowd
++	if motion != null and not Motion.external_render and director != null and _crowd_of_v70().take(self): # CROWD crowdanim_v66: drawn in the far crowd
+ 		ProxyRigV70.far(self)   # V70 PROXYRIG (CRV-05 Gemini 7): a LAN proxy's boxes from his snapshot state, where the crowd draws him (off / not a proxy: nothing)
+ 		return
+ 	if motion != null and not Motion.external_render:
+diff --git a/fps/v66/crowd/crowd.gd b/fps/v66/crowd/crowd.gd
+index cc54d440..27e0e5ef 100644
+--- a/fps/v66/crowd/crowd.gd
++++ b/fps/v66/crowd/crowd.gd
+@@ -14,6 +14,7 @@ const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP
+ const MergeCapV70 := preload("res://fps/v70/mergecap/mergecap.gd")   # V70 MERGECAP (CRV17B item 3)
+ const SolDrawV70 := preload("res://fps/v70/soldraw/soldraw.gd")   # V70 SOLDRAW (CRV05-GEMINI item 4)
+ const SkinJobV70 := preload("res://fps/v70/skinjob/skinjob.gd")   # V70 SKINJOB (N45)
++const CrowdFastV70 := preload("res://fps/v70/crowdfast/crowdfast.gd")   # V70 CROWDFAST (SOLDPROF): rows appended in place
+ 
+ static var stats := {"far_drawn": 0, "types": 0, "meshes": 0, "frames": 0, "surfaces": 0, "merged_parts": 0, "walk_poses": 0, "walk_drawn": 0}
+ 
+@@ -51,12 +52,33 @@ static func of(d: Node):
+ 
+ ## soldier._process: true = the crowd draws him this frame (the caller skips his pose)
+ func take(s: Node3D) -> bool:
++	if CrowdFastV70.prof_on:   # gauge only
++		var t0 := Time.get_ticks_usec()
++		var r := _take(s)
++		CrowdFastV70.prof_us += Time.get_ticks_usec() - t0
++		return r
++	return _take(s)
++
++
++var _cf_on := CrowdFastV70.on()   ## V70 CROWDFAST: read once per crowd node
++var _CF_EMPTY := PackedFloat32Array()   ## V70 CROWDFAST: an empty array the list holds while a row is appended
++var _cam_f := -1                  ## V70 CROWDFAST: the camera check's frame (was node metadata "cam_f")
++
++
++func _take(s: Node3D) -> bool:
+ 	if not s.alive or s.model == null or (unhook_on and _riding(s)):   # crowd_unhook_v66: a soldier on a seat keeps his drawn model (his hit boxes copy its seated joints)
+ 		_release(s)
+ 		return false
+ 	var f := Engine.get_process_frames()
+-	if f != int(get_meta("cam_f", -1)):
+-		set_meta("cam_f", f)
++	var cam_new: bool
++	if _cf_on:   # V70 CROWDFAST: a member, not a meta get per soldier per frame
++		cam_new = f != _cam_f
++		_cam_f = f
++	else:
++		cam_new = f != int(get_meta("cam_f", -1))
++		if cam_new:
++			set_meta("cam_f", f)
++	if cam_new:
+ 		var cam := s.get_viewport().get_camera_3d() if s.is_inside_tree() else null
+ 		have_cam = cam != null
+ 		if have_cam:
+@@ -98,7 +120,15 @@ func take(s: Node3D) -> bool:
+ 		stats.walk_drawn += 1 if li > 0 else 0
+ 	var lst: Dictionary = t.lists[li]
+ 	var py: PackedFloat32Array = lst.py
+-	py.append_array(PackedFloat32Array([gp.x, gp.y, gp.z, s.rotation.y]))
++	if _cf_on:   # V70 CROWDFAST: the Dictionary lets go first, so the append grows this array in place (no copy of the whole list per soldier)
++		lst.py = _CF_EMPTY
++		if CrowdFastV70.control != "drop":   # gauge red only: this soldier's row is left out
++			py.push_back(gp.x)
++			py.push_back(gp.y)
++			py.push_back(gp.z)
++			py.push_back(s.rotation.y)
++	else:
++		py.append_array(PackedFloat32Array([gp.x, gp.y, gp.z, s.rotation.y]))
+ 	lst.py = py
+ 	_hide(s)
+ 	return true
+@@ -359,6 +389,8 @@ func _process(_dt: float) -> void:
+ 			if lst == null:
+ 				continue
+ 			var py: PackedFloat32Array = lst.py
++			if CrowdFastV70.dig:   # gauge only: this frame's drawn rows
++				CrowdFastV70.note(String(tid), (types[tid].lists as Array).find(lst), py)
+ 			var n := py.size() / 4
+ 			stats.far_drawn += n
+ 			if n > int(lst.cap):
+diff --git a/fps/v70/crowdfast/crowdfast.gd b/fps/v70/crowdfast/crowdfast.gd
+new file mode 100644
+index 00000000..03f97504
+--- /dev/null
++++ b/fps/v70/crowdfast/crowdfast.gd
+@@ -0,0 +1,58 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 CROWDFAST (crowdfast_v70, SOLDPROF follow-up, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++# switch: crowdfast_v70 = ON (data/v70/crowdfast.json)
++# test: tests/v70crowdfast
++# PLAY_SAFE: REACH_CROWDFAST_V70=off
++# job: SOLDPROF
++## V70 CROWDFAST (crowdfast_v70, SOLDPROF follow-up, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## crowd.take() runs for every soldier on every DRAWN frame (SOLDPROF: 2.25 ms/frame at 200 soldiers, cloud). Same answers, less work:
++##   - the far soldier's [x, y, z, yaw] row is appended to the list IN PLACE: the old code copied the list's whole PackedFloat32Array out of
++##     the Dictionary and appended to the copy (the Dictionary still held the array, so every append duplicated it: O(n^2) per frame),
++##     and built a 4-element temporary array per soldier;
++##   - the per-frame camera check keeps its frame number in a member, not node metadata (a meta get per soldier per frame);
++##   - soldier._process keeps the crowd node it found (the director's get_node_or_null("CrowdV66") per soldier per frame).
++## Drawing only: same rows, same order, same lists, same hidden models. Default ON in data/v70/crowdfast.json; env REACH_CROWDFAST_V70=on|off
++## wins (PLAY_SAFE: off). Gauge tests/v70crowdfast: every frame's drawn rows hashed (CROWD-SAME: ON = OFF, fight digest too).
++## Gauge control: REACH_CROWDFAST_CONTROL=drop leaves out the last far soldier's row each frame (CROWD-SAME must go red).
++extends RefCounted
++
++const PATH := "res://data/v70/crowdfast.json"
++static var _v := -1
++static var control := OS.get_environment("REACH_CROWDFAST_CONTROL").to_lower()
++## gauge only: every frame's drawn rows folded into one hash
++static var dig := false
++static var _ctx: HashingContext = null
++static var dig_rows := 0
++## gauge only: microseconds inside crowd.take (both paths) while prof_on
++static var prof_on := false
++static var prof_us := 0
++
++
++static func on() -> bool:
++	if _v < 0:
++		var env := OS.get_environment("REACH_CROWDFAST_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("crowdfast_v70", false)) else 0
++	return _v == 1
++
++
++static func note(tid: String, li: int, py: PackedFloat32Array) -> void:
++	if _ctx == null:
++		_ctx = HashingContext.new()
++		_ctx.start(HashingContext.HASH_SHA256)
++	_ctx.update(("%s|%d|%d;" % [tid, li, py.size()]).to_utf8_buffer())
++	_ctx.update(py.to_byte_array())
++	dig_rows += py.size() / 4
++
++
++static func digest() -> String:
++	if _ctx == null:
++		return "none"
++	var h := _ctx.finish().hex_encode()
++	_ctx = null
++	return h
+diff --git a/data/v70/crowdfast.json b/data/v70/crowdfast.json
+new file mode 100644
+index 00000000..e1fe22af
+--- /dev/null
++++ b/data/v70/crowdfast.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 CROWDFAST (crowdfast_v70, SOLDPROF follow-up, Claude2 cloud, 15 Dec 2026). crowd.take (every soldier, every drawn frame) appends the far soldier's row in place (was a whole-list copy per soldier), keeps the camera frame in a member, and soldier._process keeps its crowd node. Same drawn rows. Reader fps/v70/crowdfast/crowdfast.gd. DEFAULT ON. PLAY_SAFE: set REACH_CROWDFAST_V70=off. Gauge tests/v70crowdfast/run.sh (red: REACH_CROWDFAST_CONTROL=drop). Fiction: a video game.",
++ "flags": {
++  "crowdfast_v70": true
++ }
++}
+diff --git a/tests/v70crowdfast/cf_fight.gd b/tests/v70crowdfast/cf_fight.gd
+new file mode 100644
+index 00000000..862f31be
+--- /dev/null
++++ b/tests/v70crowdfast/cf_fight.gd
+@@ -0,0 +1,151 @@
++## V70 CROWDFAST gauge fight (copied from tests/v70motionfuse/mf_fight.gd, the R4 des_skirmish fight). Fiction: a video game.
++## Also hashes every drawn frame's far-crowd rows (CrowdFastV70.dig) and times crowd.take (--prof).
++## Seeded fight, n soldiers, headless --fixed-fps 60. Every tick of the window, every soldier's position, yaw, velocity, alive and health
++## goes into one SHA-256 (the fight digest); plus kills/shots, ms per tick (wall, director soldiers pass) and the motion counters.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v70crowdfast/cf_fight.gd -- --n=200 --warm=5 --secs=20
++## run.sh runs it with crowdfast on and off and compares both digests (CROWD-SAME). Cloud timings are a proxy; PC rows give real ms.
++extends SceneTree
++
++const Host := preload("res://fps/v66/desert/desert_host.gd")
++const Dir := preload("res://fps/merge02/director.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const MFuse := preload("res://fps/v70/motionfuse/motionfuse.gd")
++const Cpp := preload("res://fps/v66/cpp/cpp.gd")
++const DW := preload("res://fps/v66/desert/deswalk.gd")
++const Motion := preload("res://fps/merge021/motion.gd")
++const CF := preload("res://fps/v70/crowdfast/crowdfast.gd")
++const Crowd := preload("res://fps/v66/crowd/crowd.gd")
++
++var n := 200
++var secs := 60.0
++var warm := 10.0
++var close_m := 140.0
++var far_q := 2
++var prof := false
++var d: Node3D
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		var s := String(a)
++		if s.begins_with("--n="): n = int(s.substr(4))
++		elif s.begins_with("--secs="): secs = float(s.substr(7))
++		elif s.begins_with("--warm="): warm = float(s.substr(7))
++		elif s.begins_with("--close="): close_m = float(s.substr(8))
++		elif s == "--prof": prof = true
++	seed(2)
++	create_timer(3000.0).timeout.connect(func(): print("CFFIGHT FAIL watchdog"); quit(3))
++	_run.call_deferred()
++
++
++func _p(pois: Dictionary, k: String) -> Vector3:
++	var v = pois.get(k, Vector3.ZERO)
++	if v is Vector3:
++		return v
++	if v is Dictionary:   # pois rows can be {x, z} dictionaries
++		return Vector3(float(v.get("x", 0.0)), float(v.get("y", 0.0)), float(v.get("z", 0.0)))
++	return Vector3(float(v[0]), float(v[1]) if v.size() > 2 else 0.0, float(v[v.size() - 1]))
++
++
++func _timers() -> Dictionary:
++	var o := {}
++	for k in ["t_squads_us", "t_soldiers_us", "t_relax_us", "t_bolts_us", "step_us_sum"]:
++		o[k] = float((d.stats as Dictionary).get(k, 0))
++	return o
++
++
++func _run() -> void:
++	var host := Host.new()
++	root.add_child(host)
++	d = Dir.new()
++	host.add_child(d)
++	d.setup(host)
++	for i in 3:
++		await physics_frame
++	d.ensure_nav()
++	var pois: Dictionary = Terrain.pois()
++	var fb := _p(pois, "firebase_anvil")
++	var ki := fb + Vector3(close_m, 0, 0)
++	var squads := maxi(2, int(ceil(n / 6.0)))
++	var made := 0
++	for q in squads:
++		var unsc := q % 2 == 0
++		var start := fb if unsc else ki
++		var goal := ki if unsc else fb
++		if q >= squads - far_q:
++			start = _p(pois, "pelican_wreck") + Vector3(0, 0, 30.0 * float(q % 2))
++			goal = _p(pois, "relic_alpha")
++		var off := Vector3(float(floori(q / 2.0)) * 18.0 - 30.0, 0, (12.0 if unsc else -12.0))
++		var sid := ("u%d" if unsc else "c%d") % q
++		for k in 6:
++			if made >= n:
++				break
++			var t: String = "unsc_marine" if unsc else (["cov_elite", "cov_grunt", "cov_jackal", "cov_grunt", "cov_jackal", "cov_grunt"][k])
++			var gun: String = "assault_rifle" if unsc else ("plasma_rifle" if t != "cov_jackal" else "carbine")
++			var p: Vector3 = start + off + Vector3((k % 3) * 2.5, 0, floori(k / 3.0) * 2.5)
++			p.y = Terrain.height_at(p.x, p.z) + 0.05
++			var s = d.spawn(t, gun, p, 0.0, sid, k == 0)
++			if s != null:
++				made += 1
++				if unsc:
++					s.brain.post = goal + off + Vector3((k % 3) * 2.5, 0, floori(k / 3.0) * 2.5)
++		if d.squads.has(sid):
++			d.squads[sid].goal = goal + off
++	for i in int(warm * 60.0):
++		await physics_frame
++	var t0 := _timers()
++	var alive0 := _alive()
++	var w0 := Time.get_ticks_usec()
++	var dbg := EngineDebugger.is_active()
++	if dbg:
++		EngineDebugger.profiler_enable("servers", true, [400, false])
++	var ticks := int(secs * 60.0)
++	var hc := HashingContext.new()
++	hc.start(HashingContext.HASH_SHA256)
++	var c0 := Cpp.stats.duplicate()
++	var w0m := int(DW.stats.map_steps)
++	Motion.prof_on = prof
++	Motion.prof_us = 0
++	CF.dig = true
++	CF.digest()
++	CF.dig_rows = 0
++	CF.prof_on = prof
++	CF.prof_us = 0
++	var fd0 := int(Crowd.stats.far_drawn)
++	for i in ticks:
++		await physics_frame
++		var row := PackedFloat64Array()
++		for s in d.soldiers:
++			if not is_instance_valid(s):
++				continue
++			var p: Vector3 = s.global_position
++			var v: Vector3 = s.velocity
++			row.append_array([p.x, p.y, p.z, s.rotation.y, v.x, v.y, v.z, 1.0 if s.alive else 0.0, float(s.hp)])
++		hc.update(row.to_byte_array())
++	var digest := hc.finish().hex_encode()
++	var sim_us := Motion.prof_us
++	Motion.prof_on = false
++	if dbg:
++		EngineDebugger.profiler_enable("servers", false)
++	var wall_ms := float(Time.get_ticks_usec() - w0) / 1000.0
++	var t1 := _timers()
++	var parts := PackedStringArray()
++	for k in t1:
++		parts.append("%s=%.3f" % [String(k).trim_prefix("t_").trim_suffix("_us"), (t1[k] - t0[k]) / 1000.0 / ticks])
++	print("SCOUT n=%d spawned=%d alive=%d->%d ticks=%d wall_ms_per_tick=%.3f debugger=%s kills=%d shots=%d" % [n, made, alive0, _alive(), ticks, wall_ms / ticks, dbg, int(d.stats.kills), int(d.stats.shots)])
++	print("SCOUT director ms/tick " + " ".join(parts))
++	CF.prof_on = false
++	CF.dig = false
++	print("CFFIGHT digest=%s crowd=%s crowdfast=%s rows=%d far_drawn=%d take_us_per_frame=%s" % [digest, CF.digest(), str(CF.on()), CF.dig_rows, int(Crowd.stats.far_drawn) - fd0, ("%.1f" % (float(CF.prof_us) / ticks)) if prof else "-"])
++	for i in 30:
++		await process_frame
++	print("CFFIGHT done")
++	quit(0)
++
++
++func _alive() -> int:
++	var c := 0
++	for s in d.soldiers:
++		if is_instance_valid(s) and bool(s.alive):
++			c += 1
++	return c

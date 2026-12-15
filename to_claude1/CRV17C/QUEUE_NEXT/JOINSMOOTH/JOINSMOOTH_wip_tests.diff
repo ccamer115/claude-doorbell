@@ -1,0 +1,187 @@
+diff --git a/tests/v70lossnet/js_pair.sh b/tests/v70lossnet/js_pair.sh
+new file mode 100755
+index 00000000..dcea671e
+--- /dev/null
++++ b/tests/v70lossnet/js_pair.sh
+@@ -0,0 +1,32 @@
++#!/usr/bin/env bash
++# js_pair.sh <port> <minutes> <tag>: JOINSMOOTH (Claude2 cloud, 15 Dec 2026). Host + J1 behind tests/v70lossnet/lossproxy.py (JS_LOSS, default 0.03;
++# JS_DELAY_MS 50, JS_JITTER_MS 30: 20-80 ms one way, reordering) + J2 straight to the host (the clean baseline, same world). Survival fight, shipped
++# LAN bat env, joiners print PSJ SMOOTH (PS_SMOOTH=1) and PSJ W/BW (PS_JMON=1). Host core 2, J1 core 3, J2 cores 0-1. Each player its own
++# user:// (machine token). Logs logs/js_<tag>/. GODOT=path. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++port="$1"; mins="${2:-8}"; tag="${3:-run}"
++G="${GODOT:?GODOT=path}"; O=logs/js_$tag; rm -rf "$O"; mkdir -p "$O"
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++export REACH_STRIKE_V69=on PS_SMOOTH=1 PS_JMON=1
++env | grep -E "^REACH_" | sort > "$O/env.txt"
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++F='^PS|^NETREJOIN|^NET host|^SURVIVAL END'
++run() { local nm=$1 cores=$2; shift 2; ( taskset -pc "$cores" $BASHPID >/dev/null; mkdir -p "$sd/xdg_$nm"; export XDG_DATA_HOME="$sd/xdg_$nm"; export "$@"
++  exec timeout $(( mins * 60 + 900 )) "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> "$O/$nm.txt" & }
++note() { echo "JSSH $(date -u +%H:%M:%S) $*" | tee -a "$O/script.txt"; }
++note "host start, $mins min; J1 loss ${JS_LOSS:-0.03} delay ${JS_DELAY_MS:-50} +- ${JS_JITTER_MS:-30} ms"
++run host 2 PS_ROLE=host REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host PS_HOST_ROSTER=3 PS_FIGHT_S=$(( mins * 60 ))
++for i in $(seq 1 900); do grep -q "PSH loaded" "$O/host.txt" 2>/dev/null && break; sleep 1; done
++python3 tests/v70lossnet/lossproxy.py $((port + 11)) "$port" "${JS_LOSS:-0.03}" "${JS_DELAY_MS:-50}" "${JS_JITTER_MS:-30}" "$O/proxy.json" & PX=$!
++run J1 3 PS_ROLE=A REACH_SETTINGS_DIR=$sd/j1 REACH_SAVES_ROOT_V53=$sd/j1s REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$((port + 11)) REACH_NET_NAME_V67=Lossy PS_PLAN=${JS_PLAN1:-rifle,tank,rifle,grenade,rifle,craft,rifle}
++sleep 15
++run J2 0-1 PS_ROLE=A REACH_SETTINGS_DIR=$sd/j2 REACH_SAVES_ROOT_V53=$sd/j2s REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port REACH_NET_NAME_V67=Clean PS_PLAN=${JS_PLAN2:-rifle,tank,rifle,grenade,rifle,craft,rifle}
++for i in $(seq 1 $(( mins * 60 + 900 ))); do grep -q "PSH SUM" "$O/host.txt" 2>/dev/null && break; sleep 1; done
++note "host summary"; sleep 15
++kill $PX 2>/dev/null
++for p in $(pgrep -f "res://tests/v70pairsoak/ps_soak.gd"); do grep -qa "REACH_NET_PORT_V67=$port" /proc/$p/environ 2>/dev/null && kill "$p"; done
++note "done"
+diff --git a/tests/v70lossnet/lossproxy.py b/tests/v70lossnet/lossproxy.py
+new file mode 100644
+index 00000000..3554d75b
+--- /dev/null
++++ b/tests/v70lossnet/lossproxy.py
+@@ -0,0 +1,61 @@
++#!/usr/bin/env python3
++"""X4 lossy UDP relay for LAN rows (test tool, not game code). Fiction: a video game.
++lossproxy.py <listen_port> <host_port> <loss 0..1> [delay_ms] [jitter_ms] [stats_file]; env LOSS_OUTAGE=period_s:dur_s cuts the link
++Every datagram in either direction is dropped with probability <loss>, else delivered after delay +- jitter (so order can change).
++Each client address gets its own upstream socket (as ENet sees a distinct peer). Writes counts to stats_file every 5 s."""
++import asyncio, random, sys, time, json
++lp, hp, loss = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
++delay = float(sys.argv[4]) / 1000 if len(sys.argv) > 4 else 0.0
++jit = float(sys.argv[5]) / 1000 if len(sys.argv) > 5 else 0.0
++statf = sys.argv[6] if len(sys.argv) > 6 else None
++st = {"up": 0, "up_drop": 0, "down": 0, "down_drop": 0, "clients": 0}
++loop = None
++import os
++HOSTIP = os.environ.get("LOSS_HOST_IP", "127.0.0.1")
++OUT = [float(x) for x in os.environ.get("LOSS_OUTAGE", "0:0").split(":")]   # "period_s:dur_s": every period, drop everything for dur (a link cut)
++T0 = time.time()
++def cut():
++    return OUT[0] > 0 and ((time.time() - T0) % OUT[0]) < OUT[1]
++
++def later(fn):
++    d = max(0.0, delay + random.uniform(-jit, jit))
++    loop.call_later(d, fn) if d > 0 else fn()
++
++class Up(asyncio.DatagramProtocol):
++    def __init__(s, front, caddr): s.front, s.caddr = front, caddr
++    def connection_made(s, t): s.t = t
++    def datagram_received(s, data, addr):
++        st["down"] += 1
++        if cut() or random.random() < loss: st["down_drop"] += 1; return
++        later(lambda: s.front.t.sendto(data, s.caddr))
++
++class Front(asyncio.DatagramProtocol):
++    def __init__(s): s.ups = {}
++    def connection_made(s, t): s.t = t
++    def datagram_received(s, data, addr):
++        st["up"] += 1
++        u = s.ups.get(addr)
++        if u is None:
++            st["clients"] += 1
++            s.ups[addr] = u = {"q": [data], "p": None}
++            async def mk():
++                tr, pr = await loop.create_datagram_endpoint(lambda: Up(s, addr), remote_addr=(HOSTIP, hp))
++                u["p"] = tr
++                for d in u["q"]: tr.sendto(d)
++                u["q"] = []
++            loop.create_task(mk()); return
++        if cut() or random.random() < loss: st["up_drop"] += 1; return
++        def go():
++            if u["p"] is None: u["q"].append(data)
++            else: u["p"].sendto(data)
++        later(go)
++
++async def main():
++    global loop
++    loop = asyncio.get_running_loop()
++    await loop.create_datagram_endpoint(Front, local_addr=("0.0.0.0", lp))
++    while True:
++        await asyncio.sleep(5)
++        if statf:
++            open(statf, "w").write(json.dumps(dict(st, t=time.time())) + "\n")
++asyncio.run(main())
+diff --git a/tests/v70pairsoak/ps_soak.gd b/tests/v70pairsoak/ps_soak.gd
+index 9b2ca51c..f52f2a7f 100644
+--- a/tests/v70pairsoak/ps_soak.gd
++++ b/tests/v70pairsoak/ps_soak.gd
+@@ -108,6 +108,8 @@ func _frame() -> void:
+ 		fmax = maxf(fmax, dt_ms)
+ 		if dt_ms > 50.0:
+ 			fslow += 1
++	if _smooth_on and role != "host" and _fight:   # JOINSMOOTH: snaps / back-steps of what this joiner draws
++		_smooth()
+ 	if _jmon_on and role != "host":   # X5 low-end joiner: a window line every 20 s + every hitch over 100 ms (PS_JMON=1)
+ 		_jmon(get_root().get_process_delta_time() * 1000.0)
+ 	var FB = load("res://fps/v64/feel/feel_bus.gd")
+@@ -796,3 +798,68 @@ func _netbw(w) -> void:
+ 		var craft: int = (vn.list as Array).size() if vn != null else -1
+ 		print("PSH NETBW t %.0f out_kbps %.0f per_joiner %.0f snaps_s %.1f B_per_snap %.0f at20 %.0f soldiers %d craft %d remotes %d types %s" % [_hs(), out_k, out_k / float(rem), snaps, per_snap, per_snap * 20.0 * 8.0 / 1000.0, sold, craft, rem, str(types)])
+ 	_bw_prev = cur
++
++
++## JOINSMOOTH (PS_SMOOTH=1, joiner): every frame, each drawn soldier proxy (client_world.drawn_pos) and each vehicle this machine does not drive
++## (vehnet.list). Per thing: d = this frame's move. SNAP = |d| > max(snap_m, 3 x last |d| + 0.3 m) while it was moving under 15 m/s (a pop);
++## BACK = it stepped back against its last move (dot < 0) with both moves over 0.1 m (rubber band). PSJ SMOOTH every 20 s: frames x things
++## judged, snaps and backs per 1,000 thing-frames for soldiers (s) and vehicles (v), worst snap in metres.
++var _smooth_on := OS.get_environment("PS_SMOOTH") == "1"
++var _sm_prev := {}
++var _sm := {"s_n": 0, "s_snap": 0, "s_back": 0, "s_worst": 0.0, "v_n": 0, "v_snap": 0, "v_back": 0, "v_worst": 0.0}
++var _sm_t0 := -1.0
++
++func _sm_one(key: String, pos: Vector3, dt: float, cat: String) -> void:
++	var pr = _sm_prev.get(key)
++	_sm_prev[key] = [pos, Vector3.ZERO if pr == null else pos - (pr[0] as Vector3)]
++	if pr == null:
++		return
++	var d: Vector3 = pos - (pr[0] as Vector3)
++	var ld: Vector3 = pr[1]
++	_sm[cat + "_n"] = int(_sm[cat + "_n"]) + 1
++	var snap_m := 1.0 if cat == "s" else 3.0
++	if d.length() > maxf(snap_m, 3.0 * ld.length() + 0.3) and ld.length() / maxf(dt, 0.001) < 15.0 and d.length() < 60.0:
++		_sm[cat + "_snap"] = int(_sm[cat + "_snap"]) + 1
++		_sm[cat + "_worst"] = maxf(float(_sm[cat + "_worst"]), d.length())
++	elif d.length() > 0.1 and ld.length() > 0.1 and d.dot(ld) < 0.0:
++		_sm[cat + "_back"] = int(_sm[cat + "_back"]) + 1
++
++func _smooth() -> void:
++	var w = B.world
++	if w == null or w.get("cw") == null:
++		return
++	var dt := get_root().get_process_delta_time()
++	var cw = w.cw
++	var seen := {}
++	for nid in cw.by_id:
++		var s = cw.by_id[nid]
++		if s == null or not is_instance_valid(s) or not bool(s.get("alive")):
++			continue
++		var dp = cw.drawn_pos(int(nid))
++		if dp == null:
++			continue
++		var k := "s%d" % int(nid)
++		seen[k] = true
++		_sm_one(k, dp, dt, "s")
++	var vn = _vn()
++	if vn != null:
++		var mv = demo.possession.get("seat") if demo != null and demo.get("possession") != null else null   # the craft this machine rides (its own drive)
++		for i in (vn.list as Array).size():
++			var v = vn.list[i]
++			if not is_instance_valid(v) or not (v as Node3D).is_visible_in_tree() or v == mv:
++				continue
++			var k2 := "v%d" % i
++			seen[k2] = true
++			_sm_one(k2, (v as Node3D).global_position, dt, "v")
++	for k3 in _sm_prev.keys():
++		if not seen.has(k3):
++			_sm_prev.erase(k3)
++	var now := Time.get_ticks_msec() / 1000.0
++	if _sm_t0 < 0.0:
++		_sm_t0 = now
++	if now - _sm_t0 >= 20.0:
++		print("PSJ SMOOTH t %.0f s_frames %d s_snap %d (%.2f/1k) s_back %d (%.2f/1k) s_worst %.1f m | v_frames %d v_snap %d (%.2f/1k) v_back %d (%.2f/1k) v_worst %.1f m" % [now,
++			int(_sm.s_n), int(_sm.s_snap), 1000.0 * float(_sm.s_snap) / maxf(1.0, float(_sm.s_n)), int(_sm.s_back), 1000.0 * float(_sm.s_back) / maxf(1.0, float(_sm.s_n)), float(_sm.s_worst),
++			int(_sm.v_n), int(_sm.v_snap), 1000.0 * float(_sm.v_snap) / maxf(1.0, float(_sm.v_n)), int(_sm.v_back), 1000.0 * float(_sm.v_back) / maxf(1.0, float(_sm.v_n)), float(_sm.v_worst)])
++		_sm = {"s_n": 0, "s_snap": 0, "s_back": 0, "s_worst": 0.0, "v_n": 0, "v_snap": 0, "v_back": 0, "v_worst": 0.0}
++		_sm_t0 = now

@@ -1,0 +1,226 @@
+diff --git a/data/v70/physcut.json b/data/v70/physcut.json
+new file mode 100644
+index 00000000..fdef8997
+--- /dev/null
++++ b/data/v70/physcut.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "PHYSSCRIPT PHYSCUT (physcut_v70, Claude2 cloud, 15 Dec 2026; QUEUE_NEXT PHYSSCRIPT from BB4). One per-tick cost in the untimed physics scripts, cut with the same answers: C1 skyskip.skips() does not read the ground ahead of a body whose height over the ground under it is already <= min_height_m (it can never be skipped then). Reader fps/v70/physcut/physcut.gd. DEFAULT ON. PLAY_SAFE: set REACH_PHYSCUT_V70=off. Gauge tests/v70physcut/g_physcut.gd (red: -- off). Fiction: a video game.",
++ "flags": {
++  "physcut_v70": true
++ }
++}
+diff --git a/fps/v70/physcut/physcut.gd b/fps/v70/physcut/physcut.gd
+new file mode 100644
+index 00000000..b576decb
+--- /dev/null
++++ b/fps/v70/physcut/physcut.gd
+@@ -0,0 +1,25 @@
++## PHYSSCRIPT PHYSCUT (physcut_v70, Claude2 cloud, 15 Dec 2026; QUEUE_NEXT PHYSSCRIPT, from BB4). Fiction: a video game.
++## A per-tick cost in the physics scripts outside systick, cut with the same answers (BB4 profile, tests/v70y3/bb4_prof.py):
++##  C1 fps/v70/skyskip/skyskip.gd skips(): every watched body (67 on the cloud host) read the ground twice a tick (under it and where its velocity
++##     takes it), 134 ground() calls a tick (0.58 ms). A body may be skipped only when its height over the HIGHER of the two is over min_height_m, so
++##     when its height over the ground under it is already <= min_height_m it can never be skipped: on, the second read is not made for it.
++## OFF (REACH_PHYSCUT_V70=off, PLAY_SAFE) = as before. Gauge tests/v70physcut/g_physcut.gd (red: -- off).
++extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
++
++const PATH := "res://data/v70/physcut.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		_v = 1 if SwReadV70.flag("physcut_v70", PATH, false, false, "REACH_PHYSCUT_V70") else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	override = -1
++	_v = -1
+diff --git a/fps/v70/skyskip/skyskip.gd b/fps/v70/skyskip/skyskip.gd
+index 29460dc2..f98047d0 100644
+--- a/fps/v70/skyskip/skyskip.gd
++++ b/fps/v70/skyskip/skyskip.gd
+@@ -17,6 +17,8 @@ extends RefCounted
+ 
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const PATH := "res://data/v70/skyskip.json"
++const PhysCutV70 := preload("res://fps/v70/physcut/physcut.gd")   # PHYSCUT (physcut_v70)
++static var ground_calls := 0   ## telemetry (gauge PHYSCUT): ground() reads
+ static var override := -1         ## gauges: 1 on, 0 off, -1 = env, then data
+ static var _v := -1
+ static var _d = null
+@@ -52,6 +54,7 @@ static func value(k: String, d: float) -> float:
+ 
+ 
+ static func ground(x: float, z: float) -> float:
++	ground_calls += 1
+ 	var g := Terrain.far_height_at(x, z)
+ 	if Terrain.inside(x, z):
+ 		g = maxf(g, Terrain.height_at(x, z))
+@@ -91,7 +94,10 @@ static func skips(tc: Object, watched: Array) -> Dictionary:
+ 			vel = (p - (l[0] as Vector3)) / dt
+ 		last[id] = [p, frame]
+ 		var ahead := p + Vector3(vel.x, 0.0, vel.z) * look if absf(vel.y) < 1.0e5 else p
+-		var h := p.y - maxf(ground(p.x, p.z), ground(ahead.x, ahead.z))
++		var gp := ground(p.x, p.z)
++		var h := p.y - gp
++		if not (PhysCutV70.on() and h <= min_h):   # PHYSCUT C1 (physcut_v70): over the ground under it <= min_h = never skipped, the read ahead cannot change that
++			h = p.y - maxf(gp, ground(ahead.x, ahead.z))
+ 		var descent := maxf(-vel.y, floor_v)
+ 		if h > min_h and h / descent > margin:
+ 			out[id] = true
+diff --git a/tests/v70physcut/g_physcut.gd b/tests/v70physcut/g_physcut.gd
+new file mode 100644
+index 00000000..297e8149
+--- /dev/null
++++ b/tests/v70physcut/g_physcut.gd
+@@ -0,0 +1,85 @@
++## PHYSCUT gauge (physcut_v70, 15 Dec): the real skyskip.gd, switch ON vs OFF on the same inputs.
++##  PC1 skyskip.skips(): 120 bodies (90 low: on foot / driving / landed, 30 flying 100-1,500 m over the ground, some diving fast), 300 ticks:
++##      the skip set is the same every tick ON and OFF, and the skipped/kept counts are equal.
++##  PC2 ON reads the ground at most 0.7 x as often as OFF (the low bodies make one read, not two).
++## Red: `-- off` runs both arms with the switch off: PC2 FAILS. Verdict "PHYSCUT PASS|FAIL bad=<n>". Fiction: a video game. Test code only.
++extends SceneTree
++const SkyS := preload("res://fps/v70/skyskip/skyskip.gd")
++const Cut := preload("res://fps/v70/physcut/physcut.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++var bad := 0
++
++
++func _init() -> void:
++	_run.call_deferred()
++
++
++func _p(i: int, f: int) -> Vector3:
++	var t := float(f) / 60.0
++	var x := -2000.0 + float(i % 12) * 330.0 + float(i) * 7.0
++	var z := -1500.0 + float(i / 12.0) * 260.0
++	var up := 1.0
++	if i >= 90:
++		var a := float(i) * 0.9
++		x += cos(a) * 90.0 * t
++		z += sin(a) * 90.0 * t
++		up = 100.0 + float((i * 137) % 1400)
++		if i % 5 == 0:
++			up -= 250.0 * t   # diving
++	else:
++		x += cos(float(i)) * 3.0 * t
++		z += sin(float(i)) * 3.0 * t
++	return Vector3(x, SkyS.ground(x, z) + maxf(up, 0.5), z)
++
++
++func _sky(on: bool) -> Array:
++	Cut.override = 1 if on else 0
++	SkyS.stats = {"skipped_body_ticks": 0, "kept_body_ticks": 0}
++	var tc := Node.new()
++	root.add_child(tc)
++	var bs: Array = []
++	for i in 120:
++		var b := Node3D.new()
++		root.add_child(b)
++		bs.append(b)
++	var trace: Array = []
++	var calls := 0
++	for f in 300:
++		for i in 120:
++			(bs[i] as Node3D).global_position = _p(i, f)
++		await physics_frame
++		var c0 := SkyS.ground_calls
++		var out: Dictionary = SkyS.skips(tc, bs)
++		calls += SkyS.ground_calls - c0
++		var ids: Array = []
++		for i in 120:
++			ids.append(1 if out.has((bs[i] as Object).get_instance_id()) else 0)
++		trace.append(str(ids).hash())
++	var st := [int(SkyS.stats.skipped_body_ticks), int(SkyS.stats.kept_body_ticks)]
++	for b in bs:
++		b.queue_free()
++	tc.queue_free()
++	await physics_frame
++	return [trace, calls, st]
++
++
++func _row(id: String, ok: bool, what: String) -> void:
++	print("PHYSCUT %s %s %s" % [id, "PASS" if ok else "FAIL", what])
++	if not ok:
++		bad += 1
++
++
++func _run() -> void:
++	var red := "off" in OS.get_cmdline_user_args()
++	Terrain.load_map()
++	var off: Array = await _sky(false)
++	var on: Array = await _sky(not red)
++	var same := 0
++	for f in 300:
++		if off[0][f] == on[0][f]:
++			same += 1
++	_row("PC1", same == 300 and off[2] == on[2], "skip set same on %d of 300 ticks; skipped/kept off %s on %s" % [same, str(off[2]), str(on[2])])
++	_row("PC2", float(on[1]) <= 0.7 * float(off[1]), "ground reads on %d vs off %d" % [on[1], off[1]])
++	print("PHYSCUT %s bad=%d" % ["PASS" if bad == 0 else "FAIL", bad])
++	Cut.reset()
++	quit(0 if bad == 0 else 1)
+diff --git a/tests/v70y3/y3_host.gd b/tests/v70y3/y3_host.gd
+index 578fb7cf..9434e4b3 100644
+--- a/tests/v70y3/y3_host.gd
++++ b/tests/v70y3/y3_host.gd
+@@ -221,6 +221,54 @@ func _host_window(secs: float, s) -> void:
+ 	for r in rows.slice(0, 15):
+ 		print("Y3 SYS %-22s %.3f ms/tick" % [r[1], r[0]])
+ 	_bb4_split(ft, proc, phys, rcpu, rgpu, rows, ticks, real_s, (w.host_cost_ms as Array).slice(hc0) if w != null else [])
++	if OS.get_environment("Y3_KNOCKOUT") == "1":
++		await _knockout()
++
++
++## PHYSSCRIPT: real ms a tick of each script's _physics_process outside systick, by knock-out AFTER the timed window (the fight is disturbed
++## from here on, so nothing above is): each script's nodes have physics processing off for a block of ticks, ABAB x KO_REPS, and the drop in the
++## physics scripts span is that script's cost. demo.gd and director.gd (timed by systick) and this probe are never knocked out.
++func _knockout() -> void:
++	var groups := {}
++	for n in root.find_children("*", "", true, false):
++		if n.get_script() == null or not n.is_physics_processing():
++			continue
++		var sp := String(n.get_script().resource_path)
++		if sp.ends_with("/demo.gd") or sp.ends_with("/director.gd") or sp == "":
++			continue
++		if not groups.has(sp):
++			groups[sp] = []
++		(groups[sp] as Array).append(n)
++	var reps := int(OS.get_environment("KO_REPS")) if OS.get_environment("KO_REPS") != "" else 3
++	var blk := int(OS.get_environment("KO_TICKS")) if OS.get_environment("KO_TICKS") != "" else 40
++	var res: Array = []
++	_bb4_on = true
++	for sp in groups:
++		var on_ms := 0.0
++		var off_ms := 0.0
++		for r in reps:
++			on_ms += await _span_block(blk)
++			for n in groups[sp]:
++				if is_instance_valid(n):
++					n.set_physics_process(false)
++			off_ms += await _span_block(blk)
++			for n in groups[sp]:
++				if is_instance_valid(n):
++					n.set_physics_process(true)
++		res.append([(on_ms - off_ms) / reps, sp, (groups[sp] as Array).size()])
++	_bb4_on = false
++	res.sort_custom(func(a, b): return a[0] > b[0])
++	for r in res:
++		print("BB4 KO %-60s nodes %3d  %.3f ms/tick" % [r[1], r[2], r[0]])
++
++
++func _span_block(ticks: int) -> float:
++	_span_us.clear()
++	var f0 := Engine.get_physics_frames()
++	while Engine.get_physics_frames() - f0 < ticks:
++		await process_frame
++		_unpause()
++	return _mean(_span_us) / 1000.0
+ 
+ 
+ static func _mean(a: Array) -> float:

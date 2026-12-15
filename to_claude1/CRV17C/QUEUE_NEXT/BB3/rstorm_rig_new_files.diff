@@ -1,0 +1,362 @@
+diff --git a/tests/v70rstorm/rs_host.gd b/tests/v70rstorm/rs_host.gd
+new file mode 100644
+index 00000000..3cc4ad5e
+--- /dev/null
++++ b/tests/v70rstorm/rs_host.gd
+@@ -0,0 +1,202 @@
++extends "res://tests/v70churn/ch_host.gd"
++## CRV17C BB3 reconnect storm, host side (Claude2 cloud, 15 Dec 2026). Test code only. Fiction: a video game.
++## The B7 churn host (fills the fight to CH_FILL live soldiers) + RS_N joiners Rj1..RjN. After all are in:
++##   steady RS_STEADY_S (60) s -> "RSH STORMGO" -> storm window RS_STORM_S (120) s -> after window RS_AFTER_S (60) s.
++## RS_MODE=link: the host cuts each joiner's link (peer_disconnect_now, no REFUSE, a Wi-Fi drop as both ends see it), one every RS_GAP_S (5) s,
++##   so all RS_N drop inside 30 s; autorejoin brings them back.
++## RS_MODE=freeze: rs_storm.sh SIGSTOPs each joiner process for RS_FREEZE_S (12) s, one every RS_GAP_S s (a silent drop: no packets either
++##   way, the host only learns from ENet's timeout). The host just watches.
++## Every second the host samples: VmRSS (/proc/self/status), static memory, wire bytes out/in (session.wire_out/in = ENet's own count),
++## roster / remotes / held / proxies, the longest frame. Per window: mean + peak. Per joiner: drop seen, back (same name in roster + body),
++## same net id. Rows "RS <row> PASS|FAIL|REPORT: ..." and "RSH WIN <name> ..." lines; rs_storm.sh adds RS-ERR / RS-FULL from the logs.
++var rs_frame_max := 0.0
++
++func _rss_mb() -> float:
++	var f := FileAccess.open("/proc/self/status", FileAccess.READ)
++	while f != null:   # /proc files report length 0: read line by line, not get_as_text
++		var line := f.get_line()
++		if line.begins_with("VmRSS:"):
++			return float(line.substr(6).strip_edges().split(" ")[0]) / 1024.0
++		if f.eof_reached():
++			break
++	return -1.0
++
++func _frame() -> void:
++	super()
++	rs_frame_max = maxf(rs_frame_max, get_root().get_process_delta_time() * 1000.0)
++
++func _n() -> int:
++	return int(OS.get_environment("RS_N")) if OS.get_environment("RS_N") != "" else 6
++
++func _env_f(k: String, d: float) -> float:
++	return float(OS.get_environment(k)) if OS.get_environment(k) != "" else d
++
++func _who(w, s) -> Dictionary:   # name -> {pid, nid, body}
++	var out := {}
++	for pid in w.remotes:
++		var r = w.remotes[pid]
++		var nm := String(r.get("name", ""))
++		if nm.begins_with("Rj") and s.roster.has(pid):
++			out[nm] = {"pid": int(pid), "nid": int(r.get("net_id", 0)), "body": r.get("body") != null and is_instance_valid(r.get("body"))}
++	return out
++
++func _sample(win: Dictionary, w, s, wo0: int, wi0: int) -> Array:
++	var rss := _rss_mb()
++	var out_b := int(s.wire_out) - wo0
++	var in_b := int(s.wire_in) - wi0
++	var row := {"rss": rss, "stat": Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, "out": out_b, "in": in_b,
++		"roster": s.roster.size(), "remotes": w.remotes.size(), "held": w.held.size(),
++		"proxies": w.proxy_dir.get_child_count() if w.proxy_dir != null else -1, "fmax": rs_frame_max,
++		"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))}
++	rs_frame_max = 0.0
++	for k in row:
++		var v := float(row[k])
++		win["sum_" + k] = float(win.get("sum_" + k, 0.0)) + v
++		win["max_" + k] = maxf(float(win.get("max_" + k, -1e18)), v)
++		win["min_" + k] = minf(float(win.get("min_" + k, 1e18)), v)
++	win["n"] = int(win.get("n", 0)) + 1
++	return [int(s.wire_out), int(s.wire_in)]
++
++func _winline(name: String, win: Dictionary) -> void:
++	var n := maxf(1.0, float(win.get("n", 0)))
++	var parts := []
++	for k in ["rss", "stat", "out", "in", "roster", "remotes", "held", "proxies", "fmax", "nodes"]:
++		parts.append("%s %.0f/%.0f" % [k, float(win.get("sum_" + k, 0.0)) / n, float(win.get("max_" + k, 0.0))])
++	print("RSH WIN %s n %d (mean/peak; out/in = wire bytes per s) %s rss_min %.0f" % [name, int(n), " ".join(parts), float(win.get("min_rss", 0.0))])
++
++func _host() -> void:
++	var s = B.session
++	var need := _n() + 1
++	var tw := Time.get_ticks_msec()
++	while s.roster.size() < need and Time.get_ticks_msec() - tw < 1500000:
++		await _secs(1.0)
++		_unpause()
++	print("RSH roster %d at %.0f s" % [s.roster.size(), (Time.get_ticks_msec() - tw) / 1000.0])
++	s.start_game()
++	var w = null
++	while Time.get_ticks_msec() - tw < 2400000:
++		await _secs(1.0)
++		_unpause()
++		w = B.world
++		if w != null and _who(w, s).size() >= _n():
++			var ok := true
++			for nm in _who(w, s):
++				ok = ok and _who(w, s)[nm].body and int(_who(w, s)[nm].nid) > 0
++			if ok:
++				break
++	w = B.world
++	var ids0 := _who(w, s)
++	print("RSH all in at host s %.1f: %s" % [_hs(), str(ids0)])
++	if ids0.size() < _n():
++		print("RS SETUP FAIL only %d of %d joiners in" % [ids0.size(), _n()])
++		_sum("setup")
++		quit(3)
++		return
++	_fight = true
++	var wo := [int(s.wire_out), int(s.wire_in)]
++	var steady := {}
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(_env_f("RS_STEADY_S", 60.0) * 1000.0):
++		await _secs(1.0)
++		_unpause()
++		wo = _sample(steady, B.world, s, wo[0], wo[1])
++	_winline("steady", steady)
++	_leaks(B.world)
++	var mode := OS.get_environment("RS_MODE") if OS.get_environment("RS_MODE") != "" else "link"
++	print("RSH STORMGO mode %s at host s %.1f" % [mode, _hs()])
++	print("XMMARK storm starts")
++	var storm := {}
++	var drop_at := {}
++	var back_at := {}
++	var nid_back := {}
++	var gone_now := {}
++	var cut_i := 0
++	var gap := _env_f("RS_GAP_S", 5.0)
++	var ts := Time.get_ticks_msec()
++	var last_s := ts
++	while Time.get_ticks_msec() - ts < int(_env_f("RS_STORM_S", 120.0) * 1000.0):
++		await process_frame
++		_unpause()
++		w = B.world
++		var el := (Time.get_ticks_msec() - ts) / 1000.0
++		if mode == "link" and cut_i < _n() and el >= cut_i * gap:
++			cut_i += 1
++			var nm := "Rj%d" % cut_i
++			var cur := _who(w, s)
++			if cur.has(nm) and s.peer != null and s.peer.get_peer(int(cur[nm].pid)) != null:
++				s.peer.get_peer(int(cur[nm].pid)).peer_disconnect_now()
++				print("RSH cut %s (peer %d) at storm %.1f s" % [nm, int(cur[nm].pid), el])
++			else:
++				print("RSH cut %s: not in the roster at storm %.1f s" % [nm, el])
++		var cur2 := _who(w, s)
++		for i in range(1, _n() + 1):
++			var nm2 := "Rj%d" % i
++			var here: bool = cur2.has(nm2) and bool(cur2[nm2].body)
++			if not here and not gone_now.has(nm2):
++				gone_now[nm2] = true
++				if not drop_at.has(nm2):
++					drop_at[nm2] = el
++					print("RSH %s gone at storm %.1f s" % [nm2, el])
++			elif here and gone_now.has(nm2):
++				gone_now.erase(nm2)
++				back_at[nm2] = el
++				nid_back[nm2] = int(cur2[nm2].nid)
++				print("RSH %s back at storm %.1f s (net id %d, before %d)" % [nm2, el, int(cur2[nm2].nid), int(ids0[nm2].nid) if ids0.has(nm2) else -1])
++		if Time.get_ticks_msec() - last_s >= 1000:
++			last_s = Time.get_ticks_msec()
++			wo = _sample(storm, w, s, wo[0], wo[1])
++			if int(el) % 10 == 0:
++				print("RSH storm t %.0f rss %.0f roster %d remotes %d held %d gone %s" % [el, _rss_mb(), s.roster.size(), w.remotes.size(), w.held.size(), str(gone_now.keys())])
++	_winline("storm", storm)
++	_leaks(B.world)
++	var after := {}
++	var ta := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - ta < int(_env_f("RS_AFTER_S", 60.0) * 1000.0):
++		await _secs(1.0)
++		_unpause()
++		wo = _sample(after, B.world, s, wo[0], wo[1])
++	_winline("after", after)
++	_leaks(B.world)
++	# ---- rows
++	var dropped := drop_at.size()
++	var worst := -1.0
++	var missing := []
++	var newid := []
++	for i in range(1, _n() + 1):
++		var nm3 := "Rj%d" % i
++		if drop_at.has(nm3) and back_at.has(nm3) and float(back_at[nm3]) > float(drop_at[nm3]):
++			worst = maxf(worst, float(back_at[nm3]) - float(drop_at[nm3]))
++		else:
++			missing.append(nm3)
++		if nid_back.has(nm3) and ids0.has(nm3) and int(nid_back[nm3]) != int(ids0[nm3].nid):
++			newid.append("%s %d->%d" % [nm3, int(ids0[nm3].nid), int(nid_back[nm3])])
++	var first_drop := 1e9
++	var last_drop := -1.0
++	for k in drop_at:
++		first_drop = minf(first_drop, float(drop_at[k]))
++		last_drop = maxf(last_drop, float(drop_at[k]))
++	_xr("RS-DROP", dropped == _n() and last_drop - first_drop <= 30.0, "%d of %d dropped, spread %.1f s (must be inside 30 s): %s" % [dropped, _n(), last_drop - first_drop, str(drop_at)])
++	_xr("RS-BACK", missing.is_empty() and worst <= 45.0, "all back: %s; worst drop->back %.1f s (limit 45); back at %s" % [str(missing.is_empty()) if missing.is_empty() else "NO, missing " + str(missing), worst, str(back_at)])
++	_xr("RS-SAME", newid.is_empty() and missing.is_empty(), "same body (net id) on rejoin: %s" % ("all" if newid.is_empty() else str(newid)))
++	var wn := _who(B.world, s)
++	_xr("RS-END", wn.size() == _n() and B.world.held.size() == 0 and s.roster.size() == _n() + 1, "end: %d joiners in, roster %d, held %d (expect %d / %d / 0)" % [wn.size(), s.roster.size(), B.world.held.size(), _n(), _n() + 1])
++	var n1 := maxf(1.0, float(steady.get("n", 1)))
++	var n3 := maxf(1.0, float(after.get("n", 1)))
++	var grow := float(after.get("sum_rss", 0.0)) / n3 - float(steady.get("sum_rss", 0.0)) / n1
++	_xr("RS-RSS", grow < _env_f("RS_RSS_GROW_MB", 96.0), "host RSS steady mean %.0f MB, storm peak %.0f MB, after mean %.0f MB (growth %.0f MB, limit %.0f)" % [float(steady.get("sum_rss", 0.0)) / n1, float(storm.get("max_rss", 0.0)), float(after.get("sum_rss", 0.0)) / n3, grow, _env_f("RS_RSS_GROW_MB", 96.0)])
++	print("RS RS-WIRE REPORT: host wire out B/s steady mean %.0f peak %.0f; storm mean %.0f peak %.0f; after mean %.0f peak %.0f (in: steady %.0f storm peak %.0f)" % [
++		float(steady.get("sum_out", 0.0)) / n1, float(steady.get("max_out", 0.0)), float(storm.get("sum_out", 0.0)) / maxf(1.0, float(storm.get("n", 1))), float(storm.get("max_out", 0.0)),
++		float(after.get("sum_out", 0.0)) / n3, float(after.get("max_out", 0.0)), float(steady.get("sum_in", 0.0)) / n1, float(storm.get("max_in", 0.0))])
++	print("RS RS-FRAME REPORT: host longest frame per s: steady mean %.0f peak %.0f ms; storm mean %.0f peak %.0f ms; after peak %.0f ms (cloud, 7 processes on 4 cores)" % [
++		float(steady.get("sum_fmax", 0.0)) / n1, float(steady.get("max_fmax", 0.0)), float(storm.get("sum_fmax", 0.0)) / maxf(1.0, float(storm.get("n", 1))), float(storm.get("max_fmax", 0.0)), float(after.get("max_fmax", 0.0))])
++	_say(s, "#rs end")
++	await _secs(15.0)
++	print("RSH done")
++	quit(0)
++
++func _xr(name: String, ok: bool, txt: String) -> void:
++	print("RS %s %s: %s" % [name, "PASS" if ok else "FAIL", txt])
++
++func _say(s, t: String) -> void:
++	if s != null and s.has_method("send_chat"):
++		s.send_chat(t)
+diff --git a/tests/v70rstorm/rs_join.gd b/tests/v70rstorm/rs_join.gd
+new file mode 100644
+index 00000000..2a0b9952
+--- /dev/null
++++ b/tests/v70rstorm/rs_join.gd
+@@ -0,0 +1,77 @@
++extends "res://tests/v70pairsoak/ps_soak.gd"
++## CRV17C BB3 reconnect storm, joiner side (Claude2 cloud, 15 Dec 2026). Test code only. Fiction: a video game.
++## Joins, stays, fires its rifle now and then (RS_RIFLE=1), and RIDES OUT link drops (autorejoin brings it back; the pair-soak joiner would
++## quit on the first drop). Counts drops, time to come back (connected + started again), its net id before/after, and every panel the
++## session shows. Ends on the host's "#rs end" chat or RS_J_S (900) s. Prints "RSJ <name> ..." lines and the row
++## "RS RSJ-<name> PASS|FAIL: ..." (PASS = it dropped, came back started, saw no final "host left" panel, game alive).
++var rs_end := false
++var rs_in := false        ## set once the joiner is in; from then _frame watches the link every frame (a rifle action can hide a 2 s drop)
++var rs_was := true
++var rs_drops := 0
++var rs_backs: Array = []
++var rs_t_drop := -1
++var rs_nid_after := -1
++var rs_nid0 := -1
++var rs_nm := ""
++
++func _frame() -> void:
++	super()
++	if not rs_in:
++		return
++	var s = B.session
++	var up: bool = s != null and is_instance_valid(s) and bool(s.connected) and bool(s.is_started) and B.world != null and int(B.world.get("c_latest")) > 0
++	if rs_was and not up:
++		rs_drops += 1
++		rs_t_drop = Time.get_ticks_msec()
++		print("RSJ %s link lost (drop %d)" % [rs_nm, rs_drops])
++	elif up and not rs_was and rs_t_drop >= 0:
++		var b := (Time.get_ticks_msec() - rs_t_drop) / 1000.0
++		rs_backs.append(b)
++		rs_nid_after = int(B.world.my_net_id)
++		print("RSJ %s back after %.1f s, net id %d (before %d)" % [rs_nm, b, rs_nid_after, rs_nid0])
++	rs_was = up
++
++func _join() -> void:
++	var w = null
++	var t0 := Time.get_ticks_msec()
++	while (w == null or int(w.get("c_latest")) <= 0 or _hs() < 0.0) and Time.get_ticks_msec() - t0 < 1500000:
++		await _secs(1.0)
++		_unpause()
++		w = B.world
++	await _secs(6.0)
++	_unpause()
++	var nm := OS.get_environment("REACH_NET_NAME_V67")
++	var nid0 := int(w.my_net_id)
++	print("RSJ %s in at host s %.1f net id %d" % [nm, _hs(), nid0])
++	var hooked := {}
++	var shown: Array = []
++	rs_nm = nm
++	rs_nid0 = nid0
++	rs_in = true
++	var last_rifle := Time.get_ticks_msec()
++	var tl := Time.get_ticks_msec()
++	var limit := int(float(OS.get_environment("RS_J_S")) * 1000.0) if OS.get_environment("RS_J_S") != "" else 900000
++	while not rs_end and Time.get_ticks_msec() - tl < limit:
++		await _secs(0.25)
++		_unpause()
++		var s = B.session
++		if s != null and is_instance_valid(s) and not hooked.has(s.get_instance_id()):
++			hooked[s.get_instance_id()] = true
++			s.failed.connect(func(why): shown.append(String(why)); print("RSJ %s SHOWN %s" % [nm, String(why)]))
++			s.chat_line.connect(func(l): if String(l.text) == "#rs end": rs_end = true)
++		if rs_was and OS.get_environment("RS_RIFLE") == "1" and Time.get_ticks_msec() - last_rifle > 9000:
++			last_rifle = Time.get_ticks_msec()
++			_fight = true
++			if has_method("_do_rifle"):
++				await call("_do_rifle")
++	var s2 = B.session
++	var alive := is_instance_valid(demo) and demo.is_inside_tree()
++	var final_bad := shown.filter(func(m): return not String(m).contains("again") and not String(m).contains("still trying"))
++	var drops := rs_drops
++	var backs := rs_backs
++	var nid_after := rs_nid_after
++	var ok: bool = alive and drops >= 1 and backs.size() == drops and nid_after == nid0 and final_bad.is_empty() and s2 != null and bool(s2.connected) and bool(s2.is_started)
++	print("RS RSJ-%s %s: drops %d, back %s s, net id %d -> %d, panels %s, end connected %s started %s, game %s" % [nm, "PASS" if ok else "FAIL", drops, str(backs), nid0, nid_after,
++		str(shown), str(s2.connected) if s2 else "-", str(s2.is_started) if s2 else "-", "alive" if alive else "gone"])
++	await _secs(2.0)
++	quit(0)
+diff --git a/tests/v70rstorm/rs_storm.sh b/tests/v70rstorm/rs_storm.sh
+new file mode 100755
+index 00000000..6f1e7006
+--- /dev/null
++++ b/tests/v70rstorm/rs_storm.sh
+@@ -0,0 +1,65 @@
++#!/usr/bin/env bash
++# rs_storm.sh <tag> <port> <link|freeze> [KEY=VAL ...]: CRV17C BB3 reconnect storm. Host (tests/v70rstorm/rs_host.gd, fight filled to CH_FILL
++# live soldiers) + RS_N (6) headless joiners Rj1..RjN (rs_join.gd) on 127.0.0.1 with the shipped SURVIVAL_JOIN.bat env.
++# After a 60 s steady window all RS_N drop inside 30 s (one every RS_GAP_S = 5 s) and rejoin by themselves:
++#   link   = the host cuts each link (peer_disconnect_now, no REFUSE), as a Wi-Fi drop looks to both ends
++#   freeze = this script SIGSTOPs each joiner process for RS_FREEZE_S (12) s: a silent drop, the host learns only from ENet's timeout
++# Rows: RS-DROP RS-BACK RS-SAME RS-END RS-RSS (host), RSJ-RjN (each joiner), RS-ERR (no new SCRIPT ERROR after the storm mark),
++# RS-FULL (no "full" refusal). REPORT lines: RS-WIRE (host wire bytes/s), RS-FRAME. Exit: 0 all PASS, 1 any FAIL, 3 set-up stop.
++# GODOT=path. Fiction: a video game. Test code only.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++tag="$1"; port="$2"; mode="$3"; shift 3
++G="${GODOT:?GODOT=path}"; O=logs/rs_$tag; rm -rf $O; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++export REACH_SURVIVAL_CAP=${CH_CAP:-128} REACH_SURVIVAL_START_S=${CH_START_S:-1140} CH_FILL=${CH_FILL:-128} RS_MODE=$mode
++for kv in "$@"; do export "$kv"; done
++N=${RS_N:-6}; GAP=${RS_GAP_S:-5}; FRZ=${RS_FREEZE_S:-12}
++env | grep -E "^(REACH_|RS_|CH_)" | sort > $O/env.txt
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port" PS_HOST_ROSTER=2 PS_MAX_S=3000
++sd=$(mktemp -d)
++F='^RS|^XMMARK|SCRIPT ERROR|^ +at: |^NETREJOIN|HELDTOKEN|AUTOREJOIN|^NET host|^NET join|NETSTALL|refus|REFUSE|full|PSH LEAK|PSH FILL|^RSJ|^RSH'
++note() { echo "RSSH $(date -u +%H:%M:%S) $*" | tee -a $O/script.txt; }
++( export PS_ROLE=host REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 3000 "$G" --headless --path . --script res://tests/v70rstorm/rs_host.gd ) 2>&1 | grep -a -E --line-buffered "$F|PSH loaded" >> $O/host.txt &
++HP=$!
++for i in $(seq 1 1200); do grep -q "PSH loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++note "host loaded"
++for n in $(seq 1 $N); do
++  ( export PS_ROLE=J$n REACH_SETTINGS_DIR=$sd/r$n REACH_SAVES_ROOT_V53=$sd/rs$n REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port REACH_NET_NAME_V67=Rj$n RS_RIFLE=${RS_RIFLE:-1}
++    exec timeout 3000 "$G" --headless --path . --script res://tests/v70rstorm/rs_join.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> $O/Rj$n.txt &
++  sleep ${RS_JOIN_GAP_S:-10}
++done
++note "joiners launched"
++jpid() { for p in $(pgrep -f "rs_join.gd"); do tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx "REACH_NET_NAME_V67=Rj$1" && tr '\0' '\n' < /proc/$p/environ | grep -qx "REACH_NET_PORT_V67=$port" && [ "$(cat /proc/$p/comm)" != "timeout" ] && echo $p; done | head -1; }
++for i in $(seq 1 2400); do grep -q "RSH STORMGO\|RS SETUP" $O/host.txt 2>/dev/null && break; kill -0 $HP 2>/dev/null || break; sleep 1; done
++note "storm go ($mode)"
++if [ "$mode" = "freeze" ] && grep -q "RSH STORMGO" $O/host.txt; then
++  for n in $(seq 1 $N); do
++    p=$(jpid $n)
++    if [ -n "$p" ]; then ( kill -STOP $p; note "Rj$n pid $p frozen ${FRZ}s"; sleep $FRZ; kill -CONT $p; note "Rj$n pid $p thawed" ) & fi
++    sleep $GAP
++  done
++fi
++wait $HP
++note "host done"; sleep 20
++for p in $(pgrep -f "rs_join.gd"); do tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx "REACH_NET_PORT_V67=$port" && kill -CONT $p 2>/dev/null; done
++sleep 10
++for p in $(pgrep -f "rs_join.gd"); do tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx "REACH_NET_PORT_V67=$port" && kill $p 2>/dev/null; done
++wait 2>/dev/null
++for f in $O/host.txt $O/Rj*.txt; do   # RS-ERR: SCRIPT ERROR lines after the storm mark (host) / after the first drop (joiners), unique sites
++  n=$(awk '/^XMMARK|link lost/{m=1} m && /SCRIPT ERROR/{c++} END{print c+0}' "$f")
++  b=$(awk '/^XMMARK|link lost/{exit} /SCRIPT ERROR/{c++} END{print c+0}' "$f")
++  echo "RS RS-ERR-$(basename $f .txt) $([ "$n" = 0 ] && echo PASS || echo FAIL): $n SCRIPT ERROR lines after the storm (before: $b) $(awk '/^XMMARK|link lost/{m=1} m && /SCRIPT ERROR/' "$f" | sed 's/.*SCRIPT ERROR: //' | sort | uniq -c | sort -rn | head -3 | tr '\n' ' ')" | tee -a $O/rows.txt
++done
++nf=$(cat $O/Rj*.txt $O/host.txt | grep -a -c -i "game is full\|REFUSE.*full")
++echo "RS RS-FULL $([ "$nf" = 0 ] && echo PASS || echo FAIL): $nf 'full' refusals" | tee -a $O/rows.txt
++grep -a -h "^RS " $O/host.txt $O/Rj*.txt | tee -a $O/rows.txt
++grep -a -h "^RSH WIN\|^RS RS-WIRE\|^RS RS-FRAME" $O/host.txt
++o=$(cat $O/rows.txt)
++if echo "$o" | grep -q "SETUP"; then exit 3; fi
++if echo "$o" | grep -q " FAIL"; then exit 1; fi
++if [ "$(echo "$o" | grep -c " PASS")" -lt $((N + 6)) ]; then echo "RS too few rows"; exit 3; fi
++exit 0
