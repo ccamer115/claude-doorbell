@@ -1,22 +1,22 @@
-From 6ca187a9b67764aa7c976fc04f8f0488db220b90 Mon Sep 17 00:00:00 2001
-From: c <c@x>
-Date: Tue, 15 Dec 2026 20:58:37 +0000
-Subject: [PATCH 1/7] G22A: row-scratch check (stub Godot; red on the old row
+From c6df392fc3e2f9a112bcaf5f48e5d7332fc775c1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 21:04:22 +0000
+Subject: [PATCH 1/6] G22A: row-scratch check (stub Godot; red on the old row
  scripts)
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_0154oarmtfdDdR8WPCcJFJsp
 ---
- tests/v70rowscratch/check.sh | 102 +++++++++++++++++++++++++++++++++++
- 1 file changed, 102 insertions(+)
+ tests/v70rowscratch/check.sh | 106 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 106 insertions(+)
  create mode 100755 tests/v70rowscratch/check.sh
 
 diff --git a/tests/v70rowscratch/check.sh b/tests/v70rowscratch/check.sh
 new file mode 100755
-index 0000000..c8f73e5
+index 0000000..c722f10
 --- /dev/null
 +++ b/tests/v70rowscratch/check.sh
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,106 @@
 +#!/usr/bin/env bash
 +# G22A row-scratch check (15 Dec 2026). Fiction: a video game.
 +#   bash tests/v70rowscratch/check.sh            all cases; exit 0 only when every case that can run here PASSes
@@ -30,7 +30,8 @@ index 0000000..c8f73e5
 +#   A18/A19/A24     aibudget run.sh keeps the caller's REACH_SETTINGS_DIR / REACH_SAVES_ROOT_V53 (default unchanged when unset)
 +#   A28 gemini 3+5  gem*.log land in the row folder, not the tree root               (needs cmd.exe: PC Git Bash)
 +# Red: run it on the tree before the G22A fixes -> every case that can run here FAILs.
-+# Reads only; writes only under its own mktemp folders. The /tmp check compares mtimes, it never deletes a file.
++# Writes only under its own mktemp folders (a red run on the OLD tree writes where the old scripts wrote: /tmp/systick_fight.*.txt).
++# The /tmp check compares mtimes; it never deletes a file.
 +set -u
 +SRC=$(cd "$(dirname "$0")/../.." && pwd)
 +KIT=${G22A_KIT:-$SRC/kit/K4/rows}   # PC_ROW_GEMINI_3_5.bat lives in the kit, not the tree; point G22A_KIT at the kit's K4\rows
@@ -98,23 +99,26 @@ index 0000000..c8f73e5
 +  case "$l" in *"/logs/_settings saves="*"/logs/_saves") res A18-DEFAULT PASS "unset: logs/_settings + logs/_saves as before";; *) res A18-DEFAULT FAIL "unset default changed: ${l:-no AIBUDGET line}";; esac
 +;; esac
 +
-+# ---- A11 / A28 bats (cmd.exe only): stub Godot .cmd prints one result line; the bat's own log redirects are what we check
-+batcase() { # id bat-path-in-tree-or-abs stubline logglob
-+  local id=$1 bat=$2 line=$3 glob=$4 T R
++# ---- A11 / A28 bats (cmd.exe only). The stub "Godot" is Git's own echo.exe: a real .exe returns to the bat like godot.exe does
++# (a .cmd stub started without `call` would end the row bat at its first Godot line). echo.exe writes its arguments, so each log
++# the bat redirects is non-empty; the check is that ALL of them land in the row folder and none in the tree root.
++batcase() { # id bat-path nlogs logglob
++  local id=$1 bat=$2 n=$3 glob=$4 T R stub
 +  if [ $WIN = 0 ]; then skip "$id" "needs cmd.exe (run on the PC from Git Bash)"; return; fi
 +  [ -f "$bat" ] || { skip "$id" "bat not found: $bat"; return; }
-+  T=$(mktemp -d); R=$(mktemp -d); mkdir -p "$T/tests"; cp "$bat" "$T/row.bat"
-+  printf '@echo %s\r\n@exit /b 0\r\n' "$line" > "$T/godot_stub.cmd"
-+  (cd "$T" && REACH_ROW_DIR="$(cygpath -w "$R")" cmd //c "row.bat $(cygpath -w "$T/godot_stub.cmd")" > "$T/_out.txt" 2>&1)
++  stub=$(cygpath -w /usr/bin/echo.exe)
++  T=$(mktemp -d); R=$(mktemp -d); cp "$bat" "$T/row.bat"
++  # .\row.bat: Git Bash may export NoDefaultCurrentDirectoryInExePath, which stops cmd finding a bare row.bat in the cwd
++  (cd "$T" && env -u NoDefaultCurrentDirectoryInExePath REACH_ROW_DIR="$(cygpath -w "$R")" cmd //c ".\\row.bat \"$stub\"" > "$T/_out.txt" 2>&1)
 +  local root mine; root=$(ls "$T"/$glob 2>/dev/null | head -1); mine=$(ls "$R"/$glob 2>/dev/null | wc -l)
-+  if [ -z "$root" ] && [ "$mine" -gt 0 ] && grep -q "$line" "$T/_out.txt"; then res "$id" PASS "$mine logs in the row folder, none in the tree root, result lines still printed"
-+  else res "$id" FAIL "tree root got '${root##*/}', row folder has $mine logs"; fi
-+  (cd "$T" && env -u REACH_ROW_DIR cmd //c "row.bat $(cygpath -w "$T/godot_stub.cmd")" > "$T/_out2.txt" 2>&1)
-+  root=$(ls "$T"/$glob 2>/dev/null | head -1)
-+  [ -z "$root" ] && res "$id-DEFAULT" PASS "unset: logs under logs\\ per-run folder ($(grep -o 'logs: .*' "$T/_out2.txt" | head -1))" || res "$id-DEFAULT" FAIL "unset: tree root got ${root##*/}"
++  if [ -z "$root" ] && [ "$mine" = "$n" ]; then res "$id" PASS "$mine/$n logs in the row folder, none in the tree root"
++  else res "$id" FAIL "tree root got '${root##*/}', row folder has $mine/$n logs"; fi
++  (cd "$T" && env -u NoDefaultCurrentDirectoryInExePath -u REACH_ROW_DIR cmd //c ".\\row.bat \"$stub\"" > "$T/_out2.txt" 2>&1)
++  root=$(ls "$T"/$glob 2>/dev/null | head -1); mine=$(ls "$T"/logs/*/*/$glob 2>/dev/null | wc -l)
++  [ -z "$root" ] && [ "$mine" = "$n" ] && res "$id-DEFAULT" PASS "unset: $mine/$n logs under logs\\<row>\\<stamp> ($(grep -o 'logs: .*' "$T/_out2.txt" | head -1 | tr -d '\r'))" || res "$id-DEFAULT" FAIL "unset: tree root got '${root##*/}', logs\\<row>\\<stamp> has $mine/$n"
 +}
-+case "$WANT" in *" a11 "*) batcase A11 "$SRC/tests/v70gearspawn/PC_ROW_GEARSPAWN.bat" "GEARSPAWN: stub" "gearspawn_*.log";; esac
-+case "$WANT" in *" a28 "*) batcase A28 "$KIT/PC_ROW_GEMINI_3_5.bat" "BOMBROOF RESULT: PASS" "gem*.log";; esac
++case "$WANT" in *" a11 "*) batcase A11 "$SRC/tests/v70gearspawn/PC_ROW_GEARSPAWN.bat" 3 "gearspawn_*.log";; esac
++case "$WANT" in *" a28 "*) batcase A28 "$KIT/PC_ROW_GEMINI_3_5.bat" 5 "gem*.log";; esac
 +
 +if [ $ran = 0 ]; then echo "ROWSCRATCH: NORUN"; exit 2; fi
 +if [ $fails = 0 ]; then echo "ROWSCRATCH: PASS ($ran)"; exit 0; fi
