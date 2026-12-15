@@ -1,0 +1,39 @@
+From c45bbc71d97010f6d6e6495d2974a44881dc98cc Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 20:59:14 +0000
+Subject: [PATCH 3/7] G22A A15: systick traces under REACH_ROW_DIR, not fixed
+ /tmp names
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0154oarmtfdDdR8WPCcJFJsp
+---
+ tests/v70systick/systick_ab.sh | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/tests/v70systick/systick_ab.sh b/tests/v70systick/systick_ab.sh
+index 4dfb262..02f890c 100755
+--- a/tests/v70systick/systick_ab.sh
++++ b/tests/v70systick/systick_ab.sh
+@@ -9,13 +9,16 @@ cd "$(dirname "$0")/../.."
+ ON=on; RARG=""
+ [ "$RED" = "move" ] && RARG="--red=move"
+ [ "$RED" = "off" ] && ON=off
++# G22A (15 Dec): trace files go to $REACH_ROW_DIR (the caller's per-row folder) or a fresh mktemp folder, never a fixed name in /tmp
++T=${REACH_ROW_DIR:-$(mktemp -d)}; mkdir -p "$T"
++TN=$T; command -v cygpath >/dev/null 2>&1 && TN=$(cygpath -m "$T")   # Godot on Windows gets a C:/ path
+ X=""; [ "$MODE" = "play" ] && X="xvfb-run -a -s '-screen 0 1280x720x24'"
+ run() { if [ "$MODE" = "play" ]; then xvfb-run -a -s "-screen 0 1280x720x24" $G --rendering-driver opengl3 --fixed-fps 60 --path . --script res://tests/v70systick/g_systick.gd -- --mode=$MODE "$@"; else $G --headless --fixed-fps 60 --path . --script res://tests/v70systick/g_systick.gd -- --mode=$MODE "$@"; fi 2>&1 | grep "^SYSTICK"; }
+-A=$(SYSTICK_TRACE_OUT=/tmp/systick_$MODE.on.txt run $ON $RARG --ticks=${SYSTICK_TICKS:-600}); echo "$A"
+-B=$(SYSTICK_TRACE_OUT=/tmp/systick_$MODE.off.txt run off --ticks=${SYSTICK_TICKS:-600}); echo "$B"
++A=$(SYSTICK_TRACE_OUT="$TN/systick_$MODE.on.txt" run $ON $RARG --ticks=${SYSTICK_TICKS:-600}); echo "$A"
++B=$(SYSTICK_TRACE_OUT="$TN/systick_$MODE.off.txt" run off --ticks=${SYSTICK_TICKS:-600}); echo "$B"
+ bad=0
+ oa=$(echo "$A" | grep ORDER | sed 's/.*n=/n=/'); ob=$(echo "$B" | grep ORDER | sed 's/.*n=/n=/')
+-if [ -n "$oa" ] && [ "$oa" = "$ob" ]; then echo "SYSTICK ORDER PASS ($oa)"; else echo "SYSTICK ORDER FAIL"; diff /tmp/systick_$MODE.on.txt /tmp/systick_$MODE.off.txt | head -6; bad=$((bad+1)); fi
++if [ -n "$oa" ] && [ "$oa" = "$ob" ]; then echo "SYSTICK ORDER PASS ($oa)"; else echo "SYSTICK ORDER FAIL"; diff "$T/systick_$MODE.on.txt" "$T/systick_$MODE.off.txt" | head -6; bad=$((bad+1)); fi
+ if [ "$MODE" = "fight" ]; then
+   sa=$(echo "$A" | grep STATE | sed 's/.*sha=//'); sb=$(echo "$B" | grep STATE | sed 's/.*sha=//')
+   if [ -n "$sa" ] && [ "$sa" = "$sb" ]; then echo "SYSTICK STATE PASS ($sa)"; else echo "SYSTICK STATE FAIL ($sa vs $sb)"; bad=$((bad+1)); fi
+-- 
+2.43.0
+

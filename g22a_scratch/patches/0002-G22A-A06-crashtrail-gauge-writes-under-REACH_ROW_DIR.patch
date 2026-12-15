@@ -1,0 +1,36 @@
+From 1d2ba4608f94e9babc9462e284417eb473023020 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 20:59:14 +0000
+Subject: [PATCH 2/7] G22A A06: crashtrail gauge writes under REACH_ROW_DIR
+ with a process-local user://
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0154oarmtfdDdR8WPCcJFJsp
+---
+ tests/v70crashtrail/run.sh | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/tests/v70crashtrail/run.sh b/tests/v70crashtrail/run.sh
+index d00ecd6..f00c2a3 100755
+--- a/tests/v70crashtrail/run.sh
++++ b/tests/v70crashtrail/run.sh
+@@ -8,7 +8,15 @@
+ cd "$(dirname "$0")/../.."
+ G=${GODOT:-godot}
+ fails=0
+-out=$(mktemp -d)
++# G22A (15 Dec): every write goes under ONE per-run folder: $REACH_ROW_DIR when the caller gives one (G22_RUN's per-row folder),
++# else a fresh mktemp folder. user:// is made process-local too: g_crashtrail wipes user://v70crashtrail and deletes
++# user://logs/clean_exit.flag, which on a shared user dir are the game's own files. Godot takes its data dir from %APPDATA%
++# (Windows) / $XDG_DATA_HOME (Linux); both point at $out/userdata for the Godot children of this script only.
++out=${REACH_ROW_DIR:-$(mktemp -d)}
++mkdir -p "$out/userdata"
++natp() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s' "$1"; fi; }
++export APPDATA="$(natp "$out/userdata")" XDG_DATA_HOME="$out/userdata"
++echo "CRASHTRAIL scratch: $out (user:// under $out/userdata)"
+ timeout 300 "$G" --headless --path . -s res://tests/v70crashtrail/g_crashtrail.gd -- --row=unit > "$out/unit.txt" 2>&1
+ rc=$?
+ grep -E "^CRASHTRAIL" "$out/unit.txt"
+-- 
+2.43.0
+
