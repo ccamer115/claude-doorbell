@@ -150,3 +150,4 @@
 07:09Z P4 DONE: PC bat/ps1 lint; K4 PC_RUN_V7C fixed (step 0 errorlevel, 2 LF bats) - PC use NEW K4
 07:15Z P3 swreg owners, P7 wave feel table (Costa pick), REBASE_40c89b29_FF3 (M6+O2+O5 diff 68683abe) DONE
 07:21Z N4 6-player rehearsal script DONE, P5 demo runbook DONE, Q4 art-ready list DONE; P1 P2 P6 P8 Q2 Q3 claimed
+07:22Z WARNSCAN_40C DONE (7 test warnings from PC commits)
