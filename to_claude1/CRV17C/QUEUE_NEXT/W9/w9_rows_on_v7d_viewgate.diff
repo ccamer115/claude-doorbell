@@ -1,0 +1,382 @@
+diff --git a/tests/v70w9/PC_ROW_W9_AIR.bat b/tests/v70w9/PC_ROW_W9_AIR.bat
+new file mode 100644
+index 00000000..d1bc9fd4
+--- /dev/null
++++ b/tests/v70w9/PC_ROW_W9_AIR.bat
+@@ -0,0 +1,33 @@
++@echo off
++rem W9 [n53] PC timing row C30: ~45 FPS flying the Trebuchet (Costa playtest, refill 32). Quiet PC, windowed, nothing else running.
++rem   set GODOT=path\to\Godot_v4.7.2.exe   then   tests\v70w9\PC_ROW_W9_AIR.bat [SECS]
++rem Run from the game folder (v7e applied). Each arm is tests/v70w9/air_frames.gd: the pilot seated, the craft carried on the SAME straight line
++rem (heading 225 toward the base, 120 m/s) for SECS (default 30) seconds; every frame's wall ms, draw calls, primitives, process / physics ms.
++rem Arms (2 passes each): TREB150 (the Trebuchet, 150 m up) / TREB150_HIDE (same seat and camera, the craft's meshes hidden = what the craft
++rem itself costs) / DRAW150 (the Drawbridge, same line) / GROUND (Trebuchet seat, 2 m up, hidden = the near-ground view) / TREB150_NOFOG
++rem (REACH_FLYINFOG_V70=off: the 41 km ring and the morph off).
++rem Read the W9-AIR lines: p50 / p95 / worst ms, draws, prims. 45 FPS = 22.2 ms. If TREB150 - TREB150_HIDE is large, the craft is the cost
++rem (model draws / fans / glows); if TREB150_HIDE >> GROUND, it is the world seen from the air; NOFOG says what flyinfog adds.
++rem Result: logs\W9_AIR_ROW\SUMMARY.txt. Fiction: a video game.
++if "%GODOT%"=="" (echo set GODOT=path\to\godot.exe first & exit /b 1)
++set SECS=%1
++if "%SECS%"=="" set SECS=30
++set OUT=logs\W9_AIR_ROW
++if not exist %OUT% mkdir %OUT%
++if exist %OUT%\SUMMARY.txt del %OUT%\SUMMARY.txt
++for %%P in (1 2) do call :pass %%P
++powershell -NoProfile -Command "Get-ChildItem %OUT%\*_pass*.txt | Sort-Object Name | ForEach-Object { '== ' + $_.Name; Select-String -Path $_.FullName -Pattern '^W9-AIR actor' | ForEach-Object { $_.Line } }" > %OUT%\SUMMARY.txt
++echo done: %OUT%\SUMMARY.txt
++type %OUT%\SUMMARY.txt
++exit /b 0
++:pass
++call :run TREB150 %1 "--actor=vulture --agl=150"
++call :run TREB150_HIDE %1 "--actor=vulture --agl=150 --hide"
++call :run DRAW150 %1 "--actor=pelican --agl=150"
++call :run GROUND %1 "--actor=vulture --agl=2 --hide"
++setlocal & set "REACH_FLYINFOG_V70=off" & call :run TREB150_NOFOG %1 "--actor=vulture --agl=150" & endlocal
++exit /b 0
++:run
++echo == w9 air %1 pass %2
++"%GODOT%" --path . --script res://tests/v70w9/air_frames.gd -- %~3 --secs=%SECS% > %OUT%\%1_pass%2.txt 2>&1
++exit /b 0
+diff --git a/tests/v70w9/PC_ROW_W9_KILL.bat b/tests/v70w9/PC_ROW_W9_KILL.bat
+new file mode 100644
+index 00000000..1c385360
+--- /dev/null
++++ b/tests/v70w9/PC_ROW_W9_KILL.bat
+@@ -0,0 +1,26 @@
++@echo off
++rem W9 [n48] PC timing row C29: the hitch at the first enemy-ship explosion (Costa playtest, refill 32). Quiet PC, windowed, nothing else running.
++rem   set GODOT=path\to\Godot_v4.7.2.exe   then   tests\v70w9\PC_ROW_W9_KILL.bat
++rem Run from the game folder (v7e applied). Arms ABAB (2 passes): DEFAULT (as it ships) / PREWARM (the 11 files the cloud saw load cold at the
++rem first kill, tests\v70w9\kill_cold_cloud.txt, loaded and kept before the kill = what a preload list entry would do).
++rem Each arm is tests/v70w9/kill_frames.gd: two survival Cicadas held in view 300 m ahead, ship 1 destroyed (AirDmg.destroy), 6 s, ship 2 destroyed.
++rem Read: the "kill_frame_ms" line (kill1 +0 vs kill2 +0), "kill1 worst" / "over_16.7" sums, and the W9-KILL COLD lines (the PC's own cold list:
++rem windowed builds run wfxwarm's buried CFX-01 blast, so the PC list should be shorter than the cloud's).
++rem Result: logs\W9_KILL_ROW\SUMMARY.txt. Fiction: a video game.
++if "%GODOT%"=="" (echo set GODOT=path\to\godot.exe first & exit /b 1)
++set OUT=logs\W9_KILL_ROW
++if not exist %OUT% mkdir %OUT%
++if exist %OUT%\SUMMARY.txt del %OUT%\SUMMARY.txt
++for %%P in (1 2) do call :pass %%P
++powershell -NoProfile -Command "Get-ChildItem %OUT%\*_pass*.txt | Sort-Object Name | ForEach-Object { '== ' + $_.Name; Select-String -Path $_.FullName -Pattern '^W9-KILL' | ForEach-Object { $_.Line } }" > %OUT%\SUMMARY.txt
++echo done: %OUT%\SUMMARY.txt
++type %OUT%\SUMMARY.txt
++exit /b 0
++:pass
++call :run DEFAULT %1
++call :run PREWARM %1 --prewarm=res://tests/v70w9/kill_cold_cloud.txt
++exit /b 0
++:run
++echo == w9 kill %1 pass %2
++"%GODOT%" --path . --script res://tests/v70w9/kill_frames.gd -- %3 > %OUT%\%1_pass%2.txt 2>&1
++exit /b 0
+diff --git a/tests/v70w9/air_frames.gd b/tests/v70w9/air_frames.gd
+new file mode 100644
+index 00000000..4a129460
+--- /dev/null
++++ b/tests/v70w9/air_frames.gd
+@@ -0,0 +1,106 @@
++extends SceneTree
++## W9 [n53] "~45 FPS flying the Trebuchet": PC timing row C30 + cloud proxy (refill 32, Claude2 cloud, 15 Dec 2026). Fiction: a video game. Test-only.
++## The desert game (fps/scenes/main.tscn, the play bat's env), the pilot seated in one craft (--actor=vulture = the Trebuchet, pelican = the
++## Drawbridge, banshee = the Moth), the craft held (inspection_frozen, as the survival pilots do) and carried on a fixed straight line
++## (--agl metres over the sand, --speed m/s, heading 225 toward the base) so every arm draws the SAME path. Each frame: wall ms between frames,
++## draw calls, primitives, Performance process / physics ms. --hide keeps the same seat and camera path with the craft's own meshes hidden
++## (what the craft itself costs = this arm minus --hide). --agl=2 --hide is the "near the ground" reference.
++##   PC (windowed, quiet PC): godot --path . --script res://tests/v70w9/air_frames.gd -- --actor=vulture --agl=150 --secs=30
++##   cloud proxy: xvfb-run -a godot --rendering-driver opengl3 --path . --script ... (draws / primitives are real; ms are NOT a PC number)
++## Prints  W9-AIR actor=<id> hide=<b> agl=<m> frames N mean M p50 A p95 B p99 C worst D ms; draws p50 E max F; prims p50 G max H;
++##         proc_ms p95 I; phys_ms p95 J; switches flyinfog=<on|off> trebfan=<on|off>
++## No verdict: a measurement row (Rule 12: no claims without a quiet-PC reading). Exit 0 when the seat was taken and frames were recorded.
++const G := preload("res://tests/golden/golden_lib.gd")
++const RI := preload("res://tools/realinput/ri.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++var game: Node3D
++var ms: Array = []
++var dr: Array = []
++var pr: Array = []
++var pc: Array = []
++var ph: Array = []
++var rec := false
++var t_last := 0
++
++
++func _initialize() -> void:
++	for k in ["REACH_DESERTGAME_V66", "REACH_AIRDMG_V66", "REACH_ENGINEDMG_V66", "REACH_FLIGHTDMG_V67", "REACH_CRAFTW1_ROSTER_V66", "REACH_CRAFTW1_V66", "REACH_CRAFTW1_WALK_V66"]:
++		if OS.get_environment(k) == "": OS.set_environment(k, "on")
++	for k in ["REACH_SURVIVAL_V67", "REACH_SURVCLEAR_V67", "REACH_DROPIN_V67", "REACH_BASEDROP_V67", "REACH_FLYIN_V69", "REACH_S4GSTART_V67"]:
++		if OS.get_environment(k) == "": OS.set_environment(k, "off")
++	G.watchdog(self, "w9_air_frames", 600.0)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	process_frame.connect(_on_frame)
++	_run.call_deferred()
++
++
++func _on_frame() -> void:
++	var now := Time.get_ticks_usec()
++	if rec and t_last > 0:
++		ms.append((now - t_last) / 1000.0)
++		dr.append(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
++		pr.append(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
++		pc.append(Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0)
++		ph.append(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0)
++	t_last = now
++
++
++static func pct(a: Array, p: float) -> float:
++	if a.is_empty():
++		return -1.0
++	var b := a.duplicate()
++	b.sort()
++	return float(b[clampi(int(round(p * (b.size() - 1))), 0, b.size() - 1)])
++
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	await RI.tap(self, KEY_ESCAPE, 4)
++	await RI.frames(self, 120)
++	var id := G.arg("--actor", "vulture")
++	var agl := float(G.arg("--agl", "150"))
++	var secs := float(G.arg("--secs", "30"))
++	var speed := float(G.arg("--speed", "120"))
++	var hide := "--hide" in OS.get_cmdline_user_args()
++	var all: Array = []
++	if game.get("dropship") != null: all.append(game.dropship)
++	for a in (game.get("aircraft") if game.get("aircraft") != null else []):
++		if a != null and is_instance_valid(a) and not all.has(a): all.append(a)
++	var craft = null
++	for a in all:
++		if String(a.get("actor_id")) == id:
++			craft = a
++	if craft == null or not bool(game.possession.enter(craft, false)):
++		print("W9-AIR actor=%s RESULT NOSEAT (crafts: %s)" % [id, str(all.map(func(a): return String(a.get("actor_id"))))])
++		quit(1)
++		return
++	await RI.frames(self, 20)
++	print("W9-AIR seated in %s at %s (%d ms since start)" % [id, str(craft.global_position.round()), Time.get_ticks_msec()])
++	craft.set("inspection_frozen", true)
++	craft.set("landed", false)
++	if hide:
++		for m in craft.find_children("*", "GeometryInstance3D", true, false):
++			(m as GeometryInstance3D).visible = false
++	var dir := Vector3(-sin(deg_to_rad(225.0)), 0.0, -cos(deg_to_rad(225.0)))
++	var p0: Vector3 = craft.global_position - dir * speed * secs * 0.5   # the line ends past the craft's start (toward the base)
++	var steps := int(secs * 60.0)
++	var warm := int(G.arg("--warm", "120"))
++	for i in steps + warm:
++		var p := p0 + dir * speed * (float(i) / 60.0)
++		p.y = float(Terrain.height_at(p.x, p.z)) + agl
++		craft.global_transform = Transform3D(Basis.looking_at(dir, Vector3.UP), p)
++		craft.set("velocity", dir * speed)
++		if i == warm:
++			rec = true
++		if i % 60 == 0:
++			print("W9-AIR tick %d at %d ms" % [i, Time.get_ticks_msec()])
++		await process_frame
++	rec = false
++	var FF = load("res://fps/v70/flyinfog/flyinfog.gd")
++	var TF = load("res://fps/v70/trebfan/trebfan.gd") if ResourceLoader.exists("res://fps/v70/trebfan/trebfan.gd") else null
++	print("W9-AIR actor=%s hide=%s agl=%.0f frames %d mean %.2f p50 %.2f p95 %.2f p99 %.2f worst %.2f ms; draws p50 %d max %d; prims p50 %d max %d; proc_ms p95 %.2f; phys_ms p95 %.2f; switches flyinfog=%s trebfan=%s; renderer %s" % [
++		id, str(hide), agl, ms.size(), (ms.reduce(func(s, v): return s + v, 0.0) / maxf(1.0, ms.size())), pct(ms, 0.5), pct(ms, 0.95), pct(ms, 0.99), pct(ms, 1.0),
++		int(pct(dr, 0.5)), int(pct(dr, 1.0)), int(pct(pr, 0.5)), int(pct(pr, 1.0)), pct(pc, 0.95), pct(ph, 0.95),
++		"on" if FF.on() else "off", ("on" if TF.on() else "off") if TF != null and TF.has_method("on") else "n/a", RenderingServer.get_current_rendering_driver_name()])
++	quit(0)
+diff --git a/tests/v70w9/air_frames.gd.uid b/tests/v70w9/air_frames.gd.uid
+new file mode 100644
+index 00000000..8ff4740f
+--- /dev/null
++++ b/tests/v70w9/air_frames.gd.uid
+@@ -0,0 +1 @@
++uid://2ob0bc3n4mlu
+diff --git a/tests/v70w9/kill_cold_cloud.txt b/tests/v70w9/kill_cold_cloud.txt
+new file mode 100644
+index 00000000..2433221c
+--- /dev/null
++++ b/tests/v70w9/kill_cold_cloud.txt
+@@ -0,0 +1,11 @@
++res://fps/v61/squad/move.gd
++res://fps/v63/pathstep/loader.gd
++res://fps/v63/pathstep/step.gd
++res://fps/v67/survdrop/cfx01/blast.gd
++res://fps/v67/survdrop/cfx01/cfx_flare.gdshader
++res://fps/v67/survdrop/cfx01/fb_lobe.gdshader
++res://fps/v67/survdrop/cfx01/shake.gd
++res://fps/v68/crushcover/crushcover.gd
++res://fps/v68/e2hold/e2hold.gd
++res://fps/v68/wreckrest/wreckrest.gd
++res://fps/v70/hookwire/hookwire.gd
+diff --git a/tests/v70w9/kill_frames.gd b/tests/v70w9/kill_frames.gd
+new file mode 100644
+index 00000000..ae669558
+--- /dev/null
++++ b/tests/v70w9/kill_frames.gd
+@@ -0,0 +1,169 @@
++extends SceneTree
++## W9 [n48] "hitch at the first enemy-ship explosion": PC timing row C29 + cloud proxy (refill 32, Claude2 cloud, 15 Dec 2026). Fiction: a video game. Test-only.
++## The desert survival game (fps/scenes/main.tscn, the play bat's env). Two of the run's pooled dropships (surv.ships, the Cicada) are put in
++## view (--dist m ahead of the player, --agl m over the sand, cruise state); ship 1 is destroyed by the crash lane's own call (AirDmg.destroy:
++## the crash manager's destroyed roll, the wreck, survdrop's CFX-01 kill blasts), --gap s later ship 2 the same way. Every frame's wall ms is kept.
++## Also: every res:// path written in fps/ code that ResourceLoader had NOT cached before the first kill and had cached after it (= loaded cold by
++## the kill), and which of those the second kill still loaded (none expected).
++##   PC (windowed, quiet PC): godot --path . --script res://tests/v70w9/kill_frames.gd
++##   cloud proxy: godot --headless --path . --script ... (CPU only: scripts, loads, instancing; no GPU shader compiles)
++## Prints  W9-KILL base p50 A p95 B worst C ms | kill1 worst D (frame +k) sum_over_16.7 E | kill2 worst F (frame +k) | cold N paths
++##         W9-KILL COLD <path> lines, then W9-KILL DONE. No verdict (Rule 12: no claims without a quiet-PC reading).
++const G := preload("res://tests/golden/golden_lib.gd")
++const RI := preload("res://tools/realinput/ri.gd")
++const Surv := preload("res://fps/v67/survival/surv.gd")
++const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++var game: Node3D
++var ms: Array = []
++var t_last := 0
++var rec := false
++
++
++func _initialize() -> void:
++	for k in ["REACH_DESERTGAME_V66", "REACH_AIRDMG_V66", "REACH_SURVIVAL_V67"]:
++		if OS.get_environment(k) == "": OS.set_environment(k, "on")
++	for k in ["REACH_DROPIN_V67", "REACH_BASEDROP_V67", "REACH_FLYIN_V69"]:
++		if OS.get_environment(k) == "": OS.set_environment(k, "off")
++	G.watchdog(self, "w9_kill_frames", 900.0)
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	process_frame.connect(_on_frame)
++	_run.call_deferred()
++
++
++func _on_frame() -> void:
++	var now := Time.get_ticks_usec()
++	if rec and t_last > 0:
++		ms.append((now - t_last) / 1000.0)
++	t_last = now
++
++
++static func pct(a: Array, p: float) -> float:
++	if a.is_empty():
++		return -1.0
++	var b := a.duplicate()
++	b.sort()
++	return float(b[clampi(int(round(p * (b.size() - 1))), 0, b.size() - 1)])
++
++
++func _paths() -> PackedStringArray:
++	var out := {}
++	var re := RegEx.create_from_string("res://[A-Za-z0-9_./ -]+\\.(tscn|scn|glb|tres|res|gdshader|png|wav|ogg|gd)")
++	var stack: Array = ["res://fps"]
++	while not stack.is_empty():
++		var d: String = stack.pop_back()
++		for sub in DirAccess.get_directories_at(d):
++			stack.append(d + "/" + sub)
++		for f in DirAccess.get_files_at(d):
++			if f.ends_with(".gd"):
++				for m in re.search_all(FileAccess.get_file_as_string(d + "/" + f)):
++					out[m.get_string()] = true
++	return PackedStringArray(out.keys())
++
++
++func _cached(paths: PackedStringArray) -> Dictionary:
++	var c := {}
++	for p in paths:
++		if ResourceLoader.has_cached(p):
++			c[p] = true
++	return c
++
++
++func _place(sp, ahead: float, side: float) -> void:
++	var pl: Node3D = game.player
++	var f: Vector3 = -pl.global_basis.z
++	f = Vector3(f.x, 0.0, f.z).normalized()
++	var r := f.cross(Vector3.UP)
++	var p: Vector3 = pl.global_position + f * ahead + r * side
++	p.y = float(Terrain.height_at(p.x, p.z)) + float(G.arg("--agl", "80"))
++	if String(sp.state) == "pool":
++		sp.launch({"wave": 1, "k": 0, "load": {}})   # the pilot's own launch (no load aboard), then held at the fixture point
++	sp.pos = p
++	sp.vel = Vector3.ZERO
++	sp._pose()
++
++
++## Wall ms of each frame from the kill for n frames: [worst, index of worst, sum over 16.7]
++func _window(i0: int, n: int) -> Array:
++	var w := 0.0
++	var wi := -1
++	var over := 0.0
++	for i in range(i0, mini(i0 + n, ms.size())):
++		if float(ms[i]) > w:
++			w = float(ms[i])
++			wi = i - i0
++		over += maxf(0.0, float(ms[i]) - 16.7)
++	return [w, wi, over]
++
++
++func _run() -> void:
++	await RI.frames(self, 60)
++	await RI.tap(self, KEY_ESCAPE, 4)
++	await RI.frames(self, 120)
++	var surv = Surv.get_for(game)
++	if surv == null or (surv.ships as Array).size() < 2 or game.get("player") == null:
++		print("W9-KILL RESULT NOSHIPS (surv %s, ships %d)" % [str(surv != null), (surv.ships as Array).size() if surv != null else -1])
++		quit(1)
++		return
++	var dist := float(G.arg("--dist", "300"))
++	var gap := float(G.arg("--gap", "6"))
++	var s1 = surv.ships[1 if "--swap" in OS.get_cmdline_user_args() else 0]
++	var s2 = surv.ships[0 if "--swap" in OS.get_cmdline_user_args() else 1]
++	_place(s1, dist, -60.0)
++	_place(s2, dist, 60.0)
++	var paths := _paths()
++	rec = true
++	for i in 180:
++		await physics_frame
++		_place(s1, dist, -60.0)
++		_place(s2, dist, 60.0)   # both ships drawn and ticking for 3 s before the kill (their own first-draw cost is not the kill's)
++	var keep: Array = []
++	var pw := G.arg("--prewarm", "")   # A/B arm: load and keep these paths (one per line) before the kill (what a preload list entry would do)
++	if pw != "":
++		for line in FileAccess.get_file_as_string(pw).split("\n"):
++			if line.strip_edges() != "" and ResourceLoader.exists(line.strip_edges()):
++				keep.append(load(line.strip_edges()))
++		print("W9-KILL prewarm kept %d resources from %s" % [keep.size(), pw])
++		await RI.frames(self, 30)
++	var c0 := _cached(paths)
++	var k1 := ms.size()
++	AirDmg.destroy(game, s1.c, "w9_kill1", {})
++	print("W9-KILL kill1 at frame %d (state %s)" % [k1, AirDmg.state(s1.c)])
++	for i in int(gap * 60.0):
++		await physics_frame
++		_place(s2, dist, 60.0)   # ship 2 held in view until its own kill
++	var c1 := _cached(paths)
++	var k2 := ms.size()
++	AirDmg.destroy(game, s2.c, "w9_kill2", {})
++	print("W9-KILL kill2 at frame %d (state %s)" % [k2, AirDmg.state(s2.c)])
++	await create_timer(gap, true, false, true).timeout
++	var c2 := _cached(paths)
++	rec = false
++	var base: Array = ms.slice(0, k1)
++	var w1 := _window(k1, 120)
++	var w2 := _window(k2, 120)
++	var cold: Array = []
++	for p in c1:
++		if not c0.has(p):
++			cold.append(p)
++	var cold2: Array = []
++	for p in c2:
++		if not c1.has(p):
++			cold2.append(p)
++	cold.sort()
++	print("W9-KILL base p50 %.2f p95 %.2f worst %.2f ms (%d frames) | kill1 worst %.2f ms (frame +%d) over_16.7 %.1f ms | kill2 worst %.2f ms (frame +%d) over_16.7 %.1f ms | cold %d paths at kill1, %d new at kill2 | %s" % [
++		pct(base, 0.5), pct(base, 0.95), pct(base, 1.0), base.size(), w1[0], w1[1], w1[2], w2[0], w2[1], w2[2], cold.size(), cold2.size(), RenderingServer.get_current_rendering_driver_name() if DisplayServer.get_name() != "headless" else "headless"])
++	for p in cold:
++		print("W9-KILL COLD " + p)
++	for p in cold2:
++		print("W9-KILL COLD2 " + p)
++	var top: Array = []
++	for i in range(k1, mini(k1 + 120, ms.size())):
++		top.append([float(ms[i]), i - k1])
++	top.sort_custom(func(a, b): return a[0] > b[0])
++	print("W9-KILL kill_frame_ms kill1 +0 %.2f  kill2 +0 %.2f" % [float(ms[k1]) if k1 < ms.size() else -1.0, float(ms[k2]) if k2 < ms.size() else -1.0])
++	print("W9-KILL kill1 top frames: %s" % str(top.slice(0, 5).map(func(t): return "+%d %.1f ms" % [t[1], t[0]])))
++	print("W9-KILL DONE")
++	quit(0)

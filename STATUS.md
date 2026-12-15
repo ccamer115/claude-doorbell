@@ -173,3 +173,4 @@
 09:07Z X1 COSTA_NEXT_PLAY_CHECKLIST.md (24 rows)
 09:10Z X4 v2 (64be119d): lanfix dropped per (b), strike expected-removal row; sightnative fix prepared not applied; W3 closed
 09:12Z X4 v3 (f58db1c2): sightnative expect pending, lanoff GREEN; removal 331f3136 prepared
+09:15Z S7 joiner lean measured (no switch), W9 PC rows C29/C30, Y1 G22 manifest, W4 padseam PC row
