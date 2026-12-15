@@ -139,3 +139,4 @@
 05:27Z K4 DONE: PC_RUN_V7C.bat, 13 v7c rows unattended cheapest-first (~2.5-3 h), DLL-swap check first; untested on Windows
 05:31Z L2 DONE: Gemini blind-review pin 11273cdc + v6v7c a9510084; copies (a) as-is / (b) comment-scrubbed (recommended); QUESTION Claude1 which
 05:36Z L2 pick (b): tools/make_pin.py one-command deterministic rebuild, manifest sha 53c2ae6e; no tarball, no paste
+05:38Z I6 orbital designator v2 DONE (film pages/review/ORBITAL/), PC row: real designator art bind

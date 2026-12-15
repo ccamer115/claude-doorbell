@@ -26,6 +26,8 @@ func _grab(n: int) -> void:
 		var img := root.get_texture().get_image()
 		img.save_jpg("%s/f%05d.jpg" % [out, fi], 0.9)
 		fi += 1
+		if fi % 10 == 0:
+			print("REC frame %d ms %d" % [fi, Time.get_ticks_msec()])
 
 func _cap(t: String) -> void:
 	lab.text = t
@@ -38,9 +40,11 @@ func _run() -> void:
 	while LS != null and LS.active() and w < 2000:
 		await process_frame
 		w += 1
+	print("REC stage loadscreen done after %d frames, ms %d" % [w, Time.get_ticks_msec()])
 	load("res://tests/v66common/unpause_v66.gd").unpause(game)
 	if ResourceLoader.exists("res://tests/v67surv/dropin_wait.gd"):
 		await load("res://tests/v67surv/dropin_wait.gd").clear(self, game)
+	print("REC stage dropin cleared, ms %d" % Time.get_ticks_msec())
 	await _f(60)
 	var cl := CanvasLayer.new()
 	cl.layer = 90
@@ -58,7 +62,7 @@ func _run() -> void:
 	print("REC orbitalopen %s node %s uplink %s" % [OO.on(), str(n), n.uplink_up()])
 	var t0 := "orbitalopen_v70 ON  |  no Orbital Uplink bought"
 	_cap(t0 + "\nkey 3: designator out")
-	await _grab(30)
+	await _grab(20)
 	n.kind_i = Strike.order().find("lance")
 	await RI.tap(self, KEY_3)
 	var pl0: Node3D = game.player
@@ -96,7 +100,9 @@ func _run() -> void:
 	var at: Vector3 = n.pending[0].at if not n.pending.is_empty() else n.aim_point
 	print("REC fired %d pending %d at %s msg %s points %d" % [n.stats.fired, n.pending.size(), str(at), n.last_msg, Pts.ledger.points(seat)])
 	_cap(t0 + "\nlance accepted: 2,000 cr taken, impact in 12 s")
-	await _grab(60)
+	await _grab(25)
+	if not n.pending.is_empty():   # film cut: the 12 s countdown is skipped (test rig only)
+		n.pending[0].t_land = float(n.clock) + 3.5
 	var land: float = float(n.pending[0].t_land) if not n.pending.is_empty() else n.clock
 	while float(n.clock) < land - 3.0:
 		await process_frame
@@ -111,8 +117,8 @@ func _run() -> void:
 	cam.look_at(at + Vector3.UP * 20.0, Vector3.UP)
 	cam.make_current()
 	_cap(t0 + "\nview from behind the shooter")
-	await _grab(90)
+	await _grab(60)
 	_cap(t0 + "\nimpact")
-	await _grab(180)
+	await _grab(150)
 	print("REC impacts %d frames %d" % [n.stats.impacts, fi])
 	quit(0)

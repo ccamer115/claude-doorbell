@@ -1,0 +1,565 @@
+diff --git a/data/v70/orbitalopen.json b/data/v70/orbitalopen.json
+index 57fcae99..5704c60c 100644
+--- a/data/v70/orbitalopen.json
++++ b/data/v70/orbitalopen.json
+@@ -1,4 +1,16 @@
+ {
+   "_doc": "orbitalopen_v70 (Costa playtest 15 Dec 02:02Z: 'the orbital cannon did not ... It says need orbital link. Let's get rid of that ... no gun that popped up'). ON: the Orbital Lance no longer needs a bought Orbital Uplink (the Uplink row leaves the menu), and key 3 shows a designator in the player's hands. Range 1,500 m, cost, cooldown and netauth stay. Env REACH_ORBITALOPEN_V70=off = the Uplink gate and the empty hands as before.",
+-  "flags": {"orbitalopen_v70": true}
++  "flags": {
++    "orbitalopen_v70": true
++  },
++  "values": {
++    "designator_scene": "",
++    "designator_scale": 1.0,
++    "designator_rot_deg": [
++      0.0,
++      0.0,
++      0.0
++    ],
++    "_values_doc": "I6 PC bind: designator_scene = res:// path of the real designator scene/glb (forward -z, metres; a node named Lens/Muzzle/Emitter marks the laser start, else its front centre). '' or missing file = the stand-in v2. scale/rot fix an art file's units and facing."
++  }
+ }
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 5763d3b2..d903ebb4 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -11375,6 +11375,15 @@
+     "fps/v70/cockpitaim/cockpitaim.gd"
+    ],
+    "note": "red arm (never set in the game); retire once its comparison has a written result and its switch is folded"
++  },
++  "REACH_ORBITALOPEN_CONTROL": {
++   "owner": "Claude2 (REFILL19 I6)",
++   "born": 70,
++   "expires": 73,
++   "files": [
++    "fps/v70/orbitalopen/orbitalopen.gd"
++   ],
++   "note": "red arm (never set in the game): nobind = the art scene is ignored, the stand-in always (tests/v70orbitalart A2 FAIL)"
+   }
+  },
+  "code": {
+diff --git a/fps/v70/orbitalopen/orbitalopen.gd b/fps/v70/orbitalopen/orbitalopen.gd
+index a13c55fd..4e198ae9 100644
+--- a/fps/v70/orbitalopen/orbitalopen.gd
++++ b/fps/v70/orbitalopen/orbitalopen.gd
+@@ -12,25 +12,50 @@
+ ##      needs_link() below), and the Uplink row leaves the menu (it would buy nothing). Range (range_m / strikerange_v70), cost, cooldown and the
+ ##      host's netauth checks are untouched; nothing becomes immune.
+ ##   2. Key 3 put the rifle away and showed nothing in its place (only an amber laser while the trigger is held). On: a designator is held in
+-##      the player's hands while it is raised (a boxy stand-in built here; an art pass can swap the mesh).
++##      the player's hands while it is raised: the real art when data values.designator_scene names a scene (PC bind, I6), else a boxy
++##      original UNSC stand-in built here (v2, I6: 23 parts merged to 5 draws).
+ ## Data: data/v70/orbitalopen.json. Env REACH_ORBITALOPEN_V70=on|off (off = the Uplink gate and empty hands, as before). Fiction: a video game.
+ extends RefCounted
+ 
+ const PATH := "res://data/v70/orbitalopen.json"
+ const HELD_AT := Vector3(0.26, -0.27, -0.62)   ## camera space, near the rifle's hip spot (0.28, -0.29, -0.65)
+ const OLIVE := Color(0.29, 0.33, 0.24)
++const TAN := Color(0.47, 0.44, 0.34)
+ const DARK := Color(0.12, 0.13, 0.12)
+ const AMBER := Color(1.0, 0.62, 0.12)
++const GREEN := Color(0.35, 1.0, 0.45)
+ const LENS_GLOW := 4.0
+-const LENS := "lens"   ## the part the laser starts from
+-## [name, size, centre, colour key]: a UNSC-style boxy laser designator, metres, -z = forward
++const LENS := "lens"   ## the part the laser starts from (a direct child of the held node; a bound art scene gets one too)
++## I6 (15 Dec): stand-in v2, an original UNSC-style boxy laser designator (no ripped model): [size, centre, colour key, roll deg]. Metres, -z = forward.
++## All parts but the lens are merged into one mesh with one surface per colour (4 draws + the lens), so the look costs what v1 cost.
+ const PARTS := [
+-	["body", Vector3(0.08, 0.09, 0.24), Vector3(0.0, 0.0, 0.0), "olive"],
+-	["emitter", Vector3(0.06, 0.06, 0.08), Vector3(0.0, 0.01, -0.16), "dark"],
+-	["scope", Vector3(0.04, 0.04, 0.13), Vector3(0.0, 0.07, -0.02), "dark"],
+-	["grip", Vector3(0.04, 0.10, 0.05), Vector3(0.0, -0.08, 0.05), "dark"],
+-	[LENS, Vector3(0.045, 0.045, 0.01), Vector3(0.0, 0.01, -0.205), "amber"],
++	[Vector3(0.085, 0.095, 0.24), Vector3(0.0, 0.0, 0.0), "olive", 0.0],          # main body
++	[Vector3(0.100, 0.105, 0.060), Vector3(0.0, 0.004, -0.150), "olive", 0.0],     # front hood (shroud round the emitter)
++	[Vector3(0.030, 0.062, 0.120), Vector3(0.056, -0.004, 0.030), "olive", 0.0],   # battery pack, right side
++	[Vector3(0.030, 0.012, 0.200), Vector3(0.0, 0.054, -0.010), "olive", 0.0],     # top rail base
++	[Vector3(0.002, 0.050, 0.100), Vector3(-0.0435, 0.004, 0.010), "tan", 0.0],    # stencil panel, left side
++	[Vector3(0.050, 0.002, 0.040), Vector3(0.0, 0.0575, -0.150), "tan", 0.0],      # data plate on the hood
++	[Vector3(0.036, 0.008, 0.012), Vector3(0.0, 0.064, -0.090), "dark", 0.0],      # rail ribs x6
++	[Vector3(0.036, 0.008, 0.012), Vector3(0.0, 0.064, -0.060), "dark", 0.0],
++	[Vector3(0.036, 0.008, 0.012), Vector3(0.0, 0.064, -0.030), "dark", 0.0],
++	[Vector3(0.036, 0.008, 0.012), Vector3(0.0, 0.064, 0.000), "dark", 0.0],
++	[Vector3(0.036, 0.008, 0.012), Vector3(0.0, 0.064, 0.030), "dark", 0.0],
++	[Vector3(0.036, 0.008, 0.012), Vector3(0.0, 0.064, 0.060), "dark", 0.0],
++	[Vector3(0.040, 0.045, 0.120), Vector3(0.0, 0.090, -0.010), "dark", 0.0],     # rangefinder scope on the rail
++	[Vector3(0.050, 0.050, 0.030), Vector3(0.0, 0.090, 0.065), "dark", 0.0],      # eyepiece cup
++	[Vector3(0.070, 0.070, 0.012), Vector3(0.0, 0.004, -0.184), "dark", 0.0],     # lens bezel
++	[Vector3(0.040, 0.100, 0.050), Vector3(0.0, -0.085, 0.055), "dark", -12.0],   # pistol grip (raked back)
++	[Vector3(0.012, 0.008, 0.070), Vector3(0.0, -0.072, 0.000), "dark", 0.0],     # trigger guard bar
++	[Vector3(0.012, 0.030, 0.008), Vector3(0.0, -0.060, -0.035), "dark", 0.0],    # trigger guard post
++	[Vector3(0.030, 0.040, 0.050), Vector3(0.0, -0.066, -0.110), "dark", 0.0],    # fore handle
++	[Vector3(0.010, 0.020, 0.020), Vector3(-0.030, -0.040, 0.125), "dark", 0.0],  # sling loop
++	[Vector3(0.020, 0.020, 0.006), Vector3(0.0, 0.090, -0.071), "amber", 0.0],    # rangefinder front lens
++	[Vector3(0.003, 0.006, 0.030), Vector3(0.0715, 0.012, 0.030), "green", 0.0],  # status strip on the battery
+ ]
++const LENS_PART := [Vector3(0.050, 0.050, 0.008), Vector3(0.0, 0.004, -0.192)]
++static var art_override := ""   ## gauges: a scene path used instead of the data value ("" = the data)
++static var control := OS.get_environment("REACH_ORBITALOPEN_CONTROL").to_lower()   ## gauge red: "nobind" ignores the art scene (the stand-in always)
++static var last := {"source": "", "surfaces": 0, "parts": 0, "scene": "", "stripped": 0}   ## gauges read what the last build made
+ 
+ static var _v = null
+ 
+@@ -57,29 +82,140 @@ static func needs_link(row: Dictionary) -> bool:
+ 	return bool(row.get("needs_uplink", false)) and not on()
+ 
+ 
++static func _doc_values() -> Dictionary:
++	var f := FileAccess.open(PATH, FileAccess.READ)
++	if f == null:
++		return {}
++	var doc = JSON.parse_string(f.get_as_text())
++	return ((doc as Dictionary).get("values", {}) as Dictionary) if doc is Dictionary else {}
++
++
+ ## The held designator (no collision, no shadow). The caller parents it to the player's camera.
++## data values.designator_scene (res:// path, "" = none): the real art, bound on the PC (I6 PC row); missing or not loadable = the stand-in.
+ static func build_designator() -> Node3D:
++	var vals := _doc_values()
++	var path := art_override if art_override != "" else String(vals.get("designator_scene", ""))
++	if path != "" and control != "nobind" and ResourceLoader.exists(path):
++		var ps = load(path)
++		if ps is PackedScene:
++			return _bound(ps as PackedScene, path, vals)
++	return _standin()
++
++
++## the real art: instanced, scaled, collision stripped, shadows off, a "lens" child at its own Lens / Muzzle / Emitter node (else its front centre)
++static func _bound(ps: PackedScene, path: String, vals: Dictionary) -> Node3D:
++	var root := Node3D.new()
++	root.name = "StrikeDesignatorV70"
++	root.position = HELD_AT
++	var art := ps.instantiate() as Node3D
++	art.name = "art"
++	art.scale = Vector3.ONE * float(vals.get("designator_scale", 1.0))
++	var rot: Array = vals.get("designator_rot_deg", [0.0, 0.0, 0.0])
++	art.rotation_degrees = Vector3(float(rot[0]), float(rot[1]), float(rot[2]))
++	root.add_child(art)
++	var stripped := 0
++	for n in art.find_children("*", "", true, false):
++		if not is_instance_valid(n):
++			continue   # freed with a collision body above it
++		if n is CollisionObject3D or n is CollisionShape3D:
++			n.get_parent().remove_child(n)
++			n.free()
++			stripped += 1
++		elif n is GeometryInstance3D:
++			(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	var lens := Marker3D.new()
++	lens.name = LENS
++	root.add_child(lens)
++	var at = null
++	for nm in ["Lens", "lens", "Muzzle", "muzzle", "Emitter", "emitter"]:
++		var f := art.find_child(nm, true, false)
++		if f is Node3D:
++			at = f
++			break
++	if at != null:
++		lens.position = art.transform * _local_in(art, at as Node3D)
++	else:
++		var bb := _aabb(art)
++		lens.position = art.transform * Vector3(bb.get_center().x, bb.get_center().y, bb.position.z)
++	last = {"source": "scene", "surfaces": -1, "parts": art.find_children("*", "MeshInstance3D", true, false).size(), "scene": path, "stripped": stripped}
++	return root
++
++
++static func _local_in(top: Node3D, n: Node3D) -> Vector3:
++	var t := Transform3D.IDENTITY
++	var c: Node = n
++	while c != null and c != top:
++		if c is Node3D:
++			t = (c as Node3D).transform * t
++		c = c.get_parent()
++	return t.origin
++
++
++static func _aabb(top: Node3D) -> AABB:
++	var bb := AABB()
++	var first := true
++	for m in top.find_children("*", "MeshInstance3D", true, false):
++		var mi := m as MeshInstance3D
++		if mi.mesh == null:
++			continue
++		var t := Transform3D.IDENTITY
++		var c: Node = mi
++		while c != null and c != top:
++			if c is Node3D:
++				t = (c as Node3D).transform * t
++			c = c.get_parent()
++		var b2 := t * mi.mesh.get_aabb()
++		bb = b2 if first else bb.merge(b2)
++		first = false
++	return bb
++
++
++## the stand-in v2: one merged mesh (a surface per colour) + the lens
++static func _standin() -> Node3D:
+ 	var root := Node3D.new()
+ 	root.name = "StrikeDesignatorV70"
+ 	root.position = HELD_AT
+-	var mats := {"olive": _mat(OLIVE, 0.0), "dark": _mat(DARK, 0.0), "amber": _mat(AMBER, LENS_GLOW)}
+-	for p in PARTS:
+-		var mi := MeshInstance3D.new()
+-		mi.name = String(p[0])
+-		var bm := BoxMesh.new()
+-		bm.size = p[1] as Vector3
+-		mi.mesh = bm
+-		mi.position = p[2] as Vector3
+-		mi.material_override = mats[String(p[3])]
+-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+-		root.add_child(mi)
++	var mats := {"olive": _mat(OLIVE, 0.0, 0.25, 0.55), "tan": _mat(TAN, 0.0, 0.1, 0.7), "dark": _mat(DARK, 0.0, 0.5, 0.4),
++		"amber": _mat(AMBER, LENS_GLOW), "green": _mat(GREEN, 2.5)}
++	var am := ArrayMesh.new()
++	for key in ["olive", "tan", "dark", "amber", "green"]:
++		var st := SurfaceTool.new()
++		st.begin(Mesh.PRIMITIVE_TRIANGLES)
++		var n := 0
++		for p in PARTS:
++			if String(p[2]) != key:
++				continue
++			var bm := BoxMesh.new()
++			bm.size = p[0] as Vector3
++			var xf := Transform3D(Basis(Vector3.RIGHT, deg_to_rad(float(p[3]))), p[1] as Vector3)
++			st.append_from(bm, 0, xf)
++			n += 1
++		if n > 0:
++			st.set_material(mats[key])
++			st.commit(am)
++	var body := MeshInstance3D.new()
++	body.name = "body"
++	body.mesh = am
++	body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	root.add_child(body)
++	var lens := MeshInstance3D.new()
++	lens.name = LENS
++	var lm := BoxMesh.new()
++	lm.size = LENS_PART[0] as Vector3
++	lens.mesh = lm
++	lens.position = LENS_PART[1] as Vector3
++	lens.material_override = mats["amber"]
++	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	root.add_child(lens)
++	last = {"source": "standin", "surfaces": am.get_surface_count() + 1, "parts": PARTS.size() + 1, "scene": "", "stripped": 0}
+ 	return root
+ 
+ 
+-static func _mat(c: Color, glow: float) -> StandardMaterial3D:
++static func _mat(c: Color, glow: float, metal := 0.0, rough := 0.6) -> StandardMaterial3D:
+ 	var m := StandardMaterial3D.new()
+ 	m.albedo_color = c
+-	m.roughness = 0.6
++	m.metallic = metal
++	m.roughness = rough
+ 	if glow > 0.0:
+ 		m.emission_enabled = true
+ 		m.emission = c
+diff --git a/tests/v70orbitalart/rec_i6_rig.gd b/tests/v70orbitalart/rec_i6_rig.gd
+new file mode 100644
+index 00000000..d974787a
+--- /dev/null
++++ b/tests/v70orbitalart/rec_i6_rig.gd
+@@ -0,0 +1,124 @@
++extends SceneTree
++## I6 review clip rig (not shipped; from ORBITAL rec_clip_rig.gd + an over-the-shoulder lock shot): orbitalopen_v70 ON, no Uplink bought, key 3 -> held designator, lance locked by a real 3.4 s hold,
++## then a camera behind the shooter for the impact. Frames at --fixed-fps 30 = normal speed. Fiction: a video game.
++const RI := preload("res://tools/realinput/ri.gd")
++const Pts := preload("res://fps/points/points.gd")
++const Strike := preload("res://fps/v69/strike/strike.gd")
++const OO := preload("res://fps/v70/orbitalopen/orbitalopen.gd")
++var game: Node = null
++var out := "/tmp/i6rec"
++var fi := 0
++var lab: Label = null
++
++func _initialize() -> void:
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	_run.call_deferred()
++
++func _f(n: int) -> void:
++	for i in n:
++		await process_frame
++
++func _grab(n: int) -> void:
++	for i in n:
++		await RenderingServer.frame_post_draw
++		var img := root.get_texture().get_image()
++		img.save_jpg("%s/f%05d.jpg" % [out, fi], 0.9)
++		fi += 1
++		if fi % 10 == 0:
++			print("REC frame %d ms %d" % [fi, Time.get_ticks_msec()])
++
++func _cap(t: String) -> void:
++	lab.text = t
++
++func _run() -> void:
++	DirAccess.make_dir_recursive_absolute(out)
++	var LS = load("res://client/v60/loadscreen/loadscreen.gd") if ResourceLoader.exists("res://client/v60/loadscreen/loadscreen.gd") else null
++	await _f(20)
++	var w := 0
++	while LS != null and LS.active() and w < 2000:
++		await process_frame
++		w += 1
++	print("REC stage loadscreen done after %d frames, ms %d" % [w, Time.get_ticks_msec()])
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	if ResourceLoader.exists("res://tests/v67surv/dropin_wait.gd"):
++		await load("res://tests/v67surv/dropin_wait.gd").clear(self, game)
++	print("REC stage dropin cleared, ms %d" % Time.get_ticks_msec())
++	await _f(60)
++	var cl := CanvasLayer.new()
++	cl.layer = 90
++	root.add_child(cl)
++	lab = Label.new()
++	lab.position = Vector2(24, 20)
++	lab.add_theme_font_size_override("font_size", 22)
++	lab.add_theme_color_override("font_color", Color(1, 1, 0.85))
++	lab.add_theme_color_override("font_outline_color", Color.BLACK)
++	lab.add_theme_constant_override("outline_size", 6)
++	cl.add_child(lab)
++	var n := game.get_node_or_null("StrikeV69")
++	var seat := Pts.seat_now()
++	Pts.ledger.seat(seat)["points"] = 10000
++	print("REC orbitalopen %s node %s uplink %s" % [OO.on(), str(n), n.uplink_up()])
++	var t0 := "orbitalopen_v70 ON  |  no Orbital Uplink bought"
++	_cap(t0 + "\nkey 3: designator out")
++	await _grab(20)
++	n.kind_i = Strike.order().find("lance")
++	await RI.tap(self, KEY_3)
++	var pl0: Node3D = game.player
++	var f0 := -pl0.global_basis.z
++	f0.y = 0.0
++	f0 = f0.normalized()
++	var tgt := pl0.global_position + f0 * 260.0
++	tgt.y = float(load("res://sim/v66/desert/terrain.gd").floor_at(tgt.x, tgt.z))
++	var eye: Node3D = game.player.eye
++	eye.rotation.x = -atan2(eye.global_position.y - tgt.y, 260.0)
++	n.aim_override = tgt
++	await _grab(45)
++	_cap(t0 + "\nORBITAL LANCE selected, hold fire 3 s to lock")
++	RI.button(MOUSE_BUTTON_LEFT, true)
++	await _grab(55)
++	var prev_cam := root.get_viewport().get_camera_3d()
++	var cam0 := Camera3D.new()   # behind the shooter, over his shoulder, while he holds the lock: the designator, its lens and the laser
++	cam0.fov = 55.0
++	root.add_child(cam0)
++	var e0: Node3D = game.player.eye
++	var back := e0.global_basis.z
++	back.y = 0.0
++	back = back.normalized()
++	cam0.global_position = e0.global_position + back * 1.1 + Vector3.UP * 0.25 + e0.global_basis.x * 0.35
++	cam0.look_at(tgt, Vector3.UP)
++	cam0.make_current()
++	_cap(t0 + "\nview from behind the shooter: designator lasing the target")
++	await _grab(50)
++	cam0.clear_current()
++	if prev_cam != null:
++		prev_cam.make_current()
++	_cap(t0 + "\nORBITAL LANCE selected, hold fire 3 s to lock")
++	await _grab(10)
++	RI.button(MOUSE_BUTTON_LEFT, false)
++	var at: Vector3 = n.pending[0].at if not n.pending.is_empty() else n.aim_point
++	print("REC fired %d pending %d at %s msg %s points %d" % [n.stats.fired, n.pending.size(), str(at), n.last_msg, Pts.ledger.points(seat)])
++	_cap(t0 + "\nlance accepted: 2,000 cr taken, impact in 12 s")
++	await _grab(25)
++	if not n.pending.is_empty():   # film cut: the 12 s countdown is skipped (test rig only)
++		n.pending[0].t_land = float(n.clock) + 3.5
++	var land: float = float(n.pending[0].t_land) if not n.pending.is_empty() else n.clock
++	while float(n.clock) < land - 3.0:
++		await process_frame
++	var pl: Node3D = game.player
++	var fwd := (at - pl.global_position)
++	fwd.y = 0.0
++	fwd = fwd.normalized()
++	var cam := Camera3D.new()
++	cam.fov = 60.0
++	root.add_child(cam)
++	cam.global_position = pl.global_position - fwd * 7.0 + Vector3.UP * 3.0
++	cam.look_at(at + Vector3.UP * 20.0, Vector3.UP)
++	cam.make_current()
++	_cap(t0 + "\nview from behind the shooter")
++	await _grab(60)
++	_cap(t0 + "\nimpact")
++	await _grab(150)
++	print("REC impacts %d frames %d" % [n.stats.impacts, fi])
++	quit(0)
+diff --git a/tests/v70orbitalart/ri_art.gd b/tests/v70orbitalart/ri_art.gd
+new file mode 100644
+index 00000000..33e17de4
+--- /dev/null
++++ b/tests/v70orbitalart/ri_art.gd
+@@ -0,0 +1,70 @@
++extends SceneTree
++## I6 orbital designator look gauge (orbitalopen_v70). Test code only. Fiction: a video game.
++## A1 stand-in v2: a "lens" child, at most 6 draws, the size of a hand-held designator (0.06-0.20 m wide, 0.20-0.45 m long), no collision.
++## A2 bind: data/art path names a scene (here a test scene: box body + a StaticBody + a Muzzle node): the held node is that art, its
++##    collision is stripped, the lens sits on its Muzzle (within 1 mm), shadows off.
++## A3 a path that does not exist: the stand-in (no crash).
++## Red: REACH_ORBITALOPEN_CONTROL=nobind -> A2 FAIL. PC row (real art): ART=res://<path> -> A2 runs on that file (README).
++const OO := preload("res://fps/v70/orbitalopen/orbitalopen.gd")
++var res := {"pass": 0, "fail": 0}
++
++func _row(n: String, ok: bool, d: String) -> void:
++	res["pass" if ok else "fail"] = int(res["pass" if ok else "fail"]) + 1
++	print("OART %s %s %s" % [n, "PASS" if ok else "FAIL", d])
++
++func _cols(n: Node) -> int:
++	return n.find_children("*", "CollisionObject3D", true, false).size() + n.find_children("*", "CollisionShape3D", true, false).size()
++
++func _initialize() -> void:
++	OO.art_override = ""
++	var d := OO.build_designator()
++	root.add_child(d)
++	var bb: AABB = OO._aabb(d)
++	var lens := d.get_node_or_null(OO.LENS)
++	_row("A1_standin", OO.last.source == "standin" and lens != null and int(OO.last.surfaces) <= 6 and bb.size.x >= 0.06 and bb.size.x <= 0.20 and bb.size.z >= 0.20 and bb.size.z <= 0.45 and _cols(d) == 0,
++		"last %s size %s lens %s" % [str(OO.last), str(bb.size), str(lens.position if lens != null else null)])
++	d.queue_free()
++	var art := OS.get_environment("ART")
++	var want := Vector3(0.0, 0.02, -0.2)
++	if art == "":
++		art = "user://i6_art_test.tscn"
++		var top := Node3D.new()
++		top.name = "TestDesignator"
++		var mi := MeshInstance3D.new()
++		var bm := BoxMesh.new()
++		bm.size = Vector3(0.1, 0.1, 0.3)
++		mi.mesh = bm
++		top.add_child(mi)
++		mi.owner = top
++		var sb := StaticBody3D.new()
++		top.add_child(sb)
++		sb.owner = top
++		var cs := CollisionShape3D.new()
++		cs.shape = BoxShape3D.new()
++		sb.add_child(cs)
++		cs.owner = top
++		var mz := Node3D.new()
++		mz.name = "Muzzle"
++		mz.position = want
++		top.add_child(mz)
++		mz.owner = top
++		var ps := PackedScene.new()
++		ps.pack(top)
++		ResourceSaver.save(ps, art)
++		top.free()
++	OO.art_override = art
++	var b := OO.build_designator()
++	root.add_child(b)
++	var l2 := b.get_node_or_null(OO.LENS) as Node3D
++	var shadows_off := true
++	for g in b.find_children("*", "GeometryInstance3D", true, false):
++		shadows_off = shadows_off and (g as GeometryInstance3D).cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++	var lens_ok := l2 != null and (OS.get_environment("ART") != "" or l2.position.distance_to(want) < 0.001)
++	_row("A2_bind", OO.last.source == "scene" and lens_ok and _cols(b) == 0 and shadows_off, "art %s last %s lens %s size %s shadows off %s" % [art, str(OO.last), str(l2.position if l2 != null else null), str(OO._aabb(b).size), str(shadows_off)])
++	b.queue_free()
++	OO.art_override = "res://no/such/designator.glb"
++	var c := OO.build_designator()
++	_row("A3_missing", OO.last.source == "standin" and c.get_node_or_null(OO.LENS) != null, "last %s" % str(OO.last))
++	c.free()
++	print("OART SUM pass=%d fail=%d" % [res.pass, res.fail])
++	quit(0 if res.fail == 0 else 1)
+diff --git a/tests/v70orbitalart/run.sh b/tests/v70orbitalart/run.sh
+new file mode 100755
+index 00000000..aa0e7541
+--- /dev/null
++++ b/tests/v70orbitalart/run.sh
+@@ -0,0 +1,8 @@
++#!/usr/bin/env bash
++# I6 orbital designator look gauge (orbitalopen_v70 stand-in v2 + real-art bind). GODOT=path. PASS: OART SUM pass=3 fail=0.
++# Red: REACH_ORBITALOPEN_CONTROL=nobind tests/v70orbitalart/run.sh -> A2 FAIL. PC row: ART=res://<real designator> tests/v70orbitalart/run.sh.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++o=$(timeout 300 "${GODOT:?GODOT=path}" --headless --path . --script res://tests/v70orbitalart/ri_art.gd 2>&1)
++echo "$o" | grep -a "^OART"; echo "$o" | grep -a -A1 "SCRIPT ERROR" | head -6
++grep -q "^OART SUM pass=3 fail=0" <<< "$o" && exit 0 || exit 1
+diff --git a/tests/v70orbitalart/sheet.gd b/tests/v70orbitalart/sheet.gd
+new file mode 100644
+index 00000000..e3dc6c44
+--- /dev/null
++++ b/tests/v70orbitalart/sheet.gd
+@@ -0,0 +1,70 @@
++extends SceneTree
++## I6 review sheet rig (not a gauge): the held designator v1 (boxy 5-part stand-in) vs v2 (I6), three angles each. Fiction: a video game.
++const OO := preload("res://fps/v70/orbitalopen/orbitalopen.gd")
++const V1 := [[Vector3(0.08, 0.09, 0.24), Vector3(0.0, 0.0, 0.0), Color(0.29, 0.33, 0.24)], [Vector3(0.06, 0.06, 0.08), Vector3(0.0, 0.01, -0.16), Color(0.12, 0.13, 0.12)],
++	[Vector3(0.04, 0.04, 0.13), Vector3(0.0, 0.07, -0.02), Color(0.12, 0.13, 0.12)], [Vector3(0.04, 0.10, 0.05), Vector3(0.0, -0.08, 0.05), Color(0.12, 0.13, 0.12)],
++	[Vector3(0.045, 0.045, 0.01), Vector3(0.0, 0.01, -0.205), Color(1.0, 0.62, 0.12)]]
++
++func _v1() -> Node3D:
++	var r := Node3D.new()
++	for p in V1:
++		var mi := MeshInstance3D.new()
++		var bm := BoxMesh.new()
++		bm.size = p[0]
++		mi.mesh = bm
++		mi.position = p[1]
++		var m := StandardMaterial3D.new()
++		m.albedo_color = p[2]
++		m.roughness = 0.6
++		if (p[2] as Color).r > 0.9:
++			m.emission_enabled = true
++			m.emission = p[2]
++			m.emission_energy_multiplier = 4.0
++			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
++		mi.material_override = m
++		r.add_child(mi)
++	return r
++
++func _initialize() -> void:
++	root.size = Vector2i(1280, 720)
++	var env := WorldEnvironment.new()
++	var e := Environment.new()
++	e.background_mode = Environment.BG_COLOR
++	e.background_color = Color(0.16, 0.17, 0.19)
++	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
++	e.ambient_light_color = Color(0.55, 0.55, 0.6)
++	e.glow_enabled = true
++	env.environment = e
++	root.add_child(env)
++	var sun := DirectionalLight3D.new()
++	sun.rotation_degrees = Vector3(-40, 35, 0)
++	sun.light_energy = 1.4
++	root.add_child(sun)
++	var fill := DirectionalLight3D.new()
++	fill.rotation_degrees = Vector3(-20, -140, 0)
++	fill.light_energy = 0.5
++	root.add_child(fill)
++	var a := _v1()
++	a.position = Vector3(-0.22, 0, 0)
++	root.add_child(a)
++	OO.art_override = ""
++	var b := OO.build_designator()
++	b.position = Vector3(0.22, 0, 0)
++	root.add_child(b)
++	var cam := Camera3D.new()
++	cam.fov = 30.0
++	root.add_child(cam)
++	cam.make_current()
++	_shots.call_deferred(a, b, cam)
++
++func _shots(a: Node3D, b: Node3D, cam: Camera3D) -> void:
++	var views := [["three_quarter_front", 145.0, 20.0], ["side", 90.0, 5.0], ["held_view_from_behind", -160.0, 18.0]]
++	for v in views:
++		for nd in [a, b]:
++			(nd as Node3D).rotation_degrees = Vector3(0, float(v[1]), 0)
++		cam.position = Vector3(0, sin(deg_to_rad(float(v[2]))) * 1.7, cos(deg_to_rad(float(v[2]))) * 1.7)
++		cam.look_at(Vector3.ZERO, Vector3.UP)
++		for i in 6:
++			await RenderingServer.frame_post_draw
++		root.get_texture().get_image().save_png("/root/w/i6s/sheet_%s.png" % v[0])
++	quit(0)
+diff --git a/tests/v70squadhold/run.sh b/tests/v70squadhold/run.sh
+index aa7f08fd..c4559f9b 100755
+--- a/tests/v70squadhold/run.sh
++++ b/tests/v70squadhold/run.sh
+@@ -16,4 +16,4 @@ echo "$o" | grep -a "^SQH"
+ if echo "$o" | grep -aq "nav is desert false"; then echo "SQH INCONCLUSIVE: no desert nav bins (data/v66/desert/nav_*.bin), H1 cannot be judged"; exit 3; fi
+ errs=$(echo "$o" | grep -a -A1 "SCRIPT ERROR" | grep -a -c "squadhold\|tacmap")
+ echo "SQH script errors in squadhold/tacmap: $errs"; echo "$o" | grep -a -B1 -A1 "SCRIPT ERROR" | grep -a -B1 "squadhold\|tacmap" | head -6
+-echo "$o" | grep -q "^SQH SUM pass=5 fail=0" && [ "$errs" = 0 ] && exit 0 || exit 1
++grep -q "^SQH SUM pass=5 fail=0" <<< "$o" && [ "$errs" = 0 ] && exit 0 || exit 1

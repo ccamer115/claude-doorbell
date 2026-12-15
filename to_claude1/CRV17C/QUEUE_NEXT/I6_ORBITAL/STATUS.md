@@ -1,0 +1,1 @@
+I6 DONE 05:37Z 15 Dec (cloud): designator stand-in v2 + art bind slot, diff 75237562 on v6v7c a9510084 (16aa5a01 on v6+orbitalopen); gauge 3/3, red nobind fails A2; film i6_orbital_lance_firing_designator_v2.mp4 (f6be3a7d). PC row owed (bind real art).
