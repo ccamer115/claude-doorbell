@@ -1,0 +1,8 @@
+# GATES v7d (tree = 40c89b29 + REVIEW_STACK_v7d, bat PLAY_SAFE_40c89b29_v7d.bat), cloud 15 Dec ~08:15Z
+Runner: /root/c2tools/re_gates.sh (now flags any "RESULT RED" text, not only the exit code: dupkeys exits 0 on RED, which is how GATES_v7c missed it).
+GREEN: swreg, playsafe (static) 310, dupkeys, exledger, batenv, rmflag, growscan, ticklint, deadfiles, swcopy, godhook, verstamp, offaudit, netdoor, tunedup, trustdoc, deadscope orphans, envgate, u5scan, deadcode, sound, hdr, swdoc, testskip, batdead, gaugecov (0 rows; norev red from RED40C), comdrift, perspath, import (0 script errors), covmap, warnscan (0 new), ci/v70_tier.py --selftest, respath, swman.
+Godot playsafe_gate (--godot, every reader really turns off): GREEN, 310 switches, 0 failing, 0 missing (Q2 done: FF3's 8 lines are all in the bat).
+RED, rig only: nativestamp: the cloud reach_sight .so is an old cloud build (not a stamped build, no "reach_sight 1.2"); the PC's DLLs are the stamped ones (K4 step 0 checks them).
+v70 tier (ci/v70_tier.py, 120 rows, on + red each): 105 OK, 1 NOTRUN (six_hold_v69, PC), 14 ON FAIL = exactly K1's CLOUD-ONLY list (missing gitignored glb/png in the cloud tree; each gauge's own verdict is PASS). camcast (stub clash) fixed and seen PASS / off FAIL.
+Golden: 6/6 SAME vs plain 40c89b29 on the same rig (gcmp2; dumps written though boot_world/flight_tape print NOTRUN for the missing Pelican skin png in the cloud, on both trees).
+Expected PC golden delta from v7c (PC note 06:29Z): boot_world longrun_v70 +54 nodes = the parked carrier pool, which only the PC rig builds (the cloud never shows it). Already in RR-V7B-V7C; v7d adds no boot_world move on the cloud rig.
