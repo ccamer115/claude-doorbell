@@ -1,0 +1,94 @@
+diff --git a/tests/v70camcast/ri_camcast.gd b/tests/v70camcast/ri_camcast.gd
+index f972d609..eb592463 100644
+--- a/tests/v70camcast/ri_camcast.gd
++++ b/tests/v70camcast/ri_camcast.gd
+@@ -10,6 +10,8 @@ extends SceneTree
+ const STUB := """extends CharacterBody3D
+ var kind := "VEHICLE"
+ var plane := false
++var landed := true            # L3 (tier RED): the real DROPSHIP-kind class (actors/dropship/controller.gd) has these; stormfeel/feel.gd reads them
++var flight_state := "parked"
+ var tuning := {"cameraHeight": 2.5, "cameraLength": 10.0, "cameraMinimum": 19.0}
+ var look_yaw := 0.0
+ var look_pitch := 0.0
+@@ -51,6 +53,8 @@ func _scene(nm: String, kind: String, plane: bool, walls: Array) -> Array:
+ 	v.kind = kind
+ 	v.plane = plane
+ 	if plane:
++		v.landed = false
++		v.flight_state = "flight"
+ 		v.tuning = {"cameraHeight": 3.0, "cameraLength": 25.0, "cameraMinimum": 19.0}
+ 	var cs := CollisionShape3D.new()
+ 	var bx := BoxShape3D.new()
+diff --git a/tests/v70desfarall/desfarall.gd b/tests/v70desfarall/desfarall.gd
+index 42509f1d..699bd116 100644
+--- a/tests/v70desfarall/desfarall.gd
++++ b/tests/v70desfarall/desfarall.gd
+@@ -54,7 +54,7 @@ func _run() -> void:
+ 	game.add_child(pl)
+ 	game.player = pl
+ 	var d := Node.new()
+-	d.set_script(_stub("extends Node\nvar game\nvar nav = {\"desert_v66\": true}\n"))
++	d.set_script(_stub("extends Node\nvar game\nvar soldiers := []\nvar nav = {\"desert_v66\": true}\n"))   # L3: the real director has soldiers (nearbudget_v70 walks it)
+ 	d.game = game
+ 	root.add_child(d)
+ 	var jb := Node3D.new()
+diff --git a/tests/v70frozenfix/frozenfix.gd b/tests/v70frozenfix/frozenfix.gd
+index 081114b9..a66378a0 100644
+--- a/tests/v70frozenfix/frozenfix.gd
++++ b/tests/v70frozenfix/frozenfix.gd
+@@ -52,7 +52,7 @@ func _run() -> void:
+ 	floor_b.add_child(cs)
+ 	root.add_child(floor_b)
+ 	floor_b.global_position = Vector3(0, -0.5, 0)
+-	bodysrc = _stub("extends CharacterBody3D\nvar eye: Node3D\nfunc _init():\n\teye = Node3D.new()\n\tadd_child(eye)\n\tcollision_layer = 0\n\tcollision_mask = 1\nfunc tick(_dt, _c): pass\n")
++	bodysrc = _stub("extends CharacterBody3D\nvar crouched := false\nvar eye: Node3D\nfunc _init():\n\teye = Node3D.new()\n\tadd_child(eye)\n\tcollision_layer = 0\n\tcollision_mask = 1\nfunc tick(_dt, _c): pass\n")
+ 	var game := Node3D.new()
+ 	game.set_script(_stub("extends Node3D\nvar player\nvar vehicles = []\n"))
+ 	root.add_child(game)
+diff --git a/tests/v70inputkeep/g_inputkeep.gd b/tests/v70inputkeep/g_inputkeep.gd
+index bfd64231..80c497f3 100644
+--- a/tests/v70inputkeep/g_inputkeep.gd
++++ b/tests/v70inputkeep/g_inputkeep.gd
+@@ -6,7 +6,11 @@ extends SceneTree
+ ##   IK3 no backlog (8 inputs, jump on seq 3): the jump runs on seq 3 as before     IK4 a backlog with no jump: no jump is made up
+ ## Red (-- red: inputkeep off): IK2 FAIL (0 jumps: the press was cut). Verdict "INPUTKEEP PASS|FAIL bad=<n>". Fiction: a video game.
+ const IK := preload("res://fps/v70/inputkeep/inputkeep.gd")
+-const BODY := "extends CharacterBody3D\nvar eye := Node3D.new()\nvar ran: Array = []\nfunc _init():\n\tadd_child(eye)\nfunc tick(dt, cmd):\n\tran.append(bool(cmd.get(\"jump\", false)))\n"
++const BODY := "extends CharacterBody3D\nvar crouched := false\nvar eye := Node3D.new()\nvar ran: Array = []\nfunc _init():\n\tadd_child(eye)\nfunc tick(dt, cmd):\n\tran.append(bool(cmd.get(\"jump\", false)))\n"
++## L3 (tier RED): _host_tick also sends a snapshot; the real host world always has a game (player) and a session: a stand-in game and the real (unstarted) session, so the
++## snapshot path runs clean (before: SCRIPT ERRORs on game.player / session.send of Nil under a summary PASS)
++const GAME := "extends Node3D\nvar player\nvar vitals = null\nvar soldiers = null\nvar vehicles = []\n"
++const PLAYER := "extends CharacterBody3D\nvar crouched := false\nvar eye = null\n"
+ const PROXY := "extends Node\nvar by_id := {}\nfunc note_state(a, b):\n\tpass\n"
+ var bad := 0
+ var red := false
+@@ -30,6 +34,18 @@ func _run(n: int, jump_seq: int) -> Dictionary:
+ 	gp.source_code = PROXY
+ 	gp.reload()
+ 	w.proxy_dir = gp.new()
++	var gg := GDScript.new()
++	gg.source_code = GAME
++	gg.reload()
++	var game = gg.new()
++	var gpl := GDScript.new()
++	gpl.source_code = PLAYER
++	gpl.reload()
++	game.player = gpl.new()
++	game.add_child(game.player)
++	get_root().add_child(game)
++	w.game = game
++	w.session = load("res://fps/v67/net/session.gd").new()   # the real session, never started: send() with no peer is a no-op
+ 	var gb := GDScript.new()
+ 	gb.source_code = BODY
+ 	gb.reload()
+@@ -46,7 +62,9 @@ func _run(n: int, jump_seq: int) -> Dictionary:
+ 	var out := {"ran": (body.ran as Array).size(), "jumps": (body.ran as Array).count(true), "first_seq_after": seqs, "jump_at": (body.ran as Array).find(true)}
+ 	body.queue_free()
+ 	w.proxy_dir.free()
++	w.session.free()
+ 	w.free()
++	game.queue_free()
+ 	return out
+ 
+ func _go() -> void:

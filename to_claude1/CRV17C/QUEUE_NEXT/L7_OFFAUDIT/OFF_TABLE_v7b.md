@@ -1,0 +1,47 @@
+# OFF switches on v7b 6ed11501 (v7c same set), audited 2026-12-15 05:20Z
+
+| # | switch | data file | reason | date | deciding row / action | status |
+|---|---|---|---|---|---|---|
+| 1 | beam_contact_v551 | data/fx/contact_heat_v551.json | Art-match switch: fails its own CONTACTMATCH red; space layer, not in the 26 Dec demo | 2026-12-28 | PC contact_match2 --control=contacton once the art changes; review Mon 28 Dec | ok |
+| 2 | beetlefit_v66 | data/v66/beetlefit.json | Costa i41 closed 14 Dec: the Titan Beetle is boarded only once downed, so the fit arm never ships ON | 2026-12-28 | RETIRE with gravlift_v66 (shared gauge); removal needs Costa OK (rule 14) | ok |
+| 3 | bound_v64 | data/v64/bound.json | AI behaviour change (every squad in contact): needs the 100-soldier AIBUDGET before/after (Rule 11) | 2026-12-15 | PC AIBUDGET row (was due tonight 14 Dec, else Tue 15 Dec); ON same day if it holds | due today |
+| 4 | brainlockstep_v66 | data/v66/brains.json | TEST LEVER: ON makes the game wait on brain ticks; golden soldier_trace sets it on by env | none (test lever) | swreg test_lever mark; OFF is the play value | ok |
+| 5 | buyold_v70 | data/v58/req.json | Inverted switch (ON shows the old cards); Costa 13 Dec ruling hides them, so OFF is the shipped behaviour | 2026-12-15 | RETIRE: delete diff held, lands after the buynew build is played (Costa OK) | due today |
+| 6 | cis_deck_explosions_cis03 | data/fx/cis03_switches_v52.json, data/fx/cis_death_kits_cis03.json | Not OFF in play: the live file data/fx/cis03_switches_v52.json is true; the false copies are the frozen CIS-03 archive and the v51 rollback block | none (already ON) | no action; the audit lists it because one archive file holds false | ok |
+| 7 | citylod_v66 | data/v66/desert/desert.json | Draw-merge experiment: a frame-cost change needs the PC pck-vs-pck walk (perf gate) | 2026-12-15 | PC DRAWMERGE_4 row Tue 15 Dec; ON or remove Wed 16 Dec | due today |
+| 8 | covenant_bays_fx07 | data/combat/covenant_armed_fx07.json | Space layer, not in the desert demo; ON turns the DATA check red (RCS has no damage sections) | 2026-12-28 | RETIRE after the demo with test_covarmed; review Mon 28 Dec | ok |
+| 9 | cruise_lag_v51 | data/movement/cruise_x17.json | Galaxy layer, known stall; not on the demo path | 2026-12-28 | after the demo: Costa/Claude1 decide (removal proposal stands) | ok |
+| 10 | destick30_v66 | data/v66/desert/desert.json | 30 Hz desert tick experiment: frame/feel change, PC-only row | 2026-12-15 | PC DESTICK30 row Tue 15 Dec; else remove Wed 16 Dec | due today |
+| 11 | drbc12_v69 | data/v69/drbc12.json | Art candidate; 5 sub-switches already ON behind it; needs Costa's host-check look | OPEN (Costa) | Costa's host-check approval (asked, open); ON diff held drbc12_v69_ON_on_fec5a422_HOLD_hostcheck | OPEN: waits on Costa |
+| 12 | elephantdrop_v66 | data/v66/desert/desert.json | Adds a new wall line to the demo map: a look call | 2026-12-15 | PC ELEPHANTDROP look row Tue 15 Dec | due today |
+| 13 | face_first_v53 | data/movement/travel_v53.json | Strategy layer; PLAY_FLAGS const pins it false and face_first_v54 (ON) supersedes it: dead flag | 2026-12-28 | RETIRE with the OLDMODEL cleanup after the demo (Costa OK) | ok |
+| 14 | faction_balance_x20 | data/combat/faction_doctrine_x20.json | Not on the 26 Dec desert demo path; ruling COORD_COSTA_ASKS_RULINGS items 6-7 (16:50Z 14 Dec): leave until after the demo | 2026-12-28 | revisit Mon 28 Dec | ok |
+| 15 | feelrange_v64 | data/v64/feel/feel.json | TEST LEVER: FEEL1 firing-range mode; ON replaces the Kerel garrison with a target range | none (test lever) | swreg test_lever mark; OFF is the play value | ok |
+| 16 | ffx02_ballista_fx_v66 | data/v66/ffx02/ffx02.json | Live Hawk model lacks the FAN_TILT sockets the FX binds to | 2026-12-15 | socket remap + PC row Tue 15 Dec, else remove Wed 16 Dec | due today |
+| 17 | ffx02_crossbow_fx_v66 | data/v66/ffx02/ffx02.json | Needs the ffx02_crossbow_merge_v66 model (live Falcon lacks NACELLE/AIRFRAME sockets) | OPEN (Costa): with ffx02_crossbow_merge_v66 | ON together with ffx02_crossbow_merge_v66 | OPEN: waits on Costa |
+| 18 | ffx02_crossbow_merge_v66 | data/v66/ffx02/ffx02.json | Crossbow model swap: needs Costa's look + a boarding PC row | OPEN (Costa) | Costa look + PC boarding row; then ON with crossbow_fx | OPEN: waits on Costa |
+| 19 | ffx02_drawbridge_merge_v66 | data/v66/ffx02/ffx02.json | Rides with ffx02_drawbridge_r4b_v66 (decided together) | 2026-12-15 | with the r4b PC look row Tue 15 Dec, else remove Wed 16 Dec | due today |
+| 20 | ffx02_drawbridge_r4b_v66 | data/v66/ffx02/ffx02.json | Drawbridge R4b model swap: a look change | 2026-12-15 | PC look row Tue 15 Dec, else remove Wed 16 Dec | due today |
+| 21 | ffx02_hullparts_v66 | data/v66/ffx02/ffx02.json | Follows the FFX02 model-swap rows | 2026-12-15 | with the crossbow_merge / r4b PC rows Tue 15 Dec | due today |
+| 22 | ffx02_movers_v66 | data/v66/ffx02/ffx02.json | unit_ffx02_movers needs real models (cloud placeholders fail); data-flip diff ready, boot_world identical | 2026-12-15 | PC row Tue 15 Dec; then ON in the 15 Dec cut | due today |
+| 23 | ffx02_trebuchet_fx_v66 | data/v66/ffx02/ffx02.json | Engine look change on the E2 Trebuchet | 2026-12-15 | PC TREB_FX row Tue 15 Dec, else remove Wed 16 Dec | due today |
+| 24 | ffx02_trebuchet_t1_v66 | data/v66/ffx02/ffx02.json | Removal candidate: T1 never used while E2 is ON | 2026-12-16 | remove Wed 16 Dec with dc6bd071 (Claude1 OK) | ok |
+| 25 | geardmg_v67 | data/v67/gear.json | Its gauges can't run in the cloud (no drivable vehicles / wheel nodes); 2 PC rows decide | 2026-12-15 | 2 PC rows (OFF_REASON.md); ON Tue 15 Dec after them | due today |
+| 26 | gravlift_v66 | data/v66/gravlift.json | Costa i41 closed 14 Dec: Titan Beetle boarded only once downed | 2026-12-28 | RETIRE with beetlefit_v66 (shared gauge tests/v66gl/probe_gl.gd); Costa OK | ok |
+| 27 | hitlod_v66 | data/v66/brains.json | Frame-cost change: waits on the PC AIBUDGET-DESERT row (Claude1 15:58Z); Costa A/B/C question open | 2026-12-15 | PC AIBUDGET-DESERT row (was due tonight 14 Dec) | due today |
+| 28 | n18_v70 | data/v70/n18.json | A laptop natural-storm run reported 4 fps (13 Dec): needs a timing row before ON | 2026-12-15 | laptop timing slot Tue 15 Dec: PASS -> ON same day, FAIL -> arm removed Wed 16 Dec | due today |
+| 29 | noseout_v581 | data/v581/hangar.json | PARKED58 + PELICANDROP red with ON; Spirit hangar is not in the desert demo (nospirit_v70 ON) | 2026-12-28 | post-demo Spirit fold | ok |
+| 30 | objectives_v59 | data/v59/mapb.json | Spirit scenario, not in the demo; live arms see 0 soldiers in the cloud | 2026-12-16 | walk check Wed 16 Dec | ok |
+| 31 | packsign_v70 | data/v70/packsign.json | reach_build cuts ship no raw_bundle.pck.sha256/pin: ON would refuse the PC's own bundle | 2026-12-15 | PC PACKSIGN-CUT row at the first cut 15 Dec | due today |
+| 32 | pathfix_v64 | data/v64/pathfix.json | Measured worse ON (REALMOVE 12 fails vs 9); removal touches hot soldier path code | 2026-12-28 | retire after the demo (Costa OK) | ok |
+| 33 | poolwarm_v70 | data/v70/crv17b_c2.json | Frame-cost item: OFF until its laptop timing row | 2026-12-15 | laptop timing slot Tue 15 Dec: PASS -> ON, FAIL -> arm removed Wed 16 Dec | due today |
+| 34 | rockfar_v70 | data/v70/rockfar.json | Saves 0.8 M LOD0 triangles in the worst view but costs +67 draws; the PC rocks already have import LODs, gain unmeasured | 2026-12-15 | PC TIMING_TERRAIN on vs off Tue 15 Dec; ON if frame time drops, else remove Wed 16 Dec | due today |
+| 35 | rungpreset_v59 | data/v59/mapb.json | Spirit scenario; live arms see 0 soldiers in the cloud | 2026-12-16 | walk check Wed 16 Dec with objectives_v59 | ok |
+| 36 | spawnstagger_v66 | data/v66/spawnhitch.json | Acts only on the 45 s desert squads with survival OFF (inert in survival); J-109 v2 laptop rows were mixed | 2026-12-15 | PC probe_sh on vs off Tue 15 Dec; PASS -> ON (inert in survival), FAIL -> re-decide Mon 28 Dec | due today |
+| 37 | squadreturn_v70 | data/v70/squadreturn.json | Costa said no (23:20Z 14 Dec); squadhold_v70 replaces it; tick() returns at once while OFF | 2026-12-28 | REMOVE by Mon 28 Dec: delete diff + list in QUEUE_NEXT/I7_SQUADRETURN_DELETE, waits for Costa's OK | ok |
+| 38 | tacmapreal_v69 | data/v69/tacmapreal.json | The cloud can't render the splat; a windowed PC row decides | 2026-12-15 | PC row R1-R4 (OFF_REASON.md) Tue 15 Dec; ON in the 15 Dec cut if green | due today |
+| 39 | trip_pace_v51 | data/movement/trip_v50.json | Not on the 26 Dec desert demo path; ruling COORD_COSTA_ASKS_RULINGS items 6-7: leave until after the demo | 2026-12-28 | revisit Mon 28 Dec | ok |
+| 40 | units_skin_v66 | data/v66/skinfold.json | Look change the cloud can't see; needs the PC look check + 100-soldier row | 2026-12-15 | PC look check + in-game 100-soldier row Tue 15 Dec | due today |
+| 41 | vehcard_v66 | data/v66/desert/desert.json | Draw-merge experiment (perf gate) | 2026-12-15 | PC DRAWMERGE_4 row Tue 15 Dec; ON or remove Wed 16 Dec | due today |
+| 42 | vehlot_v66 | data/v66/desert/desert.json | Draw-merge experiment (perf gate) | 2026-12-15 | PC DRAWMERGE_4 row Tue 15 Dec; ON or remove Wed 16 Dec | due today |
+| 43 | vehparts_v66 | data/v66/desert/desert.json | Draw-merge experiment (perf gate) | 2026-12-15 | PC DRAWMERGE_4 row Tue 15 Dec; ON or remove Wed 16 Dec | due today |
