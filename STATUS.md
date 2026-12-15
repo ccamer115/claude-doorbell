@@ -153,3 +153,4 @@
 07:22Z WARNSCAN_40C DONE (7 test warnings from PC commits)
 07:27Z Q4 ART_READY_LIST corrected (058ae673): strike ON; LAN bats remainder noted
 07:43Z P5 runbook, P5B LAN SAFE bats, Q3 M4 items (seathelp ON), Q4, R2 morning page, R27 Q2 v7d FF3 bat, R3 stale rows, R4 C++ scout
+07:56Z P1/S9 blind re-score 40c89b29: 86/190 (I2 v7b 93; panel noise + J4/J5/J7/K1/K2/O1 not on 40c); 2nd pass + 6 new findings
