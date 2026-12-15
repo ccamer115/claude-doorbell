@@ -1,0 +1,130 @@
+diff --git a/bin/DLL_SHA256.txt b/bin/DLL_SHA256.txt
+index 16a06e78..d6015c85 100644
+--- a/bin/DLL_SHA256.txt
++++ b/bin/DLL_SHA256.txt
+@@ -10,9 +10,10 @@ previous (x_v68fold2 _stage_v68): debug 4d7f34c413813f1b..., release 16480a130cf
+ fa687ad7b86b9a3eeac2e9c49d9e16d05c8383cc7d78fc536985177c6d1abbb1  bin/reach_sight.windows.template_release.x86_64.dll
+ 
+ # V70 CRASHTRAIL (15 Dec 2026, cloud mingw build; Gemini CRV-05 #10): reach_soldier 0.5 (crash guard + tick/k/sub_m guards) and reach_ai 2 (cell_key). Copy from CRV17C/QUEUE_NEXT/CRV05_GEMINI/I10_CRASHTRAIL/dll/.
+-7a3ab57bd6f20841530ddc36f27857ed5094f47277db1921d18a332239c93b42  reach_soldier.windows.template_debug.x86_64.dll  2009600
+-82e4050b09ac5c420ecc4591ca0214efb94f861e2dd3346d3c9b2cce817a9216  reach_soldier.windows.template_release.x86_64.dll  2033152
++63a55fb227c38ca89e544d832ed87bfb95a137b8cb2afbead9bf9a1b7a29e626  reach_soldier.windows.template_debug.x86_64.dll  1999872
++3e91077d55f428bc6f58815425013d5f31d06e9835f9dcea85a535c5b34b0988  reach_soldier.windows.template_release.x86_64.dll  2024448
+ acf170a3cca2425670b234342bffed538ef10d44de11d780c319d667acabfb8e  reach_ai.windows.template_debug.x86_64.dll  1254912
+ ebb862916fd5fe7d2baf20c4e568eee36e8a466b4a687082cc6d3e6310978890  reach_ai.windows.template_release.x86_64.dll  1260032
+ # V70 MOTIONFUSE (refill 29 S4, 15 Dec): reach_soldier 0.6 = crashtrail + joinerai + motion_fused, cloud mingw build (CRV17C/QUEUE_NEXT/S4_MOTIONPOSE/dll/)
+ # V70 HITNATIVE (R4 hot spot #3, 15 Dec): reach_soldier 0.7 = 0.6 + hit_query, cloud mingw build (CRV17C/QUEUE_NEXT/Z_SHOTS/dll/)
++# V70 WINDOWS-SAFE 0.7 (15 Dec ~10:40Z): motion_fused + hit_query read/write nodes through Variant calls only (no Object pointers: Windows "instance binding" rule) + K4 CT3 crash guard worker console line; cloud mingw build (CRV17C/QUEUE_NEXT/K4_CT3/dll/)
+diff --git a/native/NATIVE_STAMP.json b/native/NATIVE_STAMP.json
+index 301a43a4..394dc9d0 100644
+--- a/native/NATIVE_STAMP.json
++++ b/native/NATIVE_STAMP.json
+@@ -21,11 +21,11 @@
+   },
+   "reach_soldier": {
+    "bin": {
+-    "reach_soldier.linux.template_debug.x86_64.so": "200859d90656aecf10175507932e3833f3e1629e16926bb3bc3b31204a6becaf",
+-    "reach_soldier.windows.template_debug.x86_64.dll": "7a3ab57bd6f20841530ddc36f27857ed5094f47277db1921d18a332239c93b42",
+-    "reach_soldier.windows.template_release.x86_64.dll": "82e4050b09ac5c420ecc4591ca0214efb94f861e2dd3346d3c9b2cce817a9216"
++    "reach_soldier.linux.template_debug.x86_64.so": "180d2e1d16917f6b17ce8bfb35450b3af65fa1490529e92df6bdd9f4d9662188",
++    "reach_soldier.windows.template_debug.x86_64.dll": "63a55fb227c38ca89e544d832ed87bfb95a137b8cb2afbead9bf9a1b7a29e626",
++    "reach_soldier.windows.template_release.x86_64.dll": "3e91077d55f428bc6f58815425013d5f31d06e9835f9dcea85a535c5b34b0988"
+    },
+-   "src_sha": "4d4901f595f47eb43eba7e086c87ac40f1496d77de75f71eb545788ce4b58c69",
++   "src_sha": "e00bad774c4cbb8bfd8d38845fbf7595f9ea74d646d300160ced9f4a82da4b65",
+    "version": "reach_soldier 0.7"
+   }
+  }
+diff --git a/native/reach_soldier/src/crash_guard.cpp b/native/reach_soldier/src/crash_guard.cpp
+index af4b4d8b..b6d3f63e 100644
+--- a/native/reach_soldier/src/crash_guard.cpp
++++ b/native/reach_soldier/src/crash_guard.cpp
+@@ -20,7 +20,7 @@ bool ReachCrashGuard::arm(const String &dir_abs, const String &tag) {
+ }
+ bool ReachCrashGuard::armed() { return rcg_armed() == 1; }
+ String ReachCrashGuard::stem() { return String::utf8(rcg_stem()); }
+-String ReachCrashGuard::version() { return String("crashguard 1 (reach_soldier 0.5)"); }
++String ReachCrashGuard::version() { return String("crashguard 2 (reach_soldier 0.7, K4 CT3 worker console line)"); }
+ 
+ // gauges only: faults on purpose, and only when the process was started with REACH_CRASHTRAIL_FAULT=1 (a game build never sets it)
+ bool ReachCrashGuard::fault_for_test(int64_t kind) {
+diff --git a/native/reach_soldier/src/crash_guard_core.cpp b/native/reach_soldier/src/crash_guard_core.cpp
+index f8166243..f8bc9ed6 100644
+--- a/native/reach_soldier/src/crash_guard_core.cpp
++++ b/native/reach_soldier/src/crash_guard_core.cpp
+@@ -75,6 +75,19 @@ LONG WINAPI rcg_filter(EXCEPTION_POINTERS *ep) {
+ 			}
+ 		}
+ 	}
++	// K4 CT3 (15 Dec): Godot's Windows crash handler only covers the MAIN thread (MSVC: __try/__except around main; MinGW: CRT signal()),
++	// so a worker-thread fault (the brain pool) prints nothing in the console or log. Say where the crash file is ourselves, on stderr
++	// (WriteFile only: no CRT, no allocation). Godot's own text still follows for a main-thread fault (g_prev / its __except).
++	static volatile LONG said = 0;
++	if (InterlockedExchange(&said, 1) == 0) {   // once, the first fault
++		HANDLE e = GetStdHandle(STD_ERROR_HANDLE);
++		if (e != nullptr && e != INVALID_HANDLE_VALUE) {
++			const bool main_t = GetCurrentThreadId() == g_main_tid;
++			put(e, main_t ? "\nCRASHTRAIL native crash (main thread): " : "\nCRASHTRAIL native crash (worker thread; Godot's handler covers the main thread only on Windows): ");
++			put(e, g_txt);
++			put(e, "\n");
++		}
++	}
+ 	if (g_prev) return g_prev(ep);
+ 	return EXCEPTION_CONTINUE_SEARCH;
+ }
+diff --git a/tests/v70crashtrail/run.sh b/tests/v70crashtrail/run.sh
+index 11545513..d00ecd68 100755
+--- a/tests/v70crashtrail/run.sh
++++ b/tests/v70crashtrail/run.sh
+@@ -19,10 +19,29 @@ for row in faultw faultm; do
+   want=$( [ $row = faultw ] && echo "main_thread=no" || echo "main_thread=yes" )
+   f="$stem.txt"
+   # Linux: signal=11 + backtrace; Windows (PC, Git Bash): code=0xc0000005 + module=...reach_soldier...dll + a .dmp beside it
+-  if [ -f "$f" ] && grep -qE "^(signal=11|code=0xc0000005)" "$f" && grep -q "^$want" "$f" && grep -q "reach_soldier" "$f" && grep -q "Program crashed" "$out/$row.txt"; then
+-    echo "CRASHTRAIL-ROW ${row^^} PASS  $(basename "$f"): $(grep -oE "^(signal|code)=[0-9a-fx]+" "$f"), $want, trail into reach_soldier$( [ -f "$stem.dmp" ] && echo ", minidump $(stat -c %s "$stem.dmp") bytes"), Godot's handler ran after"
++  # Who speaks in the console after the file is written:
++  #   Linux: Godot's handle_crash ("Program crashed") for both rows (its signal handler is process-wide; the guard chains to it).
++  #   Windows: Godot's handler covers the MAIN thread only (MSVC __try around main / MinGW CRT signal), so FAULTW (brain-pool worker)
++  #   never gets "Program crashed" there (K4 CT3, 15 Dec). The guard prints its own "CRASHTRAIL native crash (worker thread...): <file>"
++  #   line instead, and the row asks for that line + the minidump. FAULTM on Windows still needs Godot's text.
++  win=0; [ -f "$f" ] && grep -q "^code=0xc0000005" "$f" && win=1
++  why=""
++  [ -f "$f" ] || why="crash file MISSING"
++  [ -z "$why" ] && ! grep -qE "^(signal=11|code=0xc0000005)" "$f" && why="no signal=11 / code=0xc0000005 line"
++  [ -z "$why" ] && ! grep -q "^$want" "$f" && why="want $want, file says $(grep -o '^main_thread=[a-z]*' "$f")"
++  [ -z "$why" ] && ! grep -q "reach_soldier" "$f" && why="no reach_soldier in the trail"
++  if [ -z "$why" ] && [ $win = 1 ] && [ $row = faultw ]; then
++    [ -f "$stem.dmp" ] || why="no minidump"
++    [ -z "$why" ] && ! grep -q "CRASHTRAIL native crash (worker thread" "$out/$row.txt" && why="no guard console line (old reach_soldier: rebuild with the K4 CT3 guard)"
++    said="guard's console line (Godot's handler does not cover worker threads on Windows)"
+   else
+-    echo "CRASHTRAIL-ROW ${row^^} FAIL  crash file '${stem##*/}' $( [ -f "$f" ] && echo present || echo MISSING )"; fails=$((fails+1))
++    [ -z "$why" ] && ! grep -q "Program crashed" "$out/$row.txt" && why="Godot's handler did not print 'Program crashed'"
++    said="Godot's handler ran after"
++  fi
++  if [ -z "$why" ]; then
++    echo "CRASHTRAIL-ROW ${row^^} PASS  $(basename "$f"): $(grep -oE "^(signal|code)=[0-9a-fx]+" "$f"), $want, trail into reach_soldier$( [ -f "$stem.dmp" ] && echo ", minidump $(stat -c %s "$stem.dmp") bytes"), $said"
++  else
++    echo "CRASHTRAIL-ROW ${row^^} FAIL  crash file '${stem##*/}': $why"; fails=$((fails+1))
+   fi
+ done
+ if [ $fails = 0 ]; then echo "CRASHTRAIL GAUGE: PASS"; exit 0; fi
+diff --git a/tests/v70crashtrail/win_guard.sh b/tests/v70crashtrail/win_guard.sh
+index 75a8e6b7..7e819587 100755
+--- a/tests/v70crashtrail/win_guard.sh
++++ b/tests/v70crashtrail/win_guard.sh
+@@ -22,10 +22,12 @@ for kind in 0 1; do
+   dmp=$(ls "$d"/native_crash_*.dmp 2>/dev/null | head -1); txt=$(ls "$d"/native_crash_*.txt 2>/dev/null | head -1)
+   magic=$( [ -n "$dmp" ] && head -c 4 "$dmp" )
+   code=$( [ -n "$txt" ] && grep -o "code=0x[0-9a-f]*" "$txt" )
+-  if [ "$magic" = "MDMP" ] && [ "$code" = "code=0xc0000005" ]; then
++  said=1   # K4 CT3: the worker fault must also leave the guard's own console line (Godot's handler covers the main thread only on Windows)
++  [ $kind = 1 ] && ! grep -q "CRASHTRAIL native crash (worker thread" "$OUT/run$kind.txt" && said=0
++  if [ "$magic" = "MDMP" ] && [ "$code" = "code=0xc0000005" ] && [ $said = 1 ]; then
+     echo "WINGUARD-ROW K$kind PASS  $(basename "$dmp") $(stat -c %s "$dmp") bytes, $code ($( [ $kind = 0 ] && echo main || echo worker) thread)"
+   else
+-    echo "WINGUARD-ROW K$kind FAIL  dmp='${dmp##*/}' magic='$magic' txt='${txt##*/}' $code"; fails=$((fails+1))
++    echo "WINGUARD-ROW K$kind FAIL  dmp='${dmp##*/}' magic='$magic' txt='${txt##*/}' $code console_line=$said"; fails=$((fails+1))
+   fi
+ done
+ if [ $fails = 0 ]; then echo "WINGUARD: PASS ($MODE)"; exit 0; fi

@@ -188,3 +188,4 @@
 10:15Z BB8 G22 runner Windows fixes (ps1 09918f52, bat 68d4fa97)
 10:17Z NATIVESTORE findings, X2 pktfuzz no finding, Y3 flipstride_v70 + C31, Z_SHOTS hitnative_v70
 10:32Z AA6 host network budget
+10:41Z AA4 DONE hotload+readdef ON (-2118 allocs/tick); AA6 host net 6p ~0.35 Mbit/s out, CPU first limit; K4_CT3 FAULTW worker-thread crash diagnosed + fix + WINSAFE diffs/DLLs
