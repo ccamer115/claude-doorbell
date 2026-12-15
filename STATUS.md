@@ -182,3 +182,4 @@
 09:49Z AA2 cold-load sweep: no real cold first-use in cloud; PC row C-COLD
 09:50Z Z_HEARING no-go (C++ near_nodes 0.53 ms already fastest)
 09:55Z AA1 n09/n10 PC repro row + recorder, Z_COVER findings (no cheap win)
+10:00Z X6 reconnect matrix: riderback/deathskeep/lobbylost ON

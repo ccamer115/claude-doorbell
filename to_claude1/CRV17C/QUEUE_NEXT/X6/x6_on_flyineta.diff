@@ -1,0 +1,797 @@
+diff --git a/data/v70/deathskeep.json b/data/v70/deathskeep.json
+new file mode 100644
+index 00000000..b233a0e0
+--- /dev/null
++++ b/data/v70/deathskeep.json
+@@ -0,0 +1,7 @@
++{
++ "_comment": "V70 DEATHSKEEP (deathskeep_v70, CRV17C X6): a joiner that comes back after a link drop keeps its death count on the host (was: reset to 0, and deathsync_v70 showed the joiner three false deaths). Read only by fps/v70/deathskeep/deathskeep.gd. Fiction: a video game.",
++ "flags": {
++  "deathskeep_v70": true
++ },
++ "values": {}
++}
+diff --git a/data/v70/lobbylost.json b/data/v70/lobbylost.json
+new file mode 100644
+index 00000000..1923f74e
+--- /dev/null
++++ b/data/v70/lobbylost.json
+@@ -0,0 +1,9 @@
++{
++ "_comment": "V70 LOBBYLOST (lobbylost_v70, CRV17C X6): a lobby joiner that was already welcomed and loses its host retries at most `lobby_tries` times with the 8 s connect cut, then says 'lost the host' (was: up to 20 EARLYJOIN tries of ~28 s each, ~9 min, with 'host still loading?' panels). Read only by fps/v70/lobbylost/lobbylost.gd. lobby_tries: GUESS 4 (= autorejoin's tries; ~45 s). Fiction: a video game.",
++ "flags": {
++  "lobbylost_v70": true
++ },
++ "values": {
++  "lobby_tries": 4
++ }
++}
+diff --git a/data/v70/riderback.json b/data/v70/riderback.json
+new file mode 100644
+index 00000000..dd4ccc91
+--- /dev/null
++++ b/data/v70/riderback.json
+@@ -0,0 +1,7 @@
++{
++ "_comment": "V70 RIDERBACK (riderback_v70, CRV17C X6): a joiner that comes back after a link drop while it holds a vehicle seat claims that seat again on the host (was: the host had freed it, the joiner still sat there on its own screen). Read only by fps/v70/riderback/riderback.gd. Fiction: a video game.",
++ "flags": {
++  "riderback_v70": true
++ },
++ "values": {}
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 14441be5..0efeb9bd 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -10757,6 +10757,48 @@
+     "fps/v69/flyin/flyin.gd"
+    ],
+    "note": "Costa n02: the fly-in pad marker shows the time to the pad at the closing speed ('ANVIL PAD 12.3 km · 1:05'); the 40 s was our estimate for the old 8 km start, the 5-7 s is base drop to arrival (6.9 s measured). Off = distance only."
++  },
++  "lobbylost_v70": {
++   "owner": "Claude2 cloud (CRV17C X6)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70xmatrix/run.sh",
++   "expires": 73,
++   "red": "tests/v70xmatrix/run.sh:2 | ## Run: GODOT=<binary> sh tests/v70xmatrix/run.sh lobbylost   (cell host/lobby; off = lobbylost_v70 off: XM-GONE must FAIL)",
++   "files": [
++    "fps/v70/lobbylost/lobbylost.gd",
++    "data/v70/lobbylost.json",
++    "fps/v67/net/session.gd"
++   ],
++   "note": "X6 cell host/lobby: a joiner waiting in the lobby when the host process dies stops after 4 unanswered tries ('lost the host: no answer after 4 tries', ~48 s) instead of EARLYJOIN 'host still loading?' retries for ~9 min. Off = old retries."
++  },
++  "riderback_v70": {
++   "owner": "Claude2 cloud (CRV17C X6)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70xmatrix/run.sh",
++   "expires": 73,
++   "red": "tests/v70xmatrix/run.sh:3 | ## Run: GODOT=<binary> sh tests/v70xmatrix/run.sh riderback   (cell join/vehicle; off = riderback_v70 off: XM-SEAT must FAIL)",
++   "files": [
++    "fps/v70/riderback/riderback.gd",
++    "data/v70/riderback.json",
++    "fps/v67/vehnet/vehnet.gd"
++   ],
++   "note": "X6 cell join/vehicle: a joiner whose link drops while in a craft seat claims the seat again after autorejoin (the host had freed it; the joiner still sat there = ghost seat). Off = ghost seat."
++  },
++  "deathskeep_v70": {
++   "owner": "Claude2 cloud (CRV17C X6)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70xmatrix/run.sh",
++   "expires": 73,
++   "red": "tests/v70xmatrix/run.sh:4 | ## Run: GODOT=<binary> sh tests/v70xmatrix/run.sh deathskeep   (cell join/dead; off = deathskeep_v70 off: XM-ALIVE and XM-JDEATH must FAIL)",
++   "files": [
++    "fps/v70/deathskeep/deathskeep.gd",
++    "data/v70/deathskeep.json",
++    "fps/v67/net/world.gd"
++   ],
++   "note": "X6 cell join/dead: the host's held record keeps deaths/hits_taken across a rejoin; before, deaths restarted at 0 and deathsync_v70 showed the joiner 3 false deaths. Off = count resets."
+   }
+  },
+  "controls": {
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index c3747e8b..a51cb787 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -30,6 +30,7 @@ const T_CHAT := 5
+ const T_START := 6
+ const T_REFUSE := 7
+ const T_CHAT_SEEN := 8
++const LobbyLostV70 := preload("res://fps/v70/lobbylost/lobbylost.gd")   # V70 LOBBYLOST (X6)
+ var refused_why := ""                        ## NET_V67 CORE: the host's REFUSE reason, once refused
+ static var proto_override := 0              ## gauge only (NET-PROTO: an old build's HELLO / beacon); 0 = wire_proto()
+ ## Keep old 2..4 and rebuild 5..7 distinct from the sequenced VFIRE build 8..10.
+@@ -226,6 +227,9 @@ func _pump_packets() -> void:
+ 		if AutoRejoin.live(self):   # J12 AUTOREJOIN: a mid-game rejoin keeps the "host left" panel closed and tries again now, not after ENet's ~30 s (off: false)
+ 			AutoRejoin.retry(self, "no answer from the host")
+ 			return
++		elif LobbyLostV70.cut(self):   # V70 LOBBYLOST (X6): a welcomed lobby joiner's retry gets the same 8 s cut (off: false)
++			_early_retry("no answer from the host")
++			return
+ 		else:
+ 			failed.emit("no answer from %s:%d yet (host still loading? same network? firewall?): still trying" % [address, port])   # EARLYJOIN folded 12 Dec (CRV-05 held #2: the always-true early_on() gate removed)
+ 	if role == "join" and not connected and peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+@@ -339,6 +343,8 @@ func _early_retry(why: String) -> void:
+ 		return
+ 	if is_started and AutoRejoin.retry(self, why):   # J12 AUTOREJOIN: a rejoin attempt after the start failed: the next try, or the end (off: false)
+ 		return
++	if LobbyLostV70.ends(self, why):   # V70 LOBBYLOST (lobbylost_v70, X6): a welcomed lobby joiner stops after `tries` with "lost the host" (off: false)
++		return
+ 	if join_text == "" or early_rejoins >= int(L.value("early_rejoin_max", 20)):
+ 		say("NET join: %s; no more retries (%d made)" % [why, early_rejoins])
+ 		failed.emit("the host closed the game")
+@@ -353,6 +359,8 @@ func _early_retry(why: String) -> void:
+ 	say("EARLYJOIN join: %s (welcomed before: %s): joining %s again in %.0f s (#%d)" % [why, str(_had_welcome), join_text, wait_s, early_rejoins])
+ 	if why.begins_with("game is full"):
+ 		failed.emit("%s, retrying my previous place (#%d)" % [why, early_rejoins])
++	elif LobbyLostV70.retry_words(self, why) != "":
++		failed.emit(LobbyLostV70.retry_words(self, why))   # V70 LOBBYLOST: the host was up (welcomed): no "while it loads"
+ 	else:
+ 		failed.emit("lost the host while it loads: joining again (#%d)" % early_rejoins)
+ 	roster = {}
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 361924b4..f730b499 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -32,6 +32,7 @@ const RespawnAuthV70 := preload("res://fps/v70/respawnauth/respawnauth.gd")   #
+ const CmdBudgetV70 := preload("res://fps/v70/cmdbudget/cmdbudget.gd")   # CRV04 A2 CMDBUDGET
+ const FrozenFixV70 := preload("res://fps/v70/frozenfix/frozenfix.gd")   # V70 FROZENFIX (CRV17C A4)
+ const JoinSpawnV70 := preload("res://fps/v70/joinspawn/joinspawn.gd")   # V70 JOINSPAWN (MON_3 item 4)
++const DeathsKeepV70 := preload("res://fps/v70/deathskeep/deathskeep.gd")   # V70 DEATHSKEEP (CRV17C X6)
+ 
+ const T_SNAP := 40
+ const T_INPUT := 41
+@@ -379,6 +380,7 @@ func _on_peer_left(pid: int) -> void:
+ 		held[nm] = {"nid": nid, "body": body, "hp": float(r.get("hp", 100.0)), "gen": gen, "frozen": bool(r.get("frozen", false))}   # rebuild (Astra): a body held during the opening drop stays frozen until a floor
+ 		if HeldToken.on():
+ 			held[nm]["token"] = String(r.get("token", ""))    # V70 HELDTOKEN: whose machine this body is kept for
++		DeathsKeepV70.hold(r, held[nm])   # X6 deathskeep_v70: the death count rides in the held record (off: it restarts at 0)
+ 	print("NETREJOIN host: %s dropped, body %d held %.0f s" % [nm, nid, float(L.value("grace_s", 30))])
+ 	get_tree().create_timer(float(L.value("grace_s", 30))).timeout.connect(func():
+ 		if held.has(nm) and int(held[nm].gen) != gen:
+@@ -481,6 +483,7 @@ func _rejoin(pid: int, nm: String) -> void:
+ 	remotes[pid] = {"name": nm, "net_id": nid, "body": body, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": float(h.hp), "hit_t": [], "frozen": bool(h.get("frozen", false))}
+ 	if HeldToken.on():
+ 		remotes[pid]["token"] = String(h.get("token", ""))
++	DeathsKeepV70.back(h, remotes[pid])   # X6 deathskeep_v70: same death count as before the drop (off: 0, deathsync then shows false deaths)
+ 	if bool(h.get("frozen", false)):
+ 		print("NETREJOIN host: %s back during the drop: body %d stays frozen until a floor is under it" % [nm, nid])
+ 	load("res://fps/v70/ff3mfix/ff3mfix.gd").rejoin_points(int(spawned[nid].get("peer", -1)), pid)   # J-20261214-41 ff3mfix_v70: the killcredit seat net:<old peer> moves to the new peer (off: a fresh seat)
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index ce299b44..d31ce092 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -37,6 +37,7 @@ const CrewSeatV70 := preload("res://fps/v70/crewseat/crewseat.gd")   ## V70 CREW
+ const T_VMAP := 28
+ const T_VSNAP := 29
+ const T_VSEAT := 30
++const RiderBackV70 := preload("res://fps/v70/riderback/riderback.gd")   # V70 RIDERBACK (X6)
+ const T_VSEAT_ACK := 31
+ const T_VDRIVE := 32
+ const T_VBOOM := 33
+@@ -1051,6 +1052,7 @@ func _join_tick(dt: float) -> void:
+ 	var w = _world()
+ 	if w == null:
+ 		return
++	RiderBackV70.tick(self)   # V70 RIDERBACK (riderback_v70, X6): back after a drop while seated: claim the same seat again (off: nothing)
+ 	var pos = game.get("possession")
+ 	var seat = pos.get("seat") if pos != null else null
+ 	var seated_now: bool = pos != null and str(pos.mode) != "ON_FOOT" and (is_instance_valid(seat) or (my_seat >= 0 and my_role.begins_with("troop_") and str(pos.mode) == "DROPSHIP"))
+diff --git a/fps/v70/deathskeep/deathskeep.gd b/fps/v70/deathskeep/deathskeep.gd
+new file mode 100644
+index 00000000..b1b4bfb3
+--- /dev/null
++++ b/fps/v70/deathskeep/deathskeep.gd
+@@ -0,0 +1,79 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 DEATHSKEEP (deathskeep_v70, CRV17C X6 reconnect matrix, cell join/dead). Fiction: a video game.
++# switch: deathskeep_v70 = ON (data/v70/deathskeep.json)
++# test: tests/v70xmatrix
++# PLAY_SAFE: REACH_DEATHSKEEP_V70=off
++# job: CRV17C X6
++## V70 DEATHSKEEP (deathskeep_v70, CRV17C X6 reconnect matrix, cell join/dead). Fiction: a video game.
++## Found on the real ENet pair: a joiner that had died once and then lost its link came back (autorejoin_v70) and at once died again three
++## times on its own screen ("DEATHSYNC join: the host's copy of me died (3)"). The host's held record kept the body, net id and hit points but
++## not the death count, so world._rejoin built a fresh remote with deaths 0; deathsync_v70 sends that count in two bits, and the joiner read
++## 1 -> 0 as three new deaths (a false kill, death sound, respawn wait).
++## ON: the held record keeps "deaths" (and "hits_taken") and _rejoin gives them back, so the count the joiner sees does not move.
++## OFF = the count restarts at 0 on every rejoin (the false deaths). Env REACH_DEATHSKEEP_V70=on|off wins (read once). Gauge tests/v70xmatrix/run.sh deathskeep (cell join/dead).
++extends RefCounted
++
++const PATH := "res://data/v70/deathskeep.json"
++const NAME := "deathskeep_v70"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _d = null
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static var _on := -1   ## read once (asked at each drop and rejoin)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _on < 0:
++		var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			_on = 1 if bool((_data().get("flags", {}) as Dictionary).get(NAME, false)) else 0
++	return _on == 1
++
++
++static func value(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++## gauges: forget the cached read
++static func reset() -> void:
++	_d = null
++	_on = -1
++
++
++const KEEP := ["deaths", "hits_taken"]
++
++
++## world drop (the held record is made): copy the counts from the remote r into the held record h.
++static func hold(r: Dictionary, h: Dictionary) -> void:
++	if not on():
++		return
++	for k in KEEP:
++		if r.has(k):
++			h[k] = r[k]
++
++
++## world._rejoin (the fresh remote r is made from the held record h): give the counts back. Returns true when it gave any.
++static func back(h: Dictionary, r: Dictionary) -> bool:
++	if not on():
++		return false
++	var gave := false
++	for k in KEEP:
++		if h.has(k):
++			r[k] = h[k]
++			gave = true
++	if gave:
++		print("DEATHSKEEP host: %s back after a drop: deaths %d kept" % [String(r.get("name", "?")), int(r.get("deaths", 0))])
++	return gave
+diff --git a/fps/v70/lobbylost/lobbylost.gd b/fps/v70/lobbylost/lobbylost.gd
+new file mode 100644
+index 00000000..17976184
+--- /dev/null
++++ b/fps/v70/lobbylost/lobbylost.gd
+@@ -0,0 +1,88 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 LOBBYLOST (lobbylost_v70, CRV17C X6 reconnect matrix, cell host/lobby). Fiction: a video game.
++# switch: lobbylost_v70 = ON (data/v70/lobbylost.json)
++# test: tests/v70xmatrix
++# PLAY_SAFE: REACH_LOBBYLOST_V70=off
++# job: CRV17C X6
++## V70 LOBBYLOST (lobbylost_v70, CRV17C X6 reconnect matrix, cell host/lobby). Fiction: a video game.
++## Found on the real ENet pair: a joiner waiting in the lobby (already welcomed) whose host dies (crash, pulled cable) went into EARLYJOIN, the retry
++## loop meant for a host that is still loading: up to early_rejoin_max (20) tries, each waiting for ENet to give up (~25 s) plus 3 s, so about
++## 9 minutes of "lost the host while it loads: joining again (#n)" and "no answer ... (host still loading?): still trying" panels for a host
++## that is gone. A joiner that was already welcomed knows the host was up, so "still loading" is the wrong story.
++## ON, for a joiner that was welcomed and the game has not started (not "game is full" / "joining too fast", which keep their own rule):
++##   - each retry gives up its connect after connect_timeout_s (8 s, the same cut autorejoin uses), not ENet's ~25 s;
++##   - at most `lobby_tries` (4) retries, then the final panel "lost the host: no answer after 4 tries" and the link stays closed (~45 s total);
++##   - the panel reads "lost the host: joining again (#n of 4)" (no "while it loads").
++## A host that is only slow (the joiner never welcomed) keeps the old EARLYJOIN rule. OFF = the old rule everywhere.
++## Data: data/v70/lobbylost.json (lobby_tries); env REACH_LOBBYLOST_V70=on|off wins (read once). Gauge tests/v70xmatrix/run.sh lobbylost (real pair). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/lobbylost.json"
++const NAME := "lobbylost_v70"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _d = null
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static var _on := -1   ## read once
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _on < 0:
++		var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			_on = 1 if bool((_data().get("flags", {}) as Dictionary).get(NAME, false)) else 0
++	return _on == 1
++
++
++static func value(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++## gauges: forget the cached read
++static func reset() -> void:
++	_d = null
++	_on = -1
++
++
++## the rule applies: a welcomed lobby joiner whose link to the host was lost
++static func applies(s, why := "") -> bool:
++	return on() and s != null and String(s.role) == "join" and not bool(s.is_started) and bool(s._had_welcome) \
++		and not why.begins_with("game is full") and not why.begins_with("joining too fast")
++
++
++## session._early_retry, first: true = the tries are used up: the final panel, the link closed (the caller returns)
++static func ends(s, why: String) -> bool:
++	if not applies(s, why):
++		return false
++	var n := int(value("lobby_tries", 4))
++	if int(s.early_rejoins) < n:
++		return false
++	s.say("NET join: %s; lost the host after %d tries in the lobby (lobbylost)" % [why, int(s.early_rejoins)])
++	s.failed.emit("lost the host: no answer after %d tries" % int(s.early_rejoins))
++	s.stop()
++	return true
++
++
++## session._early_retry: the panel words for a retry ("" = the old words)
++static func retry_words(s, why: String) -> String:
++	if not applies(s, why):
++		return ""
++	return "lost the host: joining again (#%d of %d)" % [int(s.early_rejoins), int(value("lobby_tries", 4))]
++
++
++## session._pump_packets, the connect-timeout branch: true = this attempt ends now and the next retry starts (no "still loading?" panel)
++static func cut(s) -> bool:
++	return applies(s) and int(s.early_rejoins) > 0
+diff --git a/fps/v70/riderback/riderback.gd b/fps/v70/riderback/riderback.gd
+new file mode 100644
+index 00000000..c15a6c1a
+--- /dev/null
++++ b/fps/v70/riderback/riderback.gd
+@@ -0,0 +1,71 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 RIDERBACK (riderback_v70, CRV17C X6 reconnect matrix, cell join/vehicle). Fiction: a video game.
++# switch: riderback_v70 = ON (data/v70/riderback.json)
++# test: tests/v70xmatrix
++# PLAY_SAFE: REACH_RIDERBACK_V70=off
++# job: CRV17C X6
++## V70 RIDERBACK (riderback_v70, CRV17C X6 reconnect matrix, cell join/vehicle). Fiction: a video game.
++## Found on the real ENet pair: a joiner in a craft's door gun whose link drops comes back by itself (autorejoin_v70) with its own body, but the
++## host had released its seat at the drop (vehnet.release_peer) and nothing claimed it again. The joiner still sat in the gun on its own screen
++## (my_seat 8, troop_gunner_chin, DROPSHIP) while the host's books had no rider: a ghost seat (its body left standing beside the craft on the host,
++## so a take-off leaves it behind there while the joiner rides along on its own screen).
++## ON: the joiner's vehnet tick notices a new net id from the host (a re-welcome after a drop) while it still holds a seat, and claims that same
++## seat again (the normal T_VSEAT claim with its role). The host says yes (the seat was freed) or no (then the normal refusal path puts it out).
++## OFF = no new claim (the ghost seat stays). Env REACH_RIDERBACK_V70=on|off wins (read once). Gauge tests/v70xmatrix/run.sh riderback (cell join/vehicle).
++extends RefCounted
++
++const PATH := "res://data/v70/riderback.json"
++const NAME := "riderback_v70"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _d = null
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static var _on := -1   ## read once (asked every vehnet tick)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _on < 0:
++		var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			_on = 1 if bool((_data().get("flags", {}) as Dictionary).get(NAME, false)) else 0
++	return _on == 1
++
++
++static func value(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++## gauges: forget the cached read
++static func reset() -> void:
++	_d = null
++	_on = -1
++
++
++## vehnet._join_tick: a re-welcome (the joiner's net id changed) while it holds a seat: claim the seat again. Returns true when it sent a claim.
++static func tick(vn) -> bool:
++	if not on() or vn == null or vn.session == null:
++		return false
++	var id := int(vn.session.my_id)
++	if id == 0:
++		return false
++	var was := int(vn.get_meta("riderback_id", 0))
++	vn.set_meta("riderback_id", id)
++	if was == 0 or was == id or int(vn.my_seat) < 0 or String(vn.my_role) == "":
++		return false
++	vn.seat_acked = 0
++	vn._send_seat(int(vn.my_seat), 1, String(vn.my_role), Vector3.INF)
++	print("RIDERBACK join: back after a drop (id %d -> %d): seat %d claimed again as %s" % [was, id, int(vn.my_seat), String(vn.my_role)])
++	return true
+diff --git a/tests/v70xmatrix/run.sh b/tests/v70xmatrix/run.sh
+new file mode 100644
+index 00000000..ef87abc6
+--- /dev/null
++++ b/tests/v70xmatrix/run.sh
+@@ -0,0 +1,23 @@
++#!/bin/sh
++## Run: GODOT=<binary> sh tests/v70xmatrix/run.sh lobbylost   (cell host/lobby; off = lobbylost_v70 off: XM-GONE must FAIL)
++## Run: GODOT=<binary> sh tests/v70xmatrix/run.sh riderback   (cell join/vehicle; off = riderback_v70 off: XM-SEAT must FAIL)
++## Run: GODOT=<binary> sh tests/v70xmatrix/run.sh deathskeep   (cell join/dead; off = deathskeep_v70 off: XM-ALIVE and XM-JDEATH must FAIL)
++# V70 XMATRIX gauge + red (CRV17C X6): one real ENet pair cell ON (all rows PASS) and the same cell with the switch off (its row must FAIL).
++# Arg: lobbylost | riderback | deathskeep | all. ~4-6 min a switch (two pairs). Exit 0 = every asked switch GREEN.
++cd "$(dirname "$0")/../.."
++: "${GODOT:?GODOT=path}"
++want=${1:-all}
++rc=0
++cell() {   # cell <sw> <who> <at> <row that must FAIL off> <port>
++	sw=$1; up=$(echo "$sw" | tr a-z A-Z)
++	bash tests/v70xmatrix/xm_pair.sh "xmg_${sw}_on" "$5" XM_WHO="$2" XM_AT="$3" > /dev/null 2>&1; on=$?
++	bash tests/v70xmatrix/xm_pair.sh "xmg_${sw}_off" "$(($5 + 1))" XM_WHO="$2" XM_AT="$3" XM_LIMIT_S=150 "REACH_${up}_V70=off" > /dev/null 2>&1
++	red=$(grep -h "^XM $4 FAIL" "logs/xmg_${sw}_off_host.txt" "logs/xmg_${sw}_off_join.txt" | head -1)
++	grep -h "^XM " "logs/xmg_${sw}_on_host.txt" "logs/xmg_${sw}_on_join.txt"
++	echo "RED $red"
++	if [ "$on" = 0 ] && [ -n "$red" ]; then echo "XMATRIX $sw: GREEN (red failed as it must)"; else echo "XMATRIX $sw: RED (on exit $on, off row '$4' FAIL seen: $([ -n "$red" ] && echo yes || echo no))"; rc=1; fi
++}
++case "$want" in all|lobbylost) cell lobbylost host lobby XM-GONE 48511 ;; esac
++case "$want" in all|riderback) cell riderback join vehicle XM-SEAT 48521 ;; esac
++case "$want" in all|deathskeep) cell deathskeep join dead XM-JDEATH 48531 ;; esac
++exit $rc   # TESTSKIP-OK: rc is 0 only when every asked cell passed ON and its off row printed FAIL (set in cell())
+diff --git a/tests/v70xmatrix/xm_pair.gd b/tests/v70xmatrix/xm_pair.gd
+new file mode 100644
+index 00000000..87d06629
+--- /dev/null
++++ b/tests/v70xmatrix/xm_pair.gd
+@@ -0,0 +1,283 @@
++## V70 XMATRIX (CRV17C X6): the reconnect / rejoin matrix on a REAL two-process ENet pair (host + headless joiner, 127.0.0.1, the shipped
++## SURVIVAL_JOIN.bat env). One cell per run: XM_WHO (join = the joiner's link drops, as a Wi-Fi drop looks; host = the host process dies,
++## as a crash or a pulled cable looks to the joiner) x XM_AT (lobby, load, flyin, ground, vehicle, dead). Launch tests/v70xmatrix/xm_pair.sh.
++## Expected (rows printed "XM <row> PASS|FAIL: ..."):
++##   who=join  XM-BACK   host: the joiner is back in the game (same name) within 45 s of the drop
++##             XM-SAME   host (after START): it got its held body back (same net id)
++##             XM-SEAT   host (vehicle): after the rejoin the host's books and the joiner agree: the joiner says it is seated exactly when the host
++##                       lists it as a rider / seat holder (red REACH_RIDERBACK_V70=off: the joiner sits in the gun, the host has no rider)
++##             XM-ALIVE  host (dead): the joiner's copy is alive again (hp > 0) 20 s after the rejoin, death count the same as before the drop
++##             XM-JDEATH joiner (dead): the rejoin adds no death on the joiner's screen (red REACH_DEATHSKEEP_V70=off: count 1 -> 0 = 3 false deaths)
++##             XM-J      joiner: never shown a "host left" panel (lobby: only "lost the host: joining again" panels), connected and started (after START) at the end, game alive
++##   who=host  XM-GONE   joiner: within 4 min it is told the host is gone and stops retrying (link closed, last message final), game alive
++##                       (cell lobby, red REACH_LOBBYLOST_V70=off: EARLYJOIN "host still loading?" retries for ~9 min)
++## Extends tests/v70exitpaths/ep_pair.gd (its boot, helpers, the vehicle boarding). Fiction: a video game. Test code only.
++extends "res://tests/v70exitpaths/ep_pair.gd"
++
++
++
++func _who() -> String:
++	return OS.get_environment("XM_WHO") if OS.get_environment("XM_WHO") != "" else "join"
++
++
++func _at() -> String:
++	return OS.get_environment("XM_AT") if OS.get_environment("XM_AT") != "" else "ground"
++
++
++func _xrow(name: String, ok: bool, txt: String) -> void:
++	print("XM %s %s: %s [%s/%s]" % [name, "PASS" if ok else "FAIL", txt, _who(), _at()])
++
++
++func _friend(w) -> Array:   # [pid, remote dict] of the joiner on the host, or []
++	if w == null or not is_instance_valid(w):
++		return []
++	for pid in w.remotes:
++		if String(w.remotes[pid].get("name", "")) == "Friend":
++			return [int(pid), w.remotes[pid]]
++	return []
++
++
++func _run() -> void:
++	var s = null
++	while Time.get_ticks_msec() - t_launch < 400000:
++		s = B.session
++		if L.is_host() and _loaded():
++			break
++		if not L.is_host() and s != null:
++			break
++		await process_frame
++	s = B.session
++	if s == null:
++		print("XM FAIL: net off")
++		quit(1)
++		return
++	s.chat_line.connect(func(l): if not bool(l.mine) and String(l.text).begins_with("#ep"): rx.append(String(l.text)); print("EPRX %s" % String(l.text)))
++	if L.is_host():
++		print("XM host ready")
++		var th := Time.get_ticks_msec()
++		while s.roster.size() < 2 and Time.get_ticks_msec() - th < 900000:
++			await _secs(0.5)
++		await _host_cell(s)
++	else:
++		await _join_cell(s)
++	await _secs(2.0)
++	quit(0)
++
++
++# ------------------------------------------------------------------ host
++func _host_cell(s) -> void:
++	var w = B.world
++	match _at():
++		"lobby":
++			await _secs(4.0)
++		"load":
++			await _secs(3.0)
++			_unpause()
++			s.start_game()
++			await _secs(3.0)
++		"flyin":
++			await _secs(3.0)
++			s.start_game()
++			_unpause()
++			if not await _wait_rx("#ep ready", 400.0):
++				print("XM host: the joiner never said ready")
++			var dn = root.get_node_or_null("DropInV67")
++			print("XM host: own fly-in %s" % (("state %s phase %s t %.1f" % [String(dn.get("state")), String(dn.get("phase")), float(dn.get("t"))]) if dn != null else "none"))
++		"ground", "dead":
++			if not await _start_and_wait_joiner(s):
++				print("XM host: the joiner never said ready")
++			_host_on_foot()
++			await _secs(3.0)
++			if _at() == "dead":
++				var f := _friend(w)
++				if not f.is_empty():
++					w.on_proxy_hit(int(f[1].net_id), 1000.0, 1)
++					print("XM host: killed the joiner's copy (deaths %d)" % int(f[1].get("deaths", 0)))
++				_say(s, "#ep die")
++				await _secs(1.0)
++		"vehicle":
++			await _host_vehicle(s)
++	var before := _friend(w)
++	var nid0 := int(before[1].net_id) if not before.is_empty() else -1
++	var deaths0 := int(before[1].get("deaths", 0)) if not before.is_empty() else -1
++	if _who() == "host":
++		print("XMMARK host dies now (process killed: no bye, no close)")
++		OS.kill(OS.get_process_id())
++		return
++	print("XMMARK the joiner's link drops (host peer_disconnect_now, no REFUSE)")
++	for pid in s.roster.keys():
++		if int(pid) != 1 and s.peer != null and s.peer.get_peer(int(pid)) != null:
++			s.peer.get_peer(int(pid)).peer_disconnect_now()
++	var t0 := Time.get_ticks_msec()
++	await _secs(3.0)
++	var back := -1.0
++	while Time.get_ticks_msec() - t0 < 45000:
++		var f := _friend(w)
++		if not f.is_empty() and s.roster.has(f[0]) and Time.get_ticks_msec() - t0 > 2500:
++			back = (Time.get_ticks_msec() - t0) / 1000.0
++			break
++		await _secs(0.25)
++	_xrow("XM-BACK", back >= 0.0, "joiner back after %.1f s" % back if back >= 0.0 else "joiner NOT back in 45 s (roster %s)" % str(s.roster.keys()))
++	if _at() != "lobby" and _at() != "load":
++		await _secs(3.0)
++		var f2 := _friend(w)
++		_xrow("XM-SAME", not f2.is_empty() and int(f2[1].net_id) == nid0, "net id before %d, after %s" % [nid0, str(int(f2[1].net_id)) if not f2.is_empty() else "none"])
++	if _at() == "vehicle":
++		var tw := Time.get_ticks_msec()
++		var said := ""
++		while said == "" and Time.get_ticks_msec() - tw < 30000:
++			for m in rx:
++				if String(m).begins_with("#ep seatstate "):
++					said = String(m).substr(14)
++			await _secs(0.25)
++		var VN = load("res://fps/v67/vehnet/vehnet.gd").node
++		var f3 := _friend(w)
++		var pid3 := int(f3[0]) if not f3.is_empty() else -1
++		var listed := false
++		for k in VN.riders:
++			if int(VN.riders[k].get("peer", -1)) == pid3:
++				listed = true
++		for i in VN.seats:
++			if int(VN.seats[i].get("peer", -1)) == pid3:
++				listed = true
++		var seated_there := said == "1"
++		_xrow("XM-SEAT", said != "" and listed == seated_there, "joiner says seated %s, host lists it as a rider/seat %s (riders %s)" % [said if said != "" else "(no word)", str(listed), str(VN.riders)])
++	if _at() == "dead":
++		await _secs(20.0)
++		var f4 := _friend(w)
++		_xrow("XM-ALIVE", not f4.is_empty() and float(f4[1].get("hp", 0.0)) > 0.0 and int(f4[1].get("deaths", -1)) == deaths0, "hp %s, deaths before %d after %s" % [str(f4[1].get("hp")) if not f4.is_empty() else "-", deaths0, str(f4[1].get("deaths")) if not f4.is_empty() else "-"])
++	_say(s, "#ep end")
++	await _secs(25.0)
++
++
++func _host_vehicle(s) -> void:
++	if not await _start_and_wait_joiner(s):
++		print("XM host: the joiner never said ready")
++	_host_on_foot()
++	var r: Dictionary = load("res://fps/v58/req/req.gd").of(demo).request(load("res://fps/points/points.gd").local_seat, _item())
++	print("XM host: bought %s: ok %s" % [_item(), str(r.get("ok"))])
++	var craft = null
++	var tb := Time.get_ticks_msec()
++	while craft == null and Time.get_ticks_msec() - tb < 20000:
++		await _secs(0.5)
++		craft = _craft(_item())
++	if craft == null:
++		print("XM host: no craft")
++		return
++	await _secs(5.0)
++	var rr = _joiner_remote()
++	if rr is Dictionary and not rr.is_empty() and is_instance_valid(rr.body):
++		rr.body.global_position = (craft as Node3D).global_position + (craft as Node3D).global_basis.x * 3.5 + Vector3.UP * 0.5
++		rr.body.velocity = Vector3.ZERO
++	_say(s, "#ep board")
++	if not await _wait_rx("#ep seated", 40.0):
++		print("XM host: the joiner did not say seated")
++	await _secs(2.0)
++	print("XM host: riders %s" % str(load("res://fps/v67/vehnet/vehnet.gd").node.riders))
++
++
++# ------------------------------------------------------------------ joiner
++func _join_cell(s0) -> void:
++	var shown: Array = []
++	var hooked := {}
++	var tj := Time.get_ticks_msec()
++	while not s0.connected and Time.get_ticks_msec() - tj < 600000:
++		await process_frame
++	print("XM joiner: welcomed")
++	if _at() in ["flyin", "ground", "dead", "vehicle"]:
++		while not s0.is_started and Time.get_ticks_msec() - tj < 600000:
++			await process_frame
++		while not _loaded() and Time.get_ticks_msec() - tj < 600000:
++			await process_frame
++		_unpause()
++		await _secs(8.0)
++		_unpause()
++		_say(s0, "#ep ready")
++		if _at() == "vehicle":
++			await _join_board(s0)
++	var started_before := false
++	var seat_said := false
++	var drop_t := -1
++	var dc_drop := -1
++	var ends := 0
++	var t0 := Time.get_ticks_msec()
++	var limit := int(OS.get_environment("XM_LIMIT_S")) * 1000 if OS.get_environment("XM_LIMIT_S") != "" else 240000 if _who() == "host" else 75000
++	while (drop_t < 0 and Time.get_ticks_msec() - t0 < 600000) or (drop_t >= 0 and Time.get_ticks_msec() - drop_t < limit):   # the limit counts from the drop (a busy box can take minutes to reach the event)
++		var s = B.session
++		if s != null and is_instance_valid(s) and not hooked.has(s.get_instance_id()):
++			hooked[s.get_instance_id()] = true
++			s.failed.connect(func(why): shown.append(String(why)); print("XMSHOWN %s" % String(why)))
++		if s != null and is_instance_valid(s):
++			started_before = started_before or bool(s.is_started)
++			if drop_t < 0 and not bool(s.connected):
++				drop_t = Time.get_ticks_msec()
++				dc_drop = int(load("res://fps/v70/deathsync/deathsync.gd").stats.get("deaths", 0))
++				print("XMMARK joiner: link lost")
++		if _at() == "vehicle" and _who() == "join" and drop_t >= 0 and not seat_said and s != null and is_instance_valid(s) and bool(s.connected) and Time.get_ticks_msec() - drop_t > 9000:
++			seat_said = true
++			var VNj = load("res://fps/v67/vehnet/vehnet.gd").node
++			var seated_now: bool = int(VNj.my_seat) >= 0 and String(demo.possession.mode) != "ON_FOOT"
++			_say(s, "#ep seatstate %d" % (1 if seated_now else 0))
++		if rx.has("#ep end") and drop_t >= 0 and Time.get_ticks_msec() - drop_t > 20000:
++			break
++		if _who() == "host" and drop_t >= 0 and s != null and is_instance_valid(s) and s.peer == null and not shown.is_empty() and not String(shown[-1]).contains("again") and not String(shown[-1]).contains("still trying"):
++			ends += 1
++			if ends > 600:   # 10 s with the link closed and a final (not "again") message: it has stopped
++				break
++		elif ends > 0:
++			ends = 0
++		await process_frame
++	var s = B.session
++	var alive := is_instance_valid(demo) and demo.is_inside_tree()
++	var AR = load("res://fps/v70/autorejoin/autorejoin.gd")
++	var st := "connected %s started %s peer %s early_rejoins %d autorejoin %s" % [str(s.connected) if s else "-", str(s.is_started) if s else "-", "open" if s and s.peer != null else "closed", int(s.early_rejoins) if s else -1, str(AR.stats)]
++	if _who() == "join" and _at() == "vehicle":
++		var VN = load("res://fps/v67/vehnet/vehnet.gd").node
++		var mode := String(demo.possession.mode)
++		var seated_here := int(VN.my_seat) >= 0 and String(VN.my_role) != ""
++		_xrow("XM-JSEAT", true, "joiner after the rejoin: my_seat %d role '%s' possession %s (report)" % [int(VN.my_seat), String(VN.my_role), mode])
++		print("XMSEATSTATE %s %s" % [str(seated_here), mode])
++	if _who() == "join" and _at() == "dead":
++		var dc_end := int(load("res://fps/v70/deathsync/deathsync.gd").stats.get("deaths", 0))
++		_xrow("XM-JDEATH", dc_drop >= 0 and dc_end == dc_drop, "joiner deaths from the host: %d at the drop, %d at the end (a rejoin must not add any)" % [dc_drop, dc_end])
++	if _who() == "join":
++		var quiet := shown.is_empty()
++		if _at() == "lobby":   # a lobby joiner has no autorejoin: one short "joining again" panel while it reconnects is the expected story
++			quiet = shown.all(func(m): return String(m).contains("joining again") and not String(m).contains("while it loads"))
++		var ok: bool = alive and quiet and s != null and bool(s.connected) and (bool(s.is_started) or _at() == "lobby")
++		_xrow("XM-J", ok, "drop seen %s; panels %s; %s" % [str(drop_t >= 0), str(shown), st])
++	else:
++		var gone_s := (Time.get_ticks_msec() - drop_t) / 1000.0 if drop_t >= 0 else -1.0
++		var ok2: bool = alive and drop_t >= 0 and not shown.is_empty() and s != null and s.peer == null and not String(shown[-1]).contains("again") and not String(shown[-1]).contains("still trying")
++		_xrow("XM-GONE", ok2, "link lost seen %s; stopped after %.0f s; told %s; %s; game %s" % [str(drop_t >= 0), gone_s, str(shown.slice(-4)), st, "alive" if alive else "gone"])
++
++
++func _join_board(s) -> void:
++	var VN = load("res://fps/v67/vehnet/vehnet.gd").node
++	if not await _wait_rx("#ep board", 120.0):
++		print("XM joiner: no board")
++		return
++	await _secs(2.0)
++	var craft = null
++	for v in _req_vehicles():
++		var m = v.get_meta("lanveh_v69") if (v as Node).has_meta("lanveh_v69") else {}
++		if String(m.get("item", "")) == _item():
++			craft = v
++	if craft == null:
++		print("XM joiner: no copy of the craft")
++		return
++	var DS = load(DS_PATH)
++	var row := {}
++	for r3 in DS.rows(craft):
++		if String(r3.get("role", r3.get("id", ""))).begins_with("troop"):
++			row = r3
++			break
++	if not row.is_empty():
++		demo.player.global_position = (craft as Node3D).to_global(DS._v(row.get("board", row.get("seat", [0, 0, 0])))) + Vector3.UP * 0.3
++	var picked: Dictionary = DS.pick(demo, craft, demo.player.global_position)
++	var ok2: bool = not picked.is_empty() and DS.take(demo, craft, picked)
++	var ta := Time.get_ticks_msec()
++	while int(VN.seat_acked) == 0 and Time.get_ticks_msec() - ta < 10000:
++		await process_frame
++	print("XM joiner: seat take %s acked %d role '%s'" % [str(ok2), int(VN.seat_acked), String(VN.my_role)])
++	_say(s, "#ep seated")
+diff --git a/tests/v70xmatrix/xm_pair.sh b/tests/v70xmatrix/xm_pair.sh
+new file mode 100644
+index 00000000..5b71321b
+--- /dev/null
++++ b/tests/v70xmatrix/xm_pair.sh
+@@ -0,0 +1,35 @@
++#!/usr/bin/env bash
++# xm_pair.sh <label> <port> [KEY=VAL ...]: host + headless joiner on 127.0.0.1 with the SURVIVAL_JOIN.bat env; extra KEY=VAL go to both. Logs logs/<label>_host.txt, _join.txt
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70xmatrix/xm_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "XM host ready" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70xmatrix/xm_pair.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp $jp
++for side in host join; do   # EP-ERR: script errors from the event (EPMARK) on
++  f="logs/${label}_${side}.txt"
++  n=$(awk '/^XMMARK/{m=1} m && /SCRIPT ERROR/{c++} END{print c+0}' "$f")
++  if grep -q "^XMMARK" "$f"; then
++    if [ "$n" = "0" ]; then echo "XM XM-ERR-$side PASS: 0 SCRIPT ERROR lines after the event" >> "$f"; else echo "XM XM-ERR-$side FAIL: $n SCRIPT ERROR lines after the event: $(awk '/^XMMARK/{m=1} m && /SCRIPT ERROR/' "$f" | sort | uniq -c | sort -rn | head -3 | tr '\n' ' ')" >> "$f"; fi
++  fi
++done
++grep -h "^XM " "logs/${label}_host.txt" "logs/${label}_join.txt"
++o=$(grep -h "^XM " "logs/${label}_host.txt" "logs/${label}_join.txt")
++if echo "$o" | grep -q "FAIL\|watchdog"; then exit 1; fi   # X6 test honesty: the exit code is the verdict: any FAIL/watchdog = 1
++if [ -z "$o" ] || echo "$o" | grep -q "SKIP"; then exit 3; fi   # X6: no rows or an inconclusive SKIP row = 3 (not a pass)
++exit 0   # TESTSKIP-OK: reached only when every EP row printed and none is FAIL/watchdog/SKIP (checked on the two lines above)
