@@ -1,0 +1,291 @@
+diff --git a/tests/v70gearspawn/gs_pair.gd b/tests/v70gearspawn/gs_pair.gd
+new file mode 100644
+index 00000000..d23a0eb6
+--- /dev/null
++++ b/tests/v70gearspawn/gs_pair.gd
+@@ -0,0 +1,251 @@
++extends SceneTree
++## V70 GEARSPAWN LAN pair (gearspawn_v70; Costa 02:09Z 15 Dec Lance gear). A REAL two-process LAN survival pair on this machine (host + headless
++## joiner, 127.0.0.1, the shipped SURVIVAL_JOIN.bat env). The host blocks every air pad (a box on each), then the JOINER buys a Lance (sabre).
++## Before gearspawn this buy was refused on the host (padspawn: no 1 km air start for a joiner). Rows:
++##   GSP-BUY   joiner: the host delivered; the joiner's copy stands on the ground (lowest gear <= 0.6 m over the floor, < 3 m up), PARKED, gear clip >= 0.99,
++##             and the joiner sits in its driver's seat.
++##   GSP-COST  joiner + host: the joiner's own points went down by the price exactly once, and the host's book for net:<peer> by the same amount.
++##   GSP-SYNC  host: its craft is where the joiner's copy is (<= 1.0 m), the same heading (<= 2 deg), and the host's seat table names the joiner as its driver.
++##   GSP-ROLL  joiner holds W 4 s, then S to a stop: its own craft rolled (>= 20 m/s, still < 20 m up, >= 50 m) and the host's copy stops where it did (<= 2 m).
++## Red: REACH_GEARSPAWN_V70=off on both: the host refuses the buy (GSP-BUY FAIL; the reservation comes back, so GSP-COST must show 0 and 0).
++## Launch: tests/v70gearspawn/gs_pair.sh <label> <port> [KEY=VAL]. Final lines: GSPAIR <row> PASS|FAIL. Fiction: a video game. Test code only.
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const GS := preload("res://fps/v70/gearspawn/gearspawn.gd")
++const ITEM := "sabre"
++var demo: Node3D
++var lines_rx: Array = []
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	OS.set_environment("REACH_DESERT_ARM", "nowaves")
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(1500.0).timeout.connect(func(): print("GSPAIR watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++func _wait_line(prefix: String, max_s: float) -> String:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(max_s * 1000.0):
++		for l in lines_rx:
++			if String(l).begins_with(prefix):
++				lines_rx.erase(l)
++				return String(l)
++		await process_frame
++	return ""
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _row(name: String, ok: bool, txt: String) -> void:
++	print("GSPAIR %s %s: %s" % [name, "PASS" if ok else "FAIL", txt])
++
++func _price() -> int:
++	for r in load("res://fps/v58/req/cfg.gd").catalogue():
++		if String((r as Dictionary).get("id", "")) == ITEM:
++			return int(r.get("price", 0))
++	return -1
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 400000:
++		await process_frame
++	print("GSPAIR %s loaded after %.0f s, gearspawn %s" % [L.mode(), (Time.get_ticks_msec() - tl) / 1000.0, str(GS.on())])
++	var s = B.session
++	if s == null:
++		print("GSPAIR FAIL: net off")
++		quit(1)
++		return
++	_unpause()
++	s.chat_line.connect(func(l): if not bool(l.mine) and String(l.text).begins_with("#gs"): lines_rx.append(String(l.text)))
++	if L.is_host():
++		var th := Time.get_ticks_msec()
++		while s.roster.size() < 2 and Time.get_ticks_msec() - th < 600000:
++			await _secs(1.0)
++		if s.roster.size() < 2:
++			print("GSPAIR host FAIL: nobody joined")
++			quit(1)
++			return
++		s.start_game()
++		await _secs(20.0)
++		_unpause()
++		await _host(s)
++	else:
++		var tj := Time.get_ticks_msec()
++		while not s.is_started and Time.get_ticks_msec() - tj < 900000:
++			await _secs(1.0)
++		await _secs(5.0)
++		_unpause()
++		await _join(s)
++	await _secs(4.0)
++	quit(0)
++
++func _block_pads() -> int:
++	var n := 0
++	for p in load("res://fps/v58/req/cfg.gd").pads():
++		if not String(p.get("class", "")).begins_with("air"):
++			continue
++		var b := StaticBody3D.new()
++		b.name = "GSBlock_%s" % String(p.id)
++		b.collision_layer = 1
++		var cs := CollisionShape3D.new()
++		var box := BoxShape3D.new()
++		box.size = Vector3(20, 6, 20)
++		cs.shape = box
++		b.add_child(cs)
++		demo.add_child(b)
++		b.global_transform = load("res://fps/v58/req/req.gd").pad_pose(p).translated(Vector3.UP * 3.0)
++		n += 1
++	return n
++
++func _host(s) -> void:
++	var w = B.world
++	var pid := 0
++	for k in w.remotes:
++		pid = int(k)
++	var seat := "net:%d" % pid
++	var book = load("res://fps/points/points.gd").ledger
++	var nb := _block_pads()
++	await _secs(1.0)
++	var p0 := int(book.points(seat))
++	print("GSPAIR host: %d air pads blocked, joiner seat %s points %d" % [nb, seat, p0])
++	s.send_chat("#gs blocked")
++	var l := await _wait_line("#gs copy", 120.0)
++	var p1 := int(book.points(seat))
++	var parts := l.split(" ")
++	var mine: Node3D = null
++	for v in demo.vehicles:
++		if v != null and is_instance_valid(v) and String((v as Node).name).begins_with("REQ_%s_" % ITEM):
++			mine = v
++	var vn = load("res://fps/v67/vehnet/vehnet.gd").node
++	var drv := -1
++	if vn != null and mine != null:
++		var i: int = vn.index_of(mine)
++		if vn.seats.has(i):
++			drv = int(vn.seats[i].peer)
++	var price := _price()
++	print("GSPAIR host: joiner line '%s'" % l)
++	if l == "" or parts.size() < 7 or parts[2] != "ok":
++		_row("GSP-SYNC", false, "the joiner has no copy (%s); host craft %s" % [l, str(mine)])
++		print("GSPAIR host book: %s points %d -> %d (price %d)" % [seat, p0, p1, price])
++		s.send_chat("#gs hostbook %d %d" % [p0, p1])
++		return
++	var jp := Vector3(float(parts[3]), float(parts[4]), float(parts[5]))
++	var jyaw := float(parts[6])
++	var d := mine.global_position.distance_to(jp) if mine != null else INF
++	var dy := absf(rad_to_deg(angle_difference(mine.global_rotation.y, deg_to_rad(jyaw)))) if mine != null else INF
++	_row("GSP-SYNC", mine != null and d <= 1.0 and dy <= 2.0 and drv == pid, "host craft %s at %s, %.2f m and %.1f deg from the joiner's copy; host seat table driver peer %d (joiner %d)" % [str(mine.name) if mine != null else "-", str(mine.global_position.round()) if mine != null else "-", d, dy, drv, pid])
++	print("GSPAIR host book: %s points %d -> %d (price %d)" % [seat, p0, p1, price])
++	s.send_chat("#gs hostbook %d %d" % [p0, p1])
++	var r := await _wait_line("#gs roll", 60.0)
++	var rp := r.split(" ")
++	if r == "" or rp.size() < 5 or mine == null:
++		_row("GSP-ROLL-HOST", false, "no roll line (%s)" % r)
++		return
++	var jr := Vector3(float(rp[2]), float(rp[3]), float(rp[4]))
++	await _secs(1.0)   # the joiner stood still a second before it reported; one more for the last snapshots
++	var dr := mine.global_position.distance_to(jr)
++	print("GSPAIR host: after the roll the host copy is at %s, %.1f m from the joiner's last report" % [str(mine.global_position.round()), dr])
++	s.send_chat("#gs hostroll %.1f %.1f" % [dr, mine.global_position.distance_to(jp)])
++
++func _join(s) -> void:
++	if (await _wait_line("#gs blocked", 400.0)) == "":
++		_row("GSP-BUY", false, "the host never blocked the pads")
++		return
++	var pts = load("res://fps/points/points.gd")
++	var seat := String(pts.local_seat)
++	var q0 := int(pts.ledger.points(seat))
++	var LV = load("res://fps/v69/lanveh/lanveh.gd")
++	var ok0 := int(LV.stats.buy_ok)
++	var no0 := int(LV.stats.buy_no)
++	var rq = load("res://fps/v58/req/req.gd").of(demo)
++	var res: Dictionary = rq.request(seat, ITEM)
++	print("GSPAIR joiner: buy %s -> %s" % [ITEM, str(res).left(160)])
++	var t0 := Time.get_ticks_msec()
++	while int(LV.stats.buy_ok) == ok0 and int(LV.stats.buy_no) == no0 and Time.get_ticks_msec() - t0 < 30000:
++		await process_frame
++	var delivered := int(LV.stats.buy_ok) > ok0
++	var c: Node3D = null
++	t0 = Time.get_ticks_msec()
++	while delivered and Time.get_ticks_msec() - t0 < 15000:
++		var st = demo.possession.seat
++		if st != null and is_instance_valid(st) and String((st as Node).name).begins_with("REQ_%s_" % ITEM):
++			c = st
++			break
++		await process_frame
++	await _secs(1.5)
++	var q1 := int(pts.ledger.points(seat))
++	var price := _price()
++	var ok_buy := false
++	var txt := "host answer: %s" % ("delivered" if delivered else "refused '%s'" % String(LV.stats.last))
++	if c != null:
++		var p := c.global_position
++		var lo := INF
++		for gp in c.get("gear"):
++			lo = minf(lo, c.to_global(gp).y)
++		var clear := lo - float(Terrain.floor_at(p.x, p.z))
++		var agl := p.y - float(Terrain.floor_at(p.x, p.z))
++		var cl = c.get_node_or_null("LanceClipsV66")
++		var gear := float(cl.get("gear")) if cl != null else -1.0
++		var fs := String(c.get("flight_state"))
++		ok_buy = clear <= 0.6 and clear >= -0.3 and agl < 3.0 and fs == "parked" and gear >= 0.99
++		txt += "; seated in %s at %s, %.1f m up, lowest gear %.2f m over the floor, %s, gear clip %.2f" % [c.name, str(p.round()), agl, clear, fs, gear]
++		s.send_chat("#gs copy ok %.3f %.3f %.3f %.2f" % [p.x, p.y, p.z, rad_to_deg(c.global_rotation.y)])
++	else:
++		txt += "; not seated in a %s" % ITEM
++		s.send_chat("#gs copy none 0 0 0 0")
++	_row("GSP-BUY", ok_buy, txt)
++	var hb := await _wait_line("#gs hostbook", 60.0)
++	var hp := hb.split(" ")
++	var h0 := int(hp[2]) if hp.size() >= 4 else -1
++	var h1 := int(hp[3]) if hp.size() >= 4 else -1
++	var want := price if delivered else 0
++	_row("GSP-COST", hb != "" and q0 - q1 == want and h0 - h1 == want, "price %d, delivered %s: joiner points %d -> %d (-%d), host book for this joiner %d -> %d (-%d), expected -%d on both" % [price, str(delivered), q0, q1, q0 - q1, h0, h1, h0 - h1, want])
++	if c == null:
++		return
++	Input.action_press("forward")
++	var best := 0.0
++	t0 = Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < 4000:
++		await physics_frame
++		best = maxf(best, (c.get("velocity") as Vector3).length() if c.get("velocity") is Vector3 else 0.0)
++	Input.action_release("forward")
++	Input.action_press("back")   # S: the lever to the bottom, then the wheel brake (rolltakeoff)
++	t0 = Time.get_ticks_msec()
++	var spd := 999.0
++	while Time.get_ticks_msec() - t0 < 25000 and spd > 0.3:
++		await physics_frame
++		spd = (c.get("velocity") as Vector3).length() if c.get("velocity") is Vector3 else 0.0
++		if Engine.get_physics_frames() % 120 == 0:
++			print("GSPAIR joiner brake: %.1f m/s, throttle %.2f, %s, at %s, seat %s" % [spd, float(c.get("throttle")), String(c.get("flight_state")), str(c.global_position.round()), str(demo.possession.seat == c)])
++	Input.action_release("back")
++	await _secs(1.0)
++	var pe := c.global_position
++	var agl_e := pe.y - float(Terrain.floor_at(pe.x, pe.z))
++	s.send_chat("#gs roll %.3f %.3f %.3f" % [pe.x, pe.y, pe.z])
++	var hr := await _wait_line("#gs hostroll", 30.0)
++	var hrp := hr.split(" ")
++	var dr := float(hrp[2]) if hrp.size() >= 4 else INF
++	var moved := float(hrp[3]) if hrp.size() >= 4 else 0.0
++	_row("GSP-ROLL", best >= 20.0 and agl_e < 20.0 and dr <= 2.0 and moved >= 50.0, "W 4 s then S to a stop: best %.0f m/s, %.1f m up at the end; stopped, the host's copy %.1f m from mine and %.0f m from where it was made" % [best, agl_e, dr, moved])
+diff --git a/tests/v70gearspawn/gs_pair.sh b/tests/v70gearspawn/gs_pair.sh
+new file mode 100755
+index 00000000..1c141f86
+--- /dev/null
++++ b/tests/v70gearspawn/gs_pair.sh
+@@ -0,0 +1,28 @@
++#!/usr/bin/env bash
++# gs_pair.sh <label> <port> [KEY=VAL ...]: host + headless joiner on 127.0.0.1 with the SURVIVAL_JOIN.bat env; extra KEY=VAL go to both. Logs logs/<label>_host.txt, _join.txt
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70gearspawn/gs_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "GSPAIR host loaded" "logs/${label}_host.txt" 2>/dev/null && break; sleep 1; done
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70gearspawn/gs_pair.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++wait $hp $jp
++grep -h "^GSPAIR" "logs/${label}_host.txt" "logs/${label}_join.txt"
++o=$(grep -h "^GSPAIR" "logs/${label}_host.txt" "logs/${label}_join.txt")
++if echo "$o" | grep -q "FAIL\|watchdog"; then exit 1; fi   # X6 test honesty: the exit code is the verdict: any FAIL/watchdog = 1
++if [ -z "$o" ] || echo "$o" | grep -q "SKIP"; then exit 3; fi   # X6: no rows or an inconclusive SKIP row = 3 (not a pass)
++exit 0
