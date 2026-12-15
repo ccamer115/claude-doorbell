@@ -1,0 +1,348 @@
+diff --git a/fps/v69/strike/node.gd b/fps/v69/strike/node.gd
+index 5091ee4d..244db4fa 100644
+--- a/fps/v69/strike/node.gd
++++ b/fps/v69/strike/node.gd
+@@ -43,6 +43,8 @@ var stats := {"raised": 0, "locks": 0, "refused": 0, "resets": 0, "fired": 0, "i
+ 	"foe_soldiers": 0, "veh_hits": 0, "beetle_hits": 0, "uplink_bought": 0, "uplink_lost": 0, "fled": 0, "spent": 0}
+ var _hud: Control = null
+ var _laser: MeshInstance3D = null
++var _desig: Node3D = null   ## orbitalopen_v70: the designator in the player's hands while raised
++const OO := preload("res://fps/v70/orbitalopen/orbitalopen.gd")
+ var _laser_mat: StandardMaterial3D = null
+ 
+ 
+@@ -122,6 +124,7 @@ func raise() -> void:
+ 	hold = Strike.new_hold()
+ 	stats.raised = int(stats.raised) + 1
+ 	events.append([clock, "raise", kind()])
++	_show_desig(true)
+ 	var r := Strike.type_row(kind())
+ 	say("Designator: %s (%d cr)" % [String(r.get("label", kind())), int(r.get("cost", 0))])
+ 
+@@ -133,6 +136,7 @@ func lower() -> void:
+ 	scoped = false
+ 	hold = Strike.new_hold()
+ 	_laser.visible = false
++	_show_desig(false)
+ 	events.append([clock, "lower", ""])
+ 
+ 
+@@ -211,6 +215,19 @@ func _process(_dt: float) -> void:
+ 		_hud.queue_redraw()
+ 
+ 
++## orbitalopen_v70: show / hide the held designator (built once, on the player's camera like the rifle). Off: nothing is held, as before.
++func _show_desig(v: bool) -> void:
++	if not OO.on():
++		return
++	if v and (_desig == null or not is_instance_valid(_desig)):
++		var pl = game.get("player")
++		var eye = pl.get("eye") if pl != null else null
++		_desig = OO.build_designator()
++		(eye as Node if eye != null else self as Node).add_child(_desig)
++	if _desig != null and is_instance_valid(_desig):
++		_desig.visible = v
++
++
+ ## The gun is put away while the designator is up (rifle.tick shows it again once lowered). Run after rifle.tick (physics priority 10) and before drawing.
+ func _hide_gun() -> void:
+ 	if Strike.ctl("gunfires"):
+@@ -346,7 +363,7 @@ func net_strike(peer: int, k: String, at: Vector3, by: int) -> String:
+ 		return "unknown strike"
+ 	if not at.is_finite():
+ 		return "bad numbers"
+-	if bool(Strike.type_row(k).get("needs_uplink", false)) and not uplink_up():
++	if OO.needs_link(Strike.type_row(k)) and not uplink_up():
+ 		return "no Uplink"
+ 	var farwhy: String = preload("res://fps/v70/netauth2/netauth2.gd").strike_far(peer, at, float(Strike.val("range_m", 1500.0)))   # FF3 strikerange_v70: within range of the joiner's host body (off: anywhere)
+ 	if farwhy != "":
+@@ -444,7 +461,7 @@ func _autofire() -> void:
+ 		return
+ 	var k := String(_auto[0][1])
+ 	_auto.pop_front()
+-	if bool(Strike.type_row(k).get("needs_uplink", false)) and not uplink_up():
++	if OO.needs_link(Strike.type_row(k)) and not uplink_up():
+ 		make_uplink()
+ 	var at := Vector3.ZERO
+ 	var n := 0
+@@ -839,7 +856,7 @@ func hud_lines() -> Dictionary:
+ 	var k := kind()
+ 	var r := Strike.type_row(k)
+ 	var sub := ""
+-	if bool(r.get("needs_uplink", false)) and not uplink_up():
++	if OO.needs_link(r) and not uplink_up():
+ 		sub = "OFFLINE: no Orbital Uplink"
+ 	elif cool_left(k) > 0.0:
+ 		sub = "COOLING %d s" % int(ceil(cool_left(k)))
+@@ -852,7 +869,7 @@ func hud_lines() -> Dictionary:
+ 	for kk in Strike.order():
+ 		var rr := Strike.type_row(String(kk))
+ 		var t := "READY"
+-		if bool(rr.get("needs_uplink", false)) and not uplink_up():
++		if OO.needs_link(rr) and not uplink_up():
+ 			t = "OFFLINE"
+ 		elif cool_left(String(kk)) > 0.0:
+ 			var c := int(ceil(cool_left(String(kk))))
+diff --git a/fps/v69/strike/strike.gd b/fps/v69/strike/strike.gd
+index 374b3f64..4507ce6f 100644
+--- a/fps/v69/strike/strike.gd
++++ b/fps/v69/strike/strike.gd
+@@ -132,7 +132,7 @@ static func refusal(kind: String, credits: int, cool_left: float, uplink_up: boo
+ 		return "No such strike: " + kind
+ 	if dist_m > float(val("range_m", 1500.0)):
+ 		return "Out of range (%.0f m, max %.0f m)" % [dist_m, float(val("range_m", 1500.0))]
+-	if bool(r.get("needs_uplink", false)) and not uplink_up and not ctl("nogate"):
++	if preload("res://fps/v70/orbitalopen/orbitalopen.gd").needs_link(r) and not uplink_up and not ctl("nogate"):   # orbitalopen_v70: on = no Uplink gate
+ 		return "%s offline: no Orbital Uplink" % String(r.get("label", kind))
+ 	if cool_left > 0.0 and not ctl("nocool"):
+ 		return "%s cooling down (%d s)" % [String(r.get("label", kind)), int(ceil(cool_left))]
+@@ -216,6 +216,8 @@ static func gun_cmd(game: Node, cmd: Dictionary) -> Dictionary:
+ static func rows() -> Array:
+ 	if not on():
+ 		return []
++	if preload("res://fps/v70/orbitalopen/orbitalopen.gd").on():   # orbitalopen_v70: nothing needs the Uplink, so it is not sold
++		return []
+ 	var u := uplink_row()
+ 	if u.is_empty():
+ 		return []
+diff --git a/tests/v69strike/game.gd b/tests/v69strike/game.gd
+index 027a8d62..58e84db3 100644
+--- a/tests/v69strike/game.gd
++++ b/tests/v69strike/game.gd
+@@ -17,17 +17,23 @@ extends SceneTree
+ ##   beetle  a Titan Beetle (survival pool, held still) takes an orbital lance: heavy damage, still alive (never immune, not one shot).  red: immune
+ ##   auto    the PC perf rows' trigger (row env REACH_STRIKE_AUTOFIRE=5:missile,8:lance): both land (7 impacts) without a hand on the keys.
+ ##   noise   each impact adds shot events the soldiers hear (at least 7 per missile).                            red: nonoise
++##   open    orbitalopen_v70 (Costa 15 Dec 02:02Z): no Uplink bought and none on the menu, the lance is accepted, 2,000 cr taken, it lands; a second
++##           lance is refused (cooling down), a lance past 1,500 m is refused (range), 100 cr is refused (credits); real key 3 shows a held
++##           designator on the camera and key 1 puts it away; the HUD never says OFFLINE.                       red: REACH_ORBITALOPEN_V70=off
++##   (uplink runs with REACH_ORBITALOPEN_V70=off unless the env sets it: it checks the old Uplink gate.)
+ 
+ const RI := preload("res://tools/realinput/ri.gd")
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+ const Pts := preload("res://fps/points/points.gd")
+ const Strike := preload("res://fps/v69/strike/strike.gd")
+ const VehDmg := preload("res://fps/v58/vehdmg_v58.gd")
++const OO := preload("res://fps/v70/orbitalopen/orbitalopen.gd")
+ 
+ const MUST := {"off": ["OFF-NODE", "OFF-KEY", "OFF-ROW"], "key": ["KEY-RAISE", "KEY-GUN-AWAY", "KEY-NO-SHOT", "KEY-WHEEL", "KEY-LOWER"],
+ 	"hold": ["HOLD-SHORT", "HOLD-LOCK", "HOLD-SPEND", "HOLD-COOL", "HOLD-RING", "HOLD-LAND"], "drift": ["DRIFT-RESET", "DRIFT-NO-LOCK"],
+ 	"credits": ["CREDITS-POOR", "CREDITS-SPEND", "CREDITS-COOL"], "uplink": ["UPLINK-GATE", "UPLINK-ROW", "UPLINK-BUY", "UPLINK-LANCE", "UPLINK-FALLING-LANDS", "UPLINK-OFFLINE"],
+-	"ff": ["FF-DANGER", "FF-FLEE", "FF-MARINE", "FF-GRUNT", "FF-PLAYER"], "beetle": ["BEETLE-HURT", "BEETLE-ALIVE"], "noise": ["NOISE-EVENTS"], "auto": ["AUTO-LANDS"]}
++	"ff": ["FF-DANGER", "FF-FLEE", "FF-MARINE", "FF-GRUNT", "FF-PLAYER"], "beetle": ["BEETLE-HURT", "BEETLE-ALIVE"], "noise": ["NOISE-EVENTS"], "auto": ["AUTO-LANDS"],
++	"open": ["OPEN-NO-ROW", "OPEN-HUD", "OPEN-LANCE", "OPEN-LANDS", "OPEN-COOL", "OPEN-RANGE", "OPEN-CREDITS", "OPEN-HELD", "OPEN-PUT-AWAY"]}
+ 
+ var game: Node = null
+ var arm := "hold"
+@@ -48,6 +54,8 @@ func _initialize() -> void:
+ 	for a in OS.get_cmdline_user_args():
+ 		if String(a).begins_with("--arm="):
+ 			arm = String(a).trim_prefix("--arm=")
++	if arm == "uplink" and OS.get_environment("REACH_ORBITALOPEN_V70") == "":
++		OS.set_environment("REACH_ORBITALOPEN_V70", "off")   # this arm checks the old Uplink gate
+ 	root.size = Vector2i(1600, 900)
+ 	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
+ 	root.add_child(game)
+@@ -121,6 +129,7 @@ func _run() -> void:
+ 		"beetle": await _arm_beetle()
+ 		"noise": await _arm_noise()
+ 		"auto": await _arm_auto()
++		"open": await _arm_open()
+ 		_: bad.append("no such arm " + arm)
+ 	for tag in MUST.get(arm, []):
+ 		if not ran.has(tag):
+@@ -374,4 +383,45 @@ func _arm_auto() -> void:
+ 		_ok("AUTO-LANDS", false, "no StrikeV69 node")
+ 		return
+ 	await _s(24.0)
+-	_ok("AUTO-LANDS", int(n.stats.fired) == 2 and int(n.stats.impacts) == 7 and n.uplink_up(), "fired %d, impacts %d (want 2 / 7), Uplink up %s" % [n.stats.fired, n.stats.impacts, n.uplink_up()])
++	_ok("AUTO-LANDS", int(n.stats.fired) == 2 and int(n.stats.impacts) == 7 and (n.uplink_up() or OO.on()), "fired %d, impacts %d (want 2 / 7), Uplink up %s" % [n.stats.fired, n.stats.impacts, n.uplink_up()])
++
++
++## orbitalopen_v70: the lance with no Uplink. Off (the red): refused "offline: no Orbital Uplink", the row is back on the menu, the hands stay empty.
++func _arm_open() -> void:
++	var n := N()
++	if n == null:
++		_ok("OPEN-LANCE", false, "no StrikeV69 node")
++		return
++	print("STRIKE open: orbitalopen_v70 %s" % OO.on())
++	_ok("OPEN-NO-ROW", not _has_row() and game.get_node_or_null("StrikeUplinkV69") == null and not n.uplink_up(),
++		"Uplink row on the menu %s, dish %s" % [_has_row(), str(game.get_node_or_null("StrikeUplinkV69"))])
++	var seat := Pts.seat_now()
++	Pts.ledger.seat(seat)["points"] = 10000
++	n.kind_i = Strike.order().find("lance")
++	var hl: Dictionary = n.hud_lines()
++	_ok("OPEN-HUD", not str(hl).contains("OFFLINE"), "HUD %s" % str(hl))
++	var P := _ahead(400.0)
++	var r1: Dictionary = n.request(seat, "lance", P)
++	var cost := int(Strike.type_row("lance").get("cost", 2000))
++	_ok("OPEN-LANCE", bool(r1.ok) and Pts.ledger.points(seat) == 10000 - cost, "no Uplink: %s, points %d (want %d)" % [str(r1), Pts.ledger.points(seat), 10000 - cost])
++	var r2: Dictionary = n.request(seat, "lance", P)
++	_ok("OPEN-COOL", not bool(r2.ok) and String(r2.reason).contains("cooling"), "second lance at once: %s" % str(r2))
++	n.cool_until.clear()
++	var r3: Dictionary = n.request(seat, "lance", _ahead(1700.0))
++	_ok("OPEN-RANGE", not bool(r3.ok) and String(r3.reason).contains("range"), "lance at 1,700 m: %s" % str(r3))
++	Pts.ledger.seat(seat)["points"] = 100
++	var r4: Dictionary = n.request(seat, "lance", P)
++	_ok("OPEN-CREDITS", not bool(r4.ok) and String(r4.reason).contains("credits"), "lance with 100 cr: %s" % str(r4))
++	Pts.ledger.seat(seat)["points"] = 10000
++	await _s(float(Strike.type_row("lance").get("delay_s", 12.0)) + 1.0)
++	_ok("OPEN-LANDS", int(n.stats.impacts) >= 1, "lance impacts %d" % int(n.stats.impacts))
++	await RI.tap(self, KEY_3)
++	await _f(10)
++	await process_frame
++	var dg = n.get("_desig")
++	var held: bool = dg != null and is_instance_valid(dg) and (dg as Node3D).is_visible_in_tree() and (dg as Node).get_parent() == game.player.eye
++	_ok("OPEN-HELD", bool(n.raised) and held, "raised %s, designator %s on the camera %s" % [n.raised, str(dg), held])
++	await RI.tap(self, KEY_1)
++	await _f(20)
++	var gone: bool = dg != null and is_instance_valid(dg) and not (dg as Node3D).visible
++	_ok("OPEN-PUT-AWAY", not bool(n.raised) and gone and game.rifle.visible, "raised %s, designator hidden %s, gun back %s" % [n.raised, gone, game.rifle.visible])
+diff --git a/tests/v69strike/unit.gd b/tests/v69strike/unit.gd
+index 44d6680c..decd5311 100644
+--- a/tests/v69strike/unit.gd
++++ b/tests/v69strike/unit.gd
+@@ -73,7 +73,15 @@ func _initialize() -> void:
+ 	var ok_m := Strike.refusal("missile", 10000, 0.0, false, 300.0)
+ 	var poor := Strike.refusal("missile", 400, 0.0, false, 300.0)
+ 	var cool := Strike.refusal("missile", 10000, 20.0, false, 300.0)
++	var OO = load("res://fps/v70/orbitalopen/orbitalopen.gd")
++	OO._v = false   # orbitalopen_v70 off: the v69 Uplink gate
+ 	var gate := Strike.refusal("lance", 10000, 0.0, false, 300.0)
++	OO._v = true    # on (Costa 15 Dec 02:02Z): no gate; range, credits and cooldown still refuse
++	var open := Strike.refusal("lance", 10000, 0.0, false, 300.0)
++	var open_poor := Strike.refusal("lance", 1999, 0.0, false, 300.0)
++	var open_cool := Strike.refusal("lance", 10000, 5.0, false, 300.0)
++	var open_far := Strike.refusal("lance", 10000, 0.0, false, 1600.0)
++	OO._v = null
+ 	var lance := Strike.refusal("lance", 10000, 0.0, true, 300.0)
+ 	var far := Strike.refusal("missile", 10000, 0.0, true, 1600.0)
+ 	_ok("UNIT-REFUSE", ok_m == "" and lance == "", "allowed: missile '%s', lance with Uplink '%s'" % [ok_m, lance])
+@@ -81,6 +89,8 @@ func _initialize() -> void:
+ 	_ok("UNIT-REFUSE", cool.contains("cooling"), "cooldown 20 s: '%s'" % cool)
+ 	_ok("UNIT-REFUSE", gate.contains("offline"), "lance, no Uplink: '%s'" % gate)
+ 	_ok("UNIT-REFUSE", far.begins_with("Out of range"), "1,600 m: '%s'" % far)
++	_ok("UNIT-REFUSE", open == "" and open_poor.begins_with("Not enough") and open_cool.contains("cooling") and open_far.begins_with("Out of range"),
++		"orbitalopen on, no Uplink: '%s', 1,999 cr '%s', cooling '%s', 1,600 m '%s'" % [open, open_poor, open_cool, open_far])
+ 	# DAMAGE
+ 	var l0 := Strike.damage_at("lance", 10.0)
+ 	var l40 := Strike.damage_at("lance", 40.0)
+diff --git a/data/v70/orbitalopen.json b/data/v70/orbitalopen.json
+new file mode 100644
+index 00000000..57fcae99
+--- /dev/null
++++ b/data/v70/orbitalopen.json
+@@ -0,0 +1,4 @@
++{
++  "_doc": "orbitalopen_v70 (Costa playtest 15 Dec 02:02Z: 'the orbital cannon did not ... It says need orbital link. Let's get rid of that ... no gun that popped up'). ON: the Orbital Lance no longer needs a bought Orbital Uplink (the Uplink row leaves the menu), and key 3 shows a designator in the player's hands. Range 1,500 m, cost, cooldown and netauth stay. Env REACH_ORBITALOPEN_V70=off = the Uplink gate and the empty hands as before.",
++  "flags": {"orbitalopen_v70": true}
++}
+diff --git a/fps/v70/orbitalopen/orbitalopen.gd b/fps/v70/orbitalopen/orbitalopen.gd
+new file mode 100644
+index 00000000..788a8bdd
+--- /dev/null
++++ b/fps/v70/orbitalopen/orbitalopen.gd
+@@ -0,0 +1,81 @@
++## V70 ORBITALOPEN (orbitalopen_v70, Costa playtest 15 Dec 2026 02:02Z: "The missile salvo worked, but the orbital cannon did not ... It says need
++## orbital link. Let's get rid of that. And then there was no gun that popped up").
++## Two causes, one switch:
++##   1. The Orbital Lance had needs_uplink (data/v69/strike.json): it was refused until the player bought the 1,500 cr Orbital Uplink dish from the
++##      requisition menu, and the HUD said "OFFLINE: no Orbital Uplink". On: no strike needs the Uplink (every read of needs_uplink goes through
++##      needs_link() below), and the Uplink row leaves the menu (it would buy nothing). Range (range_m / strikerange_v70), cost, cooldown and the
++##      host's netauth checks are untouched; nothing becomes immune.
++##   2. Key 3 put the rifle away and showed nothing in its place (only an amber laser while the trigger is held). On: a designator is held in
++##      the player's hands while it is raised (a boxy stand-in built here; an art pass can swap the mesh).
++## Data: data/v70/orbitalopen.json. Env REACH_ORBITALOPEN_V70=on|off (off = the Uplink gate and empty hands, as before). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/orbitalopen.json"
++const HELD_AT := Vector3(0.24, -0.25, -0.55)   ## camera space, like the rifle's hip spot
++const OLIVE := Color(0.29, 0.33, 0.24)
++const DARK := Color(0.12, 0.13, 0.12)
++const AMBER := Color(1.0, 0.62, 0.12)
++const LENS_GLOW := 4.0
++## [name, size, centre, colour key]: a UNSC-style boxy laser designator, metres, -z = forward
++const PARTS := [
++	["body", Vector3(0.10, 0.11, 0.30), Vector3(0.0, 0.0, 0.0), "olive"],
++	["emitter", Vector3(0.07, 0.07, 0.10), Vector3(0.0, 0.01, -0.20), "dark"],
++	["scope", Vector3(0.05, 0.05, 0.16), Vector3(0.0, 0.085, -0.02), "dark"],
++	["grip", Vector3(0.05, 0.12, 0.06), Vector3(0.0, -0.10, 0.06), "dark"],
++	["lens", Vector3(0.05, 0.05, 0.01), Vector3(0.0, 0.01, -0.255), "amber"],
++]
++
++static var _v = null
++
++
++static func on() -> bool:
++	if _v != null:
++		return bool(_v)
++	var env := OS.get_environment("REACH_ORBITALOPEN_V70").to_lower()
++	if env == "on" or env == "off":
++		_v = env == "on"
++		return bool(_v)
++	var on_v := false
++	var f := FileAccess.open(PATH, FileAccess.READ)
++	if f != null:
++		var doc = JSON.parse_string(f.get_as_text())
++		if doc is Dictionary:
++			on_v = bool(((doc as Dictionary).get("flags", {}) as Dictionary).get("orbitalopen_v70", false))
++	_v = on_v
++	return on_v
++
++
++## Does this strike row still need the Orbital Uplink? Off: what the data says. On: never.
++static func needs_link(row: Dictionary) -> bool:
++	return bool(row.get("needs_uplink", false)) and not on()
++
++
++## The held designator (no collision, no shadow). The caller parents it to the player's camera.
++static func build_designator() -> Node3D:
++	var root := Node3D.new()
++	root.name = "StrikeDesignatorV70"
++	root.position = HELD_AT
++	var mats := {"olive": _mat(OLIVE, 0.0), "dark": _mat(DARK, 0.0), "amber": _mat(AMBER, LENS_GLOW)}
++	for p in PARTS:
++		var mi := MeshInstance3D.new()
++		mi.name = String(p[0])
++		var bm := BoxMesh.new()
++		bm.size = p[1] as Vector3
++		mi.mesh = bm
++		mi.position = p[2] as Vector3
++		mi.material_override = mats[String(p[3])]
++		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
++		root.add_child(mi)
++	return root
++
++
++static func _mat(c: Color, glow: float) -> StandardMaterial3D:
++	var m := StandardMaterial3D.new()
++	m.albedo_color = c
++	m.roughness = 0.6
++	if glow > 0.0:
++		m.emission_enabled = true
++		m.emission = c
++		m.emission_energy_multiplier = glow
++		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
++	return m
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 6b9857f..7db4296 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9099,6 +9099,17 @@
+     "data/v70/netauth2.json"
+    ]
+   },
++  "orbitalopen_v70": {
++   "owner": "Claude2 (Costa playtest 15 Dec: orbital lance without the Uplink + held designator)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v69strike/game.gd",
++   "red": "tests/v69strike/game.gd -- --arm=open with REACH_ORBITALOPEN_V70=off",
++   "expires": 73,
++   "files": [
++    "data/v70/orbitalopen.json"
++   ]
++  },
+   "orderrate_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,

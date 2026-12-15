@@ -1,0 +1,407 @@
+diff --git a/data/v70/netinterest.json b/data/v70/netinterest.json
+new file mode 100644
+index 00000000..64bfe773
+--- /dev/null
++++ b/data/v70/netinterest.json
+@@ -0,0 +1,12 @@
++{
++ "flags": {
++  "netinterest_v70": true
++ },
++ "values": {
++  "near_m": 450,
++  "far_m": 1500,
++  "mid_every": 4,
++  "far_every": 20,
++  "_doc": "near_m: full rate (kept above hit_range_m 400 so every claimable soldier is fresh for the host's hit check). near_m..far_m: every mid_every-th snapshot (20 Hz -> 5 Hz). Beyond far_m: every far_every-th (1 Hz). A death (alive flag) always goes at once; players are never thinned."
++ }
++}
+diff --git a/fps/v70/netinterest/netinterest.gd b/fps/v70/netinterest/netinterest.gd
+new file mode 100644
+index 00000000..7ea53c1f
+--- /dev/null
++++ b/fps/v70/netinterest/netinterest.gd
+@@ -0,0 +1,123 @@
++## V70 NETINTEREST (netinterest_v70, CRV-05 NEXT10B #4, world.gd:707, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## The host sent every soldier's change to every joiner at the full snapshot rate, however far that soldier was from any player.
++## On (snapchunk path): a soldier within near_m of ANY player (host or joiner) goes every snapshot; near_m..far_m from the nearest player every
++## mid_every-th; beyond far_m every far_every-th (staggered by net id). A death (the alive flag) always goes at once; players are never thinned.
++## On a skipped snapshot the record the joiners already have goes again, so the bucket's delta says "no change" (0 bytes) and the id stays present.
++## One thinned view for every joiner, kept as the snapchunk delta history: the bases stay exactly what each joiner was sent, and joiners on the same
++## base still share one encode. (A per-joiner view was built first and measured: 5.6 x the host send time, 9.5 vs 1.7 ms a snapshot at 7 joiners,
++## because no encode is shared any more. Rejected.) The host's own history (lag compensation, hit checks) stays the truth.
++## near_m (450) is above the hit claim range (hit_range_m 400): every soldier a joiner can claim a hit on is fresh.
++## Default ON in data/v70/netinterest.json; env REACH_NETINTEREST_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old send.
++extends RefCounted
++
++const PATH := "res://data/v70/netinterest.json"
++const C := preload("res://fps/v67/net/codec.gd")
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _doc: Dictionary = {}
++static var stats := {"held": 0, "sent": 0, "deaths": 0}
++
++
++static func _data() -> Dictionary:
++	if _doc.is_empty():
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_doc = d if d is Dictionary else {"_bad": true}
++	return _doc
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_NETINTEREST_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("netinterest_v70", false)) else 0
++	return _v == 1
++
++
++static func val(k: String, d: float) -> float:
++	return float((_data().get("values", {}) as Dictionary).get(k, d))
++
++
++static func reset() -> void:
++	_v = -1
++	_doc = {}
++	override = -1
++	stats = {"held": 0, "sent": 0, "deaths": 0}
++
++
++## the rate divisor for a soldier at distance d (m) from the joiner
++static func every(d: float) -> int:
++	if d <= val("near_m", 450.0):
++		return 1
++	if d <= val("far_m", 1500.0):
++		return maxi(1, int(val("mid_every", 4.0)))
++	return maxi(1, int(val("far_every", 20.0)))
++
++
++## the players a soldier is measured against: the host's own and every joiner's body
++static func eyes(w) -> Array:
++	var out: Array = []
++	var g = w.get("game")
++	if g != null and g.get("player") != null and is_instance_valid(g.player):
++		out.append((g.player as Node3D).global_position)
++	for pid in w.remotes:
++		var b = (w.remotes[pid] as Dictionary).get("body")
++		if b != null and is_instance_valid(b):
++			out.append((b as Node3D).global_position)
++	return out
++
++
++## snapchunk.host_send: the buckets every joiner gets at this snapshot (and the delta history keeps). A soldier is tiered by its distance to the
++## NEAREST player; a held-back soldier carries the record last sent (w meta ni_last), so its bucket's delta says "no change". Returns parts itself
++## when nothing is held.
++static func view(w, parts: Array, seq: int) -> Array:
++	var at: Array = eyes(w)
++	if at.is_empty():
++		return parts
++	var last: Dictionary = w.get_meta("ni_last", {})
++	var near2 := val("near_m", 450.0) * val("near_m", 450.0)
++	var out: Array = []
++	for k in parts.size():
++		var pk: Dictionary = parts[k]
++		var copy := {}
++		var changed := false
++		for id in pk:
++			var nid := int(id)
++			var rec: PackedInt32Array = pk[id]
++			var sp = w.spawned.get(nid)
++			if sp == null or int(sp.kind) != 1:   # KIND_SOLDIER only: players are never thinned
++				continue
++			var had = last.get(nid)
++			var due := true
++			if had != null and had != rec:
++				if (int(rec[C.R_FLG]) & C.F_ALIVE) != (int((had as PackedInt32Array)[C.R_FLG]) & C.F_ALIVE):
++					stats.deaths = int(stats.deaths) + 1   # a death (or a rise) goes at once
++				else:
++					var p := C.pos(rec)
++					var d2 := INF
++					for e in at:
++						d2 = minf(d2, p.distance_squared_to(e))
++					if d2 > near2:
++						var ev := every(sqrt(d2))
++						due = (nid + seq) % ev == 0
++			if due:
++				last[nid] = rec
++				stats.sent = int(stats.sent) + 1
++			else:
++				if not changed:
++					copy = pk.duplicate()
++					changed = true
++				copy[id] = had
++				stats.held = int(stats.held) + 1
++		out.append(copy if changed else pk)
++	if seq % 20 == 0:   # despawned soldiers leave the book (once a second)
++		for nid in last.keys():
++			if not w.spawned.has(nid):
++				last.erase(nid)
++	w.set_meta("ni_last", last)
++	return out
+diff --git a/fps/v70/snapchunk/snapchunk.gd b/fps/v70/snapchunk/snapchunk.gd
+index fb2e1821..20bfffb6 100644
+--- a/fps/v70/snapchunk/snapchunk.gd
++++ b/fps/v70/snapchunk/snapchunk.gd
+@@ -18,6 +18,7 @@
+ extends RefCounted
+ 
+ const PATH := "res://data/v70/snapchunk.json"
++const NetInterestV70 := preload("res://fps/v70/netinterest/netinterest.gd")   ## CRV-05 NEXT10B #4
+ const T_SNAPPART := 47   ## h->c: u32 seq, u32 tick, u32 host ms, u32 ack_in, u16 own, u8 n, n x (u8 bucket, u32 base seq, u16 len, body)
+ const T_SNAPACK := 48    ## c->h: u8 n, n x (u8 bucket, u32 newest seq)
+ const HDR := 20          ## type + 4 x u32 + u16 + u8
+@@ -84,6 +85,8 @@ static func split(cur: Dictionary) -> Array:
+ ## Returns things sent (for the world's NET-DELTA counter).
+ static func host_send(w, cur: Dictionary, nodelta: bool) -> int:
+ 	var parts: Array = split(cur)
++	if NetInterestV70.on():   # V70 NETINTEREST (CRV-05 NEXT10B #4): a soldier far from every player goes at a lower rate; the thinned view is what every joiner gets AND the delta history (off: every change, every snapshot)
++		parts = NetInterestV70.view(w, parts, int(w.snap_seq))
+ 	w.set_meta("sc_hist_%d" % int(w.snap_seq), parts)
+ 	var keep := int(w.L.value("hist", 64))
+ 	if w.has_meta("sc_hist_%d" % (int(w.snap_seq) - keep)):
+diff --git a/tests/v70netinterest/g_netinterest.gd b/tests/v70netinterest/g_netinterest.gd
+new file mode 100644
+index 00000000..3794aca2
+--- /dev/null
++++ b/tests/v70netinterest/g_netinterest.gd
+@@ -0,0 +1,233 @@
++extends SceneTree
++## V70 NETINTEREST gauge (netinterest_v70, CRV-05 NEXT10B #4, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## Run: godot --headless --path . -s res://tests/v70netinterest/g_netinterest.gd      Red: env REACH_NETINTEREST_V70=off (NI-BYTES FAIL).
++## One process, REAL net worlds (fps/v67/net/world.gd, snapchunk path): a host with 200 stand-in soldiers spread over 3 x 3 km that walk, take
++## damage and churn (the host player at the centre), and 7 REAL joiner worlds (role join, _on_packet, snapchunk acks) whose players stand ~1.2 km apart on a ring. A stand-in
++## session routes every datagram to its joiner. Two runs of the same fight (same seed): CLEAN (no loss, checks every snapshot) and LOSSY (5 %
++## loss on datagrams and acks, acks back 3 snapshots later, 2 s clean tail).
++## NI-BYTES  snapshot bytes per joiner (lossy run) <= 60 % of the same fight with netinterest off
++## NI-NEAR   clean run: every soldier within near_m of a joiner is exactly the host's capture on that joiner, every snapshot
++## NI-AGE    clean run: a soldier that stayed in one tier (distance to the NEAREST player) for 20 snapshots is never older than its divisor (4, 20)
++## NI-DEATH  5 far soldiers die at once: every joiner has them dead on that very snapshot
++## NI-TRUTH  lossy run: after a 2 s still, clean tail every joiner's world == the host's capture (the thinned delta history holds under loss)
++## Also printed: host send ms per snapshot (median) on and off (the frame row), bytes/s per joiner.
++const NI := preload("res://fps/v70/netinterest/netinterest.gd")
++const SC := preload("res://fps/v70/snapchunk/snapchunk.gd")
++const C := preload("res://fps/v67/net/codec.gd")
++const W := "res://fps/v67/net/world.gd"
++const SESSION := "extends Node\nvar out: Array = []\nvar roster := {}\nvar my_id := 1\nvar my_name := \"H\"\nvar is_started := true\nvar wide := {}\nfunc send(to, bytes, ch, rel):\n\tout.append([to, bytes, rel])\n\treturn true\nfunc rtt_ms(p := 1):\n\treturn 100.0\n"
++const SOLDIER := "extends Node3D\nvar alive := true\nvar hp := 100.0\nvar shield := 0.0\nvar velocity := Vector3.ZERO\nvar crouch := 0.0\nvar trigger := false\nvar type_id := \"grunt\"\nvar team := \"amalgam\"\nvar squad := \"a\"\nvar gun_id := \"plasma\"\n"
++const GAME := "extends Node\nvar player\nvar soldiers\nvar vehicles: Array = []\nvar possession = null\n"
++const DIR := "extends Node\nvar soldiers: Array = []\n"
++const PLAYER := "extends CharacterBody3D\nvar eye := Node3D.new()\nvar crouched := false\nfunc _init():\n\tadd_child(eye)\n"
++const PROXY := "extends Node\nvar by_id := {}\nvar got := 0\nfunc note_state(a, b):\n\tby_id[a] = b\n\tgot += 1\nfunc note_spawn(a, b):\n\tpass\nfunc note_despawn(a):\n\tby_id.erase(a)\n"
++const LOSS := 0.05
++const N := 200
++const PEERS := 7
++var ACK_LAG := 3
++var bad := 0
++
++
++func _initialize() -> void:
++	_go.call_deferred()
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("NETINTEREST %-9s %s  %s" % [n, "ok  " if ok else "FAIL", what])
++
++
++func _mk(src: String):
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g.new()
++
++
++func _jworld(jw) -> Dictionary:
++	var out := {}
++	var bh: Dictionary = jw.get_meta("sc_bh", {})
++	var latest: Dictionary = jw.get_meta("sc_latest", {})
++	for k in latest:
++		var d: Dictionary = (bh[k] as Dictionary)[latest[k]]
++		for id in d:
++			out[id] = d[id]
++	return out
++
++
++func _arm(ni_on: bool, lossy: bool) -> Dictionary:
++	SC.reset()
++	SC.override = 1
++	NI.reset()
++	NI.override = 1 if ni_on else 0
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 7
++	var game = _mk(GAME)
++	get_root().add_child(game)
++	game.player = _mk(PLAYER)
++	game.add_child(game.player)
++	game.soldiers = _mk(DIR)
++	game.add_child(game.soldiers)
++	for i in N:
++		var s = _mk(SOLDIER)
++		game.add_child(s)
++		s.position = Vector3(rng.randf_range(-1500, 1500), 0, rng.randf_range(-1500, 1500))
++		game.soldiers.soldiers.append(s)
++	var hw = load(W).new()
++	hw.role = "host"
++	hw.game = game
++	hw.session = _mk(SESSION)
++	hw.tick_n = 1
++	var joiners := {}
++	for p in PEERS:
++		var pid := 10 + p
++		var body = _mk(PLAYER)
++		game.add_child(body)
++		var ang := TAU * float(p) / float(PEERS)
++		body.position = Vector3(cos(ang), 0, sin(ang)) * 1200.0
++		hw.remotes[pid] = {"name": "J%d" % p, "net_id": 2 + p, "body": body, "q": [], "last_seq": 0, "cmd": {}, "acked": 0, "ready": true, "views": [], "hp": 100.0, "hit_t": [], "frozen": false}
++		var jw = load(W).new()
++		jw.role = "join"
++		jw.session = _mk(SESSION)
++		jw.cw = _mk(PROXY)
++		jw.game = _mk(GAME)   # player null: _reconcile returns (the joiner's own body is not under test)
++		joiners[pid] = jw
++	var acks: Array = []   # [due frame, pid, bytes]
++	var bytes := 0
++	var cost: Array = []
++	var total := 40 * 20
++	var tail := 2 * 20
++	var near_bad := 0
++	var near_checks := 0
++	var age_max := {1: 0, 4: 0, 20: 0}
++	var age_bad := 0
++	var tiers := {}   # "pid:nid" -> [tier, since frame]
++	var death_bad := -1
++	var near_m := NI.val("near_m", 450.0)
++	for f in total + tail:
++		for s in game.soldiers.soldiers:
++			if not s.alive or f >= total:   # the clean tail: the fight holds still, so every held record must catch up
++				continue
++			s.position += Vector3(rng.randf_range(-0.4, 0.4), 0, rng.randf_range(-0.4, 0.4))
++			s.rotation.y = fmod(s.rotation.y + 0.05, TAU)
++			s.velocity = Vector3(rng.randf_range(-4, 4), 0, rng.randf_range(-4, 4))
++			if rng.randf() < 0.02:
++				s.hp = maxf(1.0, s.hp - 10.0)
++		if f % 40 == 0 and f > 0 and f < total:
++			for i in 5:
++				var old = game.soldiers.soldiers.pop_front()
++				old.queue_free()
++				var s = _mk(SOLDIER)
++				game.add_child(s)
++				s.position = Vector3(rng.randf_range(-1500, 1500), 0, rng.randf_range(-1500, 1500))
++				game.soldiers.soldiers.append(s)
++		var dead_now: Array = []
++		if f == 500:   # NI-DEATH: 5 soldiers far from every joiner (the middle of the ring) die at once
++			for s in game.soldiers.soldiers:
++				if dead_now.size() < 5 and s.alive and Vector3(s.position.x, 0, s.position.z).length() < 600.0:
++					s.alive = false
++					dead_now.append(s)
++		hw.session.out.clear()
++		var t0 := Time.get_ticks_usec()
++		hw._host_snapshot()
++		cost.append(float(Time.get_ticks_usec() - t0) / 1000.0)
++		var clean := (not lossy) or f >= total
++		for o in hw.session.out:
++			var by: PackedByteArray = o[1]
++			var to := int(o[0])
++			var dest: Array = joiners.keys() if to == 0 else [to]
++			if not bool(o[2]):
++				bytes += by.size()
++				if not clean and rng.randf() < 1.0 - pow(1.0 - LOSS, ceil(float(by.size()) / 1200.0)):
++					continue
++			for pid in dest:
++				var b := StreamPeerBuffer.new()
++				b.data_array = by
++				joiners[pid]._on_packet(1, by[0], b)
++		var cur: Dictionary = hw.hist[hw.snap_seq]
++		if not lossy and f > 40:
++			for pid in joiners:
++				var jw = joiners[pid]
++				var jwd := _jworld(jw)
++				var at: Vector3 = (hw.remotes[pid].body as Node3D).global_position
++				for id in cur:
++					var sp = hw.spawned.get(int(id))
++					if sp == null or int(sp.kind) != 1:
++						continue
++					var d := at.distance_to(C.pos(cur[id]))
++					var dmin := INF
++					for e in NI.eyes(hw):
++						dmin = minf(dmin, (e as Vector3).distance_to(C.pos(cur[id])))
++					var ev := NI.every(dmin) if ni_on else 1
++					var key := "%d:%d" % [pid, id]
++					var tr = tiers.get(key)
++					if tr == null or int(tr[0]) != ev:
++						tiers[key] = [ev, f]
++						tr = tiers[key]
++					if d <= near_m:   # near THIS joiner
++						near_checks += 1
++						if not jwd.has(id) or jwd[id] != cur[id]:
++							near_bad += 1
++					if f - int(tr[1]) >= 20:
++						var age := 0
++						while age < 40 and hw.hist.has(hw.snap_seq - age) and (hw.hist[hw.snap_seq - age] as Dictionary).get(id) != jwd.get(id):
++							age += 1
++						age_max[ev] = maxi(int(age_max[ev]), age)
++						if age >= ev:
++							age_bad += 1
++				if f == 500:
++					for s in dead_now:
++						var nid: int = hw.ids.get(s.get_instance_id(), 0)
++						if death_bad < 0:
++							death_bad = 0
++						if not jwd.has(nid) or (int((jwd[nid] as PackedInt32Array)[C.R_FLG]) & C.F_ALIVE) != 0:
++							death_bad += 1
++		for pid in joiners:
++			var a: PackedByteArray = SC.client_ack(joiners[pid])
++			if not a.is_empty() and (clean or rng.randf() >= LOSS):
++				acks.append([f + ACK_LAG, pid, a])
++		while not acks.is_empty() and int(acks[0][0]) <= f:
++			var x: Array = acks.pop_front()
++			var ab := StreamPeerBuffer.new()
++			ab.data_array = x[2]
++			hw._on_packet(int(x[1]), 48, ab)
++	var cap: Dictionary = hw.hist[hw.snap_seq]
++	var mism := 0
++	for pid in joiners:
++		var jwd := _jworld(joiners[pid])
++		for id in cap:
++			if not jwd.has(id) or jwd[id] != cap[id]:
++				mism += 1
++	cost.sort()
++	var res := {"Bps": float(bytes) / float(PEERS) / (float(total + tail) / 20.0), "cost": cost[int(cost.size() / 2.0)], "near_bad": near_bad, "near_checks": near_checks,
++		"age_max": age_max, "age_bad": age_bad, "death_bad": death_bad, "mism": mism, "things": cap.size(), "held": int(NI.stats.held)}
++	for pid in joiners:
++		joiners[pid].session.free()
++		joiners[pid].cw.free()
++		joiners[pid].game.free()
++		joiners[pid].free()
++	hw.session.free()
++	hw.free()
++	game.free()
++	return res
++
++
++func _go() -> void:
++	ACK_LAG = int(OS.get_environment("NI_ACKLAG")) if OS.get_environment("NI_ACKLAG") != "" else 3
++	OS.set_environment("REACH_REMOTEWATCH_V70", "off")
++	var on := NI.on()   # env REACH_NETINTEREST_V70=off is the red
++	var cl := _arm(on, false)
++	var lo := _arm(on, true)
++	var ref := _arm(false, true)
++	print("NETINTEREST arm %s: %.0f B/s per joiner (netinterest off: %.0f), host send %.3f ms vs %.3f ms off (median per snapshot, 7 joiners, 200 soldiers), held %d" % ["ON" if on else "OFF (red)", lo.Bps, ref.Bps, lo.cost, ref.cost, lo.held])
++	print("NETINTEREST ages (snapshots behind the host, tier-steady soldiers): near %d, mid %d, far %d" % [int(cl.age_max[1]), int(cl.age_max[4]), int(cl.age_max[20])])
++	_row("NI-BYTES", lo.Bps <= ref.Bps * 0.6, "%.0f vs %.0f B/s per joiner (<= 60 %%)" % [lo.Bps, ref.Bps])
++	_row("NI-NEAR", cl.near_bad == 0 and cl.near_checks > 0, "%d of %d near checks differ from the host" % [cl.near_bad, cl.near_checks])
++	_row("NI-AGE", cl.age_bad == 0, "%d tier-steady records older than their tier allows" % cl.age_bad)
++	_row("NI-DEATH", cl.death_bad == 0, "far deaths missing on a joiner on the death snapshot: %d" % cl.death_bad)
++	_row("NI-TRUTH", lo.mism == 0, "after the clean tail: %d of %d joiner records differ (7 joiners)" % [lo.mism, lo.things * PEERS])
++	NI.override = -1
++	SC.override = -1
++	print("NETINTEREST %s bad=%d" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)
