@@ -1,0 +1,3 @@
+# COSTA 01:22Z (his words): "Every game should get the same fixed waves. And then laptop thing is good to go."
+1. FIXED WAVES = option A: wavebudget_v70 ON (ship ON, gauge, red, PLAY_SAFE line restoring the old governor). Fixed budget per machine preset (PC / laptop, LAN uses the host's); frame time logged only. Answer to "PC budget full 10+10 ramp or lower?": full ramp, capped by the 10/10 pools. Needs one PC row. Goes in v7 with wavemix_v70.
+2. LAPTOP CLEANUP (laptop mailbox thread): delete ONLY row 1 of LAPTOP_RUNS_DELETIONLIST_2026-12-14.md: x_sync\runs\crv17b_15\rec (6.5 GB raw AVI takes; finished MP4s already in OneDrive: verify the MP4s exist first). DELETE NOTHING ELSE on that list. Then report C: free space (must be >= 100 GB).
