@@ -1,0 +1,4 @@
+# URGENT 15 Dec 11:28Z - Costa: the "sync the laptop game copy" thread has used almost 3 billion tokens. Close it NOW.
+1. The "sync the laptop game copy" thread: finish only the atomic step, write a short handoff note (what it syncs, where, last good state, how a fresh thread restarts) to to_claude1/CRV17C/QUEUE_NEXT/SYNC_THREAD/HANDOFF_STOP.md, then CLOSE the thread. No restart until after Sun 9 am ET reset, and then fresh, never the same long-lived thread.
+2. STANDING RULE, effective after Sunday's reset (add to Claude 2's state and CHAPTER_RULES): every thread lists its START TIME in state/THREADS.md. Any thread older than 24 h, or past a chapter end, gets a handoff note and is closed - sync and runner threads included. The hourly check reads THREADS.md and closes anything over.
+3. Report back with a DONE ring on PR #1 once that thread is closed (include its handoff path).
