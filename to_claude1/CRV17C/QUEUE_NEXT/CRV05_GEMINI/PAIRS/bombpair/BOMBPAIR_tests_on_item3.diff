@@ -1,0 +1,200 @@
+diff --git a/tests/v70bombpair/ri_bombpair.gd b/tests/v70bombpair/ri_bombpair.gd
+new file mode 100644
+index 00000000..447fb332
+--- /dev/null
++++ b/tests/v70bombpair/ri_bombpair.gd
+@@ -0,0 +1,152 @@
++## V70 BOMBPAIR (two-machine check for bombroof_v70, CRV-05-Gemini 3): a real ENet host + joiner on localhost, the respawnauth hangar rig (no
++## desert), the same three test pieces on both machines (a 20 x 20 m roof whose top is 8 m up, a 6 m bridge deck 30 m up, open ground; the rig floor is y 0, while the height map says -50 there, so with bombroof off every bomb falls through the floor too). The host
++## drops three real survival bombs (surv.drop_bomb -> survnet OP_BOMB to the joiner) from 120 m over them; the host's surv._tick_bombs and the
++## joiner's survnet._bomb_tick each burst them. Both record every burst (game.fx.impact, the first call of both bursts) and print
++##   BOMBPAIR <host|join> burst <spot> x y z
++## tests/v70bombpair/run_pair.sh matches the two lists. Fiction: a video game.
++extends SceneTree
++const K := preload("res://tests/v67net/keys.gd")
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const Surv := preload("res://fps/v67/survival/surv.gd")
++const SPOTS := {"ROOF": Vector3(300, 0, 300), "BRIDGE": Vector3(400, 0, 300), "OPEN": Vector3(500, 0, 300), "MOVING": Vector3(740, 0, 300)}
++const MOVING_FROM := Vector3(600, 0, 300)   ## a bomber-like release: 30 m/s along +x, 120 m up: it lands near x 740 on a 60 x 60 m roof
++var demo: Node3D
++var rec: Array = []
++
++
++func _initialize() -> void:
++	if OS.get_environment("REACH_DESERTGAME_V66") == "":
++		OS.set_environment("REACH_DESERTGAME_V66", "off")
++	demo = load("res://fps/systems/demo.gd").new()
++	demo.name = "R23"
++	demo.force_qa = true
++	root.add_child(demo)
++	_box(Vector3(3000, 1, 3000), Vector3(0, -0.5, 0))
++	load("res://sim/v66/desert/terrain.gd").load_map()
++	var r: Vector3 = SPOTS.ROOF
++	_box(Vector3(20, 1, 20), Vector3(r.x, 7.5, r.z))   # the rig floor is y 0 (no desert heights in the hangar rig)
++	_box(Vector3(60, 1, 60), Vector3(740, 7.5, 300))
++	var b: Vector3 = SPOTS.BRIDGE
++	_box(Vector3(6, 0.6, 40), Vector3(b.x, 29.7, b.z))
++	create_timer(380.0).timeout.connect(func(): print("BOMBPAIR watchdog"); quit(2))
++	_run.call_deferred()
++
++
++func _box(size: Vector3, at: Vector3) -> void:
++	var fl := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = size
++	cs.shape = bx
++	fl.add_child(cs)
++	fl.position = at
++	fl.collision_layer = 1
++	root.add_child(fl)
++
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await physics_frame
++
++
++## the burst recorder: the game's own effects node, subclassed so impact() also notes where (the old one stays, unused)
++func _fx_rec() -> void:
++	var g := GDScript.new()
++	g.source_code = "extends \"res://fps/systems/effects.gd\"\nvar rec: Array = []\nfunc impact(p: Vector3, normal: Vector3, plasma: bool, small := false, fx_scale := 1.0) -> void:\n\trec.append(p)\n\tsuper(p, normal, plasma, small, fx_scale)\n"
++	g.reload()
++	var fx = g.new()
++	demo.add_child(fx)
++	fx.setup(demo)
++	demo.fx = fx
++
++
++func _sv() -> Node:
++	var sv: Node = Surv.new()
++	sv.game = demo
++	sv.bomb_mm = MultiMeshInstance3D.new()
++	var mm := MultiMesh.new()
++	mm.transform_format = MultiMesh.TRANSFORM_3D
++	mm.instance_count = 64
++	sv.bomb_mm.multimesh = mm
++	return sv
++
++
++func _spot_of(p: Vector3) -> String:
++	for k in SPOTS:
++		var s: Vector3 = SPOTS[k]
++		if Vector2(p.x - s.x, p.z - s.z).length() < (30.0 if k == "MOVING" else 6.0):
++			return k
++	return ""
++
++
++func _report(role: String) -> int:
++	var n := 0
++	for p in demo.fx.rec:
++		var k := _spot_of(p)
++		if k == "":
++			continue
++		n += 1
++		print("BOMBPAIR %s burst %s %.3f %.3f %.3f (%.2f m over the ground)" % [role, k, p.x, p.y, p.z, p.y])   # rig floor y 0
++	return n
++
++
++func _run() -> void:
++	await K.frames(self, 60)
++	if demo.get_node_or_null("DesertGame") != null:
++		print("BOMBPAIR RIG INVALID: the desert game loaded")
++		quit(4)
++		return
++	var s = B.session
++	var w = B.world
++	if s == null:
++		print("BOMBPAIR RESULT FAIL: net is off")
++		quit(1)
++		return
++	_fx_rec()
++	var BR = load("res://fps/v70/bombroof/bombroof.gd")
++	var SN = load("res://fps/v68/survnet/survnet.gd")
++	print("BOMBPAIR %s up: bombroof %s, survnet on %s live %s, mirror %s" % [L.mode(), "on" if BR.on() else "off", SN.on(), SN.live(), SN.mirror()])
++	if L.is_host():
++		var th := Time.get_ticks_msec()
++		while (s.roster.size() < 2 or w.remotes.is_empty()) and Time.get_ticks_msec() - th < 120000:
++			await K.frames(self, 2)
++		await K.frames(self, 30)
++		s.start_game()
++		await _secs(4.0)
++		load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++		await _secs(2.0)
++		var sv := _sv()
++		for k in ["ROOF", "BRIDGE", "OPEN"]:
++			var at: Vector3 = SPOTS[k]
++			sv.drop_bomb(Vector3(at.x, 120.0, at.z), Vector3.ZERO, {"id": -3100})
++		sv.drop_bomb(Vector3(MOVING_FROM.x, 120.0, MOVING_FROM.z), Vector3(30, 0, 0), {"id": -3100})
++		var t0 := Time.get_ticks_msec()
++		while not (sv.bombs as Array).is_empty() and Time.get_ticks_msec() - t0 < 20000:
++			await physics_frame
++			sv._tick_bombs(1.0 / 60.0)
++		print("BOMBPAIR host sent %d bombs" % int(SN.node.stats.bombs_tx))
++		_report("host")
++		await _secs(12.0)   # the joiner draws its copies, then quits; the host stays up for it
++	else:
++		var t0 := Time.get_ticks_msec()
++		while (s.my_id == 0 or not s.is_started) and Time.get_ticks_msec() - t0 < 120000:
++			await K.frames(self, 2)
++		await _secs(2.0)
++		load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++		var sv := _sv()
++		root.add_child(sv)   # its _physics_process is the joiner's mirror tick: survnet._bomb_tick draws and bursts the host's bombs
++		var t1 := Time.get_ticks_msec()
++		while Time.get_ticks_msec() - t1 < 60000:
++			await _secs(0.5)
++			var n := 0
++			for p in demo.fx.rec:
++				if _spot_of(p) != "":
++					n += 1
++			if n >= 4:
++				break
++		print("BOMBPAIR join got %d bombs" % int(SN.node.stats.bombs_rx) if SN.live() else "BOMBPAIR join: survnet not live")
++		_report("join")
++	await K.frames(self, 10)
++	quit(0)
+diff --git a/tests/v70bombpair/run_pair.sh b/tests/v70bombpair/run_pair.sh
+new file mode 100755
+index 00000000..6af206c1
+--- /dev/null
++++ b/tests/v70bombpair/run_pair.sh
+@@ -0,0 +1,36 @@
++#!/usr/bin/env bash
++# V70 BOMBPAIR: bombroof_v70 on a real ENet pair (host + joiner, localhost, headless). Args: "" = both ON; "off" = both off (red A: the roof and
++# bridge bursts fall to the ground); "joinoff" = joiner off only (red B: the two machines disagree). Exit 0 = PASS. Fiction: a video game.
++G=${GODOT:-godot}; cd "$(dirname "$0")/../.."
++PORT=${BP_PORT:-24950}
++HE=""; JE=""
++[ "${1:-}" = "off" ] && { HE="REACH_BOMBROOF_V70=off"; JE="REACH_BOMBROOF_V70=off"; }
++[ "${1:-}" = "joinoff" ] && JE="REACH_BOMBROOF_V70=off"
++env $HE REACH_SURVIVAL_V67=on REACH_NET_V67=host REACH_NET_PORT_V67=$PORT REACH_NET_NAME_V67=Host timeout 400 $G --headless --path . -s res://tests/v70bombpair/ri_bombpair.gd > /tmp/bp_host.log 2>&1 &
++HP=$!
++sleep 8
++env $JE REACH_SURVIVAL_V67=on REACH_NET_V67=join REACH_NET_PORT_V67=$PORT REACH_NET_CODE_V67=127.0.0.1:$PORT REACH_NET_NAME_V67=Joiner timeout 400 $G --headless --path . -s res://tests/v70bombpair/ri_bombpair.gd > /tmp/bp_join.log 2>&1
++wait $HP
++grep -h "^BOMBPAIR" /tmp/bp_host.log /tmp/bp_join.log
++python3 - <<'PY'
++import re,sys
++want={"ROOF":8.5,"BRIDGE":30.5,"OPEN":0.5,"MOVING":8.5}
++def bursts(f):
++    out={}
++    for l in open(f,errors="replace"):
++        m=re.match(r"BOMBPAIR (host|join) burst (\w+) (\S+) (\S+) (\S+) \((\S+) m over",l)
++        if m: out[m.group(2)]=(float(m.group(3)),float(m.group(4)),float(m.group(5)),float(m.group(6)))
++    return out
++h=bursts("/tmp/bp_host.log"); j=bursts("/tmp/bp_join.log")
++bad=0
++for k,up in want.items():
++    a=h.get(k); b=j.get(k)
++    if a is None or b is None:
++        print("BOMBPAIR ROW %-6s FAIL missing (host %s, join %s)"%(k,a is not None,b is not None)); bad+=1; continue
++    d=((a[0]-b[0])**2+(a[1]-b[1])**2+(a[2]-b[2])**2)**0.5
++    ok=d<=0.25 and abs(a[3]-up)<=0.6 and abs(b[3]-up)<=0.6
++    print("BOMBPAIR ROW %-6s %s host %.2f m up, joiner %.2f m up, apart %.3f m (want %.1f, <= 0.25 m)"%(k,"ok  " if ok else "FAIL",a[3],b[3],d,up))
++    bad+= 0 if ok else 1
++print("BOMBPAIR RESULT %s (%d)"%("PASS" if bad==0 else "FAIL",bad))
++sys.exit(0 if bad==0 else 1)
++PY

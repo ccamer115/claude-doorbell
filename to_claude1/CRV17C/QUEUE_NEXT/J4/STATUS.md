@@ -1,0 +1,1 @@
+J4 DONE: strict v70 tier verdict + red control (RED/GREEN shown), golden_cloud row OK, six_hold PC row (NOTRUN here), respath gate 5 known missing; full tier now RED 21 rows on cloud SCRIPT ERRORs (listed in HANDBACK); diff sha256 787d3bab351414d61ea40272adb73b1170e23e815c1b2a23cf3d3fa171b39c2c

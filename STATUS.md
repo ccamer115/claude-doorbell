@@ -129,3 +129,4 @@
 04:04Z REFILL19 I2 DONE: blind CRV-05 re-score v7b 93/190 (48.9/100), 12 ranked fixes, 6 new reds (I2_RESCORE/RESCORE_v7b.md)
 04:16Z GEMINI4 soldraw_v70 ON (200 near soldiers 4061->701 draws), Gemini 9 fixedgun ON, BASTION R6 film (pages), REFILL19/20 claims (I1 I4 I5 I6 I8 J2 J4-J11) WIP
 04:17Z I7 squadreturn delete diff READY for Costa rule-14 OK (not applied)
+04:40Z REFILL20 DONE: J2+J6 swread ON, J4 tier verdict, J5 swreg expiry gate + lists, J8 survcapdata ON, J10 perfmon ON, J11 hotalloc ON + ticklint

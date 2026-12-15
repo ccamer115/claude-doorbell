@@ -1,0 +1,594 @@
+diff --git a/ci/v70_tier.py b/ci/v70_tier.py
+index 8ae5092a..ce76e15e 100644
+--- a/ci/v70_tier.py
++++ b/ci/v70_tier.py
+@@ -5,16 +5,32 @@ Runs every row of ci/v70_tier.tsv twice: ON (the gauge must judge PASS) and its
+ (the switch broke); a row whose red still passes is RED too (the gauge no longer bites: RED INERT). Exit 0 = every row both ways.
+ 
+   GODOT=<exe> python3 -I ci/v70_tier.py [--tier ci/v70_tier.tsv] [-j 3] [--timeout 180] [--only sw1,sw2] [--out DIR]
+-Verdict of one run: the gauge's own last summary line (RESULT/VERDICT/SUMMARY/OVERALL/ALL + PASS|FAIL|GREEN|RED) plus exit code != 0 = FAIL.
++Verdict of one run (pre-J4 wording; the strict J4 rule below overrides it): the gauge's own last summary line (RESULT/VERDICT/SUMMARY/OVERALL/ALL + PASS|FAIL|GREEN|RED) plus exit code != 0 = FAIL.
+ With no summary line: the U6 runner rule (CRV17C/Q14R5/U6/runner/grun.py): FAIL if a FAIL/SCRIPT ERROR/Parse Error line shows or rc != 0;
+ PASS if not FAIL and a PASS/OK word shows. A TIMEOUT counts as not PASS (ON) and not FAIL (red).
+ Red of this tool: `--tier ci/v70_tier_red.tsv` (a row whose "red" is its ON run again = an inert red, and a row whose ON is its red) must exit 1.
++
++J4 (CRV17C queue, 15 Dec 2026): the verdict rule is now strict (judge()):
++  * a SCRIPT ERROR / Parse Error line, or rc != 0, is a FAIL whatever the summary line says (before J4 a summary PASS overrode it);
++  * PASS needs an explicit pass: a summary PASS/GREEN or a PASS/PASSED word; a bare "OK" anywhere (e.g. "loaded OK") no longer passes,
++    only "RESULT OK" / "VERDICT OK" / "ALL OK".
++  The old rule is kept as judge_v1() for the red control only: V70TIER_CONTROL=oldparser (gauge-only arm of this tool, no game switch)
++  judges with it. `python3 -I ci/v70_tier.py --selftest` judges the fixture logs in ci/v70_tier_fixtures/ (each names its wanted verdict):
++  PASS with the strict rule, RED (exit 1) under V70TIER_CONTROL=oldparser (the planted SCRIPT ERROR + summary PASS log passes there).
++Row columns 6+ (optional, J4): needs, space-separated: `rig` (ignored rig files: placeholder glbs, r16 stubs, .so libs, an imported .godot;
++  auto-detected, or `--with rig`), `pc` (a PC/LAN rig this cloud cannot give: never run unless `--with pc`), `timeout=N` (seconds, per run),
++  `onfail=REGEX` (no spaces: ON is a FAIL when its output matches, for gauges whose row lines say "SIX-JOIN host FAIL" in their own form).
++  A row whose needs are not met prints `V70TIER NOTRUN` and is counted apart: not OK, not bad (the summary names it).
++Host-command rows (J4): an ON/red column starting with `@` runs that argv from the tree root instead of Godot (leading KEY=VAL words are
++  env for that run; GODOT stays in the env), e.g. the goldens: `@GOLDEN_DIRECT=1 python3 tests/golden/run_golden.py check --tests ...`.
+ """
+ import os, re, subprocess, sys, time, json
+ from concurrent.futures import ThreadPoolExecutor
+ 
+ FAILRE = re.compile(r'(?m)(^\s*\[FAIL\]|:\s*FAIL\b|\bFAIL\s*\(|\bVERDICT\W+FAIL|\bRESULT\W+FAIL|^\s*FAIL\b|\bRED-EXPECTED\b|SCRIPT ERROR|Parse Error)')
+-PASSRE = re.compile(r'\bPASS(ED)?\b|\bOK\b')
++PASSRE_V1 = re.compile(r'\bPASS(ED)?\b|\bOK\b')             # judge_v1 only (the red control): any OK passed
++PASSRE = re.compile(r'\bPASS(ED)?\b|\b(?:RESULT|VERDICT|ALL)\W+OK\b')
++HARDFAIL = re.compile(r'SCRIPT ERROR|Parse Error')
+ # a summary line: '<TAG> RESULT PASS', 'VERDICT: FAIL', 'RESULT GREEN', 'ALL PASS', '<TAG> PASS (n/n)' at the start of a line after a tag word
+ SUMRE = re.compile(r'(?m)^\s*(?:[A-Z0-9_ -]*\b(?:RESULT|VERDICT|SUMMARY|OVERALL|ALL)\b\W*|[A-Z][A-Z0-9_-]*(?:_RESULT)?:?\s+|.*\bRESULT\W+)(PASS|FAIL|GREEN|RED|SKIP)\b')
+ 
+@@ -23,46 +39,112 @@ def arg(name, default):
+     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+ 
+ 
++# rig = the ignored files a cloud tree lacks unless copied in (J4): the native libs, the desert height stubs, an imported .godot
++RIG_FILES = ('bin/reach_ai.linux.template_debug.x86_64.so', 'bin/reach_sight.linux.template_debug.x86_64.so',
++             'bin/reach_soldier.linux.template_debug.x86_64.so', 'data/v66/desert/height_2m.r16', 'data/v66/desert/far_16m.r16',
++             '.godot/imported')
++
++
++def rig_present():
++    return all(os.path.exists(f) for f in RIG_FILES)
++
++
+ def rows(path):
+     out = []
+     for l in open(path, encoding='utf-8'):
+         if not l.strip() or l.startswith('#'):
+             continue
+-        sw, on, red, renv, rmatch = (l.rstrip('\n').split('\t') + ['-'] * 5)[:5]
++        sw, on, red, renv, rmatch, needs = (l.rstrip('\n').split('\t') + ['-'] * 6)[:6]
+         env = {} if renv.strip() in ('', '-') else dict(kv.split('=', 1) for kv in renv.split())
+-        out.append((sw, on.split(), red.split(), env, None if rmatch.strip() in ('', '-') else re.compile(rmatch)))
++        out.append((sw, on.split(), red.split(), env, None if rmatch.strip() in ('', '-') else re.compile(rmatch),
++                    [] if needs.strip() in ('', '-') else needs.split()))
+     return out
+ 
+ 
++def judge_v1(out, rc):
++    """the pre-J4 rule, kept ONLY for the V70TIER_CONTROL=oldparser red control: a summary line overrode SCRIPT ERROR, any OK passed"""
++    verdict = None
++    for m in SUMRE.finditer(out):
++        verdict = m.group(1).upper()
++    if rc == 'TIMEOUT' or verdict == 'SKIP':
++        return False, False
++    if verdict is not None:
++        fail = verdict in ('FAIL', 'RED') or rc != 0
++        return not fail, fail
++    fail = bool(FAILRE.search(out)) or rc != 0
++    return not fail and bool(PASSRE_V1.search(out)), fail
++
++
++def judge(out, rc):
++    """(ok, fail). Strict (J4): SCRIPT ERROR / Parse Error / rc != 0 = FAIL whatever the summary says; ok needs an explicit PASS."""
++    if os.environ.get('V70TIER_CONTROL') == 'oldparser':
++        return judge_v1(out, rc)
++    verdict = None
++    for m in SUMRE.finditer(out):
++        verdict = m.group(1).upper()
++    if rc == 'TIMEOUT':
++        return False, False
++    if HARDFAIL.search(out) or rc != 0:
++        return False, True
++    if verdict == 'SKIP':       # the gauge said it could not judge here (no renderer, no art): neither a PASS nor a red FAIL
++        return False, False
++    if verdict is not None:     # the gauge's own last summary line (no SCRIPT ERROR above it)
++        fail = verdict in ('FAIL', 'RED')
++        return (not fail) and (verdict in ('PASS', 'GREEN') or bool(PASSRE.search(out))), fail
++    fail = bool(FAILRE.search(out))
++    return not fail and bool(PASSRE.search(out)), fail
++
++
+ def run(godot, args, env, tag, outdir, timeout):
+     e = dict(os.environ); e.update(env); e.setdefault('REACH_NOGRAB', '1')
+     for k in ('REACH_NET_V67', 'REACH_NET_CODE_V67', 'REACH_NET_NAME_V67'):
+         e.pop(k, None)
++    e['GODOT'] = godot
++    argv = [godot] + args
++    if args and args[0].startswith('@'):     # host-command row (J4): KEY=VAL words, then the argv, from the tree root
++        a = [args[0][1:]] + args[1:]
++        while a and re.match(r'^[A-Z_][A-Z0-9_]*=', a[0]):
++            k, v = a.pop(0).split('=', 1); e[k] = v
++        argv = a
+     t0 = time.time()
+     try:
+-        p = subprocess.run([godot] + args, env=e, capture_output=True, text=True, timeout=timeout, errors='replace')
++        p = subprocess.run(argv, env=e, capture_output=True, text=True, timeout=timeout, errors='replace')
+         out, rc = p.stdout + p.stderr, p.returncode
+     except subprocess.TimeoutExpired as x:
+         out = x.stdout.decode(errors='replace') if isinstance(x.stdout, bytes) else (x.stdout or ''); rc = 'TIMEOUT'
+     if outdir:
+         open(os.path.join(outdir, tag + '.txt'), 'w').write(' '.join(args) + ' ENV ' + json.dumps(env) + '\n' + out + '\nRC=%s\n' % rc)
+-    verdict = None
+-    for m in SUMRE.finditer(out):
+-        verdict = m.group(1).upper()
+-    if rc == 'TIMEOUT':
+-        fail = ok = False
+-    elif verdict == 'SKIP':     # the gauge said it could not judge here (no renderer, no art): neither a PASS nor a red FAIL
+-        fail = ok = False
+-    elif verdict is not None:   # the gauge's own last summary line wins (cloud nil-art SCRIPT ERRORs are not the gauge's verdict)
+-        fail = verdict in ('FAIL', 'RED') or rc != 0
+-        ok = not fail
+-    else:
+-        fail = bool(FAILRE.search(out)) or rc != 0
+-        ok = not fail and bool(PASSRE.search(out))
++    ok, fail = judge(out, rc)
+     return ok, fail, rc, round(time.time() - t0), out
+ 
+ 
++def selftest(fixdir):
++    """judge every fixture log against the verdict it names on its first line ('# want: PASS|FAIL|NEITHER rc N')"""
++    bad = n = 0
++    for f in sorted(os.listdir(fixdir)):
++        if not f.endswith('.txt'):
++            continue
++        txt = open(os.path.join(fixdir, f), encoding='utf-8').read()
++        m = re.match(r'#\s*want:\s*(PASS|FAIL|NEITHER)\s+rc\s+(-?\d+)', txt)
++        if not m:
++            print('V70TIER SELFTEST RED fixture %s has no "# want: <PASS|FAIL|NEITHER> rc <n>" first line' % f); bad += 1; continue
++        want, rc = m.group(1), int(m.group(2))
++        body = txt.split('\n', 1)[1] if '\n' in txt else ''
++        ok, fail = judge(body, rc)
++        got = 'PASS' if ok else ('FAIL' if fail else 'NEITHER')
++        o1, f1 = judge_v1(body, rc)
++        old = 'PASS' if o1 else ('FAIL' if f1 else 'NEITHER')
++        n += 1; bad += got != want
++        print('V70TIER SELFTEST %-5s %-36s want %-7s got %-7s (pre-J4 rule: %s)' % ('ok' if got == want else 'RED', f, want, got, old))
++    if os.environ.get('V70TIER_CONTROL') == 'oldparser':
++        print('V70TIER SELFTEST note: V70TIER_CONTROL=oldparser armed: judged with the pre-J4 rule (this run must be RED)')
++    print('V70TIER SELFTEST RESULT %s (%d fixtures, %d wrong)' % ('GREEN' if bad == 0 and n else 'RED', n, bad))
++    return 0 if bad == 0 and n else 1
++
++
+ def main():
++    if '--selftest' in sys.argv:
++        return selftest(arg('--fixtures', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'v70_tier_fixtures')))
+     godot = os.environ.get('GODOT') or 'godot'
+     tier = arg('--tier', 'ci/v70_tier.tsv')
+     only = set(x for x in arg('--only', '').split(',') if x)
+@@ -73,11 +155,22 @@ def main():
+     todo = [r for r in rows(tier) if not only or r[0] in only]
+     if not todo:
+         print('V70TIER RED: no rows to run (%s)' % tier); return 1
++    have = set(x for x in arg('--with', '').split(',') if x)
++    if 'rig' not in have and rig_present():
++        have.add('rig')
+ 
+     def job(r):
+-        sw, on, red, env, rmatch = r
+-        a = run(godot, on, {}, sw + '_on', outdir, timeout)
+-        b = run(godot, red, env, sw + '_red', outdir, timeout)
++        sw, on, red, env, rmatch, needs = r
++        miss = [x for x in needs if '=' not in x and x not in have]
++        if miss:
++            print('V70TIER %-10s %-28s needs %s (not here; run with --with %s on a machine that has it)' % ('NOTRUN', sw, ' '.join(needs), ','.join(miss)), flush=True)
++            return 'NOTRUN'
++        opt = dict(x.split('=', 1) for x in needs if '=' in x)
++        to = int(opt.get('timeout', timeout))
++        a = run(godot, on, {}, sw + '_on', outdir, to)
++        if 'onfail' in opt and re.search(opt['onfail'], a[4], re.M):   # a row-level FAIL line this gauge prints in its own words
++            a = (False, True) + a[2:]
++        b = run(godot, red, env, sw + '_red', outdir, to)
+         red_bites = bool(rmatch.search(b[4])) if rmatch is not None else b[1]
+         state = 'OK' if a[0] and red_bites else ('ON FAIL' if not a[0] else 'RED INERT')
+         if a[2] == 'TIMEOUT' or b[2] == 'TIMEOUT':
+@@ -87,8 +180,11 @@ def main():
+ 
+     with ThreadPoolExecutor(int(arg('-j', '3'))) as ex:
+         res = list(ex.map(job, todo))
+-    bad = sum(1 for s in res if s != 'OK')
+-    print('V70TIER RESULT %s (%d rows, %d OK, %d bad)' % ('GREEN' if bad == 0 else 'RED', len(res), len(res) - bad, bad))
++    nr = sum(1 for s in res if s == 'NOTRUN')
++    bad = sum(1 for s in res if s not in ('OK', 'NOTRUN'))
++    if os.environ.get('V70TIER_CONTROL') == 'oldparser':
++        print('V70TIER note: V70TIER_CONTROL=oldparser armed: verdicts used the pre-J4 rule (red control of this tool)')
++    print('V70TIER RESULT %s (%d rows, %d OK, %d bad, %d not run: needs not met)' % ('GREEN' if bad == 0 else 'RED', len(res), len(res) - bad - nr, bad, nr))
+     return 0 if bad == 0 else 1
+ 
+ 
+diff --git a/ci/v70_tier.tsv b/ci/v70_tier.tsv
+index 10baa08e..168fcf59 100644
+--- a/ci/v70_tier.tsv
++++ b/ci/v70_tier.tsv
+@@ -116,3 +116,13 @@ widefront_v70	--headless --path . --script res://tests/v70widefront/widefront.gd
+ wreckaboard_v70	--headless --path . --script res://tests/v70hookwire/g_hookwire.gd	--headless --path . --script res://tests/v70hookwire/g_hookwire.gd	REACH_WRECKABOARD_V70=off
+ wreckdig_v70	--headless --fixed-fps 60 --path . --script res://tests/v70wreckdig/test_wreckdig.gd	--headless --fixed-fps 60 --path . --script res://tests/v70wreckdig/test_wreckdig.gd	REACH_WRECKDIG_V70=off
+ wreckfloor_v70	--headless --path . --script res://tests/v70cov/g_wreckfloor.gd	--headless --path . --script res://tests/v70cov/g_wreckfloor.gd -- --red	-
++# J4 (CRV17C queue, 15 Dec 2026): rows that are not a v70 switch. Column 6 = needs (see ci/v70_tier.py): `rig` rows run when the ignored rig
++# files are in the tree (auto-detected), `pc` rows only with `--with pc`; otherwise they print V70TIER NOTRUN and are counted apart.
++# The two cloud-runnable goldens (exact compare with tests/golden/data, PC-recorded): ON = check; red = self-test, which must show each
++# golden's --mutate run caught (SEEN RED naming the expected field). Needs the rig (bin/*.so, data/v66/desert/*.r16, an imported .godot); ~5-15 s here.
++golden_cloud	@GOLDEN_DIRECT=1 python3 -I tests/golden/run_golden.py check --tests damage_table,wave_schedule	@GOLDEN_DIRECT=1 python3 -I tests/golden/run_golden.py self-test --tests damage_table,wave_schedule	-	(?s)\[damage_table\] SEEN RED.*\[wave_schedule\] SEEN RED	rig timeout=900
++# six_hold (tests/v69lan/six_hold.gd through six_launch.sh): 6 Godot instances on one PC (windowed host + 5 headless joiners) under ONE exclusive
++# hold of the PC lock script (godot_lock.sh three folders above the tree, not in this repo) via tools/v38_godot.sh; 300 s hold + up to 600 s join
++# wait + 90 s linger per run, two runs = up to ~80 min. Red: REACH_NET_MAX_PLAYERS=4 on the host (the roster cannot reach 6). PC ONLY: never
++# runs in the cloud tier (no lock script, no display for the windowed host, too long for a CI pass). Run on the PC: --with pc --only six_hold_v69.
++six_hold_v69	@bash tests/v69lan/six_launch.sh v70t_six 27931 300 -	@bash tests/v69lan/six_launch.sh v70t_six_red 27932 300 -	REACH_NET_MAX_PLAYERS=4	SIX-(JOIN|ROSTER)\shost\sFAIL	pc timeout=2700 onfail=^SIX-\S+\s(host|joiner)\sFAIL
+diff --git a/ci/v70_tier_fixtures/bare_ok_no_pass.txt b/ci/v70_tier_fixtures/bare_ok_no_pass.txt
+new file mode 100644
+index 00000000..cdd969da
+--- /dev/null
++++ b/ci/v70_tier_fixtures/bare_ok_no_pass.txt
+@@ -0,0 +1,3 @@
++# want: NEITHER rc 0 | J4 planted defect (fixture): no explicit PASS anywhere, only a bare OK word (loader chatter). Pre-J4 rule: PASS (any OK passed).
++XGAUGE loaded OK, 12 samples
++XGAUGE done
+diff --git a/ci/v70_tier_fixtures/clean_rows_pass.txt b/ci/v70_tier_fixtures/clean_rows_pass.txt
+new file mode 100644
+index 00000000..e4c6be9e
+--- /dev/null
++++ b/ci/v70_tier_fixtures/clean_rows_pass.txt
+@@ -0,0 +1,4 @@
++# want: PASS rc 0 | J4 normal control (fixture): no summary tag, explicit [PASS] rows, an engine resource ERROR line (not a SCRIPT ERROR).
++ERROR: Failed loading resource: res://.godot/imported/x.png-0.ctex.
++[PASS] row one
++[PASS] row two
+diff --git a/ci/v70_tier_fixtures/clean_summary_fail.txt b/ci/v70_tier_fixtures/clean_summary_fail.txt
+new file mode 100644
+index 00000000..42f6aed3
+--- /dev/null
++++ b/ci/v70_tier_fixtures/clean_summary_fail.txt
+@@ -0,0 +1,2 @@
++# want: FAIL rc 0 | J4 normal control (fixture): a red run, summary FAIL.
++XGAUGE RESULT FAIL (1/3)
+diff --git a/ci/v70_tier_fixtures/clean_summary_pass.txt b/ci/v70_tier_fixtures/clean_summary_pass.txt
+new file mode 100644
+index 00000000..30c0c5ff
+--- /dev/null
++++ b/ci/v70_tier_fixtures/clean_summary_pass.txt
+@@ -0,0 +1,3 @@
++# want: PASS rc 0 | J4 normal control (fixture): a clean gauge run with its summary PASS.
++XGAUGE arm A PASS: 3 of 3
++XGAUGE RESULT PASS (3/3)
+diff --git a/ci/v70_tier_fixtures/parse_error_then_summary_pass.txt b/ci/v70_tier_fixtures/parse_error_then_summary_pass.txt
+new file mode 100644
+index 00000000..b149e099
+--- /dev/null
++++ b/ci/v70_tier_fixtures/parse_error_then_summary_pass.txt
+@@ -0,0 +1,3 @@
++# want: FAIL rc 0 | J4 planted defect (fixture): a Parse Error in a preloaded file, the gauge still prints its summary PASS.
++SCRIPT ERROR: Parse Error: Could not preload resource file "res://fps/v68/shellopen/shellopen.gd".
++XGAUGE RESULT PASS (4/4)
+diff --git a/ci/v70_tier_fixtures/result_all_ok.txt b/ci/v70_tier_fixtures/result_all_ok.txt
+new file mode 100644
+index 00000000..d6ed5d46
+--- /dev/null
++++ b/ci/v70_tier_fixtures/result_all_ok.txt
+@@ -0,0 +1,2 @@
++# want: PASS rc 0 | J4 normal control (fixture): the tightened OK form that still passes.
++XGAUGE ALL OK
+diff --git a/ci/v70_tier_fixtures/scripterror_then_summary_pass.txt b/ci/v70_tier_fixtures/scripterror_then_summary_pass.txt
+new file mode 100644
+index 00000000..1be9ec11
+--- /dev/null
++++ b/ci/v70_tier_fixtures/scripterror_then_summary_pass.txt
+@@ -0,0 +1,4 @@
++# want: FAIL rc 0 | J4 planted defect (fixture): a real SCRIPT ERROR, then the gauge summary says PASS. Pre-J4 rule: PASS (the summary won).
++SCRIPT ERROR: Cannot call method 'call' on a null value.
++          at: _boom (res://tests/v70tierj4/plant_scripterr.gd:16)
++J4PLANT RESULT PASS
+diff --git a/ci/v70_tier_fixtures/summary_pass_rc1.txt b/ci/v70_tier_fixtures/summary_pass_rc1.txt
+new file mode 100644
+index 00000000..ce32e27b
+--- /dev/null
++++ b/ci/v70_tier_fixtures/summary_pass_rc1.txt
+@@ -0,0 +1,2 @@
++# want: FAIL rc 1 | J4 normal control (fixture): summary PASS but the process exited 1.
++XGAUGE RESULT PASS
+diff --git a/ci/v70_tier_fixtures/summary_skip.txt b/ci/v70_tier_fixtures/summary_skip.txt
+new file mode 100644
+index 00000000..37a75b32
+--- /dev/null
++++ b/ci/v70_tier_fixtures/summary_skip.txt
+@@ -0,0 +1,2 @@
++# want: NEITHER rc 0 | J4 normal control (fixture): the gauge says it cannot judge here.
++RCGAUGE RESULT SKIP (no renderer)
+diff --git a/ci/v70_tier_red_j4.tsv b/ci/v70_tier_red_j4.tsv
+new file mode 100644
+index 00000000..8e184b03
+--- /dev/null
++++ b/ci/v70_tier_red_j4.tsv
+@@ -0,0 +1,5 @@
++# V70 TIER red fixture (J4, CRV17C queue, 15 Dec 2026). Fiction: a video game. Must exit 1 with the strict rule (ON FAIL: a real SCRIPT ERROR
++# followed by the gauge's own "RESULT PASS"); exits 0 under V70TIER_CONTROL=oldparser (the pre-J4 rule let the summary line win).
++#   GODOT=... python3 -I ci/v70_tier.py --tier ci/v70_tier_red_j4.tsv            -> V70TIER RESULT RED, exit 1
++#   GODOT=... V70TIER_CONTROL=oldparser python3 -I ci/v70_tier.py --tier ci/v70_tier_red_j4.tsv   -> GREEN, exit 0 (the defect, shown)
++plant_scripterr_J4	--headless --path . --script res://tests/v70tierj4/plant_scripterr.gd	--headless --path . --script res://tests/v70tierj4/plant_scripterr.gd -- --fail	-
+diff --git a/ci/verify.sh b/ci/verify.sh
+index 6fb44686..c6d94bbd 100644
+--- a/ci/verify.sh
++++ b/ci/verify.sh
+@@ -40,7 +40,13 @@ cd "$(dirname "$0")/.."
+ for _a in "$@"; do
+   if [[ "$_a" == "--v70" ]]; then
+     _j=3; _p=""; for _b in "$@"; do [[ "$_p" == "-j" ]] && _j="$_b"; _p="$_b"; done
+-    GODOT="$GODOT" python3 -I ci/v70_tier.py -j "$_j" ${VERIFY_V70_OUT:+--out "$VERIFY_V70_OUT"}; _rc=$?
++    # J4 (CRV17C queue, 15 Dec 2026): two static gates first (seconds, no Godot): the tier's own verdict rule on its fixture logs (a SCRIPT ERROR
++    # under a summary PASS must judge FAIL), and the missing res:// path gate (tools/v70/respath: a NEW missing preload/load/ext_resource is RED).
++    # The tier itself now also runs the golden_cloud row (tests/golden/run_golden.py, damage_table + wave_schedule) when the rig is in the tree.
++    _rc=0
++    python3 -I ci/v70_tier.py --selftest || _rc=1
++    python3 -I tools/v70/respath/respath.py check || _rc=1
++    GODOT="$GODOT" python3 -I ci/v70_tier.py -j "$_j" ${VERIFY_V70_OUT:+--out "$VERIFY_V70_OUT"} || _rc=1
+     echo "VERIFY: $([[ $_rc -eq 0 ]] && echo PASS || echo FAIL) (v70 tier)"; exit $_rc
+   fi
+ done
+diff --git a/tests/v70tierj4/plant_scripterr.gd b/tests/v70tierj4/plant_scripterr.gd
+new file mode 100644
+index 00000000..ab7f8de5
+--- /dev/null
++++ b/tests/v70tierj4/plant_scripterr.gd
+@@ -0,0 +1,16 @@
++extends SceneTree
++## J4 planted defect for ci/v70_tier.py (CRV17C queue, 15 Dec 2026). Fiction: a video game. Test-only, gauge-only: no game code is loaded.
++## Prints a real SCRIPT ERROR (a call on null), then a summary line "J4PLANT RESULT PASS" (or FAIL with `-- --fail`), exit 0.
++## The strict tier rule must judge the PASS run a FAIL (SCRIPT ERROR beats the summary); the pre-J4 rule (V70TIER_CONTROL=oldparser) passed it.
++## Used by ci/v70_tier_red_j4.tsv only: never a real gauge.
++
++
++func _initialize() -> void:
++	_boom()
++	print("J4PLANT RESULT %s" % ("FAIL" if "--fail" in OS.get_cmdline_user_args() else "PASS"))
++	quit(0)   # TESTSKIP-OK: planted defect for the ci/v70_tier.py red control: exit 0 on purpose (only the SCRIPT ERROR line may fail it)
++
++
++func _boom() -> void:
++	var n: Object = null
++	n.call("planted_missing_method")
+diff --git a/tools/v70/respath/baseline.tsv b/tools/v70/respath/baseline.tsv
+new file mode 100644
+index 00000000..36c6e1c4
+--- /dev/null
++++ b/tools/v70/respath/baseline.tsv
+@@ -0,0 +1,7 @@
++# RESPATH baseline (J4, 15 Dec 2026): literal res:// paths under fps/ client/ sim/ tests/ whose file is not in the tree.
++# file<TAB>res_path<TAB>reason. A NEW missing path is RED (tools/v70/respath/respath.py check). This is the list; nothing was deleted.
++tests/v67s4_bombardlag/probe_cause.gd	res://tests/v67s4_bombardlag/prof.gd	guarded: ResourceLoader.exists() on the line above; prof.gd was a measurement-build-only timer file never committed. Harmless; owner may drop the branch
++tests/v68/crushcover/lab_crushcover.gd	res://fps/v68/shellopen/shellopen.gd	BROKEN: const preload at line 10, so the whole script fails to parse; fps/v68/shellopen/ is not in the tree (not in this history). Restore shellopen or retire this lab gauge (owner decision; not deleted here)
++tests/v68/crushcover/real_mgr_crush.gd	res://fps/v68/shellopen/shellopen.gd	BROKEN at run time: unguarded load() of the removed fps/v68/shellopen/shellopen.gd (.ramp call) crashes this arm; same fix as lab_crushcover.gd
++tests/v68/ri_flight/ri_flight.gd	res://fps/v68/gscrape/gscrape.gd	BROKEN for gs_* rows only: unguarded load() of fps/v68/gscrape/gscrape.gd, not in the tree; other ri_flight rows never reach it
++tests/v70u4race/ri_seatrace.gd	res://fps/v70/oneseat/oneseat.gd	guarded: ResourceLoader.exists() on the same line prints 'absent'; fps/v70/oneseat/ is not in the tree (oneseat folded/retired). Harmless
+diff --git a/tools/v70/respath/respath.py b/tools/v70/respath/respath.py
+new file mode 100644
+index 00000000..1ae3c204
+--- /dev/null
++++ b/tools/v70/respath/respath.py
+@@ -0,0 +1,218 @@
++#!/usr/bin/env python3
++"""V70 RESPATH (J4, CRV17C queue: "gate for missing res:// preloads", 15 Dec 2026). Fiction: a video game. Tool code only.
++
++Static scan of literal res:// paths in .gd / .tscn / .tres under fps/ client/ sim/ tests/: preload("res://..."), load("res://...")
++(ResourceLoader.load too), and [ext_resource ... path="res://..."]. A path is MISSING when no file is there. Not judged:
++  * string-built paths (a %-format, a "+" join, a {} placeholder, a path ending in "/"): the scan cannot know the real name;
++  * .import-generated paths (res://.godot/...), uid:// references, commented-out GDScript lines;
++  * RIG paths: no file here but git ignores the path (the PC/cloud rig: placeholder glbs, stub r16 height files, .so libs). They show
++    in `report` as RIG, never in the gate (a fresh clone without the rig and a PC tree judge the same).
++
++  respath.py report   [--root .]     TSV: verdict file line path (MISSING and RIG rows)
++  respath.py check    [--root .]     gate: every MISSING (file, path) must be in baseline.tsv with a reason; exit 0 GREEN, 1 RED
++  respath.py baseline [--root .]     rewrite baseline.tsv from the current tree (keeps existing reasons; new rows get TODO = RED)
++  respath.py selftest                a planted missing preload in a temp tree must turn the gate RED; a built path must not count
++baseline.tsv = today's known missing paths (the owner's "list": nothing is deleted or edited by this tool).
++"""
++import argparse, os, re, shutil, subprocess, sys, tempfile
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++BASELINE = os.path.join(HERE, "baseline.tsv")
++SCOPE = ["fps", "client", "sim", "tests"]
++EXTS = (".gd", ".tscn", ".tres")
++# literal call: (pre)load( "res://..." ) and what follows the closing quote (a %, + or more args = built)
++CALL = re.compile(r"""\b(?:preload|load)\s*\(\s*(?:"(res://[^"]*)"|'(res://[^']*)')\s*([^\s])?""")
++EXT = re.compile(r'\[ext_resource\b[^\]]*\bpath="(res://[^"]*)"')
++
++
++def built(path, after):
++    return after in ("%", "+") or "%" in path or "{" in path or path.endswith("/") or path == "res://"
++
++
++def comment_at(ln):
++    """index of the first GDScript '#' outside a string (len(ln) when none)"""
++    q = None
++    esc = False
++    for k, c in enumerate(ln):
++        if q:
++            if esc:
++                esc = False
++            elif c == "\\":
++                esc = True
++            elif c == q:
++                q = None
++        elif c in "\"'":
++            q = c
++        elif c == "#":
++            return k
++    return len(ln)
++
++
++def files(root, scope):
++    out = []
++    for s in scope:
++        for dp, dn, fn in os.walk(os.path.join(root, s)):
++            dn[:] = sorted(d for d in dn if d not in (".godot", "_scratch", "__pycache__"))
++            out += [os.path.join(dp, f) for f in sorted(fn) if f.endswith(EXTS)]
++    return out
++
++
++def refs(root, scope=SCOPE):
++    """yield (rel_file, line_no, res_path) for every literal res:// path"""
++    for f in files(root, scope):
++        rel = os.path.relpath(f, root).replace(os.sep, "/")
++        gd = f.endswith(".gd")
++        with open(f, encoding="utf-8", errors="replace") as fh:
++            lines = fh.read().split("\n")
++        for i, ln in enumerate(lines, 1):
++            s = ln.lstrip()
++            if gd and s.startswith("#"):
++                continue
++            if gd:
++                cut = comment_at(ln)
++                for m in CALL.finditer(ln):
++                    if m.start() > cut:          # the call sits in a trailing comment
++                        continue
++                    if not built(m.group(1) or m.group(2), m.group(3)):
++                        yield rel, i, m.group(1) or m.group(2)
++            else:
++                for m in EXT.finditer(ln):
++                    yield rel, i, m.group(1)
++                for m in CALL.finditer(ln):      # scripts embedded in .tscn/.tres sub_resources
++                    if not built(m.group(1) or m.group(2), m.group(3)):
++                        yield rel, i, m.group(1) or m.group(2)
++
++
++def ignored(root, paths):
++    if not paths:
++        return set()
++    try:
++        p = subprocess.run(["git", "-C", root, "check-ignore", "--no-index", "--stdin"], input="\n".join(paths) + "\n",
++                           capture_output=True, text=True)
++        return set(x.strip() for x in p.stdout.splitlines() if x.strip())
++    except OSError:
++        return set()
++
++
++def scan(root, scope=SCOPE):
++    """rows (verdict, file, line, res_path); verdict MISSING or RIG"""
++    cand = []
++    for rel, i, rp in refs(root, scope):
++        p = rp[len("res://"):].split("::")[0]
++        if p.startswith(".godot/") or not p:
++            continue
++        if os.path.exists(os.path.join(root, p)):
++            continue
++        cand.append((rel, i, rp, p))
++    ig = ignored(root, sorted(set(c[3] for c in cand)))
++    return [("RIG" if c[3] in ig else "MISSING", c[0], c[1], c[2]) for c in cand]
++
++
++def load_baseline(path=BASELINE):
++    out = {}
++    if os.path.exists(path):
++        for l in open(path, encoding="utf-8"):
++            if l.startswith("#") or not l.strip():
++                continue
++            p = l.rstrip("\n").split("\t")
++            out[(p[0], p[1])] = p[2] if len(p) > 2 else ""
++    return out
++
++
++def check(root, base_path=BASELINE, tag="RESPATH"):
++    rows = [r for r in scan(root) if r[0] == "MISSING"]
++    keys = {(r[1], r[3]) for r in rows}
++    base = load_baseline(base_path)
++    new = [r for r in rows if (r[1], r[3]) not in base]
++    todo = [k for k, v in base.items() if v.strip() in ("", "TODO")]
++    gone = [k for k in base if k not in keys]
++    for r in new:
++        print("%s RED new missing res:// path: %s:%d %s (restore the file, fix the path, or add a baseline row with the reason)" % (tag, r[1], r[2], r[3]))
++    for k in todo:
++        print("%s RED baseline row without a reason: %s %s" % (tag, k[0], k[1]))
++    for k in gone:
++        print("%s note: baseline row now resolved (file back or reference gone): %s %s" % (tag, k[0], k[1]))
++    print("%s %d missing (file, path) pairs in scope, %d in baseline, %d new, %d without reason, %d baseline rows resolved" % (
++        tag, len(keys), len(base), len(new), len(todo), len(gone)))
++    red = bool(new or todo)
++    print("%s RESULT %s" % (tag, "RED" if red else "GREEN"))
++    return 1 if red else 0
++
++
++def write_baseline(root):
++    rows = [r for r in scan(root) if r[0] == "MISSING"]
++    base = load_baseline()
++    seen = set()
++    with open(BASELINE, "w", encoding="utf-8", newline="\n") as fh:
++        fh.write("# RESPATH baseline (J4, 15 Dec 2026): literal res:// paths under fps/ client/ sim/ tests/ whose file is not in the tree.\n")
++        fh.write("# file<TAB>res_path<TAB>reason. A NEW missing path is RED (tools/v70/respath/respath.py check). This is the list; nothing was deleted.\n")
++        for r in sorted(rows, key=lambda r: (r[1], r[3])):
++            if (r[1], r[3]) in seen:
++                continue
++            seen.add((r[1], r[3]))
++            fh.write("%s\t%s\t%s\n" % (r[1], r[3], base.get((r[1], r[3]), "TODO")))
++    print("RESPATH baseline written: %d rows" % len(seen))
++
++
++def selftest():
++    bad = 0
++    with tempfile.TemporaryDirectory() as t:
++        os.makedirs(os.path.join(t, "fps", "a"))
++        os.makedirs(os.path.join(t, "tests", "b"))
++        subprocess.run(["git", "init", "-q", t], check=False)
++        open(os.path.join(t, ".gitignore"), "w").write("rig/\n")
++        open(os.path.join(t, "fps", "a", "here.gd"), "w").write("extends Node\n")
++        open(os.path.join(t, "tests", "b", "t.gd"), "w").write(
++            'const H := preload("res://fps/a/here.gd")\n'
++            'var x = load("res://fps/a/%s.tres" % "built")\n'
++            'var y = load("res://fps/a/" + "joined.tres")\n'
++            '# var z = preload("res://fps/a/commented_out.gd")\n'
++            'var r = load("res://rig/placeholder.glb")\n')
++        open(os.path.join(t, "tests", "b", "s.tscn"), "w").write(
++            '[ext_resource type="Script" path="res://fps/a/here.gd" id="1"]\n')
++        bp = os.path.join(t, "baseline.tsv")
++        open(bp, "w").write("# empty\n")
++        r0 = check(t, bp, "RESPATH-SELFTEST")
++        print("RESPATH SELFTEST clean tree (present, built, joined, commented, rig paths) -> %s (want GREEN)" % ("GREEN" if r0 == 0 else "RED"))
++        bad += r0 != 0
++        rig = [r for r in scan(t) if r[0] == "RIG"]
++        print("RESPATH SELFTEST rig path reported as RIG, not MISSING -> %s" % ("PASS" if len(rig) == 1 else "FAIL %r" % rig))
++        bad += len(rig) != 1
++        with open(os.path.join(t, "tests", "b", "t.gd"), "a") as fh:
++            fh.write('const GONE := preload("res://fps/a/planted_missing.gd")\n')
++        r1 = check(t, bp, "RESPATH-SELFTEST")
++        print("RESPATH SELFTEST planted missing preload -> %s (want RED)" % ("RED" if r1 == 1 else "GREEN"))
++        bad += r1 != 1
++        open(os.path.join(t, "tests", "b", "u.tscn"), "w").write(
++            '[ext_resource type="PackedScene" path="res://fps/a/planted_missing.tscn" id="2"]\n')
++        open(bp, "w").write("tests/b/t.gd\tres://fps/a/planted_missing.gd\tknown: selftest row\n")
++        r2 = check(t, bp, "RESPATH-SELFTEST")
++        print("RESPATH SELFTEST baselined preload + planted missing ext_resource -> %s (want RED)" % ("RED" if r2 == 1 else "GREEN"))
++        bad += r2 != 1
++        open(bp, "w").write("tests/b/t.gd\tres://fps/a/planted_missing.gd\tknown\ntests/b/u.tscn\tres://fps/a/planted_missing.tscn\tTODO\n")
++        r3 = check(t, bp, "RESPATH-SELFTEST")
++        print("RESPATH SELFTEST baseline row with TODO reason -> %s (want RED)" % ("RED" if r3 == 1 else "GREEN"))
++        bad += r3 != 1
++    print("RESPATH SELFTEST %s" % ("PASS" if bad == 0 else "FAIL %d" % bad))
++    return 1 if bad else 0
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("mode", choices=["report", "check", "baseline", "selftest"])
++    ap.add_argument("--root", default=".")
++    a = ap.parse_args()
++    if a.mode == "selftest":
++        return selftest()
++    if a.mode == "report":
++        for r in sorted(scan(a.root), key=lambda r: (r[0], r[1], r[2])):
++            print("\t".join(map(str, r)))
++        return 0
++    if a.mode == "baseline":
++        write_baseline(a.root)
++        return 0
++    return check(a.root)
++
++
++if __name__ == "__main__":
++    sys.exit(main())

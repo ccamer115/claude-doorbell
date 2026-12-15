@@ -1,0 +1,3055 @@
+diff --git a/data/v70/swread.json b/data/v70/swread.json
+new file mode 100644
+index 00000000..5054530f
+--- /dev/null
++++ b/data/v70/swread.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "REFILL 20 J2 + J6 SWREAD (swread_v70, Claude2 cloud, 15 Dec 2026). One switch reader (fps/v70/swread/swread.gd) for the fps/v70 copies; with this switch on, the net / save guard switches fail CLOSED (missing or corrupt data = the guard stays up) and read their env word and data file once. Off = every caller back to fail-open, read-every-call. DEFAULT ON. PLAY_SAFE: set REACH_SWREAD_V70=off. Gauge tests/v70swread/g_swread.gd (red: -- off). Fiction: a video game.",
++ "flags": {
++  "swread_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 61720907..70763217 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -8844,6 +8844,18 @@
+     "data/v70/seatrole.json"
+    ]
+   },
++  "swread_v70": {
++   "owner": "Claude2 (REFILL 20 J2 + J6, 15 Dec)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70swread/g_swread.gd",
++   "red": "tests/v70swread/g_swread.gd:10 | ## Red (-- off): swread_v70 off = the old fail-open, read-every-call readers: CLOSED and ONCE FAIL; SAME and EXPLICIT pass in both arms.",
++   "expires": 73,
++   "files": [
++    "data/v70/swread.json",
++    "fps/v70/swread/swread.gd"
++   ]
++  },
+   "tacflyer_v70": {
+    "owner": "Claude2 (CRV17C R9 i135)",
+    "born": 70,
+diff --git a/fps/v70/aidiff/aidiff.gd b/fps/v70/aidiff/aidiff.gd
+index 6cbbae10..449a3509 100644
+--- a/fps/v70/aidiff/aidiff.gd
++++ b/fps/v70/aidiff/aidiff.gd
+@@ -10,6 +10,7 @@
+ ## survival's difficulty, else "standard". The profile is worked out once per brain (cached on the brain), so the per-tick cost is a field read.
+ ## UNSC soldiers always get the neutral profile. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/aidiff.json"
+ const NEUTRAL := {"react_x": 1.0, "aim_x": 1.0, "burst_x": 1.0, "gap_x": 1.0, "suppress_s": 0.0, "gren_token_x": 1.0, "vet": false, "level": "off"}
+@@ -30,14 +31,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_AIDIFF_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("aidiff_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("aidiff_v70", PATH, false, false, "REACH_AIDIFF_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/aifiremove/aifiremove.gd b/fps/v70/aifiremove/aifiremove.gd
+index 279536bb..803184ea 100644
+--- a/fps/v70/aifiremove/aifiremove.gd
++++ b/fps/v70/aifiremove/aifiremove.gd
+@@ -9,6 +9,7 @@
+ ## later check (bound_v63, friend line, reaction, aim within 6 deg, range, bursts) still applies, and the moving aim penalty widens his spread.
+ ## Off: MOVE_COVER / SEARCH never fire, exactly as before. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/aifiremove.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -19,15 +20,8 @@ static var stats := {"move_fire_ok": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_AIFIREMOVE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("aifiremove_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("aifiremove_v70", PATH, false, false, "REACH_AIFIREMOVE_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/aipulse/aipulse.gd b/fps/v70/aipulse/aipulse.gd
+index 22e6aaa9..0754875c 100644
+--- a/fps/v70/aipulse/aipulse.gd
++++ b/fps/v70/aipulse/aipulse.gd
+@@ -9,6 +9,7 @@
+ ## and lull() in _due and _launch_queue. State lives on the director's meta "aipulse_v70". Env REACH_AIPULSE_V70=on|off wins (read once);
+ ## off: early_s() = 0 and lull() = false, the old clock exactly. Values: data/v70/aipulse.json. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/aipulse.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -27,14 +28,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_AIPULSE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("aipulse_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("aipulse_v70", PATH, false, false, "REACH_AIPULSE_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/aitells/aitells.gd b/fps/v70/aitells/aitells.gd
+index 6f825130..661d349a 100644
+--- a/fps/v70/aitells/aitells.gd
++++ b/fps/v70/aitells/aitells.gd
+@@ -8,6 +8,7 @@
+ ## ("grenade", "flank", "fallback"), and a leader-death berserk window for Elites. Env REACH_AITELLS_V70=on|off wins (read once);
+ ## off: no new barks, no key-bark change, gap x1. Values: data/v70/aitells.json. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/aitells.json"
+ const KEY := ["grenade", "flank"]
+@@ -27,14 +28,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_AITELLS_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("aitells_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("aitells_v70", PATH, false, false, "REACH_AITELLS_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/beaconfirst/beaconfirst.gd b/fps/v70/beaconfirst/beaconfirst.gd
+index b7fa52a3..145ea978 100644
+--- a/fps/v70/beaconfirst/beaconfirst.gd
++++ b/fps/v70/beaconfirst/beaconfirst.gd
+@@ -13,6 +13,7 @@
+ ## OFF = exactly the old code. Default ON in data/v70/beaconfirst.json (Claude1 ruling 13 Dec 16:56Z); env REACH_BEACONFIRST_V70=off wins.
+ ## Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/beaconfirst.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -30,14 +31,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_BEACONFIRST_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("beaconfirst_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("beaconfirst_v70", PATH, false, false, "REACH_BEACONFIRST_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/beaconpick/beaconpick.gd b/fps/v70/beaconpick/beaconpick.gd
+index 794d3e7f..f75745cd 100644
+--- a/fps/v70/beaconpick/beaconpick.gd
++++ b/fps/v70/beaconpick/beaconpick.gd
+@@ -12,6 +12,7 @@
+ ## ("type the host's code"), and keeps listening. A code typed in the lobby works exactly as before. One host = the same join, pick_ms later.
+ ## OFF = exactly the old code. Default ON in data/v70/beaconpick.json; env REACH_BEACONPICK_V70=off wins (PLAY_SAFE). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/beaconpick.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -30,14 +31,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_BEACONPICK_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("beaconpick_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("beaconpick_v70", PATH, false, false, "REACH_BEACONPICK_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/bisoncam/bisoncam.gd b/fps/v70/bisoncam/bisoncam.gd
+index 61a12b8d..4575ea54 100644
+--- a/fps/v70/bisoncam/bisoncam.gd
++++ b/fps/v70/bisoncam/bisoncam.gd
+@@ -12,6 +12,7 @@
+ ## On: tankcam_v67's row() serves values.rows.grizzly from data/v70/bisoncam.json, so the Bison gets the Bull's views. barrel_centre puts the barrel eye
+ ## between the twin muzzles (tankcam uses the first muzzle when off). Camera only. Env REACH_BISONCAM_V70=on|off wins; PLAY_SAFE sets off. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/bisoncam.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -29,14 +30,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_BISONCAM_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("bisoncam_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("bisoncam_v70", PATH, false, false, "REACH_BISONCAM_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/blastq/blastq.gd b/fps/v70/blastq/blastq.gd
+index 281ef25a..9388a960 100644
+--- a/fps/v70/blastq/blastq.gd
++++ b/fps/v70/blastq/blastq.gd
+@@ -10,6 +10,7 @@
+ ## the radius test. Rays (blastwall frac) were already only for soldiers inside the radius. On: squared distance first, the rest only inside the
+ ## radius; same soldiers, same order, same damage numbers (distance_to is still what the damage uses).
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/blastq.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -19,15 +20,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_BLASTQ_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("blastq_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("blastq_v70", PATH, false, false, "REACH_BLASTQ_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/camcast/camcast.gd b/fps/v70/camcast/camcast.gd
+index fa6a6179..a12dc461 100644
+--- a/fps/v70/camcast/camcast.gd
++++ b/fps/v70/camcast/camcast.gd
+@@ -12,6 +12,7 @@
+ ## the last answer. OFF = the old code (the director's only extra is the cast counter below). Default ON in data/v70/camcast.json (Claude1 ruling
+ ## 13 Dec 16:56Z); env REACH_CAMCAST_V70=off (PLAY_SAFE.bat) wins. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/camcast.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -34,14 +35,8 @@ static func value(key: String, dflt):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_CAMCAST_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("camcast_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("camcast_v70", PATH, false, false, "REACH_CAMCAST_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/chatrate/chatrate.gd b/fps/v70/chatrate/chatrate.gd
+index 795f6bf0..722f19ae 100644
+--- a/fps/v70/chatrate/chatrate.gd
++++ b/fps/v70/chatrate/chatrate.gd
+@@ -8,6 +8,7 @@
+ ## The host relays a joiner's T_CHAT_UP only within a per-joiner line bucket (rate_lines_s, bank_lines). Over it the line is dropped (not shown, not relayed) and counted; the sender gets one "slow down" line per notice_s.
+ ## data/v70/chatrate.json flags.chatrate_v70 (default ON); env REACH_CHATRATE_V70=on|off wins (read on every call; =off is the red, the old code exactly).
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/chatrate.json"
+ const NAME := "chatrate_v70"
+@@ -22,13 +23,8 @@ static func _data() -> Dictionary:
+ 	return _d
+ 
+ 
+-static func on() -> bool:
+-	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
+-	if env in ["on", "1", "true"]:
+-		return true
+-	if env in ["off", "0", "false"]:
+-		return false
+-	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++static func on() -> bool:   # J2 SWREAD (swread_v70): a net guard: env, then data, read once; missing or corrupt data = ON (off: the old every-call, fail-open read)
++	return SwReadV70.flag(NAME, PATH, true, true, "REACH_" + NAME.to_upper())
+ 
+ 
+ static func val(k: String, d: float) -> float:
+diff --git a/fps/v70/cmdbudget/cmdbudget.gd b/fps/v70/cmdbudget/cmdbudget.gd
+index 0d34caf3..33290fb7 100644
+--- a/fps/v70/cmdbudget/cmdbudget.gd
++++ b/fps/v70/cmdbudget/cmdbudget.gd
+@@ -14,6 +14,7 @@
+ ## OFF = exactly the old cap of 4. data/v70/cmdbudget.json flags.cmdbudget_v70 (default ON); env REACH_CMDBUDGET_V70=on|off wins (=off = red).
+ ## Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/cmdbudget.json"
+ const KEY := "cb_credit"
+@@ -34,14 +35,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_CMDBUDGET_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("cmdbudget_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("cmdbudget_v70", PATH, false, false, "REACH_CMDBUDGET_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/cmdtick/cmdtick.gd b/fps/v70/cmdtick/cmdtick.gd
+index e9e02d0e..7ee7643a 100644
+--- a/fps/v70/cmdtick/cmdtick.gd
++++ b/fps/v70/cmdtick/cmdtick.gd
+@@ -8,6 +8,7 @@
+ ## cmdbudget_v70 (CRV04 A2) funds each joiner's inputs by WALL time, so how many queued inputs the host runs in a tick depends on wall-clock jitter, not on the simulation (CRV-05 Determinism: cmdbudget.gd:57 'Wall time funds commands'). On: credit is earned per HOST PHYSICS TICK (Engine.get_physics_frames: 1 input per tick, same bank of bank_ticks, same cap of 4 a tick, same spend), so the same ticks with the same queue run the same inputs whatever the wall clock did. A host that falls behind still runs its catch-up ticks (each earns 1) and the bank still covers a late packet; a flooder is still held to one input per host tick.
+ ## Default ON in data/v70/cmdtick.json; env REACH_CMDTICK_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/cmdtick.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -18,15 +19,8 @@ static var stats := {"hits": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_CMDTICK_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("cmdtick_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("cmdtick_v70", PATH, false, false, "REACH_CMDTICK_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/dbmissilefx/dbmissilefx.gd b/fps/v70/dbmissilefx/dbmissilefx.gd
+index e906b584..a265f64a 100644
+--- a/fps/v70/dbmissilefx/dbmissilefx.gd
++++ b/fps/v70/dbmissilefx/dbmissilefx.gd
+@@ -17,6 +17,7 @@
+ ## Astra's real missile art still replaces this (gap G-V67-FLIGHT-DBMISSILE stays open).
+ ## Env REACH_DBMISSILEFX_V70=on|off wins; PLAY_SAFE sets off. Off = exactly the old model and free.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/dbmissilefx.json"
+ const TRAIL := "DbmTrail_v70"
+@@ -95,14 +96,8 @@ static func value(k: String, dflt = null):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_DBMISSILEFX_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("dbmissilefx_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("dbmissilefx_v70", PATH, false, false, "REACH_DBMISSILEFX_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/deadstop/deadstop.gd b/fps/v70/deadstop/deadstop.gd
+index d64eaa07..4b093cac 100644
+--- a/fps/v70/deadstop/deadstop.gd
++++ b/fps/v70/deadstop/deadstop.gd
+@@ -7,6 +7,7 @@
+ ## V70 DEADSTOP switch (CRV17 item 8; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
+ ## Env REACH_DEADSTOP_V70=on|off wins; otherwise data/v70/deadstop.json flags.deadstop_v70 (true). Read once. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/deadstop.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -16,15 +17,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_DEADSTOP_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("deadstop_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("deadstop_v70", PATH, false, false, "REACH_DEADSTOP_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/deathsnd/deathsnd.gd b/fps/v70/deathsnd/deathsnd.gd
+index 65605fcb..917bc0a8 100644
+--- a/fps/v70/deathsnd/deathsnd.gd
++++ b/fps/v70/deathsnd/deathsnd.gd
+@@ -12,6 +12,7 @@
+ ## ON:  audio.gd: no body event sounds while dead, and the stale flags are cleared;  feel_director.gd: no shield-hit / shield-down sound on a dead player.
+ ## OFF: as 3b73c817. Env REACH_DEATHSND_V70=on|off wins; otherwise data/v70/deathsnd.json flags.deathsnd_v70 (true). Read once.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/deathsnd.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -24,15 +25,8 @@ static var _last_dead_frame := -10
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_DEATHSND_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("deathsnd_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("deathsnd_v70", PATH, false, false, "REACH_DEATHSND_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/desfarall/desfarall.gd b/fps/v70/desfarall/desfarall.gd
+index 9c862db2..0c547d1f 100644
+--- a/fps/v70/desfarall/desfarall.gd
++++ b/fps/v70/desfarall/desfarall.gd
+@@ -13,6 +13,7 @@
+ ## even when a joiner stands next to him. On: on a LAN host, "far" means far from every player in the game (the host's player, every joiner's body,
+ ## every held body). Single player, joiners and the switch off: exactly as before.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/desfarall.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -22,15 +23,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_DESFARALL_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("desfarall_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("desfarall_v70", PATH, false, false, "REACH_DESFARALL_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/engoffsand/engoffsand.gd b/fps/v70/engoffsand/engoffsand.gd
+index 582c106e..7e273fad 100644
+--- a/fps/v70/engoffsand/engoffsand.gd
++++ b/fps/v70/engoffsand/engoffsand.gd
+@@ -11,6 +11,7 @@
+ ## foot). In the air (0 feet) nothing changes: the ring only fills on the ground. Off: engoff's own rule.
+ ## Env REACH_ENGOFFSAND_V70=on|off wins; PLAY_SAFE sets off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/engoffsand.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -32,14 +33,8 @@ static func value(k: String, dflt = null):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_ENGOFFSAND_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("engoffsand_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("engoffsand_v70", PATH, false, false, "REACH_ENGOFFSAND_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/fallguard/fallguard.gd b/fps/v70/fallguard/fallguard.gd
+index 337bac86..44515191 100644
+--- a/fps/v70/fallguard/fallguard.gd
++++ b/fps/v70/fallguard/fallguard.gd
+@@ -14,6 +14,7 @@
+ ## (hangar maps), the old 45 m spawn line holds. A non-finite transform is reset either way.
+ ## Env REACH_FALLGUARD_V70=on|off wins, then data/v70/fallguard.json; PLAY_SAFE sets off. Gauge tests/v70fallguard/g_fallguard.gd.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/fallguard.json"
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+@@ -35,14 +36,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_FALLGUARD_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("fallguard_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("fallguard_v70", PATH, false, false, "REACH_FALLGUARD_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/fixedgun/fixedgun.gd b/fps/v70/fixedgun/fixedgun.gd
+index e95fed89..5c7ed2ee 100644
+--- a/fps/v70/fixedgun/fixedgun.gd
++++ b/fps/v70/fixedgun/fixedgun.gd
+@@ -16,6 +16,7 @@
+ ## OFF = exactly the old Runner (_process steps and lands). Default ON in data/v70/fixedgun.json; env REACH_FIXEDGUN_V70=on|off wins
+ ## (PLAY_SAFE: off). Gauge tests/v70fixedgun/g_fixedgun.gd (red: -- off).
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/fixedgun.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -25,15 +26,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_FIXEDGUN_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("fixedgun_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("fixedgun_v70", PATH, false, false, "REACH_FIXEDGUN_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/flyinflags/flyinflags.gd b/fps/v70/flyinflags/flyinflags.gd
+index a133b340..84170aeb 100644
+--- a/fps/v70/flyinflags/flyinflags.gd
++++ b/fps/v70/flyinflags/flyinflags.gd
+@@ -11,6 +11,7 @@
+ ## On: the fly-in put-back turns flyin_v69 off and reset() clears every name its put-back set; the drop-in reset() clears dropstall_v67 too.
+ ## Default ON in data/v70/flyinflags.json; env REACH_FLYINFLAGS_V70=off wins (= the old copy-paste behaviour). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/flyinflags.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -19,13 +20,6 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_FLYINFLAGS_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("flyinflags_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("flyinflags_v70", PATH, false, false, "REACH_FLYINFLAGS_V70") else 0
+ 	return _v == 1
+diff --git a/fps/v70/fogdark/fogdark.gd b/fps/v70/fogdark/fogdark.gd
+index 6bd48b95..40e84eb3 100644
+--- a/fps/v70/fogdark/fogdark.gd
++++ b/fps/v70/fogdark/fogdark.gd
+@@ -10,6 +10,7 @@
+ ## become the biggest one; at most max_n, biggest first) and handed to the terrain shader, which darkens ground outside all of them by dim (soft edge).
+ ## Env REACH_FOGDARK_V70=on|off wins over data/v70/fogdark.json. Gauge tests/v70fogdark/fogdark.gd; red = REACH_FOGDARK_V70=off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/fogdark.json"
+ static var override := -1
+@@ -32,14 +33,8 @@ static func val(k: String, dflt: float) -> float:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_FOGDARK_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("fogdark_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("fogdark_v70", PATH, false, false, "REACH_FOGDARK_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/friendline/friendline.gd b/fps/v70/friendline/friendline.gd
+index 865fceb8..e9a9a976 100644
+--- a/fps/v70/friendline/friendline.gd
++++ b/fps/v70/friendline/friendline.gd
+@@ -11,6 +11,7 @@
+ ## player gets (0.75 m round the line, between muzzle and aim point). Host only; a joiner's own game has no AI brains for this.
+ ## OFF = exactly the old answer. Default ON in data/v70/friendline.json; env REACH_FRIENDLINE_V70=on|off wins (PLAY_SAFE). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/friendline.json"
+ const Boot := preload("res://fps/v67/net/boot.gd")
+@@ -22,15 +23,8 @@ static var stats := {"checks": 0, "held": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_FRIENDLINE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("friendline_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("friendline_v70", PATH, false, false, "REACH_FRIENDLINE_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/friendpack/friendpack.gd b/fps/v70/friendpack/friendpack.gd
+index 4513a107..bf68c1ce 100644
+--- a/fps/v70/friendpack/friendpack.gd
++++ b/fps/v70/friendpack/friendpack.gd
+@@ -14,6 +14,7 @@
+ ##     sidecar = mounted (no-replace still holds) with a warning, so an older friend folder keeps working.
+ ## OFF = exactly the old mount. Default ON in data/v70/friendpack.json; env REACH_FRIENDPACK_V70=off wins. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/friendpack.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -33,14 +34,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_FRIENDPACK_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool(_data().get("flags", {}).get("friendpack_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("friendpack_v70", PATH, false, false, "REACH_FRIENDPACK_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/friendreact/friendreact.gd b/fps/v70/friendreact/friendreact.gd
+index 044c7dee..3bd14113 100644
+--- a/fps/v70/friendreact/friendreact.gd
++++ b/fps/v70/friendreact/friendreact.gd
+@@ -11,6 +11,7 @@
+ ## re-score their target now (target.gd's tn63), so they turn toward the fire. Once per every_s per soldier. Beliefs only: no rays, no moves.
+ ## Env REACH_FRIENDREACT_V70=on|off wins over data/v70/friendreact.json. Gauge tests/v70friendreact/friendreact.gd; red = REACH_FRIENDREACT_V70=off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/friendreact.json"
+ static var override := -1
+@@ -33,14 +34,8 @@ static func val(k: String, dflt):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_FRIENDREACT_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("friendreact_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("friendreact_v70", PATH, false, false, "REACH_FRIENDREACT_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/frozenfix/frozenfix.gd b/fps/v70/frozenfix/frozenfix.gd
+index 2a3a246c..9494675a 100644
+--- a/fps/v70/frozenfix/frozenfix.gd
++++ b/fps/v70/frozenfix/frozenfix.gd
+@@ -12,6 +12,7 @@
+ ## and he hangs there for good. f0fd2fe2 (holding_floor) only fixed the drop-in hold; A1 (remotewatch_v70) only fixed missing tiles far from the
+ ## host. On: when the short ray misses, a second ray goes down to values.long_drop_m (3,000 m) and the body is put on what it hits.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/frozenfix.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -21,15 +22,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_FROZENFIX_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("frozenfix_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("frozenfix_v70", PATH, false, false, "REACH_FROZENFIX_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/hawkfix/hawkfix.gd b/fps/v70/hawkfix/hawkfix.gd
+index 264a9144..9d9615c9 100644
+--- a/fps/v70/hawkfix/hawkfix.gd
++++ b/fps/v70/hawkfix/hawkfix.gd
+@@ -17,6 +17,7 @@
+ ##     Nothing is immune: a craft that really flies or falls into the ground still takes the full hit. Off: the asked-for closing (as before).
+ ## Env REACH_HAWKFIX_V70=on|off wins; PLAY_SAFE sets off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/hawkfix.json"
+ const META := "hitreal_v70"
+@@ -40,14 +41,8 @@ static func value(k: String, dflt = null):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_HAWKFIX_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("hawkfix_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("hawkfix_v70", PATH, false, false, "REACH_HAWKFIX_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/hawkfloat/hawkfloat.gd b/fps/v70/hawkfloat/hawkfloat.gd
+index 7138de0f..e0f4be84 100644
+--- a/fps/v70/hawkfloat/hawkfloat.gd
++++ b/fps/v70/hawkfloat/hawkfloat.gd
+@@ -25,6 +25,7 @@
+ ##              hull (one merged mesh = 1 draw) brighten with the pulse, plus one shadowless blue omni under the belly. They fade out in flight.
+ ## Off (env REACH_HAWKFLOAT_V70=off, PLAY_SAFE): every hook returns at once: feet boxes and gear points as before, no lights, no pulse.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/hawkfloat.json"
+ const META := "hawkfloat_v70"
+@@ -52,14 +53,8 @@ static func value(k: String, dflt = null):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_HAWKFLOAT_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("hawkfloat_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("hawkfloat_v70", PATH, false, false, "REACH_HAWKFLOAT_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/heatmap/heatmap.gd b/fps/v70/heatmap/heatmap.gd
+index a0a8df09..26f3d39b 100644
+--- a/fps/v70/heatmap/heatmap.gd
++++ b/fps/v70/heatmap/heatmap.gd
+@@ -11,6 +11,7 @@
+ ## goes to the terrain shader as a grid x grid R8 texture (count / full_n), tinting the ground toward the enemy colour. Book = the map's heat_book.
+ ## Env REACH_HEATMAP_V70=on|off wins over data/v70/heatmap.json. Gauge tests/v70heatmap/heatmap.gd; red = REACH_HEATMAP_V70=off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/heatmap.json"
+ const HALF := 6000.0
+@@ -34,14 +35,8 @@ static func val(k: String, dflt: float) -> float:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_HEATMAP_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("heatmap_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("heatmap_v70", PATH, false, false, "REACH_HEATMAP_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/heldtoken/heldtoken.gd b/fps/v70/heldtoken/heldtoken.gd
+index 33c65796..e92a6330 100644
+--- a/fps/v70/heldtoken/heldtoken.gd
++++ b/fps/v70/heldtoken/heldtoken.gd
+@@ -14,6 +14,7 @@
+ ## A HELLO without a token (switch off on that joiner) has token "": it matches only a held body that was also held with "" (the old name rule).
+ ## OFF = exactly the old code (every hook is `if HeldToken.on():`). Default ON in data/v70/heldtoken.json; env REACH_HELDTOKEN_V70=off wins. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/heldtoken.json"
+ const TOKEN_FILE := "user://net_token_v70.txt"
+@@ -25,15 +26,8 @@ static var _tok := ""
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_HELDTOKEN_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("heldtoken_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, env, then data; J2: a guard, so missing or corrupt data = ON
++		_v = 1 if SwReadV70.flag("heldtoken_v70", PATH, true, false, "REACH_HELDTOKEN_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/heli2once/heli2once.gd b/fps/v70/heli2once/heli2once.gd
+index ee148fb9..2e528ae3 100644
+--- a/fps/v70/heli2once/heli2once.gd
++++ b/fps/v70/heli2once/heli2once.gd
+@@ -7,6 +7,7 @@
+ ## V70 HELI2ONCE switch (CRV17 item 6; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
+ ## Env REACH_HELI2ONCE_V70=on|off wins; otherwise data/v70/heli2once.json flags.heli2once_v70 (true). Read once. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/heli2once.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -16,15 +17,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_HELI2ONCE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("heli2once_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("heli2once_v70", PATH, false, false, "REACH_HELI2ONCE_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/hitbudget/hitbudget.gd b/fps/v70/hitbudget/hitbudget.gd
+index a08baaef..9e785807 100644
+--- a/fps/v70/hitbudget/hitbudget.gd
++++ b/fps/v70/hitbudget/hitbudget.gd
+@@ -1,13 +1,14 @@
+ # V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
+ # what: CRV17C EE1 hitbudget_v70: P5 row 5 "forged soldier hits" (150 a claim x 24/s = 3,600 dmg/s, code read). Fiction: a video game.
+ # switch: hitbudget_v70 = ON (data/v70/hitbudget.json)
+-# test: tests/v70ee1, tests/v70ff1
++# test: tests/v70ee1, tests/v70ff1, tests/v70swread
+ # PLAY_SAFE: REACH_HITBUDGET_V70=off
+ # job: CRV17C
+ ## CRV17C EE1 hitbudget_v70: P5 row 5 "forged soldier hits" (150 a claim x 24/s = 3,600 dmg/s, code read). Fiction: a video game.
+ ## A joiner's T_HIT on a soldier pays from a per-joiner damage bucket (base damage before the part multiplier, as the claim carries it). Legit: assault rifle 12 / 0.115 s = 104/s, chaingun ~154/s; rate 300, bank 450.
+ ## data/v70/hitbudget.json flags.hitbudget_v70 (default ON); env REACH_HITBUDGET_V70=on|off wins (read on every call; =off is the red, the old code exactly).
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/hitbudget.json"
+ const NAME := "hitbudget_v70"
+@@ -22,13 +23,8 @@ static func _data() -> Dictionary:
+ 	return _d
+ 
+ 
+-static func on() -> bool:
+-	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
+-	if env in ["on", "1", "true"]:
+-		return true
+-	if env in ["off", "0", "false"]:
+-		return false
+-	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++static func on() -> bool:   # J2 SWREAD (swread_v70): a net guard: env, then data, read once; missing or corrupt data = ON (off: the old every-call, fail-open read)
++	return SwReadV70.flag(NAME, PATH, true, true, "REACH_" + NAME.to_upper())
+ 
+ 
+ static func val(k: String, d: float) -> float:
+diff --git a/fps/v70/holdwalk/holdwalk.gd b/fps/v70/holdwalk/holdwalk.gd
+index b4935313..eb9e105c 100644
+--- a/fps/v70/holdwalk/holdwalk.gd
++++ b/fps/v70/holdwalk/holdwalk.gd
+@@ -14,6 +14,7 @@
+ ## it was held at (the floor under it is up in the sky: NETFIX2's km fall); survremote counts such a walking body as a target. The hold itself,
+ ## its unfreeze ray and FROZENFIX are unchanged. Env REACH_HOLDWALK_V70=on|off wins; else data/v70/holdwalk.json flags.holdwalk_v70.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/holdwalk.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -23,15 +24,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_HOLDWALK_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("holdwalk_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("holdwalk_v70", PATH, false, false, "REACH_HOLDWALK_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/hostlost/hostlost.gd b/fps/v70/hostlost/hostlost.gd
+index f6a31f64..193e7088 100644
+--- a/fps/v70/hostlost/hostlost.gd
++++ b/fps/v70/hostlost/hostlost.gd
+@@ -11,6 +11,7 @@
+ ## frees the mouse, and says it in the chat corner too. Joiners only (a host's own failures keep the old path). OFF = exactly the old handler.
+ ## Default ON in data/v70/hostlost.json; env REACH_HOSTLOST_V70=on|off wins (PLAY_SAFE). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/hostlost.json"
+ static var override := -1
+@@ -21,15 +22,8 @@ static var stats := {"shown": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_HOSTLOST_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("hostlost_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("hostlost_v70", PATH, false, false, "REACH_HOSTLOST_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/hovernoboost/hovernoboost.gd b/fps/v70/hovernoboost/hovernoboost.gd
+index 86c86c4a..dd7d8637 100644
+--- a/fps/v70/hovernoboost/hovernoboost.gd
++++ b/fps/v70/hovernoboost/hovernoboost.gd
+@@ -11,6 +11,7 @@
+ ## Env REACH_HOVERNOBOOST_V70=on|off wins; otherwise data/v70/hovernoboost.json flags.hovernoboost_v70 (true: ON in data since 13 Dec, Costa's ruling 19:48Z; the Monday diff first shipped it OFF).
+ ## Env REACH_HOVERNOBOOST_V70_REAR=keep|remove wins over values.rear_engines_shift for every craft (gauges only). Read once. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/hovernoboost.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -28,14 +29,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_HOVERNOBOOST_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("hovernoboost_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("hovernoboost_v70", PATH, false, false, "REACH_HOVERNOBOOST_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/hudcache/hudcache.gd b/fps/v70/hudcache/hudcache.gd
+index 0088e811..3305b9d7 100644
+--- a/fps/v70/hudcache/hudcache.gd
++++ b/fps/v70/hudcache/hudcache.gd
+@@ -11,6 +11,7 @@
+ ## the range ray runs at values.range_hz (20/s: the reticle turns red within 50 ms; the result is held between checks).
+ ## Default ON in data/v70/hudcache.json; env REACH_HUDCACHE_V70=off wins (= every frame, as before). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/hudcache.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -31,14 +32,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_HUDCACHE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool(_data().get("flags", {}).get("hudcache_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("hudcache_v70", PATH, false, false, "REACH_HUDCACHE_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/hudpolish/hudpolish.gd b/fps/v70/hudpolish/hudpolish.gd
+index 631125ac..8e8e2513 100644
+--- a/fps/v70/hudpolish/hudpolish.gd
++++ b/fps/v70/hudpolish/hudpolish.gd
+@@ -8,6 +8,7 @@
+ ## (see data/v70/hudpolish.json). Every helper returns the old value exactly when off. Env REACH_HUDPOLISH_V70=on|off wins (read once), else data.
+ ## Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/hudpolish.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -25,14 +26,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_HUDPOLISH_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("hudpolish_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("hudpolish_v70", PATH, false, false, "REACH_HUDPOLISH_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/hurtswing/hurtswing.gd b/fps/v70/hurtswing/hurtswing.gd
+index 30588ec7..9634556d 100644
+--- a/fps/v70/hurtswing/hurtswing.gd
++++ b/fps/v70/hurtswing/hurtswing.gd
+@@ -11,6 +11,7 @@
+ ## within nudge_m get their next re-score pulled to within nudge_s (staggered by id). No rays, no new moves: the normal pick (margin, cap, hold) decides.
+ ## Env REACH_HURTSWING_V70=on|off wins over data/v70/hurtswing.json. Gauge tests/v70hurtswing/hurtswing.gd; red = REACH_HURTSWING_V70=off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/hurtswing.json"
+ static var override := -1
+@@ -33,14 +34,8 @@ static func val(k: String, dflt: float) -> float:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_HURTSWING_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("hurtswing_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("hurtswing_v70", PATH, false, false, "REACH_HURTSWING_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/inputflood/inputflood.gd b/fps/v70/inputflood/inputflood.gd
+index bb8dd3f9..d50bd75c 100644
+--- a/fps/v70/inputflood/inputflood.gd
++++ b/fps/v70/inputflood/inputflood.gd
+@@ -8,6 +8,7 @@
+ ## A joiner sends one T_INPUT per tick (60/s, up to 32 records each, mostly resent copies). On: T_INPUT packets from one joiner draw from a packet bucket (rate_pkts_s, bank_pkts); over it the packet is dropped before its records are read. The queue is also cut to 12 right where records are added (the old cut ran only on the host tick, so a flood grew the queue for a whole frame).
+ ## data/v70/inputflood.json flags.inputflood_v70 (default ON); env REACH_INPUTFLOOD_V70=on|off wins (read on every call; =off is the red, the old code exactly).
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/inputflood.json"
+ const NAME := "inputflood_v70"
+@@ -22,13 +23,8 @@ static func _data() -> Dictionary:
+ 	return _d
+ 
+ 
+-static func on() -> bool:
+-	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
+-	if env in ["on", "1", "true"]:
+-		return true
+-	if env in ["off", "0", "false"]:
+-		return false
+-	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++static func on() -> bool:   # J2 SWREAD (swread_v70): a net guard: env, then data, read once; missing or corrupt data = ON (off: the old every-call, fail-open read)
++	return SwReadV70.flag(NAME, PATH, true, true, "REACH_" + NAME.to_upper())
+ 
+ 
+ static func val(k: String, d: float) -> float:
+diff --git a/fps/v70/joinhit/joinhit.gd b/fps/v70/joinhit/joinhit.gd
+index 9f3a26d4..a9be96ca 100644
+--- a/fps/v70/joinhit/joinhit.gd
++++ b/fps/v70/joinhit/joinhit.gd
+@@ -10,6 +10,7 @@
+ ## Before: they rode the joiner's LAST RIFLE ROUND, so the host refused them ("not from the body", "target not there", "damage") and the hits
+ ## played on the joiner's screen only. Off: the old rifle-round path, to the bit. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ # U5 named constants (values unchanged), used by check():
+ const CHEST_UP_M := 1.1      ## a soldier's chest: this far above his position (as soldier.chest_pos)
+@@ -41,13 +42,8 @@ static func _data() -> Dictionary:
+ 	return _d
+ 
+ 
+-static func on() -> bool:
+-	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
+-	if env in ["on", "1", "true"]:
+-		return true
+-	if env in ["off", "0", "false"]:
+-		return false
+-	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++static func on() -> bool:   # J2 SWREAD (swread_v70): a net guard: env, then data, read once; missing or corrupt data = ON (off: the old every-call, fail-open read)
++	return SwReadV70.flag(NAME, PATH, true, true, "REACH_" + NAME.to_upper())
+ 
+ 
+ static func _sdata() -> Dictionary:
+@@ -61,12 +57,7 @@ static func _sdata() -> Dictionary:
+ static func splash_on() -> bool:
+ 	if not on():
+ 		return false
+-	var env := OS.get_environment("REACH_SPLASHHIT_V70").strip_edges().to_lower()
+-	if env in ["on", "1", "true"]:
+-		return true
+-	if env in ["off", "0", "false"]:
+-		return false
+-	return bool((_sdata().get("flags", {}) as Dictionary).get("splashhit_v70", false))
++	return SwReadV70.flag("splashhit_v70", SPATH, true, true, "REACH_SPLASHHIT_V70")   # J2 SWREAD (swread_v70): guard, read once, fails CLOSED
+ 
+ 
+ ## SPLASHHIT joiner: a vehicle burst's splash loop is about to call player_hit for the soldiers in it (vehicle_v58, hog_v58, vulguns).
+diff --git a/fps/v70/lanbind/lanbind.gd b/fps/v70/lanbind/lanbind.gd
+index e3aa642a..db26df3f 100644
+--- a/fps/v70/lanbind/lanbind.gd
++++ b/fps/v70/lanbind/lanbind.gd
+@@ -17,6 +17,7 @@
+ ## (=off = red, PLAY_SAFE.bat). Gauge-only control: REACH_LANBIND_TESTPUBLIC=<ip> makes the host treat that one address as public.
+ ## Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/lanbind.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -39,14 +40,8 @@ static func value(key: String, dflt):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_LANBIND_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("lanbind_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, env, then data; J2: a guard, so missing or corrupt data = ON
++		_v = 1 if SwReadV70.flag("lanbind_v70", PATH, true, false, "REACH_LANBIND_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/lancetick/lancetick.gd b/fps/v70/lancetick/lancetick.gd
+index 4d52812d..71d6e705 100644
+--- a/fps/v70/lancetick/lancetick.gd
++++ b/fps/v70/lancetick/lancetick.gd
+@@ -7,6 +7,7 @@
+ ## V70 LANCETICK switch (CRV17 item 9; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
+ ## Env REACH_LANCETICK_V70=on|off wins; otherwise data/v70/lancetick.json flags.lancetick_v70 (true). Read once. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/lancetick.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -16,15 +17,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_LANCETICK_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("lancetick_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("lancetick_v70", PATH, false, false, "REACH_LANCETICK_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/logkeep/logkeep.gd b/fps/v70/logkeep/logkeep.gd
+index 9ec60e0e..b12c182f 100644
+--- a/fps/v70/logkeep/logkeep.gd
++++ b/fps/v70/logkeep/logkeep.gd
+@@ -8,6 +8,7 @@
+ ## The flight recorder opened its heartbeat log in WRITE mode at every start, so the previous run's log (the one that matters after a crash: died_last_run=true) was wiped before anyone could read it (CRV-05 Logging, fps3drec.gd:120 / recorder.gd:149). On: before the open, the old log is moved to <name>.prev.<ext> (one generation; the older .prev is replaced). The crash JSON already gets its own file per crash and is not touched.
+ ## Default ON in data/v70/logkeep.json; env REACH_LOGKEEP_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/logkeep.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -18,15 +19,8 @@ static var stats := {"hits": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_LOGKEEP_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("logkeep_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("logkeep_v70", PATH, false, false, "REACH_LOGKEEP_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/mergecap/mergecap.gd b/fps/v70/mergecap/mergecap.gd
+index 1d97a58d..0fa14a7d 100644
+--- a/fps/v70/mergecap/mergecap.gd
++++ b/fps/v70/mergecap/mergecap.gd
+@@ -11,6 +11,7 @@
+ ## walkers' captures were not, so a wave of new types (or several near walkers) could stack many captures into one frame. On: at most
+ ## values.merges_per_frame captures a frame across all three paths; a soldier refused this frame draws himself and is tried again next frame.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/mergecap.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -20,15 +21,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_MERGECAP_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("mergecap_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("mergecap_v70", PATH, false, false, "REACH_MERGECAP_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/moralebreak/moralebreak.gd b/fps/v70/moralebreak/moralebreak.gd
+index 5b02eef5..285a80d3 100644
+--- a/fps/v70/moralebreak/moralebreak.gd
++++ b/fps/v70/moralebreak/moralebreak.gd
+@@ -12,6 +12,7 @@
+ ## squad.tick's first line rallies it to the state it had (and its old fallback_t, so the half-strength fallback can still come). Once per cooldown_s.
+ ## Env REACH_MORALEBREAK_V70=on|off wins over data/v70/moralebreak.json. Gauge tests/v70moralebreak/moralebreak.gd; red = REACH_MORALEBREAK_V70=off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/moralebreak.json"
+ static var override := -1
+@@ -34,14 +35,8 @@ static func val(k: String, dflt):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_MORALEBREAK_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("moralebreak_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("moralebreak_v70", PATH, false, false, "REACH_MORALEBREAK_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/mothfx/mothfx.gd b/fps/v70/mothfx/mothfx.gd
+index 92d98834..746a04bd 100644
+--- a/fps/v70/mothfx/mothfx.gd
++++ b/fps/v70/mothfx/mothfx.gd
+@@ -11,6 +11,7 @@
+ ## Cost: one dictionary lookup per engine per frame; the plume itself gets smaller (less additive overdraw), never bigger.
+ ## Env REACH_MOTHFX_V70=on|off wins; PLAY_SAFE sets off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/mothfx.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -28,14 +29,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_MOTHFX_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("mothfx_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("mothfx_v70", PATH, false, false, "REACH_MOTHFX_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/navbakesafe/navbakesafe.gd b/fps/v70/navbakesafe/navbakesafe.gd
+index bb11bfb2..4b80fac9 100644
+--- a/fps/v70/navbakesafe/navbakesafe.gd
++++ b/fps/v70/navbakesafe/navbakesafe.gd
+@@ -11,6 +11,7 @@
+ ## else the file counts as unreadable (rebuilt and saved again, as for any bad file). OFF = exactly the old read.
+ ## Default ON in data/v70/navbakesafe.json; env REACH_NAVBAKESAFE_V70=off wins. Navbake itself is off in every shipped bat (REACH_NAVBAKE_V67 unset). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/navbakesafe.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -20,13 +21,6 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_NAVBAKESAFE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("navbakesafe_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, env, then data; J2: a guard, so missing or corrupt data = ON
++		_v = 1 if SwReadV70.flag("navbakesafe_v70", PATH, true, false, "REACH_NAVBAKESAFE_V70") else 0
+ 	return _v == 1
+diff --git a/fps/v70/nearmiss/nearmiss.gd b/fps/v70/nearmiss/nearmiss.gd
+index 0c225eee..b1898195 100644
+--- a/fps/v70/nearmiss/nearmiss.gd
++++ b/fps/v70/nearmiss/nearmiss.gd
+@@ -11,6 +11,7 @@
+ ## per cap_s per soldier) and books a belief of the shooter at his muzzle (no line of sight claimed). friendreact_v70 hears it too (squadmates).
+ ## Env REACH_NEARMISS_V70=on|off wins over data/v70/nearmiss.json. Gauge tests/v70nearmiss/nearmiss.gd; red = REACH_NEARMISS_V70=off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/nearmiss.json"
+ const FriendReactV70 := preload("res://fps/v70/friendreact/friendreact.gd")
+@@ -36,14 +37,8 @@ static func val(k: String, dflt):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_NEARMISS_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("nearmiss_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("nearmiss_v70", PATH, false, false, "REACH_NEARMISS_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/netauth2/netauth2.gd b/fps/v70/netauth2/netauth2.gd
+index 2b95dfb5..c3b968ab 100644
+--- a/fps/v70/netauth2/netauth2.gd
++++ b/fps/v70/netauth2/netauth2.gd
+@@ -21,6 +21,7 @@
+ ##                    Marines (squad net_marines_<peer>, marinelan meta = peer); every other squad is the host's. Squad orders, VBOARD (the
+ ##                    squad named) and VDRIVE/VDRIVEQ/VDISMOUNT (every crew member of that vehicle) are refused otherwise. REQBUY is not a squad order.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/netauth2.json"
+ static var _d = null
+@@ -36,13 +37,8 @@ static func _data() -> Dictionary:
+ 	return _d
+ 
+ 
+-static func sw(name: String) -> bool:
+-	var env := OS.get_environment("REACH_" + name.to_upper()).strip_edges().to_lower()
+-	if env in ["on", "1", "true"]:
+-		return true
+-	if env in ["off", "0", "false"]:
+-		return false
+-	return bool((_data().get("flags", {}) as Dictionary).get(name, false))
++static func sw(name: String) -> bool:   # J2 SWREAD (swread_v70): each net guard: env, then data, read once; missing or corrupt data = ON (off: every-call, fail-open)
++	return SwReadV70.flag(name, PATH, true, true, "REACH_" + name.to_upper())
+ 
+ 
+ static func val(k: String, d: float) -> float:
+diff --git a/fps/v70/netcap/netcap.gd b/fps/v70/netcap/netcap.gd
+index d43cbad4..d073e68d 100644
+--- a/fps/v70/netcap/netcap.gd
++++ b/fps/v70/netcap/netcap.gd
+@@ -16,6 +16,7 @@
+ ## OFF = exactly the old code (every hook is `if NetCap.on():`). Default ON in data/v70/netcap.json; env REACH_NETCAP_V70=on|off wins (PLAY_SAFE).
+ ## Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/netcap.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -35,14 +36,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_NETCAP_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("netcap_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("netcap_v70", PATH, false, false, "REACH_NETCAP_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/netred2/netred2.gd b/fps/v70/netred2/netred2.gd
+index c96250de..70919e3c 100644
+--- a/fps/v70/netred2/netred2.gd
++++ b/fps/v70/netred2/netred2.gd
+@@ -19,6 +19,7 @@
+ ##   buycap_v70     lanveh REQBUY: a joiner's seat may have at most buy_live_max (6) live (not wrecked) pad vehicles out. Before: a forged REQBUY
+ ##                  stream (paid, but seats start at 100,000) spawned a vehicle per order (orderrate bank 16, 8/s) until no spot was left.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/netred2.json"
+ static var _d = null
+@@ -35,13 +36,8 @@ static func _data() -> Dictionary:
+ 	return _d
+ 
+ 
+-static func sw(name: String) -> bool:
+-	var env := OS.get_environment("REACH_" + name.to_upper()).strip_edges().to_lower()
+-	if env in ["on", "1", "true"]:
+-		return true
+-	if env in ["off", "0", "false"]:
+-		return false
+-	return bool((_data().get("flags", {}) as Dictionary).get(name, false))
++static func sw(name: String) -> bool:   # J2 SWREAD (swread_v70): each net guard: env, then data, read once; missing or corrupt data = ON (off: every-call, fail-open)
++	return SwReadV70.flag(name, PATH, true, true, "REACH_" + name.to_upper())
+ 
+ 
+ static func val(k: String, d: float) -> float:
+diff --git a/fps/v70/packsign/packsign.gd b/fps/v70/packsign/packsign.gd
+index be97e407..2f363497 100644
+--- a/fps/v70/packsign/packsign.gd
++++ b/fps/v70/packsign/packsign.gd
+@@ -17,6 +17,7 @@
+ ## would refuse the PC's own bundle; PC row PACKSIGN-CUT Mon 15 Dec, see data _note_off);
+ ## env REACH_PACKSIGN_V70=off wins. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/packsign.json"
+ const PIN := "res://data/v70/rawpin.json"
+@@ -35,14 +36,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_PACKSIGN_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool(_data().get("flags", {}).get("packsign_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, env, then data; J2: a guard, so missing or corrupt data = ON
++		_v = 1 if SwReadV70.flag("packsign_v70", PATH, true, false, "REACH_PACKSIGN_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/padspawn/padspawn.gd b/fps/v70/padspawn/padspawn.gd
+index 21f2abe2..a195febe 100644
+--- a/fps/v70/padspawn/padspawn.gd
++++ b/fps/v70/padspawn/padspawn.gd
+@@ -18,6 +18,7 @@
+ ##   name_of(): the Bastion's HULL reads "the Bastion" in the refusal text.
+ ## Env REACH_PADSPAWN_V70=on|off wins; PLAY_SAFE sets off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/padspawn.json"
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+@@ -41,14 +42,8 @@ static func value(k: String, dflt = null):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_PADSPAWN_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("padspawn_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("padspawn_v70", PATH, false, false, "REACH_PADSPAWN_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/pointsfresh/pointsfresh.gd b/fps/v70/pointsfresh/pointsfresh.gd
+index 8872352a..79e91294 100644
+--- a/fps/v70/pointsfresh/pointsfresh.gd
++++ b/fps/v70/pointsfresh/pointsfresh.gd
+@@ -14,6 +14,7 @@
+ ## (zones are registered later in the same _ready anyway). Default ON in data/v70/pointsfresh.json; env REACH_POINTSFRESH_V70=on|off wins
+ ## (PLAY_SAFE: off). Off = exactly the old code (the book carries on).
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/pointsfresh.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -24,15 +25,8 @@ static var stats := {"resets": 0, "kept_merged": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_POINTSFRESH_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("pointsfresh_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("pointsfresh_v70", PATH, false, false, "REACH_POINTSFRESH_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/poseskip/poseskip.gd b/fps/v70/poseskip/poseskip.gd
+index 33b1a340..6fce8330 100644
+--- a/fps/v70/poseskip/poseskip.gd
++++ b/fps/v70/poseskip/poseskip.gd
+@@ -12,6 +12,7 @@
+ ## the rig's last pose (a soldier standing, crouched in cover, waiting), the joints already hold that pose and the writes are skipped. Exact:
+ ## the boxes are bit-for-bit where the full pose would put them (gauge EXACT). Off with a bench override (Motion.override) or after copy_drawn.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/poseskip.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -22,15 +23,8 @@ static var control_drop_look := false   ## gauge red only: the key forgets look_
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_POSESKIP_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("poseskip_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("poseskip_v70", PATH, false, false, "REACH_POSESKIP_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/preloadfail/preloadfail.gd b/fps/v70/preloadfail/preloadfail.gd
+index eb55b2c6..317c08d3 100644
+--- a/fps/v70/preloadfail/preloadfail.gd
++++ b/fps/v70/preloadfail/preloadfail.gd
+@@ -8,6 +8,7 @@
+ ## The desert preload counted a failed load (a worker-thread load that came back FAILED, a script that did not load, a request that was refused) as finished work and never said which path: the loading screen could lift with real assets missing and the log only showed a number (CRV-05 Correctness: preload.gd:249 'Some request failures count as finished work'). On: each failure is retried once with a plain main-thread load (a worker-thread failure of a loadable file then still lands in the cache), and a path that still fails is NAMED: stats.failed_paths and one 'PRELOAD failed:' line at the end. Off: counted, unnamed, not retried.
+ ## Default ON in data/v70/preloadfail.json; env REACH_PRELOADFAIL_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/preloadfail.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -18,15 +19,8 @@ static var stats := {"hits": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_PRELOADFAIL_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("preloadfail_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("preloadfail_v70", PATH, false, false, "REACH_PRELOADFAIL_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/reapcap/reapcap.gd b/fps/v70/reapcap/reapcap.gd
+index a6791923..382f645b 100644
+--- a/fps/v70/reapcap/reapcap.gd
++++ b/fps/v70/reapcap/reapcap.gd
+@@ -12,6 +12,7 @@
+ ##   - CrowdV66.hidden / gait / home: a soldier freed while the crowd drew him kept his entries. On: every prune_frames frames the freed ones go.
+ ## OFF = exactly the old code (every hook is `if ReapCap.on():`). Default ON in data/v70/reapcap.json (Claude1 ruling 13 Dec 16:56Z); env REACH_REAPCAP_V70=off (PLAY_SAFE.bat) wins. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const CAP_ROWS := 4000
+ const TRIM_ROWS := 1000
+@@ -25,15 +26,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_REAPCAP_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("reapcap_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("reapcap_v70", PATH, false, false, "REACH_REAPCAP_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/remotewatch/remotewatch.gd b/fps/v70/remotewatch/remotewatch.gd
+index c8278b48..6df8b659 100644
+--- a/fps/v70/remotewatch/remotewatch.gd
++++ b/fps/v70/remotewatch/remotewatch.gd
+@@ -13,6 +13,7 @@
+ ## (freed, despawned) is taken off it. A new body's tiles are made at once (before the spawn floor ray). OFF = exactly the old code.
+ ## Default ON in data/v70/remotewatch.json; env REACH_REMOTEWATCH_V70=off (PLAY_SAFE.bat) wins.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/remotewatch.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -22,15 +23,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_REMOTEWATCH_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("remotewatch_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("remotewatch_v70", PATH, false, false, "REACH_REMOTEWATCH_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/renamelock/renamelock.gd b/fps/v70/renamelock/renamelock.gd
+index e4b99b23..7c54d5b2 100644
+--- a/fps/v70/renamelock/renamelock.gd
++++ b/fps/v70/renamelock/renamelock.gd
+@@ -8,6 +8,7 @@
+ ## A second T_HELLO on a link already in the roster keeps the name it joined with (the token is kept too). A rejoin is a new link and still picks its name as before.
+ ## data/v70/renamelock.json flags.renamelock_v70 (default ON); env REACH_RENAMELOCK_V70=on|off wins (read on every call; =off is the red, the old code exactly).
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/renamelock.json"
+ const NAME := "renamelock_v70"
+@@ -22,13 +23,8 @@ static func _data() -> Dictionary:
+ 	return _d
+ 
+ 
+-static func on() -> bool:
+-	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
+-	if env in ["on", "1", "true"]:
+-		return true
+-	if env in ["off", "0", "false"]:
+-		return false
+-	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++static func on() -> bool:   # J2 SWREAD (swread_v70): a net guard: env, then data, read once; missing or corrupt data = ON (off: the old every-call, fail-open read)
++	return SwReadV70.flag(NAME, PATH, true, true, "REACH_" + NAME.to_upper())
+ 
+ 
+ static func val(k: String, d: float) -> float:
+diff --git a/fps/v70/respawnauth/respawnauth.gd b/fps/v70/respawnauth/respawnauth.gd
+index c2d4527c..48d41edd 100644
+--- a/fps/v70/respawnauth/respawnauth.gd
++++ b/fps/v70/respawnauth/respawnauth.gd
+@@ -17,6 +17,7 @@
+ ## OFF = exactly respawnsync. data/v70/respawnauth.json flags.respawnauth_v70 (default ON); env REACH_RESPAWNAUTH_V70=on|off wins (=off = red).
+ ## Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/respawnauth.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -39,14 +40,8 @@ static func value(key: String, dflt):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_RESPAWNAUTH_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("respawnauth_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, env, then data; J2: a guard, so missing or corrupt data = ON
++		_v = 1 if SwReadV70.flag("respawnauth_v70", PATH, true, false, "REACH_RESPAWNAUTH_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/respawnsync/respawnsync.gd b/fps/v70/respawnsync/respawnsync.gd
+index bba2efcf..6e08ce14 100644
+--- a/fps/v70/respawnsync/respawnsync.gd
++++ b/fps/v70/respawnsync/respawnsync.gd
+@@ -16,6 +16,7 @@
+ ## not a second death. OFF = exactly the old code. Default ON in data/v70/respawnsync.json (Claude1 ruling 13 Dec 16:56Z); env
+ ## REACH_RESPAWNSYNC_V70=off (PLAY_SAFE.bat) wins. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const T_RESPAWN := 45     ## world ids: 20-27, 38, 40-41; vehnet 28-36 + 44; survnet 37; gearnet 60-61
+ const PATH := "res://data/v70/respawnsync.json"
+@@ -39,14 +40,8 @@ static func value(key: String, dflt):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_RESPAWNSYNC_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("respawnsync_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("respawnsync_v70", PATH, false, false, "REACH_RESPAWNSYNC_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/riderhitphys/riderhitphys.gd b/fps/v70/riderhitphys/riderhitphys.gd
+index ee612ac8..ad78ef4c 100644
+--- a/fps/v70/riderhitphys/riderhitphys.gd
++++ b/fps/v70/riderhitphys/riderhitphys.gd
+@@ -8,6 +8,7 @@
+ ## A soldier riding a vehicle seat had his hit boxes (hitbox_sim_v63 rig) set from the drawn seated pose only in _process, once per RENDERED frame: after boarding, every physics tick before the next drawn frame (several when the host catches up ticks after a hitch) tested hits against his old standing pose, and a host that draws fewer frames lags more (CRV-05 Determinism: soldier.gd:507-513 'Rider hit transforms depend on render cadence'). The seated pose itself is static (SeatV58.pose_figure at boarding, ride_render only moves the model), so on: the rider's rig copies it on the PHYSICS tick, where the walking rig is posed, and the per-frame copy stops; hits on a rider no longer depend on how many frames were drawn. Off: copied per drawn frame as before.
+ ## Default ON in data/v70/riderhitphys.json; env REACH_RIDERHITPHYS_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/riderhitphys.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -18,15 +19,8 @@ static var stats := {"hits": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_RIDERHITPHYS_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("riderhitphys_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("riderhitphys_v70", PATH, false, false, "REACH_RIDERHITPHYS_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/ridgeline/ridgeline.gd b/fps/v70/ridgeline/ridgeline.gd
+index 2ffef840..ff828fde 100644
+--- a/fps/v70/ridgeline/ridgeline.gd
++++ b/fps/v70/ridgeline/ridgeline.gd
+@@ -11,6 +11,7 @@
+ ## behind it (the second rank). No crest: the arc +-stag_m/2, alternating, so the line is still two ranks deep. Once per squad (widefront caches it).
+ ## Env REACH_RIDGELINE_V70=on|off wins over data/v70/ridgeline.json. Gauge tests/v70ridgeline/ridgeline.gd; red = REACH_RIDGELINE_V70=off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/ridgeline.json"
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
+@@ -34,14 +35,8 @@ static func val(k: String, dflt: float) -> float:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_RIDGELINE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("ridgeline_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("ridgeline_v70", PATH, false, false, "REACH_RIDGELINE_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/rockall/rockall.gd b/fps/v70/rockall/rockall.gd
+index b650beee..40c3e6a0 100644
+--- a/fps/v70/rockall/rockall.gd
++++ b/fps/v70/rockall/rockall.gd
+@@ -9,6 +9,7 @@
+ ## On, on a LAN host: the rock colliders are laid around every player position in the game (the host's player, every joiner's body, every held
+ ## body). Single player, a joiner's own game and the switch off: the host's player only, exactly as before. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/rockall.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -18,15 +19,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_ROCKALL_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("rockall_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("rockall_v70", PATH, false, false, "REACH_ROCKALL_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/rockfade/rockfade.gd b/fps/v70/rockfade/rockfade.gd
+index 3fc469a5..a7fb88a2 100644
+--- a/fps/v70/rockfade/rockfade.gd
++++ b/fps/v70/rockfade/rockfade.gd
+@@ -15,6 +15,7 @@
+ ## OFF = exactly the old cells (byte-identical scene). Default ON in data/v70/rockfade.json; env REACH_ROCKFADE_V70=off wins.
+ ## Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/rockfade.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -32,14 +33,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_ROCKFADE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("rockfade_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("rockfade_v70", PATH, false, false, "REACH_ROCKFADE_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/rockrange/rockrange.gd b/fps/v70/rockrange/rockrange.gd
+index 44dcbcae..569728b0 100644
+--- a/fps/v70/rockrange/rockrange.gd
++++ b/fps/v70/rockrange/rockrange.gd
+@@ -13,6 +13,7 @@
+ ## (rockcell.end_for uses the same values). Only the values change: the shader, the cells, placement and collision are rockcell's.
+ ## Off (env REACH_ROCKRANGE_V70=off or data flag false): rockcell's own values. No effect when rockcell_v70 is off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/rockrange.json"
+ static var _v := -1
+@@ -25,14 +26,8 @@ static func _data() -> Dictionary:
+ 	return _doc
+ 
+ static func on() -> bool:
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_ROCKRANGE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("rockrange_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("rockrange_v70", PATH, false, false, "REACH_ROCKRANGE_V70") else 0
+ 	return _v == 1
+ 
+ static func reset() -> void:
+diff --git a/fps/v70/rockvar/rockvar.gd b/fps/v70/rockvar/rockvar.gd
+index b3ceb169..aed9bb0a 100644
+--- a/fps/v70/rockvar/rockvar.gd
++++ b/fps/v70/rockvar/rockvar.gd
+@@ -21,6 +21,7 @@
+ ## collision body (_rock_bodies), so what you see is what you hit (no invisible walls). Off: xf = the old yaw-only transform.
+ ## Env REACH_ROCKVAR_V70=on|off wins over data/v70/rockvar.json.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/rockvar.json"
+ static var _v := -1
+@@ -37,14 +38,8 @@ static func value(key: String, d: float) -> float:
+ 	return float((_data().get("values", {}) as Dictionary).get(key, d))
+ 
+ static func on() -> bool:
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_ROCKVAR_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("rockvar_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("rockvar_v70", PATH, false, false, "REACH_ROCKVAR_V70") else 0
+ 	return _v == 1
+ 
+ static func reset() -> void:
+diff --git a/fps/v70/saveblobsha/saveblobsha.gd b/fps/v70/saveblobsha/saveblobsha.gd
+index ebd76b3b..6cfeed46 100644
+--- a/fps/v70/saveblobsha/saveblobsha.gd
++++ b/fps/v70/saveblobsha/saveblobsha.gd
+@@ -7,6 +7,7 @@
+ ## V70 SAVEBLOBSHA switch (CRV17C E9; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
+ ## Env REACH_SAVEBLOBSHA_V70=on|off wins; otherwise data/v70/saveblobsha.json flags.saveblobsha_v70 (true). Read once. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/saveblobsha.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -16,15 +17,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SAVEBLOBSHA_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("saveblobsha_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, env, then data; J2: a guard, so missing or corrupt data = ON
++		_v = 1 if SwReadV70.flag("saveblobsha_v70", PATH, true, false, "REACH_SAVEBLOBSHA_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/savesafe/sw.gd b/fps/v70/savesafe/sw.gd
+index 37413f01..b676bd98 100644
+--- a/fps/v70/savesafe/sw.gd
++++ b/fps/v70/savesafe/sw.gd
+@@ -8,6 +8,7 @@
+ ## Each switch: env REACH_<NAME>_V70=on|off wins (=off is its red and its PLAY_SAFE value), else data/v70/<name>.json flags.<name>_v70.
+ ## Read once per process. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ static var override := {}   ## gauges: {"cfgmigrate": 1|0}; absent = env, then data
+ static var _v := {}
+@@ -37,6 +38,8 @@ static func payloadmig_on() -> bool:
+ static func _read(name: String, env_name: String) -> bool:
+ 	if override.has(name):
+ 		return int(override[name]) == 1
++	if not _v.has(name) and SwReadV70.on():   # J2 SWREAD (swread_v70): a save guard: missing or corrupt data = ON (off: the old fail-open read below)
++		_v[name] = 1 if SwReadV70.flag(name + "_v70", "res://data/v70/%s.json" % name, true, false, env_name) else 0
+ 	if not _v.has(name):
+ 		var env := OS.get_environment(env_name).strip_edges().to_lower()
+ 		if env in ["on", "1", "true"]:
+diff --git a/fps/v70/scrapecrash/scrapecrash.gd b/fps/v70/scrapecrash/scrapecrash.gd
+index f819074f..c31b2649 100644
+--- a/fps/v70/scrapecrash/scrapecrash.gd
++++ b/fps/v70/scrapecrash/scrapecrash.gd
+@@ -10,6 +10,7 @@
+ ##   scrape(): a FLIGHT craft in contact with ground (normal.y >= scrape_up_min) faster than scrape_from_mps along it costs hull, scaled by that speed.
+ ## No immunity, no assist. Env REACH_SCRAPECRASH_V70=on|off wins; PLAY_SAFE sets off. Off: both return the old behaviour (true / nothing).
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/scrapecrash.json"
+ const AirDmg := preload("res://fps/v66/crash/airdmg.gd")
+@@ -33,14 +34,8 @@ static func value(k: String, dflt: float) -> float:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SCRAPECRASH_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("scrapecrash_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("scrapecrash_v70", PATH, false, false, "REACH_SCRAPECRASH_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/seatbool/seatbool.gd b/fps/v70/seatbool/seatbool.gd
+index 48e0f3f5..192ecc4c 100644
+--- a/fps/v70/seatbool/seatbool.gd
++++ b/fps/v70/seatbool/seatbool.gd
+@@ -11,6 +11,7 @@
+ ## resting / bayexit at_rest), with only diff-03's null-safe reads kept (`== true` in place of bool(null), which is a SCRIPT ERROR).
+ ## Env REACH_SEATBOOL_V70=on|off wins; otherwise data/v70/seatbool.json flags.seatbool_v70 (true). Read once. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/seatbool.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -20,15 +21,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SEATBOOL_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("seatbool_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("seatbool_v70", PATH, false, false, "REACH_SEATBOOL_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/seatcap/seatcap.gd b/fps/v70/seatcap/seatcap.gd
+index 3110cd16..60e4c70a 100644
+--- a/fps/v70/seatcap/seatcap.gd
++++ b/fps/v70/seatcap/seatcap.gd
+@@ -11,6 +11,7 @@
+ ## players. An explicit REACH_NET_MAX_PLAYERS (bats, gauges) still means total players, as before. Default ON in data/v70/seatcap.json;
+ ## env REACH_SEATCAP_V70=off wins (= the old cap). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/seatcap.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -19,15 +20,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SEATCAP_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("seatcap_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("seatcap_v70", PATH, false, false, "REACH_SEATCAP_V70") else 0
+ 	return _v == 1
+ 
+ ## seats the host adds on top of the data value (on: 1, the host's own; off: 0, the host is inside max_players)
+diff --git a/fps/v70/seatconfirm/seatconfirm.gd b/fps/v70/seatconfirm/seatconfirm.gd
+index 6c9cd349..1891f7c0 100644
+--- a/fps/v70/seatconfirm/seatconfirm.gd
++++ b/fps/v70/seatconfirm/seatconfirm.gd
+@@ -12,6 +12,7 @@
+ ## OFF = the old optimistic take. data/v70/seatconfirm.json flags.seatconfirm_v70 (default ON); env REACH_SEATCONFIRM_V70=on|off wins
+ ## (=off = red). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/seatconfirm.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -22,15 +23,8 @@ static var waits := 0       ## ticks a boarded joiner waited for the host's yes
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SEATCONFIRM_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("seatconfirm_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, env, then data; J2: a guard, so missing or corrupt data = ON
++		_v = 1 if SwReadV70.flag("seatconfirm_v70", PATH, true, false, "REACH_SEATCONFIRM_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/seatrace/seatrace.gd b/fps/v70/seatrace/seatrace.gd
+index c673de61..7a0c5ecd 100644
+--- a/fps/v70/seatrace/seatrace.gd
++++ b/fps/v70/seatrace/seatrace.gd
+@@ -7,6 +7,7 @@
+ ## V70 SEATRACE switch (CRV17C E4; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
+ ## Env REACH_SEATRACE_V70=on|off wins; otherwise data/v70/seatrace.json flags.seatrace_v70 (true). Read once. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/seatrace.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -16,15 +17,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SEATRACE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("seatrace_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("seatrace_v70", PATH, false, false, "REACH_SEATRACE_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/seatshadow/seatshadow.gd b/fps/v70/seatshadow/seatshadow.gd
+index ed84bca8..a9646ccf 100644
+--- a/fps/v70/seatshadow/seatshadow.gd
++++ b/fps/v70/seatshadow/seatshadow.gd
+@@ -7,6 +7,7 @@
+ ## V70 SEATSHADOW switch (CRV17 item 5; Claude1 ruling 13 Dec 16:56Z: new CRV switches default ON in data, PLAY_SAFE.bat turns them off).
+ ## Env REACH_SEATSHADOW_V70=on|off wins; otherwise data/v70/seatshadow.json flags.seatshadow_v70 (true). Read once. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/seatshadow.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -16,15 +17,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SEATSHADOW_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("seatshadow_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("seatshadow_v70", PATH, false, false, "REACH_SEATSHADOW_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/sessfresh/sessfresh.gd b/fps/v70/sessfresh/sessfresh.gd
+index 050c0c7c..fa59d2e6 100644
+--- a/fps/v70/sessfresh/sessfresh.gd
++++ b/fps/v70/sessfresh/sessfresh.gd
+@@ -20,6 +20,7 @@
+ ## carry_by_name) the total does not fall, and clearing _seen would pay the carried total a second time (SF-SAMEHOST).
+ ## Default ON in data/v70/sessfresh.json; env REACH_SESSFRESH_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/sessfresh.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -30,15 +31,8 @@ static var stats := {"new_games": 0, "cleared": 0, "new_seat": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SESSFRESH_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("sessfresh_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("sessfresh_v70", PATH, false, false, "REACH_SESSFRESH_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/settingsmerge/settingsmerge.gd b/fps/v70/settingsmerge/settingsmerge.gd
+index f3f94d16..bbab8c44 100644
+--- a/fps/v70/settingsmerge/settingsmerge.gd
++++ b/fps/v70/settingsmerge/settingsmerge.gd
+@@ -10,6 +10,7 @@
+ ## On: save_settings() first loads the existing file, then sets its own keys, so every other section and key is kept (the safe tmp + rename
+ ## save is unchanged). Default ON in data/v70/settingsmerge.json; env REACH_SETTINGSMERGE_V70=off wins (= the old rewrite). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/settingsmerge.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -18,15 +19,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SETTINGSMERGE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("settingsmerge_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("settingsmerge_v70", PATH, false, false, "REACH_SETTINGSMERGE_V70") else 0
+ 	return _v == 1
+ 
+ ## the ConfigFile save_settings() writes into: the file as it is on disk (on) or an empty one (off)
+diff --git a/fps/v70/sharecap/sharecap.gd b/fps/v70/sharecap/sharecap.gd
+index 5a2a6be0..29a8ec41 100644
+--- a/fps/v70/sharecap/sharecap.gd
++++ b/fps/v70/sharecap/sharecap.gd
+@@ -12,6 +12,7 @@
+ ## stale sightings. OFF = exactly the old code. Default ON in data/v70/sharecap.json; env REACH_SHARECAP_V70=on|off wins (PLAY_SAFE: off).
+ ## Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/sharecap.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -22,15 +23,8 @@ static var stats := {"ticks": 0, "dropped": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SHARECAP_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("sharecap_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("sharecap_v70", PATH, false, false, "REACH_SHARECAP_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/snapchunk/snapchunk.gd b/fps/v70/snapchunk/snapchunk.gd
+index fb2e1821..9d9ecc43 100644
+--- a/fps/v70/snapchunk/snapchunk.gd
++++ b/fps/v70/snapchunk/snapchunk.gd
+@@ -16,6 +16,7 @@
+ ## OFF = the old single T_SNAP path, byte for byte. data/v70/snapchunk.json flags.snapchunk_v70 (default ON); env REACH_SNAPCHUNK_V70=on|off
+ ## wins (=off = red). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/snapchunk.json"
+ const T_SNAPPART := 47   ## h->c: u32 seq, u32 tick, u32 host ms, u32 ack_in, u16 own, u8 n, n x (u8 bucket, u32 base seq, u16 len, body)
+@@ -42,14 +43,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SNAPCHUNK_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("snapchunk_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("snapchunk_v70", PATH, false, false, "REACH_SNAPCHUNK_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/spawnslide/spawnslide.gd b/fps/v70/spawnslide/spawnslide.gd
+index 6324fcb8..6456d296 100644
+--- a/fps/v70/spawnslide/spawnslide.gd
++++ b/fps/v70/spawnslide/spawnslide.gd
+@@ -12,6 +12,7 @@
+ ## craft is crushed as before. OFF = the old code (made at once). Default ON in data/v70/spawnslide.json; env REACH_SPAWNSLIDE_V70=on|off wins
+ ## (PLAY_SAFE: off). Gauge tests/v70spawnslide/g_spawnslide.gd (red: -- off). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/spawnslide.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -22,15 +23,8 @@ static var stats := {"waits": 0, "far_snaps": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SPAWNSLIDE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("spawnslide_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("spawnslide_v70", PATH, false, false, "REACH_SPAWNSLIDE_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/survctl/survctl.gd b/fps/v70/survctl/survctl.gd
+index 355803f5..7d049e1e 100644
+--- a/fps/v70/survctl/survctl.gd
++++ b/fps/v70/survctl/survctl.gd
+@@ -8,6 +8,7 @@
+ ## Two test-only env levers in survival can silently stop the game: REACH_SURVIVAL_NOSHIPS=on (no dropship launches, a pkg_3j bisect lever) and REACH_SURVIVAL_CONTROL=nowaves|noendless|noclock|nohold|nowarm|noreserve|poolticks (gauge arms). Nothing logged them, and a stray one in a play bat or a shell grounds every dropship or ends the endless cycles with no sign why (CRV-05 Dead code 5, Combat: surv.gd:543/596 'Runtime controls can suppress launches or later cycles. Their production lifetime is unclear.'). On: the first read of each lever prints one 'SURVCTL' line naming it; in an EXPORTED build (feature 'template') the levers are ignored unless REACH_DEV_CONTROLS=on (gauges and goldens run from the editor binary and keep them). Off: read silently as before.
+ ## Default ON in data/v70/survctl.json; env REACH_SURVCTL_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/survctl.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -18,15 +19,8 @@ static var stats := {"hits": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_SURVCTL_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("survctl_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("survctl_v70", PATH, false, false, "REACH_SURVCTL_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/swread/swread.gd b/fps/v70/swread/swread.gd
+new file mode 100644
+index 00000000..85471c7f
+--- /dev/null
++++ b/fps/v70/swread/swread.gd
+@@ -0,0 +1,99 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: REFILL 20 J2 + J6 SWREAD (swread_v70, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++# switch: swread_v70 = ON (data/v70/swread.json)
++# test: tests/v70swread
++# PLAY_SAFE: REACH_SWREAD_V70=off
++# job: -
++## REFILL 20 J2 + J6 SWREAD (swread_v70, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## J6: the one switch reader. 195 fps/v70 files each carried their own copy of the same ~12 lines (env REACH_<NAME> on|1|true / off|0|false wins,
++## else data/<...>.json "flags".<name>, else false). flag() is that rule once; the copies call it (see SWREAD_MIGRATED.tsv for which, and the
++## not-yet-moved readers with their reason in SWREAD_LEFT.tsv).
++##   flag(name, path)                     = exactly the old copy: env, then data, else false. Nothing cached (callers that cached keep their own _v).
++## J2: guard / security switches FAIL CLOSED. A missing or corrupt data file (or a flags table without the key) used to turn a net / save guard
++## OFF without a word (RESCORE_v7b area 9: "203 switch readers fail OPEN"). With swread_v70 on:
++##   flag(name, path, true)               = env, then data, else TRUE (the guard stays up) and the reason is counted in stats.closed.
++##   flag(name, path, fail_closed, true)  = the same with the env word and the data file read ONCE per name / path (guards that ran on every packet
++##                                          read getenv and the json per call); reset() clears it (gauges that change env mid-run call it).
++## An explicit "flag": false in good data is still OFF (a must-stay-OFF guard keeps its written reason). Env always wins (PLAY_SAFE lines).
++## swread_v70 off (REACH_SWREAD_V70=off): fail_closed and once are ignored = every caller back to the old fail-open, read-every-call rule.
++## The reader's own switch is read directly (env, then data/v70/swread.json) so it never depends on itself. Gauge tests/v70swread/g_swread.gd.
++extends RefCounted
++
++const PATH := "res://data/v70/swread.json"
++const ON_WORDS := ["on", "1", "true"]
++const OFF_WORDS := ["off", "0", "false"]
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _env := {}        ## env var -> "on" | "off" | "" (once callers)
++static var _docs := {}       ## data path -> Dictionary, or false when missing / corrupt (once callers)
++static var stats := {"closed": 0, "closed_why": {}}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var w := _word("REACH_SWREAD_V70")
++		if w != "":
++			_v = 1 if w == "on" else 0
++		else:
++			var d = _parse(PATH)
++			_v = 1 if d is Dictionary and d.get("flags") is Dictionary and bool(d.flags.get("swread_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	_env.clear()
++	_docs.clear()
++	stats = {"closed": 0, "closed_why": {}}
++
++
++## "on" / "off" / "" for an env var, with the copies' token rule (strip, lower; on|1|true, off|0|false; anything else = not set).
++static func _word(var_name: String) -> String:
++	var e := OS.get_environment(var_name).strip_edges().to_lower()
++	if e in ON_WORDS:
++		return "on"
++	if e in OFF_WORDS:
++		return "off"
++	return ""
++
++
++static func _parse(path: String):
++	if not FileAccess.file_exists(path):
++		return null
++	var d = JSON.parse_string(FileAccess.get_file_as_string(path))
++	return d if d is Dictionary else null
++
++
++## The switch `name` (data key) from `path`. env_var "" = "REACH_" + NAME upper-cased.
++static func flag(name: String, path: String, fail_closed := false, once := false, env_var := "") -> bool:
++	var ev := env_var if env_var != "" else "REACH_" + name.to_upper()
++	var guard := on()
++	var w: String
++	if once and guard:
++		if not _env.has(ev):
++			_env[ev] = _word(ev)
++		w = String(_env[ev])
++	else:
++		w = _word(ev)
++	if w != "":
++		return w == "on"
++	var d
++	if once and guard:
++		if not _docs.has(path):
++			var p = _parse(path)
++			_docs[path] = p if p != null else false
++		d = _docs[path]
++	else:
++		d = _parse(path)
++	var flags = d.get("flags") if d is Dictionary else null
++	if flags is Dictionary and (flags as Dictionary).has(name):
++		return bool(flags[name])
++	if fail_closed and guard:
++		stats.closed = int(stats.closed) + 1
++		var why: String = "missing or corrupt %s" % path if not (d is Dictionary) else ("no flags table" if not (flags is Dictionary) else "no key")
++		(stats.closed_why as Dictionary)[name] = why
++		return true
++	return false
+diff --git a/fps/v70/tacflyer/tacflyer.gd b/fps/v70/tacflyer/tacflyer.gd
+index a1156bcf..9df586c8 100644
+--- a/fps/v70/tacflyer/tacflyer.gd
++++ b/fps/v70/tacflyer/tacflyer.gd
+@@ -12,6 +12,7 @@
+ ## after the sighting ended, close lines merged into the newer one, newest max_lines only. Pure numbers, so the gauge runs it without the map.
+ ## Env REACH_TACFLYER_V70=on|off wins over data/v70/tacflyer.json. Gauge tests/v70tacflyer/tacflyer.gd; red = REACH_TACFLYER_V70=off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/tacflyer.json"
+ static var override := -1
+@@ -33,14 +34,8 @@ static func val(k: String, dflt: float) -> float:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_TACFLYER_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("tacflyer_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("tacflyer_v70", PATH, false, false, "REACH_TACFLYER_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/tackey/tackey.gd b/fps/v70/tackey/tackey.gd
+index f0c1e1a9..07cdc61e 100644
+--- a/fps/v70/tackey/tackey.gd
++++ b/fps/v70/tackey/tackey.gd
+@@ -11,6 +11,7 @@
+ ## shown(map, name) answers for the three V70 layers (their own switch decides whether they exist at all). Env REACH_TACKEY_V70=on|off wins.
+ ## Gauge tests/v70tackey/tackey.gd; red = REACH_TACKEY_V70=off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/tackey.json"
+ const ROWS := [["relief", "1", "Relief"], ["contours", "2", "Contours"], ["grid", "3", "Grid 1 km"], ["places", "4", "Places"], ["units", "5", "Soldiers"],
+@@ -35,14 +36,8 @@ static func _val(k: String, dflt):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_TACKEY_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("tackey_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("tackey_v70", PATH, false, false, "REACH_TACKEY_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/tacsort/tacsort.gd b/fps/v70/tacsort/tacsort.gd
+index 4b85ae88..4a72df9e 100644
+--- a/fps/v70/tacsort/tacsort.gd
++++ b/fps/v70/tacsort/tacsort.gd
+@@ -9,6 +9,7 @@
+ ## (O(N x K)) every frame while the map is open: 0.8 ms at 60 vehicles, 3 ms at 120, 17 ms at 300 (cloud CPU). On: a per-side screen grid, the same
+ ## pick (TacMap3D.clump). OFF = exactly the old full scan. Default ON in data/v70/tacsort.json; env REACH_TACSORT_V70=off wins. Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/tacsort.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -18,13 +19,6 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_TACSORT_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("tacsort_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("tacsort_v70", PATH, false, false, "REACH_TACSORT_V70") else 0
+ 	return _v == 1
+diff --git a/fps/v70/tankfp/tankfp.gd b/fps/v70/tankfp/tankfp.gd
+index e616dbc3..a7f95068 100644
+--- a/fps/v70/tankfp/tankfp.gd
++++ b/fps/v70/tankfp/tankfp.gd
+@@ -12,6 +12,7 @@
+ ## turret (the top of every mesh under turret_node, measured along the hull's up axis from the turret's yaw axis) + clear_m. Camera only.
+ ## Env REACH_TANKFP_V70=on|off wins over the data flag. Gauge tests/v70tankfp/tankfp.gd; red = REACH_TANKFP_V70=off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/tankfp.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -35,14 +36,8 @@ static func _val(k: String, dflt):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_TANKFP_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("tankfp_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("tankfp_v70", PATH, false, false, "REACH_TANKFP_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/tokenkick/tokenkick.gd b/fps/v70/tokenkick/tokenkick.gd
+index 41062730..e4dd9e5f 100644
+--- a/fps/v70/tokenkick/tokenkick.gd
++++ b/fps/v70/tokenkick/tokenkick.gd
+@@ -6,12 +6,15 @@
+ # job: CRV17C J9
+ ## CRV17C J9 tokenkick_v70 reader (data/v70/tokenkick.json; env REACH_TOKENKICK_V70=on|off wins). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/tokenkick.json"
+ static var _f = null
+ 
+ 
+ static func on() -> bool:
++	if SwReadV70.on():   # J2 SWREAD (swread_v70): a net guard, read once, missing or corrupt data = ON (off: the old reader below)
++		return SwReadV70.flag("tokenkick_v70", PATH, true, true, "REACH_TOKENKICK_V70")
+ 	var env := OS.get_environment("REACH_TOKENKICK_V70").strip_edges().to_lower()
+ 	if env == "on" or env == "off":
+ 		return env == "on"
+@@ -26,6 +29,8 @@ static func on() -> bool:
+ ## the same machine (same token file) joins: the old code dropped the live player (measured: Rj1 kicked by Rj2's join). Off: token alone.
+ static var _n = null
+ static func name_on() -> bool:
++	if SwReadV70.on():   # J2 SWREAD (swread_v70): a net guard, read once, missing or corrupt data = ON (off: the old reader below)
++		return SwReadV70.flag("tokenname_v70", PATH, true, true, "REACH_TOKENNAME_V70")
+ 	var env := OS.get_environment("REACH_TOKENNAME_V70").strip_edges().to_lower()
+ 	if env == "on" or env == "off":
+ 		return env == "on"
+diff --git a/fps/v70/tortfix/tortfix.gd b/fps/v70/tortfix/tortfix.gd
+index 72653885..2f716f42 100644
+--- a/fps/v70/tortfix/tortfix.gd
++++ b/fps/v70/tortfix/tortfix.gd
+@@ -15,6 +15,7 @@
+ ## views); (3) arms.gd _place steps each foot outward until it clears the footprint. The arms you see are art (R5d: no Deploy clip, no arm parts).
+ ## Env REACH_TORTFIX_V70=on|off wins; PLAY_SAFE sets off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/tortfix.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -37,14 +38,8 @@ static func value(k: String, dflt = null):
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_TORTFIX_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("tortfix_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("tortfix_v70", PATH, false, false, "REACH_TORTFIX_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/trebmissile/trebmissile.gd b/fps/v70/trebmissile/trebmissile.gd
+index a30f6e8e..7fd0986d 100644
+--- a/fps/v70/trebmissile/trebmissile.gd
++++ b/fps/v70/trebmissile/trebmissile.gd
+@@ -19,6 +19,7 @@
+ ##          SNS24-0088; impact = the "hull destroyed" row, SNS24-0146). No generated sound.
+ ## Env REACH_TREBMISSILE_V70=on|off wins; PLAY_SAFE sets off. Off = the pair / straight line / old look exactly.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/trebmissile.json"
+ const DBM := preload("res://fps/v70/dbmissilefx/dbmissilefx.gd")
+@@ -51,14 +52,8 @@ static func n(k: String, dflt: float) -> float:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_TREBMISSILE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("trebmissile_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("trebmissile_v70", PATH, false, false, "REACH_TREBMISSILE_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/vmapforget/vmapforget.gd b/fps/v70/vmapforget/vmapforget.gd
+index 2686ab1d..ec9589ad 100644
+--- a/fps/v70/vmapforget/vmapforget.gd
++++ b/fps/v70/vmapforget/vmapforget.gd
+@@ -8,6 +8,7 @@
+ ## The host's VMAP book (vehnet.mapped: peer -> true once the vehicle map went) was never cleared when a player left, so it grew by one row per join for the whole game (CRV-05 Memory: the vehicle send cache keeps peer rows across departures). On: release_peer for a player who LEFT (why "", world._on_peer_left) also forgets that peer's VMAP row and its "peer|index" rows in the snapshot send books (sent_last, corr_due); a respawn or reset (why set) keeps it (same player, map already sent).
+ ## Default ON in data/v70/vmapforget.json; env REACH_VMAPFORGET_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/vmapforget.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -18,15 +19,8 @@ static var stats := {"hits": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_VMAPFORGET_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("vmapforget_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("vmapforget_v70", PATH, false, false, "REACH_VMAPFORGET_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/vrowsonce/vrowsonce.gd b/fps/v70/vrowsonce/vrowsonce.gd
+index 4d37994f..fefb137f 100644
+--- a/fps/v70/vrowsonce/vrowsonce.gd
++++ b/fps/v70/vrowsonce/vrowsonce.gd
+@@ -8,6 +8,7 @@
+ ## The host built every vehicle row again for each joiner: for 7 joiners, each snapshot tick read each vehicle's pose, hidden bit, velocity (with two load() lookups) and seat flags 7 times (CRV-05 Built for the full game: vehnet.gd:399/472 'The host maps a fleet to each peer and traverses it again on each send'). On: one pass per snapshot tick builds the shared part of each row (pose, rotation, hidden bit, velocity, occupied/remote/wreck flags) and each joiner's send reads it; the per-joiner parts (own vehicle skipped, correction flag and re-anchor, unchanged-row skip) stay per joiner. Rows are the same as off (gauge compares them).
+ ## Default ON in data/v70/vrowsonce.json; env REACH_VROWSONCE_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/vrowsonce.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -18,15 +19,8 @@ static var stats := {"hits": 0}
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_VROWSONCE_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("vrowsonce_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("vrowsonce_v70", PATH, false, false, "REACH_VROWSONCE_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/vsnapchunk/vsnapchunk.gd b/fps/v70/vsnapchunk/vsnapchunk.gd
+index 6fb4f636..f9d57953 100644
+--- a/fps/v70/vsnapchunk/vsnapchunk.gd
++++ b/fps/v70/vsnapchunk/vsnapchunk.gd
+@@ -8,6 +8,7 @@
+ ## max_bytes (data/v70/vsnapchunk.json, 1,200). Env REACH_VSNAPCHUNK_V70=on|off wins (read once); off: one datagram, at most 255 rows (as before).
+ ## Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/vsnapchunk.json"
+ const HEAD_B := 6   ## u8 type + u32 host ms + u8 count
+@@ -28,14 +29,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_VSNAPCHUNK_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("vsnapchunk_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("vsnapchunk_v70", PATH, false, false, "REACH_VSNAPCHUNK_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/walkinlan/walkinlan.gd b/fps/v70/walkinlan/walkinlan.gd
+index 1b2b04b9..643f4c84 100644
+--- a/fps/v70/walkinlan/walkinlan.gd
++++ b/fps/v70/walkinlan/walkinlan.gd
+@@ -13,6 +13,7 @@
+ ## so the joiner's reserved points come back and nothing is built locally. Single player and the host's own buy are unchanged.
+ ## Default ON in data/v70/walkinlan.json; env REACH_WALKINLAN_V70=off wins (= the old local build). Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/walkinlan.json"
+ static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
+@@ -21,15 +22,8 @@ static var _v := -1
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_WALKINLAN_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
+-			_v = 1 if d is Dictionary and bool(d.get("flags", {}).get("walkinlan_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("walkinlan_v70", PATH, false, false, "REACH_WALKINLAN_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/wavemix/wavemix.gd b/fps/v70/wavemix/wavemix.gd
+index e2e00e4e..769d46c5 100644
+--- a/fps/v70/wavemix/wavemix.gd
++++ b/fps/v70/wavemix/wavemix.gd
+@@ -21,6 +21,7 @@
+ ## Env REACH_WAVEMIX_V70=on|off wins; otherwise data/v70/wavemix.json flags.wavemix_v70. Read once. Red: REACH_WAVEMIX_V70=off (or the gauge's -- off).
+ ## Fiction: a video game.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ 
+ const PATH := "res://data/v70/wavemix.json"
+ const TANK := "res://fps/v70/wavemix/tank_drive.gd"
+@@ -41,14 +42,8 @@ static func _data() -> Dictionary:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_WAVEMIX_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("wavemix_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("wavemix_v70", PATH, false, false, "REACH_WAVEMIX_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/fps/v70/widefront/widefront.gd b/fps/v70/widefront/widefront.gd
+index 18f1816a..31e79297 100644
+--- a/fps/v70/widefront/widefront.gd
++++ b/fps/v70/widefront/widefront.gd
+@@ -12,6 +12,7 @@
+ ## The squad's own AI (bound, cover, target choice, aifiremove when on) does the fighting. Off: the firebase centre, exactly as before.
+ ## Env REACH_WIDEFRONT_V70=on|off wins over data/v70/widefront.json. Gauge tests/v70widefront/widefront.gd; red = REACH_WIDEFRONT_V70=off.
+ extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
+ const RidgeLineV70 := preload("res://fps/v70/ridgeline/ridgeline.gd")   # V70 RIDGELINE (ridgeline_v70, RED i132): the spot moves onto a crest, two ranks
+ 
+ const PATH := "res://data/v70/widefront.json"
+@@ -38,14 +39,8 @@ static func _val(k: String, dflt: float) -> float:
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	if _v < 0:
+-		var env := OS.get_environment("REACH_WIDEFRONT_V70").strip_edges().to_lower()
+-		if env in ["on", "1", "true"]:
+-			_v = 1
+-		elif env in ["off", "0", "false"]:
+-			_v = 0
+-		else:
+-			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("widefront_v70", false)) else 0
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("widefront_v70", PATH, false, false, "REACH_WIDEFRONT_V70") else 0
+ 	return _v == 1
+ 
+ 
+diff --git a/tests/v70ff1/ff1_gauge.gd b/tests/v70ff1/ff1_gauge.gd
+index fb7005de..1109c6a8 100644
+--- a/tests/v70ff1/ff1_gauge.gd
++++ b/tests/v70ff1/ff1_gauge.gd
+@@ -434,12 +434,14 @@ func flood_rows() -> void:
+ 		# the old game's numbers for the same wire: inputflood off
+ 		var on_env := OS.get_environment("REACH_INPUTFLOOD_V70")
+ 		OS.set_environment("REACH_INPUTFLOOD_V70", "off")
++		load("res://fps/v70/swread/swread.gd").reset()   # J2 SWREAD: guards read env once; a mid-run flip re-reads
+ 		var base := []
+ 		for k in 3:
+ 			reset_buckets()
+ 			rng.seed = 900 + k
+ 			base.append(flood_once(float(sc[1]), float(sc[2]), float(sc[3]), sc[4], 60.0 if sc[4].is_empty() else 20.0, 3 + k))
+ 		OS.set_environment("REACH_INPUTFLOOD_V70", on_env)
++		load("res://fps/v70/swread/swread.gd").reset()   # J2 SWREAD
+ 		var got := 0.0
+ 		var want := 0.0
+ 		var drops := 0
+diff --git a/tests/v70swread/g_swread.gd b/tests/v70swread/g_swread.gd
+new file mode 100644
+index 00000000..b3799fc8
+--- /dev/null
++++ b/tests/v70swread/g_swread.gd
+@@ -0,0 +1,152 @@
++extends SceneTree
++## REFILL 20 J2 + J6 gauge (swread_v70). Fiction: a video game. Run: godot --headless --path . -s res://tests/v70swread/g_swread.gd [-- off]
++## SAME    J6: every fps/v70 reader moved to SwReadV70 (found by its call text) gives what the old copy gave, through its own on(), for env unset /
++##         on / off / 1 / 0 / true / false / junk (the old rule, written out here: env on|1|true / off|0|false wins, else data, else false).
++## CLOSED  J2: with the guard's data file moved away for a moment, the REAL readers stay ON: lanbind.on(), respawnauth.on() (cached-_v guards),
++##         hitbudget.on(), joinhit.on() (every-packet guards), netauth2.sw("<first flag>"), savesafe heldatomic. A corrupt file and a flags table
++##         without the key also read ON (unit). The file is always put back.
++## EXPLICIT a good file that says false is still OFF for a guard (a must-stay-OFF keeps its reason).
++## ONCE    J2: an every-packet guard reads its env word once (REACH_HITBUDGET_V70 off, then on: still off until reset()).
++## Red (-- off): swread_v70 off = the old fail-open, read-every-call readers: CLOSED and ONCE FAIL; SAME and EXPLICIT pass in both arms.
++## Verdict: "SWREAD PASS|FAIL bad=<n>".
++const SR := preload("res://fps/v70/swread/swread.gd")
++var bad := 0
++var off := false
++
++
++func _initialize() -> void:
++	off = "off" in OS.get_cmdline_user_args()
++	_run.call_deferred()
++
++
++func _old(name: String, path: String, env_var: String) -> bool:
++	var e := OS.get_environment(env_var).strip_edges().to_lower()
++	if e in ["on", "1", "true"]:
++		return true
++	if e in ["off", "0", "false"]:
++		return false
++	var d = JSON.parse_string(FileAccess.get_file_as_string(path)) if FileAccess.file_exists(path) else null
++	return d is Dictionary and d.get("flags") is Dictionary and bool(d.flags.get(name, false))
++
++
++func _moved() -> Array:   # [script path, switch, data path] for every reader moved to SwReadV70.flag(name, PATH, ...) in a cached on()
++	var out := []
++	var re := RegEx.create_from_string('SwReadV70\\.flag\\("([a-z0-9_]+)", PATH, (true|false), false, "(REACH_[A-Z0-9_]+)"\\)')
++	var rp := RegEx.create_from_string('(?m)^const PATH := "(res://[^"]+)"')
++	var stack := ["res://fps/v70"]
++	while not stack.is_empty():
++		var dir: String = stack.pop_back()
++		for sub in DirAccess.get_directories_at(dir):
++			stack.append(dir + "/" + sub)
++		for f in DirAccess.get_files_at(dir):
++			if not f.ends_with(".gd"):
++				continue
++			var src := FileAccess.get_file_as_string(dir + "/" + f)
++			var m := re.search(src)
++			var mp := rp.search(src)
++			if m != null and mp != null and src.contains("static func on() -> bool:"):
++				out.append([dir + "/" + f, m.get_string(1), mp.get_string(1), m.get_string(3)])
++	return out
++
++
++func _hide(path: String) -> String:
++	var full := ProjectSettings.globalize_path(path)
++	var bak := full + ".swread_gauge"
++	if FileAccess.file_exists(bak) and not FileAccess.file_exists(full):
++		DirAccess.rename_absolute(bak, full)   # a stale run: put it back first
++	DirAccess.rename_absolute(full, bak)
++	return bak
++
++
++func _show(path: String, bak: String) -> void:
++	DirAccess.rename_absolute(bak, ProjectSettings.globalize_path(path))
++
++
++func _fresh(script_path: String) -> GDScript:
++	var s: GDScript = load(script_path)
++	if "override" in s:
++		if s.override is Dictionary:
++			s.override = {}
++		else:
++			s.override = -1
++	if "_v" in s:
++		if s._v is Dictionary:
++			s._v = {}
++		else:
++			s._v = -1
++	return s
++
++
++func _run() -> void:
++	SR.reset()
++	SR.override = 0 if off else 1
++	# SAME
++	var moved := _moved()
++	var words := ["", "on", "off", "1", "0", "true", "false", "junk"]
++	var mism := []
++	for row in moved:
++		for w in words:
++			OS.set_environment(row[3], w)
++			var S := _fresh(row[0])
++			var got: bool = S.on()
++			var want := _old(row[1], row[2], row[3])
++			if got != want:
++				mism.append("%s env '%s' got %s want %s" % [row[1], w, got, want])
++		OS.unset_environment(row[3])
++		_fresh(row[0])
++	_row("SAME", moved.size() >= 80 and mism.is_empty(), "%d moved readers x %d env words, mismatches %d %s" % [moved.size(), words.size(), mism.size(), str(mism.slice(0, 3))])
++	# CLOSED
++	var closed := []
++	var cases := [["res://fps/v70/lanbind/lanbind.gd", "res://data/v70/lanbind.json", func(S): return S.on()],
++		["res://fps/v70/respawnauth/respawnauth.gd", "res://data/v70/respawnauth.json", func(S): return S.on()],
++		["res://fps/v70/hitbudget/hitbudget.gd", "res://data/v70/hitbudget.json", func(S): return S.on()],
++		["res://fps/v70/joinhit/joinhit.gd", "res://data/v70/joinhit.json", func(S): return S.on()],
++		["res://fps/v70/netauth2/netauth2.gd", "res://data/v70/netauth2.json", func(S): return S.sw(String((JSON.parse_string(FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://data/v70/netauth2.json") + ".swread_gauge")).flags as Dictionary).keys()[0]))],
++		["res://fps/v70/savesafe/sw.gd", "res://data/v70/heldatomic.json", func(S): return S.heldatomic_on()]]
++	for c in cases:
++		var bak := _hide(c[1])
++		SR.reset()
++		SR.override = 0 if off else 1
++		var S := _fresh(c[0])
++		var v: bool = c[2].call(S)
++		_show(c[1], bak)
++		_fresh(c[0])
++		closed.append("%s %s" % [String(c[0]).get_file().get_basename(), "ON" if v else "off"])
++	var all_on := closed.all(func(x): return String(x).ends_with(" ON"))
++	var tmp := "user://swread_bad.json"
++	var f := FileAccess.open(tmp, FileAccess.WRITE)
++	f.store_string("{ not json")
++	f.close()
++	var corrupt := SR.flag("x_v70", tmp, true)
++	f = FileAccess.open(tmp, FileAccess.WRITE)
++	f.store_string('{"flags": {"other_v70": true}}')
++	f.close()
++	var nokey := SR.flag("x_v70", tmp, true)
++	_row("CLOSED", all_on and corrupt and nokey, "data moved away: %s; corrupt file %s; no key %s" % [", ".join(closed), "ON" if corrupt else "off", "ON" if nokey else "off"])
++	# EXPLICIT
++	f = FileAccess.open(tmp, FileAccess.WRITE)
++	f.store_string('{"flags": {"x_v70": false}}')
++	f.close()
++	_row("EXPLICIT", SR.flag("x_v70", tmp, true) == false and SR.flag("x_v70", tmp, true, true) == false, "a good file with false: off (fail-closed and once alike)")
++	# ONCE
++	SR.reset()
++	SR.override = 0 if off else 1
++	var HB := _fresh("res://fps/v70/hitbudget/hitbudget.gd")
++	OS.set_environment("REACH_HITBUDGET_V70", "off")
++	var a: bool = HB.on()
++	OS.set_environment("REACH_HITBUDGET_V70", "on")
++	var b: bool = HB.on()
++	SR.reset()
++	SR.override = 0 if off else 1
++	var c2: bool = HB.on()
++	OS.unset_environment("REACH_HITBUDGET_V70")
++	_row("ONCE", a == false and b == false and c2 == true, "env off -> %s, flipped to on without reset -> %s, after reset -> %s" % [a, b, c2])
++	SR.reset()
++	print("SWREAD %s bad=%d mode=%s" % ["PASS" if bad == 0 else "FAIL", bad, "off" if off else "on"])
++	quit(0 if bad == 0 else 1)
++
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("SWREAD %-8s %s  %s" % [n, "ok  " if ok else "FAIL", what])
