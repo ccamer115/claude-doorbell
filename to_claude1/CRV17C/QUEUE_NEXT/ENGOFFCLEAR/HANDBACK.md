@@ -30,7 +30,7 @@ base: 11273cdc + v6 + REVIEW_STACK v7a (REVIEW_STACK_v7a_on_11273cdc_v6.diff); e
 - Gauge tests/v70engoffclear/run.sh drives the real engoff.tick() on a stand-in craft. ON: 10/10 rows (EC0 shut off, EC1 Space, EC2 exit,
   EC3 Z, EC4 seat/vehicle switch, EC5 destroyed, EC6 death/respawn, EC7 landed+seated keeps it, EC8 pause, EC9 re-board message).
   Red (-- red): EC2-EC6 and EC9 FAIL (the note stays stuck).
-- Gates on v7a + this: swreg, hdr (212), swdoc, readers, gaugecov 226, u5scan, growscan, deadcode GREEN; covmap and playsafe in logs/.
+- Gates on v7a + this: swreg, hdr (212), swdoc, readers, gaugecov 226, u5scan, growscan, deadcode GREEN; covmap GREEN 246, playsafe GREEN 239 (engoffclear OK).
 - NOT run: the full-game real-input probe tests/v70engoff/ri_engoff.gd. On the cloud rig the stand-in Pelican has 0 gear feet and never
   seats. A PC row is owed: ri_engoff PASS with engoffclear on, plus a manual Drawbridge land, Ctrl-off, E-out check.
 
@@ -44,3 +44,7 @@ base: 11273cdc + v6 + REVIEW_STACK v7a (REVIEW_STACK_v7a_on_11273cdc_v6.diff); e
 - Pausing (Esc) with the engines off turns them back on. engoff drops its state after > 5 physics frames without a tick, and physics frames
   still count while paused (gauge EC8 shows engines off=false after a 60-frame pause, with or without this switch). The note matches, so nothing
   sticks. If Costa wants engines to stay off across a pause, that is a small engoff change (a pause-aware tick count): proposed as a follow-up.
+
+## Where it is (CRV17C/QUEUE_NEXT/ENGOFFCLEAR/)
+- ENGOFFCLEAR_on_11273cdc_v7a.diff (git apply --check clean on 11273cdc+v6+v7a; swreg/docs hunks are on v7a's register), PLAY_SAFE_line.txt,
+  PLAY_SAFE_11273cdc_v7_eoc.bat (= v7 bat + the line), logs/, SHA256.txt.

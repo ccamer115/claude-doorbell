@@ -1,5 +1,5 @@
 diff --git a/fps/v69/strike/node.gd b/fps/v69/strike/node.gd
-index 5091ee4d..244db4fa 100644
+index 5091ee4d..4639a471 100644
 --- a/fps/v69/strike/node.gd
 +++ b/fps/v69/strike/node.gd
 @@ -43,6 +43,8 @@ var stats := {"raised": 0, "locks": 0, "refused": 0, "resets": 0, "fired": 0, "i
@@ -65,7 +65,28 @@ index 5091ee4d..244db4fa 100644
  		make_uplink()
  	var at := Vector3.ZERO
  	var n := 0
-@@ -839,7 +856,7 @@ func hud_lines() -> Dictionary:
+@@ -792,6 +809,8 @@ func _laser_update(eye) -> void:
+ 		return
+ 	var cam := eye as Camera3D
+ 	var a := cam.global_position + cam.global_basis.x * 0.22 - cam.global_basis.y * 0.18 - cam.global_basis.z * 0.4
++	if _desig != null and is_instance_valid(_desig) and _desig.is_visible_in_tree():   # orbitalopen_v70: from the held designator's lens
++		a = (_desig.get_node(OO.LENS) as Node3D).global_position
+ 	var b := aim_point
+ 	var L := a.distance_to(b)
+ 	if L < 0.5:
+@@ -799,7 +818,10 @@ func _laser_update(eye) -> void:
+ 		return
+ 	_laser.visible = true
+ 	var up := Vector3.UP if absf((b - a).normalized().y) < 0.98 else Vector3.RIGHT
+-	_laser.global_transform = Transform3D(Basis.looking_at(b - a, up).scaled(Vector3(1, 1, L)), a.lerp(b, 0.5))
++	if OO.on():   # orbitalopen_v70: stretch along the beam (scaled() stretched world z, so the beam went sideways unless you faced north/south)
++		_laser.global_transform = Transform3D(Basis.looking_at(b - a, up) * Basis.from_scale(Vector3(1, 1, L)), a.lerp(b, 0.5))
++	else:
++		_laser.global_transform = Transform3D(Basis.looking_at(b - a, up).scaled(Vector3(1, 1, L)), a.lerp(b, 0.5))
+ 	_laser_mat.albedo_color.a = 0.6 + 0.4 * float(hold.t) / maxf(float(Strike.val("hold_s", 3.0)), 0.01)
+ 
+ 
+@@ -839,7 +861,7 @@ func hud_lines() -> Dictionary:
  	var k := kind()
  	var r := Strike.type_row(k)
  	var sub := ""
@@ -74,7 +95,7 @@ index 5091ee4d..244db4fa 100644
  		sub = "OFFLINE: no Orbital Uplink"
  	elif cool_left(k) > 0.0:
  		sub = "COOLING %d s" % int(ceil(cool_left(k)))
-@@ -852,7 +869,7 @@ func hud_lines() -> Dictionary:
+@@ -852,7 +874,7 @@ func hud_lines() -> Dictionary:
  	for kk in Strike.order():
  		var rr := Strike.type_row(String(kk))
  		var t := "READY"
@@ -106,7 +127,7 @@ index 374b3f64..4507ce6f 100644
  	if u.is_empty():
  		return []
 diff --git a/tests/v69strike/game.gd b/tests/v69strike/game.gd
-index 027a8d62..58e84db3 100644
+index 027a8d62..cbb2314e 100644
 --- a/tests/v69strike/game.gd
 +++ b/tests/v69strike/game.gd
 @@ -17,17 +17,23 @@ extends SceneTree
@@ -115,7 +136,7 @@ index 027a8d62..58e84db3 100644
  ##   noise   each impact adds shot events the soldiers hear (at least 7 per missile).                            red: nonoise
 +##   open    orbitalopen_v70 (Costa 15 Dec 02:02Z): no Uplink bought and none on the menu, the lance is accepted, 2,000 cr taken, it lands; a second
 +##           lance is refused (cooling down), a lance past 1,500 m is refused (range), 100 cr is refused (credits); real key 3 shows a held
-+##           designator on the camera and key 1 puts it away; the HUD never says OFFLINE.                       red: REACH_ORBITALOPEN_V70=off
++##           designator on the camera, the held laser runs from its lens to the aim point, key 1 puts it away; the HUD never says OFFLINE.                       red: REACH_ORBITALOPEN_V70=off
 +##   (uplink runs with REACH_ORBITALOPEN_V70=off unless the env sets it: it checks the old Uplink gate.)
  
  const RI := preload("res://tools/realinput/ri.gd")
@@ -130,7 +151,7 @@ index 027a8d62..58e84db3 100644
  	"credits": ["CREDITS-POOR", "CREDITS-SPEND", "CREDITS-COOL"], "uplink": ["UPLINK-GATE", "UPLINK-ROW", "UPLINK-BUY", "UPLINK-LANCE", "UPLINK-FALLING-LANDS", "UPLINK-OFFLINE"],
 -	"ff": ["FF-DANGER", "FF-FLEE", "FF-MARINE", "FF-GRUNT", "FF-PLAYER"], "beetle": ["BEETLE-HURT", "BEETLE-ALIVE"], "noise": ["NOISE-EVENTS"], "auto": ["AUTO-LANDS"]}
 +	"ff": ["FF-DANGER", "FF-FLEE", "FF-MARINE", "FF-GRUNT", "FF-PLAYER"], "beetle": ["BEETLE-HURT", "BEETLE-ALIVE"], "noise": ["NOISE-EVENTS"], "auto": ["AUTO-LANDS"],
-+	"open": ["OPEN-NO-ROW", "OPEN-HUD", "OPEN-LANCE", "OPEN-LANDS", "OPEN-COOL", "OPEN-RANGE", "OPEN-CREDITS", "OPEN-HELD", "OPEN-PUT-AWAY"]}
++	"open": ["OPEN-NO-ROW", "OPEN-HUD", "OPEN-LANCE", "OPEN-LANDS", "OPEN-COOL", "OPEN-RANGE", "OPEN-CREDITS", "OPEN-HELD", "OPEN-LASER", "OPEN-PUT-AWAY"]}
  
  var game: Node = null
  var arm := "hold"
@@ -151,7 +172,7 @@ index 027a8d62..58e84db3 100644
  		_: bad.append("no such arm " + arm)
  	for tag in MUST.get(arm, []):
  		if not ran.has(tag):
-@@ -374,4 +383,45 @@ func _arm_auto() -> void:
+@@ -374,4 +383,65 @@ func _arm_auto() -> void:
  		_ok("AUTO-LANDS", false, "no StrikeV69 node")
  		return
  	await _s(24.0)
@@ -194,6 +215,26 @@ index 027a8d62..58e84db3 100644
 +	var dg = n.get("_desig")
 +	var held: bool = dg != null and is_instance_valid(dg) and (dg as Node3D).is_visible_in_tree() and (dg as Node).get_parent() == game.player.eye
 +	_ok("OPEN-HELD", bool(n.raised) and held, "raised %s, designator %s on the camera %s" % [n.raised, str(dg), held])
++	var lens: Node3D = (dg as Node).get_node_or_null(OO.LENS) if held else null
++	n.aim_override = _ahead(300.0)
++	RI.button(MOUSE_BUTTON_LEFT, true)
++	await _s(0.5)
++	await process_frame
++	var lz: MeshInstance3D = n.get("_laser")
++	var ok_l := false
++	var lmsg := "no laser"
++	if lz != null and lens != null:
++		var a0: Vector3 = lens.global_position
++		var b0: Vector3 = n.aim_point
++		var ax: Vector3 = lz.global_basis.z
++		var ends: Array = [lz.global_position + ax * 0.5, lz.global_position - ax * 0.5]   # the box's two end faces (BoxMesh z = 1 stretched by the basis)
++		var e0: float = minf((ends[0] as Vector3).distance_to(a0) + (ends[1] as Vector3).distance_to(b0), (ends[1] as Vector3).distance_to(a0) + (ends[0] as Vector3).distance_to(b0))
++		ok_l = lz.visible and e0 < 1.0
++		lmsg = "visible %s, beam ends off the lens + aim point by %.2f m (beam %.0f m)" % [lz.visible, e0, a0.distance_to(b0)]
++	RI.button(MOUSE_BUTTON_LEFT, false)
++	n.aim_override = null
++	_ok("OPEN-LASER", ok_l, lmsg)
++	await _f(4)
 +	await RI.tap(self, KEY_1)
 +	await _f(20)
 +	var gone: bool = dg != null and is_instance_valid(dg) and not (dg as Node3D).visible
@@ -239,10 +280,10 @@ index 00000000..57fcae99
 +}
 diff --git a/fps/v70/orbitalopen/orbitalopen.gd b/fps/v70/orbitalopen/orbitalopen.gd
 new file mode 100644
-index 00000000..788a8bdd
+index 00000000..d323afbf
 --- /dev/null
 +++ b/fps/v70/orbitalopen/orbitalopen.gd
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,82 @@
 +## V70 ORBITALOPEN (orbitalopen_v70, Costa playtest 15 Dec 2026 02:02Z: "The missile salvo worked, but the orbital cannon did not ... It says need
 +## orbital link. Let's get rid of that. And then there was no gun that popped up").
 +## Two causes, one switch:
@@ -256,18 +297,19 @@ index 00000000..788a8bdd
 +extends RefCounted
 +
 +const PATH := "res://data/v70/orbitalopen.json"
-+const HELD_AT := Vector3(0.24, -0.25, -0.55)   ## camera space, like the rifle's hip spot
++const HELD_AT := Vector3(0.26, -0.27, -0.62)   ## camera space, near the rifle's hip spot (0.28, -0.29, -0.65)
 +const OLIVE := Color(0.29, 0.33, 0.24)
 +const DARK := Color(0.12, 0.13, 0.12)
 +const AMBER := Color(1.0, 0.62, 0.12)
 +const LENS_GLOW := 4.0
++const LENS := "lens"   ## the part the laser starts from
 +## [name, size, centre, colour key]: a UNSC-style boxy laser designator, metres, -z = forward
 +const PARTS := [
-+	["body", Vector3(0.10, 0.11, 0.30), Vector3(0.0, 0.0, 0.0), "olive"],
-+	["emitter", Vector3(0.07, 0.07, 0.10), Vector3(0.0, 0.01, -0.20), "dark"],
-+	["scope", Vector3(0.05, 0.05, 0.16), Vector3(0.0, 0.085, -0.02), "dark"],
-+	["grip", Vector3(0.05, 0.12, 0.06), Vector3(0.0, -0.10, 0.06), "dark"],
-+	["lens", Vector3(0.05, 0.05, 0.01), Vector3(0.0, 0.01, -0.255), "amber"],
++	["body", Vector3(0.08, 0.09, 0.24), Vector3(0.0, 0.0, 0.0), "olive"],
++	["emitter", Vector3(0.06, 0.06, 0.08), Vector3(0.0, 0.01, -0.16), "dark"],
++	["scope", Vector3(0.04, 0.04, 0.13), Vector3(0.0, 0.07, -0.02), "dark"],
++	["grip", Vector3(0.04, 0.10, 0.05), Vector3(0.0, -0.08, 0.05), "dark"],
++	[LENS, Vector3(0.045, 0.045, 0.01), Vector3(0.0, 0.01, -0.205), "amber"],
 +]
 +
 +static var _v = null
