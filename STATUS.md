@@ -148,3 +148,4 @@
 06:59Z O3 (N21-N28), O5 (N37-N44), O5_FF3 (N45-N49), N11 datalits batch 1 DONE; N7 LANCHECK WIP; v7d started
 07:08Z O1 DONE: M1_N1_O1_on_v7c 4bb200a5 + bat 645fa4c4 (bodyguard, dropcmp, datalits ON)
 07:09Z P4 DONE: PC bat/ps1 lint; K4 PC_RUN_V7C fixed (step 0 errorlevel, 2 LF bats) - PC use NEW K4
+07:15Z P3 swreg owners, P7 wave feel table (Costa pick), REBASE_40c89b29_FF3 (M6+O2+O5 diff 68683abe) DONE
