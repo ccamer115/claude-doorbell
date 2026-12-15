@@ -1,0 +1,1 @@
+AA8 DONE 10:03Z (cloud). G22_RUNNER_ORDER.md + G22_RUN.ps1/.bat: block A 32 rows ~5.5 h unattended (stop on first GATE fail), block B by eye ~45 min, block C two machines ~95 min. Fixture check in fixture_check/. Not run on Windows.
