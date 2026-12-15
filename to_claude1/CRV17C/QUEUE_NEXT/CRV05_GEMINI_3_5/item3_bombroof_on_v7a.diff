@@ -1,0 +1,284 @@
+diff --git a/data/v70/bombroof.json b/data/v70/bombroof.json
+new file mode 100644
+index 00000000..4875a590
+--- /dev/null
++++ b/data/v70/bombroof.json
+@@ -0,0 +1,13 @@
++{
++ "_doc": "V70 BOMBROOF (bombroof_v70, CRV-05 Gemini item 3). Dragonfly bombs burst on the first static body their step crosses (Firebase buildings, roofs, Gash bridges, terrain tiles), not only on the height map. Reader fps/v70/bombroof/bombroof.gd (the why is there). Env REACH_BOMBROOF_V70=on|off wins; PLAY_SAFE sets off.",
++ "flags": {
++  "bombroof_v70": true
++ },
++ "values": {
++  "step_mask": 1,
++  "_step_mask_doc": "physics layers the bomb's step ray asks: 1 = the desert's static world (buildings, roofs, bridges, rim spires, terrain tiles); only StaticBody3D hits count",
++  "max_skips": 4,
++  "back_m": 0.5,
++  "_back_doc": "the burst sits this far back off the struck surface along its normal (the old rule burst 0.5 m over the sand)"
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index babfe9e7..e78731ba 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9682,6 +9682,21 @@
+     "fps/merge02/soldier.gd"
+    ],
+    "note": "joiner hit claims name the host ms of the drawn proxy sample; the clock estimate's half trip uses the lowest RTT of the last 64 (a spike no longer ratchets it); PLAY_SAFE set REACH_NETCLOCK_V70=off"
++  },
++  "bombroof_v70": {
++   "owner": "Claude2 (cloud thread CRV05 Gemini 3+5; coordinator 02:40Z 15 Dec)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70bombroof/run.sh",
++   "red": "tests/v70bombroof/g_bombroof.gd:8 | Default: env/data (ON). `-- off` (red): module override 0 = REACH_BOMBROOF_V70=off: ROOF and BRIDGE FAIL.",
++   "expires": 73,
++   "files": [
++    "data/v70/bombroof.json",
++    "fps/v70/bombroof/bombroof.gd",
++    "fps/v67/survival/surv.gd",
++    "fps/v68/survnet/survnet.gd"
++   ],
++   "note": "CRV-05 Gemini 3: Dragonfly bombs burst on the first static body their step crosses (Firebase roofs, buildings, Gash bridges), host and joiner; PLAY_SAFE set REACH_BOMBROOF_V70=off"
+   }
+  },
+  "controls": {
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index 2b2e93a8..2bcf8f71 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -25,6 +25,7 @@ const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP
+ const BlastQV70 := preload("res://fps/v70/blastq/blastq.gd")   # V70 BLASTQ (CRV17B item 5)
+ const PoolClampV70 := preload("res://fps/v70/poolclamp/poolclamp.gd")   # V70 POOLCLAMP (poolclamp_v70, CRV-05 risk 8)
+ const BombFxV70 := preload("res://fps/v70/bombfx/bombfx.gd")   # V70 BOMBFX (bombfx_v70, CRV-05 risk 9)
++const BombRoofV70 := preload("res://fps/v70/bombroof/bombroof.gd")   # V70 BOMBROOF (bombroof_v70, CRV-05 Gemini item 3)
+ const WaveMixV70 := preload("res://fps/v70/wavemix/wavemix.gd")   # V70 WAVEMIX (wavemix_v70, Costa 01:03Z 15 Dec)
+ const PATH := "res://data/v67/survival_waves.json"
+ const NODE_NAME := "SurvivalV67"
+@@ -827,9 +828,15 @@ func _tick_bombs(dt: float) -> void:
+ 	var every := maxi(1, int(bm.get("full_fx_every", 2)))
+ 	for i in range(bombs.size() - 1, -1, -1):
+ 		var b: Dictionary = bombs[i]
++		var p0: Vector3 = b.p   # V70 BOMBROOF: where this step starts
+ 		b.v = (b.v as Vector3) + Vector3(0, -9.8 * dt, 0)
+ 		b.p = (b.p as Vector3) + (b.v as Vector3) * dt
+ 		var p: Vector3 = b.p
++		var rf70: Dictionary = BombRoofV70.strike(game, p0, p)   # V70 BOMBROOF (bombroof_v70, CRV-05 Gemini 3): a roof, building or bridge in the step takes the bomb (off / none: {})
++		if not rf70.is_empty():
++			bombs.remove_at(i)
++			_burst(rf70.position, R, D, b.src, BombFxV70.full(self, every))   # V70 BOMBROOF
++			continue
+ 		var gy := ground(p)
+ 		if p.y <= gy:
+ 			bombs.remove_at(i)
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index fea463b8..cffc3430 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -52,6 +52,7 @@ const DATA := "res://data/v68/survnet.json"
+ const L := preload("res://fps/v67/net/loader.gd")
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
+ const SURV := "res://fps/v67/survival/surv.gd"
++const BombRoofV70 := preload("res://fps/v70/bombroof/bombroof.gd")   # V70 BOMBROOF (bombroof_v70, CRV-05 Gemini item 3)
+ const VN := "res://fps/v67/vehnet/vehnet.gd"
+ 
+ static var node: Node = null
+@@ -628,9 +629,16 @@ func _bomb_tick(sv, dt: float) -> void:
+ 	var every := maxi(1, int(bm.get("full_fx_every", 2)))
+ 	for i in range(bombs.size() - 1, -1, -1):
+ 		var b: Dictionary = bombs[i]
++		var p0: Vector3 = b.p   # V70 BOMBROOF: where this step starts
+ 		b.v = (b.v as Vector3) + Vector3(0, -9.8 * dt, 0)
+ 		b.p = (b.p as Vector3) + (b.v as Vector3) * dt
+ 		var p: Vector3 = b.p
++		var rf70: Dictionary = BombRoofV70.strike(sv.game, p0, p)   # V70 BOMBROOF (bombroof_v70, CRV-05 Gemini 3): the joiner's drawn bomb bursts on the same roof as the host's (off / none: {})
++		if not rf70.is_empty():
++			bombs.remove_at(i)
++			_bomb_n += 1
++			_burst(rf70.position, R, D, _bomb_n % every == 0)   # V70 BOMBROOF
++			continue
+ 		var gy: float = sv.ground(p)
+ 		if p.y <= gy:
+ 			bombs.remove_at(i)
+diff --git a/fps/v70/bombroof/bombroof.gd b/fps/v70/bombroof/bombroof.gd
+new file mode 100644
+index 00000000..3960848a
+--- /dev/null
++++ b/fps/v70/bombroof/bombroof.gd
+@@ -0,0 +1,68 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 BOMBROOF (bombroof_v70, CRV-05 Gemini item 3: "Dragonfly bombs pass straight through Firebase buildings, roofs, and bridges"). Fiction: a video ga...
++# switch: bombroof_v70 = ON (data/v70/bombroof.json)
++# test: tests/v70bombroof
++# PLAY_SAFE: REACH_BOMBROOF_V70=off
++# job: CRV-05
++## V70 BOMBROOF (bombroof_v70, CRV-05 Gemini item 3: "Dragonfly bombs pass straight through Firebase buildings, roofs, and bridges"). Fiction: a video game.
++## Cause: surv.gd _tick_bombs (host) and survnet.gd's joiner bomb tick move each bomb on its scripted arc and burst it only when p.y <= Terrain.height_at:
++## nothing asks the world, so a bomb over Firebase Command, an Anvil roof or a Gash bridge falls through the solid static body and bursts on the sand
++## under it (inside the room; blastwall then sees no wall between the burst and the people sheltering there).
++## On: each tick the bomb's step (last position -> new position) is one ray on values.step_mask (1 = buildings, roofs, bridges, terrain tiles); the first
++## StaticBody3D it meets is where the bomb bursts (0.5 m back along the surface normal). Craft and vehicles on the same layer are stepped over (the
++## bomber itself at release; aircraft keep their old rule: the bombs never hit them). No static hit: the old height-map rule.
++## Env REACH_BOMBROOF_V70=on|off wins; PLAY_SAFE sets off. Gauge tests/v70bombroof/g_bombroof.gd.
++extends RefCounted
++
++const PATH := "res://data/v70/bombroof.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++static var stats := {"rays": 0, "struck": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func value(k: String, dflt = null):
++	return (_data().get("values", {}) as Dictionary).get(k, dflt)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_BOMBROOF_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("bombroof_v70", false)) else 0
++	return _v == 1
++
++
++## the burst point of a bomb stepping from `from` to `to` on a static body ({} = none: the height-map rule decides). `world_of` is any Node3D in the tree.
++static func strike(world_of, from: Vector3, to: Vector3) -> Dictionary:
++	if not on() or world_of == null or not (world_of is Node3D) or not (world_of as Node3D).is_inside_tree() or from.is_equal_approx(to):
++		return {}
++	var space := (world_of as Node3D).get_world_3d().direct_space_state
++	var q := PhysicsRayQueryParameters3D.create(from, to, int(value("step_mask", 1)))
++	q.collide_with_areas = false
++	var skip: Array[RID] = []
++	for i in int(value("max_skips", 4)) + 1:
++		q.exclude = skip
++		stats.rays = int(stats.rays) + 1
++		var h := space.intersect_ray(q)
++		if h.is_empty():
++			return {}
++		if h.collider is StaticBody3D:
++			stats.struck = int(stats.struck) + 1
++			var n: Vector3 = h.normal
++			return {"position": (h.position as Vector3) + n * float(value("back_m", 0.5)), "normal": n, "collider": h.collider}
++		skip.append(h.rid)
++	return {}
+diff --git a/tests/v70bombroof/g_bombroof.gd b/tests/v70bombroof/g_bombroof.gd
+new file mode 100644
+index 00000000..19885408
+--- /dev/null
++++ b/tests/v70bombroof/g_bombroof.gd
+@@ -0,0 +1,90 @@
++## V70 BOMBROOF gauge (CRV-05 Gemini item 3). Headless: godot --headless --path . --script res://tests/v70bombroof/g_bombroof.gd [-- off]
++## The real surv.gd drop_bomb() + _tick_bombs() on a stand-in survival node (_burst stood in to record where each bomb bursts; no damage runs),
++## with real static bodies in the world at a desert spot; bombs released 220 m over the ground with no forward speed.
++##   ROOF    a 20 x 20 m roof slab, top 8 m up: the bomb bursts on it (8.5 m +- 0.6)            [old: on the sand, 0.5 m up, inside the room]
++##   BRIDGE  a 0.6 m deck 30 m up: the bomb bursts on it (30.5 m +- 0.6)                        [old: 0.5 m]
++##   CRAFT   a CharacterBody3D (a craft, layer 1) 100 m up in the path: stepped over, bursts on the sand (0.5 m +- 0.6)
++##   OPEN    nothing in the path: bursts on the sand (0.5 m +- 0.6), as before
++## Default: env/data (ON). `-- off` (red): module override 0 = REACH_BOMBROOF_V70=off: ROOF and BRIDGE FAIL.
++## Fiction: a video game.
++extends SceneTree
++
++const BR := preload("res://fps/v70/bombroof/bombroof.gd")
++const Surv := preload("res://fps/v67/survival/surv.gd")
++var fails := 0
++var host: Node3D
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _sv() -> Node:
++	var g := GDScript.new()
++	g.source_code = "extends \"res://fps/v67/survival/surv.gd\"\nvar rec: Array = []\nfunc _burst(at: Vector3, R: float, D: float, src: Dictionary, full_fx: bool) -> void:\n\trec.append(at)\n"
++	g.reload()
++	var sv := Node.new()
++	sv.set_script(g)
++	sv.game = host
++	sv.bomb_mm = MultiMeshInstance3D.new()
++	var mm := MultiMesh.new()
++	mm.transform_format = MultiMesh.TRANSFORM_3D
++	mm.instance_count = 64
++	sv.bomb_mm.multimesh = mm
++	return sv
++
++
++func _box(body: PhysicsBody3D, size: Vector3, at: Vector3) -> PhysicsBody3D:
++	body.collision_layer = 1
++	body.collision_mask = 0
++	var cs := CollisionShape3D.new()
++	var b := BoxShape3D.new()
++	b.size = size
++	cs.shape = b
++	body.add_child(cs)
++	host.add_child(body)
++	body.global_position = at
++	return body
++
++
++func _row(name: String, at: Vector3, want_up: float) -> void:
++	var sv := _sv()
++	var gy := Surv.ground(at)
++	sv.drop_bomb(Vector3(at.x, gy + 220.0, at.z), Vector3.ZERO, {"id": -3100})
++	var guard := 0
++	while not (sv.bombs as Array).is_empty() and guard < 2000:
++		guard += 1
++		sv._tick_bombs(1.0 / 60.0)
++	var got := -999.0
++	if not (sv.rec as Array).is_empty():
++		got = (sv.rec[0] as Vector3).y - gy
++	var ok := absf(got - want_up) <= 0.6
++	if not ok:
++		fails += 1
++	print("BOMBROOF %-6s burst %.2f m over the ground (want %.1f +- 0.6)  %s" % [name, got, want_up, "PASS" if ok else "FAIL"])
++	sv.bomb_mm.queue_free()
++	sv.free()
++
++
++func _run() -> void:
++	var red := "off" in OS.get_cmdline_user_args()
++	BR.override = 0 if red else -1
++	host = Node3D.new()
++	root.add_child(host)
++	var a := Vector3(4000, 0, 4000)
++	var gy := Surv.ground(a)
++	_box(StaticBody3D.new(), Vector3(20, 1, 20), Vector3(a.x, gy + 7.5, a.z))                   # ROOF: top at 8 m
++	var b := a + Vector3(100, 0, 0)
++	_box(StaticBody3D.new(), Vector3(6, 0.6, 40), Vector3(b.x, Surv.ground(b) + 29.7, b.z))     # BRIDGE: top at 30 m
++	var c := a + Vector3(200, 0, 0)
++	_box(CharacterBody3D.new(), Vector3(12, 4, 12), Vector3(c.x, Surv.ground(c) + 100.0, c.z))  # CRAFT
++	var o := a + Vector3(300, 0, 0)
++	for i in 3:
++		await physics_frame
++	print("BOMBROOF gauge: bombroof_v70 %s (%s), ground at the spot %.1f" % ["ON" if BR.on() else "OFF", "red arm: override 0" if red else "env/data", gy])
++	_row("ROOF", a, 8.5)
++	_row("BRIDGE", b, 30.5)
++	_row("CRAFT", c, 0.5)
++	_row("OPEN", o, 0.5)
++	print("BOMBROOF RESULT: %s (%d fails)%s stats %s" % ["PASS" if fails == 0 else "FAIL", fails, (" | RED %s" % ("OK (failed as it must)" if fails > 0 else "BROKEN (did not fail)")) if red else "", str(BR.stats)])
++	quit(0 if (fails == 0) != red else 1)
+diff --git a/tests/v70bombroof/run.sh b/tests/v70bombroof/run.sh
+new file mode 100644
+index 00000000..9c77c5fc
+--- /dev/null
++++ b/tests/v70bombroof/run.sh
+@@ -0,0 +1,6 @@
++#!/bin/sh
++# V70 BOMBROOF gauge + red. GODOT=<binary> sh tests/v70bombroof/run.sh   (exit 0 = gauge PASS and red FAIL)
++G=${GODOT:-godot}
++"$G" --headless --path . --script res://tests/v70bombroof/g_bombroof.gd || exit 1
++"$G" --headless --path . --script res://tests/v70bombroof/g_bombroof.gd -- off || exit 1
++echo "BOMBROOF run.sh: GREEN"
