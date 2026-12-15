@@ -1,0 +1,1 @@
+SQUADHOLD DONE 23:41Z 14 Dec (cloud). squadhold_v70 ON + squadreturn removed, diff 45d008d4 on 9eafa8af; gauge 4/4, red fails H1/H2/H4. squadwatch removal on top: Y6/squadwatch_REMOVE_on_squadhold_45d008d4.diff (0a2ef040, Costa OK). PC rows owed.

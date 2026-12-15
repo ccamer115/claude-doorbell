@@ -1,0 +1,131 @@
+diff --git a/tests/v70e4/ri_e4.gd b/tests/v70e4/ri_e4.gd
+new file mode 100644
+index 00000000..02a2f1ab
+--- /dev/null
++++ b/tests/v70e4/ri_e4.gd
+@@ -0,0 +1,99 @@
++extends SceneTree
++## E4 (CRV17C REFILL15): squadreturn_v70 + squadwatch_v70 together on the closest-to-PC cloud rig (live ridgefix height + a fresh
++## desert nav bake, so DesWalk.is_desert(nav) is true as on the PC). Test code only. Fiction: a video game.
++## Survival desert boot (no LAN), fly-in landing, the game's own squad (made beside him only if the game made none), then the player
++## really dies (vitals.damage) and the game respawns him (deathcam -> reset_player -> baserespawn). Then 90 s of samples:
++## each Marine's distance to the player and height above the ground under him (fell = more than 3 m below), DesWalk/squad stats.
++var demo: Node3D
++const T := preload("res://sim/v66/desert/terrain.gd")
++const DW := preload("res://fps/v66/desert/deswalk.gd")
++
++func _initialize() -> void:
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	create_timer(1100.0).timeout.connect(func(): print("E4 watchdog"); quit(2))
++	_run.call_deferred()
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++		_unpause()
++
++func _sample(sq, tag: String) -> Dictionary:
++	var p: Vector3 = demo.player.global_position
++	var d := []
++	var dy := []
++	var fell := 0
++	for s in sq.live():
++		var q: Vector3 = (s as Node3D).global_position
++		d.append(int(q.distance_to(p)))
++		var g := float(T.floor_at(q.x, q.z, q.y)) if T.inside(q.x, q.z) else 0.0
++		dy.append(snappedf(q.y - g, 0.1))
++		if q.y < g - 3.0:
++			fell += 1
++	var SR = load("res://fps/v70/squadreturn/squadreturn.gd")
++	var SW = load("res://fps/v70/squadwatch/squadwatch.gd")
++	print("E4 %s player %s live %d dist %s dy %s fell %d sqr %s sqw %s dw %s" % [tag, str(p.round()), sq.live().size(), str(d), str(dy), fell, str(SR.stats), str(SW.stats), str(DW.stats)])
++	return {"fell": fell, "dmax": (d.max() if d.size() > 0 else -1), "n": d.size()}
++
++func _run() -> void:
++	var tl := Time.get_ticks_msec()
++	while not _loaded() and Time.get_ticks_msec() - tl < 900000:
++		await process_frame
++	_unpause()
++	demo.qa_mode = true
++	var tw := Time.get_ticks_msec()
++	var on_floor := 0
++	while Time.get_ticks_msec() - tw < 400000 and on_floor < 60:
++		await process_frame
++		_unpause()
++		on_floor = on_floor + 1 if String(demo.possession.mode) == "ON_FOOT" and demo.player.is_on_floor() else 0
++	await _secs(3.0)
++	var SR = load("res://fps/v70/squadreturn/squadreturn.gd")
++	var SW = load("res://fps/v70/squadwatch/squadwatch.gd")
++	var sq = root.find_child("SquadV58", true, false)
++	if sq == null or sq.d == null or sq.d.nav == null or not sq.d.nav.built:
++		print("E4 FAIL no squad / nav")
++		quit(1)
++		return
++	var made := "game"
++	if sq.live().size() < 4:
++		sq.members.clear()
++		sq.spawn_squad(demo.player.global_position, demo.player.rotation.y)
++		made = "gauge"
++	sq.mode = "follow"
++	print("E4 rig nav_is_desert %s height_sha_ok %s sqr_on %s sqw_on %s squad_by %s landing %s" % [str(DW.is_desert(sq.d.nav)), "ridgefix", str(SR.on()), str(SW.on()), made, str(demo.player.global_position.round())])
++	for i in 6:
++		await _secs(5.0)
++		_sample(sq, "pre%02d" % (i * 5))
++	var land: Vector3 = demo.player.global_position
++	demo.vitals.damage(99999.0, "E4 test death")
++	var td := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - td < 60000:
++		await process_frame
++		_unpause()
++		if demo.vitals.health > 0 and String(demo.possession.mode) == "ON_FOOT" and demo.player.global_position.distance_to(land) > 300.0:
++			break
++	print("E4 respawned at %s, %d m from the landing, after %.1f s" % [str(demo.player.global_position.round()), int(demo.player.global_position.distance_to(land)), (Time.get_ticks_msec() - td) / 1000.0])
++	var worst := 0
++	var last := {}
++	for i in 19:
++		await _secs(5.0)
++		last = _sample(sq, "post%02d" % (i * 5 + 5))
++		worst = maxi(worst, int(last.fell))
++	print("E4 SUM nav_is_desert %s sqr_on %s sqw_on %s fell_worst %d end_dmax %d live %d returned %d watched %d" % [str(DW.is_desert(sq.d.nav)), str(SR.on()), str(SW.on()), worst, int(last.dmax), int(last.n), int(SR.stats.returned), int(SW.stats.watched)])
++	quit(0)
+diff --git a/tests/v70e4/ri_e4.gd.uid b/tests/v70e4/ri_e4.gd.uid
+new file mode 100644
+index 00000000..522d5533
+--- /dev/null
++++ b/tests/v70e4/ri_e4.gd.uid
+@@ -0,0 +1 @@
++uid://dxw6e2t8y36hy
+diff --git a/tests/v70e4/run.sh b/tests/v70e4/run.sh
+new file mode 100755
+index 00000000..36af0aaf
+--- /dev/null
++++ b/tests/v70e4/run.sh
+@@ -0,0 +1,13 @@
++#!/usr/bin/env bash
++# E4 squadreturn+squadwatch rig run (CRV17C REFILL15). GODOT=path. Arms by env: REACH_SQUADRETURN_V70 / REACH_SQUADWATCH_V70 (on|off).
++# Survival desert env from SURVIVAL_JOIN.bat without LAN; prints E4 lines (samples + SUM).
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && [ -z "${!BASH_REMATCH[1]:-}" ] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++sd=$(mktemp -d)
++export REACH_NET_V67=off REACH_NOGRAB=1 REACH_SETTINGS_DIR=$sd/s REACH_SAVES_ROOT_V53=$sd/v
++o=$(timeout 1200 "${GODOT:?GODOT=path}" --headless --path . --script res://tests/v70e4/ri_e4.gd 2>&1)
++rm -rf "$sd"
++echo "$o" | grep -a "^E4\|DESERTMAP: nav"; echo "$o" | grep -a -A1 "SCRIPT ERROR" | grep -a "squadreturn\|squadwatch\|squad_v58\|deswalk" | sort | uniq -c | head -5

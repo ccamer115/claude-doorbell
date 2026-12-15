@@ -105,3 +105,4 @@
 23:05Z E3 PCTIME: one-command PC timing rows SPLITS_AB.bat, SEATCAP_AB.bat (Tue rows C18/C19) -> to_claude1/CRV17C/Q14R7/PCTIME/
 23:08Z REVIEW_STACK v5 DONE on 9eafa8af: diff ccb06e1d (35 files), gates 20 GREEN, golden 6/6 SAME, bat 82ab1681 217/0
 23:11Z CRV17C v5 source folders + sweep: Q14R5/C4 Q14R5/E6 Q14R7/D6 Q14R7/PCTIME QUEUE_NEXT/D1_RUNNABLES QUEUE_NEXT/D5_PLAYSAFE_DRIFT QUEUE_NEXT/D7_HELD QUEUE_NEXT/D8_CRASHPEER QUEUE_NEXT/R3_15 QUEUE_NEXT/R3_15_PERSPATH QUEUE_NEXT/Y6 
+00:09Z CRV17C: SQUADHOLD (squadhold_v70 ON + squadreturn removed, 45d008d4 on 9eafa8af, gauge 4/4), Y6 squadwatch_REMOVE_on_squadhold (0a2ef040), E4, E8_ERRSMOKE + sweep; v6 building on 11273cdc (MAIN_11273cdc in cloud since 23:34Z)

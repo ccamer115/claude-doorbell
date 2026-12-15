@@ -40,3 +40,5 @@ Claude1 (22:45Z): squadwatch's red does not fail on the PC's real rig. Measured 
 - Also drop the PLAY_SAFE line `set REACH_SQUADWATCH_V70=off` from the PLAY_SAFE bat.
 - Gates: swreg GREEN; covmap GREEN (220 switches). swdoc is RED on 9eafa8af before this diff too (stale docs table); it needs a `swdoc.py write` regardless.
 - It is a code removal, so it lands only with Costa's OK, per the standing rule.
+
+## Superseded (23:44Z): the removal on top of squadhold is squadwatch_REMOVE_on_squadhold_45d008d4.diff (sha256 0a2ef040); 86e380a7 no longer applies once squadreturn is removed. E4 evidence: QUEUE_NEXT/E4.

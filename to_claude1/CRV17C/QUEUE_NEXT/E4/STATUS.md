@@ -1,0 +1,1 @@
+E4 DONE 23:21Z 14 Dec (cloud). 4 arms on 9eafa8af with live height + desert nav: 0 falls in every arm; squadreturn returns 4/4 from 6,031 m; squadwatch prevents nothing -> remove (Y6 diff 86e380a7, Costa OK). PC row owed (README).
