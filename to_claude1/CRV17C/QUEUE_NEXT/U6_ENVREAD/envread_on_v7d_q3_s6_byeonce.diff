@@ -1,0 +1,320 @@
+diff --git a/fps/v70/ghostshake/ghostshake.gd b/fps/v70/ghostshake/ghostshake.gd
+index 718dd311..ed8338ee 100644
+--- a/fps/v70/ghostshake/ghostshake.gd
++++ b/fps/v70/ghostshake/ghostshake.gd
+@@ -26,15 +26,21 @@ static func _data() -> Dictionary:
+ 	return _d
+ 
+ 
++static var _on := -1   ## U6 ENVREAD: the env/data answer, read once (reset() forgets it); this is asked every tick, so no env read per call
++
++
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
+-	if env in ["on", "1", "true"]:
+-		return true
+-	if env in ["off", "0", "false"]:
+-		return false
+-	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++	if _on < 0:
++		var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			_on = 1 if bool((_data().get("flags", {}) as Dictionary).get(NAME, false)) else 0
++	return _on == 1
+ 
+ 
+ static func value(k: String, d):
+@@ -44,6 +50,7 @@ static func value(k: String, d):
+ ## gauges: forget the cached read
+ static func reset() -> void:
+ 	_d = null
++	_on = -1
+ 	stats = {"ghost_shakes": 0, "ghost_bursts": 0}
+ 
+ 
+diff --git a/fps/v70/ghoststep/ghoststep.gd b/fps/v70/ghoststep/ghoststep.gd
+index f8482dec..538afe4d 100644
+--- a/fps/v70/ghoststep/ghoststep.gd
++++ b/fps/v70/ghoststep/ghoststep.gd
+@@ -26,15 +26,21 @@ static func _data() -> Dictionary:
+ 	return _d
+ 
+ 
++static var _on := -1   ## U6 ENVREAD: the env/data answer, read once (reset() forgets it); this is asked every tick, so no env read per call
++
++
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
+-	if env in ["on", "1", "true"]:
+-		return true
+-	if env in ["off", "0", "false"]:
+-		return false
+-	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++	if _on < 0:
++		var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			_on = 1 if bool((_data().get("flags", {}) as Dictionary).get(NAME, false)) else 0
++	return _on == 1
+ 
+ 
+ static func value(k: String, d):
+@@ -52,3 +58,4 @@ static func steps(v) -> bool:
+ ## gauges: forget the cached read
+ static func reset() -> void:
+ 	_d = null
++	_on = -1
+diff --git a/fps/v70/survcapdata/survcapdata.gd b/fps/v70/survcapdata/survcapdata.gd
+index e506221a..3c5ce714 100644
+--- a/fps/v70/survcapdata/survcapdata.gd
++++ b/fps/v70/survcapdata/survcapdata.gd
+@@ -24,15 +24,21 @@ static func _data() -> Dictionary:
+ 	return _d
+ 
+ 
++static var _on := -1   ## U6 ENVREAD: the env/data answer, read once (reset() forgets it); this is asked every tick, so no env read per call
++
++
+ static func on() -> bool:
+ 	if override >= 0:
+ 		return override == 1
+-	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
+-	if env in ["on", "1", "true"]:
+-		return true
+-	if env in ["off", "0", "false"]:
+-		return false
+-	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++	if _on < 0:
++		var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_on = 1
++		elif env in ["off", "0", "false"]:
++			_on = 0
++		else:
++			_on = 1 if bool((_data().get("flags", {}) as Dictionary).get(NAME, false)) else 0
++	return _on == 1
+ 
+ 
+ static func value(k: String, d):
+@@ -42,6 +48,7 @@ static func value(k: String, d):
+ ## gauges: forget the cached read
+ static func reset() -> void:
+ 	_d = null
++	_on = -1
+ 
+ 
+ const CAP_ALIVE := 80   ## = data/v67/survival_waves.json values.cap_alive (gauge row SCD3 checks they agree)
+diff --git a/tests/v70envonce/bench_envonce.gd b/tests/v70envonce/bench_envonce.gd
+new file mode 100644
+index 00000000..474578ae
+--- /dev/null
++++ b/tests/v70envonce/bench_envonce.gd
+@@ -0,0 +1,12 @@
++extends SceneTree
++## V70 ENVONCE bench (CRV17C U6_ENVREAD): 100k on() calls of the three hot switches that now read the env once. Fiction: a video game.
++## Run: godot --headless --path . -s res://tests/v70envonce/bench_envonce.gd   (report only, no verdict; the gate is tools/v70/envonce/envonce.py)
++func _init() -> void:
++	for p in ["res://fps/v70/ghoststep/ghoststep.gd", "res://fps/v70/ghostshake/ghostshake.gd", "res://fps/v70/survcapdata/survcapdata.gd"]:
++		var m = load(p)
++		m.on()
++		var t0 := Time.get_ticks_usec()
++		for i in 100000:
++			m.on()
++		print("BENCH %s on() x100k: %.1f ms (%.3f us per call)" % [p.get_file(), (Time.get_ticks_usec() - t0) / 1000.0, (Time.get_ticks_usec() - t0) / 100000.0])
++	quit(0)
+diff --git a/tests/v70envonce/run.sh b/tests/v70envonce/run.sh
+new file mode 100755
+index 00000000..2aacecbd
+--- /dev/null
++++ b/tests/v70envonce/run.sh
+@@ -0,0 +1,12 @@
++#!/bin/sh
++# V70 ENVONCE gate + red (CRV17C U6_ENVREAD). sh tests/v70envonce/run.sh   (exit 0 = the gate is GREEN here and RED on a copy whose ghoststep reads the env per call)
++cd "$(dirname "$0")/../.."
++python3 -I tools/v70/envonce/envonce.py check . ; on=$?
++T=$(mktemp -d); mkdir -p "$T/fps/v70" "$T/tools/v70"
++cp -r fps/v70/. "$T/fps/v70/"; cp -r tools/v70/envonce "$T/tools/v70/"
++sed -i 's/^\tif _on < 0:$/\tif true:/' "$T/fps/v70/ghoststep/ghoststep.gd"   # the red: ghoststep's read-once guard taken out
++python3 -I "$T/tools/v70/envonce/envonce.py" check "$T" | sed 's/^/RED /'; red=$?
++red=$(python3 -I "$T/tools/v70/envonce/envonce.py" check "$T" >/dev/null 2>&1; echo $?)
++rm -rf "$T"
++if [ "$on" = 0 ] && [ "$red" = 1 ]; then echo "ENVONCE run.sh: GREEN (red failed as it must)"; exit 0; fi   # TESTSKIP-OK: exit 0 only when the gate is GREEN and the red copy is RED
++echo "ENVONCE run.sh: RED (gate $on, red $red)"; exit 1
+diff --git a/tools/v70/envonce/baseline.txt b/tools/v70/envonce/baseline.txt
+new file mode 100644
+index 00000000..4159fc91
+--- /dev/null
++++ b/tools/v70/envonce/baseline.txt
+@@ -0,0 +1,72 @@
++# V70 ENVONCE baseline (born 15 Dec, CRV17C U6_ENVREAD): on() bodies that read the env per call when the gate was born. path<TAB>reason. May only shrink.
++fps/v70/airclaim/airclaim.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/approvedsnd/approvedsnd.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/autorejoin/autorejoin.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/bgnodraw/bgnodraw.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/blastbudget/blastbudget.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/brainscan/brainscan.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/byeonce/byeonce.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/claimtime/claimtime.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/crewseat/crewseat.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/ctlrole/ctlrole.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/cutsync/cutsync.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/dbstall50/dbstall50.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/deathsync/deathsync.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/drawnbody/drawnbody.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/drivepace/drivepace.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/driveseq/driveseq.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/drivewall/drivewall.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/drivewall2/drivewall2.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/dropoff/dropoff.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/engoff/engoff.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/engoffclear/engoffclear.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/engoffpause/engoffpause.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/ff1fix/ff1fix.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/ff3mfix/ff3mfix.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/firsthelp/firsthelp.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/focusmenu/focusmenu.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/fps3drec/fps3drec.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/goldenengine/goldenengine.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/growcap2/growcap2.gd	named in U6 (simdrift every physics tick, growcap2): the U6 owner's part, not U6_ENVREAD
++fps/v70/headclaim/headclaim.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/hellobuild/hellobuild.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/joltbody/joltbody.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/killcredit/killcredit.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/lanonecard/lanonecard.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/lanpick/lanpick.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/lightcap/lightcap.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/linkrefuse/linkrefuse.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/loadfinish/loadfinish.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/loadgate/loadgate.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/orbitalopen/orbitalopen.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/peerkey/peerkey.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/pilotlost/pilotlost.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/poseguard/poseguard.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/recutc/recutc.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/replayctl/replayctl.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/reqpoints/reqpoints.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/rxkeep/rxkeep.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/salvobank/salvobank.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/salvoclaim/salvoclaim.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/scriptrun/scriptrun.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/seatgun/seatgun.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/seathelp/seathelp.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/seatrole/seatrole.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/shellair/shellair.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/shellfeel/shellfeel.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/simdrift/simdrift.gd	named in U6 (simdrift every physics tick, growcap2): the U6 owner's part, not U6_ENVREAD
++fps/v70/skinstamp/skinstamp.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/smallbudget/smallbudget.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/stallpair/stallpair.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/stallreview/stallreview.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/stormq/stormq.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/stormspace/stormspace.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/survceil/survceil.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/survceilfloor/survceilfloor.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/survremote/survremote.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/tactick/tactick.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/tokenkick/tokenkick.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/vehstale/vehstale.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/vehxtick/vehxtick.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/wreckdig/wreckdig.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
++fps/v70/zkeepsink/zkeepsink.gd	pre-existing per-call env read at the gate's birth; not on the P1 v7d hot list; burn down
+diff --git a/tools/v70/envonce/envonce.py b/tools/v70/envonce/envonce.py
+new file mode 100755
+index 00000000..a61d1a21
+--- /dev/null
++++ b/tools/v70/envonce/envonce.py
+@@ -0,0 +1,83 @@
++#!/usr/bin/env python3
++"""V70 ENVONCE gate (CRV17C U6_ENVREAD, P1 v7d re-score finding 4). Fiction: a video game.
++Usage: python3 -I tools/v70/envonce/envonce.py check <tree> [--list]
++A switch module's on() is asked every tick in many places. An on() that calls OS.get_environment() on every call costs about 1.2-2 us per call
++in the cloud (measured: tests/v70envonce/bench_envonce.gd) for an answer that never changes in a run. This gate scans fps/v70/**/*.gd for
++`static func on()` bodies that read the env without a read-once guard (an `if _<name> < 0:` / `== -1` style cache before the read).
++  RED  when a module named in REQUIRED reads the env per call (they are on hot paths and were fixed: they must stay fixed), or when a module
++       that is not in baseline.txt starts reading the env per call (no new per-call readers).
++  GREEN otherwise. baseline.txt = the per-call readers that existed when the gate was born, each with its reason; it may only shrink.
++Exit 0 GREEN, 1 RED."""
++import os
++import re
++import sys
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++REQUIRED = ["fps/v70/ghoststep/ghoststep.gd", "fps/v70/ghostshake/ghostshake.gd", "fps/v70/survcapdata/survcapdata.gd"]
++FUNC = re.compile(r"^static func on\(\)[^\n]*:\n((?:[ \t]+[^\n]*\n|\n)*)", re.M)
++GUARD = re.compile(r"if\s+_\w+\s*(<\s*0|==\s*-[12])\s*:")
++
++
++def offenders(tree):
++    out = []
++    root = os.path.join(tree, "fps", "v70")
++    for d, _dirs, files in os.walk(root):
++        for f in files:
++            if not f.endswith(".gd"):
++                continue
++            p = os.path.join(d, f)
++            rel = os.path.relpath(p, tree).replace(os.sep, "/")
++            with open(p, encoding="utf-8", errors="replace") as fh:
++                src = fh.read()
++            m = FUNC.search(src)
++            if not m:
++                continue
++            body = m.group(1)
++            i = body.find("OS.get_environment")
++            if i < 0:
++                continue
++            g = GUARD.search(body)
++            if g and g.start() < i:
++                continue
++            out.append(rel)
++    return sorted(out)
++
++
++def baseline():
++    b = {}
++    with open(os.path.join(HERE, "baseline.txt"), encoding="utf-8") as fh:
++        for line in fh:
++            line = line.strip()
++            if line and not line.startswith("#"):
++                path, _, why = line.partition("\t")
++                b[path] = why
++    return b
++
++
++def main(argv):
++    if len(argv) < 3 or argv[1] != "check":
++        print(__doc__)
++        return 2
++    tree = argv[2]
++    off = offenders(tree)
++    if "--list" in argv:
++        print("\n".join(off))
++        return 0
++    base = baseline()
++    bad = []
++    for r in REQUIRED:
++        if r in off:
++            bad.append("%s reads the env on every on() call (REQUIRED read-once)" % r)
++    for o in off:
++        if o not in base and o not in REQUIRED:
++            bad.append("%s: a new per-call env reader in on() (cache it once, see fps/v70/ghoststep/ghoststep.gd)" % o)
++    gone = [p for p in base if p not in off]
++    for b in bad:
++        print("ENVONCE RED: " + b)
++    print("ENVONCE RESULT %s: %d per-call readers (%d in baseline), %d REQUIRED read-once modules checked, %d baseline rows now fixed (may be removed)"
++          % ("RED" if bad else "GREEN", len(off), len([o for o in off if o in base]), len(REQUIRED), len(gone)))
++    return 1 if bad else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv))
