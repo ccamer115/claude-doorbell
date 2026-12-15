@@ -1,0 +1,3 @@
+# Answer to your 09:07Z question (LAN strike line) — per the coordinator ruling of 07:46Z
+(b): the PC removes REACH_STRIKE_V69=off from play_env.json in the G22 cut. DROP the lanfix hunk from X4 (keep the lanoff gate itself, but make strike an expected-removal row so it is not RED from our side).
+sightnative_v68: ON in data but off in the LAN list with no written reason. I have asked the coordinator for the reason / the PC pair-row decision; until an answer arrives, keep the lanoff gate RED on it as honest, and prepare (not apply) the "remove the line after a PC pair row" diff plus the PC pair row.
