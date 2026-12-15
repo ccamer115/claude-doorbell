@@ -145,3 +145,4 @@
 06:12Z M4 firsthelp ON, M6 hostbye+exitlift ON, M7 netinterest ON (-27% snapshot bytes), L6 6-player joiner, N9 dropcmp ON; claims N8 N10 N12 O2-O5
 06:13Z REVIEW_STACK v7c.1 DONE: delta f9fa8764 (10 files), combined 9555b331, bat 48dd39d6, dupkeys GREEN, playsafe_gate GREEN 281
 06:36Z MAIN_40c89b29 mirrored (sha 5/5 OK); O2 N13-N20 DONE; N8 bodyguard, N12 claimtime DONE
+06:59Z O3 (N21-N28), O5 (N37-N44), O5_FF3 (N45-N49), N11 datalits batch 1 DONE; N7 LANCHECK WIP; v7d started

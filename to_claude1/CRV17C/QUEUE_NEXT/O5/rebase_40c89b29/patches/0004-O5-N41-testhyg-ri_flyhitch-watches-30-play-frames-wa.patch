@@ -1,0 +1,181 @@
+From afd34ab34a0ee7e3c0bb0ae0800cec24b25aabc9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 06:05:04 +0000
+Subject: [PATCH 4/4] O5 N41 testhyg: ri_flyhitch watches 30 play frames (was
+ 3) + --plant=<n> red (frame-5 sweep FAILs now, passed on the 3-frame window);
+ tools/v70/testhyg/noverdict.py lists test files with no FAIL string (report
+ only)
+
+---
+ tests/v70flyhitch/ri_flyhitch.gd | 43 ++++++++++++++++++--
+ tools/v70/testhyg/noverdict.py   | 68 ++++++++++++++++++++++++++++++++
+ 2 files changed, 107 insertions(+), 4 deletions(-)
+ create mode 100644 tools/v70/testhyg/noverdict.py
+
+diff --git a/tests/v70flyhitch/ri_flyhitch.gd b/tests/v70flyhitch/ri_flyhitch.gd
+index e4227fa9..2b172b81 100644
+--- a/tests/v70flyhitch/ri_flyhitch.gd
++++ b/tests/v70flyhitch/ri_flyhitch.gd
+@@ -3,9 +3,13 @@
+ ## A kinematic body moved km away while the server was off (craft to its start in the air; parked survival craft + proxies) is swept along the
+ ## whole jump on the next step: ~423k pairs on ac57a0e2 vs ~140 in steady flight. PASS = the base row passes AND max pairs <= 5,000.
+ ## Red: --control=sweep (REACH_FLYIN_CONTROL=sweep, the plain teleports) must FAIL on pairs. Fiction: a video game. Test-only.
++## N41 TESTHYG (CRV-05 F101, 15 Dec): the window was the first 3 play frames only, so a hitch on frame 4+ passed. It is now FRAMES (30 = 0.5 s at
++## --fixed-fps 60). Red for the window itself: --plant=<n> teleports a stand-in kinematic box 4 km through a line of 6,000 stand-in static boxes (far above the map) on play frame n (the sweep
++## this gauge exists to catch); --plant=5 must FAIL (it passed with the 3-frame window).
+ extends "res://tests/v69flyin/ri_flyin.gd"
+ 
+ const PAIRS_MAX := 5000
++const FRAMES := 30   # N41: play frames watched after the unpause (was 3)
+ 
+ class Watch extends Node:
+ 	var t
+@@ -14,6 +18,33 @@ class Watch extends Node:
+ 	var pairs_max := 0
+ 	var ms: Array = []
+ 	var last_us := 0
++	var plant := -1   # N41: play frame on which a stand-in box is teleported 4 km (-1 = none)
++	var plant_body: CharacterBody3D = null
++	func _plant_step() -> void:
++		var g = t.game
++		if plant < 0 or g == null or not is_instance_valid(g):
++			return
++		if after == 0 and plant_body == null:
++			plant_body = CharacterBody3D.new()
++			var cs := CollisionShape3D.new()
++			var bx := BoxShape3D.new()
++			bx.size = Vector3(30, 30, 30)
++			cs.shape = bx
++			plant_body.add_child(cs)
++			plant_body.collision_mask = 0xFFFFFFFF
++			plant_body.collision_layer = 1
++			g.add_child(plant_body)
++			plant_body.global_position = Vector3(-2100, 20000, 0)   # far above the play space: only the planted line is on its path
++			for i in 6000:   # a line of 6,000 static boxes along the 4 km jump, more than PAIRS_MAX (the shapes a swept teleport pairs with; tests/v70gauge5 FH-0 rig)
++				var sb := StaticBody3D.new()
++				var c2 := CollisionShape3D.new()
++				c2.shape = BoxShape3D.new()
++				sb.add_child(c2)
++				g.add_child(sb)
++				sb.global_position = Vector3(-2000 + 0.66 * i, 20000, 0)
++		elif after == plant and plant_body != null:
++			plant_body.global_position = Vector3(2100, 20000, 0)
++			print("RI-FLYHITCH: planted a 4 km teleport on play frame %d" % after)
+ 	func _process(_d: float) -> void:
+ 		var now := Time.get_ticks_usec()
+ 		var g = t.game
+@@ -22,13 +53,14 @@ class Watch extends Node:
+ 			if was_paused and not p:
+ 				after = 0
+ 			was_paused = p
+-		elif after >= 0 and after < 3:   # read after that frame's physics step(s)
++		elif after >= 0 and after < FRAMES:   # read after that frame's physics step(s)
+ 			pairs_max = maxi(pairs_max, int(Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS)))
+ 			ms.append((now - last_us) / 1000.0)
+ 			after += 1
++		_plant_step()
+ 		last_us = now
+ 	func _physics_process(_d: float) -> void:   # also read before each step: the monitor holds the previous step's count
+-		if after >= 0 and after <= 3:
++		if after >= 0 and after <= FRAMES:
+ 			pairs_max = maxi(pairs_max, int(Performance.get_monitor(Performance.PHYSICS_3D_COLLISION_PAIRS)))
+ 
+ var watch: Watch
+@@ -37,6 +69,9 @@ func _initialize() -> void:
+ 	super._initialize()
+ 	watch = Watch.new()
+ 	watch.t = self
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--plant="):
++			watch.plant = int(a.substr(8))
+ 	watch.process_priority = -1000
+ 	watch.process_physics_priority = -1000
+ 	watch.process_mode = Node.PROCESS_MODE_ALWAYS
+@@ -44,8 +79,8 @@ func _initialize() -> void:
+ 
+ func _finish(verdict: String, text: String) -> void:
+ 	if not done and watch != null:
+-		var ok := verdict == "PASS" and watch.after >= 3 and watch.pairs_max <= PAIRS_MAX
+-		print("RI-FLYHITCH: %s first 3 play frames pairs max %d (limit %d), frame ms %s, base row %s" % ["PASS" if ok else "FAIL", watch.pairs_max, PAIRS_MAX,
++		var ok := verdict == "PASS" and watch.after >= FRAMES and watch.pairs_max <= PAIRS_MAX
++		print("RI-FLYHITCH: %s first %d play frames (seen %d) pairs max %d (limit %d), frame ms %s, base row %s" % ["PASS" if ok else "FAIL", FRAMES, watch.after, watch.pairs_max, PAIRS_MAX,
+ 			str(watch.ms.map(func(x): return snappedf(x, 0.1))), "ok" if verdict == "PASS" else "bad"])
+ 		if not ok:
+ 			verdict = "FAIL"   # R3_2: a pairs FAIL is the exit code too (was: the base row's verdict only, so exit 0)
+diff --git a/tools/v70/testhyg/noverdict.py b/tools/v70/testhyg/noverdict.py
+new file mode 100644
+index 00000000..dc0156bd
+--- /dev/null
++++ b/tools/v70/testhyg/noverdict.py
+@@ -0,0 +1,68 @@
++#!/usr/bin/env python3
++"""N41 TESTHYG list (CRV-05 F101, Claude2 cloud, 15 Dec 2026). Fiction: a video game. LIST only: nothing is changed or deleted.
++
++Every tests/**/*.gd and *.sh file whose text has no "FAIL" string, sorted into:
++  helper   a .gd that is not a SceneTree entry (no `extends SceneTree`, and does not extend another test script): stubs, rigs, libraries
++  probe    an entry script named probe_* / p_* / film* / still* / pc_* / bench*, or a script that says it prints numbers only
++  wrapper  a .sh that runs a .gd which itself has a FAIL string (the verdict comes from the script it runs)
++  missing  an entry script or runner with no FAIL verdict: a review item (a gauge that cannot fail)
++  python3 tools/v70/testhyg/noverdict.py [--root .] [--tsv out.tsv]   -> prints counts per class; exit 0 (report only)
++"""
++import argparse, os, re, sys
++
++PROBE = re.compile(r"(^|/)((probe|p_|film|still|pc_|bench|perf_|dump|stamp|shot)[^/]*|[^/]*probe[^/]*)$")
++
++
++def classify(root, rel, text, fail_gd):
++    if rel.endswith(".sh"):
++        runs = re.findall(r"res://(tests/[\w./-]+\.gd)", text) + re.findall(r"(tests/[\w./-]+\.gd)", text)
++        if runs and any(r in fail_gd for r in runs):
++            return "wrapper", ",".join(sorted(set(runs)))[:200]
++        return "missing", "runner with no FAIL verdict and no script that has one"
++    ext = re.search(r"^extends\s+(\S+)", text, re.M)
++    e = ext.group(1) if ext else ""
++    if e != "SceneTree" and not (e.startswith('"res://tests/') or e.startswith("'res://tests/")):
++        return "helper", "extends %s" % (e or "(none)")
++    if e.startswith('"res://tests/') or e.startswith("'res://tests/"):
++        parent = e.strip("\"'")[6:]
++        if parent in fail_gd:
++            return "wrapper", "extends %s (its verdict)" % parent
++    if PROBE.search(rel) or re.search(r"(numbers|report|dump|measure)[^\n]{0,40}only", text, re.I):
++        return "probe", "name or header says probe / numbers only"
++    return "missing", "SceneTree entry with no FAIL verdict"
++
++
++def main():
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--root", default=".")
++    ap.add_argument("--tsv", default="")
++    a = ap.parse_args()
++    files = []
++    for dp, dn, fn in os.walk(os.path.join(a.root, "tests")):
++        dn[:] = [d for d in dn if not d.startswith((".", "_scratch"))]
++        for f in fn:
++            if f.endswith((".gd", ".sh")):
++                files.append(os.path.relpath(os.path.join(dp, f), a.root).replace(os.sep, "/"))
++    text = {f: open(os.path.join(a.root, f), encoding="utf-8", errors="replace").read() for f in files}
++    fail_gd = {f for f in files if f.endswith(".gd") and "FAIL" in text[f]}
++    rows = []
++    for f in sorted(files):
++        if "FAIL" in text[f]:
++            continue
++        c, why = classify(a.root, f, text[f], fail_gd)
++        rows.append((c, f, why))
++    n = {}
++    for c, _, _ in rows:
++        n[c] = n.get(c, 0) + 1
++    print("TESTHYG %d test files, %d with no FAIL string: %s" % (len(files), len(rows), ", ".join("%s %d" % kv for kv in sorted(n.items()))))
++    if a.tsv:
++        with open(a.tsv, "w", encoding="utf-8") as fh:
++            fh.write("class\tfile\twhy\n")
++            for r in rows:
++                fh.write("\t".join(r) + "\n")
++        print("TESTHYG wrote %s" % a.tsv)
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+-- 
+2.43.0
+
