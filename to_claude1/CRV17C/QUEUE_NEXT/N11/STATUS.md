@@ -8,3 +8,4 @@
 - PLAY_SAFE: `set "REACH_DATALITS_V70=off"` (PLAY_SAFE_N11_lines.txt).
 - Next: batch 2, 8 sites listed in REST_LIST.md. demo.gd needs a ruling (a script path, not a number).
 - Fiction: a video game.
+N11 DONE (in O1)

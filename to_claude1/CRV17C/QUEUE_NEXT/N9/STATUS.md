@@ -5,3 +5,4 @@
 - golden flight_tape: PC row (rig lacks imported model caches); cannot move (line unreachable with bombardlag_v67 on)
 - brief correction: the desert+below case was the one case the broken line got right; it was a runtime script error everywhere
 - PLAY_SAFE: set "REACH_DROPCMP_V70=off"
+N9 DONE (in O1)
