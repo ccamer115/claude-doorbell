@@ -1,10 +1,10 @@
 # Morning pack, Tue 15 Dec (for Costa and the Gemini review)
-Refreshed 01:25Z Tue 15 Dec (8:25 pm ET Mon) by Claude2. Fiction: a video game. One page; details are in the files named in brackets. Earlier 00:15Z copy: superseded_0015Z_MORNING_PACK.md.
+Refreshed 02:15Z Tue 15 Dec (9:15 pm ET Mon; v7a added) by Claude2. Fiction: a video game. One page; details are in the files named in brackets. Earlier 00:15Z copy: superseded_0015Z_MORNING_PACK.md.
 
 ## 1. What landed
 - The PC is on **HEAD 11273cdc**. Order: fec5a422, cdd5b0f4, e7219965, 9eafa8af, 11273cdc.
 - **Stack v6** on 11273cdc: REVIEW_STACK/v6/REVIEW_STACK_v6_on_11273cdc.diff (fce9b2ab), bat PLAY_SAFE_11273cdc_v6.bat (a69934f9). 21 gates green, 6 goldens unchanged. Holds squadhold_v70 (your 23:20Z call) and the three deletes you OK'd at 23:52Z.
-- **Stack v7** is being cut on v6 (REVIEW_STACK/v7/). It takes the CRV-05 fixes below. **v7 sha: not posted yet** (this line gets it when the stack thread posts).
+- **Stack v7a** is cut on 11273cdc + v6 (REVIEW_STACK/v7/): v7a diff 5e59e755, combined on 11273cdc 212fba9d, bat PLAY_SAFE_11273cdc_v7.bat (8466d8ca). It holds every CRV-05 fix below plus wavemix and wavebudget, all ON; the 4 code deletes you OK'd are listed in STACK_ORDER_v7a.md. All gates green (GATES_v7a.md). v7b adds review fixes for lanpick, survceil and loadfinish.
 - Every change ships ON with a gauge, a red seen failing, and an off line in PLAY_SAFE.
 
 ## 2. Overnight: the CRV-05 review fixes (all ON, each with gauge + red)
@@ -20,25 +20,25 @@ Ten top risks checked against what we already had (CRV05/DEDUP.md): 4 new, 6 onl
 | 8 endless waves want more craft than exist | poolclamp: want capped at the 10 built, logged | CRV05_R8R9 |
 | 9 bomb sticks all drew the full blast effect | bombfx: counts impacts, not releases | CRV05_R8R9 |
 | 10 replay check could pass falsely | replayctl: hashes the fight, not the seed line | in v7 (cab9f611) |
-- **NEXT10** (CRV05/NEXT10_BUILD): 8 more fixes ON (vmapforget, logkeep, cmdtick, preloadfail, survctl, vrowsonce, riderhitphys, README/export text) plus **your two OK'd deletes** (01:02Z): the impossible crawl branch in flight_plane.gd and the always-true gates early_on, stall_on and brains on(). vrowsonce cut host snapshot work 4.50 to 1.39 ms in the cloud (7 joiners, 40 vehicles).
+- **NEXT10** (CRV05/NEXT10_BUILD): 8 more fixes ON (vmapforget, logkeep, cmdtick, preloadfail, survctl, vrowsonce, riderhitphys, README/export text) plus **your OK'd deletes** (01:02Z): the impossible crawl branch in flight_plane.gd and the always-true gates early_on, stall_on and brains on(). vrowsonce cut host snapshot work 4.50 to 1.39 ms in the cloud (7 joiners, 40 vehicles).
 - CI: `ci/verify.sh --v70` now runs 112 v68-v70 gauges, green 112/112 (F8_V70TIER).
 
 ## 3. Your answers tonight
 - **01:02Z, soldier cap:** 200 if the timing holds. PC row **C20** tests 140 vs 200 with 7 full squads. Pass moves the cap to 200; until then it stays 140.
 - **01:02Z, deletes:** done in NEXT10 (above).
 - **01:03Z, pools:** keep 10 Dragonflies and 10 Beetles (poolclamp at 10).
-- **01:03Z, wave variety:** **wavemix** is next: Bombardiers (the tank) plus Millipede and Cicada troop drops in endless waves, existing models only, inside the soldier ceiling. Goes in v7; needs one PC frame row.
+- **01:03Z, wave variety:** **wavemix** is in v7a, ON: Bombardiers (the tank) plus Millipede and Cicada troop drops in endless waves, existing models only, inside the soldier ceiling. Needs one PC frame row.
+- **01:41Z, wave governor:** **wavebudget** is ON in v7a (same wave on any PC).
 
 ## 4. What the PC runs at 13:00Z (8 am ET)
 - One command: `Q14R7/Y9/RUN_PC_ROWS.bat` (now **95 rows**, PC_ROWS_TUE.ps1). Single rows: `python -I tools\v70\c1rows\c1rows.py <rows>`.
 - **First:** goldens 6/6, gates, the DLL check (reach_sight 1.2 + `native_stamp.py stamp ... --add`), then `ci/verify.sh --v70`.
-- **Timing (quiet PC):** AIBUDGET 100/200, SPLITS_AB, SEATCAP_AB, **C20 soldier cap 140 vs 200** (Q14R7/PCTIME/SOLDIERCAP_AB.bat), brainmiss on/off at 200 soldiers, vrowsonce host frame in a 7-seat game, wavemix ramp once built.
+- **Timing (quiet PC):** AIBUDGET 100/200, SPLITS_AB, SEATCAP_AB, **C20 soldier cap 140 vs 200** (Q14R7/PCTIME/SOLDIERCAP_AB.bat), brainmiss on/off at 200 soldiers, vrowsonce host frame in a 7-seat game, wavemix ramp, the wavebudget PC budget.
 - **Your eyes only:** Crossbow, Drawbridge, Trebuchet look checks and the gun binds feel.
 
 ## 5. Held, and why (QUEUE_NEXT/D7_HELD/WHAT_LANDS_WHEN.md)
 | item | waits for |
 |---|---|
-| **Wave governor (wavebudget)** | **your pick A, B or C** (CRV05/R7_OPTIONS.md; A recommended: same wave on any PC) |
 | Soldier cap 200 | PC row C20 |
 | Crossbow, Drawbridge, Trebuchet FX | your look pass at the PC (today by 14:00Z) |
 | Movers, gear damage | PC unit rows today; fail = removed Wed |
