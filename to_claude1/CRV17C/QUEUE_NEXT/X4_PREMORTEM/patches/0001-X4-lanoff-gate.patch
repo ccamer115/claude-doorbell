@@ -1,0 +1,156 @@
+From 899bc1c8dd0a700ad3200e0334c954e805bee0e5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 08:53:00 +0000
+Subject: [PATCH 1/4] X4 lanoff gate
+
+---
+ data/v70/lanoff.json       |   7 +++
+ tools/v70/lanoff/lanoff.py | 122 +++++++++++++++++++++++++++++++++++++
+ 2 files changed, 129 insertions(+)
+ create mode 100644 data/v70/lanoff.json
+ create mode 100644 tools/v70/lanoff/lanoff.py
+
+diff --git a/data/v70/lanoff.json b/data/v70/lanoff.json
+new file mode 100644
+index 00000000..6ab0f62e
+--- /dev/null
++++ b/data/v70/lanoff.json
+@@ -0,0 +1,7 @@
++{
++ "_comment": "V70 LANOFF (refill 33 X4, Claude2 cloud 15 Dec 2026): why the LAN launcher list (data/v70/play_env.json) turns off a switch that data has ON. Gate: tools/v70/lanoff/lanoff.py check <game>. date = the deciding row (YYYY-MM-DD) or 'none (kept off)'. Fiction: a video game.",
++ "switches": {
++  "hudcentre_v66": {"reason": "hudc2 bore ray caused the PC physics stall (step ~138 ms from t 8.3 s); the PC bats set it off until the V68 bore-ray fix", "date": "none (kept off)", "source": "Claude1 18:21Z 4 Dec (V67 day)"},
++  "interpvis_v66": {"reason": "L4 smoother vehicle motion: manualinterp_v66 smooths only the seat you are in; bfinterp and interpvis stay off (engine-wide interpolation cost)", "date": "none (kept off)", "source": "TEST_BUILD_README.md L4"}
++ }
++}
+diff --git a/tools/v70/lanoff/lanoff.py b/tools/v70/lanoff/lanoff.py
+new file mode 100644
+index 00000000..c3d515ed
+--- /dev/null
++++ b/tools/v70/lanoff/lanoff.py
+@@ -0,0 +1,122 @@
++#!/usr/bin/env python3
++"""V70 LANOFF (refill 33 X4 demo pre-mortem, Claude2 cloud 15 Dec 2026). Fiction: a video game.
++Failure it catches: the LAN launcher list (data/v70/play_env.json, written into SURVIVAL_HOST.bat / SURVIVAL_JOIN.bat by batenv) turns a
++switch off that the game's data has ON, with nobody saying why. The demo then plays a different game from the one every gauge, review and
++single-player play tested (found 15 Dec: REACH_STRIKE_V69=off in the list since 13 Dec while strike_v69 is ON in data and in the play bats).
++offaudit only covers switches that are off in DATA; this covers switches that are on in data but off in the LAN launcher list.
++Rule: every off line in the list's env whose switch is ON in data needs an entry in data/v70/lanoff.json "switches" with a reason and a date
++(YYYY-MM-DD for the deciding row, or 'none (kept off)' for a ruling that stands). An entry for a switch the list no longer turns off is stale.
++  python3 -I tools/v70/lanoff/lanoff.py check <game> [--drop <switch>]   RED (exit 1) on an unexplained off line; --drop = red control
++  python3 -I tools/v70/lanoff/lanoff.py selftest                          planted gaps must be RED
++Env REACH_LANOFF_V70=off: check prints but exits 0 (the old state: nothing checked)."""
++import json, os, re, sys
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++sys.path.insert(0, os.path.join(HERE, "..", "swreg"))
++import swreg  # noqa: E402
++
++LIST = "data/v70/play_env.json"
++REASONS = "data/v70/lanoff.json"
++DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
++OFF = ("off", "0", "false")
++
++
++def arg(a, name, default=None):
++    return a[a.index(name) + 1] if name in a else default
++
++
++def list_offs(game):
++    d = json.load(open(os.path.join(game, LIST), encoding="utf-8"))
++    return [k for k, v in d.get("env", []) if str(v).strip().lower() in OFF and k.upper().startswith("REACH_")]
++
++
++def audit(game, drop=None):
++    sw = swreg.scan_switches(game)
++    p = os.path.join(game, REASONS)
++    ent = json.load(open(p, encoding="utf-8")).get("switches", {}) if os.path.exists(p) else {}
++    if drop:
++        ent = {k: v for k, v in ent.items() if k != drop}
++    rows, bad, offs_on = [], [], set()
++    for envk in list_offs(game):
++        name = envk[len("REACH_"):].lower()
++        s = sw.get(name)
++        if s is None:
++            rows.append((envk, "-", "no data flag (batenv readers judges dead lines)"))
++            continue
++        if not all(s["values"]):
++            rows.append((envk, ", ".join(s["files"]), "off in data too (offaudit owns it)"))
++            continue
++        offs_on.add(name)
++        e = ent.get(name) or {}
++        reason, date = str(e.get("reason", "")).strip(), str(e.get("date", "")).strip()
++        if not reason:
++            st = "RED: ON in data, OFF for LAN, no reason"
++            bad.append(name)
++        elif not (DATE.match(date) or date == "none (kept off)"):
++            st = "RED: reason but no date"
++            bad.append(name)
++        else:
++            st = "ok: " + reason + " (" + date + ")"
++        rows.append((envk, ", ".join(s["files"]), st))
++    stale = sorted(k for k in ent if k not in offs_on)
++    return rows, bad, stale
++
++
++def check(game, drop=None):
++    rows, bad, stale = audit(game, drop)
++    for envk, f, st in rows:
++        print("LANOFF %s [%s] %s" % (envk, f, st))
++    for k in stale:
++        print("LANOFF RED stale entry %s: the list no longer turns it off while data has it ON (drop the entry)" % k)
++    red = bool(bad or stale)
++    print("LANOFF RESULT %s (%d off lines in the list, %d ON in data, %d unexplained, %d stale)"
++          % ("RED" if red else "GREEN", len(rows), sum(1 for r in rows if r[2].startswith(("ok", "RED"))), len(bad), len(stale)))
++    if red and os.environ.get("REACH_LANOFF_V70", "").strip().lower() in OFF:
++        print("LANOFF: REACH_LANOFF_V70=off, exit 0")
++        return 0
++    return 1 if red else 0
++
++
++def selftest():
++    import tempfile, shutil
++    t = tempfile.mkdtemp()
++    ok = True
++    try:
++        os.makedirs(os.path.join(t, "data", "v70"))
++        json.dump({"flags": {"a_v70": True, "b_v70": True, "c_v70": False}}, open(os.path.join(t, "data", "v70", "a.json"), "w"))
++        json.dump({"switches": {}}, open(os.path.join(t, "data", "v70", "swreg.json"), "w"))
++        def put(env, reasons):
++            json.dump({"env": env}, open(os.path.join(t, LIST), "w"))
++            json.dump({"switches": reasons}, open(os.path.join(t, REASONS), "w"))
++        cases = [
++            ("clean list", [["REACH_A_V70", "on"], ["REACH_C_V70", "off"]], {}, 0),
++            ("ON in data, off in list, no reason", [["REACH_A_V70", "off"]], {}, 1),
++            ("reason, no date", [["REACH_A_V70", "off"]], {"a_v70": {"reason": "x"}}, 1),
++            ("reason + date", [["REACH_A_V70", "off"]], {"a_v70": {"reason": "x", "date": "2026-12-16"}}, 0),
++            ("stale entry", [["REACH_A_V70", "on"]], {"a_v70": {"reason": "x", "date": "2026-12-16"}}, 1),
++        ]
++        for name, env, rs, want in cases:
++            put(env, rs)
++            got = 1 if (audit(t)[1] or audit(t)[2]) else 0
++            print("LANOFF SELFTEST %s %s (want %s)" % ("PASS" if got == want else "FAIL", name, "RED" if want else "GREEN"))
++            ok = ok and got == want
++    finally:
++        shutil.rmtree(t)
++    print("LANOFF SELFTEST %s" % ("PASS" if ok else "FAIL"))
++    return 0 if ok else 1
++
++
++def main(a):
++    if not a:
++        print(__doc__)
++        return 2
++    if a[0] == "selftest":
++        return selftest()
++    if a[0] == "check" and len(a) >= 2:
++        return check(a[1], arg(a, "--drop"))
++    print(__doc__)
++    return 2
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1:]))
+-- 
+2.43.0
+

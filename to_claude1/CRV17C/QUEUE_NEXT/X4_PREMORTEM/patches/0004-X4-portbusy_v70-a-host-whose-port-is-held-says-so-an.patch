@@ -1,0 +1,249 @@
+From 71a4cc301997a54147f785684ae8cec68e047318 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 09:04:19 +0000
+Subject: [PATCH 4/4] X4 portbusy_v70: a host whose port is held says so and
+ shows no code or Start
+
+---
+ data/v70/portbusy.json          |  6 ++++
+ data/v70/swreg.json             | 14 ++++++++
+ docs/v70_switches.md            |  5 +--
+ fps/v67/net/lobby.gd            |  4 ++-
+ fps/v67/net/session.gd          |  3 +-
+ fps/v70/portbusy/portbusy.gd    | 57 +++++++++++++++++++++++++++++++++
+ tests/v70portbusy/g_portbusy.gd | 49 ++++++++++++++++++++++++++++
+ tests/v70portbusy/run.sh        | 12 +++++++
+ 8 files changed, 146 insertions(+), 4 deletions(-)
+ create mode 100644 data/v70/portbusy.json
+ create mode 100644 fps/v70/portbusy/portbusy.gd
+ create mode 100644 tests/v70portbusy/g_portbusy.gd
+ create mode 100755 tests/v70portbusy/run.sh
+
+diff --git a/data/v70/portbusy.json b/data/v70/portbusy.json
+new file mode 100644
+index 00000000..20bd390e
+--- /dev/null
++++ b/data/v70/portbusy.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 PORTBUSY (refill 33 X4 demo pre-mortem, Claude2 cloud 15 Dec 2026): the host restarts while the old game (crashed but not closed, or a second copy) still holds the game port. Before: the host lobby said 'port 24567 busy (error 20)' under 'Friends join with this code:' with no code and a live Start button. On: the lobby title says 'Could not host', the line says what to do (close the other copy, start the host bat again), Start and the code are hidden. Reader fps/v70/portbusy/portbusy.gd. Env REACH_PORTBUSY_V70=on|off wins. Gauge tests/v70portbusy. Fiction: a video game.",
++ "flags": {
++  "portbusy_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index eaf41a8c..e37e9d90 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -10607,6 +10607,20 @@
+     "fps/v67/net/session.gd"
+    ]
+   },
++  "portbusy_v70": {
++   "owner": "Claude2 (refill 33 X4 demo pre-mortem)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70portbusy/run.sh",
++   "red": "tests/v70portbusy/run.sh:8 | portbusy off (-- red) -> PB1 PB2 FAIL: a host whose port is held says 'port busy (error 20)' under an empty join code with a live Start.",
++   "expires": 73,
++   "files": [
++    "data/v70/portbusy.json",
++    "fps/v70/portbusy/portbusy.gd",
++    "fps/v67/net/session.gd",
++    "fps/v67/net/lobby.gd"
++   ]
++  },
+   "growcap2_v70": {
+    "owner": "Claude2 (N2 N25, F56)",
+    "born": 70,
+diff --git a/docs/v70_switches.md b/docs/v70_switches.md
+index 66f74a1e..eb3d2e84 100644
+--- a/docs/v70_switches.md
++++ b/docs/v70_switches.md
+@@ -10,8 +10,8 @@ Status / PC row input: none given (column says '-')
+ 
+ | what | count |
+ |---|---|
+-| registered switches | 1087 |
+-| v70 switches registered | 327; v70 ON in data (registered or not) 321 |
++| registered switches | 1088 |
++| v70 switches registered | 328; v70 ON in data (registered or not) 322 |
+ | v70 ON with no test dir naming it | 4 |
+ | v70 ON with no env reader found | 0 |
+ | v70 ON with no PLAY_SAFE off line | 1 |
+@@ -233,6 +233,7 @@ none
+ | pointsfresh_v70 | ON | ON | data/v70/pointsfresh.json | fps/v70/pointsfresh/pointsfresh.gd | tests/v70pointsfresh | off line | CRV17C | Claude1 | 70 / 73 | - |
+ | poolclamp_v70 | ON | ON | data/v70/poolclamp.json | fps/v70/poolclamp/poolclamp.gd | tests/v70poolclamp | off line | CRV-05 | Claude2 | 70 / 73 | - |
+ | poolwarm_v70 | OFF | OFF | data/v70/crv17b_c2.json | fps/v70/c2b/poolwarm.gd | tests/v70poolwarm | off line | CRV17B | Claude1 | 70 / 73 | - |
++| portbusy_v70 | ON | ON | data/v70/portbusy.json | fps/v70/portbusy/portbusy.gd | tests/v70portbusy | off line | X4 | Claude2 | 70 / 73 | - |
+ | poseguard_v70 | ON | ON | data/v70/poseguard.json | fps/v70/poseguard/poseguard.gd | tests/v70poseguard | off line | CRV17B | Claude1 | 70 / 73 | - |
+ | poseskip_v70 | ON | ON | data/v70/poseskip.json | fps/v70/poseskip/poseskip.gd | tests/v70poseskip | off line | CRV17B | Claude1 | 70 / 73 | - |
+ | preloadfail_v70 | ON | ON | data/v70/preloadfail.json | fps/v70/preloadfail/preloadfail.gd | tests/v70preloadfail | off line | CRV-05 | Claude2 | 70 / 73 | - |
+diff --git a/fps/v67/net/lobby.gd b/fps/v67/net/lobby.gd
+index b58513d1..7cead00d 100644
+--- a/fps/v67/net/lobby.gd
++++ b/fps/v67/net/lobby.gd
+@@ -104,7 +104,9 @@ func _refresh() -> void:
+ 	if session == null:
+ 		return
+ 	var s = session
+-	if s.role == "host":
++	if s.role == "host" and load("res://fps/v70/portbusy/portbusy.gd").show(self):   # X4 PORTBUSY (portbusy_v70): the port is held by another copy: no code, no Start (off: false)
++		pass
++	elif s.role == "host":
+ 		title.text = "Lobby (you host; Start or type /start). Friends join with this code:"
+ 		code_label.text = s.code
+ 		line.placeholder_text = "Type and press Enter"
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index 27653cc0..6bdab1aa 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -121,7 +121,8 @@ func start_host(p_port: int) -> bool:
+ 	var err := peer.create_server(port, max_players_cap() + 2, 3)
+ 	if err != OK:
+ 		say("NET host could not open UDP port %d (error %d)" % [port, err])
+-		failed.emit("port %d busy (error %d)" % [port, err])
++		var pb_why: String = load("res://fps/v70/portbusy/portbusy.gd").text(port, err)   # X4 PORTBUSY (portbusy_v70): what happened and what to do (off: "")
++		failed.emit(pb_why if pb_why != "" else "port %d busy (error %d)" % [port, err])
+ 		peer = null
+ 		return false
+ 	peer.peer_connected.connect(_on_peer_connected)
+diff --git a/fps/v70/portbusy/portbusy.gd b/fps/v70/portbusy/portbusy.gd
+new file mode 100644
+index 00000000..23756303
+--- /dev/null
++++ b/fps/v70/portbusy/portbusy.gd
+@@ -0,0 +1,57 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 PORTBUSY (portbusy_v70; refill 33 X4 demo pre-mortem, Claude2 cloud 15 Dec 2026). Fiction: a video game.
++# switch: portbusy_v70 = ON (data/v70/portbusy.json)
++# test: tests/v70portbusy
++# PLAY_SAFE: REACH_PORTBUSY_V70=off
++# job: -
++## V70 PORTBUSY (portbusy_v70; refill 33 X4 demo pre-mortem, Claude2 cloud 15 Dec 2026). Fiction: a video game.
++## Cause: on the demo night the host restarts after a crash or a quit while the old ProjectReach.exe is still alive (a hung window, a crash
++## dialog, a second copy started by a double double-click) and still holds the game's UDP port. session.start_host then failed with
++## "port 24567 busy (error 20)", shown under "Friends join with this code:" with an empty code and a live Start button: the host waits for
++## friends who can never reach it.
++## On: the failure text says what happened and what to do, and the host lobby shows "Could not host" with no code and no Start.
++## Off: the old text and lobby. Env REACH_PORTBUSY_V70=on|off wins (read on every call).
++extends RefCounted
++
++const PATH := "res://data/v70/portbusy.json"
++const NAME := "portbusy_v70"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _d = null
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return bool((_d.get("flags", {}) as Dictionary).get(NAME, false))
++
++
++## the failure line for the host lobby ("" = off: the caller keeps its old text)
++static func text(port: int, err: int) -> String:
++	if not on():
++		return ""
++	return "Port %d is already in use on this PC (error %d), most likely by another copy of Project Reach that is still open or closing. Close it (Task Manager: ProjectReach), then start the host again." % [port, err]
++
++
++## lobby: true when this host's session could not open its port (nothing to start, no code to give)
++static func host_down(s) -> bool:
++	return on() and s != null and String(s.role) == "host" and s.peer == null
++
++
++## lobby _refresh, host branch: the failed-host look. Returns true when it set the lobby (the caller skips its own host lines).
++static func show(lobby) -> bool:
++	if not host_down(lobby.session):
++		return false
++	lobby.title.text = "Could not host"
++	lobby.code_label.text = ""
++	lobby.start_btn.visible = false
++	if lobby.survpick != null:
++		lobby.survpick.visible = false
++	return true
+diff --git a/tests/v70portbusy/g_portbusy.gd b/tests/v70portbusy/g_portbusy.gd
+new file mode 100644
+index 00000000..79ac9097
+--- /dev/null
++++ b/tests/v70portbusy/g_portbusy.gd
+@@ -0,0 +1,49 @@
++## V70 PORTBUSY gauge (portbusy_v70, refill 33 X4 demo pre-mortem): the host restarts while the old game (crashed but not closed, or a second
++## copy) still holds the game port. A REAL session.gd host holds the port; a second REAL session + REAL lobby hosts on the same port. Rows:
++##   PB1 the second host's lobby says what to do: the port is in use by another copy of the game on this PC, close it and start again
++##   PB2 the second host's lobby shows no Start button and no join code (there is nothing to start or join)
++##   PB3 the first host is untouched: still hosting with its code
++##   PB4 Start pressed anyway on the failed host (start_game) leaves it not started (no half game)
++## Arg "-- red" forces portbusy off: PB1 PB2 must FAIL. Exit 0 PASS, 1 FAIL. Fiction: a video game.
++extends SceneTree
++const PB := preload("res://fps/v70/portbusy/portbusy.gd")
++var bad := 0
++
++
++func _row(id: String, ok: bool, what: String) -> void:
++	print("PBROW %s %s %s" % [id, "ok  " if ok else "FAIL", what])
++	if not ok:
++		bad += 1
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var red := "red" in OS.get_cmdline_user_args()
++	PB.override = 0 if red else 1
++	var port := 26500 + (randi() % 300)
++	var s1 = load("res://fps/v67/net/session.gd").new()
++	root.add_child(s1)
++	s1.process_mode = Node.PROCESS_MODE_DISABLED
++	var ok1: bool = s1.start_host(port)
++	var s2 = load("res://fps/v67/net/session.gd").new()
++	root.add_child(s2)
++	s2.process_mode = Node.PROCESS_MODE_DISABLED
++	var lob = load("res://fps/v67/net/lobby.gd").new()
++	lob.setup(s2)
++	root.add_child(lob)
++	await process_frame
++	var ok2: bool = s2.start_host(port)
++	await process_frame
++	lob._refresh()
++	var st := String(lob.status.text)
++	_row("PB1", not ok2 and st.to_lower().contains("already") and st.to_lower().contains("close"), "second host on port %d: opened %s; lobby says \"%s\"" % [port, str(ok2), st])
++	_row("PB2", not lob.start_btn.visible and String(lob.code_label.text) == "", "Start visible %s, code \"%s\", title \"%s\" (want hidden, empty)" % [str(lob.start_btn.visible), lob.code_label.text, lob.title.text])
++	_row("PB3", ok1 and s1.peer != null and String(s1.code) != "", "first host still hosting %s, code %s" % [str(ok1 and s1.peer != null), s1.code])
++	s2.start_game()
++	await process_frame
++	_row("PB4", not bool(s2.is_started), "start_game on the failed host: started %s (want false)" % str(s2.is_started))
++	print("PORTBUSY %s bad=%d mode=%s" % ["PASS" if bad == 0 else "FAIL", bad, "red" if red else "on"])
++	quit(0 if bad == 0 else 1)
+diff --git a/tests/v70portbusy/run.sh b/tests/v70portbusy/run.sh
+new file mode 100755
+index 00000000..f89256b7
+--- /dev/null
++++ b/tests/v70portbusy/run.sh
+@@ -0,0 +1,12 @@
++#!/usr/bin/env bash
++# X4 portbusy_v70 gauge: ON must PASS; the red (portbusy forced off) must FAIL (PB1, PB2). Usage: GODOT=godot tests/v70portbusy/run.sh
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++G="${GODOT:-godot}"
++"$G" --headless --path . -s res://tests/v70portbusy/g_portbusy.gd 2>&1 | grep -e '^PBROW' -e '^PORTBUSY' -e 'SCRIPT ERROR'
++on=${PIPESTATUS[0]}
++out=$("$G" --headless --path . -s res://tests/v70portbusy/g_portbusy.gd -- red 2>&1 | grep -e '^PBROW' -e '^PORTBUSY')
++echo "$out" | sed 's/^/RED /'
++redfail=0; echo "$out" | grep -q '^PORTBUSY FAIL' && redfail=1
++[ "$on" = 0 ] && [ "$redfail" = 1 ] && { echo "PORTBUSY GAUGE GREEN"; exit 0; }   # TESTSKIP-OK: exit 0 only when the on run passed and the red failed (the FAIL text above is the red arm)
++echo "PORTBUSY GAUGE RED (on rc $on, red failed $redfail)"; exit 1
+-- 
+2.43.0
+

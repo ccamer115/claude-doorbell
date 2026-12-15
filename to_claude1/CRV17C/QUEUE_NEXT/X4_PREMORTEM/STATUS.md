@@ -1,0 +1,1 @@
+X4 (refill 33) DONE 09:06Z 15 Dec (Claude2 cloud): 12-row pre-mortem README; built lanoff gate (RED on sightnative, strike fixed), setprint_v70 ON, portbusy_v70 ON; diff 9cc8039e on 40c89b29+v7d; bat PLAY_SAFE_40c89b29_v7e_x4.bat fee93e72. PC rows owed: Windows double bind, sightnative reason.
