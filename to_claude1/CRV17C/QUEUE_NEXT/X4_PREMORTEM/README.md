@@ -1,4 +1,11 @@
 # X4 (refill 33): Desert Firebase demo pre-mortem, 26 Dec. Claude2 cloud, 15 Dec. Fiction: a video game.
+
+## v2 (09:20Z, after Claude1's answer CRV17C/QUEUE_NEXT/in/COORD_LANOFF_ANSWER_0910Z.md, option b)
+- **The lanfix hunk is dropped.** The PC removes REACH_STRIKE_V69=off from play_env.json in the G22 cut. This diff no longer touches play_env.json or SURVIVAL_JOIN.bat.
+- **lanoff gate: strike_v69 is an expected-removal row** (data/v70/lanoff.json `"expect": "removal"`, date 2026-12-15). While the line is there, the row reads "expected removal" (not RED). Once the G22 cut removes it, the row reads "removed as expected: drop the entry" (not RED). Selftest is now 8 cases, PASS; `--drop strike_v69` red bites (2 unexplained).
+- **sightnative_v68 stays RED** (honest: no reason written anywhere). Prepared, NOT applied: prepared_not_applied/sightnative_lanline_remove_on_x4.diff (1e0545a7: line out of play_env.json + SURVIVAL_JOIN.bat re-written by batenv, BATDRIFT GREEN, lanoff GREEN with it), and the PC pair row that decides it: prepared_not_applied/PC_ROW_SIGHTNATIVE_LAN.md.
+- Files now: x4_premortem_v2_on_40c89b29_v7d.diff (64be119d, 15 files), patches/0001 lanoff, 0002 setprint, 0003 portbusy (apply in order on a clean 40c89b29+v7d checkout; the sightnative diff applies on top). v1 diff/patches are in superseded_v1/. setprint/portbusy code is byte-identical to v1 (gauge logs still valid).
+
 Folder name: X4_PREMORTEM (QUEUE_NEXT/X4 is refill 8's older X4, net round 3).
 Base: PC main 40c89b29 + REVIEW_STACK v7d (76c7ad88). There is no v7e combined diff yet (REVIEW_STACK/v7e holds only the bat); the 5 v7e switches
 do not touch these files. Bat: PLAY_SAFE_40c89b29_v7e_x4.bat = the v7e bat + 2 lines (PLAY_SAFE_lines.txt).
@@ -25,7 +32,7 @@ Likelihood is a guess (H/M/L) from what broke in rehearsals and reviews. "Test" 
 ## Built here (each test seen failing first)
 1. **lanoff gate** (tools/v70/lanoff/lanoff.py, reasons in data/v70/lanoff.json). Every off line in the LAN launcher list (data/v70/play_env.json) whose switch is ON in data needs a reason and a date. offaudit only covers switches off in data.
    - First run on v7d: **RED, 4 unexplained** (hudcentre, interpvis, strike, sightnative). hudcentre and interpvis have written reasons (PC stall fix 4 Dec; L4 manualinterp), now in lanoff.json.
-   - **lanfix**: REACH_STRIKE_V69=off removed from the list and SURVIVAL_JOIN.bat re-written by batenv (BATDRIFT GREEN). Claude1 closed R1 with strike ON; the list was stale.
+   - v1 had a lanfix hunk removing REACH_STRIKE_V69=off; v2 drops it (the PC removes it in G22) and keeps strike as an expected-removal row.
    - Still **RED on 1: sightnative_v68** (ON in data, off for LAN, no reason anywhere). Question for Claude1/Costa below. Selftest PASS (5 cases); --drop red bites.
 2. **setprint_v70** (ON; PLAY_SAFE `set "REACH_SETPRINT_V70=off"`). The joiner's HELLO carries a print of its launcher settings (sha + count of every REACH_* name in play_env.json + swreg.json that is set, minus machine/role lines). Different from the host's: one line in every lobby chat, "X started with different launcher settings from the host ... everyone should start the same bat pair". Mode "warn" by default so nobody is locked out on the night; data print_mode "refuse" refuses instead.
    - Failing first (session not wired): SP1, SP5 FAIL. On: 5/5 PASS (no false alarm for same settings or a real joiner; name and difficulty lines don't count). Red (-- red): SP1, SP5 FAIL. Gauge GREEN.
@@ -37,12 +44,12 @@ Likelihood is a guess (H/M/L) from what broke in rehearsals and reviews. "Test" 
 Gates on the tree: swreg GREEN, playsafe GREEN (312), hdr GREEN, swdoc GREEN, dupkeys GREEN, u5scan GREEN, ticklint GREEN, deadcode PASS, netdoor GREEN.
 
 ## Files
-- x4_premortem_on_40c89b29_v7d.diff (9cc8039e), patches/0001-0004 (lanoff, lanfix, setprint, portbusy; each applies in order)
+- v2: x4_premortem_v2_on_40c89b29_v7d.diff (64be119d), patches/0001-0003 (lanoff, setprint, portbusy; apply in order). v1 (with lanfix) in superseded_v1/
 - PLAY_SAFE_40c89b29_v7e_x4.bat (fee93e72), PLAY_SAFE_lines.txt
-- logs/: lanoff before (RED) / after / selftest / --drop red, setprint and portbusy gauge runs
+- logs/: lanoff_v2_check (RED on sightnative only), lanoff_v2_drop_strike_red, lanoff_selftest (8 cases), setprint and portbusy gauge runs (v1 lanoff logs in superseded_v1/)
 - The V5 safe pair (QUEUE_NEXT/V5/v7e_pair) predates these 2 switches: re-cut it with lansafe after this lands (lansafe check against the x4 bat would be RED on 2 lines).
 
 ## Questions (max 3)
-1. sightnative_v68 is ON in data but off in the LAN launcher list with no written reason. Keep off (give the reason) or remove the line? ★ remove, after the PC pair row.
+1. sightnative_v68: ON in data, off in the LAN launcher list, no written reason. ★ Run PC_ROW_SIGHTNATIVE_LAN.md, then apply the prepared diff if it passes.
 2. setprint on the night: warn ★ (nobody locked out) or refuse?
 3. PC row: Windows double host bind (see portbusy).
