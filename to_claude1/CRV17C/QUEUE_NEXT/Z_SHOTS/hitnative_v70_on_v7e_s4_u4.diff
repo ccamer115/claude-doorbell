@@ -1,0 +1,799 @@
+diff --git a/bin/DLL_SHA256.txt b/bin/DLL_SHA256.txt
+index 64706251..16a06e78 100644
+--- a/bin/DLL_SHA256.txt
++++ b/bin/DLL_SHA256.txt
+@@ -10,8 +10,9 @@ previous (x_v68fold2 _stage_v68): debug 4d7f34c413813f1b..., release 16480a130cf
+ fa687ad7b86b9a3eeac2e9c49d9e16d05c8383cc7d78fc536985177c6d1abbb1  bin/reach_sight.windows.template_release.x86_64.dll
+ 
+ # V70 CRASHTRAIL (15 Dec 2026, cloud mingw build; Gemini CRV-05 #10): reach_soldier 0.5 (crash guard + tick/k/sub_m guards) and reach_ai 2 (cell_key). Copy from CRV17C/QUEUE_NEXT/CRV05_GEMINI/I10_CRASHTRAIL/dll/.
+-735441df55ed5aed0aaee524c30b694a844ad408d04d2ff13b4c2ab9a141a84f  reach_soldier.windows.template_debug.x86_64.dll  1995776
+-5eb1190e9af9632dad5d49cc9f96d5cc78419af009567028a9ed71f514167719  reach_soldier.windows.template_release.x86_64.dll  2015232
++7a3ab57bd6f20841530ddc36f27857ed5094f47277db1921d18a332239c93b42  reach_soldier.windows.template_debug.x86_64.dll  2009600
++82e4050b09ac5c420ecc4591ca0214efb94f861e2dd3346d3c9b2cce817a9216  reach_soldier.windows.template_release.x86_64.dll  2033152
+ acf170a3cca2425670b234342bffed538ef10d44de11d780c319d667acabfb8e  reach_ai.windows.template_debug.x86_64.dll  1254912
+ ebb862916fd5fe7d2baf20c4e568eee36e8a466b4a687082cc6d3e6310978890  reach_ai.windows.template_release.x86_64.dll  1260032
+ # V70 MOTIONFUSE (refill 29 S4, 15 Dec): reach_soldier 0.6 = crashtrail + joinerai + motion_fused, cloud mingw build (CRV17C/QUEUE_NEXT/S4_MOTIONPOSE/dll/)
++# V70 HITNATIVE (R4 hot spot #3, 15 Dec): reach_soldier 0.7 = 0.6 + hit_query, cloud mingw build (CRV17C/QUEUE_NEXT/Z_SHOTS/dll/)
+diff --git a/data/v70/hitnative.json b/data/v70/hitnative.json
+new file mode 100644
+index 00000000..ff124434
+--- /dev/null
++++ b/data/v70/hitnative.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 HITNATIVE (R4 hot spot #3 shots/hits, Claude2 cloud, 15 Dec 2026). SoldierHits._box_ray (every bolt step, round, shell, hitscan shot and aim ray that can hit a soldier) ran its sphere broadphase and per-box slab test in GDScript. On: one native call per ray (ReachSoldierKernels.box_ray, reach_soldier 0.7) runs the same test in the same order and float widths over the same candidate list, reading the boxes live; the answer Dictionary is built as before. A fight is byte-identical with it off. A library without box_ray = the old loop. Reader fps/v70/hitnative/hitnative.gd. DEFAULT ON. PLAY_SAFE: set REACH_HITNATIVE_V70=off. Gauge tests/v70hitnative/run.sh (red: REACH_HITNATIVE_CONTROL=drift). Fiction: a video game.",
++ "flags": {
++  "hitnative_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 6a3c8105..a173ac7f 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9939,6 +9939,18 @@
+    ],
+    "note": "fixed survival waves (3:00-18:00) get Bombardier armour + Millipede transports from wavemix's pools at set minutes per difficulty; tanks inside wavebudget's heavy budget, Millipedes through survadmit; needs wavemix_v70; PLAY_SAFE set REACH_WAVEVAR_V70=off"
+   },
++  "hitnative_v70": {
++   "owner": "Claude2 (C++ soldier lane, R4 hot spot #3 thread)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70hitnative/run.sh",
++   "red": "tests/v70hitnative/run.sh:6 | #   red: REACH_HITNATIVE_CONTROL=drift tests/v70hitnative/run.sh   (a 1e-6 drift in the native hit t) -> HIT-SAME FAIL, exit 1",
++   "expires": 73,
++   "files": [
++    "data/v70/hitnative.json"
++   ],
++   "note": "gauge tests/v70hitnative/run.sh (HIT-SAME: 200-soldier fight digest + every _box_ray answer ON = OFF; red: REACH_HITNATIVE_CONTROL=drift); needs reach_soldier 0.7 (older library = old loop)"
++  },
+   "motionfuse_v70": {
+    "owner": "Claude2 (refill 29 S4 thread)",
+    "born": 70,
+@@ -10799,6 +10811,15 @@
+   }
+  },
+  "controls": {
++  "REACH_HITNATIVE_CONTROL": {
++   "owner": "Claude2 (C++ soldier lane, R4 hot spot #3 thread)",
++   "born": 70,
++   "expires": 73,
++   "files": [
++    "fps/v70/hitnative/hitnative.gd"
++   ],
++   "note": "red arm (never set in the game): drift = a 1e-6 drift in the native hit t (HIT-SAME FAIL)"
++  },
+   "REACH_MOTIONFUSE_CONTROL": {
+    "owner": "Claude2 (refill 29 S4 thread)",
+    "born": 70,
+diff --git a/docs/v70_switches.md b/docs/v70_switches.md
+index 53c848fc..0deeba4e 100644
+--- a/docs/v70_switches.md
++++ b/docs/v70_switches.md
+@@ -2,7 +2,7 @@
+ 
+ Written by `python -I tools/v70/swdoc/swdoc.py write` from data/v70/swreg.json and the tree (data/**/*.json flags, fps/client/sim .gd env readers, tests/). Rerun after any switch change; `swdoc.py check` is RED when this file is stale. Fiction: a video game.
+ 
+-PLAY_SAFE input: `PLAY_SAFE_40c89b29_v7e_motionfuse.bat`
++PLAY_SAFE input: `PLAY_SAFE_40c89b29_v7e_motionfuse_hitnative.bat`
+ 
+ Status / PC row input: none given (column says '-')
+ 
+@@ -10,15 +10,15 @@ Status / PC row input: none given (column says '-')
+ 
+ | what | count |
+ |---|---|
+-| registered switches | 1093 |
+-| v70 switches registered | 333; v70 ON in data (registered or not) 327 |
++| registered switches | 1094 |
++| v70 switches registered | 334; v70 ON in data (registered or not) 328 |
+ | v70 ON with no test dir naming it | 4 |
+ | v70 ON with no env reader found | 0 |
+ | v70 ON with no PLAY_SAFE off line | 1 |
+ | register default differs from data now | 1 |
+ | in data, NOT registered (swreg RED) | 0 |
+ | registered, no longer in data | 0 |
+-| control arms / code kept | 124 / 3 |
++| control arms / code kept | 125 / 3 |
+ 
+ ## In data but not registered (the swreg gate's RED rows; add with `swreg.py seed`)
+ 
+@@ -164,6 +164,7 @@ none
+ | hellorate_v70 | ON | ON | data/v70/netauth2.json | (composed) fps/v70/netauth2/netauth2.gd | tests/v70netauth2, tests/v70netred2 | off line | U3 | Claude1 | 70 / 73 | - |
+ | hitbudget_v70 | ON | ON | data/v70/hitbudget.json | fps/v70/hitbudget/hitbudget.gd | tests/v70ee1, tests/v70ff1, tests/v70swread | off line | CRV17C | Claude1 | 70 / 73 | - |
+ | hitfill_v70 | ON | ON | data/v70/hitfill.json | (composed) fps/v70/hitfill/hitfill.gd | tests/v58 | data-only (R-T30-28) |  | Claude1 | 70 / 73 | - |
++| hitnative_v70 | ON | ON | data/v70/hitnative.json | fps/v70/hitnative/hitnative.gd | tests/v70hitnative | off line | V70 HITNATIVE (R4 hot spot #3 shots/hits | Claude2 | 70 / 73 | - |
+ | holdwalk_v70 | ON | ON | data/v70/holdwalk.json | fps/v70/holdwalk/holdwalk.gd | tests/v70holdwalk | off line | J-20261214-20 | Claude1 | 70 / 73 | - |
+ | hostbye_v70 | ON | ON | data/v70/hostbye.json | fps/v70/hostbye/hostbye.gd | tests/v70exitpaths | off line | QUEUE_NEXT M6 | Claude2 | 70 / 73 | - |
+ | hostgone_v70 | ON | ON | data/v70/hostgone.json | fps/v70/hostgone/hostgone.gd | tests/v70joiner60 | off line | I5 | Claude2 | 70 / 73 | - |
+@@ -1191,6 +1192,7 @@ none
+ | REACH_GUNLOOK_CONTROL | control arm | fps/v66/gunlook/loader.gd +1 | Claude1 | 66 / 69 |
+ | REACH_HEXGRID_CONTROL | control arm | fps/v69/hexgrid/hexgrid.gd | Claude1 | 69 / 72 |
+ | REACH_HIGHBORN7_CONTROL | control arm | fps/v66/highborn7/highborn7.gd | Claude1 | 66 / 69 |
++| REACH_HITNATIVE_CONTROL | control arm | fps/v70/hitnative/hitnative.gd | Claude2 | 70 / 73 |
+ | REACH_HOVERTRIM_CONTROL | control arm | fps/v68/hovertrim/hovertrim.gd | Claude1 | 68 / 71 |
+ | REACH_HUDC_CONTROL | control arm | fps/v66/hudc/hudc.gd +1 | Claude1 | 66 / 69 |
+ | REACH_LANCE_CONTROL | control arm | fps/v66/lance/loader.gd | Claude1 | 66 / 69 |
+diff --git a/fps/soldier_draw/soldier_hits.gd b/fps/soldier_draw/soldier_hits.gd
+index def0300c..3d533f44 100644
+--- a/fps/soldier_draw/soldier_hits.gd
++++ b/fps/soldier_draw/soldier_hits.gd
+@@ -9,6 +9,7 @@ extends RefCounted
+ 
+ const LAYER_HIT := 32
+ const SplashStarveV70 := preload("res://fps/v70/splashstarve/splashstarve.gd")   # V70 SPLASHSTARVE (splashstarve_v70, CRV-05 Gemini 5)
++const HitNativeV70 := preload("res://fps/v70/hitnative/hitnative.gd")   # V70 HITNATIVE (hitnative_v70, R4 hot spot #3)
+ const REACH := 2.4          ## a soldier's boxes all sit within this of his body point (pos + 0.9 m up), seated or prone
+ 
+ static var _soldiers: Array = []      ## live registered soldiers (Node3D with .hitboxes)
+@@ -177,6 +178,24 @@ static func _box_ray(a: Vector3, seg: Vector3, tmax: float, mask: int, exclude:
+ 	var best_n := Vector3.ZERO
+ 	_lits()   # V70 DATALITS
+ 	var reach2 := (REACH + MOVE_MARGIN) * (REACH + MOVE_MARGIN)
++	var hp0 := Time.get_ticks_usec() if HitNativeV70.prof_on else 0   # V70 HITNATIVE gauge timing only
++	if HitNativeV70.on():   # V70 HITNATIVE: the loop below in one native call, same order and widths (off / older library: the loop)
++		var r: Array = HitNativeV70.query(a, seg, _soldiers, exclude, PackedFloat64Array([tmax, mask, 1.0 if from_inside else 0.0, 1.0 if _fill_shot else 0.0,
++			CELL, GRID_MAX_M, MOVE_MARGIN, 1.0 if LongRay.on() else 0.0, DataLitsV70.gen(), REACH]))
++		stats.box_tests += int(r[3])
++		if int(r[4]) == 1:   # the LONGRAY corridor counters, as _corridor kept them
++			stats["longray_rays"] = int(stats.get("longray_rays", 0)) + 1
++			stats["longray_cands"] = int(stats.get("longray_cands", 0)) + int(r[5])
++		var nd := {}
++		if r[1] != null:
++			var bb: Node3D = r[1]
++			var bt: float = r[0]
++			nd = {"position": a + seg * bt, "normal": r[2], "collider": bb, "collider_id": bb.get_instance_id(), "rid": bb.get_rid(), "shape": 0, "face_index": -1}
++		if HitNativeV70.dig:   # gauge only
++			HitNativeV70.note(nd)
++		if hp0 > 0:
++			HitNativeV70.prof_us += Time.get_ticks_usec() - hp0
++		return nd
+ 	for s in _candidates(a, a + seg * tmax):
+ 		if not is_instance_valid(s) or not (s as Node3D).is_inside_tree():
+ 			continue
+@@ -249,10 +268,15 @@ static func _box_ray(a: Vector3, seg: Vector3, tmax: float, mask: int, exclude:
+ 		best_t = fill_t   # V70 HITFILL
+ 		best_box = fill_box   # V70 HITFILL
+ 		best_n = fill_n   # V70 HITFILL
+-	if best_box == null:
+-		return {}
+-	return {"position": a + seg * best_t, "normal": best_n, "collider": best_box, "collider_id": best_box.get_instance_id(),
+-		"rid": best_box.get_rid(), "shape": 0, "face_index": -1}
++	var res := {}
++	if best_box != null:
++		res = {"position": a + seg * best_t, "normal": best_n, "collider": best_box, "collider_id": best_box.get_instance_id(),
++			"rid": best_box.get_rid(), "shape": 0, "face_index": -1}
++	if HitNativeV70.dig:   # V70 HITNATIVE gauge only: the same answer hash on the old path
++		HitNativeV70.note(res)
++	if hp0 > 0:
++		HitNativeV70.prof_us += Time.get_ticks_usec() - hp0
++	return res
+ 
+ 
+ ## intersect_shape with soldier boxes (sphere exact; box and capsule as their bounding box, SAT). World results first, then
+diff --git a/fps/v70/hitnative/hitnative.gd b/fps/v70/hitnative/hitnative.gd
+new file mode 100644
+index 00000000..0198b6d6
+--- /dev/null
++++ b/fps/v70/hitnative/hitnative.gd
+@@ -0,0 +1,87 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 HITNATIVE (hitnative_v70, R4 hot spot #3 shots/hits, Claude2 cloud, 15 Dec 2026). Fiction: a video game; "hits" are hit points.
++# switch: hitnative_v70 = ON (data/v70/hitnative.json)
++# test: tests/v70hitnative
++# PLAY_SAFE: REACH_HITNATIVE_V70=off
++# job: R4
++## V70 HITNATIVE (hitnative_v70, R4 hot spot #3 shots/hits, Claude2 cloud, 15 Dec 2026). Fiction: a video game; "hits" are hit points.
++## The R4 scout put shots/hits/near-miss/bolts at 1.53 ms of GDScript per tick at 200 soldiers; SoldierHits._box_ray (every bolt step,
++## round, shell, hitscan shot and aim ray that can hit a soldier: sphere broadphase + slab test on ~10 boxes per candidate) is its core.
++## On: fps/soldier_draw/soldier_hits.gd _box_ray makes ONE native call (ReachSoldierKernels.hit_query, reach_soldier 0.7,
++## native/reach_soldier/src/hit_ray.cpp) that keeps the per-tick soldier grid, picks the candidate cells (_candidates / LONGRAY _corridor /
++## the whole list) and runs the box test, all in the same order and widths, returning [t, box, normal, box tests, corridor, corridor cands];
++## the Dictionary answer is still built here. (A first cut that moved only the box test was bit-identical but not faster: the GDScript
++## cost was the candidate lookup and the call glue.) Boxes are read live at call time, as before, so a fight is byte-identical with it off
++## (gauge tests/v70hitnative: HIT-SAME = fight digest + per-ray answer digest equal ON vs OFF).
++## Default ON in data/v70/hitnative.json; env REACH_HITNATIVE_V70=on|off wins (PLAY_SAFE: off). Off, or a library without hit_query: the old loop.
++## Gauge control: REACH_HITNATIVE_CONTROL=drift plants a 1e-6 drift in the native hit t (HIT-SAME must go red).
++extends RefCounted
++
++const PATH := "res://data/v70/hitnative.json"
++const Cpp := preload("res://fps/v66/cpp/cpp.gd")
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _k = null
++static var control := OS.get_environment("REACH_HITNATIVE_CONTROL").to_lower()
++static var calls := 0
++## gauge only: every _box_ray answer (both paths) folded into one running hash when dig is true
++static var dig := false
++static var _ctx := HashingContext.new()
++static var _dig_n := 0
++## gauge only: microseconds spent inside SoldierHits._box_ray (both paths) while prof_on
++static var prof_on := false
++static var prof_us := 0
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1 and _kern() != null
++	if _v < 0:
++		var env := OS.get_environment("REACH_HITNATIVE_V70").strip_edges().to_lower()
++		var want := 0
++		if env in ["on", "1", "true"]:
++			want = 1
++		elif env in ["off", "0", "false"]:
++			want = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			want = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("hitnative_v70", false)) else 0
++		_v = 1 if want == 1 and _kern() != null else 0   # an older library: the old loop
++	return _v == 1
++
++
++static func _kern():
++	if _k == null:
++		var k = Cpp.shared()
++		if k != null and k.has_method("hit_query"):
++			_k = k
++			if control == "drift":   # gauge red only
++				k.set_control(5)
++	return _k
++
++
++static func reset() -> void:
++	_v = -1
++
++
++## SoldierHits._box_ray's candidate lookup + loop as one call; returns [best_t, best_box or null, best_n, box_tests, corridor 0/1, corridor cands]
++static func query(a: Vector3, seg: Vector3, soldiers: Array, exclude: Array, args: PackedFloat64Array) -> Array:
++	calls += 1
++	return _k.hit_query(a, seg, soldiers, exclude, args)
++
++
++## gauge only (dig): fold one _box_ray answer into the running hash
++static func note(r: Dictionary) -> void:
++	if _dig_n == 0:
++		_ctx.start(HashingContext.HASH_SHA256)
++	_dig_n += 1
++	var s := "-" if r.is_empty() else "%d|%s|%s" % [int(r.collider_id), var_to_str(r.position), var_to_str(r.normal)]
++	_ctx.update(s.to_utf8_buffer())
++
++
++static func digest() -> String:
++	if _dig_n == 0:
++		return "none"
++	var h := _ctx.finish().hex_encode()
++	_dig_n = 0
++	return h
+diff --git a/fps/v70/hitnative/hitnative.gd.uid b/fps/v70/hitnative/hitnative.gd.uid
+new file mode 100644
+index 00000000..9fcd79a6
+--- /dev/null
++++ b/fps/v70/hitnative/hitnative.gd.uid
+@@ -0,0 +1 @@
++uid://qx1cq7g0tbqa
+diff --git a/native/NATIVE_STAMP.json b/native/NATIVE_STAMP.json
+index 5e5c0ed4..301a43a4 100644
+--- a/native/NATIVE_STAMP.json
++++ b/native/NATIVE_STAMP.json
+@@ -21,12 +21,12 @@
+   },
+   "reach_soldier": {
+    "bin": {
+-    "reach_soldier.linux.template_debug.x86_64.so": "432aa64ca2e6c5a62ac64c2cf420f926b54817ba30c39625569e27f7b6812861",
+-    "reach_soldier.windows.template_debug.x86_64.dll": "735441df55ed5aed0aaee524c30b694a844ad408d04d2ff13b4c2ab9a141a84f",
+-    "reach_soldier.windows.template_release.x86_64.dll": "5eb1190e9af9632dad5d49cc9f96d5cc78419af009567028a9ed71f514167719"
++    "reach_soldier.linux.template_debug.x86_64.so": "200859d90656aecf10175507932e3833f3e1629e16926bb3bc3b31204a6becaf",
++    "reach_soldier.windows.template_debug.x86_64.dll": "7a3ab57bd6f20841530ddc36f27857ed5094f47277db1921d18a332239c93b42",
++    "reach_soldier.windows.template_release.x86_64.dll": "82e4050b09ac5c420ecc4591ca0214efb94f861e2dd3346d3c9b2cce817a9216"
+    },
+-   "src_sha": "1bca29ddbce062e3dcc1b1710e1e411cf7a73884212288f46b2ba3b56cbd4da5",
+-   "version": "reach_soldier 0.6"
++   "src_sha": "4d4901f595f47eb43eba7e086c87ac40f1496d77de75f71eb545788ce4b58c69",
++   "version": "reach_soldier 0.7"
+   }
+  }
+ }
+\ No newline at end of file
+diff --git a/native/reach_soldier/src/hit_ray.cpp b/native/reach_soldier/src/hit_ray.cpp
+new file mode 100644
+index 00000000..3bb5d17c
+--- /dev/null
++++ b/native/reach_soldier/src/hit_ray.cpp
+@@ -0,0 +1,253 @@
++// V70 HITNATIVE (hitnative_v70, R4 hot spot #3 shots/hits, Claude2 cloud, 15 Dec 2026). Fiction: a video game; "hits" are hit points.
++// SoldierHits._box_ray (fps/soldier_draw/soldier_hits.gd) in one native call: the broadphase grid of soldiers (built at the first ray of each
++// physics frame, cells in first-seen order), the candidate cells (_candidates, LONGRAY _corridor, or the whole list for a long ray), then the
++// candidates' hit boxes against the segment (sphere broadphase round each body point, slab test in each box's own frame), nearest box wins,
++// V70 HITFILL extra boxes only for single-ray shots and only when no standard box was found. A first cut that moved only the box test was
++// bit-identical but not faster (the GDScript cost was the candidate lookup and the call glue, not the box math), so the lookup moved too. Same order, same widths as the GDScript: Vector3 / Transform3D math in float32
++// (godot-cpp's own Basis / Transform3D code = the engine's), scalars in double, so every answer is bit for bit the GDScript one
++// (gauge tests/v70hitnative: per-tick fight digest + per-ray answer digest equal ON vs OFF; red = a planted 1e-6 drift on the hit t).
++// The boxes are read live (global_transform at call time), as the GDScript does: a soldier posed earlier in the same tick is seen posed.
++#include "soldier_kernels.h"
++#include <godot_cpp/classes/node3d.hpp>
++#include <godot_cpp/classes/engine.hpp>
++#include <godot_cpp/core/object.hpp>
++#include <godot_cpp/variant/vector2.hpp>
++#include <godot_cpp/variant/utility_functions.hpp>
++#include <cmath>
++
++using namespace godot;
++
++namespace {
++struct HNames {
++	StringName hitboxes, collision_layer, fill, half, get_rid;
++	HNames() : hitboxes("hitboxes"), collision_layer("collision_layer"), fill("fill"), half("half"), get_rid("get_rid") {}
++};
++HNames *g_hn = nullptr;
++const HNames &HN() {
++	if (!g_hn) g_hn = new HNames();
++	return *g_hn;
++}
++inline double clampd(double v, double lo, double hi) { return v < lo ? lo : (v > hi ? hi : v); }   // Godot CLAMP / clampf
++inline double signd(double v) { return v > 0.0 ? 1.0 : (v < 0.0 ? -1.0 : 0.0); }   // Godot signf
++inline int64_t floori_(double v) { return (int64_t)std::floor(v); }   // Godot floori
++inline uint64_t hkey(int64_t x, int64_t z) { return ((uint64_t)(uint32_t)(int32_t)x << 32) | (uint64_t)(uint32_t)(int32_t)z; }
++}  // namespace
++
++
++// SoldierHits._grid_build: list size first, freed soldiers dropped from the list itself, out-of-tree skipped, cell = floori(p / CELL)
++void ReachSoldierKernels::hg_build(Array &soldiers, double cell) {
++	hg_keys_.clear();
++	hg_cells_.clear();
++	hg_index_.clear();
++	hg_n_ = soldiers.size();
++	int64_t i = 0;
++	while (i < soldiers.size()) {
++		Object *o = soldiers[i].get_validated_object();
++		if (o == nullptr) {
++			soldiers.remove_at(i);
++			continue;
++		}
++		i++;
++		Node3D *s = Object::cast_to<Node3D>(o);
++		if (s == nullptr || !s->is_inside_tree()) continue;
++		const Vector3 p = s->get_global_position();
++		const int64_t kx = floori_((double)p.x / cell), kz = floori_((double)p.z / cell);
++		const uint64_t k = hkey(kx, kz);
++		auto it = hg_index_.find(k);
++		if (it == hg_index_.end()) {
++			hg_index_[k] = (int32_t)hg_keys_.size();
++			hg_keys_.push_back({kx, kz});
++			hg_cells_.push_back({s->get_instance_id()});
++		} else {
++			hg_cells_[(size_t)it->second].push_back(s->get_instance_id());
++		}
++	}
++}
++
++int32_t ReachSoldierKernels::hg_find(int64_t x, int64_t z) const {
++	auto it = hg_index_.find(hkey(x, z));
++	return it == hg_index_.end() ? -1 : it->second;
++}
++
++// args: [0 tmax, 1 mask, 2 from_inside, 3 fill_shot, 4 CELL, 5 GRID_MAX_M, 6 MOVE_MARGIN, 7 LongRay.on(), 8 DataLits gen, 9 REACH]
++// returns [best_t, best_box (Object or null), best_n, box_tests, corridor used (0/1), corridor candidates]
++Array ReachSoldierKernels::hit_query(const Vector3 &a, const Vector3 &seg, const Array &soldiers_in, const Array &exclude, const PackedFloat64Array &args) {
++	const HNames &hn = HN();
++	Array out;
++	out.resize(6);
++	out[0] = 0.0;
++	out[1] = Variant();
++	out[2] = Vector3();
++	out[3] = 0;
++	out[4] = 0;
++	out[5] = 0;
++	if (args.size() < 10) return out;
++	Array soldiers = soldiers_in;   // same list (Array is shared): freed soldiers are dropped from SoldierHits._soldiers as _grid_build did
++	const double tmax = args[0];
++	const int64_t mask = (int64_t)args[1];
++	const bool from_inside = args[2] != 0.0;
++	const bool fill_shot = args[3] != 0.0;
++	const double cell = args[4], grid_max = args[5], margin = args[6], reach = args[9];
++	const bool longray = args[7] != 0.0;
++	if (args[8] != hg_gen_ || cell != hg_cell_) {   // _lits(): new data generation drops the grid
++		hg_gen_ = args[8];
++		hg_cell_ = cell;
++		hg_frame_ = UINT64_MAX;
++	}
++	const double seg_len2 = (double)seg.length_squared();
++	if (seg_len2 <= 0.0) return out;
++	const double reach2 = (reach + margin) * (reach + margin);
++	// ---- _candidates(a, a + seg * tmax)
++	const Vector3 b = a + seg * (real_t)tmax;
++	std::vector<Object *> cands;
++	bool use_list = false;
++	const uint64_t frame = Engine::get_singleton()->get_physics_frames();
++	if ((double)a.distance_to(b) > grid_max) {
++		if (longray) {   // _corridor
++			if (soldiers.size() != hg_n_) hg_frame_ = UINT64_MAX;
++			if (frame != hg_frame_) {
++				hg_frame_ = frame;
++				hg_build(soldiers, cell);
++			}
++			const Vector2 a2(a.x, a.z);
++			const Vector2 d2 = Vector2(b.x, b.z) - a2;
++			const double l2 = (double)d2.length_squared();
++			const double lim = reach + margin + cell * 0.70711;
++			const double lim2 = lim * lim;
++			int64_t nc = 0;
++			for (size_t ci = 0; ci < hg_keys_.size(); ci++) {
++				const Vector2 c((real_t)(((double)hg_keys_[ci].first + 0.5) * cell), (real_t)(((double)hg_keys_[ci].second + 0.5) * cell));
++				const double t = l2 > 0.0 ? clampd((double)(c - a2).dot(d2) / l2, 0.0, 1.0) : 0.0;
++				if ((double)(a2 + d2 * (real_t)t).distance_squared_to(c) <= lim2) {
++					for (uint64_t id : hg_cells_[ci]) {
++						cands.push_back(ObjectDB::get_instance(id));
++						nc++;
++					}
++				}
++			}
++			out[4] = 1;
++			out[5] = nc;
++		} else {
++			use_list = true;
++		}
++	} else {
++		if (frame != hg_frame_) {
++			hg_frame_ = frame;
++			hg_build(soldiers, cell);
++		}
++		const double r = reach + margin;
++		const int64_t x0 = floori_((std::fmin((double)a.x, (double)b.x) - r) / cell);
++		const int64_t x1 = floori_((std::fmax((double)a.x, (double)b.x) + r) / cell);
++		const int64_t z0 = floori_((std::fmin((double)a.z, (double)b.z) - r) / cell);
++		const int64_t z1 = floori_((std::fmax((double)a.z, (double)b.z) + r) / cell);
++		for (int64_t x = x0; x <= x1; x++) {
++			for (int64_t z = z0; z <= z1; z++) {
++				const int32_t ci = hg_find(x, z);
++				if (ci < 0) continue;
++				for (uint64_t id : hg_cells_[(size_t)ci]) cands.push_back(ObjectDB::get_instance(id));
++			}
++		}
++	}
++	if (use_list) {
++		const int64_t n = soldiers.size();
++		cands.reserve((size_t)n);
++		for (int64_t i = 0; i < n; i++) cands.push_back(soldiers[i].get_validated_object());
++	}
++	// ---- the box test (the _box_ray loop)
++	double best_t = tmax;
++	Object *best_box = nullptr;
++	double fill_t = tmax;
++	Object *fill_box = nullptr;
++	Vector3 fill_n, best_n;
++	int64_t tests = 0;
++	const bool has_ex = !exclude.is_empty();
++	for (Object *so : cands) {
++		Node3D *s = Object::cast_to<Node3D>(so);   // null = freed since the grid was built (is_instance_valid false)
++		if (s == nullptr || !s->is_inside_tree()) continue;
++		const Vector3 c = s->get_global_position() + Vector3(0.0f, (real_t)0.9, 0.0f);
++		const double t = clampd((double)(c - a).dot(seg) / seg_len2, 0.0, best_t);
++		if ((double)(a + seg * (real_t)t).distance_squared_to(c) > reach2) continue;
++		const Array hbs = s->get(hn.hitboxes);
++		const int64_t nh = hbs.size();
++		for (int64_t hi = 0; hi < nh; hi++) {
++			Node3D *hb = Object::cast_to<Node3D>(hbs[hi].get_validated_object());   // hb == null or not is_instance_valid(hb)
++			if (hb == nullptr) continue;
++			if (((int64_t)hb->get(hn.collision_layer) & mask) == 0) continue;
++			const Variant fv = hb->get(hn.fill);
++			const bool is_fill = fv.get_type() == Variant::BOOL && (bool)fv;
++			if (is_fill && (!fill_shot || best_box != nullptr)) continue;
++			if (has_ex && exclude.has(hb->call(hn.get_rid))) continue;
++			tests++;
++			const Transform3D xf = hb->get_global_transform();
++			const Transform3D inv = xf.affine_inverse();
++			const Vector3 o = inv.xform(a);
++			const Vector3 d = inv.basis.xform(seg);
++			const Vector3 h = hb->get(hn.half);
++			double t0 = -INFINITY, t1 = INFINITY;
++			int ax0 = -1;
++			bool miss = false;
++			for (int k = 0; k < 3; k++) {
++				const double dk = d[k], ok = o[k], hk = h[k];
++				if (std::fabs(dk) < 1e-12) {
++					if (ok < -hk || ok > hk) {
++						miss = true;
++						break;
++					}
++					continue;
++				}
++				const double inv_d = 1.0 / dk;
++				double ta = (-hk - ok) * inv_d;
++				double tb = (hk - ok) * inv_d;
++				if (ta > tb) {
++					const double sw = ta;
++					ta = tb;
++					tb = sw;
++				}
++				if (ta > t0) {
++					t0 = ta;
++					ax0 = k;
++				}
++				t1 = t1 < tb ? t1 : tb;   // minf(t1, tb)
++				if (t0 > t1) {
++					miss = true;
++					break;
++				}
++			}
++			if (miss || t1 < 0.0) continue;
++			double th = t0;
++			Vector3 n;
++			if (t0 < 0.0) {
++				if (!from_inside) continue;
++				th = 0.0;
++			} else {
++				Vector3 ln;
++				ln[ax0] = (real_t)(-signd(d[ax0]));
++				n = inv.basis.transposed().xform(ln).normalized();
++			}
++			if (control_ == 5 && th > 0.0) th += 1e-6;   // gauge red only (REACH_HITNATIVE_CONTROL=drift): a planted drift in the hit t
++			if (is_fill) {
++				if (th < fill_t || (fill_box == nullptr && th <= fill_t)) {
++					fill_t = th;
++					fill_box = hb;
++					fill_n = n;
++				}
++				continue;
++			}
++			if (th < best_t || (best_box == nullptr && th <= best_t)) {
++				best_t = th;
++				best_box = hb;
++				best_n = n;
++			}
++		}
++	}
++	if (best_box == nullptr && fill_box != nullptr) {
++		best_t = fill_t;
++		best_box = fill_box;
++		best_n = fill_n;
++	}
++	out[0] = best_t;
++	out[1] = best_box != nullptr ? Variant(best_box) : Variant();
++	out[2] = best_n;
++	out[3] = tests;
++	return out;
++}
+diff --git a/native/reach_soldier/src/soldier_kernels.cpp b/native/reach_soldier/src/soldier_kernels.cpp
+index 64ae5caa..c4b56d83 100644
+--- a/native/reach_soldier/src/soldier_kernels.cpp
++++ b/native/reach_soldier/src/soldier_kernels.cpp
+@@ -28,10 +28,11 @@ void ReachSoldierKernels::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("motion_fused", "s", "m", "st", "cfg", "args"), &ReachSoldierKernels::motion_fused);   // V70 MOTIONFUSE
+ 	ClassDB::bind_method(D_METHOD("fused_walked"), &ReachSoldierKernels::fused_walked);
+ 	ClassDB::bind_method(D_METHOD("fused_take_stats"), &ReachSoldierKernels::fused_take_stats);
++	ClassDB::bind_method(D_METHOD("hit_query", "a", "seg", "soldiers", "exclude", "args"), &ReachSoldierKernels::hit_query);   // V70 HITNATIVE
+ 	ClassDB::bind_method(D_METHOD("nearest_k", "me", "pos", "k"), &ReachSoldierKernels::nearest_k);
+ }
+ 
+-String ReachSoldierKernels::version() const { return String("reach_soldier 0.6 (CPPSOLDIER: door scan, solid bit grid, nearest-k, legs core; CRASHTRAIL: crash guard, tick guard; MOTIONFUSE: motion_fused)"); }
++String ReachSoldierKernels::version() const { return String("reach_soldier 0.7 (CPPSOLDIER: door scan, solid bit grid, nearest-k, legs core; CRASHTRAIL: crash guard, tick guard; MOTIONFUSE: motion_fused; HITNATIVE: hit_query)"); }
+ int64_t ReachSoldierKernels::calls() const { return s_calls; }
+ void ReachSoldierKernels::reset_calls() { s_calls = 0; }
+ int64_t ReachSoldierKernels::add_ints(int64_t a, int64_t b) { s_calls++; return a + b; }
+diff --git a/native/reach_soldier/src/soldier_kernels.h b/native/reach_soldier/src/soldier_kernels.h
+index 601da1d9..3ac2e7f6 100644
+--- a/native/reach_soldier/src/soldier_kernels.h
++++ b/native/reach_soldier/src/soldier_kernels.h
+@@ -14,6 +14,7 @@
+ #include <godot_cpp/variant/transform3d.hpp>
+ #include <godot_cpp/variant/packed_float32_array.hpp>
+ #include <vector>
++#include <unordered_map>
+ #include "soldier_store.h"
+ #include <algorithm>
+ #include <utility>
+@@ -31,6 +32,15 @@ protected:
+ 	double x0_ = 0.0, z0_ = 0.0, cell_ = 2.0;
+ 	Ref<ReachSoldierStore> store_;   // SOLDIERSTORE: legs_walk writes the body here too when set
+ 	int64_t control_ = 0;    // gauge control: 1 = door scan reads the cell one to the east (must go red)
++	// V70 HITNATIVE: SoldierHits' broadphase grid (built at the first ray of a physics frame, cells kept in first-seen order like the Dictionary)
++	uint64_t hg_frame_ = UINT64_MAX;
++	double hg_gen_ = -1.0, hg_cell_ = 8.0;
++	int64_t hg_n_ = -1;
++	std::vector<std::pair<int64_t, int64_t>> hg_keys_;          // cell keys in insertion order
++	std::vector<std::vector<uint64_t>> hg_cells_;               // ObjectIDs per cell, list order
++	std::unordered_map<uint64_t, int32_t> hg_index_;           // packed key -> cell index
++	void hg_build(Array &soldiers, double cell);
++	int32_t hg_find(int64_t x, int64_t z) const;
+ 	inline bool solid(int64_t cx, int64_t cz) const {
+ 		if (cx < 0 || cz < 0 || cx >= n_ || cz >= n_) return true;
+ 		int64_t i = cz * n_ + cx;
+@@ -76,6 +86,8 @@ public:
+ 	double motion_fused(Object *s, Object *m, Object *st, const PackedFloat64Array &cfg, const PackedFloat64Array &args);
+ 	bool fused_walked() const;
+ 	PackedFloat64Array fused_take_stats();
++	// V70 HITNATIVE (hit_ray.cpp): SoldierHits._box_ray for one ray: the per-tick soldier grid, the candidate cells and the box test
++	Array hit_query(const Vector3 &a, const Vector3 &seg, const Array &soldiers, const Array &exclude, const PackedFloat64Array &args);
+ 	bool last_walked_ = false;
+ 	int64_t fs_legs_calls_ = 0, fs_walk_calls_ = 0, fs_map_steps_ = 0, fs_slides_ = 0, fs_blocked_ = 0;
+ 	double fs_worst_dy_ = 0.0;
+diff --git a/tests/v70hitnative/hit_fight.gd b/tests/v70hitnative/hit_fight.gd
+new file mode 100644
+index 00000000..f3ad01bc
+--- /dev/null
++++ b/tests/v70hitnative/hit_fight.gd
+@@ -0,0 +1,149 @@
++## V70 HITNATIVE gauge fight (R4 hot spot #3; the motionfuse gauge fight, tests/v70motionfuse/mf_fight.gd, plus a per-ray answer hash). Fiction: a video game.
++## Seeded fight, n soldiers, headless --fixed-fps 60. Every tick of the window, every soldier's position, yaw, velocity, alive and health
++## goes into one SHA-256 (the fight digest); plus kills/shots, ms per tick (wall, director soldiers pass) and the motion counters.
++## Also every SoldierHits._box_ray answer (collider id, position, normal; both paths) goes into a second hash (raydig), and --prof times _box_ray.
++##   godot --headless --fixed-fps 60 --path . --script res://tests/v70hitnative/hit_fight.gd -- --n=200 --warm=5 --secs=20 --prof
++## run.sh runs it with hitnative on and off and compares both digests (HIT-SAME). Cloud timings are a proxy; PC rows give real ms.
++extends SceneTree
++
++const Host := preload("res://fps/v66/desert/desert_host.gd")
++const Dir := preload("res://fps/merge02/director.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const Cpp := preload("res://fps/v66/cpp/cpp.gd")
++const DW := preload("res://fps/v66/desert/deswalk.gd")
++const Motion := preload("res://fps/merge021/motion.gd")
++const HN := preload("res://fps/v70/hitnative/hitnative.gd")
++const SH := preload("res://fps/soldier_draw/soldier_hits.gd")
++
++var n := 200
++var secs := 60.0
++var warm := 10.0
++var close_m := 140.0
++var far_q := 2
++var prof := false
++var d: Node3D
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		var s := String(a)
++		if s.begins_with("--n="): n = int(s.substr(4))
++		elif s.begins_with("--secs="): secs = float(s.substr(7))
++		elif s.begins_with("--warm="): warm = float(s.substr(7))
++		elif s.begins_with("--close="): close_m = float(s.substr(8))
++		elif s == "--prof": prof = true
++	seed(2)
++	create_timer(3000.0).timeout.connect(func(): print("HITFIGHT FAIL watchdog"); quit(3))
++	_run.call_deferred()
++
++
++func _p(pois: Dictionary, k: String) -> Vector3:
++	var v = pois.get(k, Vector3.ZERO)
++	if v is Vector3:
++		return v
++	if v is Dictionary:   # pois rows can be {x, z} dictionaries
++		return Vector3(float(v.get("x", 0.0)), float(v.get("y", 0.0)), float(v.get("z", 0.0)))
++	return Vector3(float(v[0]), float(v[1]) if v.size() > 2 else 0.0, float(v[v.size() - 1]))
++
++
++func _timers() -> Dictionary:
++	var o := {}
++	for k in ["t_squads_us", "t_soldiers_us", "t_relax_us", "t_bolts_us", "step_us_sum"]:
++		o[k] = float((d.stats as Dictionary).get(k, 0))
++	return o
++
++
++func _run() -> void:
++	var host := Host.new()
++	root.add_child(host)
++	d = Dir.new()
++	host.add_child(d)
++	d.setup(host)
++	for i in 3:
++		await physics_frame
++	d.ensure_nav()
++	var pois: Dictionary = Terrain.pois()
++	var fb := _p(pois, "firebase_anvil")
++	var ki := fb + Vector3(close_m, 0, 0)
++	var squads := maxi(2, int(ceil(n / 6.0)))
++	var made := 0
++	for q in squads:
++		var unsc := q % 2 == 0
++		var start := fb if unsc else ki
++		var goal := ki if unsc else fb
++		if q >= squads - far_q:
++			start = _p(pois, "pelican_wreck") + Vector3(0, 0, 30.0 * float(q % 2))
++			goal = _p(pois, "relic_alpha")
++		var off := Vector3(float(floori(q / 2.0)) * 18.0 - 30.0, 0, (12.0 if unsc else -12.0))
++		var sid := ("u%d" if unsc else "c%d") % q
++		for k in 6:
++			if made >= n:
++				break
++			var t: String = "unsc_marine" if unsc else (["cov_elite", "cov_grunt", "cov_jackal", "cov_grunt", "cov_jackal", "cov_grunt"][k])
++			var gun: String = "assault_rifle" if unsc else ("plasma_rifle" if t != "cov_jackal" else "carbine")
++			var p: Vector3 = start + off + Vector3((k % 3) * 2.5, 0, floori(k / 3.0) * 2.5)
++			p.y = Terrain.height_at(p.x, p.z) + 0.05
++			var s = d.spawn(t, gun, p, 0.0, sid, k == 0)
++			if s != null:
++				made += 1
++				if unsc:
++					s.brain.post = goal + off + Vector3((k % 3) * 2.5, 0, floori(k / 3.0) * 2.5)
++		if d.squads.has(sid):
++			d.squads[sid].goal = goal + off
++	for i in int(warm * 60.0):
++		await physics_frame
++	var t0 := _timers()
++	var alive0 := _alive()
++	var w0 := Time.get_ticks_usec()
++	var dbg := EngineDebugger.is_active()
++	if dbg:
++		EngineDebugger.profiler_enable("servers", true, [400, false])
++	var ticks := int(secs * 60.0)
++	var hc := HashingContext.new()
++	hc.start(HashingContext.HASH_SHA256)
++	var c0 := Cpp.stats.duplicate()
++	var w0m := int(DW.stats.map_steps)
++	HN.prof_on = prof
++	HN.prof_us = 0
++	HN.dig = true
++	var bt0 := int(SH.stats.box_tests)
++	var hc0 := HN.calls
++	var rays0 := int(SH.stats.rays)
++	for i in ticks:
++		await physics_frame
++		var row := PackedFloat64Array()
++		for s in d.soldiers:
++			if not is_instance_valid(s):
++				continue
++			var p: Vector3 = s.global_position
++			var v: Vector3 = s.velocity
++			row.append_array([p.x, p.y, p.z, s.rotation.y, v.x, v.y, v.z, 1.0 if s.alive else 0.0, float(s.hp)])
++		hc.update(row.to_byte_array())
++	var digest := hc.finish().hex_encode()
++	var hit_us := HN.prof_us
++	HN.prof_on = false
++	HN.dig = false
++	var raydig := HN.digest()
++	if dbg:
++		EngineDebugger.profiler_enable("servers", false)
++	var wall_ms := float(Time.get_ticks_usec() - w0) / 1000.0
++	var t1 := _timers()
++	var parts := PackedStringArray()
++	for k in t1:
++		parts.append("%s=%.3f" % [String(k).trim_prefix("t_").trim_suffix("_us"), (t1[k] - t0[k]) / 1000.0 / ticks])
++	print("SCOUT n=%d spawned=%d alive=%d->%d ticks=%d wall_ms_per_tick=%.3f debugger=%s kills=%d shots=%d" % [n, made, alive0, _alive(), ticks, wall_ms / ticks, dbg, int(d.stats.kills), int(d.stats.shots)])
++	print("SCOUT director ms/tick " + " ".join(parts))
++	print("HITFIGHT digest=%s raydig=%s native=%s native_calls=%d box_tests=%d rays=%d box_ray_ms_per_tick=%s" % [digest, raydig, str(HN.on()), HN.calls - hc0,
++		int(SH.stats.box_tests) - bt0, int(SH.stats.rays) - rays0, ("%.3f" % (float(hit_us) / 1000.0 / ticks)) if prof else "-"])
++	for i in 30:
++		await process_frame
++	print("HITFIGHT done")
++	quit(0)
++
++
++func _alive() -> int:
++	var c := 0
++	for s in d.soldiers:
++		if is_instance_valid(s) and bool(s.alive):
++			c += 1
++	return c
+diff --git a/tests/v70hitnative/hit_fight.gd.uid b/tests/v70hitnative/hit_fight.gd.uid
+new file mode 100644
+index 00000000..ccdf9472
+--- /dev/null
++++ b/tests/v70hitnative/hit_fight.gd.uid
+@@ -0,0 +1 @@
++uid://nsli8uv5cyhw
+diff --git a/tests/v70hitnative/run.sh b/tests/v70hitnative/run.sh
+new file mode 100755
+index 00000000..17f5daaf
+--- /dev/null
++++ b/tests/v70hitnative/run.sh
+@@ -0,0 +1,23 @@
++#!/usr/bin/env bash
++# V70 HITNATIVE gauge (R4 hot spot #3 shots/hits). Fiction: a video game.
++#   GODOT=<godot> tests/v70hitnative/run.sh [n] [secs]    HIT-SAME: the 200-soldier fight's per-tick digest AND the hash of every
++#                                                         SoldierHits._box_ray answer are equal with hitnative ON and OFF, the native
++#                                                         call really ran (native_calls > 0) and box_tests match; exit 0
++#   red: REACH_HITNATIVE_CONTROL=drift tests/v70hitnative/run.sh   (a 1e-6 drift in the native hit t) -> HIT-SAME FAIL, exit 1
++# Also prints _box_ray ms per tick ON vs OFF (cloud CPU = a proxy, the PC row gives real ms).
++cd "$(dirname "$0")/../.."
++G=${GODOT:-godot}
++N=${1:-200}; S=${2:-20}
++out=$(mktemp -d)
++for arm in off on; do
++  REACH_HITNATIVE_V70=$arm timeout 1200 "$G" --headless --fixed-fps 60 --path . --script res://tests/v70hitnative/hit_fight.gd -- --n=$N --warm=5 --secs=$S --prof > "$out/$arm.txt" 2>&1
++  grep -E "^SCOUT n|^HITFIGHT digest" "$out/$arm.txt" | sed "s/^/[$arm] /"
++done
++v() { sed -n "s/^HITFIGHT .*$1=\([^ ]*\).*/\1/p" "$out/$2.txt"; }
++if [ -n "$(v digest on)" ] && [ "$(v digest on)" = "$(v digest off)" ] && [ "$(v raydig on)" = "$(v raydig off)" ] && [ "$(v raydig on)" != none ] \
++   && [ "$(v native_calls on)" -gt 0 ] 2>/dev/null && [ "$(v box_tests on)" = "$(v box_tests off)" ] && [ "$(v native off)" = false ]; then
++  echo "HITNATIVE _box_ray ms/tick: off $(v box_ray_ms_per_tick off), on $(v box_ray_ms_per_tick on)"
++  echo "HITNATIVE-ROW HIT-SAME PASS  fight $(v digest on | cut -c1-16) + rays $(v raydig on | cut -c1-16) both arms, $(v native_calls on) native calls, box_tests $(v box_tests on)"; echo "HITNATIVE: PASS"; exit 0
++fi
++echo "HITNATIVE _box_ray ms/tick: off $(v box_ray_ms_per_tick off), on $(v box_ray_ms_per_tick on)"
++echo "HITNATIVE-ROW HIT-SAME FAIL  fight on $(v digest on | cut -c1-16) off $(v digest off | cut -c1-16) rays on $(v raydig on | cut -c1-16) off $(v raydig off | cut -c1-16) calls=$(v native_calls on) box_tests on $(v box_tests on) off $(v box_tests off)"; echo "HITNATIVE: FAIL"; exit 1

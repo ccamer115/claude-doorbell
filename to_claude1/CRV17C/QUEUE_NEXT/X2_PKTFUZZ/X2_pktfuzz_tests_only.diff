@@ -1,0 +1,272 @@
+diff --git a/tests/v70pktfuzz/fz_client.gd b/tests/v70pktfuzz/fz_client.gd
+new file mode 100644
+index 00000000..2c381bbf
+--- /dev/null
++++ b/tests/v70pktfuzz/fz_client.gd
+@@ -0,0 +1,151 @@
++## X2 PKTFUZZ client (refill 33 X2): a raw ENet joiner that says a real HELLO, then feeds the host random / garbled / truncated / oversized
++## packets of every message type (T_* bytes 0-255, and every survnet OP under T_SURV), type by type. Test code only. Fiction: a video game.
++## Env: FZ_PORT, FZ_SEED (int), FZ_TYPES ("known" | "all" | "20,35,37"), FZ_SECS (seconds per type, default 30), FZ_RATE (packets/s, 150),
++## FZ_NAME. Lines: FZ TYPE <t> at <unix ms>, FZ STAT ..., FZ KICKED, FZ END. One RNG seeded per type (seed + t) so a type can be replayed alone.
++extends SceneTree
++
++const KNOWN := [0, 1, 2, 3, 4, 5, 6, 7, 8, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 40, 41, 44, 45, 46, 47, 48, 60, 61]
++const SURV_OPS := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 20]
++var c: ENetMultiplayerPeer
++var port := 0
++var name_s := "Fuzz"
++var kicks := 0
++var rng := RandomNumberGenerator.new()
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _ms() -> int:
++	return int(Time.get_unix_time_from_system() * 1000.0)
++
++
++func _connect() -> bool:
++	c = ENetMultiplayerPeer.new()
++	if c.create_client("127.0.0.1", port, 3) != OK:
++		return false
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < 5000:
++		c.poll()
++		if c.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
++			break
++		await process_frame
++	if c.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
++		return false
++	var b := StreamPeerBuffer.new()
++	b.put_u8(1)
++	b.put_u16(load("res://fps/v67/net/session.gd").wire_proto())
++	b.put_utf8_string(name_s)
++	_put(b.data_array, 0, true)
++	var welcomed := false
++	t0 = Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < 5000 and not welcomed:
++		c.poll()
++		while c.get_available_packet_count() > 0:
++			var p := c.get_packet()
++			if p.size() > 0 and int(p[0]) == 2:
++				welcomed = true
++		await process_frame
++	print("FZ CONNECT welcomed=%s at %d" % [str(welcomed), _ms()])
++	return welcomed
++
++
++func _put(data: PackedByteArray, ch: int, rel: bool) -> void:
++	c.set_target_peer(1)
++	c.transfer_channel = ch
++	c.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE if rel else MultiplayerPeer.TRANSFER_MODE_UNRELIABLE
++	c.put_packet(data)
++
++
++func _junk(t: int) -> PackedByteArray:
++	var b := StreamPeerBuffer.new()
++	b.put_u8(t)
++	if t == 37 and rng.randf() < 0.6:
++		b.put_u8(SURV_OPS[rng.randi() % SURV_OPS.size()])
++	var mode := rng.randi() % 100
++	if mode < 30:   # short random tail (truncated)
++		for i in rng.randi() % 9:
++			b.put_u8(rng.randi() % 256)
++	elif mode < 55:   # plausible numbers: u16 indices, floats incl. NaN / inf / huge, short strings
++		for i in 1 + rng.randi() % 24:
++			match rng.randi() % 7:
++				0: b.put_u16(rng.randi() % 65536)
++				1: b.put_u32(rng.randi())
++				2: b.put_float([NAN, INF, -INF, 1e30, -1e30, 0.0, rng.randf_range(-1000.0, 1000.0)][rng.randi() % 7])
++				3: b.put_u8(rng.randi() % 256)
++				4: b.put_utf8_string("x".repeat(rng.randi() % 80))
++				5: b.put_u16(rng.randi() % 8)   # small counts / indices that may be real
++				6: b.put_32(-(rng.randi() % 70000))
++	elif mode < 70:   # length prefixes that lie: a huge string/array count then little data
++		b.put_u32([0x7fffffff, 0xffffffff, 65535, 4096][rng.randi() % 4])
++		for i in rng.randi() % 16:
++			b.put_u8(rng.randi() % 256)
++	elif mode < 98:   # random bytes up to an MTU-ish size
++		for i in rng.randi() % 1400:
++			b.put_u8(rng.randi() % 256)
++	else:   # oversized
++		var n := 5000 + rng.randi() % 60000
++		var pb := PackedByteArray()
++		pb.resize(n)
++		for i in range(0, n, 97):
++			pb[i] = rng.randi() % 256
++		b.put_data(pb)
++	return b.data_array
++
++
++func _run() -> void:
++	port = int(OS.get_environment("FZ_PORT"))
++	name_s = OS.get_environment("FZ_NAME") if OS.get_environment("FZ_NAME") != "" else "Fuzz"
++	var seed0 := int(OS.get_environment("FZ_SEED")) if OS.get_environment("FZ_SEED") != "" else 1
++	var secs := float(OS.get_environment("FZ_SECS")) if OS.get_environment("FZ_SECS") != "" else 30.0
++	var rate := float(OS.get_environment("FZ_RATE")) if OS.get_environment("FZ_RATE") != "" else 150.0
++	var ts := OS.get_environment("FZ_TYPES")
++	var types: Array = []
++	if ts == "" or ts == "known":
++		types = KNOWN.duplicate()
++	elif ts == "all":
++		types = range(256)
++	else:
++		for x in ts.split(","):
++			types.append(int(x))
++	var ok: bool = await _connect()
++	if not ok:
++		print("FZ FAIL no welcome")
++		quit(2)
++		return
++	for t in types:
++		rng.seed = seed0 * 1000 + int(t)
++		print("FZ TYPE %d seed %d at %d" % [t, rng.seed, _ms()])
++		var sent := 0
++		var t0 := Time.get_ticks_msec()
++		var acc := 0.0
++		var last := t0
++		while Time.get_ticks_msec() - t0 < int(secs * 1000.0):
++			var now := Time.get_ticks_msec()
++			acc += (now - last) / 1000.0 * rate
++			last = now
++			while acc >= 1.0:
++				acc -= 1.0
++				if c.get_connection_status() != MultiplayerPeer.CONNECTION_CONNECTED:
++					break
++				_put(_junk(t), rng.randi() % 3, rng.randf() < 0.5)
++				sent += 1
++			c.poll()
++			while c.get_available_packet_count() > 0:
++				c.get_packet()
++			if c.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
++				kicks += 1
++				print("FZ KICKED during type %d after %d packets at %d" % [t, sent, _ms()])
++				await create_timer(1.0).timeout
++				if not await _connect():
++					await create_timer(8.0).timeout   # joinrate: wait and try once more
++					if not await _connect():
++						print("FZ FAIL cannot rejoin after a kick (type %d)" % t)
++						quit(3)
++						return
++			await process_frame
++		print("FZ STAT type %d sent %d kicks %d" % [t, sent, kicks])
++	print("FZ END types %d kicks %d at %d" % [types.size(), kicks, _ms()])
++	c.close()
++	quit(0)
+diff --git a/tests/v70pktfuzz/fz_host.gd b/tests/v70pktfuzz/fz_host.gd
+new file mode 100644
+index 00000000..4e9c6f0d
+--- /dev/null
++++ b/tests/v70pktfuzz/fz_host.gd
+@@ -0,0 +1,72 @@
++## X2 PKTFUZZ host (refill 33 X2): the real desert game as the LAN host (SURVIVAL_JOIN env through the runner), started once FZ_N links are in
++## the roster, then alive for FZ_HOST_S seconds with a heartbeat every 2 s (frames drawn, worst frame ms, roster, world alive). A hang shows as a
++## heartbeat gap; a crash as no FZHOST END. Test code only. Fiction: a video game.
++extends SceneTree
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node3D
++
++
++func _initialize() -> void:
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	_run.call_deferred()
++
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++
++func _run() -> void:
++	var s = null
++	while true:
++		s = B.session
++		if s != null and _loaded():
++			break
++		await process_frame
++	_unpause()
++	print("FZHOST ready")
++	var n := int(OS.get_environment("FZ_N")) if OS.get_environment("FZ_N") != "" else 1
++	while s.roster.size() < n + 1:
++		await process_frame
++	await create_timer(2.0).timeout
++	s.start_game()
++	_unpause()
++	print("FZHOST started")
++	var total := float(OS.get_environment("FZ_HOST_S")) if OS.get_environment("FZ_HOST_S") != "" else 600.0
++	var t0 := Time.get_ticks_msec()
++	var hb := t0
++	var frames := 0
++	var worst := 0.0
++	var last := Time.get_ticks_usec()
++	while Time.get_ticks_msec() - t0 < int(total * 1000.0):
++		await process_frame
++		var now := Time.get_ticks_usec()
++		worst = maxf(worst, (now - last) / 1000.0)
++		last = now
++		frames += 1
++		if Time.get_ticks_msec() - hb >= 2000:
++			hb = Time.get_ticks_msec()
++			var w = B.world
++			print("FZHB %d frames %d max_ms %.1f roster %d world %s mem %.0f" % [int(Time.get_unix_time_from_system() * 1000.0), frames, worst, s.roster.size(), str(w != null and is_instance_valid(w)), OS.get_static_memory_usage() / 1048576.0])
++			frames = 0
++			worst = 0.0
++	print("FZHOST END")
++	quit(0)
+diff --git a/tests/v70pktfuzz/fz_pair.sh b/tests/v70pktfuzz/fz_pair.sh
+new file mode 100755
+index 00000000..7cacb0f3
+--- /dev/null
++++ b/tests/v70pktfuzz/fz_pair.sh
+@@ -0,0 +1,31 @@
++#!/usr/bin/env bash
++# X2 PKTFUZZ pair: fz_pair.sh <label> <port> [KEY=VAL ...]: the real desert host (SURVIVAL_JOIN env) + the raw fuzz client (FZ_* env), then a
++# real headless joiner (jl_probe) must still join and load after the fuzz (state check). Logs logs/fz_<label>_{host,fuzz,join}.txt; summary FZPAIR lines.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; shift 2
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++export FZ_HOST_S="${FZ_HOST_S:-$(( 37 * ${FZ_SECS:-30} + 420 ))}"
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port" FZ_PORT="$port"
++sd=$(mktemp -d)
++H="logs/fz_${label}_host.txt"
++( export REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host FZ_N=1
++  exec timeout $(( ${FZ_HOST_S:-600} + 1500 )) "$G" --headless --path . --script res://tests/v70pktfuzz/fz_host.gd ) > "$H" 2>&1 &
++hp=$!
++for i in $(seq 1 900); do grep -q "FZHOST ready" "$H" 2>/dev/null && break; sleep 1; done
++timeout $(( ${FZ_HOST_S:-600} + 300 )) "$G" --headless --path . --script res://tests/v70pktfuzz/fz_client.gd > "logs/fz_${label}_fuzz.txt" 2>&1
++frc=$?
++# state check: a real joiner after the fuzz
++( export REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=After JL_S=10
++  exec timeout 600 "$G" --headless --path . --script res://tests/v70joinerlean/jl_probe.gd ) > "logs/fz_${label}_join.txt" 2>&1
++joined=0; grep -q "JL joiner in the game" "logs/fz_${label}_join.txt" && joined=1
++alive=0; kill -0 $hp 2>/dev/null && alive=1
++kill $hp 2>/dev/null; wait $hp 2>/dev/null
++errs=$(grep -c "SCRIPT ERROR" "$H"); crash=$(grep -c -E "Program crashed|SIGSEGV|signal 11|handle_crash" "$H")
++gap=$(grep "^FZHB" "$H" | awk '{if (p && $2-p > maxg) maxg=$2-p; p=$2} END {print maxg+0}')
++echo "FZPAIR $label fuzz_rc $frc kicks $(grep -c 'FZ KICKED' logs/fz_${label}_fuzz.txt) types $(grep -c '^FZ STAT' logs/fz_${label}_fuzz.txt) host_alive $alive script_errors $errs crash_lines $crash max_heartbeat_gap_ms $gap joiner_after $joined"
