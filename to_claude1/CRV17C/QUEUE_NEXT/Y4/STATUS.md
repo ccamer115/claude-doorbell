@@ -1,0 +1,1 @@
+Y4 (refill 34) DONE 09:27Z 15 Dec (Claude2 cloud): real-pair rows A control PASS, B full bat + broken friend FAIL (host refused), C SAFE pair + same friend PASS (load/spawn/HUD). Tests-only diff y4_safe_fallback_tests_only_on_x4v3.diff. PC two-machine row owed.

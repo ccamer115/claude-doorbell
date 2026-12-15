@@ -1,0 +1,94 @@
+diff --git a/tests/v70y4/fault_hellobuild.patch b/tests/v70y4/fault_hellobuild.patch
+new file mode 100644
+index 00000000..04537625
+--- /dev/null
++++ b/tests/v70y4/fault_hellobuild.patch
+@@ -0,0 +1,11 @@
++--- a/fps/v70/hellobuild/hellobuild.gd	2026-12-15 08:50:53.250538384 +0000
+++++ b/fps/v70/hellobuild/hellobuild.gd	2026-12-15 09:13:31.973488711 +0000
++@@ -43,7 +43,7 @@
++ 
++ 
++ static func my_id() -> String:
++-	return id_override if id_override != "" else Version.local_id()
+++	return "Y4-BROKEN-ON-THIS-FRIEND"   # Y4 fault (test copy only): this joiner's hellobuild_v70 sends a broken build id
++ 
++ 
++ ## joiner: the tail of HELLO after the name. tok = the heldtoken string the old code would write ("" when heldtoken is off).
+diff --git a/tests/v70y4/run.sh b/tests/v70y4/run.sh
+new file mode 100755
+index 00000000..f566538b
+--- /dev/null
++++ b/tests/v70y4/run.sh
+@@ -0,0 +1,14 @@
++#!/usr/bin/env bash
++# Y4 gauge: the SAFE pair rescues a joiner whose copy has one broken switch. FRIEND = a copy of this tree with tests/v70y4/fault_hellobuild.patch
++# applied (its hellobuild_v70 sends a broken build id). Arm 1 (must FAIL): full LAN bat on both + FRIEND = the host refuses the join.
++# Arm 2 (must PASS): SAFE_HOST/SAFE_JOIN + the same FRIEND = joined, started, on the ground, HUD up. GREEN only when both hold.
++# Usage: GODOT=godot tests/v70y4/run.sh <FRIEND tree> <SAFE_HOST.bat> <SAFE_JOIN.bat>. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++fr="$1"; sh="$2"; sj="$3"; F=tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++bash tests/v70y4/y4_pair.sh y4_full_broken 24631 "$F" "$F" "$fr" > logs/y4_arm1.txt 2>&1; a1=$?
++bash tests/v70y4/y4_pair.sh y4_safe_broken 24641 "$sh" "$sj" "$fr" > logs/y4_arm2.txt 2>&1; a2=$?
++grep -h '^Y4 VERDICT\|^Y4 PAIR' logs/y4_arm1.txt | sed 's/^/ARM1 full+broken /'
++grep -h '^Y4 VERDICT\|^Y4 PAIR' logs/y4_arm2.txt | sed 's/^/ARM2 safe+broken /'
++[ "$a1" = 1 ] && [ "$a2" = 0 ] && { echo "Y4 GAUGE GREEN (full bat refused, SAFE pair joined)"; exit 0; }   # TESTSKIP-OK: arm 1 is the red arm (it must FAIL)
++echo "Y4 GAUGE RED (arm1 rc $a1 want 1, arm2 rc $a2 want 0)"; exit 1
+diff --git a/tests/v70y4/y4_pair.sh b/tests/v70y4/y4_pair.sh
+new file mode 100755
+index 00000000..c4ef9bac
+--- /dev/null
++++ b/tests/v70y4/y4_pair.sh
+@@ -0,0 +1,51 @@
++#!/usr/bin/env bash
++# Y4 SAFE-bat fallback pair (refill 34 Y4, Claude2 cloud 15 Dec 2026): a REAL two-process ENet pair (host + headless joiner, 127.0.0.1) where the
++# host runs in this tree with HOST_BAT's settings and the joiner runs in JOIN_TREE (a friend's copy of the build) with JOIN_BAT's settings.
++# The rows are tests/v70joiner60's (J60-LOAD, J60-SPAWN, J60-HITCH, J60-HUD, J60-HOST): joined, started, spawned on the ground, HUD up.
++# Usage: GODOT=godot tests/v70y4/y4_pair.sh <label> <port> <HOST_BAT> <JOIN_BAT> <JOIN_TREE> [KEY=VAL ...]
++# Logs logs/<label>_host.txt, logs/<label>_join.txt. Verdict = J60-LOAD + J60-SPAWN + J60-HUD (HITCH/HOST printed: frame rows, PC). Exit 0 PASS, 1 FAIL, 3 no rows. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="$1"; port="$2"; hbat="$3"; jbat="$4"; jtree="$5"; shift 5
++G="${GODOT:?GODOT=path}"
++mkdir -p logs
++benv() {   # the REACH_* set lines of a .bat, in order (last one wins, as cmd does); role/code lines are set below
++  while IFS= read -r line; do
++    line="${line%$'\r'}"
++    [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"%]*)\"?$ ]] && echo "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++  done < "$1"
++}
++mapfile -t HENV < <(benv "$hbat")
++mapfile -t JENV < <(benv "$jbat")
++for v in $(env | grep -o '^REACH_[A-Z0-9_]*'); do unset "$v"; done
++sd=$(mktemp -d)
++( for kv in "${HENV[@]}" "$@"; do export "$kv"; done
++  export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port" REACH_SETTINGS_DIR="$sd/h" REACH_SAVES_ROOT_V53="$sd/hs" REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host
++  exec timeout 1600 "$G" --headless --path . --script res://tests/v70joiner60/j60_pair.gd ) > "logs/${label}_host.txt" 2>&1 &
++hp=$!
++for i in $(seq 1 600); do grep -q "J60 host ready" "logs/${label}_host.txt" 2>/dev/null && break; kill -0 $hp 2>/dev/null || break; sleep 1; done
++( for kv in "${JENV[@]}" "$@"; do export "$kv"; done
++  export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port" REACH_SETTINGS_DIR="$sd/j" REACH_SAVES_ROOT_V53="$sd/js" REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port" REACH_NET_NAME_V67=Friend
++  exec timeout 1600 "$G" --headless --path "$jtree" --script res://tests/v70joiner60/j60_pair.gd ) > "logs/${label}_join.txt" 2>&1 &
++jp=$!
++while kill -0 $jp 2>/dev/null; do   # a refused joiner waits in its lobby until the 1500 s watchdog: the refusal itself is the verdict
++  if grep -q "NET join: refused:" "logs/${label}_join.txt" 2>/dev/null; then
++    sleep 10
++    kill $jp 2>/dev/null
++    echo "J60 J60-LOAD FAIL: the host refused the join: $(grep -m1 -o 'refused: .*' "logs/${label}_join.txt" | cut -c1-160)" >> "logs/${label}_join.txt"
++    break
++  fi
++  sleep 2
++done
++wait $jp 2>/dev/null
++for i in $(seq 1 150); do kill -0 $hp 2>/dev/null || break; sleep 1; done   # the host's rows end ~60 s after the joiner arrives; a refused joiner never arrives
++kill $hp 2>/dev/null && echo "Y4 NOTE host stopped by the script (no joiner arrived)" >> "logs/${label}_host.txt"
++wait $hp 2>/dev/null
++rm -rf "$sd"
++grep -h "^J60 " "logs/${label}_host.txt" "logs/${label}_join.txt"
++grep -h "refused\|REFUSE\|different launcher settings\|another build" "logs/${label}_host.txt" "logs/${label}_join.txt" | head -5 | sed 's/^/Y4 NOTE /'
++o=$(grep -h "^J60 J60-LOAD\|^J60 J60-SPAWN\|^J60 J60-HUD\|^J60 watchdog" "logs/${label}_host.txt" "logs/${label}_join.txt")   # the join verdict; HITCH/HOST are frame-time rows (cloud: two Godots on shared cores = noise, PC rows)
++echo "$o" | sed 's/^/Y4 VERDICT ROW /'
++if echo "$o" | grep -q "FAIL\|watchdog"; then echo "Y4 PAIR FAIL"; exit 1; fi
++if [ -z "$o" ] || echo "$o" | grep -q "SKIP"; then exit 3; fi
++echo "Y4 PAIR PASS"; exit 0
