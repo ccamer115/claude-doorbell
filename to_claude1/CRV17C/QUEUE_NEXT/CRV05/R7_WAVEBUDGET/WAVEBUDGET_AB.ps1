@@ -15,7 +15,7 @@ Verdict:
   an ON run misses the frame or draw bar                                                                    -> COST (exit 1): lower heavies_max; send SUMMARY.txt
   ON runs asked different heavies on the same cycle                                                         -> NOT-SAME (exit 1): send SUMMARY.txt + logs
   no SURV-PEAK line, fewer than 2 endless cycles, ON lines without the wavebudget tag or OFF lines with it   -> INCOMPLETE (exit 3)
-This row does NOT flip the switch: wavebudget_v70 stays OFF in data until Costa picks A (then flags.wavebudget_v70 -> true).
+This row does NOT flip the switch: wavebudget_v70 ships ON (Costa 15 Dec); this row checks the PC budget.
 Output: logs_wavebudget_ab\<stamp>\ (SUMMARY.txt, cycles.tsv, every run's log).
 #>
 param([int]$Rounds = 2, [int]$Secs = 150, [string]$Bash = "C:\Program Files\Git\bin\bash.exe", [string]$Godot = $env:GODOT)
@@ -82,7 +82,7 @@ else {
   else { $verdict = "PASS: heavies_max $Budget holds the frame bar and gives the same wave every run" }
 }
 $S += "VERDICT $verdict"; $S += $why | ForEach-Object { "  - $_" }
-$S += "(wavebudget_v70 stays OFF in data until Costa picks A; this row only sets the PC budget.)"
+$S += "(wavebudget_v70 ships ON; a COST verdict lowers heavies_max in data/v70/wavebudget.json.)"
 $S | Set-Content (Join-Path $Out "SUMMARY.txt") -Encoding utf8
 $S | ForEach-Object { Write-Host $_ }
 exit $code

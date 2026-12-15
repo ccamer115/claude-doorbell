@@ -1,0 +1,463 @@
+diff --git a/data/v70/netclock.json b/data/v70/netclock.json
+new file mode 100644
+index 00000000..6beb3185
+--- /dev/null
++++ b/data/v70/netclock.json
+@@ -0,0 +1,9 @@
++{
++ "flags": {
++  "netclock_v70": true
++ },
++ "values": {
++  "stale_ms": 250,
++  "rtt_window": 64
++ }
++}
+diff --git a/fps/merge02/soldier.gd b/fps/merge02/soldier.gd
+index 9c600137..1ecd2fb7 100644
+--- a/fps/merge02/soldier.gd
++++ b/fps/merge02/soldier.gd
+@@ -699,7 +699,7 @@ func apply_net_state(s: Dictionary) -> void:
+ 	global_position = s.get("p", global_position)
+ 	rotation.y = float(s.get("y", rotation.y))
+ 	if motion != null:
+-		motion.net_snapshot(Motion.now_s(), global_position, rotation.y, float(s.get("ts", -1.0)))      # "ts" = the host's own tick time when the sender stamps it
++		motion.net_snapshot(Motion.now_s(), global_position, rotation.y, float(s.get("ts", -1.0)), float(s.get("hm", -1.0)))      # "ts" = the host's own tick time when the sender stamps it; V70 NETCLOCK "hm" = host ms of the capture (absent: -1)
+ 	hp = float(s.get("hp", hp))
+ 	shield = float(s.get("sh", shield))
+ 	crouch = float(s.get("cr", crouch))
+diff --git a/fps/merge021/motion.gd b/fps/merge021/motion.gd
+index b469936e..33a3aadb 100644
+--- a/fps/merge021/motion.gd
++++ b/fps/merge021/motion.gd
+@@ -16,6 +16,10 @@
+ ## motion_sim.gd, which extends motion_base.gd; callers still load this file only.
+ extends "res://fps/merge021/motion_sim.gd"
+ 
++const NetClockV70 := preload("res://fps/v70/netclock/netclock.gd")   ## CRV-05 G9 netclock
++var _drawn_hms := -1.0   ## V70 NETCLOCK: the host ms of the last drawn proxy sample (-1: none)
++var _drawn_at := -1.0    ## V70 NETCLOCK: when (now_s) it was drawn
++
+ 
+ ## ==============================================================================================================================
+ ## RENDER HALF
+@@ -23,7 +27,7 @@ extends "res://fps/merge021/motion_sim.gd"
+ 
+ ## A snapshot from the host. `stamp` >= 0 is the host's own tick time in seconds (net_state()["ts"]): the mirror then plays them back on the host's timebase,
+ ## whatever the network jitter; without it the local arrival time is used.
+-func net_snapshot(t_s: float, pos: Vector3, yaw: float, stamp: float = -1.0) -> void:
++func net_snapshot(t_s: float, pos: Vector3, yaw: float, stamp: float = -1.0, host_ms: float = -1.0) -> void:
+ 	var t_use := t_s
+ 	if stamp >= 0.0:
+ 		t_use = stamp
+@@ -36,7 +40,10 @@ func net_snapshot(t_s: float, pos: Vector3, yaw: float, stamp: float = -1.0) ->
+ 			_snap_dt = lerpf(_snap_dt, clampf(dt, 0.02, 0.25), 0.2)
+ 		elif dt <= 0.0:
+ 			return                                # a duplicate or an old packet
+-	_snaps.append([t_use, pos, yaw])
++	if host_ms >= 0.0 and NetClockV70.on():   # V70 NETCLOCK (CRV-05): the host ms this snapshot was captured at rides with it (off: 3 fields, as before)
++		_snaps.append([t_use, pos, yaw, host_ms])
++	else:
++		_snaps.append([t_use, pos, yaw])
+ 	if _snaps.size() > 8:
+ 		_snaps.pop_front()
+ 
+@@ -46,7 +53,12 @@ func _proxy_sample() -> Array:
+ 		return [s.global_position, s.rotation.y]
+ 	var now: float = now_s() - (_clock_off if _stamped else 0.0)
+ 	var t: float = now - maxf(0.06, _snap_dt * 1.25)
++	var nc := NetClockV70.on()   # V70 NETCLOCK (CRV-05): the drawn sample's host ms, same weight as the pose (off: not kept)
++	if nc:
++		_drawn_at = now_s()
+ 	if t <= float(_snaps[0][0]):
++		if nc:
++			_drawn_hms = NetClockV70.at(_snaps[0])
+ 		return [_snaps[0][1], _snaps[0][2]]
+ 	var n := _snaps.size()
+ 	for i in range(n - 1):
+@@ -55,6 +67,8 @@ func _proxy_sample() -> Array:
+ 		if t <= float(b[0]):
+ 			var dts: float = maxf(1e-4, float(b[0]) - float(a[0]))
+ 			var u: float = clampf((t - float(a[0])) / dts, 0.0, 1.0)
++			if nc:
++				_drawn_hms = NetClockV70.between(a, b, u)   # V70 NETCLOCK
+ 			# cubic Hermite through the two snapshots, tangents from their neighbours (R2 MO-9)
+ 			var pa: Vector3 = a[1]
+ 			var pb: Vector3 = b[1]
+@@ -76,8 +90,12 @@ func _proxy_sample() -> Array:
+ 		var b2: Array = _snaps[n - 1]
+ 		var seg_t: float = maxf(1e-3, float(b2[0]) - float(a2[0]))
+ 		var over: float = minf(t - float(b2[0]), 0.1)
++		if nc:
++			_drawn_hms = NetClockV70.at(b2, over)   # V70 NETCLOCK
+ 		var vel: Vector3 = ((b2[1] as Vector3) - (a2[1] as Vector3)) / seg_t
+ 		return [(b2[1] as Vector3) + vel * over, float(b2[2])]
++	if nc:
++		_drawn_hms = NetClockV70.at(_snaps[n - 1])   # V70 NETCLOCK
+ 	return [_snaps[n - 1][1], _snaps[n - 1][2]]
+ 
+ 
+diff --git a/fps/v67/net/client_world.gd b/fps/v67/net/client_world.gd
+index 672700b1..bfd7e2bc 100644
+--- a/fps/v67/net/client_world.gd
++++ b/fps/v67/net/client_world.gd
+@@ -301,6 +301,17 @@ func drawn_pos(nid: int) -> Variant:
+ 	return (s as Node3D).global_position
+ 
+ 
++## V70 NETCLOCK (CRV-05): the host ms of what this proxy showed on its last drawn frame, and when (now_s); [-1, -1] without a motion layer
++func drawn_host_ms(nid: int) -> Array:
++	var s = by_id.get(nid)
++	if s == null or not is_instance_valid(s):
++		return [-1.0, -1.0]
++	var m = s.get("motion")
++	if m == null or m.get("_drawn_hms") == null:
++		return [-1.0, -1.0]
++	return [float(m._drawn_hms), float(m._drawn_at)]
++
++
+ ## How far behind the newest snapshot this proxy is drawn (ms): the soldier motion layer's own rule (fps/merge021/motion.gd _proxy_sample: max(0.06 s,
+ ## 1.25 x the snapshot gap)); the data's interp_ms when the body has no motion layer
+ func drawn_delay_ms(nid: int) -> float:
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 24401c28..74a82c41 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -149,6 +149,7 @@ var in_seq := 0
+ var pending: Dictionary = {}          ## input seq -> {cmd, yaw, pitch, pos}
+ var sent_inputs: Array = []           ## the last inputs (values.input_redundancy, 6: each packet carries them, so a few lost packets lose no key)
+ var clock_off := INF                  ## host ms - local ms
++var _nc_rtt: Array = []               ## V70 NETCLOCK: the last round trips (ms) the clock estimate saw
+ var host_ack_in := 0                  ## the newest of our inputs the host says it has run
+ var pred_err: Array = []
+ var snaps_in := 0
+@@ -854,6 +855,7 @@ const VIEW_REC_BYTES := 21            ## nid u16, cat u8, host ms u32, delay u16
+ const NET_STR_MAX := 256              ## names, squads, order kinds, reasons, hit parts: far longer than any the game makes
+ const DamageF6 := preload("res://fps/combat/damage.gd")   # Step 6f: the one damage call
+ const SnapChunkV70 := preload("res://fps/v70/snapchunk/snapchunk.gd")   # CRV04 B1 SNAPCHUNK
++const NetClockV70 := preload("res://fps/v70/netclock/netclock.gd")   # CRV-05 G9 NETCLOCK
+ 
+ 
+ ## Step 5.1: every packet is read through SafeBuf (size-checked); a short or malformed one is dropped whole before it changes anything.
+@@ -1058,7 +1060,10 @@ func _client_snap(r) -> void:
+ 
+ func _client_clock(srv_ms: int, srv_tick: int, own: int) -> void:
+ 	# the host's clock: host ms at the capture + half the round trip = now
+-	var sample: float = float(srv_ms) + session.rtt_ms(1) * 0.5 - float(now_ms())
++	var rt: float = session.rtt_ms(1)
++	if NetClockV70.on():   # V70 NETCLOCK (CRV-05): the half trip from the lowest round trip of the last rtt_window samples: an ENet RTT spike no longer ratchets the clock up (off: the RTT of this moment)
++		rt = NetClockV70.rtt_floor(_nc_rtt, rt)
++	var sample: float = float(srv_ms) + rt * 0.5 - float(now_ms())
+ 	# the least-delayed snapshot tells the truth (a late one only arrived late): follow the largest sample, let it sink 0.05 ms a snapshot (1 ms/s:
+ 	# two clocks drift far less) so a one-off early reading cannot hold it; a jump over 250 ms (a host restart) re-anchors
+ 	if clock_off == INF or absf(sample - clock_off) > 250.0 or sample > clock_off:
+@@ -1109,9 +1114,12 @@ func _client_apply(w: Dictionary, base: Dictionary, srv_ms: int, srv_tick: int,
+ 		if cw != null and cw.has_method("note_state") and (seen_rec != rec or not cw.by_id.has(nid)):
+ 			var v := C.vel(rec)
+ 			var yaw := C.dq_yaw(rec[C.R_YAW])
+-			cw.note_state(int(nid), {"p": C.pos(rec), "y": yaw, "v": [v.x, v.z], "hp": float(rec[C.R_HP]), "sh": float(rec[C.R_SH]),
++			var nst := {"p": C.pos(rec), "y": yaw, "v": [v.x, v.z], "hp": float(rec[C.R_HP]), "sh": float(rec[C.R_SH]),
+ 				"al": rec[C.R_FLG] & C.F_ALIVE != 0, "cr": 1.0 if rec[C.R_FLG] & C.F_CROUCH != 0 else 0.0, "ts": ts, "sp": Vector2(v.x, v.z).length(),
+-				"lk": yaw, "tr": 1 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0, "av": 1 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0, "rs": 1.0 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0.0})
++				"lk": yaw, "tr": 1 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0, "av": 1 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0, "rs": 1.0 if rec[C.R_FLG] & C.F_TRIGGER != 0 else 0.0}
++			if NetClockV70.on():   # V70 NETCLOCK (CRV-05): the capture's host ms rides with the state (off: not in it, as before)
++				nst["hm"] = float(srv_ms)
++			cw.note_state(int(nid), nst)
+ 				# (soldier.apply_net_state reads the walk velocity "v" and the gun pose only with "lk": the proxy walks and raises its gun as the host's does)
+ 	if netlast and bucket >= 0:   # CRV04 B1 SNAPCHUNK: replace only this bucket's things (a removed id of the bucket drops out)
+ 		var nbk := SnapChunkV70.nb()
+@@ -1474,10 +1482,21 @@ func send_hit(target_nid: int, part: String, dmg: float, gun: String, shot: Dict
+ 	hits_out += 1
+ 	var o: Vector3 = shot.get("origin", game.player.global_position + Vector3.UP * 1.6)
+ 	var e: Vector3 = shot.get("end", o)
+-	var seen: float = host_ms_now() - (float(cw.drawn_delay_ms(target_nid)) if cw != null else 100.0)
++	var seen: float = hit_seen_ms(target_nid)   # V70 NETCLOCK (CRV-05): split out; off = the line it replaced
+ 	_put_hit(hits_out, int(seen), target_nid, part, o, e, dmg, gun)
+ 
+ 
++## the host ms a hit claim on target_nid names. Off (and a stale or motion-less proxy): the clock estimate minus the draw delay, as before.
++## On: the host ms of the sample that proxy last drew (netclock.gd), the same number whatever the round trip and arrival jitter were.
++func hit_seen_ms(target_nid: int) -> float:
++	if NetClockV70.on() and cw != null and cw.has_method("drawn_host_ms"):
++		var dh: Array = cw.drawn_host_ms(target_nid)
++		var c := NetClockV70.claim_ms(float(dh[0]), float(dh[1]), load("res://fps/merge021/motion.gd").now_s())
++		if c >= 0.0:
++			return c
++	return host_ms_now() - (float(cw.drawn_delay_ms(target_nid)) if cw != null else 100.0)
++
++
+ func _put_hit(seq: int, host_ms: int, target_nid: int, part: String, o: Vector3, e: Vector3, dmg: float, gun: String) -> void:
+ 	var b := S.buf(T_HIT)
+ 	b.put_u32(seq)
+@@ -1670,6 +1689,7 @@ func _client_relink() -> void:
+ 	sent_inputs.clear()
+ 	host_ack_in = 0
+ 	clock_off = INF
++	_nc_rtt.clear()   # V70 NETCLOCK
+ 	my_hp = -1.0
+ 	_srv_tick = 0
+ 
+diff --git a/fps/v70/netclock/netclock.gd b/fps/v70/netclock/netclock.gd
+new file mode 100644
+index 00000000..4e7c9780
+--- /dev/null
++++ b/fps/v70/netclock/netclock.gd
+@@ -0,0 +1,100 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 NETCLOCK (netclock_v70, CRV-05 Determinism world.gd:1064, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++# switch: netclock_v70 = ON (data/v70/netclock.json)
++# test: tests/v70netclock
++# PLAY_SAFE: REACH_NETCLOCK_V70=off
++# job: CRV-05
++## V70 NETCLOCK (netclock_v70, CRV-05 Determinism world.gd:1064, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## A joiner's hit claim says which host moment the player was looking at, and the host judges the hit against its own record of that moment.
++## That moment came from the joiner's clock estimate (world._client_clock: host ms at capture + half the ENet round trip - arrival, ratcheted to the
++## largest sample) minus the proxy's draw delay. So the same drawn picture gave a different claimed moment with each round-trip / arrival jitter.
++## On: every soldier snapshot carries the host ms it was captured at ("hm"), the motion layer keeps it next to the pose, and the drawn sample
++## interpolates it with the same weight as the pose. The claim sends that number: exactly the host moment of what was on screen, whatever the
++## network did. The clock estimate stays for drawing (motion, vehicles) and for the VIEW reports.
++## The clock estimate itself (world._client_clock) added half of ENet's round trip of the moment and kept the LARGEST sample, so one round-trip
++## spike (a busy frame on either side) ratcheted the estimate up by half the spike and it sank back at 1 ms/s: the snapshot stamps the proxies are
++## drawn from jumped back, and every claim for the next minutes was off by it. On: the half trip uses the lowest round trip of the last rtt_window
++## samples (a real route change still shows within a window).
++## A stale sample (the proxy was not drawn for stale_ms, e.g. hidden by the crowd) falls back to the old estimate.
++## Default ON in data/v70/netclock.json; env REACH_NETCLOCK_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
++extends RefCounted
++
++const PATH := "res://data/v70/netclock.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _stale := -1.0
++static var _win := -1
++static var stats := {"hits": 0, "fallback": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_NETCLOCK_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = _doc()
++			_v = 1 if bool((d.get("flags", {}) as Dictionary).get("netclock_v70", false)) else 0
++	return _v == 1
++
++
++static func _doc() -> Dictionary:
++	var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++	return d if d is Dictionary else {}
++
++
++static func stale_s() -> float:
++	if _stale < 0.0:
++		_stale = float((_doc().get("values", {}) as Dictionary).get("stale_ms", 250)) / 1000.0
++	return _stale
++
++
++static func reset() -> void:
++	_v = -1
++	_stale = -1.0
++	_win = -1
++	override = -1
++	stats = {"hits": 0, "fallback": 0}
++
++
++## world._client_clock: keep the last rtt_window round trips, give back the lowest (a negative "no peer" reading passes through)
++static func rtt_floor(hist: Array, rtt: float) -> float:
++	if rtt < 0.0:
++		return rtt
++	if _win < 0:
++		_win = maxi(1, int((_doc().get("values", {}) as Dictionary).get("rtt_window", 64)))
++	hist.append(rtt)
++	while hist.size() > _win:
++		hist.pop_front()
++	var lo := rtt
++	for x in hist:
++		lo = minf(lo, float(x))
++	return lo
++
++
++## motion.gd _proxy_sample: the host ms of the drawn sample between snapshots a and b at weight u (-1 when either has none)
++static func between(a: Array, b: Array, u: float) -> float:
++	var ha := float(a[3]) if a.size() > 3 else -1.0
++	var hb := float(b[3]) if b.size() > 3 else -1.0
++	if ha < 0.0 or hb < 0.0:
++		return -1.0
++	return lerpf(ha, hb, u)
++
++
++## motion.gd _proxy_sample: one snapshot drawn as is (before the first), or the last one extended by over_s
++static func at(a: Array, over_s: float = 0.0) -> float:
++	var ha := float(a[3]) if a.size() > 3 else -1.0
++	return ha + over_s * 1000.0 if ha >= 0.0 else -1.0
++
++
++## world.gd send_hit: the drawn host ms if fresh, else -1 (the caller keeps the old estimate)
++static func claim_ms(drawn_hms: float, drawn_at_s: float, now_s: float) -> float:
++	if drawn_hms < 0.0 or now_s - drawn_at_s > stale_s():
++		stats.fallback = int(stats.fallback) + 1
++		return -1.0
++	stats.hits = int(stats.hits) + 1
++	return drawn_hms
+diff --git a/fps/v70/netclock/netclock.gd.uid b/fps/v70/netclock/netclock.gd.uid
+new file mode 100644
+index 00000000..3a3350e3
+--- /dev/null
++++ b/fps/v70/netclock/netclock.gd.uid
+@@ -0,0 +1 @@
++uid://ccrhxlh0iwmsh
+diff --git a/tests/v70netclock/g_netclock.gd b/tests/v70netclock/g_netclock.gd
+new file mode 100644
+index 00000000..b8e996e9
+--- /dev/null
++++ b/tests/v70netclock/g_netclock.gd
+@@ -0,0 +1,145 @@
++## V70 NETCLOCK gauge (CRV-05 Determinism world.gd:1064, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## Real code: world.gd _client_clock / host_ms_now / hit_seen_ms (the hit claim's host moment), client_world.gd drawn_delay_ms / drawn_host_ms,
++## motion.gd net_snapshot / _proxy_sample (the drawn proxy). Stand-ins: the session (its ENet round trip), the proxy body (a Node3D with a motion).
++## Real time: a host walks a soldier at 6 m/s along x and captures it every 50 ms; each capture reaches the joiner after a seeded one-way delay
++## (10-60 ms) and the session reports a seeded round trip. The joiner stamps it as world._client_apply does (ts from the clock estimate) and hands
++## it to the motion layer as soldier.apply_net_state does. On a few drawn frames the joiner "fires": the claim's host ms is compared with the host
++## moment the drawn position really shows (x / 6 m/s, the host's own record).
++## NC-EXACT  every claim names the drawn host moment within 1 ms, 3 jitter seeds (off: misses by the jitter, ~1-2 ms)
++## NC-SPIKE  the same with one 300 ms ENet round-trip spike mid-stream, 2 seeds (off: the clock ratchets up ~130 ms, claims miss by 60-350 ms)
++## NC-SAME   the claim error does not change with the jitter seed (spread under 1 ms; off: it does)
++## NC-STALE  a proxy not drawn for longer than stale_ms falls back to the old estimate (claim_ms -1)
++## NC-WIRE   world._client_apply puts "hm" in the state it hands note_state, soldier.apply_net_state passes it to net_snapshot, send_hit uses hit_seen_ms
++## Red: env REACH_NETCLOCK_V70=off (the old estimate): NC-EXACT and NC-SPIKE FAIL.
++## Exit: PASS 0, FAIL 1, set-up stop 3.
++extends SceneTree
++
++const W := preload("res://fps/v67/net/world.gd")
++const CW := preload("res://fps/v67/net/client_world.gd")
++const MO := preload("res://fps/merge021/motion.gd")
++const NC := preload("res://fps/v70/netclock/netclock.gd")
++const SPEED := 6.0          ## m/s along x
++const HOST_EPOCH := 7000    ## host ms - local ms (two machines' clocks)
++const NID := 41
++var fails: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(n: String, ok: bool, d: String) -> void:
++	print("NETCLOCK ROW %s %s %s" % [n, "PASS" if ok else "FAIL", d])
++	if not ok:
++		fails.append(n)
++
++
++func _session() -> Node:
++	var gs := GDScript.new()
++	gs.source_code = "extends Node\nvar rtt := 40.0\nfunc rtt_ms(_p: int = 1) -> float:\n\treturn rtt\n"
++	gs.reload()
++	var n := Node.new()
++	n.set_script(gs)
++	return n
++
++
++func _body() -> Node3D:
++	var gs := GDScript.new()
++	gs.source_code = "extends Node3D\nvar motion = null\n"
++	gs.reload()
++	var n := Node3D.new()
++	n.set_script(gs)
++	return n
++
++
++## one seed: returns the claim errors (claim ms - drawn host ms)
++func _seed(seed_n: int, spike: bool = false) -> Array:
++	var rng := RandomNumberGenerator.new()
++	rng.seed = seed_n
++	var w = W.new()
++	w.session = _session()
++	var cw = CW.new()
++	w.cw = cw
++	var body := _body()
++	root.add_child(body)
++	var m = MO.new()
++	body.motion = m
++	cw.by_id[NID] = body
++	var t0 := Time.get_ticks_msec() + 20
++	var events: Array = []   # [arrive_local_ms, capture_local_ms, rtt]
++	for k in 26:
++		var cap := t0 + 50 * k
++		var d := rng.randi_range(10, 60)
++		var rt := float(2 * rng.randi_range(10, 60))
++		if spike and k == 9:
++			rt = 300.0   # one ENet round-trip spike (a busy frame on either side): the clock estimate ratchets up by ~half of it
++		events.append([cap + d, cap, rt])
++	events.sort_custom(func(a, b): return a[0] < b[0])
++	var errs: Array = []
++	var last_cap := -1
++	for ev in events:
++		var wait := int(ev[0]) - Time.get_ticks_msec()
++		if wait > 0:
++			OS.delay_msec(wait)
++		var srv_ms := int(ev[1]) + HOST_EPOCH
++		w.session.rtt = float(ev[2])
++		w._client_clock(srv_ms, int(float(srv_ms) * 0.06), 1)
++		var ts: float = (float(srv_ms) - w.clock_off) / 1000.0          # world._client_apply
++		var pos := Vector3((float(srv_ms) - HOST_EPOCH - t0) / 1000.0 * SPEED, 0.0, 0.0)
++		if int(ev[1]) < last_cap:
++			continue                                                       # world drops an older snapshot (seq) before the apply
++		last_cap = int(ev[1])
++		var hm := float(srv_ms) if NC.on() else -1.0                       # world._client_apply: nst["hm"] only when on
++		m.net_snapshot(MO.now_s(), pos, 0.0, ts, hm)                       # soldier.apply_net_state
++		if int(ev[1]) - t0 >= 400 and errs.size() < 12:
++			var sm: Array = m._proxy_sample()                                # the drawn frame
++			var drawn_host := float(t0 + HOST_EPOCH) + (sm[0] as Vector3).x / SPEED * 1000.0
++			var seen: float = w.hit_seen_ms(NID)                            # the claim
++			errs.append(seen - drawn_host)
++	body.queue_free()
++	w.session.free()
++	cw.free()
++	w.free()
++	return errs
++
++
++func _run() -> void:
++	NC.reset()
++	var all: Array = []
++	var means: Array = []
++	for sd in [11, 22, 33]:
++		var e := _seed(sd)
++		if e.is_empty():
++			print("NETCLOCK SETUP no claims")
++			quit(3)
++			return
++		var mx := 0.0
++		var sum := 0.0
++		for x in e:
++			mx = maxf(mx, absf(float(x)))
++			sum += float(x)
++		means.append(sum / e.size())
++		all.append(mx)
++		print("NETCLOCK seed %d: %d claims, worst error %.2f ms, mean %.2f ms" % [sd, e.size(), mx, sum / e.size()])
++	var worst := 0.0
++	for x in all:
++		worst = maxf(worst, float(x))
++	_row("NC-EXACT", worst < 1.0, "worst |claim - drawn host ms| over 3 seeds: %.2f ms (netclock %s)" % [worst, str(NC.on())])
++	var spread := float(means.max()) - float(means.min())
++	_row("NC-SAME", spread < 1.0, "mean error spread across jitter seeds: %.2f ms" % spread)
++	var sw := 0.0
++	for sd in [44, 55]:
++		var e2 := _seed(sd, true)
++		for x in e2:
++			sw = maxf(sw, absf(float(x)))
++		print("NETCLOCK spike seed %d: %d claims, errors %s ms" % [sd, e2.size(), str(e2.map(func(v): return snappedf(float(v), 0.1)))])
++	_row("NC-SPIKE", sw < 1.0, "worst |claim - drawn host ms| with one 300 ms round-trip spike, 2 seeds: %.2f ms" % sw)
++	var st := NC.claim_ms(1234.0, 0.0, NC.stale_s() + 0.05) if NC.on() else -1.0
++	_row("NC-STALE", st < 0.0, "a sample drawn %.0f ms ago -> %s" % [(NC.stale_s() + 0.05) * 1000.0, str(st)])
++	var wsrc := FileAccess.get_file_as_string("res://fps/v67/net/world.gd")
++	var ssrc := FileAccess.get_file_as_string("res://fps/merge02/soldier.gd")
++	var wire: bool = wsrc.contains("nst[\"hm\"] = float(srv_ms)") and wsrc.contains("cw.note_state(int(nid), nst)") and wsrc.contains("var seen: float = hit_seen_ms(target_nid)") \
++		and ssrc.contains("float(s.get(\"ts\", -1.0)), float(s.get(\"hm\", -1.0)))")
++	_row("NC-WIRE", wire, "world note_state carries hm, soldier passes it, send_hit asks hit_seen_ms")
++	print("NETCLOCK %s (%d fails)" % ["PASS" if fails.is_empty() else "FAIL", fails.size()])
++	quit(0 if fails.is_empty() else 1)

@@ -1,0 +1,91 @@
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c953b5a7..cde2168a 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9429,7 +9429,7 @@
+    "born": 70,
+    "default": true,
+    "gauge": "tests/v70wavemix/run.sh",
+-   "red": "tests/v70wavemix/g_wavemix.gd:11 | -- off or REACH_WAVEMIX_V70=off: no Bombardier or Millipede launches, inf_cap 64 not 48, the ceiling row and the hold share fail (MIX20, RAMP, HEAVY, CEIL, HOLD FAIL)",
++   "red": "tests/v70wavemix/g_wavemix.gd:14 | -- off or REACH_WAVEMIX_V70=off: no Bombardier or Millipede launches, inf_cap 64 not 48, the ceiling row and the hold share fail (MIX20, RAMP, HEAVY, CEIL, HOLD, WBUDGET FAIL)",
+    "expires": 73,
+    "files": [
+     "data/v70/wavemix.json",
+diff --git a/fps/v70/wavemix/wavemix.gd b/fps/v70/wavemix/wavemix.gd
+index 5f896337..a0b3ee06 100644
+--- a/fps/v70/wavemix/wavemix.gd
++++ b/fps/v70/wavemix/wavemix.gd
+@@ -8,7 +8,8 @@
+ ## transports"). The survival endless wave (from 20:00) gains two kinds next to the Dragonflies and Titan Beetles, from existing in-game rows only:
+ ##   tanks       Bombardiers (row 'wraith'): pool 4, first 2 at 20:00, +1 a cycle up to the pool. Driven by the Titan Beetle's driver (tank_drive.gd).
+ ##               Each one out is a heavy for the infantry cap (surv.inf_cap: infantry_per_heavy slots off, never under min_infantry), as the Beetles are,
+-##               so the soldier count drops while they are out. Under a governor hold they take reserve_share (0.2) of the reserve slots first.
++##               so the soldier count drops while they are out. Under a governor hold they take reserve_share (0.2) of the reserve slots first;
++##               with wavebudget_v70 ON (no governor hold) they are capped at reserve_share of the preset's heavy budget (PC 20 -> 4, laptop 5 -> 1).
+ ##   transports  Millipede ground transports (row 'shadow'): pool 3, per_cycle a cycle, each carrying `load` (6). Launched only when the director's own
+ ##               admission lets that load in (survadmit_v70: the cap on the ground and the all-soldier ceiling, 140 now / 200 if its PC row passes; the
+ ##               troops count as aboard from launch), so the ceiling is never passed. They drive in, stop stop_m out, the squad steps out.
+@@ -152,6 +153,9 @@ static func cycle(sv: Node, rc: int, slots_left: int) -> void:
+ 	var want_t := mini(mini(int(tk.get("max", 4)), ta.size()), int(tk.get("first", 2)) + int(tk.get("add_per_cycle", 1)) * rc)
+ 	if slots_left >= 0:
+ 		want_t = mini(want_t, slots_left)
++	var WB = load("res://fps/v70/wavebudget/wavebudget.gd")   # V70 WAVEBUDGET (wavebudget_v70): the fixed per-preset wave; the tanks get reserve_share of the preset's heavy budget (PC 20 -> 4, laptop 5 -> 1) on top of it, so the laptop never gets the PC's tanks
++	if WB.on():
++		want_t = mini(want_t, int(floor(float(WB.budget(sv.is_laptop())) * float(tk.get("reserve_share", 0.2)))))
+ 	var up := busy(ta)
+ 	var sent := 0
+ 	for t in ta:
+diff --git a/tests/v70wavemix/g_wavemix.gd b/tests/v70wavemix/g_wavemix.gd
+index 3146cd14..02718352 100644
+--- a/tests/v70wavemix/g_wavemix.gd
++++ b/tests/v70wavemix/g_wavemix.gd
+@@ -8,6 +8,9 @@
+ ##   CEIL    60 Marines + 70 Amalgam live, 6 riding in: a pending Millipede (6) WAITS (130 + 6 + 6 > ceiling 140); at 60 + 60 live it goes (132)
+ ##   HOLD    20:00 under a governor hold, 20 reserve slots: the Bombardiers' share (0.2 -> 4, the ramp asks 2) first: 9 + 9 + 2; 24 slots: 2 Bombardiers
+ ##           [old: 10 + 10 + 0: the split gave every slot to the Dragonflies and Beetles, so a held run never saw a tank]
++##   WBUDGET wavebudget_v70 ON (Costa 01:41Z: fixed waves), 22:00, a frame the old governor would hold on: Bombardiers still come, capped at 0.2 of the preset's
++##           heavy budget (PC 20 -> 4, laptop 5 -> 1), and a Millipede goes; the laptop's Dragonflies + Beetles stay within its 5   [old: 0 tanks, 0 Millipedes]
++##   (HOLD pins wavebudget_v70 off for its own row: it tests the old governor path, which wavebudget ON never takes.)
+ ## Default: env/data (ON). `-- off` (red): module override 0, the same as REACH_WAVEMIX_V70=off -> MIX20, RAMP, HEAVY, CEIL FAIL. Fiction: a video game.
+ extends SceneTree
+ 
+@@ -142,7 +145,9 @@ func _run() -> void:
+ 	_check("CEIL", held_ok and went and total1 <= ceil and total2 <= ceil,
+ 		"ceiling %d: at %d live + 6 aboard the next 6 %s (want WAIT), live+aboard %d; at %d live it %s (want GOES), live+aboard %d" % [ceil, ceil - 10, "WAITS" if held_ok else "WENT", total1, ceil - 20, "GOES" if went else "WAITS", total2])
+ 	_free(sv3)
+-	# HOLD: under a governor hold the tanks only get the reserve slots left
++	# HOLD: the old governor path (wavebudget_v70 pinned off for this row; with it on the wave never holds)
++	var WB = load("res://fps/v70/wavebudget/wavebudget.gd")
++	WB.override = 0
+ 	var got: Array = []
+ 	for slots in [20, 24]:
+ 		var sv4 := _sv()
+@@ -158,5 +163,28 @@ func _run() -> void:
+ 		_free(sv4)
+ 	_check("HOLD", int(got[0][2]) == 2 and int(got[0][0]) + int(got[0][1]) == 18 and int(got[1][2]) == 2 and int(got[0][0]) + int(got[0][1]) + int(got[0][2]) <= 20 and int(got[1][0]) + int(got[1][1]) + int(got[1][2]) <= 24,
+ 		"20:00 under a hold, 20 slots: %d Dragonflies + %d Beetles + %d Bombardiers (want 9 + 9 + 2: the tanks' 0.2 share first); 24 slots: %d + %d + %d (want 2 Bombardiers)" % [got[0][0], got[0][1], got[0][2], got[1][0], got[1][1], got[1][2]])
++	WB.override = -1
++	# WBUDGET: wavebudget_v70 ON (Costa 01:41Z, the fixed per-preset wave): Bombardiers still come, capped at reserve_share of the preset's budget
++	WB.override = 1
++	var wbr: Array = []
++	for prof in ["default", "laptop"]:
++		OS.set_environment("REACH_SURVIVAL_PROFILE", prof)
++		var sv5 := _sv()
++		_live(10)
++		sv5.cap = 80 if prof == "default" else 40
++		sv5._frame_ms = [float(en.get("governor", {}).get("frame_ms_max", 14.0)) + 20.0]   # a frame the old governor would hold on: decides nothing now
++		for st in [0, 2]:
++			sv5.clock = t0 + cyc * st + 1.0
++			sv5.cycle = st
++			sv5._cycle(en)
++		WM.tick(sv5, 2.5)
++		wbr.append([sv5.bombers_busy(), sv5.beetles_busy(), WM.busy(WM.tanks(sv5)), WM.busy(WM.transports(sv5))])
++		_free(sv5)
++	OS.set_environment("REACH_SURVIVAL_PROFILE", "default")
++	WB.override = -1
++	var wb_pc := int(floor(float(WB.budget(false)) * float(WM.val("tanks").get("reserve_share", 0.2))))
++	var wb_lap := int(floor(float(WB.budget(true)) * float(WM.val("tanks").get("reserve_share", 0.2))))
++	_check("WBUDGET", int(wbr[0][2]) == mini(4, wb_pc) and int(wbr[1][2]) == mini(4, wb_lap) and int(wbr[0][3]) == 1 and int(wbr[1][3]) == 1 and int(wbr[1][0]) + int(wbr[1][1]) <= WB.budget(true),
++		"wavebudget ON, 22:00 (ramp 4 tanks), a frame the governor would hold on: PC %d + %d + %d Bombardiers + %d Millipede (want %d tanks, 1 Millipede); laptop %d + %d + %d + %d (want %d tank, 1 Millipede, Dragonflies + Beetles <= %d)" % [wbr[0][0], wbr[0][1], wbr[0][2], wbr[0][3], mini(4, wb_pc), wbr[1][0], wbr[1][1], wbr[1][2], wbr[1][3], mini(4, wb_lap), WB.budget(true)])
+ 	print("WAVEMIX RESULT: %s (%d fails)%s" % ["PASS" if fails == 0 else "FAIL", fails, (" | RED %s" % ("OK (failed as it must)" if fails > 0 else "BROKEN (did not fail)")) if red else ""])
+ 	quit(0 if (fails == 0) != red else 1)

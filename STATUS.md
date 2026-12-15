@@ -112,3 +112,4 @@
 01:15Z CRV05: risks 1-3 (CRV05_R123: lanpick/survceil/rxkeep ON), risks 4-5 (C2_RISK4_RISK5), risk 6 loadfinish v2 (R6_LOADFINISH), hitfill PLAY_SAFE gap
 01:18Z G2 DONE: soldier cap 140 vs 200 PC row C20 in Q14R7/PCTIME
 01:37Z CRV05 G8 tactick/vehextrap, NEXT10_BUILD, R7_WAVEBUDGET; F7 pack refresh; STALLTABLE (pages/review/STALLTABLE/)
+02:00Z WAVEMIX (wavemix_v70 ON), CRV05 G5 NEXT10B top3, G9 netclock, R7 wavebudget update

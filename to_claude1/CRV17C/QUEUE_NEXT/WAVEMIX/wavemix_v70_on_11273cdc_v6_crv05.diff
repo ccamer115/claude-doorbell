@@ -1,0 +1,917 @@
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 13265e22..c953b5a7 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9423,6 +9423,23 @@
+     "fps/v67/survival/surv.gd"
+    ],
+    "note": "survival Dragonfly bomb full blast effect every full_fx_every-th IMPACT, not release (CRV-05 risk 9); gauge tests/v70bombfx; PLAY_SAFE set REACH_BOMBFX_V70=off"
++  },
++  "wavemix_v70": {
++   "owner": "Claude2 (cloud thread Add tanks and transports to endless waves; Costa 01:03Z 15 Dec)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70wavemix/run.sh",
++   "red": "tests/v70wavemix/g_wavemix.gd:11 | -- off or REACH_WAVEMIX_V70=off: no Bombardier or Millipede launches, inf_cap 64 not 48, the ceiling row and the hold share fail (MIX20, RAMP, HEAVY, CEIL, HOLD FAIL)",
++   "expires": 73,
++   "files": [
++    "data/v70/wavemix.json",
++    "fps/v70/wavemix/wavemix.gd",
++    "fps/v70/wavemix/tank_drive.gd",
++    "fps/v70/wavemix/millipede_drive.gd",
++    "fps/v67/survival/surv.gd",
++    "fps/v68/survnet/survnet.gd"
++   ],
++   "note": "survival endless wave gains Bombardier tanks (wraith) + Millipede ground transports (shadow) from start-built pools; ceiling via survadmit; PC row tests/v70wavemix/PC_ROW_WAVEMIX.bat; PLAY_SAFE set REACH_WAVEMIX_V70=off"
+   }
+  },
+  "controls": {
+diff --git a/data/v70/wavemix.json b/data/v70/wavemix.json
+new file mode 100644
+index 00000000..587f6b62
+--- /dev/null
++++ b/data/v70/wavemix.json
+@@ -0,0 +1,10 @@
++{
++ "_comment": "V70 WAVEMIX (Costa 01:03Z 15 Dec: 'I would love to get different vehicles in there, like the Wraith equivalents and the troop transports'). The survival endless wave (from 20:00) gains Bombardier tanks (row wraith) and Millipede ground transports (row shadow) carrying a squad that steps out near the firebase. Existing rows only. Pools built at the start on host and joiner (no network format change). Tanks count as heavies for the infantry cap; Millipede loads go through the director's own admission (survadmit_v70 cap + soldier ceiling). The 10 Dragonfly / 10 Beetle pools are untouched (poolclamp_v70); independent of wavebudget_v70. Reader fps/v70/wavemix/wavemix.gd (surv.gd hooks). Default ON; PLAY_SAFE.bat: REACH_WAVEMIX_V70=off (off = the old endless wave exactly). Env wins. Gauge tests/v70wavemix/run.sh; PC frame row tests/v70wavemix/PC_ROW_WAVEMIX.bat. Numbers are GUESSES for Costa to tune. Fiction: a video game.",
++ "flags": {
++  "wavemix_v70": true
++ },
++ "values": {
++  "tanks": {"row": "wraith", "display": "Bombardier", "pool": 4, "first": 2, "add_per_cycle": 1, "max": 4, "reserve_share": 0.2, "spawn_r_m": 600.0, "spawn_spread_deg": 60.0, "standoff_m": 220.0, "fire_r_m": 500.0, "turn_gain": 2.0, "sep_m": 60.0},
++  "transports": {"row": "shadow", "display": "Millipede", "pool": 3, "per_cycle": 1, "pending_max": 2, "load": {"cov_elite": 2, "cov_grunt": 4}, "spawn_r_m": 700.0, "spawn_spread_deg": 45.0, "stop_m": 260.0, "arrive_m": 15.0, "unload_speed_mps": 2.0, "exit_side_m": 5.5, "stay_s": 90.0, "hide_far_m": 350.0, "fire_r_m": 450.0, "turn_gain": 2.0, "sep_m": 60.0}
++ }
++}
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index ebdc3b3d..1964d677 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -24,6 +24,7 @@ const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP
+ const BlastQV70 := preload("res://fps/v70/blastq/blastq.gd")   # V70 BLASTQ (CRV17B item 5)
+ const PoolClampV70 := preload("res://fps/v70/poolclamp/poolclamp.gd")   # V70 POOLCLAMP (poolclamp_v70, CRV-05 risk 8)
+ const BombFxV70 := preload("res://fps/v70/bombfx/bombfx.gd")   # V70 BOMBFX (bombfx_v70, CRV-05 risk 9)
++const WaveMixV70 := preload("res://fps/v70/wavemix/wavemix.gd")   # V70 WAVEMIX (wavemix_v70, Costa 01:03Z 15 Dec)
+ const PATH := "res://data/v67/survival_waves.json"
+ const NODE_NAME := "SurvivalV67"
+ 
+@@ -305,6 +306,7 @@ func _build_pools() -> void:
+ 		say("SURVIVAL: no Titan Beetle row (scarab) in the vehicle rows (walker_v65 off or the package missing): the endless wave runs Spirits and Dragonflies only")
+ 	if bombers.is_empty() and int(bm.get("pool", 10)) > 0:
+ 		say("SURVIVAL: no Dragonfly row (seraph) in the game's tuning: the endless wave runs Spirits and Titan Beetles only")
++	WaveMixV70.build(self)   # V70 WAVEMIX (wavemix_v70): the Bombardier and Millipede pools, host and joiner alike (off: nothing)
+ 
+ 
+ ## the bombs in flight: one MultiMesh (one draw call for all of them)
+@@ -393,6 +395,7 @@ func _physics_process(dt: float) -> void:
+ 		b.tick(dt)
+ 	for e in beetles:
+ 		e.tick_drive(dt)
++	WaveMixV70.tick(self, dt)   # V70 WAVEMIX (wavemix_v70): Bombardiers and Millipedes drive; a pending Millipede launches when its load is admitted (off: no pools, nothing)
+ 	_tick_bombs(dt)
+ 	if OS.get_environment("REACH_SURVIVAL_TRACE") == "on":
+ 		_trace_t -= dt
+@@ -479,6 +482,7 @@ func aboard() -> int:
+ 	var n := 0
+ 	for p in ships:
+ 		n += p.aboard()
++	n += WaveMixV70.aboard(self)   # V70 WAVEMIX (wavemix_v70): a Millipede's squad before it steps out (off: 0)
+ 	return n
+ 
+ 
+@@ -625,15 +629,19 @@ func _cycle(en: Dictionary) -> void:
+ 	var busy_e := beetles_busy()
+ 	var resv: Dictionary = en.get("heavy_reserve", {})
+ 	var reserve := bool(resv.get("on", true)) and control() != "noreserve"
++	var mix_slots := -1   # V70 WAVEMIX: under a hold, the reserve slots the Dragonflies and Beetles leave (-1 = no hold)
+ 	if not room and reserve:   # pkg_3i HEAVYRESERVE (Claude1 16:36Z 3 Dec): the heavies have reserved slots in the cap; under a governor hold they still come, up to the slots ((cap - min_infantry) / infantry_per_heavy, shared), and each one out takes infantry_per_heavy infantry slots (inf_cap())
+ 		stats.reserve_cycles = int(stats.get("reserve_cycles", 0)) + 1
+ 		stats.governor_holds = int(stats.governor_holds) + 1   # still a governor hold (the heavies come only into their reserved slots)
+ 		var slots := maxi(0, (cap - int(resv.get("min_infantry", 20))) / maxi(1, int(resv.get("infantry_per_heavy", 4))))
+-		var sb := mini(want_b, (slots + 1) / 2)
+-		var se := mini(want_e, slots - sb)
++		var mix_take := WaveMixV70.reserve(self, slots, rc)   # V70 WAVEMIX (wavemix_v70): the Bombardiers' share of the reserve first (off: 0, the old split)
++		var be_slots := slots - mix_take
++		var sb := mini(want_b, (be_slots + 1) / 2)
++		var se := mini(want_e, be_slots - sb)
+ 		stats.reserve_slots = slots
+ 		want_b = sb
+ 		want_e = se
++		mix_slots = mix_take + maxi(0, be_slots - sb - se)
+ 	if room or reserve:
+ 		for b in bombers:
+ 			if load("res://fps/v67/stormrun/stormrun.gd").holds(self):   # V67 C10 STORMRUN v2 (stormrun_v67): the storm grounds aircraft: no Dragonfly launches while grounded
+@@ -649,6 +657,7 @@ func _cycle(en: Dictionary) -> void:
+ 			if e.is_free():
+ 				e.launch()
+ 				sent_e += 1
++		WaveMixV70.cycle(self, rc, mix_slots)   # V70 WAVEMIX (wavemix_v70): Bombardiers on their ramp, one Millipede transport pending a cycle (off: nothing)
+ 	elif busy_b < want_b or busy_e < want_e:
+ 		stats.governor_holds = int(stats.governor_holds) + 1
+ 	stats.want_bombers = want_b
+@@ -911,7 +920,7 @@ func inf_cap() -> int:
+ 	var resv: Dictionary = sec("endless").get("heavy_reserve", {})
+ 	if not bool(resv.get("on", true)) or control() == "noreserve" or not endless_on:
+ 		return cap
+-	var heavies := bombers_busy() + beetles_busy()
++	var heavies := bombers_busy() + beetles_busy() + WaveMixV70.heavies(self)   # V70 WAVEMIX (wavemix_v70): Bombardiers out are heavies too (off: 0)
+ 	return maxi(mini(cap, int(resv.get("min_infantry", 20))), cap - int(resv.get("infantry_per_heavy", 4)) * heavies)
+ 
+ 
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index e70d7f1f..fea463b8 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -336,7 +336,7 @@ func _local_rows(vn) -> Dictionary:
+ 		for p in sv.ships + sv.bombers:
+ 			if p.c != null and is_instance_valid(p.c) and not cand.has(p.c):
+ 				cand.append(p.c)
+-		for e in sv.beetles:
++		for e in sv.beetles + load("res://fps/v70/wavemix/wavemix.gd").drives(sv):   # V70 WAVEMIX: the Bombardier / Millipede pools key as the Beetles do (off: none)
+ 			if e.v != null and is_instance_valid(e.v) and not cand.has(e.v):
+ 				cand.append(e.v)
+ 	for v in cand:
+@@ -434,7 +434,7 @@ func _set_hidden(v: Node3D, hide: bool) -> void:
+ 					(v as CollisionObject3D).collision_mask = 0
+ 				_count(hide)
+ 				return
+-		for e in sv.beetles:
++		for e in sv.beetles + load("res://fps/v70/wavemix/wavemix.gd").drives(sv):   # V70 WAVEMIX: shown / hidden as the Beetles are (off: none)
+ 			if e.v == v:
+ 				if hide:
+ 					e._hide()
+diff --git a/fps/v70/survadmit/survadmit.gd b/fps/v70/survadmit/survadmit.gd
+index f094bc87..02f39fb5 100644
+--- a/fps/v70/survadmit/survadmit.gd
++++ b/fps/v70/survadmit/survadmit.gd
+@@ -1,7 +1,7 @@
+ # V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
+ # what: V70 SURVADMIT switch (MON_3 item 2; CRV-03 Astra #2: surv.gd's launch check counts troops still aboard toward cap_alive).
+ # switch: survadmit_v70 = ON (data/v70/survadmit.json)
+-# test: tests/v70survadmit
++# test: tests/v70survadmit, tests/v70wavemix
+ # PLAY_SAFE: REACH_SURVADMIT_V70=off
+ # job: MON_3
+ ## V70 SURVADMIT switch (MON_3 item 2; CRV-03 Astra #2: surv.gd's launch check counts troops still aboard toward cap_alive).
+diff --git a/fps/v70/wavemix/millipede_drive.gd b/fps/v70/wavemix/millipede_drive.gd
+new file mode 100644
+index 00000000..1596f5ff
+--- /dev/null
++++ b/fps/v70/wavemix/millipede_drive.gd
+@@ -0,0 +1,134 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 WAVEMIX (wavemix_v70, Costa 01:03Z 15 Dec): one Millipede ground transport (the game's 'shadow' row, the Shadow-type carrier) in the survival
++# switch: wavemix_v70 = ON (data/v70/wavemix.json)
++# test: tests/v70wavemix
++# PLAY_SAFE: REACH_WAVEMIX_V70=off
++# job: -
++## V70 WAVEMIX (wavemix_v70, Costa 01:03Z 15 Dec): one Millipede ground transport (the game's 'shadow' row, the Shadow-type carrier) in the survival
++## endless wave. It drives in from its spawn ring (the Beetle's crew_v58 door drives it) with a squad counted aboard (surv.aboard(): the cap and the
++## soldier ceiling see them from the launch), stops stop_m from the firebase, and its squad steps out of its open sides through the director's own
++## spawn (the dropship's step-out rule: Highborn first, the squad's goal on the front arc, widefront_v70). Then it holds there as an Amalgam gun
++## vehicle; after stay_s, with no player within hide_far_m, it goes back to its pool. Fiction: a video game.
++extends "res://fps/v70/wavemix/tank_drive.gd"
++
++const WideFrontV70 := preload("res://fps/v70/widefront/widefront.gd")
++
++var roster: Array = []   ## [[type, gun]] still aboard
++var squad := ""
++var stop := Vector3.ZERO
++var held_t := 0.0
++var load_n := 0
++
++
++func _init() -> void:
++	kind = "transport"
++
++
++func busy() -> bool:
++	return state == "walk" or state == "hold"
++
++
++## troops aboard (count toward the cap and the ceiling until they step out)
++func aboard() -> int:
++	return roster.size() if state == "walk" else 0
++
++
++## wavemix.gd: a squad aboard, then the Beetle launch (spawn ring, seat door, vehicle list)
++func launch_with(e: Dictionary) -> void:
++	roster.clear()
++	var lo: Dictionary = surv.val("loadouts", {})
++	var ld: Dictionary = e.get("load", {})
++	for tid in ["cov_elite"] + ld.keys():   # Highborn first: the squad leader
++		if not ld.has(tid) or roster.any(func(r): return String(r[0]) == String(tid)):
++			continue
++		var guns: Array = lo.get(tid, ["plasma_rifle"])
++		for j in int(ld[tid]):
++			roster.append([String(tid), String(guns[j % maxi(1, guns.size())])])
++	load_n = roster.size()
++	squad = "surv_mx%d_%d" % [int(e.get("wave", 0)), idx]
++	launch()
++	var F: Vector3 = surv.xz(surv.val("firebase", [0, 0]))
++	var me: Vector3 = (v as Node3D).global_position
++	var dir := Vector3(me.x - F.x, 0, me.z - F.z).normalized()
++	stop = F + dir * float(cfg.get("stop_m", 260.0))
++	stop.y = _g(stop)
++	held_t = 0.0
++
++
++func drive_cmd(veh: Node, cmd: Dictionary) -> Dictionary:
++	if state != "walk":
++		var out: Dictionary = super.drive_cmd(veh, cmd)   # holding: aim and fire as the Beetle does, no move
++		out["move"] = Vector2.ZERO
++		return out
++	var me: Vector3 = (v as Node3D).global_position
++	aim = _target() + Vector3(0, 1.2, 0)
++	var to := Vector3(stop.x - me.x, 0, stop.z - me.z)
++	var dist := to.length()
++	to += _separation(me) * maxf(dist, 1.0)
++	var fwd: Vector3 = -(v as Node3D).global_basis.z
++	fwd.y = 0.0
++	fwd = fwd.normalized()
++	var err := fwd.signed_angle_to(to.normalized(), Vector3.UP) if dist > 1.0 else 0.0
++	var mx := -clampf(err * float(cfg.get("turn_gain", 2.0)), -1.0, 1.0)
++	var my := -maxf(0.0, cos(err)) if dist > float(cfg.get("arrive_m", 15.0)) and absf(err) < 2.0 else 0.0
++	return {"move": Vector2(mx, my), "fire": false}
++
++
++func tick_drive(dt: float) -> void:
++	super.tick_drive(dt)
++	if state == "dead":
++		if not roster.is_empty():
++			load("res://fps/v70/wavemix/wavemix.gd").count(surv, "troops_lost_aboard", roster.size())
++			roster.clear()   # lost with the transport (as a downed dropship's)
++		return
++	if state == "walk":
++		var me: Vector3 = (v as Node3D).global_position
++		var vel = (v as Node3D).get("linear_velocity")
++		var slow: bool = vel == null or (vel as Vector3).length() < float(cfg.get("unload_speed_mps", 2.0))
++		if Vector2(me.x - stop.x, me.z - stop.z).length() <= float(cfg.get("arrive_m", 15.0)) + 10.0 and slow:
++			_unload()
++		return
++	if state == "hold":
++		held_t += dt
++		if held_t >= float(cfg.get("stay_s", 90.0)) and not _player_near(float(cfg.get("hide_far_m", 350.0))):
++			_hide()
++			surv.say("SURVIVAL %s WAVEMIX Millipede %d back to its pool" % [surv.mmss(surv.clock), idx])
++
++
++func _unload() -> void:
++	state = "hold"
++	held_t = 0.0
++	var d = surv.game.get("soldiers")
++	var F: Vector3 = surv.xz(surv.val("firebase", [0, 0]))
++	var n := 0
++	for i in roster.size():
++		if d == null:
++			break
++		var r: Array = roster[i]
++		var side := 1.0 if i % 2 == 0 else -1.0
++		var local := Vector3(side * float(cfg.get("exit_side_m", 5.5)), 0.0, lerpf(-3.0, 3.0, float(i / 2) / maxf(1.0, float((roster.size() + 1) / 2 - 1))))
++		var w: Vector3 = (v as Node3D).global_transform * local
++		w.y = _g(w)
++		var to := F - w
++		var sd = d.spawn(String(r[0]), String(r[1]), w, atan2(-to.x, -to.z), squad, i == 0)
++		if sd == null and String(r[0]) != "cov_grunt":
++			sd = d.spawn("cov_grunt", String(r[1]), w, atan2(-to.x, -to.z), squad, i == 0)
++		if d.squads.has(squad):
++			d.squads[squad].goal = WideFrontV70.goal(squad, F, w)
++		if sd != null:
++			n += 1
++	roster.clear()
++	load("res://fps/v70/wavemix/wavemix.gd").count(surv, "troops_landed", n)
++	surv.stats.troops_landed = int(surv.stats.troops_landed) + n
++	surv.say("SURVIVAL %s WAVEMIX Millipede %d unloads %d of %d at %s" % [surv.mmss(surv.clock), idx, n, load_n, str((v as Node3D).global_position.round())])
++
++
++func _player_near(r: float) -> bool:
++	var me: Vector3 = (v as Node3D).global_position
++	var pl = surv.game.get("player")
++	if pl != null and (pl as Node3D).global_position.distance_to(me) < r:
++		return true
++	for b in SurvRemote.bodies() if SurvRemote.on() else []:
++		if (b as Node3D).global_position.distance_to(me) < r:
++			return true
++	return false
+diff --git a/fps/v70/wavemix/tank_drive.gd b/fps/v70/wavemix/tank_drive.gd
+new file mode 100644
+index 00000000..ebff0bc0
+--- /dev/null
++++ b/fps/v70/wavemix/tank_drive.gd
+@@ -0,0 +1,124 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 WAVEMIX (wavemix_v70, Costa 01:03Z 15 Dec): one Bombardier (the game's 'wraith' row, the Wraith-type tank, as the vehicle rows build it) in the
++# switch: wavemix_v70 = ON (data/v70/wavemix.json)
++# test: tests/v70wavemix
++# PLAY_SAFE: REACH_WAVEMIX_V70=off
++# job: -
++## V70 WAVEMIX (wavemix_v70, Costa 01:03Z 15 Dec): one Bombardier (the game's 'wraith' row, the Wraith-type tank, as the vehicle rows build it) in the
++## survival endless wave, and its driver. The Titan Beetle's driver (fps/v67/survival/beetle_drive.gd: the vehicle's crew_v58 door, drive_cmd /
++## aim_point_for) drives it: no new driving or gun code. Its own pool spot, its own spawn ring, its own kill count, its own separation list.
++## Team Amalgam ('cov'): the base guns find it through the game's vehicle list (it joins on launch). Fiction: a video game.
++extends "res://fps/v67/survival/beetle_drive.gd"
++
++var kind := "tank"   ## tank | transport (millipede_drive.gd)
++
++
++static func make_row(sv: Node, i: int, c: Dictionary, script_path: String, prefix: String):
++	var VehCls = load("res://fps/v58/vehicle_v58.gd")
++	var row: Dictionary = {}
++	for r in VehCls.rows():
++		if r is Dictionary and String(r.get("id", "")) == String(c.get("row", "")):
++			row = (r as Dictionary).duplicate(true)
++			break
++	if row.is_empty():
++		return null
++	var p = load(script_path).new()
++	p.name = "SurvWaveMixDrive_%s%d" % [prefix, i]
++	sv.add_child(p)
++	p._build(sv, i, c, row, VehCls)
++	p.v.name = "%s%d" % [prefix, i]   # the survnet key (name|rid): the same on host and joiner (both build this pool at the start)
++	return p
++
++
++func _tune_walk() -> void:
++	pass   # not a walker: the row's own drive
++
++
++func _hide() -> void:
++	v.visible = false
++	v.collision_layer = 0
++	v.collision_mask = 0
++	v.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
++	v.freeze = true
++	var S: Vector3 = surv.xz(surv.val("spire", [4240, 4240]))
++	var p := S + Vector3(-350.0 - 60.0 * float(idx), 0, -500.0 - (0.0 if kind == "tank" else 120.0))   # beside the Beetle row (z -350)
++	p.y = _g(p) + 0.5
++	v.global_position = p
++	state = "pool"
++	v.occupied = surv.pool_occupied()   # V67S3 POOLIDLE
++
++
++## the Titan Beetle's launch (beetle_drive.gd launch), with this pool's ring, spread and log words
++func launch() -> void:
++	if state == "dead":
++		VehDmg.repair(surv.game, v)
++	var S: Vector3 = surv.xz(surv.val("spire", [4240, 4240]))
++	var F: Vector3 = surv.xz(surv.val("firebase", [0, 0]))
++	var base := atan2(S.z - F.z, S.x - F.x)
++	var spread := deg_to_rad(float(cfg.get("spawn_spread_deg", 60.0)))
++	var a := base + (spread if idx % 2 == 0 else -spread) * (0.3 + 0.7 * fposmod(float(idx) * 0.618 + float(surv.cycle) * 0.29, 1.0))
++	var R := float(cfg.get("spawn_r_m", 600.0))
++	var p := F + Vector3(cos(a), 0, sin(a)) * R
++	for k in 16:   # never put down inside another wave vehicle's sep_m
++		if _separation(p) == Vector3.ZERO:
++			break
++		a += deg_to_rad(5.0) * (1.0 if idx % 2 == 0 else -1.0)
++		p = F + Vector3(cos(a), 0, sin(a)) * R
++	p.y = _g(p) + 0.5
++	var to := F - p
++	v.global_transform = Transform3D(Basis(Vector3.UP, atan2(-to.x, -to.z)), p)
++	v.visible = true
++	v.collision_layer = int(_layers[0])
++	v.collision_mask = int(_layers[1])
++	v.freeze = false
++	v.crew_v58 = self
++	v.occupied = true
++	v.set("was_occ", true)
++	v.set("role", "driver")
++	surv.game.add_vehicle(v)
++	v.set_paused(bool(surv.game.get("paused")))
++	counted = false
++	state = "walk"
++	_trace_t = -1.0e9   # the Beetle's 5 s trace line names a Beetle: this drive prints its own (trace())
++	_mx_t = 0.0
++	surv.say("SURVIVAL %s WAVEMIX LAUNCH %s %d at %s (wavemix_v70)" % [surv.mmss(surv.clock), String(cfg.get("display", kind)), idx, str(p.round())])
++
++
++var _mx_t := 0.0
++## one line per drive every 10 s while out: where it is, how far from the firebase, its state
++func trace(dt: float) -> void:
++	_mx_t += dt
++	if _mx_t < 10.0:
++		return
++	_mx_t = 0.0
++	var me: Vector3 = (v as Node3D).global_position
++	var F: Vector3 = surv.xz(surv.val("firebase", [0, 0]))
++	var vel = (v as Node3D).get("linear_velocity")
++	surv.say("SURVIVAL %s WAVEMIX %s %d %s at %s, %.0f m from the firebase, speed %.1f m/s (paused %s, listed %s, drivable %s, frozen %s)" % [surv.mmss(surv.clock), String(cfg.get("display", kind)), idx, state, str(me.round()), Vector2(me.x - F.x, me.z - F.z).length(), (vel as Vector3).length() if vel != null else -1.0, str(v.get("paused")), str((surv.game.get("vehicles") as Array).has(v) if surv.game.get("vehicles") is Array else "?"), str(v.get("drivable")), str(v.get("freeze"))])
++
++
++func tick_drive(dt: float) -> void:
++	if state != "walk" and state != "hold":
++		return
++	trace(dt)
++	if VehDmg.wrecked(v):
++		state = "dead"
++		if not counted:
++			counted = true
++			load("res://fps/v70/wavemix/wavemix.gd").count(surv, kind + "_killed")
++			surv.say("SURVIVAL %s %s %d DESTROYED at %s" % [surv.mmss(surv.clock), String(cfg.get("display", kind)), idx, str((v as Node3D).global_position.round())])
++		v.crew_v58 = null
++
++
++func _separation(me: Vector3) -> Vector3:
++	var sep_m := float(cfg.get("sep_m", 60.0))
++	var out := Vector3.ZERO
++	for o in load("res://fps/v70/wavemix/wavemix.gd").drives(surv) + surv.beetles:
++		if o == self or not o.busy() or o.v == null or not is_instance_valid(o.v):
++			continue
++		var op: Vector3 = (o.v as Node3D).global_position
++		var d := Vector3(me.x - op.x, 0.0, me.z - op.z)
++		var l := d.length()
++		if l < sep_m and l > 0.01:
++			out += d / l * ((sep_m - l) / sep_m) * float(cfg.get("sep_gain", 1.2))
++	return out
+diff --git a/fps/v70/wavemix/wavemix.gd b/fps/v70/wavemix/wavemix.gd
+new file mode 100644
+index 00000000..5f896337
+--- /dev/null
++++ b/fps/v70/wavemix/wavemix.gd
+@@ -0,0 +1,207 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 WAVEMIX (wavemix_v70, Costa 01:03Z 15 Dec 2026: "I would love to get different vehicles in there, like the Wraith equivalents and the troop
++# switch: wavemix_v70 = ON (data/v70/wavemix.json)
++# test: tests/v70wavemix
++# PLAY_SAFE: REACH_WAVEMIX_V70=off
++# job: -
++## V70 WAVEMIX (wavemix_v70, Costa 01:03Z 15 Dec 2026: "I would love to get different vehicles in there, like the Wraith equivalents and the troop
++## transports"). The survival endless wave (from 20:00) gains two kinds next to the Dragonflies and Titan Beetles, from existing in-game rows only:
++##   tanks       Bombardiers (row 'wraith'): pool 4, first 2 at 20:00, +1 a cycle up to the pool. Driven by the Titan Beetle's driver (tank_drive.gd).
++##               Each one out is a heavy for the infantry cap (surv.inf_cap: infantry_per_heavy slots off, never under min_infantry), as the Beetles are,
++##               so the soldier count drops while they are out. Under a governor hold they take reserve_share (0.2) of the reserve slots first.
++##   transports  Millipede ground transports (row 'shadow'): pool 3, per_cycle a cycle, each carrying `load` (6). Launched only when the director's own
++##               admission lets that load in (survadmit_v70: the cap on the ground and the all-soldier ceiling, 140 now / 200 if its PC row passes; the
++##               troops count as aboard from launch), so the ceiling is never passed. They drive in, stop stop_m out, the squad steps out.
++## The Cicadas already drop in the endless wave (the hold ladder keeps the infantry at the cap from 20:00, each Cicada with its aaridge ride-in
++## Millipede); this does not add Cicada launches (they would only queue behind the same cap).
++## Pools are built at the start on host and joiner alike (surv._build_pools), names SurvBombardier<i> / SurvMillipede<i>: the LAN vehicle table keys
++## them as it keys the Beetles, so NO network format change. survnet shows/hides them through the Beetle path (drives()).
++## Independent of wavebudget_v70 and of poolclamp_v70 (the 10 Dragonfly / 10 Beetle pools are untouched).
++## Env REACH_WAVEMIX_V70=on|off wins; otherwise data/v70/wavemix.json flags.wavemix_v70. Read once. Red: REACH_WAVEMIX_V70=off (or the gauge's -- off).
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/wavemix.json"
++const TANK := "res://fps/v70/wavemix/tank_drive.gd"
++const MILLI := "res://fps/v70/wavemix/millipede_drive.gd"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _d = null
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var t := FileAccess.get_file_as_string(PATH) if FileAccess.file_exists(PATH) else ""
++		var j = JSON.parse_string(t) if t != "" else null
++		_d = j if j is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_WAVEMIX_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("wavemix_v70", false)) else 0
++	return _v == 1
++
++
++static func val(k: String) -> Dictionary:
++	var x = (_data().get("values", {}) as Dictionary).get(k, {})
++	return x if x is Dictionary else {}
++
++
++static func tanks(sv: Node) -> Array:
++	return sv.get_meta("wavemix_tanks", [])
++
++
++static func transports(sv: Node) -> Array:
++	return sv.get_meta("wavemix_transports", [])
++
++
++## every wave-mix drive (survnet's Beetle path, the separation list)
++static func drives(sv: Node) -> Array:
++	if sv == null or not sv.has_meta("wavemix_tanks"):
++		return []
++	return tanks(sv) + transports(sv)
++
++
++static func stats(sv: Node) -> Dictionary:
++	if not sv.has_meta("wavemix_stats"):
++		sv.set_meta("wavemix_stats", {"tanks_sent": 0, "transports_sent": 0, "transports_held": 0, "tank_killed": 0, "transport_killed": 0, "troops_landed": 0, "troops_lost_aboard": 0, "peak_tanks": 0, "peak_transports": 0})
++	return sv.get_meta("wavemix_stats")
++
++
++static func count(sv: Node, key: String, n := 1) -> void:
++	var s := stats(sv)
++	s[key] = int(s.get(key, 0)) + n
++
++
++## gauges: stand-in pools
++static func set_pools(sv: Node, t: Array, m: Array) -> void:
++	sv.set_meta("wavemix_tanks", t)
++	sv.set_meta("wavemix_transports", m)
++
++
++## surv._build_pools (host and joiner): the two pools, hidden at the Spire as the Beetles are (off: nothing, no meta)
++static func build(sv: Node) -> void:
++	if not on():
++		return
++	var t0 := Time.get_ticks_usec()
++	var tk := val("tanks")
++	var tr := val("transports")
++	var ta: Array = []
++	var ma: Array = []
++	for i in int(tk.get("pool", 4)):
++		var p = load(TANK).make_row(sv, i, tk, TANK, "SurvBombardier")
++		if p != null:
++			ta.append(p)
++	for i in int(tr.get("pool", 3)):
++		var p = load(TANK).make_row(sv, i, tr, MILLI, "SurvMillipede")
++		if p != null:
++			ma.append(p)
++	set_pools(sv, ta, ma)
++	sv.say("SURVIVAL WAVEMIX pools (wavemix_v70): %d Bombardiers (row %s), %d Millipedes (row %s), built in %.0f ms" % [ta.size(), String(tk.get("row", "wraith")), ma.size(), String(tr.get("row", "shadow")), (Time.get_ticks_usec() - t0) / 1000.0])
++
++
++static func busy(a: Array) -> int:
++	var n := 0
++	for x in a:
++		if x.busy():
++			n += 1
++	return n
++
++
++## surv.inf_cap: the wave-mix tanks out count as heavies (0 when off)
++static func heavies(sv: Node) -> int:
++	return busy(tanks(sv)) if on() else 0
++
++
++## surv.aboard: troops riding in a Millipede that has not unloaded
++static func aboard(sv: Node) -> int:
++	if not on():
++		return 0
++	var n := 0
++	for m in transports(sv):
++		n += m.aboard()
++	return n
++
++
++## surv._cycle under a governor hold (pkg_3i heavy reserve): the Bombardiers' share of the reserve slots, taken before the Dragonfly / Beetle split
++## (values.tanks.reserve_share of the slots, at most what the ramp asks). Without it the split gives every slot to the Dragonflies and Beetles
++## (their want is 10 + 10 from 20:00) and a held run never sees a Bombardier (cloud run 15 Dec: 15 slots -> 8 + 7 + 0). Off: 0.
++static func reserve(sv: Node, slots: int, rc: int) -> int:
++	if not on():
++		return 0
++	var tk := val("tanks")
++	var want_t := mini(mini(int(tk.get("max", 4)), tanks(sv).size()), int(tk.get("first", 2)) + int(tk.get("add_per_cycle", 1)) * rc)   # no pool (no wraith row): no share
++	return clampi(mini(want_t, int(floor(float(slots) * float(tk.get("reserve_share", 0.2))))), 0, slots)
++
++
++## surv._cycle, after the Dragonflies and Beetles (room or reserve). slots_left: -1 = no governor hold; else the reserve slots still free.
++static func cycle(sv: Node, rc: int, slots_left: int) -> void:
++	if not on():
++		return
++	var tk := val("tanks")
++	var ta := tanks(sv)
++	var want_t := mini(mini(int(tk.get("max", 4)), ta.size()), int(tk.get("first", 2)) + int(tk.get("add_per_cycle", 1)) * rc)
++	if slots_left >= 0:
++		want_t = mini(want_t, slots_left)
++	var up := busy(ta)
++	var sent := 0
++	for t in ta:
++		if up + sent >= want_t:
++			break
++		if t.is_free():
++			t.launch()
++			sent += 1
++	var s := stats(sv)
++	s.tanks_sent = int(s.tanks_sent) + sent
++	s.peak_tanks = maxi(int(s.peak_tanks), up + sent)
++	var tr := val("transports")
++	if not transports(sv).is_empty():
++		s["pending"] = mini(int(s.get("pending", 0)) + int(tr.get("per_cycle", 1)), int(tr.get("pending_max", 2)))
++	sv.say("SURVIVAL %s WAVEMIX cycle: +%d Bombardiers (%d out, want %d), Millipedes pending %d" % [sv.mmss(sv.clock), sent, up, want_t, int(s.get("pending", 0))])
++
++
++## surv._physics_process (host): pending Millipede launches go when the director's own admission lets their load in; every drive ticks
++static func tick(sv: Node, dt: float) -> void:
++	if not sv.has_meta("wavemix_tanks"):
++		return
++	for x in drives(sv):
++		x.tick_drive(dt)
++	var s := stats(sv)
++	if int(s.get("pending", 0)) <= 0:
++		return
++	s["try_t"] = float(s.get("try_t", 0.0)) - dt
++	if float(s.try_t) > 0.0:
++		return
++	s.try_t = 2.0
++	var tr := val("transports")
++	var ld: Dictionary = tr.get("load", {"cov_elite": 2, "cov_grunt": 4})
++	var free = null
++	for m in transports(sv):
++		if m.is_free():
++			free = m
++			break
++	if free == null:
++		return
++	var n: int = sv.load_n(ld)
++	sv._alive_t = 0.0
++	sv._count_alive(0.0)
++	if sv.control() != "nocap" and load("res://fps/v70/survadmit/survadmit.gd").holds(sv, n):   # the director's own admission (cap + ceiling)
++		if not bool(s.get("holding", false)):
++			s.holding = true
++			s.transports_held = int(s.transports_held) + 1
++			sv.say("SURVIVAL %s WAVEMIX Millipede waits (%s)" % [sv.mmss(sv.clock), load("res://fps/v70/survadmit/survadmit.gd").why(sv, n)])
++		return
++	s.holding = false
++	s.pending = int(s.pending) - 1
++	free.launch_with({"load": ld, "wave": 1000 + int(sv.cycle)})
++	s.transports_sent = int(s.transports_sent) + 1
++	s.peak_transports = maxi(int(s.peak_transports), busy(transports(sv)))
+diff --git a/tests/v67surv/probe_surv.gd b/tests/v67surv/probe_surv.gd
+index 033fa1ff..a4eecb60 100644
+--- a/tests/v67surv/probe_surv.gd
++++ b/tests/v67surv/probe_surv.gd
+@@ -1,4 +1,5 @@
+ extends SceneTree
++const WMRowV70 := preload("res://tests/v70wavemix/row_lines.gd")   # V70 WAVEMIX PC row (test code only)
+ ## J-126 S2 SURVIVAL gauges (survival_v67). Boots the real game (fps/scenes/main.tscn) on the desert play row, waits for the load screen, closes the opening
+ ## menu (tests/v66common/unpause_v66.gd), then runs one gate on the run clock. The run clock starts late through REACH_SURVIVAL_START_S (gauge only).
+ ##   godot [--headless --fixed-fps 60] --path . --script res://tests/v67surv/probe_surv.gd -- --gate=clock|endless|waves|cap|shootdown|lose|peak [--secs=N]
+@@ -302,6 +303,7 @@ func _gate_peak() -> void:
+ 		peak.ships = maxi(int(peak.ships), surv.ships_busy())
+ 		peak.bombers = maxi(int(peak.bombers), surv.bombers_busy())
+ 		peak.beetles = maxi(int(peak.beetles), surv.beetles_busy())
++		WMRowV70.sample(surv)   # V70 WAVEMIX PC row: memory + wave-mix peaks (prints nothing until report)
+ 	var ms := Array(frame_ms)
+ 	ms.sort()
+ 	var dr := Array(draws)
+@@ -324,6 +326,7 @@ func _gate_peak() -> void:
+ 		f.store_string(JSON.stringify(surv.trace))
+ 		f.close()
+ 		print("SURV-PEAK trace: %s (%d rows)" % [ProjectSettings.globalize_path("user://surv_peak_trace.json"), surv.trace.size()])
++	WMRowV70.report(surv)   # V70 WAVEMIX PC row: one SURV-PEAK MIX line (wavemix on/off, peaks, memory)
+ 
+ 
+ ## pkg_3d2: out of any seat first (laptop 3 Dec: the body started in the Shadow and one E did not get it out). Stops the vehicle (no command), presses E every
+diff --git a/tests/v70wavemix/PC_ROW_WAVEMIX.bat b/tests/v70wavemix/PC_ROW_WAVEMIX.bat
+new file mode 100644
+index 00000000..1153ff9d
+--- /dev/null
++++ b/tests/v70wavemix/PC_ROW_WAVEMIX.bat
+@@ -0,0 +1,35 @@
++@echo off
++rem V70 WAVEMIX PC frame row (Costa 01:03Z 15 Dec: Bombardiers + Millipede transports in the survival endless wave). One command:
++rem   set GODOT=path\to\Godot_v4.7.2.exe   then   tests\v70wavemix\PC_ROW_WAVEMIX.bat [N] [SECS]
++rem N = the endless wave to ramp to (1 = the 20:00 cycle, 6 = 25:00; default 6). SECS = seconds timed past that wave's start (default 180).
++rem Run from the game folder (v7 applied), windowed, the project's own renderer, Rim ON, nothing else running. Fiction: a video game.
++rem Arms ABAB: wavemix_v70 ON (the new mix) / OFF (the old mix), the same start (REACH_SURVIVAL_START_S = 20:00 + (N-1) min - 5 s).
++rem Each arm is tests/v67surv/probe_surv.gd --gate=peak: every frame timed (p50/p95/p99/worst ms, draw calls) + the SURV-PEAK MIX line
++rem (peak Bombardiers / Millipedes out, troops landed by Millipede, Millipede launches held by the cap or ceiling, peak live soldiers, static memory MB
++rem start/peak/end, video memory MB peak, node count peak). Result: logs\WAVEMIX_ROW\SUMMARY.txt (the SURV-PEAK lines of every arm).
++rem PASS bar for turning it up: ON p95 <= 16.67 ms and draw calls <= 1,000 (the SURV-PEAK bar), ON - OFF p95 and memory deltas reported to Costa.
++if "%GODOT%"=="" (echo set GODOT=path\to\godot.exe first & exit /b 1)
++set N=%1
++if "%N%"=="" set N=6
++set SECS=%2
++if "%SECS%"=="" set SECS=180
++set /a START=1200+(%N%-1)*60-5
++set OUT=logs\WAVEMIX_ROW
++if not exist %OUT% mkdir %OUT%
++set REACH_DESERTRIM_V67=on
++set REACH_SURVIVAL_V67=on
++set REACH_SURVIVAL_START_S=%START%
++if exist %OUT%\SUMMARY.txt del %OUT%\SUMMARY.txt
++for %%P in (1 2) do call :pass %%P
++powershell -NoProfile -Command "Get-ChildItem %OUT%\*_pass*.txt | Sort-Object Name | ForEach-Object { '== ' + $_.Name; Select-String -Path $_.FullName -Pattern '^SURV-PEAK','^SURV-CEILING' | ForEach-Object { $_.Line } }" > %OUT%\SUMMARY.txt
++echo done: %OUT%\SUMMARY.txt
++type %OUT%\SUMMARY.txt
++exit /b 0
++:pass
++setlocal & set "REACH_WAVEMIX_V70=on" & call :run ON %1 & endlocal
++setlocal & set "REACH_WAVEMIX_V70=off" & call :run OFF %1 & endlocal
++exit /b 0
++:run
++echo == wavemix %1 pass %2 (wave %N%, start %START% s, %SECS% s)
++"%GODOT%" --path . --script res://tests/v67surv/probe_surv.gd -- --gate=peak --secs=%SECS% > %OUT%\%1_pass%2.txt 2>&1
++exit /b 0
+diff --git a/tests/v70wavemix/g_wavemix.gd b/tests/v70wavemix/g_wavemix.gd
+new file mode 100644
+index 00000000..3146cd14
+--- /dev/null
++++ b/tests/v70wavemix/g_wavemix.gd
+@@ -0,0 +1,162 @@
++## V70 WAVEMIX gauge (Costa 01:03Z 15 Dec). Headless: godot --headless --path . --script res://tests/v70wavemix/g_wavemix.gd [-- off]
++## The real surv.gd _cycle(), inf_cap(), aboard() and the real wavemix.gd cycle()/tick() + survadmit_v70 admission, on a stand-in survival node (not in
++## the tree) with the real data (survival_waves.json endless + data/v70/wavemix.json), stand-in pool units (launch / busy / is_free; a transport stub
++## carries its load until unload) and stand-in soldiers (team + alive). PC profile (cap 80, ceiling 140).
++##   MIX20   the 20:00 cycle: 2 Bombardiers out, a Millipede launches with its 6 aboard (aboard() 6), Dragonflies 10 + Titan Beetles 10 as before
++##   RAMP    21:00 / 22:00 / 25:00: Bombardiers 3 / 4 / 4 (first 2 +1 a cycle, never over the pool of 4); Dragonflies / Beetles stay at 10 (poolclamp)
++##   HEAVY   2 Dragonflies + 2 Beetles + 4 Bombardiers out: inf_cap = 80 - 4 x 8 = 48 (the Beetle rule, tanks included)          [old: 64]
++##   CEIL    60 Marines + 70 Amalgam live, 6 riding in: a pending Millipede (6) WAITS (130 + 6 + 6 > ceiling 140); at 60 + 60 live it goes (132)
++##   HOLD    20:00 under a governor hold, 20 reserve slots: the Bombardiers' share (0.2 -> 4, the ramp asks 2) first: 9 + 9 + 2; 24 slots: 2 Bombardiers
++##           [old: 10 + 10 + 0: the split gave every slot to the Dragonflies and Beetles, so a held run never saw a tank]
++## Default: env/data (ON). `-- off` (red): module override 0, the same as REACH_WAVEMIX_V70=off -> MIX20, RAMP, HEAVY, CEIL FAIL. Fiction: a video game.
++extends SceneTree
++
++const WM := preload("res://fps/v70/wavemix/wavemix.gd")
++const Surv := preload("res://fps/v67/survival/surv.gd")
++var fails := 0
++var unit: GDScript
++var trs: GDScript
++var sol: GDScript
++var d: Node
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _check(name: String, ok: bool, line: String) -> void:
++	if not ok:
++		fails += 1
++	print("WAVEMIX %-6s %s  %s" % [name, line, "PASS" if ok else "FAIL"])
++
++
++func _sv() -> Node:
++	d = Node.new()
++	d.set_script(_stub("extends Node\nvar soldiers: Array = []\nvar squads := {}\n"))
++	var game := Node.new()
++	game.set_script(_stub("extends Node\nvar soldiers\nvar player\n"))
++	game.soldiers = d
++	game.player = Node3D.new()
++	root.add_child(game)   # in the tree: the stale-soldier rule (crv17c_f1) reads global positions
++	game.add_child(d)
++	game.add_child(game.player)
++	var sv := Node.new()
++	sv.set_script(Surv)
++	sv.game = game
++	sv.cap = 80
++	for i in 10:
++		sv.bombers.append(unit.new())
++		sv.beetles.append(unit.new())
++	var ta: Array = []
++	var ma: Array = []
++	for i in 4:
++		ta.append(unit.new())
++	for i in 3:
++		ma.append(trs.new())
++	WM.set_pools(sv, ta, ma)
++	return sv
++
++
++func _live(n: int, unsc := -1) -> void:   ## n live soldiers: unsc Marines (-1 = half), the rest Amalgam
++	for s in d.soldiers:
++		d.remove_child(s)
++		s.free()
++	d.soldiers.clear()
++	for i in n:
++		var s := Node3D.new()
++		s.set_script(sol)
++		s.team = ("cov" if i % 2 == 0 else "unsc") if unsc < 0 else ("unsc" if i < unsc else "cov")
++		d.soldiers.append(s)
++		d.add_child(s)
++
++
++func _free(sv: Node) -> void:
++	d = sv.game.soldiers
++	_live(0)
++	sv.game.free()
++	sv.free()
++
++
++func _run() -> void:
++	var red := "off" in OS.get_cmdline_user_args()
++	WM.override = 0 if red else -1
++	OS.set_environment("REACH_SURVIVAL_PROFILE", "default")
++	unit = _stub("extends RefCounted\nvar up := false\nfunc is_free() -> bool:\n\treturn not up\nfunc busy() -> bool:\n\treturn up\nfunc launch() -> void:\n\tup = true\nfunc tick_drive(_dt: float) -> void:\n\tpass\n")
++	trs = _stub("extends RefCounted\nvar up := false\nvar n := 0\nfunc is_free() -> bool:\n\treturn not up\nfunc busy() -> bool:\n\treturn up\nfunc aboard() -> int:\n\treturn n\nfunc launch_with(e: Dictionary) -> void:\n\tup = true\n\tfor k in e.load:\n\t\tn += int(e.load[k])\nfunc tick_drive(_dt: float) -> void:\n\tpass\n")
++	sol = _stub("extends Node3D\nvar team := \"cov\"\nvar alive := true\n")
++	var en: Dictionary = Surv.sec("endless")
++	var t0 := Surv.t_of(en.get("at", "20:00"))
++	var cyc := maxf(5.0, float(en.get("cycle_s", 60.0)))
++	print("WAVEMIX gauge: wavemix_v70 %s (%s); tanks %s; transports %s" % ["ON" if WM.on() else "OFF", "red arm: override 0" if red else "env/data", str(WM.val("tanks").get("pool")), str(WM.val("transports").get("load"))])
++	# MIX20 + RAMP
++	var sv := _sv()
++	_live(20)
++	var want_t := [2, 3, 4, 4]
++	var steps := [0, 1, 2, 5]
++	for i in steps.size():
++		sv.clock = t0 + cyc * int(steps[i]) + 1.0
++		sv._cycle(en)
++		sv.cycle += 1
++		if i == 0:
++			WM.tick(sv, 2.5)
++			var ab: int = sv.aboard()
++			_check("MIX20", WM.busy(WM.tanks(sv)) == 2 and WM.busy(WM.transports(sv)) == 1 and ab == 6 and sv.bombers_busy() == 10 and sv.beetles_busy() == 10,
++				"20:00: %d Bombardiers out (want 2), %d Millipede out with %d aboard (want 1 / 6), Dragonflies %d Beetles %d (want 10 / 10)" % [WM.busy(WM.tanks(sv)), WM.busy(WM.transports(sv)), ab, sv.bombers_busy(), sv.beetles_busy()])
++		else:
++			_check("RAMP", WM.busy(WM.tanks(sv)) == int(want_t[i]) and sv.bombers_busy() == 10 and sv.beetles_busy() == 10 and int(sv.stats.want_bombers) <= 10,
++				"step %d: %d Bombardiers out (want %d, pool 4), Dragonflies %d / Beetles %d (want 10 / 10)" % [int(steps[i]), WM.busy(WM.tanks(sv)), int(want_t[i]), sv.bombers_busy(), sv.beetles_busy()])
++	# HEAVY
++	var rv: Dictionary = en.get("heavy_reserve", {})
++	var heavies := 2 + 2 + 4
++	var want_cap := maxi(mini(80, int(rv.get("min_infantry", 20))), 80 - int(rv.get("infantry_per_heavy", 4)) * heavies)
++	var sv2 := _sv()
++	sv2.endless_on = true
++	for x in sv2.bombers.slice(0, 2) + sv2.beetles.slice(0, 2) + WM.tanks(sv2):
++		x.up = true
++	_check("HEAVY", sv2.inf_cap() == want_cap and WM.heavies(sv2) == 4,
++		"2 Dragonflies + 2 Beetles + 4 Bombardiers out: inf_cap %d (want %d = 80 - %d x 8), wave-mix heavies %d (want 4)" % [sv2.inf_cap(), want_cap, int(rv.get("infantry_per_heavy", 4)), WM.heavies(sv2)])
++	_free(sv2)
++	_free(sv)
++	# CEIL: the soldier ceiling (survadmit_v70 total_max) holds a Millipede; nothing passes it
++	var sv3 := _sv()
++	sv3.cap = 80   # 60 Marines (the PC squads) + Amalgam: survadmit admits on the ground under the cap, so the all-soldier ceiling is what holds
++	var ceil := int(load("res://fps/v70/survadmit/survadmit.gd").total_max(false))
++	_live(ceil - 10, 60)
++	WM.stats(sv3)["pending"] = 2
++	(WM.transports(sv3)[0]).up = true
++	(WM.transports(sv3)[0]).n = 6   # one already riding in with 6
++	WM.tick(sv3, 2.5)
++	var held_ok: bool = WM.busy(WM.transports(sv3)) == 1 and int(WM.stats(sv3).get("transports_held", 0)) == 1
++	var total1: int = ceil - 10 + sv3.aboard()
++	_live(ceil - 20, 60)
++	WM.tick(sv3, 2.5)
++	var went: bool = WM.busy(WM.transports(sv3)) == 2
++	var total2: int = ceil - 20 + sv3.aboard()
++	_check("CEIL", held_ok and went and total1 <= ceil and total2 <= ceil,
++		"ceiling %d: at %d live + 6 aboard the next 6 %s (want WAIT), live+aboard %d; at %d live it %s (want GOES), live+aboard %d" % [ceil, ceil - 10, "WAITS" if held_ok else "WENT", total1, ceil - 20, "GOES" if went else "WAITS", total2])
++	_free(sv3)
++	# HOLD: under a governor hold the tanks only get the reserve slots left
++	var got: Array = []
++	for slots in [20, 24]:
++		var sv4 := _sv()
++		_live(10)
++		for x in sv4.bombers + sv4.beetles:
++			x.up = false
++		sv4.cap = int(rv.get("min_infantry", 20)) + slots * int(rv.get("infantry_per_heavy", 4))
++		sv4._frame_ms = [float(en.get("governor", {}).get("frame_ms_max", 14.0)) + 20.0]
++		sv4.clock = t0 + 1.0
++		sv4.cycle = 0
++		sv4._cycle(en)
++		got.append([sv4.bombers_busy(), sv4.beetles_busy(), WM.busy(WM.tanks(sv4))])
++		_free(sv4)
++	_check("HOLD", int(got[0][2]) == 2 and int(got[0][0]) + int(got[0][1]) == 18 and int(got[1][2]) == 2 and int(got[0][0]) + int(got[0][1]) + int(got[0][2]) <= 20 and int(got[1][0]) + int(got[1][1]) + int(got[1][2]) <= 24,
++		"20:00 under a hold, 20 slots: %d Dragonflies + %d Beetles + %d Bombardiers (want 9 + 9 + 2: the tanks' 0.2 share first); 24 slots: %d + %d + %d (want 2 Bombardiers)" % [got[0][0], got[0][1], got[0][2], got[1][0], got[1][1], got[1][2]])
++	print("WAVEMIX RESULT: %s (%d fails)%s" % ["PASS" if fails == 0 else "FAIL", fails, (" | RED %s" % ("OK (failed as it must)" if fails > 0 else "BROKEN (did not fail)")) if red else ""])
++	quit(0 if (fails == 0) != red else 1)
+diff --git a/tests/v70wavemix/row_lines.gd b/tests/v70wavemix/row_lines.gd
+new file mode 100644
+index 00000000..991aa86f
+--- /dev/null
++++ b/tests/v70wavemix/row_lines.gd
+@@ -0,0 +1,27 @@
++## V70 WAVEMIX PC frame row helper (test code only): tests/v67surv/probe_surv.gd --gate=peak samples here every frame and prints one line at the end:
++##   SURV-PEAK MIX: wavemix_v70 ON|OFF, peak Bombardiers out, Millipedes out, troops landed by Millipede, held launches, peak live soldiers (both teams),
++##   static memory MB start/peak/end, video memory MB peak, node count peak.
++## Read by tests/v70wavemix/PC_ROW_WAVEMIX.bat (ON then OFF, the same start step). Fiction: a video game.
++extends RefCounted
++
++const WM := preload("res://fps/v70/wavemix/wavemix.gd")
++static var _m := {}
++
++
++static func sample(sv) -> void:
++	if _m.is_empty():
++		_m = {"mem0": OS.get_static_memory_usage(), "mem_peak": 0, "vid_peak": 0, "nodes_peak": 0, "live_peak": 0, "tanks": 0, "trans": 0}
++	_m.mem_peak = maxi(int(_m.mem_peak), OS.get_static_memory_usage())
++	_m.vid_peak = maxi(int(_m.vid_peak), int(Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)))
++	_m.nodes_peak = maxi(int(_m.nodes_peak), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)))
++	_m.live_peak = maxi(int(_m.live_peak), int(load("res://fps/v70/survadmit/survadmit.gd").all_alive(sv)))
++	_m.tanks = maxi(int(_m.tanks), WM.busy(WM.tanks(sv)))
++	_m.trans = maxi(int(_m.trans), WM.busy(WM.transports(sv)))
++
++
++static func report(sv) -> void:
++	var s: Dictionary = WM.stats(sv) if sv.has_meta("wavemix_tanks") else {}
++	var mb := func(b) -> float: return float(b) / 1048576.0
++	print("SURV-PEAK MIX: wavemix_v70 %s; pools %d Bombardiers + %d Millipedes; peak out %d Bombardiers, %d Millipedes; Millipede troops landed %d, Millipede launches held by the admission (cap or ceiling) %d; peak live soldiers (both teams) %d; static memory MB start %.0f peak %.0f end %.0f; video memory MB peak %.0f; nodes peak %d" % [
++		"ON" if WM.on() else "OFF", WM.tanks(sv).size(), WM.transports(sv).size(), int(_m.get("tanks", 0)), int(_m.get("trans", 0)), int(s.get("troops_landed", 0)), int(s.get("transports_held", 0)),
++		int(_m.get("live_peak", 0)), mb.call(_m.get("mem0", 0)), mb.call(_m.get("mem_peak", 0)), mb.call(OS.get_static_memory_usage()), mb.call(_m.get("vid_peak", 0)), int(_m.get("nodes_peak", 0))])
+diff --git a/tests/v70wavemix/run.sh b/tests/v70wavemix/run.sh
+new file mode 100644
+index 00000000..27cd76fb
+--- /dev/null
++++ b/tests/v70wavemix/run.sh
+@@ -0,0 +1,6 @@
++#!/bin/sh
++# V70 WAVEMIX gauge + red. GODOT=<binary> sh tests/v70wavemix/run.sh   (exit 0 = gauge PASS and red FAIL)
++G=${GODOT:-godot}
++"$G" --headless --path . --script res://tests/v70wavemix/g_wavemix.gd || exit 1
++"$G" --headless --path . --script res://tests/v70wavemix/g_wavemix.gd -- off || exit 1
++echo "WAVEMIX run.sh: GREEN"

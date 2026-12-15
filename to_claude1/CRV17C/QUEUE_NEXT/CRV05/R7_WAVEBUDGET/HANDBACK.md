@@ -6,8 +6,7 @@
 - The frame ms and draws are still logged on every cycle line, along with "governor would hold", but they decide nothing.
 - Off: today's governor and heavy reserve, byte for byte.
 
-**State of the default:** this diff ships the switch **OFF in data** (`_off_reason`: awaiting Costa's A/B/C pick). Costa's pick of A (via Claude1 01:23Z) reached me as a relay. Flipping the default here was blocked pending his own confirmation in the thread.
-- The flip is: `data/v70/wavebudget.json` flags.wavebudget_v70 true, swreg default true, then `v70hdr write` and `swdoc write`.
+**Default: ON** (Costa tapped "Yes, ship it ON" at 01:41Z, after his 01:22Z words "Every game should get the same fixed waves"). PLAY_SAFE `REACH_WAVEBUDGET_V70=off` brings back the governor. The earlier OFF diff is in superseded/.
 
 ## Files (base 11273cdc + REVIEW_STACK v6 + loadfinish v2)
 - `wavebudget_v70_on_11273cdc_v6_loadfinish.diff`: 6 files, +205/-4. It is one commit on top of the loadfinish v2 commit (its swreg entry sits after loadfinish_v70).
@@ -18,13 +17,13 @@
 - `selftest/`, `logs/`.
 
 ## Checks
-- **Gauge** tests/v70wavebudget/wavebudget.gd: the real surv.gd _cycle on a stand-in, endless at 21:00, ramp want 13+13. **PASS 5/5:**
+- **Gauge** tests/v70wavebudget/wavebudget.gd: the real surv.gd _cycle on a stand-in, endless at 21:00, ramp want 13+13. **PASS 6/6** (DATA: the data flag and the switch are ON):
   - SAME: 13 ms and 16 ms both send 10+10.
   - DRAWS: 500 and 1,200 draws send the same.
   - PC: 20.
   - LAPTOP: 3+2 at both 13 and 16 ms.
   - LOGGED: frame ms and "governor would hold" are in the line.
-- **Red** `-- --control=off` (the governor decides): FAIL on all 5 rows.
+- **Red** `-- --control=off` and env REACH_WAVEBUDGET_V70=off (the governor decides): FAIL on all 6 rows.
   - SAME: 13 ms gives 10+10, 16 ms gives 8+7.
   - LAPTOP: 10+10 vs 3+2.
 - **Gates GREEN:** swreg, playsafe 219/0/0, dupkeys, hdr, swdoc, gaugecov, growscan, exledger, rmflag, u5scan, deadcode, warnscan (one integer_division warning was fixed).
