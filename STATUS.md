@@ -160,3 +160,4 @@
 08:17Z P1 v7d re-score 87/190 (+1 savehard); O1/J5/J7 not in v7d; 6 v7e findings (HIGH beacon 169.254/IPv6)
 08:18Z S6 stormspace_v70 + REBASE_40c89b29_SURV (I4/J8/M4/N7/Q3/S6, on_v7d delta)
 08:29Z JOLT71_PC, P6 soak6, R7 LAN safe pair, U7 exportmeta, U9 v7e audit, VEHHITAUTH, WEAK4 A1 tunebake/A2 stepphases/P3 tickloads
+08:30Z V7E_QUITSTALL byeonce_v70 ON (host quit 705 -> 404 ms, no peer-null errors)
