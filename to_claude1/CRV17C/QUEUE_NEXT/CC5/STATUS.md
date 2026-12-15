@@ -1,0 +1,1 @@
+CC5 2026-12-15T10:55:37Z DONE (prep). PC row PC_ROW_FRIEND_WIFI.md (W0-W7, ~25 min, G22 Block C after Y4). Read-only check FRIEND_NETCHECK.ps1: PSLINT GREEN; fixture (pwsh 7 Linux, stubbed cmdlets) clean = NETCHECK OK exit 0, red (Public + Block rule) = NETCHECK FAIL exit 2. Not run on Windows (PC row W0/W3 is its first real run).

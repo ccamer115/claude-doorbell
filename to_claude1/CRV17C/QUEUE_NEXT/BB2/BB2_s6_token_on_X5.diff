@@ -1,0 +1,25 @@
+diff --git a/tests/v70soak6/s6.sh b/tests/v70soak6/s6.sh
+index d6ef7409..03aeb326 100755
+--- a/tests/v70soak6/s6.sh
++++ b/tests/v70soak6/s6.sh
+@@ -37,7 +37,11 @@ if [ -n "${S6_LOWEND:-}" ]; then
+   echo 0 > /sys/fs/cgroup/memory/x5/memory.max_usage_in_bytes 2>/dev/null || true
+   [ "${S6_LOW_CPUS:-4}" != 0 ] && { echo 100000 > /sys/fs/cgroup/cpu/x5/cpu.cfs_period_us; echo $(( ${S6_LOW_CPUS:-4} * 100000 )) > /sys/fs/cgroup/cpu/x5/cpu.cfs_quota_us; }
+ fi
+-run() { local nm=$1; shift; ( low_in "$nm"; pin_in "$nm"; export "$@"; exec timeout $(( mins * 60 + 1800 )) "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> "$O/$nm.txt" & }
++# BB2: each player machine gets its own user:// (XDG_DATA_HOME), so its own heldtoken machine token (user://net_token_v70.txt). Before, every
++# cloud process shared one token: peerkey keyed all joiners' damage budgets and claim-replay records as ONE machine (cross-joiner "replayed
++# claim" refusals). J5a and J5b share one (the same machine rejoining). S6_SHARED_TOKEN=1 = the old shared dir (the harness red).
++mach_in() { [ "${S6_SHARED_TOKEN:-}" = 1 ] && return 0; local m="${1%[ab]}"; mkdir -p "$sd/xdg_$m"; export XDG_DATA_HOME="$sd/xdg_$m"; }
++run() { local nm=$1; shift; ( low_in "$nm"; pin_in "$nm"; mach_in "$nm"; export "$@"; exec timeout $(( mins * 60 + 1800 )) "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> "$O/$nm.txt" & }
+ note() { echo "S6SH $(date -u +%H:%M:%S) $*" | tee -a "$O/script.txt"; }
+ note "host start, $mins min fight"
+ run host PS_ROLE=host REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host PS_HOST_ROSTER=6 PS_FIGHT_S=$(( mins * 60 ))
+@@ -55,6 +59,7 @@ sleep 25; note "J5 rejoining"
+ run J5b PS_ROLE=B REACH_SETTINGS_DIR=$sd/j5 REACH_SAVES_ROOT_V53=$sd/j5s $J REACH_NET_NAME_V67=Friend5 PS_PLAN=rifle,strike,buy,grenade,rifle
+ for i in $(seq 1 $(( mins * 60 + 1200 ))); do grep -q "PSH SUM" "$O/host.txt" 2>/dev/null && break; sleep 1; done
+ note "host summary"; sleep 20
++note "machine tokens: $(for f in "$sd"/xdg_*/godot/app_userdata/*/net_token_v70.txt; do [ -f "$f" ] && printf '%s=%s ' "$(basename "$(dirname "$(dirname "$(dirname "$(dirname "$f")")")")")" "$(head -c 6 "$f")"; done)"
+ if [ -n "${S6_LOWEND:-}" ]; then note "x5 cgroup max_usage $(cat /sys/fs/cgroup/memory/x5/memory.max_usage_in_bytes) failcnt $(cat /sys/fs/cgroup/memory/x5/memory.failcnt) oom $(grep -h oom_kill /sys/fs/cgroup/memory/x5/memory.oom_control | tr '\n' ' ') throttled $(tr '\n' ' ' < /sys/fs/cgroup/cpu/x5/cpu.stat)"; fi
+ pkill -f "s6_$tag" 2>/dev/null; pkill -f "tests/v70pairsoak/ps_soak.gd" 2>/dev/null; sleep 2
+ python3 -I tests/v70soak6/s6_judge.py "$O"
