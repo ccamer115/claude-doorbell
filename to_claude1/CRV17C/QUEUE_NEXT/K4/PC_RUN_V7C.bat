@@ -20,7 +20,13 @@ set "SUM=%OUT%\SUMMARY.txt"
 echo PC_RUN_V7C %STAMP% godot=%GODOT% from=%FROM% > "%SUM%"
 
 rem ---- 0. DLL set check (crashtrail + I6 joinerai, CT1). Expected: NATIVESTAMP RESULT GREEN. RED = the swap was not done: the native rows below are void.
-where python >nul 2>nul && (python -I tools\v70\nativestamp\native_stamp.py check . > "%OUT%\00_nativestamp.txt" 2>&1 & echo 00 nativestamp exit %errorlevel% >> "%SUM%") || echo 00 nativestamp SKIPPED (no python) >> "%SUM%"
+set "NS_RC=SKIPPED (no python)"
+where python >nul 2>nul || goto :ns_done
+python -I tools\v70\nativestamp\native_stamp.py check . > "%OUT%\00_nativestamp.txt" 2>&1
+set NS_RC=%errorlevel%
+rem P4 (15 Dec): was one line with %errorlevel% inside ( ), expanded before python ran, so it always said exit 0
+:ns_done
+echo 00 nativestamp exit %NS_RC% >> "%SUM%"
 
 call :step 1  bgnodraw      "%K4%PC_ROW_BGNODRAW.bat"
 call :step 2  survceilfloor "%K4%PC_ROW_SURVCEILFLOOR.bat"
