@@ -110,3 +110,4 @@
 00:53Z CRV05: DEDUP+NEXT10, risk 10 replayctl_v70 (Q14R5/CRV05_10), risks 8+9 poolclamp+bombfx (CRV05_R8R9, 918b2739); F3 PC runners; F8 v70 gauge tier (6f40e218)
 00:57Z CRV05: R7_OPTIONS (Costa call), R6_LOADFINISH, C2_RISK4_RISK5, C2_NEXT10 (WIP folders)
 01:15Z CRV05: risks 1-3 (CRV05_R123: lanpick/survceil/rxkeep ON), risks 4-5 (C2_RISK4_RISK5), risk 6 loadfinish v2 (R6_LOADFINISH), hitfill PLAY_SAFE gap
+01:18Z G2 DONE: soldier cap 140 vs 200 PC row C20 in Q14R7/PCTIME

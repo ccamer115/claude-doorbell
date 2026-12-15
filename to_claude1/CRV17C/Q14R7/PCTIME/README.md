@@ -34,3 +34,17 @@ C19 runs the joiners on the same PC, so its result is an upper bound on what the
 
 ## PC needs
 Git Bash at `C:\Program Files\Git\bin\bash.exe` (or pass `-Bash`), `git` and `python` on PATH, and GODOT (or pass `-Godot`). SPLITS_AB refuses to start if brain/wave/motion have local changes.
+
+## C20 soldier ceiling 140 vs 200, 7 full squads (added 15 Dec ~01:40Z; dated PC row Tue 15 Dec 2026)
+Costa (via coordinator 01:03Z): the soldier cap can go to 200 if timing allows. survadmit_v70 total_max stays 140 until this passes.
+- Setup: `git apply CRV17C\Q14R7\PCTIME\soldiercap_row_tests_on_11273cdc_v6.diff`. This is a tests-only change: an AIBUDGET_UNSC_SQUADS knob in tests/v63/aibudget/aibudget.gd. Without it the script exits 2.
+- Command: `SOLDIERCAP_AB.bat -Godot <console exe> -Apply`.
+  - It runs AIBUDGET n=140 (84 Marines + 56 Amalgam) vs n=200 (84 + 116), with 21 Marine squads = 7 players x 12. 3 rounds ABAB.
+- Pass (exit 0) at n=200: frame_mean <= 8.33 ms (120 fps, the "200 NPCs ~120 fps" target) AND p95 <= 16.7 ms. -Apply then sets data/v70/survadmit.json total_max 140 -> 200; the laptop's 100 is unchanged.
+- Fail (exit 1): total_max stays 140. Incomplete (exit 3): a VOID/NORUN run, or the red control: the 200 arm's alive mean is not >= 170 and >= the 140 arm + 40.
+- Self-tested with a fake run.sh (selftest/fakebash_soldiercap.sh):
+  - PASS applied exactly one line (total_max);
+  - FAIL at 9.5 ms;
+  - INCOMPLETE when the arms hold the same count.
+- Not run for real in the cloud: the Kerel garrison places no squads without the PC's art.
+- AIBUDGET is the Kerel boarding fight, not the desert. It measures soldier cost (brains, bodies, shots), not the desert's terrain or vehicles. The survival host frame row (C2, D1) stays the desert check.
