@@ -1,0 +1,317 @@
+diff --git a/data/v70/linkrefuse.json b/data/v70/linkrefuse.json
+new file mode 100644
+index 00000000..3468127d
+--- /dev/null
++++ b/data/v70/linkrefuse.json
+@@ -0,0 +1,9 @@
++{
++ "_comment": "V70 LINKREFUSE (refill 20 J3, RESCORE_v7b fix 3, areas 11 + 18): the host answered a wrong-build or game-is-full HELLO with REFUSE and then kept the link, so each one held one of the two spare ENet slots (max players + 2) until the joiner gave up. A link that never sent HELLO held its slot for as long as ENet kept it alive, because it was on the 120 s load-time timeout and the keepalive pings reset that. On: both refusals close the link once the reliable REFUSE has gone out, and a link with no accepted HELLO within hello_deadline_ms is closed. Reader fps/v70/linkrefuse/linkrefuse.gd. Env REACH_LINKREFUSE_V70=on|off wins; off = as before. Fiction: a video game.",
++ "flags": {
++  "linkrefuse_v70": true
++ },
++ "values": {
++  "hello_deadline_ms": 15000
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c10f8a66..06b78004 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9781,6 +9781,19 @@
+     "fps/v70/joinhit/joinhit.gd",
+     "fps/v70/ff3mfix/ff3mfix.gd"
+    ]
++  },
++  "linkrefuse_v70": {
++   "owner": "Claude2 (refill 20 J3, RESCORE_v7b fix 3)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70linkrefuse/run.sh",
++   "red": "tests/v70linkrefuse/run.sh:7 | linkrefuse off (-- red) -> LR1 LR2 LR3 FAIL: wrong-build and game-full links keep their slot; a link with no HELLO is never closed.",
++   "expires": 73,
++   "files": [
++    "data/v70/linkrefuse.json",
++    "fps/v70/linkrefuse/linkrefuse.gd",
++    "fps/v67/net/session.gd"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index add7107f..8c0a8ce0 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -9,6 +9,7 @@ const L := preload("res://fps/v67/net/loader.gd")
+ const JoinCode := preload("res://fps/v67/net/joincode.gd")
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
+ const HeldToken := preload("res://fps/v70/heldtoken/heldtoken.gd")   # V70 HELDTOKEN (A3, Astra #6): the joiner's machine token in HELLO
++const LinkRefuse := preload("res://fps/v70/linkrefuse/linkrefuse.gd")   # J3 LINKREFUSE (linkrefuse_v70): refused / silent links are closed
+ const NetRed2 := preload("res://fps/v70/netred2/netred2.gd")   # W4 NETRED2: join rate, packet size / rate limits on the host
+ 
+ const PROTO := 2      # NET_V67 CORE (Claude1, 2 Dec): 2 = + 26 SHOT, 27 HIT (a proto-1 joiner is refused with the build message below)
+@@ -201,6 +202,7 @@ func pump() -> void:
+ 	_pumping = true
+ 	peer.poll()
+ 	_pump_packets()
++	LinkRefuse.sweep(self, now_ms())   # J3 LINKREFUSE: links with no HELLO past the deadline are closed (off: 0)
+ 	_pumping = false
+ 	if _stop_pending:
+ 		stop()
+@@ -279,6 +281,7 @@ func _on_peer_connected(id: int) -> void:
+ 	var pp := peer.get_peer(id)
+ 	if pp != null:
+ 		pp.throttle_configure(1000, 32, 0)
++		LinkRefuse.linked(self, id, now_ms())   # J3 LINKREFUSE (linkrefuse_v70): the HELLO deadline starts (off: none)
+ 		# NETSTALL folded ON 12 Dec (lan_13; CRV-05 held #2: the always-true stall_on() gate removed): every host load / first-draw stall was past ENet's own timeout
+ 		# NET_V67 CORE (netstall_v67, 2 Dec, laptop pair; Claude 2's ruling): only WHILE LOADING may a long frame not end the game. The peer's
+ 		# ENet timeout is widened to stall_min_ms / stall_max_ms at link-up and put back to ENet's own (5 s / 30 s) once that side is in play
+@@ -345,6 +348,7 @@ func narrow(id: int) -> void:
+ func _on_peer_disconnected(id: int) -> void:
+ 	wide.erase(id)
+ 	NetRed2.forget(id)
++	LinkRefuse.done(self, id)   # J3 LINKREFUSE
+ 	load("res://fps/v70/peerkey/peerkey.gd").forget_peer(id)   # J1 PEERKEY (peerkey_v70): the 5 per-peer forgets + budgets/replay on the peer id (off: nothing forgotten)
+ 	if role == "join":
+ 		if peer == null or _stop_pending:
+@@ -457,6 +461,7 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				var rb := buf(T_REFUSE)
+ 				rb.put_utf8_string("this build speaks net %d, the host %d: use the same build" % [proto, wire_proto()])   # V67 VEHNET: proto 3 while vehnet is on (a proto-2 build would draw vehicles that never move)
+ 				send(from, rb.data_array, CH_CTRL, true)
++				LinkRefuse.close_after_refuse(self, from, "proto")   # J3 LINKREFUSE (linkrefuse_v70): the slot is freed (off: the link stays)
+ 				return
+ 			if tok != "" and HeldToken.on() and load("res://fps/v70/tokenkick/tokenkick.gd").on():
+ 				_kick_stale_twin(from, tok, nm)   # CRV17C J9: the same machine back on a new link while its old, dead link is still on the 120 s load-time timeout
+@@ -480,6 +485,7 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				var rf := buf(T_REFUSE)
+ 				rf.put_utf8_string("game is full (%d/%d players)" % [roster.size(), cap])
+ 				send(from, rf.data_array, CH_CTRL, true)
++				LinkRefuse.close_after_refuse(self, from, "full")   # J3 LINKREFUSE: the slot is freed (off: the link stays)
+ 				return
+ 			if nm == "":
+ 				nm = "Player %d" % roster.size()
+@@ -488,6 +494,7 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			else:
+ 				nm = _unique_name(nm, from, tok)   # 12 Dec: two machines with the same name get "Name 2" (a rejoin under a free name still finds its body)
+ 			roster[from] = {"name": nm, "token": tok} if HeldToken.on() else {"name": nm}
++			LinkRefuse.done(self, from)   # J3 LINKREFUSE: HELLO accepted, no deadline
+ 			if nr2_new:
+ 				NetRed2.note_join(nr2_addr, now_ms())   # W4 joinrate_v70
+ 			var w := buf(T_WELCOME)
+diff --git a/fps/v70/linkrefuse/linkrefuse.gd b/fps/v70/linkrefuse/linkrefuse.gd
+new file mode 100644
+index 00000000..28a045ba
+--- /dev/null
++++ b/fps/v70/linkrefuse/linkrefuse.gd
+@@ -0,0 +1,97 @@
++## V70 LINKREFUSE (linkrefuse_v70; refill 20 J3 = RESCORE_v7b fix 3, areas 11 + 18). Fiction: a video game.
++## Cause: session T_HELLO answered a wrong-build HELLO ("this build speaks net N") and a full game ("game is full") with a reliable REFUSE and
++## returned, but kept the link (lanbind and joinrate refusals close theirs). The host opens max_players + 2 ENet slots, so two refused or idle
++## links filled the spares, and a later friend could not even reach the REFUSE. A link that linked and never said HELLO was held as long as
++## ENet kept it alive: the 120 s load-time timeout, which keepalive pings reset.
++## On: (1) those two refusals close the link after the REFUSE (peer_disconnect_later: the reliable packet goes first); (2) the host notes when
++## each link came up and closes any link not in the roster hello_deadline_ms (15 s) later; an accepted HELLO or a leave clears the note.
++## Not built (J3 part 3, "bind the picked adapter, not all"): see tests/v70linkrefuse/README (lanpick_v70's reason stands).
++## Off: as before. data/v70/linkrefuse.json flags.linkrefuse_v70 (default ON); env REACH_LINKREFUSE_V70=on|off wins (read on every call;
++## =off is the red and the PLAY_SAFE line).
++extends RefCounted
++
++const PATH := "res://data/v70/linkrefuse.json"
++const NAME := "linkrefuse_v70"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var deadline_ms := -1   ## gauges: a short deadline; -1 = data
++static var _d = null
++static var stats := {}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func value(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++static func count(k: String) -> void:
++	stats[k] = int(stats.get(k, 0)) + 1
++
++
++## Host, after a REFUSE that used to keep the link: close it once the REFUSE has gone out.
++static func close_after_refuse(s, from: int, why: String) -> void:
++	if not on() or s.peer == null:
++		return
++	var pp = s.peer.get_peer(from)
++	if pp != null:
++		pp.peer_disconnect_later()
++		count("closed_" + why)
++		s.say("NET host: peer %d closed after the refuse (%s)" % [from, why])
++
++
++## Host, _on_peer_connected: note when the link came up.
++static func linked(s, id: int, now_ms: int) -> void:
++	if on() and s.role == "host":
++		s.set_meta("linkrefuse_up", _up(s).merged({id: now_ms}, true))
++
++
++static func _up(s) -> Dictionary:
++	return s.get_meta("linkrefuse_up", {}) as Dictionary
++
++
++## Host, an accepted HELLO or a leave: the link needs no deadline any more.
++static func done(s, id: int) -> void:
++	if s.has_meta("linkrefuse_up"):
++		var u := _up(s)
++		u.erase(id)
++		s.set_meta("linkrefuse_up", u)
++
++
++## Host, every pump: close links that have not said HELLO within the deadline. Returns how many were closed.
++static func sweep(s, now_ms: int) -> int:
++	if not on() or s.role != "host" or s.peer == null or not s.has_meta("linkrefuse_up"):
++		return 0
++	var u := _up(s)
++	var n := 0
++	var limit := deadline_ms if deadline_ms > 0 else int(value("hello_deadline_ms", 15000))
++	for id in u.keys():
++		if (s.roster as Dictionary).has(id):
++			u.erase(id)
++			continue
++		if now_ms - int(u[id]) < limit:
++			continue
++		u.erase(id)
++		var pp = s.peer.get_peer(int(id))
++		if pp != null:
++			pp.peer_disconnect()
++		n += 1
++		count("hello_deadline")
++		s.say("NET host: peer %d sent no HELLO in %d ms: link closed" % [int(id), limit])
++	s.set_meta("linkrefuse_up", u)
++	return n
+diff --git a/tests/v70linkrefuse/g_linkrefuse.gd b/tests/v70linkrefuse/g_linkrefuse.gd
+new file mode 100644
+index 00000000..f6c92201
+--- /dev/null
++++ b/tests/v70linkrefuse/g_linkrefuse.gd
+@@ -0,0 +1,92 @@
++## V70 LINKREFUSE gauge (linkrefuse_v70, refill 20 J3): the REAL session.gd host on 127.0.0.1 with raw ENet clients (one process, REACH_NET_MAX_PLAYERS=2:
++## the host + one friend). Rows: LR1 a wrong-build HELLO is refused AND its link closed, LR2 a HELLO to a full game is refused AND its link
++## closed, LR3 a link that never says HELLO is closed after the deadline (1.5 s here, 15 s in data), LR4 the accepted friend is still linked
++## after all that, LR5 the wiring in session.gd. Arg "-- red" forces linkrefuse off: LR1 LR2 LR3 must FAIL. Exit 0 GREEN, 1 RED.
++## Fiction: a video game.
++extends SceneTree
++const LR := preload("res://fps/v70/linkrefuse/linkrefuse.gd")
++var bad := 0
++
++
++func _row(id: String, ok: bool, what: String) -> void:
++	print("LRROW %s %s %s" % [id, "ok  " if ok else "FAIL", what])
++	if not ok:
++		bad += 1
++
++
++func _client(port: int) -> ENetMultiplayerPeer:
++	var c := ENetMultiplayerPeer.new()
++	c.create_client("127.0.0.1", port, 3)
++	return c
++
++
++func _hello(c: ENetMultiplayerPeer, proto: int, nm: String) -> void:
++	var b := StreamPeerBuffer.new()
++	b.put_u8(1)
++	b.put_u16(proto)
++	b.put_utf8_string(nm)
++	c.set_target_peer(1)
++	c.transfer_channel = 0
++	c.transfer_mode = MultiplayerPeer.TRANSFER_MODE_RELIABLE
++	c.put_packet(b.data_array)
++
++
++func _settle(s, cs: Array, ms: int) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < ms:
++		for c in cs:
++			c.poll()
++		s.pump()
++		await process_frame
++
++
++func _gone(c: ENetMultiplayerPeer) -> bool:
++	return c.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var red := "red" in OS.get_cmdline_user_args()
++	LR.override = 0 if red else 1
++	LR.deadline_ms = 1500
++	OS.set_environment("REACH_NET_MAX_PLAYERS", "2")
++	OS.set_environment("REACH_HELDTOKEN_V70", "off")
++	var port := 25400 + (randi() % 300)
++	var s = load("res://fps/v67/net/session.gd").new()
++	root.add_child(s)
++	s.process_mode = Node.PROCESS_MODE_DISABLED
++	if not s.start_host(port):
++		_row("LR0", false, "host could not open port %d" % port)
++		quit(1)
++		return
++	# the friend fills the game
++	var f := _client(port)
++	await _settle(s, [f], 800)
++	_hello(f, s.wire_proto(), "Friend")
++	await _settle(s, [f], 800)
++	var friends: int = s.roster.size() - 1
++	# LR1 wrong build
++	var a := _client(port)
++	await _settle(s, [f, a], 800)
++	_hello(a, s.wire_proto() + 7, "OldBuild")
++	await _settle(s, [f, a], 2500)
++	_row("LR1", _gone(a), "wrong-build HELLO: link %s (want closed)" % ("closed" if _gone(a) else "still open"))
++	# LR2 full
++	var b := _client(port)
++	await _settle(s, [f, b], 800)
++	_hello(b, s.wire_proto(), "Late")
++	await _settle(s, [f, b], 2500)
++	_row("LR2", friends == 1 and _gone(b), "game full (%d friend in): link %s (want closed)" % [friends, "closed" if _gone(b) else "still open"])
++	# LR3 silent
++	var c := _client(port)
++	await _settle(s, [f, c], 4000)
++	_row("LR3", _gone(c), "no HELLO for 4 s (deadline 1.5 s): link %s (want closed)" % ("closed" if _gone(c) else "still open"))
++	_row("LR4", not _gone(f) and s.roster.size() == 2, "the friend: %s, roster %d (want linked, 2)" % ["linked" if not _gone(f) else "dropped", s.roster.size()])
++	var src := FileAccess.get_file_as_string("res://fps/v67/net/session.gd")
++	var n := src.count("LinkRefuse.")
++	_row("LR5", n == 6, "session.gd LinkRefuse hooks %d (want 6)" % n)
++	print("LINKREFUSE %s bad=%d mode=%s stats=%s" % ["PASS" if bad == 0 else "FAIL", bad, "red" if red else "on", LR.stats])
++	quit(0 if bad == 0 else 1)
+diff --git a/tests/v70linkrefuse/run.sh b/tests/v70linkrefuse/run.sh
+new file mode 100755
+index 00000000..10b56296
+--- /dev/null
++++ b/tests/v70linkrefuse/run.sh
+@@ -0,0 +1,11 @@
++#!/usr/bin/env bash
++# V70 LINKREFUSE gauge: ON must PASS; the red must FAIL. Usage: GODOT=godot tests/v70linkrefuse/run.sh
++set -u
++cd "$(dirname "$0")/../.."
++G=${GODOT:-godot}
++"$G" --headless --path . -s res://tests/v70linkrefuse/g_linkrefuse.gd 2>&1 | grep -e '^LRROW' -e '^LINKREFUSE'; on=${PIPESTATUS[0]}
++out=$("$G" --headless --path . -s res://tests/v70linkrefuse/g_linkrefuse.gd -- red 2>&1 | grep -e '^LRROW' -e '^LINKREFUSE')
++echo "$out" | sed 's/^/RED /'
++echo "$out" | grep -q '^LINKREFUSE FAIL' && redfail=1 || redfail=0
++[ "$on" = 0 ] && [ "$redfail" = 1 ] && { echo "LINKREFUSE GAUGE GREEN"; exit 0; }   # TESTSKIP-OK: exit 0 only when the on run passed and the red failed (the FAIL text above is the red arm)
++echo "LINKREFUSE GAUGE RED (on rc $on, red failed $redfail)"; exit 1

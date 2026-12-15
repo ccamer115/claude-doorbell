@@ -1,0 +1,42 @@
+--- a/tests/v70proxyrig/pr_pair.gd	2026-12-15 04:54:54.926438771 +0000
++++ b/tests/v70proxyrig/pr_pair.gd	2026-12-15 04:54:54.927801837 +0000
+@@ -6,6 +6,8 @@
+ ##   PR-FARHEAD  F, now far and standing: his head box is at head height by headclaim_v70's own rule (box y >= feet + head_pos up - 0.3 m).
+ ##   PR-FARMOVE  F after his 12 m walk: the head box is over his body (<= 0.6 m sideways), not where he was.
+ ##   PR-HM       F far: the claim's drawn host ms (netclock) was refreshed in the last 0.5 s (the crowd shows the newest snapshot).
++## PR-FARHEAD needs soldier art with a real head height: if N's drawn Head part sits under ART_HEAD_MIN over his feet (a stand-in glb such as Z1
++## ph_glb.py's, all parts siblings, the Head 0.2 m up) it prints SKIP (rig-limited; the .sh exits 3), because headclaim's 2.4 m line can't hold there.
+ ## Red: REACH_PROXYRIG_V70=off on both: PR-FARHEAD and PR-HM FAIL (PR-NEAR and PR-FARMOVE pass both ways: the frozen box rides the body).
+ ## Launch: tests/v70proxyrig/pr_pair.sh <label> <port> [KEY=VAL]. Fiction: a video game. Test code only.
+ const L := preload("res://fps/v67/net/loader.gd")
+@@ -56,6 +58,8 @@
+ 	if demo.get("paused"):
+ 		demo.set_paused(false)
+ 
++const ART_HEAD_MIN := 0.9   ## m: a drawn head lower than this over the feet = stand-in art, PR-FARHEAD is SKIP (rig-limited), not judged
++
+ func _row(name: String, ok: bool, txt: String) -> void:
+ 	print("PRPAIR %s %s: %s" % [name, "PASS" if ok else "FAIL", txt])
+ 
+@@ -162,6 +166,9 @@
+ 	await process_frame
+ 	var dn := hb_n.global_position.distance_to(dh.global_transform * hb_n.transform.origin) if hb_n != null and dh != null else INF
+ 	var cam := demo.get_viewport().get_camera_3d()
++	var nhead = (n.parts as Dictionary).get("Head") if n.get("parts") is Dictionary else null
++	var art_head: float = ((nhead as Node3D).global_position.y - n.global_position.y) if nhead is Node3D else -1.0   # N's DRAWN head over his feet: a real body ~1.4-1.8 m
++	print("PRPAIR joiner: N's drawn head part is %.2f m over his feet (crouch %.2f)" % [art_head, float(n.crouch)])
+ 	_row("PR-NEAR", dn <= 0.05, "N %.0f m from my camera, model drawn %s: head box %.3f m from its place on his drawn part (rig %s)" % [cam.global_position.distance_to(n.global_position), str(n.model.visible), dn, str(n.get("hitrig_v63") != null)])
+ 	if (await _wait_line("#pr far", 60.0)) == "":
+ 		return
+@@ -172,7 +179,10 @@
+ 	var up: float = (f.head_pos() as Vector3).y - feet.y
+ 	var need: float = feet.y + up - 0.3
+ 	var ok := hb != null and hb.global_position.y >= need
+-	_row("PR-FARHEAD", ok, "F %.0f m from my camera (crowd took him: model visible %s), crouch now %.2f: head box y %.2f vs headclaim's line %.2f (feet %.2f + %.2f - 0.3)" % [cam.global_position.distance_to(feet), str(f.model.visible), float(f.crouch), hb.global_position.y if hb != null else -1.0, need, feet.y, up])
++	if art_head < ART_HEAD_MIN:   # a stand-in soldier glb (e.g. Z1 ph_glb.py: every part a sibling 0.1 m apart, the Head 0.2 m up) draws no real head height
++		print("PRPAIR PR-FARHEAD SKIP: rig-limited: this tree's soldier art draws N's head %.2f m over his feet (< %.1f m: a stand-in glb), so headclaim's real-body line can't be judged; F's head box y %.2f vs line %.2f" % [art_head, ART_HEAD_MIN, hb.global_position.y if hb != null else -1.0, need])
++	else:
++		_row("PR-FARHEAD", ok, "F %.0f m from my camera (crowd took him: model visible %s), crouch now %.2f: head box y %.2f vs headclaim's line %.2f (feet %.2f + %.2f - 0.3)" % [cam.global_position.distance_to(feet), str(f.model.visible), float(f.crouch), hb.global_position.y if hb != null else -1.0, need, feet.y, up])
+ 	var m = f.motion
+ 	var age: float = float(m.now_s()) - float(m._drawn_at)
+ 	_row("PR-HM", age <= 0.5, "F far: the claim's drawn host ms was set %.2f s ago (hm %.0f)" % [age, float(m._drawn_hms)])

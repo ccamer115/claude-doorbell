@@ -1,0 +1,369 @@
+diff --git a/data/v70/peerkey.json b/data/v70/peerkey.json
+new file mode 100644
+index 00000000..03edb45a
+--- /dev/null
++++ b/data/v70/peerkey.json
+@@ -0,0 +1,9 @@
++{
++ "_comment": "V70 PEERKEY (refill 20 J1, RESCORE_v7b fix 1, areas 9 + 18): the host's per-joiner limits forgot nothing and were keyed by the ENet peer id. The five forget() calls (netauth2, hitbudget, inputflood, chatrate, joinhit) had no caller, so state grew with every join and leave. A joiner that dropped and rejoined got a fresh peer id, which meant a full damage budget and an empty replay record. On: a leaving peer's link state is forgotten; damage budgets (hitbudget, smallbudget, blastbudget, joinhit, netauth2 vhit/vboom) and the claim replay record are keyed to the machine token from HELLO (heldtoken_v70), so a rejoin keeps them. At most token_cap tokens are kept; the oldest are forgotten first. Reader fps/v70/peerkey/peerkey.gd. Env REACH_PEERKEY_V70=on|off wins; off = as before. Fiction: a video game.",
++ "flags": {
++  "peerkey_v70": true
++ },
++ "values": {
++  "token_cap": 64
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 694c5518..c10f8a66 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9763,6 +9763,24 @@
+     "fps/v70/deathsync/deathsync.gd",
+     "fps/v67/net/world.gd"
+    ]
++  },
++  "peerkey_v70": {
++   "owner": "Claude2 (refill 20 J1, RESCORE_v7b fix 1)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70peerkey/run.sh",
++   "red": "tests/v70peerkey/run.sh:7 | peerkey off (-- red) -> PK1 PK2 PK3 PK4 PK7 FAIL: a rejoin gets a full damage bank and an empty replay record; a leave forgets nothing.",
++   "expires": 73,
++   "files": [
++    "data/v70/peerkey.json",
++    "fps/v70/peerkey/peerkey.gd",
++    "fps/v67/net/session.gd",
++    "fps/v67/net/world.gd",
++    "fps/v68/survnet/survnet.gd",
++    "fps/v67/vehnet/vehnet.gd",
++    "fps/v70/joinhit/joinhit.gd",
++    "fps/v70/ff3mfix/ff3mfix.gd"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index c313af09..add7107f 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -345,6 +345,7 @@ func narrow(id: int) -> void:
+ func _on_peer_disconnected(id: int) -> void:
+ 	wide.erase(id)
+ 	NetRed2.forget(id)
++	load("res://fps/v70/peerkey/peerkey.gd").forget_peer(id)   # J1 PEERKEY (peerkey_v70): the 5 per-peer forgets + budgets/replay on the peer id (off: nothing forgotten)
+ 	if role == "join":
+ 		if peer == null or _stop_pending:
+ 			return
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 86d17586..a7e444d7 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -1537,7 +1537,7 @@ func _host_hit(from: int, sb) -> void:
+ 		part = load("res://fps/v70/headclaim/headclaim.gd").part(part, c.e, victim, _host_pos_at(int(c.nid), float(c.ms)))   # B10 headclaim_v70: "head" only when the hit point is at the victim's head height (off: the part as sent)
+ 		var hdmg: float = minf(float(c.dmg), load("res://fps/v70/joinhit/joinhit.gd").cap_of(c)) if jh else minf(float(c.dmg), float(DamageF6.claim_row(String(c.gun)).dmg_max))   # MON_2 joinhit_v70: its own per-kind caps (off: 6f's per-gun cap)
+ 		if not jh:
+-			hdmg = load("res://fps/v70/hitbudget/hitbudget.gd").pay(from, hdmg, now_ms())   # CRV17C EE1 (hitbudget_v70): a per-joiner damage bucket on the rifle path (off: as claimed). Q8 rebase on 3b73c817: joinhit claims (shell splash, craft/door rounds) keep joinhit's own per-kind buckets instead
++			hdmg = load("res://fps/v70/hitbudget/hitbudget.gd").pay(load("res://fps/v70/peerkey/peerkey.gd").bid(from), hdmg, now_ms())   # CRV17C EE1 (hitbudget_v70): a per-joiner damage bucket on the rifle path (off: as claimed). Q8 rebase on 3b73c817: joinhit claims (shell splash, craft/door rounds) keep joinhit's own per-kind buckets instead
+ 		if hdmg > 0.0:
+ 			load("res://fps/v70/killcredit/killcredit.gd").as_joiner(from, func(): victim.take_damage(hdmg, part, (r.body as Node3D).global_position, -2000 - int(r.net_id), "net_" + String(c.gun)))   # CRV17C killcredit_v70: the kill pays the joiner's seat net:<peer> (off: as 6f-3 alone)   # Step 6f-3 (RG5-10): credit and aggro to the joiner who fired (-2000 - net id), not the host player (-1000)
+ 		var d = game.get("soldiers")
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index 089d8284..f6f087c7 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -1555,7 +1555,7 @@ func _host_hit(from: int, b: StreamPeerBuffer) -> void:
+ 		claims_refused += 1
+ 		print("VEHNET host: refused a round claim from %d: %s" % [from, why])
+ 		return
+-	var vpay: float = preload("res://fps/v70/netauth2/netauth2.gd").vhit_pay(from, minf(raw, float(val("claim_raw_max", 200.0))), now_ms())   # U3 vhitbudget_v70: a per-joiner raw bucket (off: as claimed, capped 200)
++	var vpay: float = preload("res://fps/v70/netauth2/netauth2.gd").vhit_pay(load("res://fps/v70/peerkey/peerkey.gd").bid(from), minf(raw, float(val("claim_raw_max", 200.0))), now_ms())   # U3 vhitbudget_v70: a per-joiner raw bucket (off: as claimed, capped 200)
+ 	if vpay <= 0.0:
+ 		claims_refused += 1
+ 		return
+@@ -1595,7 +1595,7 @@ func _host_boom(from: int, b: StreamPeerBuffer) -> void:
+ 	radius = minf(radius, float(val("boom_radius_max", 15.0)))
+ 	dmg = minf(dmg, float(val("boom_dmg_max", 600.0)))
+ 	edge = clampf(edge, 0.0, 1.0)
+-	dmg = preload("res://fps/v70/netauth2/netauth2.gd").vboom_pay(from, dmg, now_ms())   # U3 vboombudget_v70: a per-joiner burst damage bucket (off: as claimed, capped 600)
++	dmg = preload("res://fps/v70/netauth2/netauth2.gd").vboom_pay(load("res://fps/v70/peerkey/peerkey.gd").bid(from), dmg, now_ms())   # U3 vboombudget_v70: a per-joiner burst damage bucket (off: as claimed, capped 600)
+ 	if dmg <= 0.0:
+ 		claims_refused += 1
+ 		return
+diff --git a/fps/v68/survnet/survnet.gd b/fps/v68/survnet/survnet.gd
+index fea463b8..088ca47a 100644
+--- a/fps/v68/survnet/survnet.gd
++++ b/fps/v68/survnet/survnet.gd
+@@ -1304,8 +1304,8 @@ func _host_airhit(from: int, b: StreamPeerBuffer) -> void:
+ 	if cls == "heavy":   # L8 review: only the railgun's class lifts to the Cobra seat's 450 (it reaches a craft as a shell, "heavy"); small/blast/... keep E2's cap
+ 		cap = float(preload("res://fps/combat/damage.gd").seat_caps(from, 0.0, cap).raw_max)
+ 	var pay := minf(raw, cap)   # Step 6f-7b (RG5-9): a Cobra seat's railgun keeps its 450; L8: the default is CRV17C E2's class cap. Merge of EE1 x 6f (as MONDAYSTACK2)
+-	pay = load("res://fps/v70/blastbudget/blastbudget.gd").pay(from, cls, pay, now_ms())   # CRV17C EE1 (blastbudget_v70): blast/missile/plasma claims from per-joiner buckets (off: as claimed)
+-	pay = load("res://fps/v70/smallbudget/smallbudget.gd").pay(from, cls, pay, now_ms())   # CRV17C EE1 (smallbudget_v70): small/medium claims from a per-joiner damage bucket (off: as claimed)
++	pay = load("res://fps/v70/blastbudget/blastbudget.gd").pay(load("res://fps/v70/peerkey/peerkey.gd").bid(from), cls, pay, now_ms())   # CRV17C EE1 (blastbudget_v70): blast/missile/plasma claims from per-joiner buckets (off: as claimed)
++	pay = load("res://fps/v70/smallbudget/smallbudget.gd").pay(load("res://fps/v70/peerkey/peerkey.gd").bid(from), cls, pay, now_ms())   # CRV17C EE1 (smallbudget_v70): small/medium claims from a per-joiner damage bucket (off: as claimed)
+ 	if pay <= 0.0:
+ 		stats["airhit_budget_zero"] = int(stats.get("airhit_budget_zero", 0)) + 1
+ 		return
+diff --git a/fps/v70/ff3mfix/ff3mfix.gd b/fps/v70/ff3mfix/ff3mfix.gd
+index 0c5382a1..93bbfbb4 100644
+--- a/fps/v70/ff3mfix/ff3mfix.gd
++++ b/fps/v70/ff3mfix/ff3mfix.gd
+@@ -17,6 +17,7 @@ extends RefCounted
+ const PATH := "res://data/v70/ff3mfix.json"
+ static var _d = null
+ static var recent := {}      ## host: peer -> {"v", "role", "ms"} the seat it left last (vehnet _release / _unride)
++static var seen_by := {}     ## J1 PEERKEY (peerkey_v70): host: budget id -> the replay record {seq|ms: true}
+ static var stats := {"recent_pilot": 0, "replay": 0, "rejoin_points": 0, "carry_by_name": 0, "carry_refused_token": 0, "carry_marines": 0}
+ static var left := {}        ## host: player name -> {"pid", "token", "ms"}: who left, for carry_by_name
+ 
+@@ -67,8 +68,15 @@ static func replay(r: Dictionary, c: Dictionary) -> String:
+ 	if not on():
+ 		return ""
+ 	var key := "%d|%d" % [int(c.seq), int(c.ms)]
++	var PK = load("res://fps/v70/peerkey/peerkey.gd")
+ 	var seen = r.get("ff3m_seen")
+-	if not (seen is Dictionary):
++	if PK.on() and c.has("peer"):   # J1 PEERKEY (peerkey_v70): the record follows the machine token across a rejoin (off: on the link's record)
++		var b: int = PK.bid(int(c.peer))
++		seen = seen_by.get(b)
++		if not (seen is Dictionary):
++			seen = {}
++			seen_by[b] = seen
++	elif not (seen is Dictionary):
+ 		seen = {}
+ 		r["ff3m_seen"] = seen
+ 	if (seen as Dictionary).has(key):
+diff --git a/fps/v70/joinhit/joinhit.gd b/fps/v70/joinhit/joinhit.gd
+index 9f3a26d4..f5eeb959 100644
+--- a/fps/v70/joinhit/joinhit.gd
++++ b/fps/v70/joinhit/joinhit.gd
+@@ -263,7 +263,7 @@ static func _check_victim(k: Dictionary, o: Vector3, e: Vector3, tg: Vector3, dm
+ ## check() step 3: rate. Blasts by burst (claims sharing a burst point within same_burst_ms are one burst, victims_max at most), craft rounds one each.
+ ## "" = accepted (and counted), else why it is refused.
+ static func _check_rate(c: Dictionary, k: Dictionary, o: Vector3, from: int, now: int) -> String:
+-	var bk := "%d|%s" % [from, String(k._id)]
++	var bk := "%d|%s" % [load("res://fps/v70/peerkey/peerkey.gd").bid(from), String(k._id)]   # J1 PEERKEY: the machine's buckets (off: the peer id)
+ 	if int(k.get("blast", 0)) == 1:
+ 		var key := str(o.snapped(Vector3.ONE * BURST_SNAP_M))
+ 		var ob = _burst.get(bk)
+diff --git a/fps/v70/peerkey/peerkey.gd b/fps/v70/peerkey/peerkey.gd
+new file mode 100644
+index 00000000..55d6aa21
+--- /dev/null
++++ b/fps/v70/peerkey/peerkey.gd
+@@ -0,0 +1,105 @@
++## V70 PEERKEY (peerkey_v70; refill 20 J1 = RESCORE_v7b fix 1, areas 9 + 18). Fiction: a video game.
++## Cause: (1) netauth2 / hitbudget / inputflood / chatrate / joinhit each have a forget(peer), and nothing called them. session._on_peer_disconnected
++## called only NetRed2.forget, so the host kept every departed peer's buckets, hellos and bursts, and the state grew with peer churn. (2) Every
++## per-joiner damage budget and the claim replay record (ff3mfix: the joiner's own seq|ms) were keyed by the ENet peer id, and a rejoin gets a
++## new peer id: drop, rejoin, and you have a full damage bank and an empty replay record.
++## On: (1) session calls forget_peer(id) on every leave: the five forgets plus smallbudget / blastbudget / the replay record, for the peer-id keys;
++## (2) bid(from) = the joiner's BUDGET id: a negative id per machine token (heldtoken_v70's HELLO token, the host's roster), the peer id when
++## there is no token. Damage budgets and the replay record use it, so they outlive the link and come back with the same machine. No more than
++## token_cap (64) tokens are kept; past that the oldest token's budgets are forgotten.
++## Off: as before (bid = peer id, nothing forgotten). data/v70/peerkey.json flags.peerkey_v70 (default ON); env REACH_PEERKEY_V70=on|off wins
++## (read on every call; =off is the red and the PLAY_SAFE line).
++extends RefCounted
++
++const PATH := "res://data/v70/peerkey.json"
++const NAME := "peerkey_v70"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _d = null
++static var stats := {}
++static var _tok := {}        ## token -> budget id (negative)
++static var _order: Array = []  ## tokens, oldest first
++static var _next := 0
++static var session_ref = null   ## gauges: a stub session; null = boot.session
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func value(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++static func count(k: String) -> void:
++	stats[k] = int(stats.get(k, 0)) + 1
++
++
++static func _session():
++	if session_ref != null:
++		return session_ref
++	return load("res://fps/v67/net/boot.gd").session
++
++
++## Host: the budget id for joiner `from`: a negative id per machine token, else the peer id (off: the peer id).
++static func bid(from: int) -> int:
++	if not on():
++		return from
++	var s = _session()
++	if s == null or String(s.get("role")) != "host":
++		return from
++	var row = (s.roster as Dictionary).get(from)
++	var tok: String = String(row.get("token", "")) if row is Dictionary else ""
++	if tok == "":
++		return from
++	if _tok.has(tok):
++		return int(_tok[tok])
++	_next += 1
++	_tok[tok] = -_next
++	_order.append(tok)
++	while _order.size() > int(value("token_cap", 64)):
++		var old: String = _order.pop_front()
++		var ob := int(_tok[old])
++		_tok.erase(old)
++		_forget(ob)
++		count("evicted")
++	count("tokens")
++	return int(_tok[tok])
++
++
++static func _forget(k: int) -> void:
++	load("res://fps/v70/netauth2/netauth2.gd").forget(k)
++	load("res://fps/v70/hitbudget/hitbudget.gd").forget(k)
++	load("res://fps/v70/inputflood/inputflood.gd").forget(k)
++	load("res://fps/v70/chatrate/chatrate.gd").forget(k)
++	load("res://fps/v70/joinhit/joinhit.gd").forget(k)
++	_erase_prefix(load("res://fps/v70/blastbudget/blastbudget.gd")._b, "%d|" % k)
++	(load("res://fps/v70/smallbudget/smallbudget.gd")._b as Dictionary).erase(str(k))
++	(load("res://fps/v70/ff3mfix/ff3mfix.gd").seen_by as Dictionary).erase(k)
++
++
++static func _erase_prefix(d: Dictionary, p: String) -> void:
++	for key in d.keys():
++		if String(key).begins_with(p):
++			d.erase(key)
++
++
++## Host, session._on_peer_disconnected: forget the link's own state (peer-id keys). Token-keyed budgets stay for the machine's return.
++static func forget_peer(id: int) -> void:
++	if not on():
++		return
++	_forget(id)
++	count("forgot")
+diff --git a/tests/v70peerkey/g_peerkey.gd b/tests/v70peerkey/g_peerkey.gd
+new file mode 100644
+index 00000000..25dc1ca8
+--- /dev/null
++++ b/tests/v70peerkey/g_peerkey.gd
+@@ -0,0 +1,87 @@
++## V70 PEERKEY gauge (peerkey_v70, refill 20 J1): the real budget / replay / forget modules with a stub host session (roster with tokens).
++## Rows: PK1 two peer ids from one machine token share one budget id, PK2 a drained rifle damage bank stays drained across a rejoin (new
++## peer id, same token), PK3 a claim replayed after a rejoin is refused, PK4 a leave forgets the link state (inputflood, chatrate, netauth2
++## hello, joinhit buckets on the peer id), PK5 another machine has its own budget, PK6 no token = the peer id (as before), PK7 at most
++## token_cap tokens, PK8 the wiring (session forget, 6 budget call sites, ff3mfix replay).
++## Arg "-- red" forces peerkey off: PK1 PK2 PK3 PK4 PK7 must FAIL. Exit 0 GREEN, 1 RED. Fiction: a video game.
++extends SceneTree
++const PK := preload("res://fps/v70/peerkey/peerkey.gd")
++var fails := 0
++
++
++func _row(id: String, ok: bool, what: String) -> void:
++	print("PKROW %s %s %s" % [id, "ok  " if ok else "FAIL", what])
++	if not ok:
++		fails += 1
++
++
++func _initialize() -> void:
++	var red := "red" in OS.get_cmdline_user_args()
++	PK.override = 0 if red else 1
++	var g := GDScript.new()
++	g.source_code = "extends RefCounted\nvar role := \"host\"\nvar roster := {}\n"
++	g.reload()
++	var s = g.new()
++	PK.session_ref = s
++	s.roster[5] = {"name": "Ana", "token": "TOKEN-A"}
++	var b5 := PK.bid(5)
++	s.roster.erase(5)
++	s.roster[9] = {"name": "Ana", "token": "TOKEN-A"}
++	var b9 := PK.bid(9)
++	_row("PK1", b5 == b9 and b5 < 0, "peer 5 and peer 9, same token: budget ids %d / %d (want equal, negative)" % [b5, b9])
++	# PK2: drain the rifle damage bank as peer 5, leave, rejoin as peer 9
++	var HB = load("res://fps/v70/hitbudget/hitbudget.gd")
++	var t := 100000
++	s.roster.erase(9)
++	s.roster[5] = {"name": "Ana", "token": "TOKEN-A"}
++	var paid := 0.0
++	for i in 20:
++		paid += HB.pay(PK.bid(5), 100.0, t)
++	PK.forget_peer(5)
++	s.roster.erase(5)
++	s.roster[9] = {"name": "Ana", "token": "TOKEN-A"}
++	var after: float = HB.pay(PK.bid(9), 100.0, t + 100)
++	_row("PK2", HB.on() and after < 100.0, "drained bank (%.0f paid of 2000), rejoin 0.1 s later as a new peer: pays %.0f of 100 (want < 100)" % [paid, after])
++	# PK3: the same claim after a rejoin
++	var FF = load("res://fps/v70/ff3mfix/ff3mfix.gd")
++	var claim := {"seq": 77, "ms": 123456.0, "peer": 5}
++	s.roster[5] = {"name": "Ana", "token": "TOKEN-A"}
++	var w1: String = FF.replay({}, claim)
++	PK.forget_peer(5)
++	var claim2 := claim.duplicate()
++	claim2.peer = 9
++	var w2: String = FF.replay({}, claim2)
++	_row("PK3", FF.on() and w1 == "" and w2 == "replayed claim", "claim as peer 5 '%s', same claim after rejoin as peer 9 '%s' (want '' then 'replayed claim')" % [w1, w2])
++	# PK4: a leave forgets the link's own state
++	var IF = load("res://fps/v70/inputflood/inputflood.gd")
++	var CR = load("res://fps/v70/chatrate/chatrate.gd")
++	var NA = load("res://fps/v70/netauth2/netauth2.gd")
++	var JH = load("res://fps/v70/joinhit/joinhit.gd")
++	IF._b["31"] = [1.0, t]
++	CR._b["31"] = [1.0, t]
++	NA._hello[31] = t
++	JH._b["31|frag"] = [1.0, t]
++	PK.forget_peer(31)
++	var left: int = int(IF._b.has("31")) + int(CR._b.has("31")) + int(NA._hello.has(31)) + int(JH._b.has("31|frag"))
++	_row("PK4", left == 0, "peer 31 left: %d of 4 link states still held (want 0)" % left)
++	# PK5 / PK6
++	s.roster[11] = {"name": "Bo", "token": "TOKEN-B"}
++	s.roster[12] = {"name": "Cy"}
++	_row("PK5", PK.bid(11) != PK.bid(9), "another machine: budget id %d vs %d (want different)" % [PK.bid(11), PK.bid(9)])
++	_row("PK6", PK.bid(12) == 12, "no token: budget id %d (want the peer id 12)" % PK.bid(12))
++	# PK7 cap
++	for i in 80:
++		s.roster[1000 + i] = {"name": "x", "token": "T%d" % i}
++		PK.bid(1000 + i)
++	_row("PK7", PK._tok.size() <= int(PK.value("token_cap", 64)) and PK._tok.size() > 0, "80 more machines: %d tokens kept (want <= %d)" % [PK._tok.size(), int(PK.value("token_cap", 64))])
++	# PK8 wiring
++	var n := 0
++	n += int(FileAccess.get_file_as_string("res://fps/v67/net/session.gd").contains("peerkey.gd\").forget_peer(id)"))
++	n += FileAccess.get_file_as_string("res://fps/v67/net/world.gd").count("peerkey.gd\").bid(from)")
++	n += FileAccess.get_file_as_string("res://fps/v68/survnet/survnet.gd").count("peerkey.gd\").bid(from)")
++	n += FileAccess.get_file_as_string("res://fps/v67/vehnet/vehnet.gd").count("peerkey.gd\").bid(from)")
++	n += FileAccess.get_file_as_string("res://fps/v70/joinhit/joinhit.gd").count("peerkey.gd\").bid(from)")
++	n += int(FileAccess.get_file_as_string("res://fps/v70/ff3mfix/ff3mfix.gd").contains("PK.bid(int(c.peer))"))
++	_row("PK8", n == 8, "hooks %d (want 8: session forget, world, survnet x2, vehnet x2, joinhit, ff3mfix)" % n)
++	print("PEERKEY %s fails=%d mode=%s stats=%s" % ["PASS" if fails == 0 else "FAIL", fails, "red" if red else "on", PK.stats])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70peerkey/run.sh b/tests/v70peerkey/run.sh
+new file mode 100755
+index 00000000..4e4248d0
+--- /dev/null
++++ b/tests/v70peerkey/run.sh
+@@ -0,0 +1,11 @@
++#!/usr/bin/env bash
++# V70 PEERKEY gauge: ON must PASS; the red must FAIL. Usage: GODOT=godot tests/v70peerkey/run.sh
++set -u
++cd "$(dirname "$0")/../.."
++G=${GODOT:-godot}
++"$G" --headless --path . -s res://tests/v70peerkey/g_peerkey.gd 2>&1 | grep -e '^PKROW' -e '^PEERKEY'; on=${PIPESTATUS[0]}
++out=$("$G" --headless --path . -s res://tests/v70peerkey/g_peerkey.gd -- red 2>&1 | grep -e '^PKROW' -e '^PEERKEY')
++echo "$out" | sed 's/^/RED /'
++echo "$out" | grep -q '^PEERKEY FAIL' && redfail=1 || redfail=0
++[ "$on" = 0 ] && [ "$redfail" = 1 ] && { echo "PEERKEY GAUGE GREEN"; exit 0; }   # TESTSKIP-OK: exit 0 only when the on run passed and the red failed (the FAIL text above is the red arm)
++echo "PEERKEY GAUGE RED (on rc $on, red failed $redfail)"; exit 1
