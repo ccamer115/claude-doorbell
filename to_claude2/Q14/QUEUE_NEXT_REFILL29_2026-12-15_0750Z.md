@@ -1,6 +1,6 @@
 # REFILL 29 (15 Dec 07:50Z): only 4-6 threads working, 7 idle. Fill ALL idle threads now; keep >=10 working. Same rules (ON, PLAY_SAFE, gauge+red, failing test first; deletions = lists only). Base 40c89b29 / v7d.
 S1. FIRST: Jolt PC findings (COORD_JOLT71_PC_FINDINGS_0725Z.md): des_skirmish must fight; NATIVESTAMP platform-aware. Jolt is the G22 default.
-S2. LAN strike remainder: tools/buildloop/bats_lan/SURVIVAL_JOIN.bat:215 and tools/v70/batenv/play_env.json still carry REACH_STRIKE_V69=off (since 8d973774). Ship the removal (batenv regenerates host+join bats) as a switch-free data fix with a gauge that fails while the line exists; check the LAN pair bats from P5B too.
+S2. (DROPPED by coordinator 07:46Z: the PC removes the REACH_STRIKE_V69=off line from play_env.json in the G22 cut; do NOT touch it. Instead: P2 test hygiene / P6 soak plan, whichever is unclaimed.)
 S3. R4 cheap find: cpp.gd walk_in() calls load() up to 3x per soldier per tick: route through PerfLoad/cache, switch, gauge+red, measure ms saved at 200 soldiers.
 S4. R4 batched motion call (motion+pose = 2.65 ms, 21%): write the GDExtension spec + the GDScript side behind a switch (falls back to current path when the DLL lacks it); DLL rebuild is a PC row, but the code, gauge and equivalence test (same outputs as GDScript, bit for bit) are cloud work.
 S5. L6 spikes: firstshot serve 1.1 s (headless path) and physics 338 ms after a body arrives: reproduce and fix, switch ON, red.
