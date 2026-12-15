@@ -141,3 +141,4 @@
 05:36Z L2 pick (b): tools/make_pin.py one-command deterministic rebuild, manifest sha 53c2ae6e; no tarball, no paste
 05:38Z I6 orbital designator v2 DONE (film pages/review/ORBITAL/), PC row: real designator art bind
 05:48Z N2 dedup DONE (119 findings, 51 unowned -> N8-N49), N6 v7c review DONE (dupkeys RED fix 547c1e2b), F7 morning pack + R3_15 README v7c
+05:49Z N1 DONE: hovercamlock off line, buyold gauge, 296 switches mapped to PC rows, swdoc at v7c
