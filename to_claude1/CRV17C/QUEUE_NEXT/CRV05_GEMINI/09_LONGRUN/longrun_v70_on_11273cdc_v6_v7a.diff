@@ -1,0 +1,680 @@
+diff --git a/data/v70/longrun.json b/data/v70/longrun.json
+new file mode 100644
+index 00000000..900a9efa
+--- /dev/null
++++ b/data/v70/longrun.json
+@@ -0,0 +1,11 @@
++{
++ "_comment": "CRV05-Gemini #9 LONGRUN (longrun_v70, Claude2 cloud, 15 Dec 2026). A 3-hour LAN night: Astra's N07-B8 NPC carriers (muzzle, tracer_npc, world and hangar contact) were a new scene instance with new ShaderMaterials per shot, freed 0.05-0.35 s later (~70 new materials and ~92 new nodes a second on a 128-soldier host). On: expired carriers are parked and reused per carrier id + LOD, reset to make()'s state (pool_max per id + LOD); feel_hud.marker_rows keeps its newest marker_keep rows. Reader fps/v70/longrun/longrun.gd. DEFAULT ON. PLAY_SAFE: set REACH_LONGRUN_V70=off. Gauge tests/v70longrun/g_longrun.gd (red: -- off). Fiction: a video game.",
++ "flags": {
++  "longrun_v70": true
++ },
++ "values": {
++  "pool_max": 48,
++  "marker_keep": 4000,
++  "_doc": "pool_max GUESS: b8rest's own live cap per kind (npc_live_max 48); never more parked than were once live. marker_keep GUESS: far above any marker-latency gauge round (they read seconds of play)."
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index babfe9e7..474e7bab 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -4717,6 +4717,22 @@
+     "data/merge02/merge02.json"
+    ]
+   },
++  "longrun_v70": {
++   "owner": "Claude2 (CRV05-Gemini #9, 15 Dec)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70longrun/g_longrun.gd",
++   "red": "tests/v70longrun/g_longrun.gd:11 | ## Red (-- off): the switch off = a new carrier per shot (POOL, HITFX FAIL) and every marker row kept (MARKS FAIL).",
++   "expires": 73,
++   "files": [
++    "data/v70/longrun.json",
++    "fps/v70/longrun/longrun.gd",
++    "fps/v58/b8rest_v58.gd",
++    "fps/v60/shots/hitfx.gd",
++    "fps/v64/feel/feel_hud.gd",
++    "fps/v67/hudimp/hudimp.gd"
++   ]
++  },
+   "netcap_v70": {
+    "owner": "Claude2 (MON_2 item 3; OFF backlog flip 14 Dec)",
+    "born": 70,
+diff --git a/fps/v58/b8rest_v58.gd b/fps/v58/b8rest_v58.gd
+index 4bd9db42..9fc3954d 100644
+--- a/fps/v58/b8rest_v58.gd
++++ b/fps/v58/b8rest_v58.gd
+@@ -10,6 +10,7 @@
+ ## The source lights, sparks, smoke and scorch of Effects.impact / director._flash stay (INTEGRATION.md: retain once, never double by accident). Views (Rule 10): body (FPS) only.
+ extends Node
+ const GrowCapV70 := preload("res://fps/v70/growcap/growcap.gd")   # V70 GROWCAP (growcap_v70, T2 unbounded-growth caps)
++const LongRunV70 := preload("res://fps/v70/longrun/longrun.gd")   # V70 LONGRUN (longrun_v70, CRV05-Gemini #9): NPC carriers parked and reused
+ 
+ const V58 := preload("res://fps/v58/loader.gd")
+ const BASE := "res://assets/candidates/astra/n07_b8"
+@@ -60,6 +61,36 @@ func _make(id: String, lod: int = 0) -> Node3D:
+ 	return binder.make(BASE, id, lod)
+ 
+ 
++## V70 LONGRUN (longrun_v70): the pooled kinds' carrier: a parked one reset to make()'s state, else a new one (off: _make as before).
++func _make_pooled(id: String, lod: int) -> Node3D:
++	if not LongRunV70.on() or binder == null or id == "":
++		return _make(id, lod)
++	var m := LongRunV70.take(self, binder, id, lod)
++	if m != null:
++		return m
++	m = _make(id, lod)
++	if m != null:
++		LongRunV70.born(m)
++	return m
++
++
++## V70 LONGRUN: a reused carrier is still in the game (parked hidden); a new one goes in as before.
++func _adopt(m: Node3D) -> void:
++	if m.get_parent() == null:
++		game.add_child(m)
++
++
++## V70 LONGRUN: an expired carrier: parked for reuse when pooled, else freed as before.
++func _drop(n: Node, kind: String) -> void:
++	if LongRunV70.on() and LongRunV70.park(self, n, kind):
++		return
++	n.queue_free()
++
++
++func _exit_tree() -> void:   # V70 LONGRUN: nothing parked outlives this node (off: the pool is empty)
++	LongRunV70.drain(self)
++
++
+ func _life_of(m: Node3D, fallback: float) -> float:
+ 	var c = m.get_meta("n07_cfg") if m.has_meta("n07_cfg") else null
+ 	if c is Dictionary and (c as Dictionary).get("life_s") != null:
+@@ -97,10 +128,10 @@ func npc_muzzle(shooter_id: int, gun: String, origin: Vector3, dir: Vector3, pla
+ 		return true      # the shotgun's coincident pellet calls: one plume per trigger
+ 	if _live_count("npc_muzzle") >= int(cfg.get("npc_live_max", 48)):
+ 		return false
+-	var m := _make(id, 0)
++	var m := _make_pooled(id, 0)   # V70 LONGRUN
+ 	if m == null:
+ 		return false
+-	game.add_child(m)
++	_adopt(m)   # V70 LONGRUN (off / a new carrier: game.add_child as before)
+ 	binder.at_event(m, origin, dir)
+ 	_add(m, "npc_muzzle", _life_of(m, 0.07 if plasma else 0.05))
+ 	last_muzzle[shooter_id] = t
+@@ -114,12 +145,12 @@ func npc_tracer(a: Vector3, b: Vector3) -> bool:
+ 	var cfg := _cfg()
+ 	if _live_count("npc_tracer") >= int(cfg.get("npc_live_max", 48)):
+ 		return false
+-	var m := _make(String(cfg.get("npc_tracer", "tracer_npc")), 0)
++	var m := _make_pooled(String(cfg.get("npc_tracer", "tracer_npc")), 0)   # V70 LONGRUN
+ 	if m == null:
+ 		return false
+-	game.add_child(m)
++	_adopt(m)   # V70 LONGRUN (off / a new carrier: game.add_child as before)
+ 	if not binder.tracer(m, a, b, true):
+-		m.queue_free()
++		_drop(m, "npc_tracer")   # V70 LONGRUN (off: queue_free)
+ 		return false
+ 	_add(m, "npc_tracer", 0.045)
+ 	counters["npc_tracer"] += 1
+@@ -152,10 +183,10 @@ func npc_impact(pos: Vector3, normal: Vector3, plasma: bool) -> bool:
+ 	if _live_count("npc_impact") >= 12:
+ 		return false
+ 	var tbl: Dictionary = cfg.get("npc_impact", {})
+-	var m := _make(String(tbl.get("energy_metal" if plasma else "metal", "")), 1)
++	var m := _make_pooled(String(tbl.get("energy_metal" if plasma else "metal", "")), 1)   # V70 LONGRUN
+ 	if m == null:
+ 		return false
+-	game.add_child(m)
++	_adopt(m)   # V70 LONGRUN (off / a new carrier: game.add_child as before)
+ 	binder.contact(m, pos, normal)
+ 	_add(m, "npc_impact", _life_of(m, 0.35))
+ 	counters["npc_impact"] += 1
+@@ -247,10 +278,10 @@ func hangar_contact(pos: Vector3, normal: Vector3, plasma: bool) -> bool:
+ 	var cfg := _cfg()
+ 	if _live_count("hangar") >= int(cfg.get("hangar_live_max", 6)):
+ 		return false
+-	var m := _make(String((cfg.get("hangar", {}) as Dictionary).get("plasma" if plasma else "pd", "")), 1)
++	var m := _make_pooled(String((cfg.get("hangar", {}) as Dictionary).get("plasma" if plasma else "pd", "")), 1)   # V70 LONGRUN
+ 	if m == null:
+ 		return false
+-	game.add_child(m)
++	_adopt(m)   # V70 LONGRUN (off / a new carrier: game.add_child as before)
+ 	binder.contact(m, pos + normal * 0.12, normal, 0.0)
+ 	_add(m, "hangar", float(cfg.get("hangar_life_s", 0.28)))
+ 	counters["hangar"] += 1
+@@ -275,7 +306,7 @@ func _process(dt: float) -> void:
+ 			binder.sample((e["opts"] as Dictionary)["model"], float(e["age"]))
+ 			continue
+ 		if float(e["age"]) >= float(e["life"]):
+-			(n as Node).queue_free()
++			_drop(n, kind)   # V70 LONGRUN (off: queue_free)
+ 			live.remove_at(i)
+ 			continue
+ 		if kind == "npc_tracer":
+diff --git a/fps/v60/shots/hitfx.gd b/fps/v60/shots/hitfx.gd
+index 8e8924ba..23b4a67e 100644
+--- a/fps/v60/shots/hitfx.gd
++++ b/fps/v60/shots/hitfx.gd
+@@ -10,6 +10,7 @@
+ extends RefCounted
+ 
+ const L := preload("res://fps/v60/shots/loader.gd")
++const LongRunV70 := preload("res://fps/v70/longrun/longrun.gd")   # V70 LONGRUN (longrun_v70, CRV05-Gemini #9): hit carriers and marks reused
+ const BASE := "res://assets/candidates/astra/n07_b8"
+ const IDS := ["impact_ballistic_metal", "impact_energy_metal", "decal_bullet_metal", "decal_plasma"]
+ 
+@@ -59,11 +60,12 @@ static func bullet(host: Node3D, p: Vector3, n: Vector3, plasma: bool) -> bool:
+ 	if not FileAccess.file_exists(BASE + "/" + id + "/I1/manifest.json"):
+ 		counters["failed"] = int(counters["failed"]) + 1
+ 		return false
+-	var m: Node3D = binder.make(BASE, id, 0)
++	var m: Node3D = _make(host, id)   # V70 LONGRUN (off: binder.make)
+ 	if m == null:
+ 		counters["failed"] = int(counters["failed"]) + 1
+ 		return false
+-	host.add_child(m)
++	if m.get_parent() == null:   # V70 LONGRUN: a reused carrier is still under host (off: always new)
++		host.add_child(m)
+ 	binder.contact(m, p, n)
+ 	var cfg: Dictionary = m.get_meta("n07_cfg")
+ 	live.append({"node": m, "age": 0.0, "life": float(cfg.get("life_s", L.num("hitfx_life_s", 0.35)))})
+@@ -77,9 +79,14 @@ static func bullet(host: Node3D, p: Vector3, n: Vector3, plasma: bool) -> bool:
+ 	if not h.is_empty() and h.collider is StaticBody3D:
+ 		var did: String = "decal_plasma" if plasma else "decal_bullet_metal"
+ 		if FileAccess.file_exists(BASE + "/" + did + "/I1/manifest.json"):
+-			var dm: Node3D = binder.make(BASE, did, 0)
++			if LongRunV70.on() and decals.size() >= int(L.num("hitfx_decal_max", 48)):   # V70 LONGRUN: the mark that would drop off the cap is reused for this one
++				var old0: Dictionary = decals.pop_front()
++				if is_instance_valid(old0["node"]) and not LongRunV70.park(host, old0["node"], "decal"):
++					(old0["node"] as Node).queue_free()
++			var dm: Node3D = _make(host, did)   # V70 LONGRUN (off: binder.make)
+ 			if dm != null:
+-				host.add_child(dm)
++				if dm.get_parent() == null:   # V70 LONGRUN
++					host.add_child(dm)
+ 				binder.contact(dm, h.position, h.normal, 0.006 + float(counters["decals"] % 8) * 0.0002)
+ 				binder.sample(dm, 0.0)
+ 				decals.append({"node": dm, "age": 0.0})
+@@ -92,6 +99,19 @@ static func bullet(host: Node3D, p: Vector3, n: Vector3, plasma: bool) -> bool:
+ 	return true
+ 
+ 
++## V70 LONGRUN (longrun_v70): a parked carrier of this id under `host`, reset to make()'s state, else a new one (off: binder.make as before).
++static func _make(host: Node3D, id: String) -> Node3D:
++	if not LongRunV70.on():
++		return binder.make(BASE, id, 0)
++	var m: Node3D = LongRunV70.take(host, binder, id, 0)
++	if m != null:
++		return m
++	m = binder.make(BASE, id, 0)
++	if m != null:
++		LongRunV70.born(m)
++	return m
++
++
+ ## Every frame from effects.gd: age the carriers (Astra's binder fades and grows them) and the plasma marks; free what is spent.
+ static func tick(dt: float) -> void:
+ 	if binder == null:
+@@ -103,7 +123,9 @@ static func tick(dt: float) -> void:
+ 			continue
+ 		e["age"] = float(e["age"]) + dt
+ 		if float(e["age"]) >= float(e["life"]):
+-			(e["node"] as Node).queue_free()
++			var en: Node = e["node"]
++			if not (LongRunV70.on() and en.get_parent() != null and LongRunV70.park(en.get_parent(), en, "hit")):   # V70 LONGRUN (off: queue_free)
++				en.queue_free()
+ 			live.remove_at(i)
+ 			continue
+ 		binder.sample(e["node"], float(e["age"]))
+diff --git a/fps/v64/feel/feel_hud.gd b/fps/v64/feel/feel_hud.gd
+index 432ef255..4c9768cb 100644
+--- a/fps/v64/feel/feel_hud.gd
++++ b/fps/v64/feel/feel_hud.gd
+@@ -4,6 +4,7 @@
+ ## Always on (Costa's picks): kill feed LEFT (3 s hold, 0.5 s fade, 4 lines) · shield (light blue) + health bar top centre, low key · gun + ammo bottom right ·
+ ## bloom reticle · the game's soft white hit x (same geometry and timing as fps/ui/hitmarker_v572.gd, read from its config) · quick red X on a kill (0.25 s).
+ extends Control
++const LongRunV70 := preload("res://fps/v70/longrun/longrun.gd")   # V70 LONGRUN (longrun_v70, CRV05-Gemini #9)
+ const SoldierHits := preload("res://fps/soldier_draw/soldier_hits.gd")   # rebuild 6a: queries on the hit layer (32) test soldier boxes here
+ 
+ const L := preload("res://fps/v64/feel/loader.gd")
+@@ -354,6 +355,8 @@ func _draw() -> void:
+ 	H2D.notices_draw(self, sz)   # V65 HUD2 (M6 trials)
+ 	if _pending_mark >= 0:
+ 		marker_rows.append([_pending_mark, Engine.get_process_frames(), _pending_kind])
++		if LongRunV70.on():   # V70 LONGRUN (longrun_v70, CRV05-Gemini #9): newest marker_keep rows (off: every row all night)
++			LongRunV70.marks(marker_rows)
+ 		_pending_mark = -1
+ 
+ 
+diff --git a/fps/v67/hudimp/hudimp.gd b/fps/v67/hudimp/hudimp.gd
+index bda95686..e3f6aed1 100644
+--- a/fps/v67/hudimp/hudimp.gd
++++ b/fps/v67/hudimp/hudimp.gd
+@@ -14,6 +14,7 @@
+ ## Switch: data/v67/hud_impeccable.json flags.hud_impeccable_v67 (OFF), env REACH_HUD_IMPECCABLE_V67=on|off overrides. Off = every hook returns at once.
+ ## Put-back (test_old_model PUTBACK row): force_v66() = off, reset() = read the file again. Fiction: a video game.
+ extends RefCounted
++const LongRunV70 := preload("res://fps/v70/longrun/longrun.gd")   # V70 LONGRUN (longrun_v70, CRV05-Gemini #9)
+ 
+ const PATH := "res://data/v67/hud_impeccable.json"
+ 
+@@ -92,6 +93,8 @@ static func take_feel_draw(h) -> bool:
+ 		load("res://fps/v65/hud2/draw.gd").notices_draw(h, (h as Control).size)
+ 	if h.get("_pending_mark") != null and int(h.get("_pending_mark")) >= 0:   # the base _draw's measurement row (marker latency), kept
+ 		(h.get("marker_rows") as Array).append([int(h.get("_pending_mark")), Engine.get_process_frames(), String(h.get("_pending_kind"))])
++		if LongRunV70.on():   # V70 LONGRUN (longrun_v70, CRV05-Gemini #9): newest marker_keep rows (off: every row all night)
++			LongRunV70.marks(h.get("marker_rows"))
+ 		h.set("_pending_mark", -1)
+ 	return true
+ 
+diff --git a/fps/v70/longrun/longrun.gd b/fps/v70/longrun/longrun.gd
+new file mode 100644
+index 00000000..d41db7c3
+--- /dev/null
++++ b/fps/v70/longrun/longrun.gd
+@@ -0,0 +1,141 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: CRV05-Gemini #9 (3-hour LAN run degrades: node/material churn, marker_rows). Fiction: a video game.
++# switch: longrun_v70 = ON (data/v70/longrun.json)
++# test: tests/v70longrun
++# PLAY_SAFE: REACH_LONGRUN_V70=off
++# job: CRV05
++## CRV05-Gemini #9 (3-hour LAN run degrades: node/material churn, marker_rows). Fiction: a video game.
++## Measured first (cloud, 11273cdc + v6 + v7a, 128 soldiers, host + 2 joiners, tests/v70churn probe): the host adds ~92 nodes/s and makes ~70
++## fresh materials/s, almost all from Astra's N07-B8 NPC carriers in fps/v58/b8rest_v58.gd. Every NPC shot instantiates a whole carrier scene
++## (muzzle plume, tracer_npc, world contact, hangar contact) with a new ShaderMaterial per mesh (fx_binding_reference.make), lives 0.05-0.35 s,
++## then queue_free. Memory stays flat (the F6/E7 soaks), so this is allocator and scene-tree churn, not a leak.
++## On:
++##   POOL   b8rest's short-lived carriers (npc_muzzle, npc_tracer, npc_impact, hangar) are parked when they expire (hidden where they are,
++##          with their own materials: no tree exit / enter) and handed out again for the same carrier id + LOD instead of a new instance. A handed-out carrier is
++##          reset to exactly what make() returns: the binder's sample(model, 0) (opacity, age, visible, kind scale) and the tint each material had
++##          when made; the caller then places it (at_event / contact / tracer set the whole transform) as before. At most values.pool_max parked
++##          per id + LOD; the rest are freed as before. The pool is freed with the B8 node (no orphans).
++##          Same for fps/v60/shots/hitfx.gd (hitfx_v60): every bullet / bolt hit's contact carrier (impact_ballistic_metal / impact_energy_metal,
++##          parked under the effects node it hangs from) and the surface mark that drops off the decal cap (the oldest mark is reused for the
++##          newest; the same newest hitfx_decal_max marks stay).
++##   MARKS  feel_hud.marker_rows (one row per drawn hit marker, the marker-latency measurement; only short gauge rounds read it) keeps its
++##          newest values.marker_keep rows (cut once past keep x 1.25).
++## OFF = exactly the old code (every hook falls through to make() / queue_free / append).
++## Default ON in data/v70/longrun.json; env REACH_LONGRUN_V70=on|off wins (PLAY_SAFE: off). Gauge tests/v70longrun/g_longrun.gd (red: -- off).
++extends RefCounted
++
++const PATH := "res://data/v70/longrun.json"
++const POOLED := ["npc_muzzle", "npc_tracer", "npc_impact", "hangar", "hit", "decal"]
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _cfg := {}
++static var stats := {"made": 0, "reused": 0, "parked": 0, "freed_over": 0, "marker_cuts": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_LONGRUN_V70").strip_edges().to_lower()
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_cfg = (d.get("values", {}) as Dictionary) if d is Dictionary else {}
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("longrun_v70", false)) else 0
++	return _v == 1
++
++
++static func val(k: String, dflt):
++	on()
++	return _cfg.get(k, dflt)
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	_cfg = {}
++	stats = {"made": 0, "reused": 0, "parked": 0, "freed_over": 0, "marker_cuts": 0}
++
++
++## POOL: a parked carrier for this id + LOD reset to make()'s state, or null (the caller then makes one as before).
++## `holder` keeps the pool (b8rest's node, or the effects node for hitfx); `binder` is Astra's fx_binding_reference.
++static func take(holder: Node, binder, id: String, lod: int) -> Node3D:
++	var pool: Dictionary = holder.get_meta("lr_pool", {})
++	var a: Array = pool.get("%s|%d" % [id, lod], [])
++	while a.size() > 0:
++		var m = a.pop_back()
++		if m is Node3D and is_instance_valid(m):
++			var tints: Array = m.get_meta("lr_tint0", [])
++			var mats: Array = m.get_meta("n07_mats", [])
++			for i in mini(tints.size(), mats.size()):
++				(mats[i] as ShaderMaterial).set_shader_parameter("tint", tints[i])
++			(m as Node3D).transform = m.get_meta("lr_xf0", Transform3D.IDENTITY)
++			(m as Node3D).scale = m.get_meta("lr_scale0", Vector3.ONE)
++			binder.sample(m, 0.0)
++			stats.reused = int(stats.reused) + 1
++			return m
++	return null
++
++
++## POOL: remember a freshly made carrier's own start state (tints, transform) so a reuse can restore it.
++static func born(m: Node3D) -> void:
++	var tints := []
++	for mat in m.get_meta("n07_mats", []):
++		tints.append((mat as ShaderMaterial).get_shader_parameter("tint"))
++	m.set_meta("lr_tint0", tints)
++	m.set_meta("lr_xf0", m.transform)
++	m.set_meta("lr_scale0", m.scale)
++	stats.made = int(stats.made) + 1
++
++
++## POOL: an expired carrier of a pooled kind: out of the tree and parked (true), or false (the caller frees it as before).
++static func park(holder: Node, m: Node, kind: String) -> bool:
++	if not (kind in POOLED) or not (m is Node3D) or not m.has_meta("lr_tint0") or not m.has_meta("n07_cfg"):
++		return false
++	var key := "%s|%d" % [String((m.get_meta("n07_cfg") as Dictionary).get("id", "")), int(m.get_meta("n07_lod", 0))]
++	var pool: Dictionary = holder.get_meta("lr_pool", {})
++	var a: Array = pool.get(key, [])
++	if a.size() >= int(val("pool_max", 48)):
++		stats.freed_over = int(stats.freed_over) + 1
++		return false
++	(m as Node3D).visible = false   # stays where it is in the tree (no exit / enter churn); hidden, nothing samples it
++	a.append(m)
++	pool[key] = a
++	holder.set_meta("lr_pool", pool)
++	stats.parked = int(stats.parked) + 1
++	return true
++
++
++## POOL: free every parked carrier (the B8 node is leaving: nothing parked outlives it; they normally go with the game they hang under).
++static func drain(holder: Node) -> int:
++	var n := 0
++	var pool: Dictionary = holder.get_meta("lr_pool", {})
++	for k in pool:
++		for m in pool[k]:
++			if is_instance_valid(m) and not (m as Node).is_queued_for_deletion():
++				(m as Node).queue_free()   # usually already going with the game it hangs under
++				n += 1
++	pool.clear()
++	return n
++
++
++static func parked(holder: Node) -> int:
++	var n := 0
++	var pool: Dictionary = holder.get_meta("lr_pool", {})
++	for k in pool:
++		n += (pool[k] as Array).size()
++	return n
++
++
++## MARKS: feel_hud.marker_rows keeps its newest marker_keep rows (in place).
++static func marks(rows: Array) -> void:
++	var keep := int(val("marker_keep", 4000))
++	if rows.size() <= int(keep * 1.25):
++		return
++	rows.reverse()
++	rows.resize(keep)
++	rows.reverse()
++	stats.marker_cuts = int(stats.marker_cuts) + 1
+diff --git a/tests/v70churn/churn.gd b/tests/v70churn/churn.gd
+new file mode 100644
+index 00000000..e356a6e3
+--- /dev/null
++++ b/tests/v70churn/churn.gd
+@@ -0,0 +1,90 @@
++extends RefCounted
++## CRV05-Gemini #9 probe (tests only): node and material churn over a long LAN run. Fiction: a video game.
++## start(tree) counts every node added to the tree, by "Class/script.gd" of the node and of its parent, and for each GeometryInstance3D
++## whether its material_override / mesh is a resource never seen before (a fresh StandardMaterial3D.new() / BoxMesh.new()) or a shared one.
++## report() prints the window's totals and top rows, then starts a new window. ps_soak prints it every LEAK line when PS_CHURN is set.
++static var adds := {}
++static var fresh_mat := {}
++static var fresh_mesh := {}
++static var shared_mat := {}
++static var _seen := {}
++static var n_add := 0
++static var n_rm := 0
++static var t_mat := 0
++static var t_mesh := 0
++static var _on := false
++
++
++static func start(tree: SceneTree) -> void:
++	if _on:
++		return
++	_on = true
++	tree.node_added.connect(_added)
++	tree.node_removed.connect(func(_n): n_rm += 1)
++
++
++static func _anc(n: Node) -> String:   # the nearest scripted ancestor and the plain names in between (who built an unscripted Node3D tree)
++	var names := []
++	var a := n.get_parent()
++	while a != null and a.get_script() == null and names.size() < 4:
++		names.append(String(a.name).left(18))
++		a = a.get_parent()
++	return "%s^%s" % ["/".join(names), String(a.get_script().resource_path).get_file() if a != null and a.get_script() != null else "-"]
++
++
++static func _key(n: Node) -> String:
++	if OS.get_environment("PS_CHURN") == "deep":
++		var k2 := "%s:%s<%s" % [n.get_class(), String(n.name).left(18), _anc(n)]
++		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
++			k2 += "[%s]" % (n as MeshInstance3D).mesh.get_class()
++		return k2
++	var s = n.get_script()
++	var p := n.get_parent()
++	var ps = p.get_script() if p != null else null
++	return "%s%s<%s" % [n.get_class(), ("/" + String(s.resource_path).get_file()) if s != null else "", String(ps.resource_path).get_file() if ps != null else (p.get_class() if p != null else "-")]
++
++
++static func _added(n: Node) -> void:
++	n_add += 1
++	var k := _key(n)
++	adds[k] = int(adds.get(k, 0)) + 1
++	if n is GeometryInstance3D:
++		_res(n.material_override, k, true)
++		if n is MeshInstance3D:
++			_res((n as MeshInstance3D).mesh, k, false)
++
++
++static func _res(r, k: String, mat: bool) -> void:
++	if r == null:
++		return
++	var id: int = (r as Object).get_instance_id()
++	if _seen.has(id):
++		if mat:
++			shared_mat[k] = int(shared_mat.get(k, 0)) + 1
++		return
++	_seen[id] = true
++	if _seen.size() > 400000:
++		_seen.clear()
++	if mat:
++		t_mat += 1
++		fresh_mat[k] = int(fresh_mat.get(k, 0)) + 1
++	else:
++		t_mesh += 1
++		fresh_mesh[k] = int(fresh_mesh.get(k, 0)) + 1
++
++
++static func _top(d: Dictionary, n: int) -> String:
++	var ks := d.keys()
++	ks.sort_custom(func(a, b): return int(d[a]) > int(d[b]))
++	var out := []
++	for i in mini(n, ks.size()):
++		out.append("%s %d" % [ks[i], int(d[ks[i]])])
++	return " | ".join(out)
++
++
++static func report() -> String:
++	var s := "added %d removed %d fresh_mat %d fresh_mesh %d res %d || ADD %s || MAT %s || MESH %s || SHAREDMAT %s" % [n_add, n_rm, t_mat, t_mesh,
++		int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)), _top(adds, 14), _top(fresh_mat, 10), _top(fresh_mesh, 10), _top(shared_mat, 6)]
++	adds.clear(); fresh_mat.clear(); fresh_mesh.clear(); shared_mat.clear()
++	n_add = 0; n_rm = 0; t_mat = 0; t_mesh = 0
++	return s
+diff --git a/tests/v70longrun/g_longrun.gd b/tests/v70longrun/g_longrun.gd
+new file mode 100644
+index 00000000..b69ad00d
+--- /dev/null
++++ b/tests/v70longrun/g_longrun.gd
+@@ -0,0 +1,142 @@
++extends SceneTree
++## CRV05-Gemini #9 gauge (longrun_v70). Fiction: a video game. Run: godot --headless --path . -s res://tests/v70longrun/g_longrun.gd [-- off]
++## POOL   the REAL b8rest_v58 node: 300 NPC tracers + 300 muzzle plumes + 300 world contacts, each aged past its life by b8rest's own _process.
++##        Want: a few carrier scenes made (<= 12; the rest reused) and <= 600 nodes added to the tree (off: a new scene per shot, ~9,000 nodes).
++## SAME   a reused tracer / muzzle / contact carrier, placed by the same call, matches a freshly made one placed the same way: visible, global
++##        transform, and every material's opacity / age_s / tint (reuse is invisible).
++## HITFX  the REAL fps/v60/shots/hitfx.gd (every bullet / bolt hit): 300 hits on a static floor, aged past life by its own tick. Want: <= 56 scenes (48 marks + a few hit carriers)
++##        made, the newest 48 marks kept (hitfx_decal_max), <= 900 nodes added (off: a hit carrier + a mark scene per hit).
++## ORPHAN freeing the game frees every parked carrier: orphan nodes back to the start count.
++## MARKS  6,000 marker rows through LongRun.marks: the newest 4,000 stay, in order, same Array.
++## Red (-- off): the switch off = a new carrier per shot (POOL, HITFX FAIL) and every marker row kept (MARKS FAIL).
++## Verdict: "LONGRUN PASS|FAIL bad=<n>".
++const LR := preload("res://fps/v70/longrun/longrun.gd")
++const B8 := preload("res://fps/v58/b8rest_v58.gd")
++var bad := 0
++var added := 0
++var off := false
++
++func _initialize() -> void:
++	off = "off" in OS.get_cmdline_user_args()
++	LR.reset()
++	LR.override = 0 if off else 1
++	_run.call_deferred()
++
++func _run() -> void:
++	var orphans0 := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
++	var game := Node3D.new()
++	game.name = "GameLR"
++	root.add_child(game)
++	var b8 = B8.get_for(game)
++	if b8.binder == null or not B8.flag_on("b8_npc_v58"):
++		print("LONGRUN FAIL bad=1 (no binder or b8_npc_v58 off: nothing to measure)")
++		quit(1)
++		return
++	node_added.connect(func(_n): added += 1)
++	var dir := Vector3(0.3, 0.1, 1.0).normalized()
++	for i in 300:
++		var p := Vector3(float(i % 17), 1.0, float(i % 5))
++		b8.npc_tracer(p, p + dir * (20.0 + float(i % 7)))
++		b8.npc_muzzle(i + 1000, "assault_rifle", p, dir, false)
++		b8.npc_impact(p + dir * 10.0, Vector3.UP, i % 2 == 0)
++		b8._process(0.5)   # every carrier past its life (tracer 0.045, muzzle 0.05-0.07, contact 0.35)
++	var made := int(LR.stats.made)
++	var reused := int(LR.stats.reused)
++	var c: Dictionary = b8.counters
++	_row("POOL", made <= 12 and added <= 600 and reused >= 880 and int(c.npc_tracer) == 300 and int(c.npc_muzzle) == 300 and int(c.npc_impact) == 300,
++		"carriers shown tracer %d muzzle %d contact %d; made %d reused %d parked now %d; nodes added %d" % [int(c.npc_tracer), int(c.npc_muzzle), int(c.npc_impact), made, reused, LR.parked(b8), added])
++	# SAME: one reused carrier against a fresh one, same placement
++	var a0 := Vector3(3, 2, 1)
++	var a1 := a0 + dir * 33.0
++	var ok_same := true
++	var why := ""
++	for kind in ["tracer", "muzzle", "contact"]:
++		var reused_m: Node3D
++		var fresh_m: Node3D
++		var id: String = {"tracer": "tracer_npc", "muzzle": "muzzle_assault_rifle", "contact": String((b8._cfg().get("npc_impact", {}) as Dictionary).get("metal", ""))}[kind]
++		var lod: int = 1 if kind == "contact" else 0
++		reused_m = b8._make_pooled(id, lod)
++		fresh_m = b8._make(id, lod)
++		for m in [reused_m, fresh_m]:
++			if m.get_parent() == null:
++				game.add_child(m)   # the reused one is already in (parked hidden)
++			if kind == "tracer":
++				b8.binder.tracer(m, a0, a1, true)
++			elif kind == "muzzle":
++				b8.binder.at_event(m, a0, dir)
++			else:
++				b8.binder.contact(m, a1, Vector3.UP)
++		var d := _diff(reused_m, fresh_m)
++		if d != "":
++			ok_same = false
++			why += "%s: %s; " % [kind, d]
++		reused_m.queue_free()
++		fresh_m.queue_free()
++	_row("SAME", ok_same, why if why != "" else "reused == fresh for tracer, muzzle, contact (visible, transform, opacity, age_s, tint)%s" % ("" if not off else " (off: both fresh)"))
++	# HITFX
++	var HF = load("res://fps/v60/shots/hitfx.gd")
++	var fxhost := Node3D.new()
++	fxhost.name = "EffectsLR"
++	game.add_child(fxhost)
++	var floor_b := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(400, 1, 400)
++	cs.shape = bx
++	floor_b.add_child(cs)
++	game.add_child(floor_b)
++	floor_b.global_position = Vector3(0, -0.5, 0)
++	await physics_frame
++	await physics_frame
++	var m0 := int(LR.stats.made)
++	var r0 := int(LR.stats.reused)
++	var add0 := added
++	var hits_ok := 0
++	for i in 300:
++		if HF.bullet(fxhost, Vector3(float(i % 40) - 20.0, 0.0, float(i % 13)), Vector3.UP, i % 3 == 0):
++			hits_ok += 1
++		HF.tick(0.5)
++	var hm := int(LR.stats.made) - m0
++	var hr := int(LR.stats.reused) - r0
++	_row("HITFX", hits_ok == 300 and HF.decals.size() == 48 and hm <= 56 and added - add0 <= 900,
++		"hits drawn %d, marks kept %d, made %d reused %d, nodes added %d" % [hits_ok, HF.decals.size(), hm, hr, added - add0])
++	HF.clear()
++	# ORPHAN
++	var parked_n := LR.parked(b8)
++	game.free()
++	await process_frame
++	await process_frame
++	var orphans1 := int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))
++	_row("ORPHAN", orphans1 <= orphans0, "parked %d before the game left; orphan nodes %d -> %d" % [parked_n, orphans0, orphans1])
++	# MARKS
++	var rows: Array = []
++	var held := rows
++	for i in 6000:
++		rows.append([i, i + 1, "hit"])
++		if LR.on():
++			LR.marks(rows)
++	_row("MARKS", rows.size() <= 5000 and int(rows[-1][0]) == 5999 and int(rows[0][0]) >= 1000 and is_same(held, rows), "rows %d first %d last %d" % [rows.size(), int(rows[0][0]), int(rows[-1][0])])
++	print("LONGRUN %s bad=%d mode=%s" % ["PASS" if bad == 0 else "FAIL", bad, "off" if off else "on"])
++	quit(0 if bad == 0 else 1)
++
++func _diff(a: Node3D, b: Node3D) -> String:
++	if a.visible != b.visible:
++		return "visible %s vs %s" % [a.visible, b.visible]
++	if not a.global_transform.is_equal_approx(b.global_transform):
++		return "transform %s vs %s" % [a.global_transform, b.global_transform]
++	var ma: Array = a.get_meta("n07_mats", [])
++	var mb: Array = b.get_meta("n07_mats", [])
++	if ma.size() != mb.size():
++		return "mats %d vs %d" % [ma.size(), mb.size()]
++	for i in ma.size():
++		for p in ["opacity", "age_s", "tint"]:
++			var x = (ma[i] as ShaderMaterial).get_shader_parameter(p)
++			var y = (mb[i] as ShaderMaterial).get_shader_parameter(p)
++			if x != y:
++				return "mat %d %s %s vs %s" % [i, p, str(x), str(y)]
++	return ""
++
++func _row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("LONGRUN %-6s %s  %s" % [n, "ok  " if ok else "FAIL", what])
+diff --git a/tests/v70pairsoak/ps_soak.gd b/tests/v70pairsoak/ps_soak.gd
+index adffeb89..19546d5c 100644
+--- a/tests/v70pairsoak/ps_soak.gd
++++ b/tests/v70pairsoak/ps_soak.gd
+@@ -637,6 +637,10 @@ func _leaks(w) -> void:   # R2F: what the host still holds for peers, gone or he
+ 		w.proxy_dir.get_child_count() if w.proxy_dir != null else -1, seats_n, riders_n, drive_n, seats_gone, str(mar), mar_gone,
+ 		book_n, book_gone, F3.left.size(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+ 		int(Performance.get_monitor(Performance.OBJECT_COUNT)), Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0])
++	if OS.get_environment("PS_CHURN") != "":   # CRV05-Gemini #9 (tests only): nodes added and fresh materials/meshes since the last LEAK line
++		var CH = load("res://tests/v70churn/churn.gd")
++		CH.start(self)
++		print("PSH CHURN t %.0f %s" % [_hs(), CH.report()])
+ 	if OS.get_environment("PS_GROWCAP") != "":   # T2 GROWCAP (tests only): sizes of what growcap_v70 bounds, by G row
+ 		print("PSH GROWCAP t %.0f %s" % [_hs(), str(load("res://fps/v70/growcap/growcap.gd").census(demo))])
+ 	if OS.get_environment("PS_DEEPSCAN") != "" and _hs() - _ds_last >= float(OS.get_environment("PS_DEEPSCAN_S") if OS.get_environment("PS_DEEPSCAN_S") != "" else "120"):

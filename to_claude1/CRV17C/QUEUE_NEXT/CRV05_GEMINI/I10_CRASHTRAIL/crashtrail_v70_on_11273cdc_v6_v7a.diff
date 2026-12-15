@@ -1,0 +1,1002 @@
+diff --git a/.gitignore b/.gitignore
+index ce984a80..29d65df2 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -45,3 +45,6 @@ native/**/build/
+ *.lib
+ *.pdb
+ *.exp
++
++# V70 CRASHTRAIL: written per cut by tools/v70/crashtrail/stamp_build.py, never committed
++build_sha.txt
+diff --git a/bin/DLL_SHA256.txt b/bin/DLL_SHA256.txt
+index 7afa95d4..d56a0db9 100644
+--- a/bin/DLL_SHA256.txt
++++ b/bin/DLL_SHA256.txt
+@@ -4,3 +4,9 @@ b7434fdd597b343c2ac17425fa59a1b8f354679af58d38951f732a0f948967c4  reach_soldier.
+ previous (x_v68fold2 _stage_v68): debug 4d7f34c413813f1b..., release 16480a130cf2987e...
+ 039a341b418bed67c9e679f422761e95d8adce5767475aaa8f23b94d0b462334  bin/reach_sight.windows.template_debug.x86_64.dll
+ fa687ad7b86b9a3eeac2e9c49d9e16d05c8383cc7d78fc536985177c6d1abbb1  bin/reach_sight.windows.template_release.x86_64.dll
++
++# V70 CRASHTRAIL (15 Dec 2026, cloud mingw build; Gemini CRV-05 #10): reach_soldier 0.5 (crash guard + tick/k/sub_m guards) and reach_ai 2 (cell_key). Copy from CRV17C/QUEUE_NEXT/CRV05_GEMINI/I10_CRASHTRAIL/dll/.
++3e4ef7c536207e7024ffa35314d5b405304a48c53bb66b64606bb6bb9c556442  reach_soldier.windows.template_debug.x86_64.dll  1973248
++aab5c714b9a942f50da4d1509f68f4b4f5e375320ffe2c400f54b911b65575e0  reach_soldier.windows.template_release.x86_64.dll  1995776
++acf170a3cca2425670b234342bffed538ef10d44de11d780c319d667acabfb8e  reach_ai.windows.template_debug.x86_64.dll  1254912
++ebb862916fd5fe7d2baf20c4e568eee36e8a466b4a687082cc6d3e6310978890  reach_ai.windows.template_release.x86_64.dll  1260032
+diff --git a/client/diagnostics/recorder.gd b/client/diagnostics/recorder.gd
+index f002c384..20ca2d2e 100644
+--- a/client/diagnostics/recorder.gd
++++ b/client/diagnostics/recorder.gd
+@@ -146,6 +146,7 @@ func open(p: String = HEARTBEAT) -> bool:
+ 	last_run_died = FileAccess.file_exists(p) and not FileAccess.file_exists(CLEAN_FLAG)
+ 	if FileAccess.file_exists(CLEAN_FLAG):
+ 		DirAccess.remove_absolute(ProjectSettings.globalize_path(CLEAN_FLAG))
++	load("res://fps/v70/crashtrail/crashtrail.gd").keep_died(p, last_run_died)   # V70 CRASHTRAIL (Gemini CRV-05 #10): a died run's log gets a dated copy in user://logs/crash (off: nothing)
+ 	load("res://fps/v70/logkeep/logkeep.gd").keep(p)   # V70 LOGKEEP (CRV-05): the last run's log is kept as <name>.prev.log (off: the WRITE open wipes it)
+ 	_file = FileAccess.open(p, FileAccess.WRITE)
+ 	if _file == null:
+@@ -157,6 +158,9 @@ func open(p: String = HEARTBEAT) -> bool:
+ 		Time.get_datetime_string_from_system(),
+ 		Engine.get_version_info().get("string", "?"),
+ 		OS.get_process_id(), str(last_run_died), utc_tail()])   # V70 RECUTC: + "  utc=<UTC>Z  tz_bias_min=<n>" (off: nothing)
++	var ct: String = load("res://fps/v70/crashtrail/crashtrail.gd").arm()   # V70 CRASHTRAIL: arms the native crash guard (off: "")
++	if ct != "":
++		write_line(ct)
+ 	return true
+ 
+ 
+diff --git a/data/v70/crashtrail.json b/data/v70/crashtrail.json
+new file mode 100644
+index 00000000..3030470d
+--- /dev/null
++++ b/data/v70/crashtrail.json
+@@ -0,0 +1,7 @@
++{
++ "_comment": "V70 CRASHTRAIL (Gemini CRV-05 item 10, Claude2 cloud, 15 Dec 2026). A native (C++) crash left no trail: worker-thread faults never reached Godot's crash notification (no crash JSON), there was no minidump, and a quick relaunch after a crash (or a second crash) lost the died run's heartbeat log. On: the recorder arms ReachCrashGuard (reach_soldier 0.5: Windows minidump native_crash_<pid>.dmp + .txt, Linux native_crash_<pid>.txt with backtrace; both chain to Godot's own handler), copies a died run's heartbeat log to user://logs/crash/heartbeat_died_<UTC>.log (5 kept), and names the newest native crash file in the OPEN line. Reader fps/v70/crashtrail/crashtrail.gd. DEFAULT ON. PLAY_SAFE: set REACH_CRASHTRAIL_V70=off. Gauge tests/v70crashtrail/run.sh (red: REACH_CRASHTRAIL_V70=off). Fiction: a video game.",
++ "keep_died": 5,
++ "flags": {
++  "crashtrail_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index babfe9e7..e66672bd 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9541,6 +9541,18 @@
+    ],
+    "note": "gauge tests/v70logkeep/g_logkeep.gd (red: REACH_LOGKEEP_V70=off)"
+   },
++  "crashtrail_v70": {
++   "owner": "Claude2 (CRV05-GEMINI item 10 thread)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70crashtrail/run.sh",
++   "red": "tests/v70crashtrail/run.sh:3 | #   REACH_CRASHTRAIL_V70=off tests/v70crashtrail/run.sh     red: DIED KEEP5 ARM FAULTW FAULTM FAIL, exit 1",
++   "expires": 73,
++   "files": [
++    "data/v70/crashtrail.json"
++   ],
++   "note": "gauge tests/v70crashtrail/run.sh (red: REACH_CRASHTRAIL_V70=off; red 2 = old reach_soldier 0.4 libs); Windows row tests/v70crashtrail/win_guard.sh (PC); UB row cellkey_ubsan.sh (red: old)"
++  },
+   "cmdtick_v70": {
+    "owner": "Claude2 (CRV-05 NEXT10 thread)",
+    "born": 70,
+diff --git a/docs/v70_switches.md b/docs/v70_switches.md
+index 6c61c04c..bffdd2f6 100644
+--- a/docs/v70_switches.md
++++ b/docs/v70_switches.md
+@@ -2,7 +2,7 @@
+ 
+ Written by `python -I tools/v70/swdoc/swdoc.py write` from data/v70/swreg.json and the tree (data/**/*.json flags, fps/client/sim .gd env readers, tests/). Rerun after any switch change; `swdoc.py check` is RED when this file is stale. Fiction: a video game.
+ 
+-PLAY_SAFE input: `PLAY_SAFE_11273cdc_v7.bat`
++PLAY_SAFE input: `PLAY_SAFE_11273cdc_v7_crashtrail.bat`
+ 
+ Status / PC row input: none given (column says '-')
+ 
+@@ -10,8 +10,8 @@ Status / PC row input: none given (column says '-')
+ 
+ | what | count |
+ |---|---|
+-| registered switches | 1012 |
+-| v70 switches registered | 252; v70 ON in data (registered or not) 246 |
++| registered switches | 1013 |
++| v70 switches registered | 253; v70 ON in data (registered or not) 247 |
+ | v70 ON with no test dir naming it | 4 |
+ | v70 ON with no env reader found | 0 |
+ | v70 ON with no PLAY_SAFE off line | 2 |
+@@ -66,6 +66,7 @@ none
+ | coyoteboard_v70 | ON | ON | data/v70/crv17b_c2.json | (composed) fps/v70/c2b/flags.gd | tests/v58, tests/v70board | off line | CRV17B | Claude1 | 70 / 73 | - |
+ | craftgunsnd_v70 | ON | ON | data/v70/craftgunsnd.json | fps/v70/craftgunsnd/craftgunsnd.gd | tests/v70craftgunsnd | off line | Q28 | Claude2 | 70 / 73 | - |
+ | crashpeer_v70 | ON | ON | data/v70/fps3drec.json | fps/v70/fps3drec/fps3drec.gd | tests/v70crashpeer | off line | CRV17 | Claude2 | 70 / 73 | - |
++| crashtrail_v70 | ON | ON | data/v70/crashtrail.json | fps/v70/crashtrail/crashtrail.gd | tests/v70crashtrail | off line | CRV-05 | Claude2 | 70 / 73 | - |
+ | crv11_safecfg | ON | ON | data/v70/crv17.json | fps/v70/crv/cfg11.gd | tests/crv17, tests/v70oldsave | off line |  | Claude1 | 70 / 73 | - |
+ | crv13_hangarstrip | ON | ON | data/v70/crv17.json | fps/v70/crv/hangarstrip13.gd | tests/crv17b, tests/v70oldsave, tests/v70z1 | off line |  | Claude1 | 70 / 73 | - |
+ | crv16_desertroute | ON | ON | data/v70/crv17.json | (composed) fps/v70/crv/crv.gd | tests/v58 | off line |  | Claude1 | 70 / 73 | - |
+diff --git a/fps/v70/crashtrail/crashtrail.gd b/fps/v70/crashtrail/crashtrail.gd
+new file mode 100644
+index 00000000..a4abe87c
+--- /dev/null
++++ b/fps/v70/crashtrail/crashtrail.gd
+@@ -0,0 +1,114 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 CRASHTRAIL (crashtrail_v70, Gemini CRV-05 item 10, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++# switch: crashtrail_v70 = ON (data/v70/crashtrail.json)
++# test: tests/v70crashtrail
++# PLAY_SAFE: REACH_CRASHTRAIL_V70=off
++# job: CRV-05
++## V70 CRASHTRAIL (crashtrail_v70, Gemini CRV-05 item 10, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## Gemini #10: "No native crash handler; relaunch wipes heartbeat.log". logkeep_v70 (v7a) already moves the last log to heartbeat.prev.log,
++## but only one generation: crash, relaunch, crash again (or relaunch twice) and the first crash's log is gone. And a fault inside C++ on a
++## worker thread (brain pool, sight) never reaches Godot's NOTIFICATION_CRASH, so no crash JSON and no dump at all.
++## On:
++##  - keep_died(): before the recorder reopens its log, a run that DIED (no clean-exit flag) has its log copied to
++##    user://logs/crash/heartbeat_died_<UTC>.log; the newest `keep_died` (data, 5) are kept.
++##  - arm(): ReachCrashGuard.arm(<user://logs/crash>, <build id + pid>) from reach_soldier 0.5 (Windows: minidump native_crash_<pid>.dmp
++##    + .txt via SetUnhandledExceptionFilter; Linux: .txt with signal + backtrace via sigaction). Both hand the crash on to the handler that
++##    was there before (Godot's), so its own crash print and NOTIFICATION_CRASH still happen.
++##  - one "CRASHTRAIL" heartbeat line: native armed / old library / no library, the build id, and the newest crash files from earlier runs.
++## Default ON in data/v70/crashtrail.json; env REACH_CRASHTRAIL_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
++extends RefCounted
++
++const PATH := "res://data/v70/crashtrail.json"
++const CRASH_DIR := "user://logs/crash"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var crash_dir := CRASH_DIR   ## gauges point this at their own folder (never the game's user://logs)
++static var _v := -1
++static var stats := {"died_kept": 0, "native": "", "pruned": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_CRASHTRAIL_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if bool((_data().get("flags", {}) as Dictionary).get("crashtrail_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	stats = {"died_kept": 0, "native": "", "pruned": 0}
++
++
++static func _data() -> Dictionary:
++	var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++	return d if d is Dictionary else {}
++
++
++static func _utc_stamp() -> String:
++	return Time.get_datetime_string_from_system(true).replace(":", "-") + "Z"
++
++
++## client/diagnostics/recorder.gd open(), before logkeep and the WRITE open: a died run's log gets its own dated copy (off: nothing)
++static func keep_died(p: String, died: bool) -> String:
++	if not on() or not died or not FileAccess.file_exists(p):
++		return ""
++	var dir := ProjectSettings.globalize_path(crash_dir)
++	DirAccess.make_dir_recursive_absolute(dir)
++	var stamp := _utc_stamp()
++	var name := "heartbeat_died_%s.log" % stamp
++	var k := 1
++	while FileAccess.file_exists(dir.path_join(name)):   # two deaths in one second keep both
++		name = "heartbeat_died_%s_%d.log" % [stamp, k]
++		k += 1
++	var dst := dir.path_join(name)
++	if DirAccess.copy_absolute(ProjectSettings.globalize_path(p), dst) != OK:
++		return ""
++	stats.died_kept = int(stats.died_kept) + 1
++	_prune(dir, "heartbeat_died_", maxi(1, int(_data().get("keep_died", 5))))
++	return name
++
++
++static func _prune(dir: String, prefix: String, keep: int) -> void:
++	var names: Array = []
++	for f in DirAccess.get_files_at(dir):
++		if String(f).begins_with(prefix):
++			names.append(String(f))
++	names.sort()   # UTC stamps sort by time
++	while names.size() > keep:
++		DirAccess.remove_absolute(dir.path_join(String(names.pop_front())))
++		stats.pruned = int(stats.pruned) + 1
++
++
++## recorder.open(), after the log is open: arm the native guard, return the CRASHTRAIL line (off: "")
++static func arm() -> String:
++	if not on():
++		return ""
++	var dir := ProjectSettings.globalize_path(crash_dir)
++	DirAccess.make_dir_recursive_absolute(dir)
++	var build := String(load("res://fps/v70/fps3drec/fps3drec.gd")._build_id())
++	var native := "nolib"
++	if ClassDB.class_exists("ReachCrashGuard"):
++		var ok: bool = ClassDB.class_call_static("ReachCrashGuard", "arm", dir, "build=%s pid=%d" % [build, OS.get_process_id()])
++		native = "armed" if ok else "failed"
++	stats.native = native
++	return "CRASHTRAIL native=%s build=%s dir=%s earlier=%s" % [native, build, crash_dir, ",".join(_newest(dir, 3))]
++
++
++static func _newest(dir: String, n: int) -> Array:
++	var names: Array = []
++	for f in DirAccess.get_files_at(dir):
++		var s := String(f)
++		if s.begins_with("native_crash_") or s.begins_with("heartbeat_died_"):
++			names.append([FileAccess.get_modified_time(dir.path_join(s)), s])
++	names.sort_custom(func(a, b): return a[0] > b[0])
++	var out: Array = []
++	for i in mini(n, names.size()):
++		out.append(names[i][1])
++	return out if not out.is_empty() else ["none"]
+diff --git a/fps/v70/crashtrail/crashtrail.gd.uid b/fps/v70/crashtrail/crashtrail.gd.uid
+new file mode 100644
+index 00000000..41584727
+--- /dev/null
++++ b/fps/v70/crashtrail/crashtrail.gd.uid
+@@ -0,0 +1 @@
++uid://c33jtf28sa4x4
+diff --git a/native/NATIVE_STAMP.json b/native/NATIVE_STAMP.json
+index 87547f92..346071c4 100644
+--- a/native/NATIVE_STAMP.json
++++ b/native/NATIVE_STAMP.json
+@@ -12,11 +12,12 @@
+   },
+   "reach_soldier": {
+    "bin": {
+-    "reach_soldier.windows.template_debug.x86_64.dll": "0c0f1ece62a80cbfe90d749befb39c874c2ff9d5c8fea0a3d33c4f91a81bc421",
+-    "reach_soldier.windows.template_release.x86_64.dll": "12bea2b0d6d97104466803be34f0b72a9ac8aebf02c91bca21df97cb27627263"
++    "reach_soldier.linux.template_debug.x86_64.so": "dd14d623fb4f52319183b03ecc9002d0671599a03511c733d8424c14f7736169",
++    "reach_soldier.windows.template_debug.x86_64.dll": "3e4ef7c536207e7024ffa35314d5b405304a48c53bb66b64606bb6bb9c556442",
++    "reach_soldier.windows.template_release.x86_64.dll": "aab5c714b9a942f50da4d1509f68f4b4f5e375320ffe2c400f54b911b65575e0"
+    },
+-   "src_sha": "6b4cfe9beabae1c61a55a76c9029a9337a7bd0abd0f464c68e6cc955c525ede6",
+-   "version": "reach_soldier 0.4"
++   "src_sha": "95dc8e1924034848dbcb82ab4795aeead4be3ebb6336a8e32542a5de9fcb5884",
++   "version": "reach_soldier 0.5"
+   }
+  }
+ }
+\ No newline at end of file
+diff --git a/native/reach_ai/src/cell_key.h b/native/reach_ai/src/cell_key.h
+new file mode 100644
+index 00000000..559cee92
+--- /dev/null
++++ b/native/reach_ai/src/cell_key.h
+@@ -0,0 +1,8 @@
++// V70 CRASHTRAIL (Gemini CRV-05 #10): the grid cell key. Fiction: a video game.
++// Was (cx << 32) ^ (cz & 0xffffffff) on int64: left-shifting a negative cx (every cell west of x = 0) is undefined behaviour before C++20.
++// The shift now runs on the unsigned bits: the same 64-bit key on every compiler that used to give the "expected" result, and defined.
++#pragma once
++#include <cstdint>
++static inline int64_t cell_key(int64_t cx, int64_t cz) {
++	return (int64_t)(((uint64_t)cx << 32) ^ ((uint64_t)cz & 0xffffffffULL));
++}
+diff --git a/native/reach_ai/src/reach_pairs.cpp b/native/reach_ai/src/reach_pairs.cpp
+index 2f6b03e4..f1feb347 100644
+--- a/native/reach_ai/src/reach_pairs.cpp
++++ b/native/reach_ai/src/reach_pairs.cpp
+@@ -1,5 +1,6 @@
+ // SPREADPAIRS (spreadpairs_v68). Fiction: a video game.
+ #include "reach_pairs.h"
++#include "cell_key.h"
+ #include <godot_cpp/core/class_db.hpp>
+ #include <algorithm>
+ #include <cmath>
+@@ -59,12 +60,12 @@ PackedInt32Array ReachPairs::close_pairs(const PackedVector3Array &pos, const Pa
+ 		for (int64_t i = 0; i < n; i++) {
+ 			cx[i] = (int64_t)std::floor((double)p[i].x / cell);
+ 			cz[i] = (int64_t)std::floor((double)p[i].z / cell);
+-			cells[(cx[i] << 32) ^ (cz[i] & 0xffffffffLL)].push_back((int32_t)i);
++			cells[cell_key(cx[i], cz[i])].push_back((int32_t)i);
+ 		}
+ 		for (int64_t i = 0; i < n; i++) {
+ 			for (int64_t ox = -1; ox <= 1; ox++) {
+ 				for (int64_t oz = -1; oz <= 1; oz++) {
+-					auto it = cells.find(((cx[i] + ox) << 32) ^ ((cz[i] + oz) & 0xffffffffLL));
++					auto it = cells.find(cell_key(cx[i] + ox, cz[i] + oz));
+ 					if (it == cells.end()) continue;
+ 					for (int32_t j : it->second) {
+ 						if (j <= i) continue;
+diff --git a/native/reach_ai/src/reach_pairs.h b/native/reach_ai/src/reach_pairs.h
+index 4d81e522..ef0df9ff 100644
+--- a/native/reach_ai/src/reach_pairs.h
++++ b/native/reach_ai/src/reach_pairs.h
+@@ -17,7 +17,7 @@ public:
+ 	// Returns [i0, j0, i1, j1, ...] in the exact order of the GDScript double loop (i ascending, then j ascending).
+ 	// Distances are computed in double from the float32 positions, as GDScript does (b.x - a.x on Variant floats).
+ 	PackedInt32Array close_pairs(const PackedVector3Array &pos, const PackedInt32Array &team, double r2, int mode) const;
+-	int version() const { return 1; }
++	int version() const { return 2; }   // 2 = V70 CRASHTRAIL cell_key (defined shift)
+ };
+ 
+ } // namespace godot
+diff --git a/native/reach_soldier/src/crash_guard.cpp b/native/reach_soldier/src/crash_guard.cpp
+new file mode 100644
+index 00000000..af4b4d8b
+--- /dev/null
++++ b/native/reach_soldier/src/crash_guard.cpp
+@@ -0,0 +1,31 @@
++// V70 CRASHTRAIL: ReachCrashGuard (see crash_guard_core.h). Fiction: a video game.
++#include "crash_guard.h"
++#include "crash_guard_core.h"
++#include <cstdlib>
++#include <cstring>
++#include <godot_cpp/core/class_db.hpp>
++
++using namespace godot;
++
++void ReachCrashGuard::_bind_methods() {
++	ClassDB::bind_static_method("ReachCrashGuard", D_METHOD("arm", "dir_abs", "tag"), &ReachCrashGuard::arm);
++	ClassDB::bind_static_method("ReachCrashGuard", D_METHOD("armed"), &ReachCrashGuard::armed);
++	ClassDB::bind_static_method("ReachCrashGuard", D_METHOD("stem"), &ReachCrashGuard::stem);
++	ClassDB::bind_static_method("ReachCrashGuard", D_METHOD("version"), &ReachCrashGuard::version);
++	ClassDB::bind_static_method("ReachCrashGuard", D_METHOD("fault_for_test", "kind"), &ReachCrashGuard::fault_for_test);
++}
++
++bool ReachCrashGuard::arm(const String &dir_abs, const String &tag) {
++	return rcg_arm(dir_abs.utf8().get_data(), tag.utf8().get_data()) == 1;
++}
++bool ReachCrashGuard::armed() { return rcg_armed() == 1; }
++String ReachCrashGuard::stem() { return String::utf8(rcg_stem()); }
++String ReachCrashGuard::version() { return String("crashguard 1 (reach_soldier 0.5)"); }
++
++// gauges only: faults on purpose, and only when the process was started with REACH_CRASHTRAIL_FAULT=1 (a game build never sets it)
++bool ReachCrashGuard::fault_for_test(int64_t kind) {
++	const char *e = std::getenv("REACH_CRASHTRAIL_FAULT");
++	if (!e || std::strcmp(e, "1") != 0) return false;
++	rcg_fault((int)kind);
++	return true;
++}
+diff --git a/native/reach_soldier/src/crash_guard.h b/native/reach_soldier/src/crash_guard.h
+new file mode 100644
+index 00000000..c905948b
+--- /dev/null
++++ b/native/reach_soldier/src/crash_guard.h
+@@ -0,0 +1,21 @@
++// V70 CRASHTRAIL: ReachCrashGuard, the Godot face of crash_guard_core. Fiction: a video game.
++#pragma once
++#include <godot_cpp/classes/ref_counted.hpp>
++#include <godot_cpp/variant/dictionary.hpp>
++#include <godot_cpp/variant/string.hpp>
++
++namespace godot {
++class ReachCrashGuard : public RefCounted {
++	GDCLASS(ReachCrashGuard, RefCounted);
++
++protected:
++	static void _bind_methods();
++
++public:
++	static bool arm(const String &dir_abs, const String &tag);
++	static bool armed();
++	static String stem();
++	static String version();
++	static bool fault_for_test(int64_t kind);
++};
++}  // namespace godot
+diff --git a/native/reach_soldier/src/crash_guard_core.cpp b/native/reach_soldier/src/crash_guard_core.cpp
+new file mode 100644
+index 00000000..f8166243
+--- /dev/null
++++ b/native/reach_soldier/src/crash_guard_core.cpp
+@@ -0,0 +1,193 @@
++// V70 CRASHTRAIL native crash guard (see crash_guard_core.h). Fiction: a video game.
++// Everything a handler touches is prepared at arm time: paths are formatted into fixed buffers, so the handler does no allocation.
++#include "crash_guard_core.h"
++#include <cstring>
++#include <cstdio>
++#include <thread>
++
++namespace {
++char g_dir[1024] = {0};
++char g_tag[512] = {0};
++char g_txt[1200] = {0};
++char g_stem[1100] = {0};
++volatile int g_armed = 0;
++volatile int g_fired = 0;
++
++void copy_str(char *dst, size_t n, const char *src) {
++	if (!src) { dst[0] = 0; return; }
++	size_t i = 0;
++	for (; i + 1 < n && src[i]; i++) dst[i] = src[i];
++	dst[i] = 0;
++}
++}  // namespace
++
++#ifdef _WIN32
++#ifndef WIN32_LEAN_AND_MEAN
++#define WIN32_LEAN_AND_MEAN
++#endif
++#include <windows.h>
++#include <dbghelp.h>
++
++namespace {
++wchar_t g_wdmp[1200] = {0};
++wchar_t g_wtxt[1200] = {0};
++LPTOP_LEVEL_EXCEPTION_FILTER g_prev = nullptr;
++DWORD g_main_tid = 0;
++typedef BOOL(WINAPI *MiniDumpWriteDumpFn)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE, PMINIDUMP_EXCEPTION_INFORMATION,
++		PMINIDUMP_USER_STREAM_INFORMATION, PMINIDUMP_CALLBACK_INFORMATION);
++MiniDumpWriteDumpFn g_mdw = nullptr;
++
++void put(HANDLE f, const char *s) {
++	DWORD w = 0;
++	WriteFile(f, s, (DWORD)strlen(s), &w, nullptr);
++}
++
++LONG WINAPI rcg_filter(EXCEPTION_POINTERS *ep) {
++	if (InterlockedExchange((volatile LONG *)&g_fired, 1) == 0) {
++		HANDLE t = CreateFileW(g_wtxt, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++		if (t != INVALID_HANDLE_VALUE) {
++			char line[512];
++			const EXCEPTION_RECORD *er = ep ? ep->ExceptionRecord : nullptr;
++			void *addr = er ? er->ExceptionAddress : nullptr;
++			HMODULE mod = nullptr;
++			char modname[MAX_PATH] = "?";
++			if (addr && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)addr, &mod))
++				GetModuleFileNameA(mod, modname, MAX_PATH);
++			snprintf(line, sizeof(line), "CRASHTRAIL native crash\ncode=0x%08lx\naddress=%p\nmodule=%s\nmodule_offset=0x%llx\nthread=%lu\nmain_thread=%s\n",
++					er ? (unsigned long)er->ExceptionCode : 0ul, addr, modname,
++					(unsigned long long)((char *)addr - (char *)mod), (unsigned long)GetCurrentThreadId(), GetCurrentThreadId() == g_main_tid ? "yes" : "no");
++			put(t, line);
++			put(t, "tag=");
++			put(t, g_tag);
++			put(t, "\n");
++			CloseHandle(t);
++		}
++		if (g_mdw) {
++			HANDLE d = CreateFileW(g_wdmp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
++			if (d != INVALID_HANDLE_VALUE) {
++				MINIDUMP_EXCEPTION_INFORMATION mei;
++				mei.ThreadId = GetCurrentThreadId();
++				mei.ExceptionPointers = ep;
++				mei.ClientPointers = FALSE;
++				g_mdw(GetCurrentProcess(), GetCurrentProcessId(), d, (MINIDUMP_TYPE)(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory),
++						ep ? &mei : nullptr, nullptr, nullptr);
++				CloseHandle(d);
++			}
++		}
++	}
++	if (g_prev) return g_prev(ep);
++	return EXCEPTION_CONTINUE_SEARCH;
++}
++}  // namespace
++
++int rcg_arm(const char *dir_utf8, const char *tag) {
++	if (g_armed) return 1;
++	copy_str(g_dir, sizeof(g_dir), dir_utf8);
++	copy_str(g_tag, sizeof(g_tag), tag);
++	snprintf(g_stem, sizeof(g_stem), "%s\\native_crash_%lu", g_dir, (unsigned long)GetCurrentProcessId());
++	snprintf(g_txt, sizeof(g_txt), "%s.txt", g_stem);
++	char dmp[1200];
++	snprintf(dmp, sizeof(dmp), "%s.dmp", g_stem);
++	if (!MultiByteToWideChar(CP_UTF8, 0, g_txt, -1, g_wtxt, 1200)) return 0;
++	if (!MultiByteToWideChar(CP_UTF8, 0, dmp, -1, g_wdmp, 1200)) return 0;
++	HMODULE dbg = LoadLibraryA("dbghelp.dll");   // loaded now, never inside the handler
++	g_mdw = dbg ? (MiniDumpWriteDumpFn)(void *)GetProcAddress(dbg, "MiniDumpWriteDump") : nullptr;
++	g_main_tid = GetCurrentThreadId();
++	g_prev = SetUnhandledExceptionFilter(rcg_filter);
++	g_armed = 1;
++	return 1;
++}
++
++#else  // POSIX (Linux cloud / dev boxes)
++#include <csignal>
++#include <execinfo.h>
++#include <fcntl.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++
++namespace {
++const int kSigs[] = {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT};
++struct sigaction g_old[5];
++pid_t g_main_tid = 0;
++
++void wr(int fd, const char *s) {
++	ssize_t r = write(fd, s, strlen(s));
++	(void)r;
++}
++void wr_num(int fd, unsigned long long v, int base) {
++	char b[32];
++	int i = 31;
++	b[i] = 0;
++	if (v == 0) b[--i] = '0';
++	while (v && i > 0) { int d = (int)(v % base); b[--i] = (char)(d < 10 ? '0' + d : 'a' + d - 10); v /= base; }
++	wr(fd, b + i);
++}
++
++void rcg_handler(int sig, siginfo_t *si, void *uc) {
++	int slot = 0;
++	for (int i = 0; i < 5; i++) if (kSigs[i] == sig) slot = i;
++	if (__sync_lock_test_and_set(&g_fired, 1) == 0) {
++		int fd = open(g_txt, O_WRONLY | O_CREAT | O_TRUNC, 0644);
++		if (fd >= 0) {
++			pid_t tid = (pid_t)syscall(SYS_gettid);
++			wr(fd, "CRASHTRAIL native crash\nsignal=");
++			wr_num(fd, (unsigned long long)sig, 10);
++			wr(fd, "\naddress=0x");
++			wr_num(fd, (unsigned long long)(uintptr_t)(si ? si->si_addr : nullptr), 16);
++			wr(fd, "\nthread=");
++			wr_num(fd, (unsigned long long)tid, 10);
++			wr(fd, tid == g_main_tid ? "\nmain_thread=yes\n" : "\nmain_thread=no\n");
++			wr(fd, "tag=");
++			wr(fd, g_tag);
++			wr(fd, "\nbacktrace:\n");
++			void *bt[64];
++			int n = backtrace(bt, 64);
++			backtrace_symbols_fd(bt, n, fd);
++			close(fd);
++		}
++	}
++	// hand the signal on: the old handler (Godot's crash handler) if there was one, else the default action
++	struct sigaction &o = g_old[slot];
++	if (o.sa_flags & SA_SIGINFO) {
++		if (o.sa_sigaction) { o.sa_sigaction(sig, si, uc); return; }
++	} else if (o.sa_handler != SIG_DFL && o.sa_handler != SIG_IGN && o.sa_handler != nullptr) {
++		o.sa_handler(sig);
++		return;
++	}
++	signal(sig, SIG_DFL);
++	raise(sig);
++}
++}  // namespace
++
++int rcg_arm(const char *dir_utf8, const char *tag) {
++	if (g_armed) return 1;
++	copy_str(g_dir, sizeof(g_dir), dir_utf8);
++	copy_str(g_tag, sizeof(g_tag), tag);
++	snprintf(g_stem, sizeof(g_stem), "%s/native_crash_%d", g_dir, (int)getpid());
++	snprintf(g_txt, sizeof(g_txt), "%s.txt", g_stem);
++	g_main_tid = (pid_t)syscall(SYS_gettid);
++	void *prime[2];
++	backtrace(prime, 2);   // the first backtrace() call loads libgcc (allocates): do it now, not inside the handler
++	struct sigaction sa;
++	memset(&sa, 0, sizeof(sa));
++	sa.sa_sigaction = rcg_handler;
++	sa.sa_flags = SA_SIGINFO;
++	sigemptyset(&sa.sa_mask);
++	for (int i = 0; i < 5; i++) sigaction(kSigs[i], &sa, &g_old[i]);
++	g_armed = 1;
++	return 1;
++}
++#endif
++
++int rcg_armed() { return g_armed; }
++const char *rcg_stem() { return g_stem; }
++
++void rcg_fault(int kind) {
++	if (kind == 1) {
++		std::thread t([]() { volatile int *p = nullptr; *p = 42; });
++		t.join();
++		return;
++	}
++	volatile int *p = nullptr;
++	*p = 42;
++}
+diff --git a/native/reach_soldier/src/crash_guard_core.h b/native/reach_soldier/src/crash_guard_core.h
+new file mode 100644
+index 00000000..48077891
+--- /dev/null
++++ b/native/reach_soldier/src/crash_guard_core.h
+@@ -0,0 +1,16 @@
++// V70 CRASHTRAIL (crashtrail_v70, Gemini CRV-05 item 10, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++// Plain C++ (no Godot types) so tests/v70crashtrail can build the same file into a small Windows .exe.
++#pragma once
++#include <cstdint>
++
++// Arms the native crash guard once per process. dir = absolute folder (UTF-8) for crash files; tag = build id / peer line written into
++// the text file. Windows: SetUnhandledExceptionFilter (chains to the filter that was there) writes native_crash_<pid>.dmp (minidump)
++// + native_crash_<pid>.txt. Linux: sigaction on SEGV/BUS/FPE/ILL/ABRT writes native_crash_<pid>.txt (signal, address, thread, backtrace)
++// then hands the signal to the handler that was there (Godot's own crash handler keeps running). Returns 1 armed, 0 failed.
++int rcg_arm(const char *dir_utf8, const char *tag);
++int rcg_armed();
++// Test only: faults on purpose (kind 0 = main thread null write, 1 = on a new worker thread). Does nothing unless the caller checked
++// the env gate (REACH_CRASHTRAIL_FAULT=1); the Godot wrapper does that.
++void rcg_fault(int kind);
++// The file stem the next crash will use (for gauges / logs).
++const char *rcg_stem();
+diff --git a/native/reach_soldier/src/register_types.cpp b/native/reach_soldier/src/register_types.cpp
+index ff8c9070..3d930764 100644
+--- a/native/reach_soldier/src/register_types.cpp
++++ b/native/reach_soldier/src/register_types.cpp
+@@ -9,6 +9,7 @@
+ #include "soldier_store.h"
+ #include "capsules.h"
+ #include "pose.h"
++#include "crash_guard.h"
+ 
+ using namespace godot;
+ 
+@@ -20,6 +21,7 @@ void initialize_reach_soldier(ModuleInitializationLevel p_level) {
+ 	GDREGISTER_CLASS(ReachSoldierStore);
+ 	GDREGISTER_CLASS(ReachCapsules);
+ 	GDREGISTER_CLASS(ReachPose);   // POSECPP_V68 step 2 (CPP side B, 9 Dec)
++	GDREGISTER_CLASS(ReachCrashGuard);   // V70 CRASHTRAIL (Gemini CRV-05 item 10)
+ }
+ 
+ void uninitialize_reach_soldier(ModuleInitializationLevel p_level) {}
+diff --git a/native/reach_soldier/src/soldier_kernels.cpp b/native/reach_soldier/src/soldier_kernels.cpp
+index f96a4bb4..2b25dbde 100644
+--- a/native/reach_soldier/src/soldier_kernels.cpp
++++ b/native/reach_soldier/src/soldier_kernels.cpp
+@@ -28,7 +28,7 @@ void ReachSoldierKernels::_bind_methods() {
+ 	ClassDB::bind_method(D_METHOD("nearest_k", "me", "pos", "k"), &ReachSoldierKernels::nearest_k);
+ }
+ 
+-String ReachSoldierKernels::version() const { return String("reach_soldier 0.4 (CPPSOLDIER: door scan, solid bit grid, nearest-k, legs core)"); }
++String ReachSoldierKernels::version() const { return String("reach_soldier 0.5 (CPPSOLDIER: door scan, solid bit grid, nearest-k, legs core; CRASHTRAIL: crash guard, tick guard)"); }
+ int64_t ReachSoldierKernels::calls() const { return s_calls; }
+ void ReachSoldierKernels::reset_calls() { s_calls = 0; }
+ int64_t ReachSoldierKernels::add_ints(int64_t a, int64_t b) { s_calls++; return a + b; }
+@@ -128,6 +128,7 @@ Vector3i ReachSoldierKernels::door_first(const Vector3 &pos, const PackedVector3
+ 
+ PackedInt32Array ReachSoldierKernels::nearest_k(const Vector3 &me, const PackedVector3Array &pos, int64_t k) {
+ 	s_calls++;
++	if (k < 0) k = 0;   // V70 CRASHTRAIL (Gemini CRV-05 #10): a negative k gave a negative partial_sort end (UB)
+ 	const int64_t n = pos.size();
+ 	std::vector<std::pair<float, int32_t>> d((size_t)n);
+ 	const Vector3 *p = pos.ptr();
+@@ -336,6 +337,7 @@ PackedFloat64Array ReachSoldierKernels::deswalk_step(const Vector3 &p_in, double
+ 	double *O = out.ptrw();
+ 	O[9] = 0.0;
+ 	if (tn_ <= 0 || n_ <= 0) return out;
++	if (!(sub_m > 1e-6) || !std::isfinite(vx_in) || !std::isfinite(vz_in) || !std::isfinite(dt)) return out;   // V70 CRASHTRAIL: sub_m 0 / NaN made ceil() inf -> int64 cast UB; ok = 0 -> the GDScript step runs
+ 	Vector3 p = p_in;
+ 	const Vector3 d = Vector3((real_t)vx_in, 0.0f, (real_t)vz_in) * (real_t)dt * (real_t)scale;
+ 	const Vector3 p0 = p;
+diff --git a/native/reach_soldier/src/soldier_store.cpp b/native/reach_soldier/src/soldier_store.cpp
+index f4493d1e..9f7abb83 100644
+--- a/native/reach_soldier/src/soldier_store.cpp
++++ b/native/reach_soldier/src/soldier_store.cpp
+@@ -165,6 +165,7 @@ void ReachSoldierStore::set_height(int64_t s, double h) {
+ }
+ 
+ void ReachSoldierStore::end_tick(int64_t tick) {
++	if (tick < 0) return;   // V70 CRASHTRAIL (Gemini CRV-05 #10): a negative tick made (size_t)(tick % n) huge = write past the ring
+ 	tick_ = tick;
+ 	if (ring_.empty()) grow(64);
+ 	const size_t k = (size_t)(tick % mask_frames_);
+@@ -207,7 +208,7 @@ PackedInt32Array ReachSoldierStore::masks_since(int64_t since) const {
+ 	out.resize(count_);
+ 	int32_t *o = out.ptrw();
+ 	for (int64_t s = 0; s < count_; s++) o[s] = 0;
+-	for (int64_t t = since + 1; t <= last; t++) {
++	for (int64_t t = (since + 1 < 0 ? 0 : since + 1); t <= last; t++) {   // V70 CRASHTRAIL: a negative t indexed before the ring
+ 		const size_t k = (size_t)(t % mask_frames_);
+ 		if (ring_tick_[k] != t) continue;
+ 		const std::vector<uint32_t> &r = ring_[k];
+diff --git a/tests/v70crashtrail/cellkey_ubsan.sh b/tests/v70crashtrail/cellkey_ubsan.sh
+new file mode 100755
+index 00000000..435fe7b8
+--- /dev/null
++++ b/tests/v70crashtrail/cellkey_ubsan.sh
+@@ -0,0 +1,29 @@
++#!/usr/bin/env bash
++# V70 CRASHTRAIL: reach_ai's grid cell key under UBSan (Gemini CRV-05 #10: "signed negative left-shift UB cx << 32"). Fiction: a video game.
++#   tests/v70crashtrail/cellkey_ubsan.sh        the fixed cell_key.h: every key west and east of x = 0, no UB report -> PASS, exit 0
++#   tests/v70crashtrail/cellkey_ubsan.sh old    red: the old (cx << 32) ^ (cz & 0xffffffff) expression -> UBSan "left shift of negative value" -> FAIL, exit 1
++cd "$(dirname "$0")"
++T=$(mktemp -d)
++cat > "$T/k.cpp" <<'CPP'
++#include "cell_key.h"
++#include <cstdio>
++#include <cstdlib>
++int main(int argc, char **argv) {
++	volatile int64_t lo = argc > 2 ? -3000 : -3000, hi = 3000;
++	uint64_t acc = 0;
++	for (int64_t cx = lo; cx <= hi; cx += 7)
++		for (int64_t cz = lo; cz <= hi; cz += 11) {
++#ifdef OLD_KEY
++			acc ^= (uint64_t)((cx << 32) ^ (cz & 0xffffffffLL));
++#else
++			acc ^= (uint64_t)cell_key(cx, cz);
++#endif
++		}
++	printf("keys xor %llx\n", (unsigned long long)acc);
++	return 0;
++}
++CPP
++DEF=""; [ "$1" = "old" ] && DEF="-DOLD_KEY"
++g++ -std=c++17 -O1 -fsanitize=shift,undefined -fno-sanitize-recover=all $DEF -I../../native/reach_ai/src -o "$T/k" "$T/k.cpp" || { echo "CELLKEY: FAIL (build)"; exit 1; }
++if "$T/k" 2> "$T/err.txt"; then echo "CELLKEY: PASS ($([ -n "$DEF" ] && echo old || echo fixed) key, no UB report)"; exit 0; fi
++echo "CELLKEY: FAIL ($(grep -m1 -o 'left shift of negative value[^ ]*' "$T/err.txt" || head -c 200 "$T/err.txt"))"; exit 1
+diff --git a/tests/v70crashtrail/g_crashtrail.gd b/tests/v70crashtrail/g_crashtrail.gd
+new file mode 100644
+index 00000000..b7a6dfa8
+--- /dev/null
++++ b/tests/v70crashtrail/g_crashtrail.gd
+@@ -0,0 +1,147 @@
++## V70 CRASHTRAIL gauge (Gemini CRV-05 item 10). Fiction: a video game.
++##   godot --headless --path <tree> -s res://tests/v70crashtrail/g_crashtrail.gd -- --row=<rows>     rows: unit (DIED, KEEP5, ARM, TICK, NEARK, PAIRS)
++##   ... -- --row=faultw | faultm   arms, then faults on purpose (needs REACH_CRASHTRAIL_FAULT=1); run.sh checks the crash file it leaves
++## Real code: FlightRecorder.open (client/diagnostics/recorder.gd) on a log under user://v70crashtrail (never the game's user://logs),
++## CrashTrail.keep_died/arm, ReachCrashGuard / ReachSoldierStore / ReachSoldierKernels / ReachPairs from the .so files in bin/.
++## Red: REACH_CRASHTRAIL_V70=off (DIED, KEEP5, ARM FAIL) and the old reach_soldier 0.4 / reach_ai 1 libraries (ARM, TICK, NEARK crash or FAIL).
++extends SceneTree
++
++const CT := preload("res://fps/v70/crashtrail/crashtrail.gd")
++const Rec := preload("res://client/diagnostics/recorder.gd")
++const DIRP := "user://v70crashtrail"
++const LOG := "user://v70crashtrail/heartbeat.log"
++const FLAG := "user://logs/clean_exit.flag"
++var fails := 0
++
++
++func _row(name: String, ok: bool, msg: String) -> void:
++	print("CRASHTRAIL-ROW %s %s  %s" % [name, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		fails += 1
++
++
++func _arg(k: String, d: String) -> String:
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("--%s=" % k):
++			return String(a).split("=", true, 1)[1]
++	return d
++
++
++func _wipe(dir: String) -> void:
++	var g := ProjectSettings.globalize_path(dir)
++	if not DirAccess.dir_exists_absolute(g):
++		DirAccess.make_dir_recursive_absolute(g)
++		return
++	for f in DirAccess.get_files_at(g):
++		DirAccess.remove_absolute(g.path_join(f))
++
++
++func _died_files() -> Array:
++	var out: Array = []
++	for f in DirAccess.get_files_at(ProjectSettings.globalize_path(DIRP + "/crash")):
++		if String(f).begins_with("heartbeat_died_"):
++			out.append(String(f))
++	return out
++
++
++## one "run" of the recorder that dies (no clean exit): open, write a line, drop it without close_clean
++func _run_and_die(tag: String) -> void:
++	if FileAccess.file_exists(FLAG):
++		DirAccess.remove_absolute(ProjectSettings.globalize_path(FLAG))
++	var r = Rec.new()
++	r.open(LOG)
++	r.write_line("RUN %s" % tag)
++	r._file.flush()
++	r._file = null   # died: the clean-exit flag is never written
++	r.armed = false
++	r.free()
++
++
++func _init() -> void:
++	var row := _arg("row", "unit")
++	CT.crash_dir = DIRP + "/crash"
++	_wipe(DIRP)
++	_wipe(DIRP + "/crash")
++	if row == "faultw" or row == "faultm":
++		print("CRASHTRAIL-LINE %s" % CT.arm())
++		var stem := String(ClassDB.class_call_static("ReachCrashGuard", "stem")) if ClassDB.class_exists("ReachCrashGuard") else "nolib"
++		print("CRASHTRAIL-STEM %s" % stem)
++		var did = ClassDB.class_call_static("ReachCrashGuard", "fault_for_test", 1 if row == "faultw" else 0) if ClassDB.class_exists("ReachCrashGuard") else false
++		print("CRASHTRAIL-ROW FAULT FAIL  still alive (fault_for_test=%s; needs REACH_CRASHTRAIL_FAULT=1 and reach_soldier 0.5)" % str(did))
++		quit(1)
++		return
++	# DIED: a run that died leaves its log in a dated copy, a second relaunch does not lose it (logkeep alone keeps 1 generation)
++	_run_and_die("one")
++	_run_and_die("two")      # relaunch 1: run one died -> copied; logkeep moves it to .prev
++	_run_and_die("three")    # relaunch 2: logkeep replaces .prev with run two; run one survives only as a died copy
++	var r = Rec.new()
++	r.open(LOG)
++	var found_one := false
++	for f in _died_files():
++		if FileAccess.get_file_as_string(DIRP + "/crash/" + String(f)).contains("RUN one"):
++			found_one = true
++	var line := ""
++	for l in FileAccess.get_file_as_string(LOG).split("\n"):
++		if l.contains("CRASHTRAIL"):
++			line = l
++	r.close_clean()
++	r.free()
++	_row("DIED", found_one, "run one's log after 3 relaunches: %s (died copies %d)" % ["kept" if found_one else "LOST", _died_files().size()])
++	# KEEP5: seven deaths keep the newest 5 (UTC stamps are 1 s apart: fake the names)
++	_wipe(DIRP + "/crash")
++	var cdir := ProjectSettings.globalize_path(DIRP + "/crash")
++	for i in 6:
++		var f := FileAccess.open(cdir.path_join("heartbeat_died_2026-12-0%dT00-00-00Z.log" % (i + 1)), FileAccess.WRITE)
++		f.store_string("old %d\n" % i)
++		f.close()
++	_run_and_die("k1")
++	r = Rec.new()
++	r.open(LOG)
++	r.close_clean()
++	r.free()
++	var n := _died_files().size()
++	_row("KEEP5", n == 5 and not FileAccess.file_exists(DIRP + "/crash/heartbeat_died_2026-12-01T00-00-00Z.log"), "%d died copies kept (want 5, the oldest gone)" % n)
++	# ARM: the recorder arms the native guard and says so
++	var armed := ClassDB.class_exists("ReachCrashGuard") and bool(ClassDB.class_call_static("ReachCrashGuard", "armed"))
++	_row("ARM", armed and line.contains("native=armed"),
++		"guard armed=%s line='%s'" % [str(armed), line.strip_edges()])
++	# TICK / NEARK: the C++ bound fixes (old library: out-of-bounds write -> this process dies here = FAIL by missing summary)
++	if ClassDB.class_exists("ReachSoldierStore"):
++		var st = ClassDB.instantiate("ReachSoldierStore")
++		st.add(1, 0, 0, 0, 0)
++		st.end_tick(-5)
++		st.end_tick(-1000003)
++		var m = st.masks_since(-7)
++		_row("TICK", true, "end_tick(-5), end_tick(-1000003), masks_since(-7) size %d: no crash" % m.size())
++	else:
++		_row("TICK", false, "no ReachSoldierStore (reach_soldier not loaded)")
++	if ClassDB.class_exists("ReachSoldierKernels"):
++		var k = ClassDB.instantiate("ReachSoldierKernels")
++		var out = k.nearest_k(Vector3.ZERO, PackedVector3Array([Vector3(1, 0, 0), Vector3(2, 0, 0)]), -1)
++		_row("NEARK", out.size() == 0, "nearest_k k=-1 -> %d results, no crash" % out.size())
++	else:
++		_row("NEARK", false, "no ReachSoldierKernels")
++	# PAIRS: west of x = 0 (negative cells, the old UB shift) the C++ pairs equal the GDScript double loop
++	if ClassDB.class_exists("ReachPairs"):
++		var pr = ClassDB.instantiate("ReachPairs")
++		var pos := PackedVector3Array()
++		var team := PackedInt32Array()
++		var rng := RandomNumberGenerator.new()
++		rng.seed = 70
++		for i in 300:
++			pos.append(Vector3(rng.randf_range(-900.0, 300.0), 0.0, rng.randf_range(-600.0, 600.0)))
++			team.append(0)
++		var got: PackedInt32Array = pr.close_pairs(pos, team, 64.0, 0)
++		var want := PackedInt32Array()
++		for i in pos.size():
++			for j in range(i + 1, pos.size()):
++				var dx: float = pos[j].x - pos[i].x
++				var dz: float = pos[j].z - pos[i].z
++				if dx * dx + dz * dz < 64.0:
++					want.append(i)
++					want.append(j)
++		_row("PAIRS", got == want and want.size() > 0, "%d pairs C++ vs %d GDScript (version %s)" % [got.size() >> 1, want.size() >> 1, str(pr.version())])
++	else:
++		_row("PAIRS", false, "no ReachPairs")
++	print("CRASHTRAIL: %s (%d failed)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70crashtrail/run.sh b/tests/v70crashtrail/run.sh
+new file mode 100755
+index 00000000..8b0bd6fb
+--- /dev/null
++++ b/tests/v70crashtrail/run.sh
+@@ -0,0 +1,28 @@
++#!/usr/bin/env bash
++# V70 CRASHTRAIL gauge (Gemini CRV-05 item 10). Fiction: a video game.
++#   GODOT=<godot exe> tests/v70crashtrail/run.sh            ON: unit rows (DIED KEEP5 ARM TICK NEARK PAIRS) + FAULTW/FAULTM crash-file rows; exit 0 PASS
++#   REACH_CRASHTRAIL_V70=off tests/v70crashtrail/run.sh     red: DIED KEEP5 ARM FAULTW FAULTM FAIL, exit 1
++#   red 2: the old reach_soldier 0.4 / reach_ai 1 libraries in bin/ -> ARM FAIL, TICK kills the process (signal 11), exit 1
++# FAULT rows fault ON PURPOSE (REACH_CRASHTRAIL_FAULT=1, only these rows set it) and check the file the guard leaves: signal 11, the right
++# thread (worker / main), a backtrace into reach_soldier, and Godot's own "handle_crash" still printed after it (the guard chains).
++cd "$(dirname "$0")/../.."
++G=${GODOT:-godot}
++fails=0
++out=$(mktemp -d)
++timeout 300 "$G" --headless --path . -s res://tests/v70crashtrail/g_crashtrail.gd -- --row=unit > "$out/unit.txt" 2>&1
++rc=$?
++grep -E "^CRASHTRAIL" "$out/unit.txt"
++grep -q "^CRASHTRAIL: PASS" "$out/unit.txt" && [ $rc = 0 ] || { echo "CRASHTRAIL-UNIT FAIL (rc $rc)"; grep -m3 "handle_crash\|\[0\]" "$out/unit.txt"; fails=$((fails+1)); }
++for row in faultw faultm; do
++  REACH_CRASHTRAIL_FAULT=1 timeout 120 "$G" --headless --path . -s res://tests/v70crashtrail/g_crashtrail.gd -- --row=$row > "$out/$row.txt" 2>&1
++  stem=$(sed -n "s/^CRASHTRAIL-STEM //p" "$out/$row.txt" | tr -d "\r" | head -1)
++  want=$( [ $row = faultw ] && echo "main_thread=no" || echo "main_thread=yes" )
++  f="$stem.txt"
++  # Linux: signal=11 + backtrace; Windows (PC, Git Bash): code=0xc0000005 + module=...reach_soldier...dll + a .dmp beside it
++  if [ -f "$f" ] && grep -qE "^(signal=11|code=0xc0000005)" "$f" && grep -q "^$want" "$f" && grep -q "reach_soldier" "$f" && grep -q "Program crashed" "$out/$row.txt"; then
++    echo "CRASHTRAIL-ROW ${row^^} PASS  $(basename "$f"): $(grep -oE "^(signal|code)=[0-9a-fx]+" "$f"), $want, trail into reach_soldier$( [ -f "$stem.dmp" ] && echo ", minidump $(stat -c %s "$stem.dmp") bytes"), Godot's handler ran after"
++  else
++    echo "CRASHTRAIL-ROW ${row^^} FAIL  crash file '${stem##*/}' $( [ -f "$f" ] && echo present || echo MISSING )"; fails=$((fails+1))
++  fi
++done
++[ $fails = 0 ] && { echo "CRASHTRAIL GAUGE: PASS"; exit 0; } || { echo "CRASHTRAIL GAUGE: FAIL ($fails)"; exit 1; }
+diff --git a/tests/v70crashtrail/win_fault.cpp b/tests/v70crashtrail/win_fault.cpp
+new file mode 100644
+index 00000000..419d44d5
+--- /dev/null
++++ b/tests/v70crashtrail/win_fault.cpp
+@@ -0,0 +1,15 @@
++// V70 CRASHTRAIL Windows row (Gemini CRV-05 #10): the SAME crash_guard_core.cpp the reach_soldier DLL carries, in a small .exe.
++// win_fault.exe <dir> <arm|noarm> <0 main | 1 worker>: arms (or not), then faults. win_guard.sh checks the .dmp/.txt it leaves. Fiction: a video game.
++#include "../../native/reach_soldier/src/crash_guard_core.h"
++#include <cstdio>
++#include <cstring>
++#include <cstdlib>
++int main(int argc, char **argv) {
++	if (argc < 4) { printf("usage: win_fault.exe <dir> <arm|noarm> <0|1>\n"); return 2; }
++	if (strcmp(argv[2], "arm") == 0) rcg_arm(argv[1], "win_fault gauge");
++	printf("WINFAULT stem=%s\n", rcg_stem());
++	fflush(stdout);
++	rcg_fault(atoi(argv[3]));
++	printf("WINFAULT still alive\n");
++	return 0;
++}
+diff --git a/tests/v70crashtrail/win_guard.sh b/tests/v70crashtrail/win_guard.sh
+new file mode 100755
+index 00000000..29ce6263
+--- /dev/null
++++ b/tests/v70crashtrail/win_guard.sh
+@@ -0,0 +1,31 @@
++#!/usr/bin/env bash
++# V70 CRASHTRAIL Windows row: builds win_fault.exe with mingw from the guard's own source and runs it under Wine (cloud), or natively
++# on the PC from Git Bash (WINFAULT_EXE=<exe built there>). ON: arm -> a minidump (starts "MDMP") + .txt for a main-thread and a
++# worker-thread fault. Red: noarm -> no files -> FAIL. Exit 0 PASS, 1 FAIL. Fiction: a video game.
++# Cloud note (15 Dec): Wine 9.0 aborts at start in the cloud container ("free(): invalid pointer"), so this row is a PC row (Git Bash).
++cd "$(dirname "$0")"
++ROOT=$(cd ../.. && pwd)
++MODE=${1:-arm}
++OUT=$(mktemp -d)
++EXE=${WINFAULT_EXE:-$OUT/win_fault.exe}
++if [ -z "$WINFAULT_EXE" ]; then
++  ${WINFAULT_CXX:-x86_64-w64-mingw32-g++-posix} -O1 -std=c++17 -static -o "$EXE" win_fault.cpp "$ROOT/native/reach_soldier/src/crash_guard_core.cpp" -lpthread || { echo "WINGUARD: FAIL (build)"; exit 1; }
++  RUN="wine"
++  export WINEDEBUG=-all WINEPREFIX=${WINEPREFIX:-/tmp/wine_ct}
++fi
++fails=0
++for kind in 0 1; do
++  d="$OUT/k$kind"; mkdir -p "$d"
++  wd=$d
++  [ -n "$RUN" ] && wd="Z:$(echo "$d" | sed 's#/#\\#g')"
++  timeout 120 $RUN "$EXE" "$wd" "$MODE" $kind > "$OUT/run$kind.txt" 2>&1
++  dmp=$(ls "$d"/native_crash_*.dmp 2>/dev/null | head -1); txt=$(ls "$d"/native_crash_*.txt 2>/dev/null | head -1)
++  magic=$( [ -n "$dmp" ] && head -c 4 "$dmp" )
++  code=$( [ -n "$txt" ] && grep -o "code=0x[0-9a-f]*" "$txt" )
++  if [ "$magic" = "MDMP" ] && [ "$code" = "code=0xc0000005" ]; then
++    echo "WINGUARD-ROW K$kind PASS  $(basename "$dmp") $(stat -c %s "$dmp") bytes, $code ($( [ $kind = 0 ] && echo main || echo worker) thread)"
++  else
++    echo "WINGUARD-ROW K$kind FAIL  dmp='${dmp##*/}' magic='$magic' txt='${txt##*/}' $code"; fails=$((fails+1))
++  fi
++done
++[ $fails = 0 ] && { echo "WINGUARD: PASS ($MODE)"; exit 0; } || { echo "WINGUARD: FAIL ($MODE, $fails rows)"; exit 1; }
+diff --git a/tools/v70/crashtrail/stamp_build.py b/tools/v70/crashtrail/stamp_build.py
+new file mode 100644
+index 00000000..ad6bc724
+--- /dev/null
++++ b/tools/v70/crashtrail/stamp_build.py
+@@ -0,0 +1,44 @@
++#!/usr/bin/env python3
++"""V70 CRASHTRAIL (Gemini CRV-05 #10): write res://build_sha.txt before a cut, so crash files and heartbeat lines name the build
++instead of "nosha" (fps3drec._build_id reads REACH_BUILD_SHA, then this file). export_presets.cfg already packs *.txt.
++The file is gitignored: it is written per cut, never committed. Fiction: a video game.
++
++  python -I tools/v70/crashtrail/stamp_build.py <tree>          write <tree>/build_sha.txt = git HEAD sha (+ "+dirty" when the tree has changes)
++  python -I tools/v70/crashtrail/stamp_build.py <tree> --check  exit 0 if build_sha.txt names the current HEAD, 1 if missing or stale
++"""
++import os
++import subprocess
++import sys
++
++
++def head(tree):
++    sha = subprocess.run(["git", "-C", tree, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
++    if not sha:
++        return ""
++    dirty = subprocess.run(["git", "-C", tree, "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True).stdout.strip()
++    return sha + ("+dirty" if dirty else "")
++
++
++def main(argv):
++    if len(argv) < 2:
++        print(__doc__)
++        return 2
++    tree = argv[1]
++    p = os.path.join(tree, "build_sha.txt")
++    want = head(tree)
++    if not want:
++        print("STAMPBUILD: FAIL (not a git tree: %s)" % tree)
++        return 1
++    if "--check" in argv:
++        have = open(p).read().strip() if os.path.exists(p) else ""
++        ok = have.split("+")[0] == want.split("+")[0]
++        print("STAMPBUILD: %s (file %s, HEAD %s)" % ("PASS" if ok else "FAIL", have or "missing", want))
++        return 0 if ok else 1
++    with open(p, "w", newline="\n") as f:
++        f.write(want + "\n")
++    print("STAMPBUILD: wrote %s = %s" % (p, want))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv))
