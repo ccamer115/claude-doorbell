@@ -1,0 +1,629 @@
+diff --git a/tests/v70n4/n4_judge.gd b/tests/v70n4/n4_judge.gd
+new file mode 100644
+index 00000000..a4ef65d3
+--- /dev/null
++++ b/tests/v70n4/n4_judge.gd
+@@ -0,0 +1,95 @@
++extends SceneTree
++## N4 judge: reads the rehearsal's N4_DIR (res_<role>_<step>.json + exit_<role>.txt from tests/v70n4/n4_run.sh) and writes N4_DIR/n4_result.json:
++## {"verdict": "PASS"|"FAIL", "rows": [{"id", "pass", "detail"}], ...}. Exit code 0 = PASS, 1 = FAIL. A missing answer is a FAIL ("no result").
++## Test code only. Fiction: a video game.
++var dir := ""
++
++
++func _initialize() -> void:
++	dir = OS.get_environment("N4_DIR").strip_edges()
++	var joiners: Array = OS.get_environment("N4_EXPECT").strip_edges().split(",") if OS.get_environment("N4_EXPECT").strip_edges() != "" else ["J1", "J2", "J3", "J4", "J5"]
++	var leaver := OS.get_environment("N4_LEAVER").strip_edges() if OS.get_environment("N4_LEAVER").strip_edges() != "" else "J5"
++	var rows: Array = []
++	# 1 join order (host roster arrival order == launch order, all in)
++	rows.append(_one("N4-JOINORDER", "host", "join", "the host saw the players arrive in launch order"))
++	# 2 start: the host started, every joiner was welcomed and is in the started game
++	var st: Array = [_res("host", "start")]
++	for j in joiners:
++		st.append(_res(j, "start"))
++	rows.append(_all("N4-START", st, "host started + every joiner in the game"))
++	# 3 buys
++	rows.append(_one("N4-BUY-HOST", "host", "buy", "the host bought a craft and has the joiner's buy too"))
++	var bs: Array = []
++	for j in joiners:
++		bs.append(_res(j, "buy"))
++	rows.append(_all("N4-BUY-COPIES", bs, "every joiner draws the host's buy and the buyer's buy (the buyer: its own copy)"))
++	# 4 wave
++	rows.append(_one("N4-WAVE-HOST", "host", "wave", "a survival wave launched and Amalgam are alive on the host"))
++	var ws: Array = []
++	for j in joiners:
++		ws.append(_res(j, "wave"))
++	rows.append(_all("N4-WAVE-SEEN", ws, "every joiner draws the wave's Amalgam"))
++	# 5 leave + rejoin
++	rows.append(_all("N4-LEAVE", [_res(leaver, "leave"), _res("host", "leave")], "%s left; the host dropped it from the roster" % leaver))
++	rows.append(_all("N4-REJOIN", [_res(leaver, "rejoin"), _res("host", "rejoin")], "%s joined the running game again, the host draws its body, it draws the vehicles and the wave" % leaver))
++	# 6 host quit: every joiner still in (the rejoined leaver included) is told, gets the panel, keeps no link
++	var hq: Array = [_res("host", "hostquit")]
++	for j in joiners:
++		hq.append(_res(j, "hostquit"))
++	rows.append(_all("N4-HOSTQUIT", hq, "the host closed the game; every joiner was told 'the host closed the game', got the panel, no false retry"))
++	# 7 exits: every process exited 0 (no crash, no watchdog)
++	var ex := {}
++	var ex_ok := true
++	var da := DirAccess.open(dir)
++	if da != null:
++		for f in da.get_files():
++			if f.begins_with("exit_") and f.ends_with(".txt"):
++				var code := FileAccess.get_file_as_string(dir.path_join(f)).strip_edges()
++				ex[f.trim_prefix("exit_").trim_suffix(".txt")] = code
++				if code != "0":
++					ex_ok = false
++	var want_ex := 2 + joiners.size()   # host + joiners + the rejoin process
++	rows.append({"id": "N4-EXIT", "pass": ex_ok and ex.size() >= want_ex, "detail": "exit codes %s (want %d processes, all 0)" % [JSON.stringify(ex), want_ex]})
++	var ok := true
++	for r in rows:
++		print("N4 %s %s: %s" % [r.id, "PASS" if r.pass else "FAIL", r.detail])
++		ok = ok and bool(r.pass)
++	var out := {"verdict": "PASS" if ok else "FAIL", "rows": rows, "label": OS.get_environment("N4_LABEL"), "control": OS.get_environment("N4_CONTROL_NOTE"), "exit_codes": ex}
++	var f2 := FileAccess.open(dir.path_join("n4_result.json"), FileAccess.WRITE)
++	f2.store_string(JSON.stringify(out, " "))
++	f2.close()
++	print("N4 VERDICT %s (%s)" % [out.verdict, dir.path_join("n4_result.json")])
++	quit(0 if ok else 1)
++
++
++func _res(role: String, step: String) -> Dictionary:
++	var p := dir.path_join("res_%s_%s.json" % [role, step])
++	if not FileAccess.file_exists(p):
++		return {"role": role, "step": step, "ok": false, "missing": true}
++	var d = JSON.parse_string(FileAccess.get_file_as_string(p))
++	return d if d is Dictionary else {"role": role, "step": step, "ok": false, "missing": true}
++
++
++func _brief(d: Dictionary) -> String:
++	if d.get("missing", false):
++		return "%s: no result" % d.role
++	var c := d.duplicate()
++	for k in ["role", "step", "vehicles"]:
++		c.erase(k)
++	if d.get("vehicles") is Array:
++		c["vehicles_n"] = (d.vehicles as Array).size()
++	return "%s %s %s" % [d.role, "ok" if d.ok else "BAD", JSON.stringify(c)]
++
++
++func _one(id: String, role: String, step: String, what: String) -> Dictionary:
++	var d := _res(role, step)
++	return {"id": id, "pass": bool(d.get("ok", false)), "detail": "%s | %s" % [what, _brief(d)]}
++
++
++func _all(id: String, ds: Array, what: String) -> Dictionary:
++	var ok := true
++	var parts: Array = []
++	for d in ds:
++		ok = ok and bool(d.get("ok", false))
++		parts.append(_brief(d))
++	return {"id": id, "pass": ok, "detail": "%s | %s" % [what, " ; ".join(parts)]}
+diff --git a/tests/v70n4/n4_role.gd b/tests/v70n4/n4_role.gd
+new file mode 100644
+index 00000000..7fdc2460
+--- /dev/null
++++ b/tests/v70n4/n4_role.gd
+@@ -0,0 +1,411 @@
++extends SceneTree
++## N4 (refill 24): the demo's 6-player LAN REHEARSAL, one role of it. Test code only (drives the real game through its own doors). Fiction: a video game.
++## One process per player: N4_ROLE = host | J1 .. J5 (the player name is the role). tests/v70n4/n4_run.sh starts them and steps the script by
++## writing go_<step> files into N4_DIR; each role answers with res_<role>_<step>.json ({"ok": bool, ...}) and prints one N4ROW line.
++## Steps (in order): join (host writes roster_host.json as players arrive) -> start -> buy -> wave -> leave (N4_LEAVER leaves, a NEW process joins
++## again as the same name: rejoin) -> hostquit (the host closes the game; every joiner must see "the host closed the game", get the hostlost panel
++## and exit cleanly). tests/v70n4/n4_judge.gd turns the files into n4_result.json (pass/fail per row).
++## Env: N4_DIR (required), N4_ROLE, N4_HOST_ITEM (craft, default falcon), N4_JOIN_ITEM (default scorpion), N4_BUYER (default J1),
++##      N4_LEAVER (default J5), N4_WAVE = jump (default: the survival clock jumps to 10 s before the first wave) | real (wait for it),
++##      N4_WAVE_WAIT_S (default 300), N4_BUY_WAIT_S (default 60), N4_REJOIN=1 (this process is the rejoin), N4_WATCHDOG_S (default 5400).
++const L := preload("res://fps/v67/net/loader.gd")
++const B := preload("res://fps/v67/net/boot.gd")
++const SV := preload("res://fps/v67/survival/surv.gd")
++
++var demo: Node3D
++var dir := ""
++var role := ""
++var t_launch := 0
++var arrival: Array = []      ## host: player names in the order the roster first showed them
++var fails: Array = []        ## joiner: every failed(why) the session said
++var done := {}
++
++
++func _initialize() -> void:
++	t_launch = Time.get_ticks_msec()
++	dir = OS.get_environment("N4_DIR").strip_edges()
++	role = OS.get_environment("N4_ROLE").strip_edges()
++	var doc = JSON.parse_string(FileAccess.get_file_as_string("res://data/ui/tests_menu_v59.json"))
++	for r in load("res://tests/v67net/net_row.gd")._rows(doc):
++		if String(r.get("id", "")) == "v66_desert_play_medium":
++			for k in (r.get("env", {}) as Dictionary):
++				if OS.get_environment(String(k)) == "":
++					OS.set_environment(String(k), String(r.env[k]))
++	root.size = Vector2i(1280, 720)
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	var wd := _env_f("N4_WATCHDOG_S", 5400.0)
++	create_timer(wd).timeout.connect(func(): print("N4 %s watchdog after %.0f s" % [role, wd]); _write("watchdog", {"ok": false}); quit(2))
++	_run.call_deferred()
++
++
++func _env_f(k: String, d: float) -> float:
++	var e := OS.get_environment(k).strip_edges()
++	return float(e) if e.is_valid_float() else d
++
++
++func _env_s(k: String, d: String) -> String:
++	var e := OS.get_environment(k).strip_edges()
++	return e if e != "" else d
++
++
++func _t() -> float:
++	return (Time.get_ticks_msec() - t_launch) / 1000.0
++
++
++func _secs(s: float) -> void:
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < int(s * 1000.0):
++		await process_frame
++
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++
++func _unpause() -> void:
++	load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	if demo.get("paused"):
++		demo.set_paused(false)
++
++
++func _write(step: String, d: Dictionary) -> void:
++	d["role"] = role
++	d["step"] = step
++	d["t"] = snappedf(_t(), 0.1)
++	var f := FileAccess.open(dir.path_join("res_%s_%s.json" % [role, step]), FileAccess.WRITE)
++	if f != null:
++		f.store_string(JSON.stringify(d))
++		f.close()
++	print("N4ROW %s" % JSON.stringify(d))
++
++
++func _go(step: String) -> bool:
++	return FileAccess.file_exists(dir.path_join("go_" + step))
++
++
++## waits for the runner's go_<step>; true when it came (false: the host left first / the watchdog)
++func _wait_go(step: String, s) -> bool:
++	while not _go(step):
++		if not L.is_host() and s != null and bool(s.is_started) and s.peer == null:
++			return false
++		await _secs(0.5)
++	return true
++
++
++func _req():
++	return load("res://fps/v58/req/req.gd").of(demo)
++
++
++func _req_vehicles() -> Array:
++	var out: Array = []
++	for arr_name in ["vehicles", "veh58"]:
++		var arr = demo.get(arr_name)
++		if not (arr is Array):
++			continue
++		for v in arr:
++			if v != null and is_instance_valid(v) and String((v as Node).name).begins_with("REQ_") and not out.has(v):
++				out.append(v)
++	return out
++
++
++func _veh_rows() -> Array:
++	var rows: Array = []
++	for v in _req_vehicles():
++		var m = v.get_meta("lanveh_v69") if (v as Node).has_meta("lanveh_v69") else {}
++		rows.append({"name": String((v as Node).name), "buyer": int(m.get("buyer", 0)), "visible": (v as Node3D).is_visible_in_tree(), "at": str((v as Node3D).global_position.round())})
++	return rows
++
++
++## enemies this machine has: host = live Amalgam soldiers; joiner = Amalgam soldiers the host told it to draw
++func _enemies() -> int:
++	var n := 0
++	if L.is_host():
++		var cw = demo.get("soldiers")
++		var arr = cw.get("soldiers") if cw != null else null
++		if arr is Array:
++			for s in arr:
++				if s != null and is_instance_valid(s) and bool(s.get("alive")) and String(s.get("team")) != "unsc":
++					n += 1
++		return n
++	var w = B.world
++	var sp = w.get("spawned") if w != null else null
++	if sp is Dictionary:
++		for nid in sp:
++			var i: Dictionary = sp[nid]
++			if int(i.get("kind", 0)) != 0 and String(i.get("team", "unsc")) != "unsc":
++				n += 1
++	return n
++
++
++func _item(want: String) -> String:
++	var ids: Array = []
++	for r in load("res://fps/v58/req/req.gd").listed():
++		ids.append(String(r.get("id")))
++	if ids.has(want):
++		return want
++	print("N4 %s: item '%s' not listed (listed %s)" % [role, want, str(ids)])
++	return want
++
++
++func _run() -> void:
++	if dir == "" or role == "":
++		print("N4 FAIL: N4_DIR and N4_ROLE are required")
++		quit(1)
++		return
++	var tl := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - tl < 600000:
++		if L.is_host() and _loaded():
++			break
++		if not L.is_host() and B.session != null:
++			break
++		await _secs(0.5)
++	var s = B.session
++	if s == null:
++		_write("boot", {"ok": false, "why": "net is off"})
++		quit(1)
++		return
++	_write("boot", {"ok": true, "mode": L.mode(), "name": String(s.my_name), "rejoin": OS.get_environment("N4_REJOIN") == "1"})
++	if L.is_host():
++		await _host(s)
++	else:
++		await _joiner(s)
++	await _secs(2.0)
++	quit(0)
++
++
++# ---------------------------------------------------------------- host
++func _host(s) -> void:
++	_unpause()
++	var expect: Array = _env_s("N4_EXPECT", "J1,J2,J3,J4,J5").split(",")
++	# join: the roster file grows as players arrive (the runner launches the next joiner when it sees the last one here)
++	while not _go("start"):
++		_roster_note(s)
++		await _secs(0.5)
++	_roster_note(s)
++	var names: Array = s.roster.values().map(func(x): return String(x.name))
++	var order_ok := arrival.slice(1) == expect
++	_write("join", {"ok": order_ok and s.roster.size() == expect.size() + 1, "arrival": arrival, "expect": expect, "roster": names, "max": int(s.max_players_cap())})
++	s.start_game()
++	await _secs(2.0)
++	_unpause()
++	_write("start", {"ok": bool(s.is_started), "roster": s.roster.size()})
++	# buy
++	if not await _wait_go("buy", s):
++		return
++	var rq = _req()
++	_host_on_foot()
++	var Pts = load("res://fps/points/points.gd")
++	var item := _item(_env_s("N4_HOST_ITEM", "falcon"))
++	var r: Dictionary = rq.request(Pts.local_seat, item) if rq != null else {"ok": false, "reason": "no requisition"}
++	print("N4 host: bought %s: ok %s reason '%s'" % [item, str(r.get("ok")), String(r.get("reason", ""))])
++	if demo.get("possession") != null and String(demo.possession.mode) != "ON_FOOT" and demo.possession.has_method("exit_vehicle"):
++		demo.possession.exit_vehicle()
++	var tb := Time.get_ticks_msec()
++	var rows: Array = []
++	while Time.get_ticks_msec() - tb < int(_env_f("N4_BUY_WAIT_S", 60.0) * 1000.0):
++		rows = _veh_rows()
++		if rows.any(func(x): return int(x.buyer) == 0) and rows.any(func(x): return int(x.buyer) != 0):
++			break
++		await _secs(1.0)
++	await _secs(3.0)
++	rows = _veh_rows()
++	var own_ok := bool(r.get("ok", false))
++	var copy_ok: bool = rows.any(func(x): return int(x.buyer) != 0)
++	_write("buy", {"ok": own_ok and copy_ok, "item": item, "own_buy": own_ok, "reason": String(r.get("reason", "")), "sees_joiner_buy": copy_ok, "vehicles": rows})
++	# wave
++	if not await _wait_go("wave", s):
++		return
++	var sv = SV.get_for(demo)
++	var jumped := ""
++	if sv != null and _env_s("N4_WAVE", "jump") == "jump":
++		var first := INF
++		for e in sv.plan:
++			if String(e.get("kind", "ship")) == "ship":
++				first = minf(first, float(e.t))
++		if first < INF and float(sv.clock) < first - 10.0:
++			jumped = "%s -> %s" % [SV.mmss(float(sv.clock)), SV.mmss(first - 10.0)]
++			sv.clock = first - 10.0
++	print("N4 host: wave clock %s (jump %s)" % [SV.mmss(float(sv.clock)) if sv != null else "-", jumped if jumped != "" else "none"])
++	var tw := Time.get_ticks_msec()
++	var en := 0
++	while Time.get_ticks_msec() - tw < int(_env_f("N4_WAVE_WAIT_S", 300.0) * 1000.0):
++		en = _enemies()
++		if sv != null and int(sv.stats.launches) > 0 and en > 0:
++			break
++		await _secs(1.0)
++	var st: Dictionary = sv.stats if sv != null else {}
++	_write("wave", {"ok": sv != null and int(st.get("launches", 0)) > 0 and en > 0, "survival": sv != null, "launches": int(st.get("launches", 0)), "troops_landed": int(st.get("troops_landed", 0)), "enemies": en, "clock": SV.mmss(float(sv.clock)) if sv != null else "-", "jump": jumped, "wait_s": snappedf((Time.get_ticks_msec() - tw) / 1000.0, 0.1)})
++	# leave + rejoin
++	if not await _wait_go("leave", s):
++		return
++	var leaver := _env_s("N4_LEAVER", "J5")
++	var tlv := Time.get_ticks_msec()
++	while _has(s, leaver) and not _go("hostquit") and Time.get_ticks_msec() - tlv < 120000:
++		await _secs(0.5)
++	_write("leave", {"ok": not _has(s, leaver), "leaver": leaver, "gone_after_s": snappedf((Time.get_ticks_msec() - tlv) / 1000.0, 0.1), "roster": s.roster.size()})
++	var trj := Time.get_ticks_msec()
++	while not _has(s, leaver) and not _go("hostquit") and Time.get_ticks_msec() - trj < int(_env_f("N4_REJOIN_WAIT_S", 900.0) * 1000.0):
++		await _secs(0.5)
++	# the rejoined body: the host must draw it (world.remotes has a live body for its peer)
++	var pid := _pid(s, leaver)
++	var tbd := Time.get_ticks_msec()
++	var body_ok := false
++	while pid != 0 and not _go("hostquit") and Time.get_ticks_msec() - tbd < 180000:
++		var w = B.world
++		if w != null and w.remotes.has(pid) and w.remotes[pid].get("body") != null and is_instance_valid(w.remotes[pid].body):
++			body_ok = true
++			break
++		await _secs(1.0)
++	_write("rejoin", {"ok": pid != 0 and body_ok and s.roster.size() == expect.size() + 1, "leaver": leaver, "back_after_s": snappedf((Time.get_ticks_msec() - trj) / 1000.0, 0.1), "body": body_ok, "roster": s.roster.size()})
++	# host quit
++	if not await _wait_go("hostquit", s):
++		return
++	_write("hostquit", {"ok": true, "roster": s.roster.size()})
++	await _secs(1.0)
++	quit(0)
++	await _secs(60.0)
++
++
++func _roster_note(s) -> void:
++	for pid in s.roster:
++		var nm := String(s.roster[pid].name)
++		if not arrival.has(nm):
++			arrival.append(nm)
++			print("N4 host: %s arrived (%d in, %.1f s)" % [nm, s.roster.size(), _t()])
++	var names: Array = s.roster.values().map(func(x): return String(x.name))
++	var f := FileAccess.open(dir.path_join("roster_host.json"), FileAccess.WRITE)
++	if f != null:
++		f.store_string(JSON.stringify({"arrival": arrival, "now": names}))
++		f.close()
++
++
++func _has(s, nm: String) -> bool:
++	return _pid(s, nm) != 0
++
++
++func _pid(s, nm: String) -> int:
++	for pid in s.roster:
++		if String(s.roster[pid].name) == nm:
++			return int(pid)
++	return 0
++
++
++func _host_on_foot() -> void:
++	if demo.get("possession") != null and String(demo.possession.mode) != "ON_FOOT" and demo.possession.has_method("exit_vehicle"):
++		demo.possession.exit_vehicle()
++	var p = demo.get("player")
++	if not (p is Node3D):
++		return
++	var b = demo.find_child("B_firebase_command", true, false)
++	var at: Vector3 = (b as Node3D).global_position + Vector3(18.0, 0.0, 18.0) if b is Node3D else (p as Node3D).global_position
++	at.y = float(load("res://sim/v66/desert/terrain.gd").floor_at(at.x, at.z)) + 0.05
++	if absf((p as Node3D).global_position.y - at.y) > 20.0 or (p as Node3D).global_position.distance_to(at) > 400.0:
++		(p as Node3D).global_position = at + Vector3.UP * 0.5
++		if p.get("velocity") != null:
++			p.set("velocity", Vector3.ZERO)
++
++
++# ---------------------------------------------------------------- joiner
++func _joiner(s) -> void:
++	s.failed.connect(func(why): fails.append(String(why)))
++	var rejoin := OS.get_environment("N4_REJOIN") == "1"
++	var tj := Time.get_ticks_msec()
++	while int(s.my_id) == 0 and Time.get_ticks_msec() - tj < 600000:
++		await _secs(0.5)
++	_write("welcomed" if not rejoin else "rewelcomed", {"ok": int(s.my_id) != 0, "id": int(s.my_id), "after_s": snappedf((Time.get_ticks_msec() - tj) / 1000.0, 0.1), "fails": fails})
++	tj = Time.get_ticks_msec()
++	while not bool(s.is_started) and Time.get_ticks_msec() - tj < 900000:
++		await _secs(0.5)
++	await _secs(2.0)
++	_unpause()
++	if rejoin:
++		await _joiner_rejoin(s)
++		await _joiner_hostquit(s)
++		return
++	_write("start", {"ok": bool(s.is_started) and s.peer != null, "id": int(s.my_id)})
++	# buy
++	if not await _wait_go("buy", s):
++		await _joiner_hostquit(s)
++		return
++	var own := {}
++	if role == _env_s("N4_BUYER", "J1"):
++		var rq = _req()
++		var Pts = load("res://fps/points/points.gd")
++		var item := _item(_env_s("N4_JOIN_ITEM", "scorpion"))
++		if rq != null:
++			rq.state = "spawning"
++			var r2: Dictionary = rq.request(Pts.local_seat, item)
++			own = {"item": item, "ok": bool(r2.get("ok", false)), "net_wait": bool(r2.get("net_wait", false)), "reason": String(r2.get("reason", ""))}
++		else:
++			own = {"item": item, "ok": false, "reason": "no requisition"}
++		print("N4 %s: buy %s" % [role, str(own)])
++	var tb := Time.get_ticks_msec()
++	var rows: Array = []
++	while Time.get_ticks_msec() - tb < int(_env_f("N4_BUY_WAIT_S", 60.0) * 1000.0):
++		rows = _veh_rows()
++		if rows.any(func(x): return int(x.buyer) == 0) and rows.any(func(x): return int(x.buyer) != 0):
++			break
++		await _secs(1.0)
++	await _secs(3.0)
++	rows = _veh_rows()
++	var mine_ok := own.is_empty() or rows.any(func(x): return int(x.buyer) == int(s.my_id))
++	var both: bool = rows.any(func(x): return int(x.buyer) == 0) and rows.any(func(x): return int(x.buyer) != 0)
++	_write("buy", {"ok": both and mine_ok, "sees_host_buy": rows.any(func(x): return int(x.buyer) == 0), "sees_joiner_buy": rows.any(func(x): return int(x.buyer) != 0), "own": own, "own_copy": mine_ok, "vehicles": rows})
++	# wave
++	if not await _wait_go("wave", s):
++		await _joiner_hostquit(s)
++		return
++	var tw := Time.get_ticks_msec()
++	var en := 0
++	while Time.get_ticks_msec() - tw < int((_env_f("N4_WAVE_WAIT_S", 300.0) + 60.0) * 1000.0):
++		en = _enemies()
++		if en > 0:
++			break
++		await _secs(1.0)
++	_write("wave", {"ok": en > 0, "enemies_drawn": en, "wait_s": snappedf((Time.get_ticks_msec() - tw) / 1000.0, 0.1)})
++	# leave
++	if not await _wait_go("leave", s):
++		await _joiner_hostquit(s)
++		return
++	if role == _env_s("N4_LEAVER", "J5"):
++		_write("leave", {"ok": true, "id": int(s.my_id)})
++		await _secs(1.0)
++		s.stop()
++		await _secs(2.0)
++		quit(0)
++		await _secs(60.0)
++		return
++	await _joiner_hostquit(s)
++
++
++## the rejoined player: back in the running game, drawing the world (the bought vehicles and the wave)
++func _joiner_rejoin(s) -> void:
++	var tr := Time.get_ticks_msec()
++	var rows: Array = []
++	var en := 0
++	while Time.get_ticks_msec() - tr < 120000:
++		rows = _veh_rows()
++		en = _enemies()
++		if rows.size() >= 2 and en > 0:
++			break
++		await _secs(1.0)
++	_write("rejoin", {"ok": bool(s.is_started) and s.peer != null and rows.size() >= 2 and en > 0, "id": int(s.my_id), "vehicles_n": rows.size(), "enemies_drawn": en, "fails": fails})
++
++
++## the host closes the game: this joiner must be told (failed "the host closed the game"), get the hostlost panel, keep no link, then exit 0
++func _joiner_hostquit(s) -> void:
++	while not _go("hostquit") and s.peer != null:
++		await _secs(0.5)
++	var th := Time.get_ticks_msec()
++	while s.peer != null and Time.get_ticks_msec() - th < 90000:
++		await process_frame
++	await _secs(5.0)   # past the EARLYJOIN wait (3 s): a false "joining again" would show by now
++	var HL = load("res://fps/v70/hostlost/hostlost.gd")
++	var last := String(fails[-1]) if not fails.is_empty() else ""
++	var ok: bool = last == "the host closed the game" and s.peer == null and int(HL.stats.shown) > 0 and int(s.get("early_rejoins")) == 0
++	_write("hostquit", {"ok": ok, "told": last, "fails": fails, "hostlost_shown": int(HL.stats.shown), "early_rejoins": int(s.get("early_rejoins")), "link": "none" if s.peer == null else "open", "after_s": snappedf((Time.get_ticks_msec() - th) / 1000.0 - 5.0, 0.1)})
+diff --git a/tests/v70n4/n4_run.sh b/tests/v70n4/n4_run.sh
+new file mode 100755
+index 00000000..2feddeb0
+--- /dev/null
++++ b/tests/v70n4/n4_run.sh
+@@ -0,0 +1,105 @@
++#!/usr/bin/env bash
++# ---------------------------------------------------------------------------
++# n4_run.sh: N4 (refill 24) the demo's 6-player LAN REHEARSAL on one machine (host + J1..J5 on 127.0.0.1). Test-only. Fiction: a video game.
++#
++#   GODOT=<godot exe> bash tests/v70n4/n4_run.sh <label> [port] [KEY=VAL ...]     (from the tree root or anywhere; Git Bash on the PC)
++#
++# Script (each step waits for every player's answer, with a time limit):
++#   1 JOIN      host loads; J1..J5 launch one at a time, each only after the host's roster shows the one before (scripted join order)
++#   2 START     host presses Start; every joiner reports it is in the started game
++#   3 BUY       host buys N4_HOST_ITEM (craft, default falcon); N4_BUYER (J1) buys N4_JOIN_ITEM (scorpion); everyone must draw both
++#   4 WAVE      survival clock jumps to 10 s before the first wave (N4_WAVE=real waits for it); host: a launch + live Amalgam; joiners draw them
++#   5 LEAVE     N4_LEAVER (J5) leaves (session stop, exit 0); the host drops it; a NEW process joins as J5 again (REJOIN) into the running game
++#   6 HOSTQUIT  the host closes the game; every joiner must be told "the host closed the game", see the hostlost panel, then exit 0
++# Verdict: tests/v70n4/n4_judge.gd -> <N4_DIR>/n4_result.json (rows N4-JOINORDER, -START, -BUY-HOST, -BUY-COPIES, -WAVE-HOST, -WAVE-SEEN,
++# -LEAVE, -REJOIN, -HOSTQUIT, -EXIT). Exit code 0 = PASS, 1 = FAIL.
++# Env: SURVIVAL_JOIN.bat's REACH_ lines (the shipped join bat) for every process, then KEY=VAL args (both sides). N4_WINDOWED=1: the host gets a
++# window (PC); default all headless. N4_TASKSET=1 (cloud): pin each process to its own core when taskset exists. Logs: logs/n4_<label>/.
++# Reds: REACH_NET_MAX_PLAYERS=4 (J4/J5 refused: JOINORDER/START fail) ; REACH_HOSTLOST_V70=off (no panel: HOSTQUIT fails).
++# ---------------------------------------------------------------------------
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="${1:?label}"; port="${2:-7790}"; shift 2 2>/dev/null || shift $#
++G="${GODOT:?GODOT=path to the Godot 4.7.2 exe}"
++OUT="$PWD/logs/n4_${label}"
++rm -rf "$OUT"; mkdir -p "$OUT"
++D="$OUT"
++if command -v cygpath >/dev/null 2>&1; then D="$(cygpath -m "$OUT")"; fi   # Git Bash: Godot wants C:/... paths
++while IFS= read -r line; do
++  line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++for kv in "$@"; do export "$kv"; done
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port" N4_DIR="$D" N4_LABEL="$label"
++export N4_EXPECT="${N4_EXPECT:-J1,J2,J3,J4,J5}" N4_LEAVER="${N4_LEAVER:-J5}"
++IFS=',' read -r -a JS <<< "$N4_EXPECT"
++JOIN_WAIT="${N4_JOIN_WAIT_S:-900}"; STEP_WAIT="${N4_STEP_WAIT_S:-1200}"
++declare -A PID
++ncpu=$(nproc 2>/dev/null || echo 1); core=0
++
++log() { echo "N4RUN $(date -u +%H:%M:%SZ) $*" | tee -a "$OUT/run.txt"; }
++
++launch() { # role mode [rejoin]
++  local role=$1 mode=$2 rj=${3:-0} tag=$1
++  [ "$rj" = "1" ] && tag="${role}r"
++  local sd="$OUT/scratch_$tag"; mkdir -p "$sd/settings" "$sd/saves"
++  local pre=() head=(--headless)
++  if [ "${N4_TASKSET:-0}" = "1" ] && command -v taskset >/dev/null 2>&1; then pre=(taskset -c $((core % ncpu))); core=$((core + 1)); fi
++  [ "$role" = "host" ] && [ "${N4_WINDOWED:-0}" = "1" ] && head=()
++  (
++    export REACH_SETTINGS_DIR="$sd/settings" REACH_SAVES_ROOT_V53="$sd/saves" N4_ROLE="$role" N4_REJOIN="$rj" REACH_NET_NAME_V67="$([ "$role" = host ] && echo Host || echo "$role")"
++    if [ "$mode" = host ]; then export REACH_NET_V67=host REACH_NET_CODE_V67=; else export REACH_NET_V67=join REACH_NET_CODE_V67="127.0.0.1:$port"; fi
++    "${pre[@]}" "$G" "${head[@]}" --path . --script res://tests/v70n4/n4_role.gd > "$OUT/$tag.txt" 2>&1
++    echo $? > "$OUT/exit_$tag.txt"
++  ) &
++  PID[$tag]=$!
++  log "launched $tag (pid ${PID[$tag]})"
++}
++
++# waits until a file exists (or a grep matches) ; $1 = seconds, then a test command
++wait_for() { local lim=$1; shift; local t=0; until "$@"; do sleep 2; t=$((t + 2)); [ $t -ge "$lim" ] && return 1; done; return 0; }
++has_res() { [ -f "$OUT/res_$1_$2.json" ]; }
++all_res() { local step=$1; shift; for r in "$@"; do has_res "$r" "$step" || return 1; done; return 0; }
++in_roster() { grep -q "\"$1\"" "$OUT/roster_host.json" 2>/dev/null; }
++go() { : > "$OUT/go_$1"; log "go $1"; }
++
++cleanup() { for p in "${PID[@]:-}"; do kill "$p" 2>/dev/null; done; }
++trap cleanup INT TERM
++
++log "label $label port $port godot $G dir $D extra: $*"
++# 1 JOIN
++launch host host
++wait_for "$JOIN_WAIT" has_res host boot || log "host never booted"
++for j in "${JS[@]}"; do
++  launch "$j" join
++  if wait_for "$JOIN_WAIT" in_roster "$j"; then log "$j in the host roster"; else log "$j NOT in the roster after ${JOIN_WAIT}s (going on)"; fi
++done
++# 2 START
++go start
++wait_for "$STEP_WAIT" all_res start host "${JS[@]}" || log "start: not every answer"
++# 3 BUY
++go buy
++wait_for "$STEP_WAIT" all_res buy host "${JS[@]}" || log "buy: not every answer"
++# 4 WAVE
++go wave
++wait_for "$STEP_WAIT" all_res wave host "${JS[@]}" || log "wave: not every answer"
++# 5 LEAVE + REJOIN
++go leave
++wait_for "$STEP_WAIT" all_res leave host "$N4_LEAVER" || log "leave: not every answer"
++wait_for 120 test -f "$OUT/exit_$N4_LEAVER.txt" || log "the leaver's process is still running"
++launch "$N4_LEAVER" join 1
++wait_for "$STEP_WAIT" all_res rejoin host "$N4_LEAVER" || log "rejoin: not every answer"
++# 6 HOST QUIT
++go hostquit
++wait_for 300 all_res hostquit host "${JS[@]}" || log "hostquit: not every answer"
++# every process must exit by itself (exit code = crash check)
++for tag in "${!PID[@]}"; do
++  wait_for 180 test -f "$OUT/exit_$tag.txt" || { log "$tag still running 180 s after the host quit: killed (exit 'hung')"; kill "${PID[$tag]}" 2>/dev/null; echo hung > "$OUT/exit_$tag.txt"; }
++done
++wait
++grep -h "^N4ROW " "$OUT"/*.txt > "$OUT/rows.txt" 2>/dev/null
++"$G" --headless --path . --script res://tests/v70n4/n4_judge.gd > "$OUT/judge.txt" 2>&1
++rc=$?
++grep "^N4 " "$OUT/judge.txt" | tee -a "$OUT/run.txt"
++exit $rc

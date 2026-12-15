@@ -1,0 +1,95 @@
+diff --git a/tests/v70artready/artready.py b/tests/v70artready/artready.py
+new file mode 100644
+index 00000000..1779484b
+--- /dev/null
++++ b/tests/v70artready/artready.py
+@@ -0,0 +1,89 @@
++"""Q4 ART READY (refill 27): is every art slot the demo reads filled on THIS tree? Test-only. Fiction: a video game.
++  python -I tests/v70artready/artready.py [tree_root]        (PC: from the v7c tree root, Git Bash or cmd)
++Prints one ARTREADY line per slot (OK / MISSING / EMPTY-STANDIN) and a summary; exit 0 when no slot is MISSING.
++1) The named slots of the Q4 list (designator, Bastion R6, soldiers, guns, Moth, Gash bridges, vehicle collision packages).
++2) Every res:// .glb/.gltf/.tscn/.scn/.res path in data/**/*.json that is missing on disk (a model the data names but the tree lacks).
++EMPTY-STANDIN = the slot is empty on purpose and the game draws its stand-in (not a fail; it is the art-drop list).
++"""
++import json, os, re, sys, glob
++
++root = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else ".")
++os.chdir(root)
++
++
++def jl(p):
++    try:
++        with open(p, encoding="utf-8") as f:
++            return json.load(f)
++    except Exception:
++        return None
++
++
++def have(res):
++    p = res[6:] if res.startswith("res://") else res
++    return os.path.exists(p)
++
++
++rows = []
++
++
++def slot(name, res, why):
++    if res == "":
++        rows.append(("EMPTY-STANDIN", name, "(empty)", why))
++    else:
++        rows.append(("OK" if have(res) else "MISSING", name, res, why))
++
++
++oo = (jl("data/v70/orbitalopen.json") or {}).get("values", {})
++slot("orbital designator", str(oo.get("designator_scene", "")), "data/v70/orbitalopen.json values.designator_scene (+ designator_scale / designator_rot_deg)")
++b6 = (jl("data/v70/bastionr6.json") or {}).get("values", {})
++slot("Bastion R6 hull", str(b6.get("r6_glb", "")), "data/v70/bastionr6.json values.r6_glb (gitignored art; offset values are Astra's, do not edit)")
++mo = jl("data/v69/mothp3.json") or {}
++m = re.search(r'"glb":\s*"([^"]*)"', json.dumps(mo))
++slot("Moth (banshee) game model", m.group(1) if m else "", "data/v69/mothp3.json overlay glb")
++s58 = (jl("data/v58/soldiers.json") or {}).get("values", {}).get("cov_models", {})
++for k, v in sorted(s58.items()):
++    slot("Amalgam soldier %s" % k, str(v), "data/v58/soldiers.json values.cov_models")
++a2 = (jl("data/v58/astra2.json") or {}).get("values", {}).get("soldiers", {})
++for k, v in sorted(a2.items()):
++    slot("UNSC soldier %s" % k, str(v), "data/v58/astra2.json values.soldiers")
++for g in ["ar", "br", "shotgun", "plasma_rifle", "plasma_pistol", "carbine"]:
++    hits = glob.glob("assets/candidates/astra/**/gun_%s.glb" % g, recursive=True)
++    rows.append(("OK" if hits else "MISSING", "soldier gun %s" % g, hits[0] if hits else "assets/candidates/astra/<D06-T1>/gun_%s.glb" % g, "fps/merge02/ph_loader.gd ASTRA_GUNS (else the ph_gun box)"))
++cp = jl("data/v67/desertrim/cover_plan.json") or {}
++for b in cp.get("layers", {}).get("bridge", []):
++    md = b.get("model") or {}
++    for f in md.get("lods", []):
++        slot("%s %s" % (b.get("name"), f[-8:-4]), str(md.get("dir", "")) + f, "data/v67/desertrim/cover_plan.json layers.bridge[].model")
++for p in sorted(glob.glob("data/v65/vehicles/*.json")):
++    c = (jl(p) or {}).get("collider", {})
++    if isinstance(c, dict) and "path" in c:
++        slot("collision package %s" % os.path.basename(p)[:-5], str(c.get("path", "")), "%s collider.path + source=package (empty = fill_derived boxes)" % p)
++
++named = {r[2] for r in rows}
++for p in sorted(glob.glob("data/**/*.json", recursive=True)):
++    d = jl(p)
++    if d is None:
++        continue
++    found = set()
++
++    def walk(o, doc=False):
++        if isinstance(o, dict):
++            for k, v in o.items():
++                walk(v, doc or str(k).startswith("_"))
++        elif isinstance(o, list):
++            for v in o:
++                walk(v, doc)
++        elif isinstance(o, str) and not doc and re.fullmatch(r'res://[^\s"]+\.(?:glb|gltf|tscn|scn|res)', o):
++            found.add(o)
++    walk(d)
++    for res in sorted(found):
++        if res not in named and not have(res):
++            rows.append(("MISSING", "data path", res, p))
++
++n = {}
++for st, name, res, why in rows:
++    n[st] = n.get(st, 0) + 1
++    print("ARTREADY %s | %s | %s | %s" % (st, name, res, why))
++print("ARTREADY SUM %s" % json.dumps(n, sort_keys=True))
++sys.exit(1 if n.get("MISSING", 0) else 0)
