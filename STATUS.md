@@ -108,3 +108,4 @@
 00:09Z CRV17C: SQUADHOLD (squadhold_v70 ON + squadreturn removed, 45d008d4 on 9eafa8af, gauge 4/4), Y6 squadwatch_REMOVE_on_squadhold (0a2ef040), E4, E8_ERRSMOKE + sweep; v6 building on 11273cdc (MAIN_11273cdc in cloud since 23:34Z)
 00:27Z REVIEW_STACK v6 DONE on 11273cdc: diff fce9b2ab (105 files, +747/-52985), bat a69934f9, 21 gates GREEN, golden 6/6 SAME; F7 morning pack; sweep: Q14R5/F4 Q14R7/F5 QUEUE_NEXT/F7_MORNING_PACK QUEUE_NEXT/R3_15 QUEUE_NEXT/SQUADHOLD 
 00:53Z CRV05: DEDUP+NEXT10, risk 10 replayctl_v70 (Q14R5/CRV05_10), risks 8+9 poolclamp+bombfx (CRV05_R8R9, 918b2739); F3 PC runners; F8 v70 gauge tier (6f40e218)
+00:57Z CRV05: R7_OPTIONS (Costa call), R6_LOADFINISH, C2_RISK4_RISK5, C2_NEXT10 (WIP folders)
