@@ -1,0 +1,427 @@
+diff --git a/data/v70/bombfx.json b/data/v70/bombfx.json
+new file mode 100644
+index 00000000..f4db711f
+--- /dev/null
++++ b/data/v70/bombfx.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 BOMBFX (CRV-05 risk 9, 15 Dec): the survival Dragonfly bomb's full blast effect is chosen by the host's IMPACT count (every full_fx_every-th landing), not the release count (stats.bombs), which stood at 6 for all 6 bombs of a stick landing together, so every one drew the full effect. The joiner's draw already counted impacts (survnet _bomb_n). Damage unchanged. Reader fps/v70/bombfx/bombfx.gd (surv.gd _tick_bombs). Default ON; PLAY_SAFE.bat: REACH_BOMBFX_V70=off (off = the release count). Env wins. Gauge tests/v70bombfx/g_bombfx.gd. Fiction: a video game.",
++ "flags": {
++  "bombfx_v70": true
++ }
++}
+diff --git a/data/v70/poolclamp.json b/data/v70/poolclamp.json
+new file mode 100644
+index 00000000..ed199927
+--- /dev/null
++++ b/data/v70/poolclamp.json
+@@ -0,0 +1,9 @@
++{
++ "_comment": "V70 POOLCLAMP (CRV-05 risk 8, 15 Dec): the survival endless ramp's Dragonfly / Titan Beetle want is clamped to the pool built at the start (data/v67/survival_waves.json endless.bombers.pool / beetles.pool, 10 each) before the heavy-reserve split; the shortfall goes on the cycle log. From 21:00 the ramp asked 13 with 10 built: the log and stats reported Dragonflies that could not fly, and a governor hold gave reserve slots to them. Pools are not grown (joiners map survival craft by the start pool; run-time growth = a net change). Reader fps/v70/poolclamp/poolclamp.gd (surv.gd _cycle). Default ON; PLAY_SAFE.bat: REACH_POOLCLAMP_V70=off (off = the old want). Env wins. Gauge tests/v70poolclamp/g_poolclamp.gd. Fiction: a video game.",
++ "flags": {
++  "poolclamp_v70": true
++ },
++ "values": {
++  "_doc_pools": "To let the ramp really pass 10, raise endless.bombers.pool / beetles.pool in data/v67/survival_waves.json (both ends build the same pool, so joiners stay mapped). Owed: a PC survival memory + frame row at pool 13-16 before raising."
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 6b9857fe..13265e22 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9395,6 +9395,34 @@
+    "files": [
+     "data/v70/scriptrun.json"
+    ]
++  },
++  "poolclamp_v70": {
++   "owner": "Claude2 (cloud thread Protect Millipede riders from front hits; CRV-05 risks 8-9)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70poolclamp/run.sh",
++   "red": "tests/v70poolclamp/g_poolclamp.gd:9 | -- off or REACH_POOLCLAMP_V70=off: want 13/25 > pool 10 at 21:00/25:00 and the reserve gives 2 slots to missing Dragonflies (T21, T25, RESERVE FAIL)",
++   "expires": 73,
++   "files": [
++    "data/v70/poolclamp.json",
++    "fps/v70/poolclamp/poolclamp.gd",
++    "fps/v67/survival/surv.gd"
++   ],
++   "note": "survival endless ramp want clamped to the built Dragonfly/Titan Beetle pool before the reserve split, shortfall logged (CRV-05 risk 8); gauge tests/v70poolclamp; PLAY_SAFE set REACH_POOLCLAMP_V70=off"
++  },
++  "bombfx_v70": {
++   "owner": "Claude2 (cloud thread Protect Millipede riders from front hits; CRV-05 risks 8-9)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70bombfx/run.sh",
++   "red": "tests/v70bombfx/g_bombfx.gd:7 | -- off or REACH_BOMBFX_V70=off: the release count gives 6/6 and 12/12 full effects (STICK, CLUSTER FAIL)",
++   "expires": 73,
++   "files": [
++    "data/v70/bombfx.json",
++    "fps/v70/bombfx/bombfx.gd",
++    "fps/v67/survival/surv.gd"
++   ],
++   "note": "survival Dragonfly bomb full blast effect every full_fx_every-th IMPACT, not release (CRV-05 risk 9); gauge tests/v70bombfx; PLAY_SAFE set REACH_BOMBFX_V70=off"
+   }
+  },
+  "controls": {
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index e33d9929..ebdc3b3d 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -22,6 +22,8 @@ const BomberPilot := preload("res://fps/v67/survival/bomber_pilot.gd")
+ const BeetleDrive := preload("res://fps/v67/survival/beetle_drive.gd")
+ const ReapCapV70 := preload("res://fps/v70/reapcap/reapcap.gd")   # V70 REAPCAP (CRV17 item 3)
+ const BlastQV70 := preload("res://fps/v70/blastq/blastq.gd")   # V70 BLASTQ (CRV17B item 5)
++const PoolClampV70 := preload("res://fps/v70/poolclamp/poolclamp.gd")   # V70 POOLCLAMP (poolclamp_v70, CRV-05 risk 8)
++const BombFxV70 := preload("res://fps/v70/bombfx/bombfx.gd")   # V70 BOMBFX (bombfx_v70, CRV-05 risk 9)
+ const PATH := "res://data/v67/survival_waves.json"
+ const NODE_NAME := "SurvivalV67"
+ 
+@@ -615,6 +617,8 @@ func _cycle(en: Dictionary) -> void:
+ 	var want_b := mini(int(bm.get("max", 10)), int(bm.get("first", 4)) + int(bm.get("add_per_cycle", 2)) * rc)
+ 	var bt: Dictionary = en.get("beetles", {})
+ 	var want_e := mini(int(bt.get("max", 2)), int(bt.get("first", 1)) + (int(bt.get("add_per_cycle", 0)) * rc if bt.has("add_per_cycle") else rc / maxi(1, int(bt.get("every_cycles", 2)))))
++	want_b = PoolClampV70.want(self, "bombers", want_b, bombers.size())   # V70 POOLCLAMP (CRV-05 risk 8): the ramp asks only what the pool can fly (off: unclamped)
++	want_e = PoolClampV70.want(self, "beetles", want_e, beetles.size())
+ 	var sent_b := 0
+ 	var sent_e := 0
+ 	var busy_b := bombers_busy()
+@@ -811,7 +815,7 @@ func _tick_bombs(dt: float) -> void:
+ 		var gy := ground(p)
+ 		if p.y <= gy:
+ 			bombs.remove_at(i)
+-			_burst(Vector3(p.x, gy + 0.5, p.z), R, D, b.src, int(stats.bombs) % every == 0)
++			_burst(Vector3(p.x, gy + 0.5, p.z), R, D, b.src, BombFxV70.full(self, every))   # V70 BOMBFX (CRV-05 risk 9): every full_fx_every-th IMPACT is full (off: the release count)
+ 	var mm := bomb_mm.multimesh
+ 	var n := mini(bombs.size(), mm.instance_count)
+ 	for i in n:
+diff --git a/fps/v70/bombfx/bombfx.gd b/fps/v70/bombfx/bombfx.gd
+new file mode 100644
+index 00000000..dde9f4dc
+--- /dev/null
++++ b/fps/v70/bombfx/bombfx.gd
+@@ -0,0 +1,45 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 BOMBFX (CRV-05 risk 9, 15 Dec): the Dragonfly bomb's full-effect throttle counts impacts, not releases.
++# switch: bombfx_v70 = ON (data/v70/bombfx.json)
++# test: tests/v70bombfx
++# PLAY_SAFE: REACH_BOMBFX_V70=off
++# job: CRV-05
++## V70 BOMBFX (CRV-05 risk 9, 15 Dec): the Dragonfly bomb's full-effect throttle counts impacts, not releases.
++## surv.gd _tick_bombs(): a landing bomb drew the full blast effect when stats.bombs % full_fx_every == 0,
++## but stats.bombs counts RELEASES. A Dragonfly drops its 6 bombs 0.22 s apart and they land together: the counter stood at 6 for every landing,
++## so all 6 drew the full effect (every 2 = 3 meant). A cluster from several bombers did the same.
++## On: the host counts its own IMPACTS (sv meta "bombfx_v70" n), as the joiner's draw already does (survnet _bomb_tick _bomb_n): every
++## full_fx_every-th landing is full, the rest light. Damage is untouched (only the drawn effect). Off: the release count (old).
++## sv meta "bombfx_v70" also keeps {full, lite} for gauges (both arms). Env REACH_BOMBFX_V70=on|off wins; otherwise data/v70/bombfx.json
++## flags.bombfx_v70. Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/bombfx.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_BOMBFX_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var t := FileAccess.get_file_as_string(PATH) if FileAccess.file_exists(PATH) else ""
++			var d = JSON.parse_string(t) if t != "" else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("bombfx_v70", false)) else 0
++	return _v == 1
++
++
++## surv.gd _tick_bombs(), at each landing: true = draw the full blast effect
++static func full(sv: Node, every: int) -> bool:
++	var m: Dictionary = sv.get_meta("bombfx_v70", {"n": 0, "full": 0, "lite": 0})
++	m["n"] = int(m.get("n", 0)) + 1
++	var f: bool = (int(m["n"]) if on() else int(sv.stats.bombs)) % maxi(1, every) == 0
++	m["full" if f else "lite"] = int(m.get("full" if f else "lite", 0)) + 1
++	sv.set_meta("bombfx_v70", m)
++	return f
+diff --git a/fps/v70/bombfx/bombfx.gd.uid b/fps/v70/bombfx/bombfx.gd.uid
+new file mode 100644
+index 00000000..6cc60c1d
+--- /dev/null
++++ b/fps/v70/bombfx/bombfx.gd.uid
+@@ -0,0 +1 @@
++uid://bhg400h0ldyq1
+diff --git a/fps/v70/poolclamp/poolclamp.gd b/fps/v70/poolclamp/poolclamp.gd
+new file mode 100644
+index 00000000..bdd1d093
+--- /dev/null
++++ b/fps/v70/poolclamp/poolclamp.gd
+@@ -0,0 +1,51 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 POOLCLAMP (CRV-05 risk 8, 15 Dec): the endless ramp's Dragonfly / Titan Beetle want is clamped to the built pool, and the shortfall is logged.
++# switch: poolclamp_v70 = ON (data/v70/poolclamp.json)
++# test: tests/v70poolclamp
++# PLAY_SAFE: REACH_POOLCLAMP_V70=off
++# job: CRV-05
++## V70 POOLCLAMP (CRV-05 risk 8, 15 Dec): the endless ramp's Dragonfly / Titan Beetle want is clamped to the built pool, and the shortfall is logged.
++## surv.gd _cycle(): the endless ramp asks first + add_per_cycle x step Dragonflies and Titan Beetles
++## (data/v67/survival_waves.json endless: 10 + 3 a minute, max 40), but the launch loops can only send the units built at the start (pool 10 each).
++## From 21:00 the ramp asked 13 while 10 existed: stats.want_* and the cycle log reported a wave that could not fly, and under a governor hold
++## the heavy reserve gave its slots to bombers that did not exist (sb = min(want_b, ...)) instead of to the Beetles.
++## On: want is clamped to the pool size before the reserve split; the shortfall goes on the cycle log once per change and on sv meta
++## "poolclamp_v70" {bombers, beetles, cycles}. The pools are NOT grown here: a joiner maps survival craft by the pool built at the start on both
++## ends (survnet key_of / _craft_code), so growing at run time needs a net change (V67S3 note: "ceiling 10 + 10 until pool-park"); a bigger
++## start pool is a data + PC memory row (values.pool_* is the knob, see data/v70/poolclamp.json). Off: the old unclamped want.
++## Env REACH_POOLCLAMP_V70=on|off wins; otherwise data/v70/poolclamp.json flags.poolclamp_v70. Read once. Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/poolclamp.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_POOLCLAMP_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var t := FileAccess.get_file_as_string(PATH) if FileAccess.file_exists(PATH) else ""
++			var d = JSON.parse_string(t) if t != "" else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("poolclamp_v70", false)) else 0
++	return _v == 1
++
++
++## surv.gd _cycle(): the want the pool can fly (off: want unchanged)
++static func want(sv: Node, kind: String, w: int, pool: int) -> int:
++	if not on() or w <= pool:
++		return w
++	var m: Dictionary = sv.get_meta("poolclamp_v70", {"bombers": 0, "beetles": 0, "cycles": 0})
++	var short := w - pool
++	if int(m.get(kind, 0)) != short:
++		sv.say("SURVIVAL %s POOLCLAMP: the ramp wants %d %s, the pool holds %d: %d clamped (no unit is built at run time)" % [sv.mmss(float(sv.clock)), w, "Dragonflies" if kind == "bombers" else "Titan Beetles", pool, short])
++	m[kind] = short
++	m["cycles"] = int(m.get("cycles", 0)) + 1
++	sv.set_meta("poolclamp_v70", m)
++	return pool
+diff --git a/fps/v70/poolclamp/poolclamp.gd.uid b/fps/v70/poolclamp/poolclamp.gd.uid
+new file mode 100644
+index 00000000..1aba4c74
+--- /dev/null
++++ b/fps/v70/poolclamp/poolclamp.gd.uid
+@@ -0,0 +1 @@
++uid://g26cgbui8hq
+diff --git a/tests/v70bombfx/g_bombfx.gd b/tests/v70bombfx/g_bombfx.gd
+new file mode 100644
+index 00000000..d7c70659
+--- /dev/null
++++ b/tests/v70bombfx/g_bombfx.gd
+@@ -0,0 +1,84 @@
++## V70 BOMBFX gauge (CRV-05 risk 9). Headless: godot --headless --path . --script res://tests/v70bombfx/g_bombfx.gd [-- off]
++## The real surv.gd drop_bomb() + _tick_bombs() on a stand-in survival node (not in the tree; _burst is stood in to record the full/light
++## decision only, so no damage runs). full_fx_every from the real data (endless.bombers, 2), bomb gap 0.22 s, released 220 m over the ground.
++##   STICK   one Dragonfly's 6 bombs, all released before the first lands: 3 full + 3 light   [old: the release count stood at 6: 6 full]
++##   CLUSTER two sticks interleaved (12 bombs, all out before the first lands): 6 full + 6 light   [old: 12 full]
++##   STEADY  one bomb at a time (each lands before the next leaves), 6 bombs: 3 full + 3 light   [old: the same; the cadence is kept]
++## Default: env/data (ON). `-- off` (red): module override 0, the same as REACH_BOMBFX_V70=off = the old release count -> STICK + CLUSTER FAIL.
++## Fiction: a video game.
++extends SceneTree
++
++const BF := preload("res://fps/v70/bombfx/bombfx.gd")
++const Surv := preload("res://fps/v67/survival/surv.gd")
++var fails := 0
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _sv() -> Node:
++	var g := GDScript.new()
++	g.source_code = "extends \"res://fps/v67/survival/surv.gd\"\nvar rec: Array = []\nfunc _burst(at: Vector3, R: float, D: float, src: Dictionary, full_fx: bool) -> void:\n\trec.append(full_fx)\n"
++	g.reload()
++	var sv := Node.new()
++	sv.set_script(g)
++	sv.game = Node.new()
++	sv.bomb_mm = MultiMeshInstance3D.new()
++	var mm := MultiMesh.new()
++	mm.transform_format = MultiMesh.TRANSFORM_3D
++	mm.instance_count = 64
++	sv.bomb_mm.multimesh = mm
++	return sv
++
++
++func _row(name: String, sticks: int, steady: bool, want_full: int) -> void:
++	var sv := _sv()
++	var bm: Dictionary = Surv.sec("endless").get("bombers", {})
++	var gap := float(bm.get("bomb_gap_s", 0.22))
++	var n := int(bm.get("bombs", 6))
++	var dt := 1.0 / 60.0
++	var at := Vector3(4000, 0, 4000)
++	var top := Surv.ground(at) + 220.0
++	var rel: Array = []   # [t, stick]
++	for k in n:
++		for s in sticks:
++			rel.append([k * gap + s * 0.05, s])
++	var t := 0.0
++	var i := 0
++	var guard := 0
++	while (i < rel.size() or not (sv.bombs as Array).is_empty()) and guard < 100000:
++		guard += 1
++		if steady:
++			if (sv.bombs as Array).is_empty() and i < rel.size():
++				sv.drop_bomb(at + Vector3(i * 3.0, top - at.y, 0), Vector3(0, 0, 0), {"id": -3100})
++				i += 1
++		else:
++			while i < rel.size() and float(rel[i][0]) <= t:
++				sv.drop_bomb(at + Vector3(i * 3.0, top - at.y, int(rel[i][1]) * 20.0), Vector3(0, 0, 0), {"id": -3100})
++				i += 1
++		sv._tick_bombs(dt)
++		t += dt
++	var full: int = (sv.rec as Array).count(true)
++	var lite: int = (sv.rec as Array).count(false)
++	var m: Dictionary = sv.get_meta("bombfx_v70", {})
++	var ok := full == want_full and full + lite == rel.size() and int(m.get("full", -1)) == full
++	if not ok:
++		fails += 1
++	print("BOMBFX %-7s %d bombs (%s): %d full + %d light (want %d full)  %s" % [name, rel.size(), "one at a time" if steady else "all out before the first lands", full, lite, want_full, "PASS" if ok else "FAIL"])
++	sv.bomb_mm.queue_free()
++	sv.game.free()
++	sv.free()
++
++
++func _run() -> void:
++	var red := "off" in OS.get_cmdline_user_args()
++	BF.override = 0 if red else -1
++	print("BOMBFX gauge: bombfx_v70 %s (%s), full_fx_every %d" % ["ON" if BF.on() else "OFF", "red arm: override 0" if red else "env/data", int(Surv.sec("endless").get("bombers", {}).get("full_fx_every", 2))])
++	var every := maxi(1, int(Surv.sec("endless").get("bombers", {}).get("full_fx_every", 2)))
++	var n := int(Surv.sec("endless").get("bombers", {}).get("bombs", 6))
++	_row("STICK", 1, false, n / every)
++	_row("CLUSTER", 2, false, 2 * n / every)
++	_row("STEADY", 1, true, n / every)
++	print("BOMBFX RESULT: %s (%d fails)%s" % ["PASS" if fails == 0 else "FAIL", fails, (" | RED %s" % ("OK (failed as it must)" if fails > 0 else "BROKEN (did not fail)")) if red else ""])
++	quit(0 if (fails == 0) != red else 1)
+diff --git a/tests/v70bombfx/g_bombfx.gd.uid b/tests/v70bombfx/g_bombfx.gd.uid
+new file mode 100644
+index 00000000..0c4497de
+--- /dev/null
++++ b/tests/v70bombfx/g_bombfx.gd.uid
+@@ -0,0 +1 @@
++uid://djaukxa2hetax
+diff --git a/tests/v70bombfx/run.sh b/tests/v70bombfx/run.sh
+new file mode 100644
+index 00000000..16606746
+--- /dev/null
++++ b/tests/v70bombfx/run.sh
+@@ -0,0 +1,6 @@
++#!/bin/sh
++# V70 BOMBFX gauge + red. GODOT=<binary> sh tests/v70bombfx/run.sh   (exit 0 = gauge PASS and red FAIL)
++G=${GODOT:-godot}
++"$G" --headless --path . --script res://tests/v70bombfx/g_bombfx.gd || exit 1
++"$G" --headless --path . --script res://tests/v70bombfx/g_bombfx.gd -- off || exit 1
++echo "BOMBFX run.sh: GREEN"
+diff --git a/tests/v70poolclamp/g_poolclamp.gd b/tests/v70poolclamp/g_poolclamp.gd
+new file mode 100644
+index 00000000..db669a34
+--- /dev/null
++++ b/tests/v70poolclamp/g_poolclamp.gd
+@@ -0,0 +1,81 @@
++## V70 POOLCLAMP gauge (CRV-05 risk 8). Headless: godot --headless --path . --script res://tests/v70poolclamp/g_poolclamp.gd [-- off]
++## The real surv.gd _cycle() on a stand-in survival node (not in the tree), with the real endless data (Dragonflies and Titan Beetles: first 10,
++## +3 a minute from 20:00, max 40) and stand-in pool units (launch / busy / is_free). Every unit stays up, as in a long fight.
++##   T20     the 20:00 step (want 10, pool 10): want 10, 10 up, no clamp line                             [old: the same]
++##   T21     the 21:00 step (ramp 13, pool 10): want reported 10 = pool, 10 up, one POOLCLAMP line         [old: want 13 > pool 10]
++##   T25     the 25:00 step (ramp 25): want 10, 10 up, still one line per change                          [old: want 25]
++##   RESERVE a governor hold at 21:00, 3 Dragonflies + 10 Titan Beetles built, 10 reserve slots: the slots the missing Dragonflies
++##           cannot use go to the Beetles (3 + 7 out)                                                     [old: 3 + 5, 2 slots given to Dragonflies that do not exist]
++## Default: env/data (ON). `-- off` (red): module override 0, the same as REACH_POOLCLAMP_V70=off -> T21, T25, RESERVE FAIL. Fiction: a video game.
++extends SceneTree
++
++const PC := preload("res://fps/v70/poolclamp/poolclamp.gd")
++const Surv := preload("res://fps/v67/survival/surv.gd")
++var fails := 0
++var unit: GDScript
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _sv(nb: int, ne: int) -> Node:
++	var sv := Node.new()
++	sv.set_script(Surv)
++	sv.game = Node.new()
++	sv.cap = 80
++	for i in nb:
++		sv.bombers.append(unit.new())
++	for i in ne:
++		sv.beetles.append(unit.new())
++	return sv
++
++
++func _check(name: String, ok: bool, line: String) -> void:
++	if not ok:
++		fails += 1
++	print("POOLCLAMP %-7s %s  %s" % [name, line, "PASS" if ok else "FAIL"])
++
++
++func _clamp_lines(sv: Node) -> int:
++	return (sv.log_rows as Array).filter(func(r): return String(r).contains("POOLCLAMP")).size()
++
++
++func _run() -> void:
++	var red := "off" in OS.get_cmdline_user_args()
++	PC.override = 0 if red else -1
++	unit = GDScript.new()
++	unit.source_code = "extends RefCounted\nvar up := false\nfunc is_free() -> bool:\n\treturn not up\nfunc busy() -> bool:\n\treturn up\nfunc launch() -> void:\n\tup = true\n"
++	unit.reload()
++	var en: Dictionary = Surv.sec("endless")
++	var t0 := Surv.t_of(en.get("at", "20:00"))
++	var cyc := maxf(5.0, float(en.get("cycle_s", 60.0)))
++	print("POOLCLAMP gauge: poolclamp_v70 %s (%s); endless bombers first %d +%d max %d pool %d; beetles first %d +%d max %d pool %d" % ["ON" if PC.on() else "OFF", "red arm: override 0" if red else "env/data",
++		int(en.bombers.get("first", 0)), int(en.bombers.get("add_per_cycle", 0)), int(en.bombers.get("max", 0)), int(en.bombers.get("pool", 0)),
++		int(en.beetles.get("first", 0)), int(en.beetles.get("add_per_cycle", 0)), int(en.beetles.get("max", 0)), int(en.beetles.get("pool", 0))])
++	var pool := int(en.bombers.get("pool", 10))
++	var sv := _sv(pool, int(en.beetles.get("pool", 10)))
++	for row in [["T20", 0, 0], ["T21", 1, 2], ["T25", 5, 4]]:   # [name, ramp step, POOLCLAMP lines so far: one per kind whenever its shortfall changes]
++		sv.clock = t0 + cyc * int(row[1]) + 1.0
++		sv._cycle(en)
++		sv.cycle += 1
++		var ramp := mini(int(en.bombers.get("max", 40)), int(en.bombers.get("first", 10)) + int(en.bombers.get("add_per_cycle", 3)) * int(row[1]))
++		var wb := int(sv.stats.want_bombers)
++		var lines := _clamp_lines(sv)
++		var ok: bool = wb <= sv.bombers.size() and int(sv.stats.want_beetles) <= sv.beetles.size() and sv.bombers_busy() == mini(ramp, pool) and lines == int(row[2])
++		_check(row[0], ok, "ramp %d: want %d Dragonflies / %d Titan Beetles reported, %d / %d up, pools %d / %d, %d POOLCLAMP log lines (want %d)" % [ramp, wb, int(sv.stats.want_beetles), sv.bombers_busy(), sv.beetles_busy(), sv.bombers.size(), sv.beetles.size(), lines, int(row[2])])
++	sv.game.free()
++	sv.free()
++	# RESERVE: a governor hold at 21:00 with 3 Dragonflies and 10 Titan Beetles built; slots = (cap - min_infantry) / infantry_per_heavy = 10
++	var rv: Dictionary = en.get("heavy_reserve", {})
++	var sr := _sv(3, 10)
++	sr.cap = int(rv.get("min_infantry", 20)) + 10 * int(rv.get("infantry_per_heavy", 4))
++	sr._frame_ms = [float(en.get("governor", {}).get("frame_ms_max", 14.0)) + 20.0]
++	sr.clock = t0 + cyc + 1.0
++	sr.cycle = 1
++	sr._cycle(en)
++	_check("RESERVE", sr.bombers_busy() == 3 and sr.beetles_busy() == 7, "hold, 10 slots: %d Dragonflies + %d Titan Beetles out (want 3 + 7)" % [sr.bombers_busy(), sr.beetles_busy()])
++	sr.game.free()
++	sr.free()
++	print("POOLCLAMP RESULT: %s (%d fails)%s" % ["PASS" if fails == 0 else "FAIL", fails, (" | RED %s" % ("OK (failed as it must)" if fails > 0 else "BROKEN (did not fail)")) if red else ""])
++	quit(0 if (fails == 0) != red else 1)
+diff --git a/tests/v70poolclamp/run.sh b/tests/v70poolclamp/run.sh
+new file mode 100644
+index 00000000..4f33b175
+--- /dev/null
++++ b/tests/v70poolclamp/run.sh
+@@ -0,0 +1,6 @@
++#!/bin/sh
++# V70 POOLCLAMP gauge + red. GODOT=<binary> sh tests/v70poolclamp/run.sh   (exit 0 = gauge PASS and red FAIL)
++G=${GODOT:-godot}
++"$G" --headless --path . --script res://tests/v70poolclamp/g_poolclamp.gd || exit 1
++"$G" --headless --path . --script res://tests/v70poolclamp/g_poolclamp.gd -- off || exit 1
++echo "POOLCLAMP run.sh: GREEN"

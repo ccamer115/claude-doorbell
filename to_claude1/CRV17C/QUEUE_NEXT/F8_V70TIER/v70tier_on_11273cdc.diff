@@ -1,0 +1,286 @@
+diff --git a/ci/v70_tier.py b/ci/v70_tier.py
+new file mode 100644
+index 00000000..8ae5092a
+--- /dev/null
++++ b/ci/v70_tier.py
+@@ -0,0 +1,96 @@
++#!/usr/bin/env python3
++"""V70 TIER (F8, Claude2 15 Dec 2026; Gemini CRV-03 area 15 "ci/verify.sh omits v68-v70"). Fiction: a video game. Test tooling only.
++
++Runs every row of ci/v70_tier.tsv twice: ON (the gauge must judge PASS) and its red (the gauge must judge FAIL). A row whose ON fails is RED
++(the switch broke); a row whose red still passes is RED too (the gauge no longer bites: RED INERT). Exit 0 = every row both ways.
++
++  GODOT=<exe> python3 -I ci/v70_tier.py [--tier ci/v70_tier.tsv] [-j 3] [--timeout 180] [--only sw1,sw2] [--out DIR]
++Verdict of one run: the gauge's own last summary line (RESULT/VERDICT/SUMMARY/OVERALL/ALL + PASS|FAIL|GREEN|RED) plus exit code != 0 = FAIL.
++With no summary line: the U6 runner rule (CRV17C/Q14R5/U6/runner/grun.py): FAIL if a FAIL/SCRIPT ERROR/Parse Error line shows or rc != 0;
++PASS if not FAIL and a PASS/OK word shows. A TIMEOUT counts as not PASS (ON) and not FAIL (red).
++Red of this tool: `--tier ci/v70_tier_red.tsv` (a row whose "red" is its ON run again = an inert red, and a row whose ON is its red) must exit 1.
++"""
++import os, re, subprocess, sys, time, json
++from concurrent.futures import ThreadPoolExecutor
++
++FAILRE = re.compile(r'(?m)(^\s*\[FAIL\]|:\s*FAIL\b|\bFAIL\s*\(|\bVERDICT\W+FAIL|\bRESULT\W+FAIL|^\s*FAIL\b|\bRED-EXPECTED\b|SCRIPT ERROR|Parse Error)')
++PASSRE = re.compile(r'\bPASS(ED)?\b|\bOK\b')
++# a summary line: '<TAG> RESULT PASS', 'VERDICT: FAIL', 'RESULT GREEN', 'ALL PASS', '<TAG> PASS (n/n)' at the start of a line after a tag word
++SUMRE = re.compile(r'(?m)^\s*(?:[A-Z0-9_ -]*\b(?:RESULT|VERDICT|SUMMARY|OVERALL|ALL)\b\W*|[A-Z][A-Z0-9_-]*(?:_RESULT)?:?\s+|.*\bRESULT\W+)(PASS|FAIL|GREEN|RED|SKIP)\b')
++
++
++def arg(name, default):
++    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
++
++
++def rows(path):
++    out = []
++    for l in open(path, encoding='utf-8'):
++        if not l.strip() or l.startswith('#'):
++            continue
++        sw, on, red, renv, rmatch = (l.rstrip('\n').split('\t') + ['-'] * 5)[:5]
++        env = {} if renv.strip() in ('', '-') else dict(kv.split('=', 1) for kv in renv.split())
++        out.append((sw, on.split(), red.split(), env, None if rmatch.strip() in ('', '-') else re.compile(rmatch)))
++    return out
++
++
++def run(godot, args, env, tag, outdir, timeout):
++    e = dict(os.environ); e.update(env); e.setdefault('REACH_NOGRAB', '1')
++    for k in ('REACH_NET_V67', 'REACH_NET_CODE_V67', 'REACH_NET_NAME_V67'):
++        e.pop(k, None)
++    t0 = time.time()
++    try:
++        p = subprocess.run([godot] + args, env=e, capture_output=True, text=True, timeout=timeout, errors='replace')
++        out, rc = p.stdout + p.stderr, p.returncode
++    except subprocess.TimeoutExpired as x:
++        out = x.stdout.decode(errors='replace') if isinstance(x.stdout, bytes) else (x.stdout or ''); rc = 'TIMEOUT'
++    if outdir:
++        open(os.path.join(outdir, tag + '.txt'), 'w').write(' '.join(args) + ' ENV ' + json.dumps(env) + '\n' + out + '\nRC=%s\n' % rc)
++    verdict = None
++    for m in SUMRE.finditer(out):
++        verdict = m.group(1).upper()
++    if rc == 'TIMEOUT':
++        fail = ok = False
++    elif verdict == 'SKIP':     # the gauge said it could not judge here (no renderer, no art): neither a PASS nor a red FAIL
++        fail = ok = False
++    elif verdict is not None:   # the gauge's own last summary line wins (cloud nil-art SCRIPT ERRORs are not the gauge's verdict)
++        fail = verdict in ('FAIL', 'RED') or rc != 0
++        ok = not fail
++    else:
++        fail = bool(FAILRE.search(out)) or rc != 0
++        ok = not fail and bool(PASSRE.search(out))
++    return ok, fail, rc, round(time.time() - t0), out
++
++
++def main():
++    godot = os.environ.get('GODOT') or 'godot'
++    tier = arg('--tier', 'ci/v70_tier.tsv')
++    only = set(x for x in arg('--only', '').split(',') if x)
++    outdir = arg('--out', '')
++    if outdir:
++        os.makedirs(outdir, exist_ok=True)
++    timeout = int(arg('--timeout', '180'))
++    todo = [r for r in rows(tier) if not only or r[0] in only]
++    if not todo:
++        print('V70TIER RED: no rows to run (%s)' % tier); return 1
++
++    def job(r):
++        sw, on, red, env, rmatch = r
++        a = run(godot, on, {}, sw + '_on', outdir, timeout)
++        b = run(godot, red, env, sw + '_red', outdir, timeout)
++        red_bites = bool(rmatch.search(b[4])) if rmatch is not None else b[1]
++        state = 'OK' if a[0] and red_bites else ('ON FAIL' if not a[0] else 'RED INERT')
++        if a[2] == 'TIMEOUT' or b[2] == 'TIMEOUT':
++            state = 'TIMEOUT' if state != 'OK' else state
++        print('V70TIER %-10s %-28s on rc %s %ss | red rc %s %ss' % (state, sw, a[2], a[3], b[2], b[3]), flush=True)
++        return state
++
++    with ThreadPoolExecutor(int(arg('-j', '3'))) as ex:
++        res = list(ex.map(job, todo))
++    bad = sum(1 for s in res if s != 'OK')
++    print('V70TIER RESULT %s (%d rows, %d OK, %d bad)' % ('GREEN' if bad == 0 else 'RED', len(res), len(res) - bad, bad))
++    return 0 if bad == 0 else 1
++
++
++if __name__ == '__main__':
++    sys.exit(main())
+diff --git a/ci/v70_tier.tsv b/ci/v70_tier.tsv
+new file mode 100644
+index 00000000..10baa08e
+--- /dev/null
++++ b/ci/v70_tier.tsv
+@@ -0,0 +1,118 @@
++# V70 tier for ci/verify.sh --v70 (F8, Claude2 15 Dec 2026). Fiction: a video game.
++# One row per v70 switch whose gauge passed ON and failed on its red in the U6 gauge run (CRV17C/Q14R5/U6/GAUGE_RUN.md, class OK).
++# Columns (tab): switch, godot args for ON, godot args for the red, env for the red (- = none)[, red_match]. ON must judge PASS; the red must
++# judge FAIL, or, when a 5th column is given, its output must match that regex (gauges whose red mode prints PASS when the attack gets through).
++# Rows that need art, a PC, a LAN pair or a long timing run are not here: they are PC rows (GAUGE_RUN.md classes CLOUD-ART/CLOUD-RIG/PAIR/TIMING/TIMEOUT).
++# Left out: rockcell_v70 (its gauge prints RCGAUGE SKIP headless: needs a renderer, so it is a PC/laptop row).
++aatgt_v70	--headless --path . --script res://tests/v70aatgt/ri_aatgt.gd	--headless --path . --script res://tests/v70aatgt/ri_aatgt.gd	REACH_AATGT_V70=off
++aidiff_v70	--headless --path . --script res://tests/v70aidiff/aidiff.gd	--headless --path . --script res://tests/v70aidiff/aidiff.gd -- --control=off	-
++aifiremove_v70	--headless --path . --script res://tests/v70aifiremove/aifiremove.gd	--headless --path . --script res://tests/v70aifiremove/aifiremove.gd -- --control=off	-
++aipulse_v70	--headless --path . --script res://tests/v70aipulse/aipulse.gd	--headless --path . --script res://tests/v70aipulse/aipulse.gd -- --control=off	-
++airclaim_v70	--headless --path . --script res://tests/v70airclaim/ri_airclaim.gd	--headless --path . --script res://tests/v70airclaim/ri_airclaim.gd	REACH_AIRCLAIM_V70=off
++aitells_v70	--headless --path . --script res://tests/v70aitells/aitells.gd	--headless --path . --script res://tests/v70aitells/aitells.gd -- --control=off	-
++basegunsnd_v70	--headless --audio-driver Dummy --path . --script res://tests/v70basegunsnd/g_basegunsnd.gd	--headless --audio-driver Dummy --path . --script res://tests/v70basegunsnd/g_basegunsnd.gd	REACH_BASEGUNSND_V70=off
++beaconfirst_v70	--headless --path . --script res://tests/v70beaconfirst/ri_beaconfirst.gd	--headless --path . --script res://tests/v70beaconfirst/ri_beaconfirst.gd	REACH_BEACONFIRST_V70=off
++beaconpick_v70	--headless --path . --script res://tests/v70beaconpick/g_beaconpick.gd	--headless --path . --script res://tests/v70beaconpick/g_beaconpick.gd -- red	-
++blastbudget_v70	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd -- red	-	EE1GAUGE PASS .*attacks_through=[1-9]
++blastq_v70	--headless --path . --script res://tests/v70blastq/blastq.gd	--headless --path . --script res://tests/v70blastq/blastq.gd -- --control=off	-
++boostfx_v70	--headless --path . --script res://tests/v70boostfx/g_boostfx.gd	--headless --path . --script res://tests/v70boostfx/g_boostfx.gd	REACH_BOOSTFX_V70=off
++brainsafe_v70	--headless --path . --script res://tests/v70a6fix/a6fix.gd	--headless --path . --script res://tests/v70a6fix/a6fix.gd -- --control=off	-
++camcast_v70	--headless --path . --script res://tests/v70camcast/ri_camcast.gd	--headless --path . --script res://tests/v70camcast/ri_camcast.gd	REACH_CAMCAST_V70=off
++cfgmigrate_v70	--headless --path . --script res://tests/v70savesafe/g_savesafe.gd	--headless --path . --script res://tests/v70savesafe/g_savesafe.gd	REACH_CFGMIGRATE_V70=off
++chatrate_v70	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd -- red	-	EE1GAUGE PASS .*attacks_through=[1-9]
++coyoteboard_v70	--headless --path . --script res://tests/v70board/g_family.gd	--headless --path . --script res://tests/v70board/g_family.gd	REACH_COYOTEBOARD_V70=off
++craftgunsnd_v70	--headless --audio-driver Dummy --path . --script res://tests/v70craftgunsnd/g_craftgunsnd.gd	--headless --audio-driver Dummy --path . --script res://tests/v70craftgunsnd/g_craftgunsnd.gd	REACH_CRAFTGUNSND_V70=off
++ctlrole_v70	--headless --path . --script res://tests/v70gauge5/ri_ctlrole.gd	--headless --path . --script res://tests/v70gauge5/ri_ctlrole.gd	REACH_CTLROLE_V70=off
++dbmissilefx_v70	--headless --path . --script res://tests/v70dbmissilefx/g_dbmissilefx.gd	--headless --path . --script res://tests/v70dbmissilefx/g_dbmissilefx.gd	REACH_DBMISSILEFX_V70=off
++deadstop_v70	--headless --path . --script res://tests/v70deadstop/deadstop.gd	--headless --path . --script res://tests/v70deadstop/deadstop.gd -- --control=off	-
++deathsnd_v70	--headless --path . --script res://tests/v70deathsnd/probe_deathsnd.gd	--headless --path . --script res://tests/v70deathsnd/probe_deathsnd.gd	REACH_DEATHSND_V70=off
++desert_nospirit_v70	--headless --path . --script res://tests/v70nospirit/ri_nospirit.gd	--headless --path . --script res://tests/v70nospirit/ri_nospirit.gd	REACH_DESERT_NOSPIRIT_V70=off
++desfarall_v70	--headless --path . --script res://tests/v70desfarall/desfarall.gd	--headless --path . --script res://tests/v70desfarall/desfarall.gd -- --control=off	-
++drivepace_v70	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd -- red	-	EE1GAUGE PASS .*attacks_through=[1-9]
++driveseq_v70	--headless --path . --script res://tests/v70driveseq/g_driveseq.gd	--headless --path . --script res://tests/v70driveseq/g_driveseq.gd -- red	-
++drivetop_v70	--headless --path . --script res://tests/v70drivetop/ri_drivetop.gd	--headless --path . --script res://tests/v70drivetop/ri_drivetop.gd	REACH_DRIVETOP_V70=off
++drivewall2_v70	--headless --path . --script res://tests/v70drivewall/drivewall2.gd	--headless --path . --script res://tests/v70drivewall/drivewall2.gd	REACH_DRIVEWALL2_V70=off
++drivewall_v70	--headless --path . --script res://tests/v70drivewall/drivewall.gd	--headless --path . --script res://tests/v70drivewall/drivewall.gd	REACH_DRIVEWALL_V70=off
++engoff_v70	--headless --path . --script res://tests/v70engoff/ri_engoff.gd	--headless --path . --script res://tests/v70engoff/ri_engoff.gd -- --control=off	-
++engoffsand_v70	--headless --path . --script res://tests/v70engoffsand/ri_engoffsand.gd	--headless --path . --script res://tests/v70engoffsand/ri_engoffsand.gd -- --control=off	-
++farsafe_v70	--headless --path . --script res://tests/v70farsafe/g_farsafe.gd	--headless --path . --script res://tests/v70farsafe/g_farsafe.gd -- red	-
++flyinflags_v70	--headless --path . --script res://tests/v70flyinflags/ri_flyinflags.gd	--headless --path . --script res://tests/v70flyinflags/ri_flyinflags.gd	REACH_FLYINFLAGS_V70=off
++fogdark_v70	--headless --fixed-fps 60 --path . --script res://tests/v70fogdark/fogdark.gd	--headless --fixed-fps 60 --path . --script res://tests/v70fogdark/fogdark.gd	REACH_FOGDARK_V70=off
++foldforce_v70	--headless --path . --script res://tests/v70foldforce/g_foldforce.gd	--headless --path . --script res://tests/v70foldforce/g_foldforce.gd	REACH_FOLDFORCE_V70=off
++followlan_v70	--headless --path . --script res://tests/v70followlan/ri_followlan.gd	--headless --path . --script res://tests/v70followlan/ri_followlan.gd	REACH_FOLLOWLAN_V70=off
++friendline_v70	--headless --path . --script res://tests/v70friendline/fl_on.gd	--headless --path . --script res://tests/v70friendline/fl_on.gd	REACH_FRIENDLINE_V70=off
++friendreact_v70	--headless --path . --script res://tests/v70friendreact/friendreact.gd	--headless --path . --script res://tests/v70friendreact/friendreact.gd	REACH_FRIENDREACT_V70=off
++frozenfix_v70	--headless --path . --script res://tests/v70frozenfix/frozenfix.gd	--headless --path . --script res://tests/v70frozenfix/frozenfix.gd -- --control=off	-
++ftendline_v70	--headless --path . --script res://tests/v70hookwire/g_hookwire.gd	--headless --path . --script res://tests/v70hookwire/g_hookwire.gd	REACH_FTENDLINE_V70=off
++hawkfix_v70	--headless --path . --script res://tests/v70hawkfix/probe_airstart_all.gd	--headless --path . --script res://tests/v70hawkfix/probe_airstart_all.gd	REACH_HAWKFIX_V70=off
++heatmap_v70	--headless --fixed-fps 60 --path . --script res://tests/v70heatmap/heatmap.gd	--headless --fixed-fps 60 --path . --script res://tests/v70heatmap/heatmap.gd	REACH_HEATMAP_V70=off
++heldatomic_v70	--headless --path . --script res://tests/v70savesafe/g_savesafe.gd	--headless --path . --script res://tests/v70savesafe/g_savesafe.gd	REACH_HELDATOMIC_V70=off
++heldtoken_v70	--headless --path . --script res://tests/v70heldtoken/ri_heldtoken.gd	--headless --path . --script res://tests/v70heldtoken/ri_heldtoken.gd	REACH_HELDTOKEN_V70=off
++heli2once_v70	--headless --path . --script res://tests/v70heli2once/heli2once.gd	--headless --path . --script res://tests/v70heli2once/heli2once.gd -- --control=off	-
++hitbudget_v70	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd -- red	-	EE1GAUGE PASS .*attacks_through=[1-9]
++hostlost_v70	--headless --path . --script res://tests/v70friendhost/g_friendhost.gd	--headless --path . --script res://tests/v70friendhost/g_friendhost.gd -- red	-
++hovernoboost_v70	--headless --fixed-fps 60 --path . --script res://tests/v70hovernoboost/g_hovernoboost.gd	--headless --fixed-fps 60 --path . --script res://tests/v70hovernoboost/g_hovernoboost.gd	REACH_HOVERNOBOOST_V70=off
++hudcache_v70	--headless --path . --script res://tests/v70hudcache/ri_hudcache.gd	--headless --path . --script res://tests/v70hudcache/ri_hudcache.gd	REACH_HUDCACHE_V70=off
++hudpolish_v70	--headless --path . --script res://tests/v70hudpolish/g_hudpolish.gd	--headless --path . --script res://tests/v70hudpolish/g_hudpolish.gd -- red	-
++hurtswing_v70	--headless --path . --script res://tests/v70hurtswing/hurtswing.gd	--headless --path . --script res://tests/v70hurtswing/hurtswing.gd	REACH_HURTSWING_V70=off
++inputflood_v70	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd -- red	-	EE1GAUGE PASS .*attacks_through=[1-9]
++inputkeep_v70	--headless --path . --script res://tests/v70inputkeep/g_inputkeep.gd	--headless --path . --script res://tests/v70inputkeep/g_inputkeep.gd -- red	-
++joinhit_v70	--headless --path . --script res://tests/v70joinhit/g_joinhit.gd	--headless --path . --script res://tests/v70joinhit/g_joinhit.gd -- red	-
++joinspawn_v70	--headless --path . --script res://tests/v70joinspawn/joinspawn.gd	--headless --path . --script res://tests/v70joinspawn/joinspawn.gd -- --control=off	-
++killcredit_v70	--headless --path . --script res://tests/v70killcredit/g_killcredit.gd	--headless --path . --script res://tests/v70killcredit/g_killcredit.gd	REACH_KILLCREDIT_V70=off
++lancetick_v70	--headless --path . --script res://tests/v70lancetick/lancetick.gd	--headless --path . --script res://tests/v70lancetick/lancetick.gd -- --control=off	-
++loadgate2_v70	--headless --path . --script res://tests/v70loadgate2/loadgate2.gd	--headless --path . --script res://tests/v70loadgate2/loadgate2.gd -- --control=off	-
++longray_v70	--headless --path . --script res://tests/v70longray/ri_longray.gd	--headless --path . --script res://tests/v70longray/ri_longray.gd	REACH_LONGRAY_V70=off
++marinelan_v70	--headless --path . --script res://tests/v70marinelan/ri_marinelan.gd	--headless --path . --script res://tests/v70marinelan/ri_marinelan.gd	REACH_MARINELAN_V70=off
++mergecap_v70	--headless --path . --script res://tests/v70mergecap/mergecap.gd	--headless --path . --script res://tests/v70mergecap/mergecap.gd -- --control=off	-
++moralebreak_v70	--headless --path . --script res://tests/v70moralebreak/moralebreak.gd	--headless --path . --script res://tests/v70moralebreak/moralebreak.gd	REACH_MORALEBREAK_V70=off
++mothfx_v70	--headless --path . --script res://tests/v70mothfx/probe_mothfx.gd	--headless --path . --script res://tests/v70mothfx/probe_mothfx.gd	REACH_MOTHFX_V70=off
++n18_v70	--headless --path . --script res://tests/v70n18/n18_switch.gd	--headless --path . --script res://tests/v70n18/n18_switch.gd -- --expect=on	-
++navbakesafe_v70	--headless --path . --script res://tests/v70navbakesafe/ri_navbakesafe.gd	--headless --path . --script res://tests/v70navbakesafe/ri_navbakesafe.gd	REACH_NAVBAKESAFE_V70=off
++nearmiss_v70	--headless --path . --script res://tests/v70nearmiss/nearmiss.gd	--headless --path . --script res://tests/v70nearmiss/nearmiss.gd	REACH_NEARMISS_V70=off
++netcap_v70	--headless --path . --script res://tests/v70netcap/g_netcap.gd	--headless --path . --script res://tests/v70netcap/g_netcap.gd -- red	-
++netlast_v70	--headless --path . --script res://tests/v70a6fix/a6fix.gd	--headless --path . --script res://tests/v70a6fix/a6fix.gd -- --control=off	-
++payloadmig_v70	--headless --path . --script res://tests/v70savesafe/g_savesafe.gd	--headless --path . --script res://tests/v70savesafe/g_savesafe.gd	REACH_PAYLOADMIG_V70=off
++perfload_v70	--headless --path . --script res://tests/v70perfload/ri_perfload.gd	--headless --path . --script res://tests/v70perfload/ri_perfload.gd	REACH_PERFLOAD_V70=off
++poseguard_v70	--headless --path . --script res://tests/v70poseguard/poseguard.gd	--headless --path . --script res://tests/v70poseguard/poseguard.gd	REACH_POSEGUARD_V70=off
++poseskip_v70	--headless --path . --script res://tests/v70poseskip/poseskip.gd	--headless --path . --script res://tests/v70poseskip/poseskip.gd -- --control=off --control=dropkey	-
++reapcap_v70	--headless --path . --script res://tests/v70reapcap/reapcap.gd	--headless --path . --script res://tests/v70reapcap/reapcap.gd -- --control=off	-
++renamelock_v70	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd -- red	-	EE1GAUGE PASS .*attacks_through=[1-9]
++reqpoints_v70	--headless --path . --script res://tests/v70reqpoints/ri_reqpoints.gd	--headless --path . --script res://tests/v70reqpoints/ri_reqpoints.gd	REACH_REQPOINTS_V70=off
++ridgeline_v70	--headless --path . --script res://tests/v70ridgeline/ridgeline.gd	--headless --path . --script res://tests/v70ridgeline/ridgeline.gd	REACH_RIDGELINE_V70=off
++ringcover_v70	--headless --path . --script res://tests/v70ringcover/ri_ringcover.gd	--headless --path . --script res://tests/v70ringcover/ri_ringcover.gd	REACH_RINGCOVER_V70=off
++rockall_v70	--headless --path . --script res://tests/v70rockall/rockall.gd	--headless --path . --script res://tests/v70rockall/rockall.gd -- --force-on --control=off	-
++rockfade_v70	--headless --path . --script res://tests/v70rockfade/ri_rockfade.gd	--headless --path . --script res://tests/v70rockfade/ri_rockfade.gd	REACH_ROCKFADE_V70=off
++rotaryfire_v70	--headless --path . --script res://tests/v66gunlook/g_binds.gd	--headless --path . --script res://tests/v66gunlook/g_binds.gd -- --control=off --control=wide --control=nofire --control=leak	-
++salvoclaim_v70	--headless --path . --script res://tests/v70salvoclaim/g_salvoclaim.gd	--headless --path . --script res://tests/v70salvoclaim/g_salvoclaim.gd	REACH_SALVOCLAIM_V70=off
++salvofire_v70	--headless --path . --script res://tests/v66gunlook/g_binds.gd	--headless --path . --script res://tests/v66gunlook/g_binds.gd -- --control=off --control=wide --control=nofire --control=leak	-
++saveblobsha_v70	--headless --path . --script res://tests/v70saveblobsha/saveblobsha.gd	--headless --path . --script res://tests/v70saveblobsha/saveblobsha.gd -- --control=off	-
++seatbool_v70	--headless --path . --script res://tests/v70seatbool/g_seatbool.gd	--headless --path . --script res://tests/v70seatbool/g_seatbool.gd	REACH_SEATBOOL_V70=off
++seatconfirm_v70	--headless --path . --script res://tests/v70seatconfirm/g_seatconfirm.gd	--headless --path . --script res://tests/v70seatconfirm/g_seatconfirm.gd -- red	-
++seatrace_v70	--headless --path . --script res://tests/v70seatrace/seatrace.gd	--headless --path . --script res://tests/v70seatrace/seatrace.gd -- --control=off	-
++seatshadow_v70	--headless --path . --script res://tests/v70seatshadow/seatshadow.gd	--headless --path . --script res://tests/v70seatshadow/seatshadow.gd -- --control=off	-
++settingsmerge_v70	--headless --path . --script res://tests/v70settingsmerge/ri_settingsmerge.gd	--headless --path . --script res://tests/v70settingsmerge/ri_settingsmerge.gd	REACH_SETTINGSMERGE_V70=off
++sharecap_v70	--headless --path . --script res://tests/v70sharecap/g_sharecap.gd	--headless --path . --script res://tests/v70sharecap/g_sharecap.gd -- off	-
++shastamp_v70	--headless --path . --script res://tests/v70savesafe/g_savesafe.gd	--headless --path . --script res://tests/v70savesafe/g_savesafe.gd	REACH_SHASTAMP_V70=off
++shellair_v70	--headless --path . --script res://tests/v70shellair/shellair.gd	--headless --path . --script res://tests/v70shellair/shellair.gd	REACH_SHELLAIR_CONTROL=nocraft
++sightcast_v70	--headless --path . --script res://tests/v70sightcast/sightcast_gauge.gd	--headless --path . --script res://tests/v70sightcast/sightcast_gauge.gd	REACH_SIGHTCAST_V70=off
++smallbudget_v70	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd	--headless --path . --script res://tests/v70ee1/ee1_gauge.gd -- red	-	EE1GAUGE PASS .*attacks_through=[1-9]
++snapchunk_v70	--headless --path . --script res://tests/v70snapchunk/g_snapchunk.gd	--headless --path . --script res://tests/v70snapchunk/g_snapchunk.gd -- red	-
++sootshare_v70	--headless --path . --script res://tests/v70sootshare/g_sootlineage.gd	--headless --path . --script res://tests/v70sootshare/g_sootlineage.gd	REACH_SOOTSHARE_V70=off
++splashhit_v70	--headless --path . --script res://tests/v70splashhit/g_splashhit.gd	--headless --path . --script res://tests/v70splashhit/g_splashhit.gd -- red	-
++stallpair_v70	--headless --path . --script res://tests/v70stallpair/g_stallpair.gd	--headless --path . --script res://tests/v70stallpair/g_stallpair.gd	REACH_STALLPAIR_V70=off
++stamptri_v70	--headless --path . --script res://tests/v70stamptri/g_stamptri.gd	--headless --path . --script res://tests/v70stamptri/g_stamptri.gd	REACH_STAMPTRI_V70=off
++stormq_v70	--headless --path . --script res://tests/v70stormq/stormq.gd	--headless --path . --script res://tests/v70stormq/stormq.gd	REACH_STORMQ_V70=off
++stormvol_v70	--headless --path . --script res://tests/v70mon5/stormvol_gauge.gd	--headless --path . --script res://tests/v70mon5/stormvol_gauge.gd	REACH_STORMVOL_V70=off
++survnet_noguns_v70	--headless --path . --script res://tests/v70noguns/ri_noguns.gd	--headless --path . --script res://tests/v70noguns/ri_noguns.gd	REACH_SURVNET_NOGUNS_V70=off
++survremote_v70	--headless --path . --script res://tests/v70survremote/ri_survremote.gd	--headless --path . --script res://tests/v70survremote/ri_survremote.gd	REACH_SURVREMOTE_V70=off
++tacflyer_v70	--headless --path . --script res://tests/v70tacflyer/tacflyer.gd	--headless --path . --script res://tests/v70tacflyer/tacflyer.gd	REACH_TACFLYER_V70=off
++tackey_v70	--headless --fixed-fps 60 --path . --script res://tests/v70tackey/tackey.gd	--headless --fixed-fps 60 --path . --script res://tests/v70tackey/tackey.gd	REACH_TACKEY_V70=off
++tacsort_v70	--headless --path . --script res://tests/v70tacsort/ri_tacsort.gd	--headless --path . --script res://tests/v70tacsort/ri_tacsort.gd	REACH_TACSORT_V70=off
++tokenkick_v70	--headless --path . --script res://tests/v70gauge5/ri_tokenkick.gd	--headless --path . --script res://tests/v70gauge5/ri_tokenkick.gd	REACH_TOKENKICK_V70=off
++trebmissile_v70	--headless --path . --script res://tests/v70trebmissile/g_trebmissile.gd	--headless --path . --script res://tests/v70trebmissile/g_trebmissile.gd	REACH_TREBMISSILE_V70=off
++vsnapchunk_v70	--headless --path . --script res://tests/v70vsnapchunk/g_vsnapchunk.gd	--headless --path . --script res://tests/v70vsnapchunk/g_vsnapchunk.gd -- red	-
++widefront_v70	--headless --path . --script res://tests/v70widefront/widefront.gd	--headless --path . --script res://tests/v70widefront/widefront.gd	REACH_WIDEFRONT_V70=off
++wreckaboard_v70	--headless --path . --script res://tests/v70hookwire/g_hookwire.gd	--headless --path . --script res://tests/v70hookwire/g_hookwire.gd	REACH_WRECKABOARD_V70=off
++wreckdig_v70	--headless --fixed-fps 60 --path . --script res://tests/v70wreckdig/test_wreckdig.gd	--headless --fixed-fps 60 --path . --script res://tests/v70wreckdig/test_wreckdig.gd	REACH_WRECKDIG_V70=off
++wreckfloor_v70	--headless --path . --script res://tests/v70cov/g_wreckfloor.gd	--headless --path . --script res://tests/v70cov/g_wreckfloor.gd -- --red	-
+diff --git a/ci/v70_tier_red.tsv b/ci/v70_tier_red.tsv
+new file mode 100644
+index 00000000..54fcf90e
+--- /dev/null
++++ b/ci/v70_tier_red.tsv
+@@ -0,0 +1,3 @@
++# V70 TIER red fixture: both rows must come out bad (exit 1). Fiction: a video game.
++aatgt_v70_INERT	--headless --path . --script res://tests/v70aatgt/ri_aatgt.gd	--headless --path . --script res://tests/v70aatgt/ri_aatgt.gd	-
++aatgt_v70_ONFAIL	--headless --path . --script res://tests/v70aatgt/ri_aatgt_missing_red.gd	--headless --path . --script res://tests/v70aatgt/ri_aatgt.gd	REACH_AATGT_V70=off
+diff --git a/ci/verify.sh b/ci/verify.sh
+index 1b3e0c50..6fb44686 100644
+--- a/ci/verify.sh
++++ b/ci/verify.sh
+@@ -34,6 +34,16 @@ fi
+ # path before the cd below makes a relative $0 meaningless.
+ _VSELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+ cd "$(dirname "$0")/.."
++# V70 TIER (F8, 15 Dec 2026; Gemini CRV-03 area 15 "ci/verify.sh omits v68-v70"): `--v70` runs every v70 switch gauge in ci/v70_tier.tsv ON (must
++# PASS) and on its red (must FAIL), then stops with that verdict. Rows needing art/PC/LAN pair stay PC rows (see the tsv header).
++#   GODOT=... ./ci/verify.sh --v70 [-j N]        (VERIFY_V70_OUT=<dir> keeps every run's log)
++for _a in "$@"; do
++  if [[ "$_a" == "--v70" ]]; then
++    _j=3; _p=""; for _b in "$@"; do [[ "$_p" == "-j" ]] && _j="$_b"; _p="$_b"; done
++    GODOT="$GODOT" python3 -I ci/v70_tier.py -j "$_j" ${VERIFY_V70_OUT:+--out "$VERIFY_V70_OUT"}; _rc=$?
++    echo "VERIFY: $([[ $_rc -eq 0 ]] && echo PASS || echo FAIL) (v70 tier)"; exit $_rc
++  fi
++done
+ fail=0
+ # V551 GATE (L7, S-2026-10-31-V551; kickoff L7, G10-G12, Costa's lean-set ruling 31 Oct): `--core` IS THE V55_1 CHECK (G29). It runs the lean list
+ # (ci/core_sections_v551.txt: the audit's 43 checks + 38 controls, plus every lane's own sections), nothing else, prints its own `VERIFY:` line
+diff --git a/tests/v70heldtoken/ri_heldtoken.gd b/tests/v70heldtoken/ri_heldtoken.gd
+index 06737260..94bf012d 100644
+--- a/tests/v70heldtoken/ri_heldtoken.gd
++++ b/tests/v70heldtoken/ri_heldtoken.gd
+@@ -41,6 +41,10 @@ func _initialize() -> void:
+ 
+ 
+ func _run() -> void:
++	# F8 (15 Dec): the HELLOs below come from stand-in links with no ENet peer. lanbind_v70 (CRV04 A, ON since cdd5b0f4) drops such a HELLO,
++	# so the rows after TOKEN waited forever (timeout in the v70 tier). The gauge judges heldtoken's hold, not the bind, so it pins lanbind off
++	# for its own process (lanbind has its own gauge).
++	OS.set_environment("REACH_LANBIND_V70", "off")
+ 	print("HELDTOKEN gauge: switch reads %s (env REACH_HELDTOKEN_V70='%s')" % ["ON" if HeldToken.on() else "OFF", OS.get_environment("REACH_HELDTOKEN_V70")])
+ 	# TOKEN
+ 	var t1 := HeldToken.my_token()
+diff --git a/tests/v70rockall/rockall.gd b/tests/v70rockall/rockall.gd
+index 91195568..6a98286c 100644
+--- a/tests/v70rockall/rockall.gd
++++ b/tests/v70rockall/rockall.gd
+@@ -35,6 +35,10 @@ func _run() -> void:
+ 		OS.set_environment("REACH_ROCKALL_V70", "on")
+ 	else:
+ 		OS.unset_environment("REACH_ROCKALL_V70")
++	# F8 (15 Dec): the stand-in rocks use mesh "rock_gauge_none" (no drawn art), so drawnbody_v70 (ON since v4) rightly gives them no
++	# collider at all and NEARHOST/NEARJOIN/SOLO failed for that reason, not rockall's. This gauge measures rockall's distance rule, so it
++	# pins drawnbody off for its own process (drawnbody is gauged in tests/v70rockvar/rockvar_gauge.gd, its swreg gauge).
++	OS.set_environment("REACH_DRAWNBODY_V70", "off")
+ 	RA.reset()
+ 	print("ROCKALL gauge: switch reads %s" % ("ON" if RA.on() else "OFF"))
+ 	var game := Node3D.new()

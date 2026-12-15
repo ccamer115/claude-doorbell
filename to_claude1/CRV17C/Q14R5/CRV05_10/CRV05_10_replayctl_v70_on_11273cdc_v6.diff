@@ -1,0 +1,190 @@
+diff --git a/data/v70/replayctl.json b/data/v70/replayctl.json
+new file mode 100644
+index 00000000..2c9c5a09
+--- /dev/null
++++ b/data/v70/replayctl.json
+@@ -0,0 +1,6 @@
++{
++  "_comment": "V70 REPLAYCTL (CRV-05 risk 10, 15 Dec 2026). Read by fps/v70/replayctl/replayctl.gd (for tests/v70replay/replay_rec.gd: head line beside the fight file) and tests/v70replay/replay_gauge.py. replayctl_v70 on: the replay gauge compares the fight records only (tick state hashes, kills, counters, final digest; not the head line with the seed) and needs one tick record per simulated tick, so a seed printed in the file can no longer make the different-seed control pass. Env REACH_REPLAYCTL_V70=on|off overrides. Fiction: a video game.",
++  "flags": {
++    "replayctl_v70": true
++  }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 6b9857fe..aadd5476 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -2,6 +2,15 @@
+  "_note": "V70 SWREG (CRV04 D1): every switch, every *_CONTROL red arm and code kept on purpose, with owner, born, default and expiry (born + 3 versions). Gate: tools/v70/swreg/swreg.py check (a new switch or arm with no entry is RED; expired entries are listed on every cut). Fiction: a video game.",
+  "current": 70,
+  "switches": {
++  "replayctl_v70": {
++   "owner": "Claude2 (CRV-05 risk 10 replay control, 15 Dec)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/replayctl.json"
++   ]
++  },
+   "riderlos_v70": {
+    "owner": "Claude2 (cloud thread Protect Millipede riders from front hits; REFILL10 Z1, Costa 20:53Z)",
+    "born": 70,
+diff --git a/fps/v70/replayctl/replayctl.gd b/fps/v70/replayctl/replayctl.gd
+new file mode 100644
+index 00000000..b3c14dfe
+--- /dev/null
++++ b/fps/v70/replayctl/replayctl.gd
+@@ -0,0 +1,19 @@
++## V70 REPLAYCTL (replayctl_v70, CRV-05 risk 10, 15 Dec 2026): the replay-determinism check (tests/v70replay) compares FIGHT records only.
++## On: replay_rec.gd writes its head line (seed, layout) beside the fight file (<out>.head.json), and replay_gauge.py digests the fight
++## records only and needs one tick record per simulated tick, so the seed printed in a file can no longer make the different-seed control
++## "differ" when the fight itself ignored the seed (the false success the review found). Test tooling only: nothing in the game reads it.
++## Data: data/v70/replayctl.json. Env REACH_REPLAYCTL_V70=on|off (off = the whole-file compare, as before). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/replayctl.json"
++
++
++static func on() -> bool:
++	var env := OS.get_environment("REACH_REPLAYCTL_V70").to_lower()
++	if env == "on" or env == "off":
++		return env == "on"
++	var f := FileAccess.open(PATH, FileAccess.READ)
++	if f == null:
++		return false
++	var doc = JSON.parse_string(f.get_as_text())
++	return doc is Dictionary and bool(((doc as Dictionary).get("flags", {}) as Dictionary).get("replayctl_v70", false))
+diff --git a/fps/v70/replayctl/replayctl.gd.uid b/fps/v70/replayctl/replayctl.gd.uid
+new file mode 100644
+index 00000000..6709e8ce
+--- /dev/null
++++ b/fps/v70/replayctl/replayctl.gd.uid
+@@ -0,0 +1 @@
++uid://cutj1hn68c2xf
+diff --git a/tests/v70replay/replay_gauge.py b/tests/v70replay/replay_gauge.py
+index a29a56e4..fcc60d87 100644
+--- a/tests/v70replay/replay_gauge.py
++++ b/tests/v70replay/replay_gauge.py
+@@ -8,6 +8,13 @@ counters. PASS = every run identical AND a different seed (control) differs (the
+ Usage (from the source folder; godot on PATH or GODOT=...):
+   python3 -I tests/v70replay/replay_gauge.py [--secs=30] [--seed=2] [--runs=3] [--load=2] [--control=off]
+ Red: --control=off runs with REACH_BRAINFIXLAG_V70=off (the newest finished answers every tick): must read FAIL (seen 4 of 4 loaded).
++REPLAYCTL (replayctl_v70, CRV-05 risk 10, 15 Dec 2026, default ON; data/v70/replayctl.json, env REACH_REPLAYCTL_V70=off = the old compare):
++  runs and the control are compared on the FIGHT records only (every tick's state hash, the kill list, kill counts, shot/hit and nav counters,
++  the final state digest); the head line (seed, size, layout) is left out. Off, the whole file was hashed, so the seed printed in the head
++  made the different-seed control "differ" even when the fight itself ignored the seed (a false success). On also requires one tick record
++  per simulated tick in every run (a file of metadata alone cannot pass).
++  Red: REACH_REPLAY_CONTROL=noseed (replay_rec.gd ignores --seed in the simulation, head unchanged) must read FAIL; with
++  REACH_REPLAYCTL_V70=off it reads PASS (the false success this fixes).
+ Needs the reach_soldier library to load (a run without it is GDScript brains, deterministic anyway): the gauge FAILs if ReachBrainPool is missing.
+ """
+ import hashlib, json, os, subprocess, sys, time
+@@ -20,6 +27,26 @@ def arg(name, default):
+     return default
+ 
+ 
++def replayctl_on(src):
++    env = os.environ.get("REACH_REPLAYCTL_V70", "").lower()
++    if env in ("on", "off"):
++        return env == "on"
++    try:
++        return bool(json.load(open(os.path.join(src, "data", "v70", "replayctl.json"))).get("flags", {}).get("replayctl_v70", False))
++    except (OSError, ValueError):
++        return False
++
++
++def fight_lines(lines):
++    """The fight records only: every line but the head (the head names the seed and layout, not what happened)."""
++    out = []
++    for l in lines:
++        if l.startswith("{") and '"type":"head"' in l.replace(" ", ""):
++            continue
++        out.append(l)
++    return out
++
++
+ def run_set(godot, src, seed, secs, runs, load, env_extra, tag):
+     env = dict(os.environ)
+     env.update(env_extra)
+@@ -46,7 +73,13 @@ def run_set(godot, src, seed, secs, runs, load, env_extra, tag):
+             continue
+         lines = open(f).read().splitlines()
+         wall = json.load(open(f + ".wall.json"))
+-        res.append({"lines": lines, "sha": hashlib.sha256("\n".join(lines).encode()).hexdigest()[:12], "pool": wall.get("class_pool"),
++        if replayctl_on(src):   # V70 REPLAYCTL: digest of the fight records only
++            fl = fight_lines(lines)
++            ticks = sum(1 for l in fl if l.startswith('{"h"') and '"t":' in l)   # tick records (the final digest line has no "t")
++        else:
++            fl = lines
++            ticks = -1
++        res.append({"lines": fl, "sha": hashlib.sha256("\n".join(fl).encode()).hexdigest()[:12], "pool": wall.get("class_pool"), "ticks": ticks,
+                     "kills": next((json.loads(l)["list"] for l in lines if l.startswith('{"list"') or '"type":"kills"' in l), None)})
+     return res
+ 
+@@ -76,6 +109,12 @@ def main():
+     if not all(r["pool"] for r in res):
+         print("REPLAY: FAIL (ReachBrainPool missing: the C++ brains did not load, nothing threaded was checked)")
+         return 1
++    if replayctl_on(src):   # V70 REPLAYCTL: one tick record per simulated tick, or the run proves nothing
++        want = int(round(float(secs) * 60))
++        short = [r["ticks"] for r in res if r["ticks"] != want]
++        if short:
++            print("REPLAY: FAIL (tick records %s, want %d per run: a run without the fight cannot pass)" % (short, want))
++            return 1
+     same = all(r["sha"] == res[0]["sha"] for r in res)
+     detail = []
+     for i, r in enumerate(res[1:], 1):
+@@ -85,10 +124,10 @@ def main():
+     kills_same = all(r["kills"] == res[0]["kills"] for r in res)
+     # the control: one run of another seed must differ (the compare can tell fights apart)
+     ctl = run_set(godot, src, seed + 1, secs, 1, 0, env, "ctl%d" % (seed + 1))[0]
+-    ctl_differs = ctl is not None and ctl["sha"] != res[0]["sha"]
++    ctl_differs = ctl is not None and ctl["sha"] != res[0]["sha"]   # V70 REPLAYCTL on: fight digests (no head), so only a different FIGHT counts
+     ok = same and ctl_differs
+-    print("REPLAY: %s (seed %d x%d at once + %d load, %ss: shas %s; kill lists %s (%d kills); control seed %d %s; %.0f s wall)%s" % (
+-        "PASS" if ok else "FAIL", seed, runs, load, secs, ",".join(r["sha"] for r in res), "same" if kills_same else "DIFFER",
++    print("REPLAY: %s (%s, seed %d x%d at once + %d load, %ss: shas %s; kill lists %s (%d kills); control seed %d %s; %.0f s wall)%s" % (
++        "PASS" if ok else "FAIL", "fight-only compare" if replayctl_on(src) else "whole-file compare (replayctl off)", seed, runs, load, secs, ",".join(r["sha"] for r in res), "same" if kills_same else "DIFFER",
+         len(res[0]["kills"] or []), seed + 1, "differs" if ctl_differs else "DOES NOT DIFFER", time.time() - t0,
+         (" | " + "; ".join(detail)) if detail else ""))
+     return 0 if ok else 1
+diff --git a/tests/v70replay/replay_rec.gd b/tests/v70replay/replay_rec.gd
+index 9fa6d655..7607f91b 100644
+--- a/tests/v70replay/replay_rec.gd
++++ b/tests/v70replay/replay_rec.gd
+@@ -11,6 +11,7 @@ const Host := preload("res://fps/v66/desert/desert_host.gd")
+ const Dir := preload("res://fps/merge02/director.gd")
+ const Cfg := preload("res://fps/merge02/cfg.gd")
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const ReplayCtlV70 := preload("res://fps/v70/replayctl/replayctl.gd")   # V70 REPLAYCTL (CRV-05 #10)
+ 
+ var n := 100
+ var secs := 60.0
+@@ -35,7 +36,10 @@ func _initialize() -> void:
+ 	for k in ["REACH_DESNAV_V66", "REACH_DESWALK_V66"]:
+ 		if OS.get_environment(k) == "":
+ 			OS.set_environment(k, "on")
+-	Cfg.override_doc = {"seed": seed_v}
++	# CRV-05 #10 red plant (REACH_REPLAY_CONTROL=noseed): a regression that ignores the seed in the simulation; the head line still names
++	# the asked seed, which is the case where a whole-file compare reported a false success (replayctl_v70 must catch it)
++	var sim_seed := 2 if OS.get_environment("REACH_REPLAY_CONTROL") == "noseed" else seed_v
++	Cfg.override_doc = {"seed": sim_seed}
+ 	Dir.autospawn = false
+ 	create_timer(maxf(900.0, secs * 10.0)).timeout.connect(func():
+ 		print("[FAIL] WATCHDOG: replay_rec ran past its wall limit")
+@@ -106,7 +110,13 @@ func _run() -> void:
+ 	var abs_out := ProjectSettings.globalize_path(out_path)
+ 	DirAccess.make_dir_recursive_absolute(abs_out.get_base_dir())
+ 	var f := FileAccess.open(abs_out, FileAccess.WRITE)
+-	f.store_line(JSON.stringify({"type": "head", "seed": seed_v, "n": made, "secs": secs, "close": close_m, "far": far_q}))
++	var head := JSON.stringify({"type": "head", "seed": seed_v, "n": made, "secs": secs, "close": close_m, "far": far_q})
++	if ReplayCtlV70.on():   # V70 REPLAYCTL (CRV-05 #10): the head (seed, layout) goes beside the fight file, so a digest of the file is the fight's alone
++		var hf := FileAccess.open(abs_out + ".head.json", FileAccess.WRITE)
++		hf.store_string(head)
++		hf.close()
++	else:
++		f.store_line(head)
+ 	var ctx := HashingContext.new()
+ 	ctx.start(HashingContext.HASH_SHA256)
+ 	for i in int(secs * 60.0):
