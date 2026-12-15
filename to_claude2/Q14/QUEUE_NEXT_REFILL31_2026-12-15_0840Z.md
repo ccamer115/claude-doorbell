@@ -1,0 +1,8 @@
+# REFILL 31 (15 Dec 08:40Z): FF3 idle; refills 18-30 claimed or done. Same rules (ON, PLAY_SAFE, gauge+red, failing test first; deletions = lists only). Base v7e once cut.
+V1. Cold-start drill: with ONLY what is on sync + the PC main diff (MAIN_40c89b29), have a fresh agent with no chat context rebuild the v7e tree from scratch (apply order, bats, gates) and compare byte for byte; list every step that needed knowledge outside the files, fix the docs (STACK_ORDER, README) so a new session can do the next cut alone.
+V2. Provenance audit (Costa rules: sounds never AI-generated, free assets need provenance, no ripped models): list every sound, model, texture and font added or referenced by the v70 switches with source + licence + who made it; flag any without provenance. List only.
+V3. Claude 2 ops handoff: one doc (CLAUDE2_OPS_HANDOFF.md) of routes, queue files, the self-claim queue rule, PC-row naming, where the library is, what is waiting on Costa; for a fresh Claude 2 PM to start from without this chat.
+V4. Costa-waiting list, one table: every item blocked on Costa (J5 lists, J7 lists, I7 squadreturn, P7 wave pick, Q3 calls, M2 sheet, strike/cap questions) with the recommended answer and the cost of waiting, newest first.
+V5. First 10 minutes of the demo as a script: what the 3-5 friends see and press from launch to first wave, written against the actual v7e build and bats; flag every step that is a guess.
+V6. Regression net: pick the 5 tests that would have caught the worst bugs found tonight (dropcmp SCRIPT ERROR, dupkeys read as GREEN, strike misread, tier colours, mixed CR/LF bats) and make sure they run in verify.sh and the PC row set.
+V7. Anything left in N2/NEW_ITEMS.md or REST_LIST.md batch 2 not yet claimed: self-claim top-down.
