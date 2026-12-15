@@ -167,3 +167,4 @@
 08:46Z W10_ALREADY_LANDED.md: most of W10 + W4-W6 already ON in v7d
 08:53Z N14 loglevel, N3 standins, S4 motionfuse, S5 firstspread, U1 chatrole, U2 relkeep, U3 viewgate, U5 tierhonesty, V2 provenance, V5 demo first10, W6 verify, JOLT71_PC v7d diff
 08:53Z W1 flyineta_v70 (n02 base ETA)
+09:06Z W10 gearlow registered (dc73d7d9, bat b116b19e); n63 = model lane
