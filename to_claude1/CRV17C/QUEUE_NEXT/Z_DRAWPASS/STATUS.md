@@ -1,0 +1,1 @@
+Z_DRAWPASS DONE 09:46Z 15 Dec (Claude2 cloud): crowdpass_v70 ON (GDScript, no native needed now): draw work 3.53 -> 2.63 ms/frame cloud (-26%), same draw output 600/600 frames, red skew 600/600; diff 2ece2909 on 40c89b29+v7d; bat 4cc8e74a; PC_ROW_CROWDPASS CP1-CP3 owed.

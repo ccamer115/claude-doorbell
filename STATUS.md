@@ -178,3 +178,4 @@
 09:29Z v7e CUT on v7d: diff 26a4ad53 (148 files), combined fe2c9653, bat 8dd8314b, SAFE pair ee2e4903/dd0dd215, gates GREEN, golden 6/6 SAME
 09:33Z N29 onevel, S4 MF PC rows, U4 crashsym, V6 regnet, W9 killwarm
 09:38Z Z_PERCEPTION verdict: no C++ perceive_gather (not bit-exact and fast); reach_sight 1.2 linux .so
+09:46Z Z_DRAWPASS crowdpass_v70 ON (draw work -26%, same output 600/600)
