@@ -1,0 +1,108 @@
+diff -ruN a/GODOT_CPP_PIN.txt b/GODOT_CPP_PIN.txt
+--- a/GODOT_CPP_PIN.txt	1970-01-01 00:00:00.000000000 +0000
++++ b/GODOT_CPP_PIN.txt	2026-12-15 06:07:18.125575334 +0000
+@@ -0,0 +1 @@
++c83a65144f01ad65b4fbbca76f1a4108d2fca1f2  godot-cpp master (grafted, 25 Nov 2026), API json api_4.7.2
+diff -ruN a/reach_ai/SConstruct b/reach_ai/SConstruct
+--- a/reach_ai/SConstruct	2026-12-15 06:07:18.106937702 +0000
++++ b/reach_ai/SConstruct	2026-12-15 06:07:18.125343234 +0000
+@@ -4,10 +4,28 @@
+ # Build (from this folder, llvm-mingw on PATH): python -m SCons platform=windows use_mingw=yes use_llvm=yes target=template_debug api_version=4.7 custom_api_file=<api>
+ import os
+ GCPP = os.environ.get("REACH_GODOT_CPP") or os.path.abspath("../../../cpp_toolchain_2026-11-25/godot-cpp")
++
++# N16 NATIVEPIN (proposal, needs the PC build to confirm): one godot-cpp for every library, pinned by commit.
++#   REACH_GODOT_CPP = the godot-cpp checkout (default: the toolchain folder beside the game). Its git HEAD must be the commit in
++#   native/GODOT_CPP_PIN.txt, else the build stops (REACH_GODOT_CPP_ANY=1 builds anyway and says so).
++def _pin_check(gcpp):
++    import subprocess
++    want = open(os.path.join(os.path.dirname(os.path.abspath("SConstruct")), "..", "GODOT_CPP_PIN.txt")).read().split()[0]
++    try:
++        head = subprocess.check_output(["git", "-C", gcpp, "rev-parse", "HEAD"], text=True).strip()
++    except Exception:
++        head = "unknown (not a git checkout)"
++    if head != want:
++        msg = "NATIVEPIN: godot-cpp at %s is %s, pinned %s" % (gcpp, head, want)
++        if os.environ.get("REACH_GODOT_CPP_ANY") == "1":
++            print(msg + " (REACH_GODOT_CPP_ANY=1: building anyway)")
++        else:
++            raise SystemExit(msg + " (set REACH_GODOT_CPP to the pinned checkout, or REACH_GODOT_CPP_ANY=1)")
++_pin_check(GCPP)
+ env = SConscript(os.path.join(GCPP, "SConstruct"))
+ env.Append(CCFLAGS=["-ffp-contract=off", "-fno-fast-math"])   # exact float behaviour, as reach_soldier
+ env.Append(CPPPATH=["src/"])
+ env["SHLIBPREFIX"] = ""   # reach_ai.*.dll (a Linux-host cross build adds "lib")
+-library = env.SharedLibrary("../files/bin/reach_ai{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), source=Glob("src/*.cpp"))
++library = env.SharedLibrary("" + os.environ.get("REACH_NATIVE_OUT", "../../bin") + "/reach_ai{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), source=Glob("src/*.cpp"))
+ env.NoCache(library)
+ Default(library)
+diff -ruN a/reach_sight/SConstruct b/reach_sight/SConstruct
+--- a/reach_sight/SConstruct	2026-12-15 06:07:18.107037032 +0000
++++ b/reach_sight/SConstruct	2026-12-15 06:07:18.125466276 +0000
+@@ -4,10 +4,28 @@
+ # Build (from this folder, llvm-mingw on PATH): python -m SCons platform=windows use_mingw=yes use_llvm=yes target=template_debug api_version=4.7 custom_api_file=<api>
+ import os
+ GCPP = os.environ.get("REACH_GODOT_CPP") or os.path.abspath("../../../cpp_toolchain_2026-11-25/godot-cpp")
++
++# N16 NATIVEPIN (proposal, needs the PC build to confirm): one godot-cpp for every library, pinned by commit.
++#   REACH_GODOT_CPP = the godot-cpp checkout (default: the toolchain folder beside the game). Its git HEAD must be the commit in
++#   native/GODOT_CPP_PIN.txt, else the build stops (REACH_GODOT_CPP_ANY=1 builds anyway and says so).
++def _pin_check(gcpp):
++    import subprocess
++    want = open(os.path.join(os.path.dirname(os.path.abspath("SConstruct")), "..", "GODOT_CPP_PIN.txt")).read().split()[0]
++    try:
++        head = subprocess.check_output(["git", "-C", gcpp, "rev-parse", "HEAD"], text=True).strip()
++    except Exception:
++        head = "unknown (not a git checkout)"
++    if head != want:
++        msg = "NATIVEPIN: godot-cpp at %s is %s, pinned %s" % (gcpp, head, want)
++        if os.environ.get("REACH_GODOT_CPP_ANY") == "1":
++            print(msg + " (REACH_GODOT_CPP_ANY=1: building anyway)")
++        else:
++            raise SystemExit(msg + " (set REACH_GODOT_CPP to the pinned checkout, or REACH_GODOT_CPP_ANY=1)")
++_pin_check(GCPP)
+ env = SConscript(os.path.join(GCPP, "SConstruct"))
+ env.Append(CCFLAGS=["-ffp-contract=off", "-fno-fast-math"])   # exact float behaviour, as reach_soldier
+ env.Append(CPPPATH=["src/"])
+ env["SHLIBPREFIX"] = ""   # reach_sight.*.dll (a Linux-host cross build adds "lib")
+-library = env.SharedLibrary("../files/bin/reach_sight{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), source=Glob("src/*.cpp"))
++library = env.SharedLibrary("" + os.environ.get("REACH_NATIVE_OUT", "../../bin") + "/reach_sight{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), source=Glob("src/*.cpp"))
+ env.NoCache(library)
+ Default(library)
+diff -ruN a/reach_soldier/SConstruct b/reach_soldier/SConstruct
+--- a/reach_soldier/SConstruct	2026-12-15 06:07:18.107157682 +0000
++++ b/reach_soldier/SConstruct	2026-12-15 06:07:22.746194854 +0000
+@@ -2,13 +2,31 @@
+ # CPPSOLDIER (S-2026-11-26): the soldier-tick kernels as a GDExtension. Fiction: a video game.
+ # Build (from this folder, llvm-mingw on PATH):  scons platform=windows use_mingw=yes use_llvm=yes target=template_debug -j4
+ import os
+-GCPP = os.path.abspath("../../cpp_toolchain_2026-11-25/godot-cpp")
++GCPP = os.environ.get("REACH_GODOT_CPP") or os.path.abspath("../../cpp_toolchain_2026-11-25/godot-cpp")   # this library's own default kept (its tree sits one level higher)
++
++# N16 NATIVEPIN (proposal, needs the PC build to confirm): one godot-cpp for every library, pinned by commit.
++#   REACH_GODOT_CPP = the godot-cpp checkout (default: the toolchain folder beside the game). Its git HEAD must be the commit in
++#   native/GODOT_CPP_PIN.txt, else the build stops (REACH_GODOT_CPP_ANY=1 builds anyway and says so).
++def _pin_check(gcpp):
++    import subprocess
++    want = open(os.path.join(os.path.dirname(os.path.abspath("SConstruct")), "..", "GODOT_CPP_PIN.txt")).read().split()[0]
++    try:
++        head = subprocess.check_output(["git", "-C", gcpp, "rev-parse", "HEAD"], text=True).strip()
++    except Exception:
++        head = "unknown (not a git checkout)"
++    if head != want:
++        msg = "NATIVEPIN: godot-cpp at %s is %s, pinned %s" % (gcpp, head, want)
++        if os.environ.get("REACH_GODOT_CPP_ANY") == "1":
++            print(msg + " (REACH_GODOT_CPP_ANY=1: building anyway)")
++        else:
++            raise SystemExit(msg + " (set REACH_GODOT_CPP to the pinned checkout, or REACH_GODOT_CPP_ANY=1)")
++_pin_check(GCPP)
+ API = os.path.abspath("../../cpp_toolchain_2026-11-25/api_4.7.2/extension_api.json")
+ env = SConscript(os.path.join(GCPP, "SConstruct"))   # pass custom_api_file=<API> api_version=4.7 on the command line (build.sh does)
+ # exact float behaviour: no contraction (FMA), no fast-math, so results match GDScript's float math
+ env.Append(CCFLAGS=["-ffp-contract=off", "-fno-fast-math"])
+ env.Append(CPPPATH=["src/"])
+ sources = Glob("src/*.cpp")
+-library = env.SharedLibrary("../source/bin/reach_soldier{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), source=sources)
++library = env.SharedLibrary("" + os.environ.get("REACH_NATIVE_OUT", "../../bin") + "/reach_soldier{}{}".format(env["suffix"], env["SHLIBSUFFIX"]), source=sources)
+ env.NoCache(library)
+ Default(library)

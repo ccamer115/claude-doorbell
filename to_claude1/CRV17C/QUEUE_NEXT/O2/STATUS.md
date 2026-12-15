@@ -1,0 +1,1 @@
+O2 DONE 06:19Z: N13-N20; 5 switches ON (playerid, rings, pumpbudget, blastlos, loglevel), reds fail; N19 measured no-op (lint only); N16 gate + reach_ai stamp, SConstruct pin = PC proposal; N17 Costa row. HANDBACK.md.

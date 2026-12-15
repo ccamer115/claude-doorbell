@@ -144,3 +144,4 @@
 05:49Z N1 DONE: hovercamlock off line, buyold gauge, 296 switches mapped to PC rows, swdoc at v7c
 06:12Z M4 firsthelp ON, M6 hostbye+exitlift ON, M7 netinterest ON (-27% snapshot bytes), L6 6-player joiner, N9 dropcmp ON; claims N8 N10 N12 O2-O5
 06:13Z REVIEW_STACK v7c.1 DONE: delta f9fa8764 (10 files), combined 9555b331, bat 48dd39d6, dupkeys GREEN, playsafe_gate GREEN 281
+06:36Z MAIN_40c89b29 mirrored (sha 5/5 OK); O2 N13-N20 DONE; N8 bodyguard, N12 claimtime DONE
