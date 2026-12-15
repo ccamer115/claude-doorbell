@@ -1,0 +1,69 @@
+diff --git a/tests/v70mon5/rw_game.gd b/tests/v70mon5/rw_game.gd
+new file mode 100644
+index 00000000..a53c41ea
+--- /dev/null
++++ b/tests/v70mon5/rw_game.gd
+@@ -0,0 +1,63 @@
++## W5 (n54) in-game check: the PLAY route, the Trebuchet (vulture) as the game builds it (E2 skinned merge), aboard.gd's rampwall pass:
++## counts the ramp-top wall triangles still drawn in its model 1 s and 20 s after it exists (want 0; red REACH_RAMPWALL_V70=off: 4). Test code only.
++extends SceneTree
++var game: Node = null
++func _initialize():
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(900.0).timeout.connect(func(): print("RWGAME watchdog"); quit(3))
++	_run.call_deferred()
++func _inbox(n: Node) -> int:
++	var box := AABB(Vector3(-1.85, 3.8, 2.7), Vector3(3.7, 2.95, 0.4))
++	var c := 0
++	for mi in n.find_children("*", "MeshInstance3D", true, false):
++		var m := (mi as MeshInstance3D).mesh
++		if m == null:
++			continue
++		for si in m.get_surface_count():
++			var a: Array = m.surface_get_arrays(si)
++			var p: PackedVector3Array = a[Mesh.ARRAY_VERTEX]
++			var idx: PackedInt32Array = a[Mesh.ARRAY_INDEX] if a[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
++			for t in range(0, idx.size() - 2, 3):
++				var A := p[idx[t]]; var B := p[idx[t+1]]; var C := p[idx[t+2]]
++				var cr := (B - A).cross(C - A)
++				if box.has_point((A + B + C) / 3.0) and cr.length() * 0.5 >= 1.0 and absf(cr.normalized().z) >= 0.95:
++					c += 1
++	return c
++func _run():
++	var LS = load("res://client/v60/loadscreen/loadscreen.gd")
++	for i in 20:
++		await process_frame
++	var w := 0.0
++	while LS.active() and w < 240.0:
++		await create_timer(0.5, true, false, true).timeout
++		w += 0.5
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("RWGAME dropin: ", await load("res://tests/v67surv/dropin_wait.gd").clear(self, game))
++	var found := []
++	for c in game.aircraft:
++		if c != null and is_instance_valid(c) and String(c.get("actor_id")) == "vulture":
++			found.append(c)
++	if found.is_empty():
++		var rq = load("res://fps/v58/req/req.gd").of(game)
++		var r: Dictionary = rq.request("local", "vulture") if rq != null else {}
++		print("RWGAME req: ", r)
++		if r.get("vehicle") != null:
++			found.append(r.vehicle)
++	if found.is_empty():
++		print("RWGAME: no Trebuchet")
++		quit(1)
++		return
++	await create_timer(1.0).timeout
++	var c1 := []
++	for c in found:
++		c1.append(_inbox(c.model))
++	await create_timer(20.0).timeout
++	var c2 := []
++	for c in found:
++		c2.append(_inbox(c.model))
++	print("RWGAME model %s, %d Trebuchet(s), wall tris drawn at 1 s %s, at 21 s %s" % [str(found[0].model.scene_file_path), found.size(), str(c1), str(c2)])
++	var ok: bool = int((c1 + c2).max()) == 0
++	print("RWGAME: %s" % ("PASS" if ok else "FAIL"))
++	quit(0 if ok else 1)
