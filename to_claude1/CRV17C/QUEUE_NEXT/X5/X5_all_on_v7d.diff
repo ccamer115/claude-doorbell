@@ -1,0 +1,676 @@
+diff --git a/ci/v70_tier.tsv b/ci/v70_tier.tsv
+index 49f6b082..923dca75 100644
+--- a/ci/v70_tier.tsv
++++ b/ci/v70_tier.tsv
+@@ -135,3 +135,4 @@ golden_cloud	@GOLDEN_DIRECT=1 python3 -I tests/golden/run_golden.py check --test
+ # runs in the cloud tier (no lock script, no display for the windowed host, too long for a CI pass). Run on the PC: --with pc --only six_hold_v69.
+ six_hold_v69	@bash tests/v69lan/six_launch.sh v70t_six 27931 300 -	@bash tests/v69lan/six_launch.sh v70t_six_red 27932 300 -	REACH_NET_MAX_PLAYERS=4	SIX-(JOIN|ROSTER)\shost\sFAIL	pc timeout=2700 onfail=^SIX-\S+\s(host|joiner)\sFAIL
+ skinjob_v70	--headless --path . --script res://tests/v70skinjob/g_skinjob.gd	--headless --path . --script res://tests/v70skinjob/g_skinjob.gd	REACH_SKINJOB_V70=off
++holdclaim_v70	--headless --path . --script res://tests/v70holdclaim/g_holdclaim.gd	--headless --path . --script res://tests/v70holdclaim/g_holdclaim.gd	REACH_HOLDCLAIM_V70=off
+diff --git a/data/v70/holdclaim.json b/data/v70/holdclaim.json
+new file mode 100644
+index 00000000..290b05c6
+--- /dev/null
++++ b/data/v70/holdclaim.json
+@@ -0,0 +1,8 @@
++{
++ "flags": {
++  "holdclaim_v70": true
++ },
++ "values": {
++  "_doc": "LAN joiner only: a hit claim on a proxy that is held still (drawn at or past its newest sample) names the newest host snapshot that carried that soldier unchanged, not the time it last moved. Off: the drawn sample's host ms (netclock_v70)."
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index ccb49118..eeea7fd9 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -10697,6 +10697,20 @@
+    "files": [
+     "data/v70/skinjob.json"
+    ]
++  },
++  "holdclaim_v70": {
++   "owner": "Claude2 (X5 low-end joiner, FF3 thread)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70holdclaim/g_holdclaim.gd",
++   "red": "tests/v70holdclaim/g_holdclaim.gd:11 | ## Red: env REACH_HOLDCLAIM_V70=off: HC-HOLD and HC-HOST FAIL.",
++   "expires": 73,
++   "files": [
++    "data/v70/holdclaim.json",
++    "fps/v70/holdclaim/holdclaim.gd",
++    "fps/v67/net/world.gd"
++   ],
++   "note": "a joiner's hit claim on a soldier standing still names the newest snapshot that confirmed his pose, not when he last moved (else the host refuses it 'too old' after ~3 s); PLAY_SAFE set REACH_HOLDCLAIM_V70=off"
+   }
+  },
+  "controls": {
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 361924b4..511c6d4b 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -147,6 +147,7 @@ var my_net_id := 0
+ var have_body := false
+ var c_hist: Dictionary = {}           ## seq -> {id: record}
+ var _c_noted: Dictionary = {}         ## V70 A6FIX netlast_v70: id -> the record last handed to its proxy (note_state)
++var _c_conf_ms: Dictionary = {}       ## V70 HOLDCLAIM (X5): id -> host ms of the newest snapshot that carried him (changed or not)
+ var c_latest := 0
+ var c_acked := 0
+ var in_seq := 0
+@@ -915,6 +916,7 @@ const DeathSyncV70 := preload("res://fps/v70/deathsync/deathsync.gd")   # V70 DE
+ const DamageF6 := preload("res://fps/combat/damage.gd")   # Step 6f: the one damage call
+ const SnapChunkV70 := preload("res://fps/v70/snapchunk/snapchunk.gd")   # CRV04 B1 SNAPCHUNK
+ const NetClockV70 := preload("res://fps/v70/netclock/netclock.gd")   # CRV-05 G9 NETCLOCK
++const HoldClaimV70 := preload("res://fps/v70/holdclaim/holdclaim.gd")   # V70 HOLDCLAIM (X5)
+ 
+ 
+ ## Step 5.1: every packet is read through SafeBuf (size-checked); a short or malformed one is dropped whole before it changes anything.
+@@ -973,6 +975,7 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			if not r.ok:
+ 				return
+ 			spawned.erase(nid2)
++			_c_conf_ms.erase(nid2)   # V70 HOLDCLAIM (X5): a gone id drops out (off: never filled)
+ 			if cw != null and cw.has_method("note_despawn"):
+ 				cw.note_despawn(nid2)
+ 		T_SNAP:
+@@ -1184,6 +1187,8 @@ func _client_apply(w: Dictionary, base: Dictionary, srv_ms: int, srv_tick: int,
+ 			if not DeathSyncV70.own(self, int(rec[C.R_FLG]), float(rec[C.R_HP])):   # V70 DEATHSYNC: a one-hit death from full health (hp 100 -> 100) dies here (off: false)
+ 				_own_hp(float(rec[C.R_HP]))
+ 			continue
++		if HoldClaimV70.on():   # V70 HOLDCLAIM (X5): the newest snapshot that carried him, changed or not (off: not kept)
++			HoldClaimV70.note(_c_conf_ms, int(nid), srv_ms)
+ 		var seen_rec: PackedInt32Array = (_c_noted.get(nid, PackedInt32Array()) as PackedInt32Array) if netlast else (base.get(nid, PackedInt32Array()) as PackedInt32Array)   # V70 A6FIX netlast_v70 (Astra #8)
+ 		if netlast:
+ 			noted_now[nid] = rec
+@@ -1569,6 +1574,8 @@ func hit_seen_ms(target_nid: int) -> float:
+ 		var dh: Array = cw.drawn_host_ms(target_nid)
+ 		var c := NetClockV70.claim_ms(float(dh[0]), float(dh[1]), load("res://fps/merge021/motion.gd").now_s())
+ 		if c >= 0.0:
++			if HoldClaimV70.on():   # V70 HOLDCLAIM (X5): a proxy held still names the newest snapshot that confirmed his pose, not when he last moved (off: c)
++				return HoldClaimV70.claim(cw, _c_conf_ms, target_nid, c, host_ms_now() - float(cw.drawn_delay_ms(target_nid)))
+ 			return c
+ 	return host_ms_now() - (float(cw.drawn_delay_ms(target_nid)) if cw != null else 100.0)
+ 
+diff --git a/fps/v70/growcap/growcap.gd b/fps/v70/growcap/growcap.gd
+index c5e0f9a0..dcb0e9a2 100644
+--- a/fps/v70/growcap/growcap.gd
++++ b/fps/v70/growcap/growcap.gd
+@@ -1,7 +1,7 @@
+ # V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
+ # what: V70 GROWCAP (growcap_v70, T2 unbounded-growth scan, Claude2 cloud, 14 Dec 2026). The sixteen member collections ranked top by
+ # switch: growcap_v70 = ON (data/v70/growcap.json)
+-# test: tests/v70growcap, tests/v70memx3, tests/v70pairsoak
++# test: tests/v70growcap, tests/v70memx3, tests/v70pairsoak, tests/v70soak6
+ # PLAY_SAFE: REACH_GROWCAP_V70=off
+ # job: R3_17
+ ## V70 GROWCAP (growcap_v70, T2 unbounded-growth scan, Claude2 cloud, 14 Dec 2026). The sixteen member collections ranked top by
+diff --git a/fps/v70/holdclaim/holdclaim.gd b/fps/v70/holdclaim/holdclaim.gd
+new file mode 100644
+index 00000000..b2d99c48
+--- /dev/null
++++ b/fps/v70/holdclaim/holdclaim.gd
+@@ -0,0 +1,72 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 HOLDCLAIM (holdclaim_v70, QUEUE_NEXT X5 low-end joiner, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++# switch: holdclaim_v70 = ON (data/v70/holdclaim.json)
++# test: tests/v70holdclaim
++# PLAY_SAFE: REACH_HOLDCLAIM_V70=off
++# job: -
++## V70 HOLDCLAIM (holdclaim_v70, QUEUE_NEXT X5 low-end joiner, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## A joiner's hit claim names the host moment its drawn proxy shows (netclock_v70: the host ms of the proxy's newest motion sample). The joiner
++## hands a soldier's state to its proxy only when the record CHANGED (world._client_apply: seen_rec != rec), so a soldier that stands still gets
++## no new sample and its sample's host ms stays at the moment it last moved. Shot more than the host's record window (hist 64 snapshots,
++## about 3.2 s) later, the claim's moment is older than anything the host kept: the host falls back to live positions and refuses the claim as
++## "too old" past 1,500 ms. Measured in the 6-player cloud soak (tests/v70soak6, X5): 1,899 of 2,108 judged rifle claims refused "too old",
++## ages 3.4-10.5 s, the same soldier again and again with the age growing in real time.
++## On: the joiner keeps, per soldier, the host ms of the newest snapshot that carried him (changed or not). A claim on a proxy drawn at or past
++## its newest sample (held still) names min(that host ms, the clock estimate of the drawn moment), never earlier than the netclock moment.
++## The host's record at that moment has the soldier exactly where the joiner draws him (the record did not change), so the normal check runs.
++## A moving soldier gets a new sample every snapshot: his claim is unchanged.
++## Default ON in data/v70/holdclaim.json; env REACH_HOLDCLAIM_V70=on|off wins (PLAY_SAFE: off). Off = exactly the netclock claim.
++extends RefCounted
++
++const PATH := "res://data/v70/holdclaim.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"held": 0, "moved": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_HOLDCLAIM_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool(((d as Dictionary).get("flags", {}) as Dictionary).get("holdclaim_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	stats = {"held": 0, "moved": 0}
++
++
++## world._client_apply: this snapshot carried soldier nid (changed or not) at host ms srv_ms
++static func note(conf: Dictionary, nid: int, srv_ms: int) -> void:
++	conf[nid] = srv_ms
++
++
++## world.hit_seen_ms: the netclock claim c for nid; a held proxy names the newest host ms that confirmed its pose (capped at the drawn moment
++## estimate est_ms). Returns c unchanged when the proxy is between samples, has none, or nothing newer confirmed it.
++static func claim(cw, conf: Dictionary, nid: int, c: float, est_ms: float) -> float:
++	if c < 0.0 or cw == null:
++		return c
++	var s = cw.by_id.get(nid)
++	if s == null or not is_instance_valid(s):
++		return c
++	var m = s.get("motion")
++	if m == null or m.get("_snaps") == null or (m._snaps as Array).is_empty():
++		return c
++	var last: Array = (m._snaps as Array)[(m._snaps as Array).size() - 1]
++	if last.size() < 4 or c < float(last[3]):
++		stats.moved = int(stats.moved) + 1
++		return c   # drawn between two samples: the netclock moment is exact
++	var cf := float(conf.get(nid, -1))
++	if cf <= float(last[3]):
++		return c
++	stats.held = int(stats.held) + 1
++	return maxf(c, minf(cf, est_ms))
+diff --git a/fps/v70/longrun/longrun.gd b/fps/v70/longrun/longrun.gd
+index d41db7c3..372fd81f 100644
+--- a/fps/v70/longrun/longrun.gd
++++ b/fps/v70/longrun/longrun.gd
+@@ -1,7 +1,7 @@
+ # V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
+ # what: CRV05-Gemini #9 (3-hour LAN run degrades: node/material churn, marker_rows). Fiction: a video game.
+ # switch: longrun_v70 = ON (data/v70/longrun.json)
+-# test: tests/v70longrun
++# test: tests/v70longrun, tests/v70soak6
+ # PLAY_SAFE: REACH_LONGRUN_V70=off
+ # job: CRV05
+ ## CRV05-Gemini #9 (3-hour LAN run degrades: node/material churn, marker_rows). Fiction: a video game.
+diff --git a/fps/v70/netclock/netclock.gd b/fps/v70/netclock/netclock.gd
+index 4e7c9780..4a96d9ac 100644
+--- a/fps/v70/netclock/netclock.gd
++++ b/fps/v70/netclock/netclock.gd
+@@ -1,7 +1,7 @@
+ # V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
+ # what: V70 NETCLOCK (netclock_v70, CRV-05 Determinism world.gd:1064, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
+ # switch: netclock_v70 = ON (data/v70/netclock.json)
+-# test: tests/v70netclock
++# test: tests/v70holdclaim, tests/v70netclock
+ # PLAY_SAFE: REACH_NETCLOCK_V70=off
+ # job: CRV-05
+ ## V70 NETCLOCK (netclock_v70, CRV-05 Determinism world.gd:1064, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
+diff --git a/fps/v70/perfmon/perfmon.gd b/fps/v70/perfmon/perfmon.gd
+index 84ebb513..8656c796 100644
+--- a/fps/v70/perfmon/perfmon.gd
++++ b/fps/v70/perfmon/perfmon.gd
+@@ -1,7 +1,7 @@
+ # V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
+ # what: V70 PERFMON (refill 20 J10, RESCORE_v7b fix 10). Env REACH_PERFMON_V70=on|off wins; otherwise data/v70/perfmon.json flags.perfmon_v70 (true).
+ # switch: perfmon_v70 = ON (data/v70/perfmon.json)
+-# test: tests/v70perfmon
++# test: tests/v70pairsoak, tests/v70perfmon, tests/v70soak6
+ # PLAY_SAFE: REACH_PERFMON_V70=off
+ # job: -
+ ## V70 PERFMON (refill 20 J10, RESCORE_v7b fix 10). Env REACH_PERFMON_V70=on|off wins; otherwise data/v70/perfmon.json flags.perfmon_v70 (true).
+diff --git a/tests/v70holdclaim/g_holdclaim.gd b/tests/v70holdclaim/g_holdclaim.gd
+new file mode 100644
+index 00000000..89c65f8a
+--- /dev/null
++++ b/tests/v70holdclaim/g_holdclaim.gd
+@@ -0,0 +1,123 @@
++## V70 HOLDCLAIM gauge (X5 low-end joiner, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## Real code: world.gd _client_apply (the joiner's snapshot apply), hit_seen_ms (the claim's host moment), _host_pos_at (the host's record),
++## client_world.gd note_state / drawn_host_ms / drawn_delay_ms, motion.gd net_snapshot / _proxy_sample, holdclaim.gd.
++## Stand-ins: the session (its round trip), the proxy body (a Node3D with a motion; apply_net_state as soldier.gd's one line).
++## Real time: the host captures a soldier every 50 ms for 5 s and the joiner applies each capture as a snapshot (base = the previous one).
++## HC-HOLD  a soldier standing still for 5 s: the claim's host ms lies inside the host's record window (hist 64 x 50 ms) (off: the moment he
++##          last moved, 5 s back: outside, the host refuses "too old")
++## HC-HOST  the host's own record at the claimed moment has him (world._host_pos_at not null) and where the joiner draws him
++## HC-MOVE  a soldier walking at 6 m/s: the claim is exactly the netclock claim (holdclaim changes nothing for a moving proxy)
++## HC-WIRE  world keeps the confirm ms in _client_apply, erases it on T_DESPAWN, and hit_seen_ms asks holdclaim
++## Red: env REACH_HOLDCLAIM_V70=off: HC-HOLD and HC-HOST FAIL.
++## Exit: PASS 0, FAIL 1, set-up stop 3.
++extends SceneTree
++
++const W := preload("res://fps/v67/net/world.gd")
++const CW := preload("res://fps/v67/net/client_world.gd")
++const MO := preload("res://fps/merge021/motion.gd")
++const NC := preload("res://fps/v70/netclock/netclock.gd")
++const HC := preload("res://fps/v70/holdclaim/holdclaim.gd")
++const C := preload("res://fps/v67/net/codec.gd")
++const HOST_EPOCH := 7000
++const NID := 41
++const KEEP := 64
++var fails: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(n: String, ok: bool, d: String) -> void:
++	print("HOLDCLAIM ROW %s %s %s" % [n, "PASS" if ok else "FAIL", d])
++	if not ok:
++		fails.append(n)
++
++
++func _session() -> Node:
++	var gs := GDScript.new()
++	gs.source_code = "extends Node\nvar rtt := 40.0\nfunc rtt_ms(_p: int = 1) -> float:\n\treturn rtt\n"
++	gs.reload()
++	var n := Node.new()
++	n.set_script(gs)
++	return n
++
++
++func _body() -> Node3D:
++	var gs := GDScript.new()
++	gs.source_code = "extends Node3D\nvar motion = null\nconst MO := preload(\"res://fps/merge021/motion.gd\")\nfunc apply_net_state(s: Dictionary) -> void:\n\tglobal_position = s.get(\"p\", global_position)\n\tmotion.net_snapshot(MO.now_s(), global_position, float(s.get(\"y\", 0.0)), float(s.get(\"ts\", -1.0)), float(s.get(\"hm\", -1.0)))\n"
++	gs.reload()
++	var n := Node3D.new()
++	n.set_script(gs)
++	return n
++
++
++## speed m/s along x; returns [claim ms, netclock-only claim ms, newest host ms, host record pos at claim (or null), drawn pos]
++func _stream(speed: float) -> Array:
++	var w = W.new()
++	w.session = _session()
++	var cw = CW.new()
++	w.cw = cw
++	var body := _body()
++	root.add_child(body)
++	var m = MO.new()
++	body.motion = m
++	cw.by_id[NID] = body
++	var host = W.new()   # the host's record of the same captures (hist / hist_ms as _host_snapshot keeps them)
++	var t0 := Time.get_ticks_msec() + 20
++	var base: Dictionary = {}
++	var newest := 0
++	for k in 100:
++		var cap := t0 + 50 * k
++		var wait := cap + 15 - Time.get_ticks_msec()
++		if wait > 0:
++			OS.delay_msec(wait)
++		var srv_ms := cap + HOST_EPOCH
++		var pos := Vector3(10.0 + speed * 0.05 * k, 0.0, 5.0)
++		var rec := C.make(pos, 0.0, 0.0, Vector3(speed, 0.0, 0.0), 100.0, 0.0, C.F_ALIVE)
++		var cur := {NID: rec}
++		w._client_apply(cur, base, srv_ms, int(float(srv_ms) * 0.06), 1, 0, -1, true)
++		base = cur
++		host.hist[k + 1] = cur
++		host.hist_ms[k + 1] = srv_ms
++		if host.hist.has(k + 1 - KEEP):
++			host.hist.erase(k + 1 - KEEP)
++			host.hist_ms.erase(k + 1 - KEEP)
++		newest = srv_ms
++	OS.delay_msec(30)
++	var sm: Array = m._proxy_sample()
++	var claim: float = w.hit_seen_ms(NID)
++	var keep_ov := HC.override
++	HC.override = 0
++	var plain: float = w.hit_seen_ms(NID)
++	HC.override = keep_ov
++	var hp = host._host_pos_at(NID, claim)
++	var out := [claim, plain, float(newest), hp, sm[0]]
++	body.queue_free()
++	w.session.free()
++	cw.free()
++	w.free()
++	host.free()
++	return out
++
++
++func _run() -> void:
++	NC.reset()
++	HC.reset()
++	if not NC.on():
++		print("HOLDCLAIM SETUP netclock_v70 is off: holdclaim only refines the netclock claim")
++		quit(3)
++		return
++	var st := _stream(0.0)
++	var lo: float = float(st[2]) - float((KEEP - 1) * 50)
++	_row("HC-HOLD", float(st[0]) >= lo and float(st[0]) <= float(st[2]), "still 5 s: claim %.0f ms vs host window %.0f..%.0f (netclock alone %.0f, %.1f s back; holdclaim %s)" % [float(st[0]), lo, float(st[2]), float(st[1]), (float(st[2]) - float(st[1])) / 1000.0, str(HC.on())])
++	var hp = st[3]
++	_row("HC-HOST", hp != null and (hp as Vector3).distance_to(st[4] as Vector3) < 0.05, "host record at the claim: %s, drawn %s" % [str(hp), str(st[4])])
++	var mv := _stream(6.0)
++	_row("HC-MOVE", absf(float(mv[0]) - float(mv[1])) < 0.01 and float(mv[0]) >= 0.0, "walking: claim %.2f vs netclock %.2f" % [float(mv[0]), float(mv[1])])
++	var wsrc := FileAccess.get_file_as_string("res://fps/v67/net/world.gd")
++	var wire: bool = wsrc.contains("HoldClaimV70.note(_c_conf_ms, int(nid), srv_ms)") and wsrc.contains("_c_conf_ms.erase(nid2)") and wsrc.contains("return HoldClaimV70.claim(cw, _c_conf_ms, target_nid, c,")
++	_row("HC-WIRE", wire, "world notes the confirm ms, drops it on despawn, hit_seen_ms asks holdclaim")
++	print("HOLDCLAIM stats %s" % str(HC.stats))
++	print("HOLDCLAIM %s (%d fails)" % ["PASS" if fails.is_empty() else "FAIL", fails.size()])
++	quit(0 if fails.is_empty() else 1)
+diff --git a/tests/v70holdclaim/run.sh b/tests/v70holdclaim/run.sh
+new file mode 100755
+index 00000000..d52951df
+--- /dev/null
++++ b/tests/v70holdclaim/run.sh
+@@ -0,0 +1,8 @@
++#!/usr/bin/env bash
++# run.sh: HOLDCLAIM gauge ON, then its red (REACH_HOLDCLAIM_V70=off must FAIL). GODOT=path. Fiction: a video game.
++cd "$(dirname "$0")/../.."
++G="${GODOT:?GODOT=path}"
++"$G" --headless --path . --script res://tests/v70holdclaim/g_holdclaim.gd; on=$?
++REACH_HOLDCLAIM_V70=off "$G" --headless --path . --script res://tests/v70holdclaim/g_holdclaim.gd; off=$?
++echo "HOLDCLAIM RUN on rc $on (want 0), red rc $off (want 1)"
++[ $on -eq 0 ] && [ $off -eq 1 ]
+diff --git a/tests/v70pairsoak/ps_soak.gd b/tests/v70pairsoak/ps_soak.gd
+index 19546d5c..4749e90f 100644
+--- a/tests/v70pairsoak/ps_soak.gd
++++ b/tests/v70pairsoak/ps_soak.gd
+@@ -43,6 +43,36 @@ func _initialize() -> void:
+ 	process_frame.connect(_frame)
+ 	_run.call_deferred()
+ 
++var _jmon_on := OS.get_environment("PS_JMON") == "1"
++var _jm_t0 := -1.0
++var _jm_n := 0
++var _jm_max := 0.0
++var _jm_slow := 0
++var _jm_sum := 0.0
++var _jm_hitch := 0
++
++## X5: joiner monitor. PSJ W = the last 20 s window (frames, mean/max frame ms, frames over 50 ms, process ms, static memory MB, nodes);
++## PSJ HITCH = one frame over 100 ms with its time and what the frame cost (process / physics ms).
++func _jmon(dt_ms: float) -> void:
++	var now := Time.get_ticks_msec() / 1000.0
++	if _jm_t0 < 0.0:
++		_jm_t0 = now
++	_jm_n += 1
++	_jm_sum += dt_ms
++	_jm_max = maxf(_jm_max, dt_ms)
++	if dt_ms > 50.0:
++		_jm_slow += 1
++	if dt_ms > 100.0 and _jm_hitch < 400:
++		_jm_hitch += 1
++		print("PSJ HITCH t %.1f frame %.0f ms proc %.1f phys %.1f nodes %d" % [now, dt_ms, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))])
++	if now - _jm_t0 >= 20.0:
++		print("PSJ W t %.0f frames %d mean %.1f max %.0f slow %d proc %.1f mem %.0f nodes %d objs %d" % [now, _jm_n, _jm_sum / maxf(1.0, float(_jm_n)), _jm_max, _jm_slow, Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), int(Performance.get_monitor(Performance.OBJECT_COUNT))])
++		_jm_t0 = now
++		_jm_n = 0
++		_jm_sum = 0.0
++		_jm_max = 0.0
++		_jm_slow = 0
++
+ func c(k: String, n := 1) -> void:
+ 	ev[k] = int(ev.get(k, 0)) + n
+ 
+@@ -54,6 +84,8 @@ func _frame() -> void:
+ 		fmax = maxf(fmax, dt_ms)
+ 		if dt_ms > 50.0:
+ 			fslow += 1
++	if _jmon_on and role != "host":   # X5 low-end joiner: a window line every 20 s + every hitch over 100 ms (PS_JMON=1)
++		_jmon(get_root().get_process_delta_time() * 1000.0)
+ 	var FB = load("res://fps/v64/feel/feel_bus.gd")
+ 	if FB.live() and FB.d != null and FB.d.hud != null:   # hit markers / kill crosses this machine draws, own window vs not
+ 		var h = FB.d.hud
+@@ -637,6 +669,17 @@ func _leaks(w) -> void:   # R2F: what the host still holds for peers, gone or he
+ 		w.proxy_dir.get_child_count() if w.proxy_dir != null else -1, seats_n, riders_n, drive_n, seats_gone, str(mar), mar_gone,
+ 		book_n, book_gone, F3.left.size(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+ 		int(Performance.get_monitor(Performance.OBJECT_COUNT)), Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0])
++	if OS.get_environment("PS_PERFMON") != "":   # P6 SOAK6 (tests only): perfmon_v70's readout + longrun pool stats + marker_rows, at the LEAK cadence
++		var PM = load("res://fps/v70/perfmon/perfmon.gd")
++		var LR = load("res://fps/v70/longrun/longrun.gd")
++		var mk := -1
++		for hn in get_root().find_children("*", "", true, false):
++			if hn.get("marker_rows") is Array:
++				mk = maxi(mk, (hn.get("marker_rows") as Array).size())
++		var pm_line := (PM.live.line() as String).replace("\n", " | ") if PM.live != null and is_instance_valid(PM.live) else "no monitor (perfmon off or not attached)"
++		print("PSH PERFMON t %.0f nodes %d objs %d res %d mem_mb %.0f marker_rows %d longrun %s :: %s" % [_hs(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
++			int(Performance.get_monitor(Performance.OBJECT_COUNT)), int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
++			Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, mk, str(LR.stats), pm_line])
+ 	if OS.get_environment("PS_CHURN") != "":   # CRV05-Gemini #9 (tests only): nodes added and fresh materials/meshes since the last LEAK line
+ 		var CH = load("res://tests/v70churn/churn.gd")
+ 		CH.start(self)
+diff --git a/tests/v70soak6/PC_ROW_SOAK6.bat b/tests/v70soak6/PC_ROW_SOAK6.bat
+new file mode 100644
+index 00000000..66ce8651
+--- /dev/null
++++ b/tests/v70soak6/PC_ROW_SOAK6.bat
+@@ -0,0 +1,83 @@
++@echo off
++rem P6 SOAK6 PC row: 6 players, 3 hours, perfmon_v70 as the readout (Claude2 cloud 15 Dec 2026). Fiction: a video game.
++rem   set GODOT=path\to\Godot_v4.7.2.exe   then, from the game folder:   tests\v70soak6\PC_ROW_SOAK6.bat [MINUTES] [PORT]
++rem The host runs WINDOWED (real frame times in its PSH PERFMON lines); the 5 joiners run headless on the same PC (they cost CPU: this is the
++rem host-under-load row, not a 6-PC LAN). J1-J4 play scripted plans; J5 leaves at its cycle 4 and rejoins once. Env = SURVIVAL_JOIN.bat's list.
++rem Needs Python 3 for the judge. Logs: logs\s6_pc\ (host.txt holds every PSH line, 20 s apart). PASS = S6 RESULT GREEN + the frame rows
++rem in P6_SOAK_PLAN.md (perfmon p99 in the last hour within +20% of the first steady hour; hitches flat).
++setlocal
++if "%GODOT%"=="" (echo set GODOT=path\to\godot.exe first & exit /b 1)
++set "MIN=%~1"
++if "%MIN%"=="" set "MIN=180"
++set "PORT=%~2"
++if "%PORT%"=="" set "PORT=27960"
++set "OUT=logs\s6_pc"
++if exist "%OUT%" rmdir /s /q "%OUT%"
++mkdir "%OUT%"
++rem the shipped LAN env: every plain REACH_ set line of SURVIVAL_JOIN.bat, copied to a .cmd we call (role lines are set again per process)
++powershell -NoProfile -Command "Get-Content 'tools\buildloop\bats_lan\SURVIVAL_JOIN.bat' | Where-Object { $_ -match '^set .REACH_' } | Set-Content '%OUT%\env.cmd'"
++call "%OUT%\env.cmd"
++set "REACH_STRIKE_V69=on"
++set "PS_CHURN=1"
++set "PS_PERFMON=1"
++set "REACH_NOGRAB=1"
++set "REACH_NET_PORT_V67=%PORT%"
++set /a FIGHT=MIN*60
++set /a WAITS=FIGHT+1200
++echo %date% %time% host start, %MIN% min> "%OUT%\script.txt"
++call :role host host "" "" 1
++call :waitfor "PSH loaded" "%OUT%\host.txt" 900
++call :role J1 A "rifle,grenade,tank,rifle,craft,rifle,strike,rifle,buy" Friend1 0
++call :role J2 A "rifle,chat,rifle,grenade,rifle,swap,rifle" Friend2 0
++call :role J3 A "grenade,rifle,craftsoldier,rifle,rifle,chat" Friend3 0
++call :role J4 A "rifle,buy,rifle,tank,rifle,grenade" Friend4 0
++call :role J5a B "rifle,chat,grenade,leave" Friend5 0
++call :waitfor "PSB SUM" "%OUT%\J5a.txt" 1800
++timeout /t 25 /nobreak > nul
++call :role J5b B "rifle,strike,buy,grenade,rifle" Friend5 0
++call :waitfor "PSH SUM" "%OUT%\host.txt" %WAITS%
++echo %date% %time% host summary>> "%OUT%\script.txt"
++timeout /t 20 /nobreak > nul
++taskkill /fi "WINDOWTITLE eq s6_*" /t /f > nul 2>&1
++python -I tests\v70soak6\s6_judge.py "%OUT%" > "%OUT%\JUDGE.txt"
++type "%OUT%\JUDGE.txt"
++endlocal
++exit /b 0
++
++:role
++rem :role <name> <PS_ROLE> "<plan>" <net name> <windowed 1|0>: writes logs\s6_pc\run_<name>.cmd and starts it
++set "R=%OUT%\run_%~1.cmd"
++> "%R%" echo @echo off
++>> "%R%" echo set "PS_ROLE=%~2"
++>> "%R%" echo set "REACH_SETTINGS_DIR=%TEMP%\s6_%~1"
++>> "%R%" echo set "REACH_SAVES_ROOT_V53=%TEMP%\s6_%~1_saves"
++if "%~1"=="host" goto hostlines
++>> "%R%" echo set "REACH_NET_V67=join"
++>> "%R%" echo set "REACH_NET_CODE_V67=127.0.0.1:%PORT%"
++>> "%R%" echo set "REACH_NET_NAME_V67=%~4"
++>> "%R%" echo set "PS_PLAN=%~3"
++goto rolerun
++:hostlines
++>> "%R%" echo set "REACH_NET_V67=host"
++>> "%R%" echo set "REACH_NET_CODE_V67="
++>> "%R%" echo set "REACH_NET_NAME_V67=Host"
++>> "%R%" echo set "PS_HOST_ROSTER=6"
++>> "%R%" echo set "PS_FIGHT_S=%FIGHT%"
++:rolerun
++set "HL=--headless"
++if "%~5"=="1" set "HL="
++>> "%R%" echo "%GODOT%" %HL% --path . --script res://tests/v70pairsoak/ps_soak.gd ^> "%OUT%\%~1.txt" 2^>^&1
++echo %date% %time% %~1 start>> "%OUT%\script.txt"
++start "s6_%~1" /min cmd /c "%R%"
++if not "%~1"=="host" timeout /t 20 /nobreak > nul
++exit /b 0
++
++:waitfor
++rem :waitfor "text" "file" seconds (5 s steps)
++set /a WN=0
++:waitloop
++findstr /c:%1 %2 > nul 2>&1 && exit /b 0
++set /a WN+=5
++if %WN% geq %3 exit /b 1
++timeout /t 5 /nobreak > nul
++goto waitloop
+diff --git a/tests/v70soak6/s6.sh b/tests/v70soak6/s6.sh
+new file mode 100755
+index 00000000..d6ef7409
+--- /dev/null
++++ b/tests/v70soak6/s6.sh
+@@ -0,0 +1,60 @@
++#!/usr/bin/env bash
++# s6.sh <port> [minutes] [tag]: P6 SOAK6 (Claude2 cloud 15 Dec 2026). Host + 5 headless joiners on 127.0.0.1 for <minutes> (default 180) of
++# survival fight, the tests/v70pairsoak/ps_soak.gd roles: host; J1-J4 play (rifle/grenade/tank/craft/strike/buy plans, then rifle); J5 leaves
++# at its cycle 4 and rejoins (the rejoin path, once). Env = the shipped LAN bat (tools/buildloop/bats_lan/SURVIVAL_JOIN.bat) on every process,
++# perfmon_v70 + longrun_v70 as in data (ON). Readout every 20 s on the host: PSH LEAK (roster/seats/book/nodes/objs/mem), PSH PERFMON
++# (perfmon line + resources + marker_rows + longrun pool stats), PSH CHURN (nodes added / fresh materials since the last line).
++# S6_SAFE_BAT=<SAFE_JOIN.bat> runs the same soak on the LAN PLAY_SAFE env instead (the A/B arm). Logs logs/s6_<tag>/. GODOT=path. Fiction: a video game.
++# Judge with tests/v70soak6/s6_judge.py logs/s6_<tag> (expected ranges in its header).
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++port="$1"; mins="${2:-180}"; tag="${3:-run}"
++G="${GODOT:?GODOT=path}"; O=logs/s6_$tag; rm -rf "$O"; mkdir -p "$O"
++bat="${S6_SAFE_BAT:-tools/buildloop/bats_lan/SURVIVAL_JOIN.bat}"
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < "$bat"
++export REACH_STRIKE_V69=on PS_CHURN=1 PS_PERFMON=1
++env | grep -E "^REACH_" | sort > "$O/env.txt"
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++F='^PS|^NETREJOIN|^NET host|SCRIPT ERROR|^SURVIVAL END|^NETCHAT'
++# X5 low-end joiner: S6_LOWEND=<name> (e.g. J1) runs that one process inside cgroup v1 memory/cpu groups x5 (S6_LOW_MEM bytes, default 8 GiB;
++# S6_LOW_CPUS cores via cfs quota, default 4) and pinned with taskset to S6_LOW_SET (default 0-3). Every joiner prints PSJ lines (PS_JMON=1).
++export PS_JMON=1
++low_in() { [ "${S6_LOWEND:-}" = "$1" ] || return 0
++  echo "$BASHPID" > /sys/fs/cgroup/memory/x5/cgroup.procs
++  [ "${S6_LOW_CPUS:-4}" != 0 ] && echo "$BASHPID" > /sys/fs/cgroup/cpu/x5/cgroup.procs
++  taskset -pc "${S6_LOW_SET:-0-3}" "$BASHPID" >/dev/null; }
++# S6_PIN="host=2 rest=0-1": pin the host / every other process to those cores (the low-end one keeps S6_LOW_SET). Fair-share check for X5:
++# in one 4-core box six processes starve each other, so the run that times the joiner gives host and joiner a core each.
++pin_in() { [ -n "${S6_PIN:-}" ] || return 0; [ "${S6_LOWEND:-}" = "$1" ] && return 0
++  local want; want=$(tr ' ' '\n' <<< "$S6_PIN" | grep -m1 "^$1=" | cut -d= -f2); [ -z "$want" ] && want=$(tr ' ' '\n' <<< "$S6_PIN" | grep -m1 "^rest=" | cut -d= -f2)
++  [ -n "$want" ] && taskset -pc "$want" "$BASHPID" >/dev/null; return 0; }
++if [ -n "${S6_LOWEND:-}" ]; then
++  mkdir -p /sys/fs/cgroup/memory/x5 /sys/fs/cgroup/cpu/x5
++  echo "${S6_LOW_MEM:-8589934592}" > /sys/fs/cgroup/memory/x5/memory.limit_in_bytes
++  echo 0 > /sys/fs/cgroup/memory/x5/memory.max_usage_in_bytes 2>/dev/null || true
++  [ "${S6_LOW_CPUS:-4}" != 0 ] && { echo 100000 > /sys/fs/cgroup/cpu/x5/cpu.cfs_period_us; echo $(( ${S6_LOW_CPUS:-4} * 100000 )) > /sys/fs/cgroup/cpu/x5/cpu.cfs_quota_us; }
++fi
++run() { local nm=$1; shift; ( low_in "$nm"; pin_in "$nm"; export "$@"; exec timeout $(( mins * 60 + 1800 )) "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> "$O/$nm.txt" & }
++note() { echo "S6SH $(date -u +%H:%M:%S) $*" | tee -a "$O/script.txt"; }
++note "host start, $mins min fight"
++run host PS_ROLE=host REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host PS_HOST_ROSTER=6 PS_FIGHT_S=$(( mins * 60 ))
++for i in $(seq 1 900); do grep -q "PSH loaded" "$O/host.txt" 2>/dev/null && break; sleep 1; done
++J="REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port"
++plans=("rifle,grenade,tank,rifle,craft,rifle,strike,rifle,buy" "rifle,chat,rifle,grenade,rifle,swap,rifle" "grenade,rifle,craftsoldier,rifle,rifle,chat" "rifle,buy,rifle,tank,rifle,grenade")
++for n in 1 2 3 4; do
++  run J$n PS_ROLE=A REACH_SETTINGS_DIR=$sd/j$n REACH_SAVES_ROOT_V53=$sd/j${n}s $J REACH_NET_NAME_V67=Friend$n PS_PLAN=${plans[$((n-1))]}
++  note "J$n joining"; sleep 20
++done
++run J5a PS_ROLE=B REACH_SETTINGS_DIR=$sd/j5 REACH_SAVES_ROOT_V53=$sd/j5s $J REACH_NET_NAME_V67=Friend5 PS_PLAN=rifle,chat,grenade,leave
++note "J5 joining (leaves at cycle 4)"
++for i in $(seq 1 1800); do grep -q "PSB SUM" "$O/J5a.txt" 2>/dev/null && break; grep -q "PSH SUM" "$O/host.txt" && break; sleep 1; done
++sleep 25; note "J5 rejoining"
++run J5b PS_ROLE=B REACH_SETTINGS_DIR=$sd/j5 REACH_SAVES_ROOT_V53=$sd/j5s $J REACH_NET_NAME_V67=Friend5 PS_PLAN=rifle,strike,buy,grenade,rifle
++for i in $(seq 1 $(( mins * 60 + 1200 ))); do grep -q "PSH SUM" "$O/host.txt" 2>/dev/null && break; sleep 1; done
++note "host summary"; sleep 20
++if [ -n "${S6_LOWEND:-}" ]; then note "x5 cgroup max_usage $(cat /sys/fs/cgroup/memory/x5/memory.max_usage_in_bytes) failcnt $(cat /sys/fs/cgroup/memory/x5/memory.failcnt) oom $(grep -h oom_kill /sys/fs/cgroup/memory/x5/memory.oom_control | tr '\n' ' ') throttled $(tr '\n' ' ' < /sys/fs/cgroup/cpu/x5/cpu.stat)"; fi
++pkill -f "s6_$tag" 2>/dev/null; pkill -f "tests/v70pairsoak/ps_soak.gd" 2>/dev/null; sleep 2
++python3 -I tests/v70soak6/s6_judge.py "$O"
+diff --git a/tests/v70soak6/s6_judge.py b/tests/v70soak6/s6_judge.py
+new file mode 100644
+index 00000000..91e2ccb3
+--- /dev/null
++++ b/tests/v70soak6/s6_judge.py
+@@ -0,0 +1,80 @@
++#!/usr/bin/env python3
++"""P6 SOAK6 judge (Claude2 cloud 15 Dec 2026). Fiction: a video game.
++  python3 -I s6_judge.py <logs/s6_tag>   -> one row per check, then S6 RESULT GREEN|RED (exit 0|1). Reads host.txt (PSH LEAK / PERFMON / CHURN lines, every 20 s).
++Growth is the least-squares slope over the steady part (from WARM_S after the last joiner arrived to the end), per hour.
++EXPECTED RANGES (host, 6 players, longrun_v70 + growcap_v70 ON). Set from the cloud trial (s6.sh 30 min, see P6_SOAK_PLAN.md) with headroom; the
++PC 3 h run replaces them with its own numbers if it passes them (counts are engine counts, so cloud ~= PC; memory and frame ms are NOT: PC only).
++"""
++import os, re, sys
++WARM_S = 600.0
++RANGES = {   # name: (max growth per hour, why)
++    "nodes":  (3000.0, "live scene nodes: churn is pooled (longrun); the soldier/vehicle count is capped, so the live count plateaus"),
++    "objs":   (20000.0, "all Objects (incl. RefCounted): growcap/sharecap bound the books; plateau with noise"),
++    "res":    (2000.0, "Resources (materials/meshes): longrun reuses carrier materials; fresh ones are freed"),
++    "mem_mb": (150.0, "static memory MB/h (cloud headless; PC number replaces it)"),
++}
++LIMITS = {"marker_rows": 5000, "churn_nodes_per_s": 40.0}
++def rows(path, key):
++    out = []
++    for ln in open(path, errors="replace"):
++        if ln.startswith(key):
++            m = re.match(r"\S+ \S+ t (\d+)", ln)
++            if m:
++                out.append((float(m.group(1)), ln))
++    return out
++def num(ln, name):
++    m = re.search(r"\b%s (-?[\d.]+)" % re.escape(name), ln)
++    return float(m.group(1)) if m else None
++def slope(pts):
++    n = len(pts)
++    if n < 3:
++        return None
++    mx = sum(p[0] for p in pts) / n; my = sum(p[1] for p in pts) / n
++    den = sum((p[0] - mx) ** 2 for p in pts)
++    return sum((p[0] - mx) * (p[1] - my) for p in pts) / den if den else None
++def main(d):
++    h = os.path.join(d, "host.txt")
++    bad = 0
++    def row(ok, name, txt):
++        nonlocal bad
++        if ok is False:
++            bad += 1
++        print("S6 %s %s %s" % ({True: "PASS", False: "FAIL", None: "INFO"}[ok], name, txt))
++    leak, pm, ch = rows(h, "PSH LEAK"), rows(h, "PSH PERFMON"), rows(h, "PSH CHURN")
++    if not leak:
++        row(False, "S6-DATA", "no PSH LEAK lines in %s" % h); return 1
++    t_last = leak[-1][0]
++    joins = [float(x) for x in re.findall(r"PSH all in at host s ([\d.]+)", open(h, errors="replace").read())]
++    t0 = (joins[-1] if joins else leak[0][0]) + WARM_S
++    row(None, "S6-SPAN", "%d LEAK lines, host t %.0f..%.0f s; steady part from t %.0f s (%.1f h)" % (len(leak), leak[0][0], t_last, t0, max(0.0, t_last - t0) / 3600.0))
++    if t_last - t0 < 600:
++        row(False, "S6-SPAN", "less than 10 min of steady run: too short to judge growth"); return 1
++    src = {"nodes": leak, "objs": leak, "mem_mb": leak, "res": pm}
++    for k, (mx, why) in RANGES.items():
++        pts = [(t / 3600.0, num(ln, k)) for t, ln in src[k] if t >= t0 and num(ln, k) is not None]
++        s = slope(pts)
++        if s is None:
++            row(False if k != "res" else None, "S6-%s" % k.upper(), "no data"); continue
++        row(s <= mx, "S6-%s" % k.upper(), "%+.0f per hour (max %+.0f); first %.0f last %.0f; %s" % (s, mx, pts[0][1], pts[-1][1], why))
++    mk = [num(ln, "marker_rows") for t, ln in pm if num(ln, "marker_rows") is not None]
++    if mk:
++        row(max(mk) <= LIMITS["marker_rows"], "S6-MARKERS", "marker_rows max %d (limit %d, longrun cuts at keep x 1.25)" % (max(mk), LIMITS["marker_rows"]))
++    cn = []
++    for (t, ln), (t2, _) in zip(ch[1:], ch[:-1]):
++        a = num(ln, "added")
++        if a is not None and t - t2 > 0:
++            cn.append(a / (t - t2))
++    if cn:
++        row(sum(cn) / len(cn) <= LIMITS["churn_nodes_per_s"], "S6-CHURN", "nodes added %.1f/s mean (limit %.0f; v7a without longrun was ~88/s)" % (sum(cn) / len(cn), LIMITS["churn_nodes_per_s"]))
++    last = leak[-1][1]
++    rem = num(last, "remotes"); gone = (num(last, "seats_gone") or 0) + (num(last, "marines_gone") or 0) + (num(last, "book_gone") or 0)
++    row(rem is not None and rem >= 5, "S6-PLAYERS", "remotes at the end %s (want 5: J1-J4 + J5 rejoined)" % rem)
++    row(gone == 0, "S6-ORPHANS", "seats/marines/book left by gone peers at the end: %d" % gone)
++    if pm:
++        row(None, "S6-PERFMON", pm[-1][1].split(" :: ", 1)[-1].strip()[:300])
++    se = sum(1 for ln in open(h, errors="replace") if "SCRIPT ERROR" in ln)
++    row(None, "S6-ERRORS", "host SCRIPT ERROR lines %d (cloud stand-in art adds some; compare with the A/B arm)" % se)
++    print("S6 RESULT %s (%d failing)" % ("GREEN" if not bad else "RED", bad))
++    return 0 if not bad else 1
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1]))

@@ -1,0 +1,328 @@
+diff --git a/ci/v70_tier.tsv b/ci/v70_tier.tsv
+index 49f6b082..923dca75 100644
+--- a/ci/v70_tier.tsv
++++ b/ci/v70_tier.tsv
+@@ -135,3 +135,4 @@ golden_cloud	@GOLDEN_DIRECT=1 python3 -I tests/golden/run_golden.py check --test
+ # runs in the cloud tier (no lock script, no display for the windowed host, too long for a CI pass). Run on the PC: --with pc --only six_hold_v69.
+ six_hold_v69	@bash tests/v69lan/six_launch.sh v70t_six 27931 300 -	@bash tests/v69lan/six_launch.sh v70t_six_red 27932 300 -	REACH_NET_MAX_PLAYERS=4	SIX-(JOIN|ROSTER)\shost\sFAIL	pc timeout=2700 onfail=^SIX-\S+\s(host|joiner)\sFAIL
+ skinjob_v70	--headless --path . --script res://tests/v70skinjob/g_skinjob.gd	--headless --path . --script res://tests/v70skinjob/g_skinjob.gd	REACH_SKINJOB_V70=off
++holdclaim_v70	--headless --path . --script res://tests/v70holdclaim/g_holdclaim.gd	--headless --path . --script res://tests/v70holdclaim/g_holdclaim.gd	REACH_HOLDCLAIM_V70=off
+diff --git a/data/v70/holdclaim.json b/data/v70/holdclaim.json
+new file mode 100644
+index 00000000..290b05c6
+--- /dev/null
++++ b/data/v70/holdclaim.json
+@@ -0,0 +1,8 @@
++{
++ "flags": {
++  "holdclaim_v70": true
++ },
++ "values": {
++  "_doc": "LAN joiner only: a hit claim on a proxy that is held still (drawn at or past its newest sample) names the newest host snapshot that carried that soldier unchanged, not the time it last moved. Off: the drawn sample's host ms (netclock_v70)."
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index ccb49118..eeea7fd9 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -10697,6 +10697,20 @@
+    "files": [
+     "data/v70/skinjob.json"
+    ]
++  },
++  "holdclaim_v70": {
++   "owner": "Claude2 (X5 low-end joiner, FF3 thread)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70holdclaim/g_holdclaim.gd",
++   "red": "tests/v70holdclaim/g_holdclaim.gd:11 | ## Red: env REACH_HOLDCLAIM_V70=off: HC-HOLD and HC-HOST FAIL.",
++   "expires": 73,
++   "files": [
++    "data/v70/holdclaim.json",
++    "fps/v70/holdclaim/holdclaim.gd",
++    "fps/v67/net/world.gd"
++   ],
++   "note": "a joiner's hit claim on a soldier standing still names the newest snapshot that confirmed his pose, not when he last moved (else the host refuses it 'too old' after ~3 s); PLAY_SAFE set REACH_HOLDCLAIM_V70=off"
+   }
+  },
+  "controls": {
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 361924b4..511c6d4b 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -147,6 +147,7 @@ var my_net_id := 0
+ var have_body := false
+ var c_hist: Dictionary = {}           ## seq -> {id: record}
+ var _c_noted: Dictionary = {}         ## V70 A6FIX netlast_v70: id -> the record last handed to its proxy (note_state)
++var _c_conf_ms: Dictionary = {}       ## V70 HOLDCLAIM (X5): id -> host ms of the newest snapshot that carried him (changed or not)
+ var c_latest := 0
+ var c_acked := 0
+ var in_seq := 0
+@@ -915,6 +916,7 @@ const DeathSyncV70 := preload("res://fps/v70/deathsync/deathsync.gd")   # V70 DE
+ const DamageF6 := preload("res://fps/combat/damage.gd")   # Step 6f: the one damage call
+ const SnapChunkV70 := preload("res://fps/v70/snapchunk/snapchunk.gd")   # CRV04 B1 SNAPCHUNK
+ const NetClockV70 := preload("res://fps/v70/netclock/netclock.gd")   # CRV-05 G9 NETCLOCK
++const HoldClaimV70 := preload("res://fps/v70/holdclaim/holdclaim.gd")   # V70 HOLDCLAIM (X5)
+ 
+ 
+ ## Step 5.1: every packet is read through SafeBuf (size-checked); a short or malformed one is dropped whole before it changes anything.
+@@ -973,6 +975,7 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 			if not r.ok:
+ 				return
+ 			spawned.erase(nid2)
++			_c_conf_ms.erase(nid2)   # V70 HOLDCLAIM (X5): a gone id drops out (off: never filled)
+ 			if cw != null and cw.has_method("note_despawn"):
+ 				cw.note_despawn(nid2)
+ 		T_SNAP:
+@@ -1184,6 +1187,8 @@ func _client_apply(w: Dictionary, base: Dictionary, srv_ms: int, srv_tick: int,
+ 			if not DeathSyncV70.own(self, int(rec[C.R_FLG]), float(rec[C.R_HP])):   # V70 DEATHSYNC: a one-hit death from full health (hp 100 -> 100) dies here (off: false)
+ 				_own_hp(float(rec[C.R_HP]))
+ 			continue
++		if HoldClaimV70.on():   # V70 HOLDCLAIM (X5): the newest snapshot that carried him, changed or not (off: not kept)
++			HoldClaimV70.note(_c_conf_ms, int(nid), srv_ms)
+ 		var seen_rec: PackedInt32Array = (_c_noted.get(nid, PackedInt32Array()) as PackedInt32Array) if netlast else (base.get(nid, PackedInt32Array()) as PackedInt32Array)   # V70 A6FIX netlast_v70 (Astra #8)
+ 		if netlast:
+ 			noted_now[nid] = rec
+@@ -1569,6 +1574,8 @@ func hit_seen_ms(target_nid: int) -> float:
+ 		var dh: Array = cw.drawn_host_ms(target_nid)
+ 		var c := NetClockV70.claim_ms(float(dh[0]), float(dh[1]), load("res://fps/merge021/motion.gd").now_s())
+ 		if c >= 0.0:
++			if HoldClaimV70.on():   # V70 HOLDCLAIM (X5): a proxy held still names the newest snapshot that confirmed his pose, not when he last moved (off: c)
++				return HoldClaimV70.claim(cw, _c_conf_ms, target_nid, c, host_ms_now() - float(cw.drawn_delay_ms(target_nid)))
+ 			return c
+ 	return host_ms_now() - (float(cw.drawn_delay_ms(target_nid)) if cw != null else 100.0)
+ 
+diff --git a/fps/v70/holdclaim/holdclaim.gd b/fps/v70/holdclaim/holdclaim.gd
+new file mode 100644
+index 00000000..b2d99c48
+--- /dev/null
++++ b/fps/v70/holdclaim/holdclaim.gd
+@@ -0,0 +1,72 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 HOLDCLAIM (holdclaim_v70, QUEUE_NEXT X5 low-end joiner, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++# switch: holdclaim_v70 = ON (data/v70/holdclaim.json)
++# test: tests/v70holdclaim
++# PLAY_SAFE: REACH_HOLDCLAIM_V70=off
++# job: -
++## V70 HOLDCLAIM (holdclaim_v70, QUEUE_NEXT X5 low-end joiner, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## A joiner's hit claim names the host moment its drawn proxy shows (netclock_v70: the host ms of the proxy's newest motion sample). The joiner
++## hands a soldier's state to its proxy only when the record CHANGED (world._client_apply: seen_rec != rec), so a soldier that stands still gets
++## no new sample and its sample's host ms stays at the moment it last moved. Shot more than the host's record window (hist 64 snapshots,
++## about 3.2 s) later, the claim's moment is older than anything the host kept: the host falls back to live positions and refuses the claim as
++## "too old" past 1,500 ms. Measured in the 6-player cloud soak (tests/v70soak6, X5): 1,899 of 2,108 judged rifle claims refused "too old",
++## ages 3.4-10.5 s, the same soldier again and again with the age growing in real time.
++## On: the joiner keeps, per soldier, the host ms of the newest snapshot that carried him (changed or not). A claim on a proxy drawn at or past
++## its newest sample (held still) names min(that host ms, the clock estimate of the drawn moment), never earlier than the netclock moment.
++## The host's record at that moment has the soldier exactly where the joiner draws him (the record did not change), so the normal check runs.
++## A moving soldier gets a new sample every snapshot: his claim is unchanged.
++## Default ON in data/v70/holdclaim.json; env REACH_HOLDCLAIM_V70=on|off wins (PLAY_SAFE: off). Off = exactly the netclock claim.
++extends RefCounted
++
++const PATH := "res://data/v70/holdclaim.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"held": 0, "moved": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_HOLDCLAIM_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool(((d as Dictionary).get("flags", {}) as Dictionary).get("holdclaim_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++	stats = {"held": 0, "moved": 0}
++
++
++## world._client_apply: this snapshot carried soldier nid (changed or not) at host ms srv_ms
++static func note(conf: Dictionary, nid: int, srv_ms: int) -> void:
++	conf[nid] = srv_ms
++
++
++## world.hit_seen_ms: the netclock claim c for nid; a held proxy names the newest host ms that confirmed its pose (capped at the drawn moment
++## estimate est_ms). Returns c unchanged when the proxy is between samples, has none, or nothing newer confirmed it.
++static func claim(cw, conf: Dictionary, nid: int, c: float, est_ms: float) -> float:
++	if c < 0.0 or cw == null:
++		return c
++	var s = cw.by_id.get(nid)
++	if s == null or not is_instance_valid(s):
++		return c
++	var m = s.get("motion")
++	if m == null or m.get("_snaps") == null or (m._snaps as Array).is_empty():
++		return c
++	var last: Array = (m._snaps as Array)[(m._snaps as Array).size() - 1]
++	if last.size() < 4 or c < float(last[3]):
++		stats.moved = int(stats.moved) + 1
++		return c   # drawn between two samples: the netclock moment is exact
++	var cf := float(conf.get(nid, -1))
++	if cf <= float(last[3]):
++		return c
++	stats.held = int(stats.held) + 1
++	return maxf(c, minf(cf, est_ms))
+diff --git a/fps/v70/netclock/netclock.gd b/fps/v70/netclock/netclock.gd
+index 4e7c9780..4a96d9ac 100644
+--- a/fps/v70/netclock/netclock.gd
++++ b/fps/v70/netclock/netclock.gd
+@@ -1,7 +1,7 @@
+ # V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
+ # what: V70 NETCLOCK (netclock_v70, CRV-05 Determinism world.gd:1064, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
+ # switch: netclock_v70 = ON (data/v70/netclock.json)
+-# test: tests/v70netclock
++# test: tests/v70holdclaim, tests/v70netclock
+ # PLAY_SAFE: REACH_NETCLOCK_V70=off
+ # job: CRV-05
+ ## V70 NETCLOCK (netclock_v70, CRV-05 Determinism world.gd:1064, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
+diff --git a/tests/v70holdclaim/g_holdclaim.gd b/tests/v70holdclaim/g_holdclaim.gd
+new file mode 100644
+index 00000000..89c65f8a
+--- /dev/null
++++ b/tests/v70holdclaim/g_holdclaim.gd
+@@ -0,0 +1,123 @@
++## V70 HOLDCLAIM gauge (X5 low-end joiner, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## Real code: world.gd _client_apply (the joiner's snapshot apply), hit_seen_ms (the claim's host moment), _host_pos_at (the host's record),
++## client_world.gd note_state / drawn_host_ms / drawn_delay_ms, motion.gd net_snapshot / _proxy_sample, holdclaim.gd.
++## Stand-ins: the session (its round trip), the proxy body (a Node3D with a motion; apply_net_state as soldier.gd's one line).
++## Real time: the host captures a soldier every 50 ms for 5 s and the joiner applies each capture as a snapshot (base = the previous one).
++## HC-HOLD  a soldier standing still for 5 s: the claim's host ms lies inside the host's record window (hist 64 x 50 ms) (off: the moment he
++##          last moved, 5 s back: outside, the host refuses "too old")
++## HC-HOST  the host's own record at the claimed moment has him (world._host_pos_at not null) and where the joiner draws him
++## HC-MOVE  a soldier walking at 6 m/s: the claim is exactly the netclock claim (holdclaim changes nothing for a moving proxy)
++## HC-WIRE  world keeps the confirm ms in _client_apply, erases it on T_DESPAWN, and hit_seen_ms asks holdclaim
++## Red: env REACH_HOLDCLAIM_V70=off: HC-HOLD and HC-HOST FAIL.
++## Exit: PASS 0, FAIL 1, set-up stop 3.
++extends SceneTree
++
++const W := preload("res://fps/v67/net/world.gd")
++const CW := preload("res://fps/v67/net/client_world.gd")
++const MO := preload("res://fps/merge021/motion.gd")
++const NC := preload("res://fps/v70/netclock/netclock.gd")
++const HC := preload("res://fps/v70/holdclaim/holdclaim.gd")
++const C := preload("res://fps/v67/net/codec.gd")
++const HOST_EPOCH := 7000
++const NID := 41
++const KEEP := 64
++var fails: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(n: String, ok: bool, d: String) -> void:
++	print("HOLDCLAIM ROW %s %s %s" % [n, "PASS" if ok else "FAIL", d])
++	if not ok:
++		fails.append(n)
++
++
++func _session() -> Node:
++	var gs := GDScript.new()
++	gs.source_code = "extends Node\nvar rtt := 40.0\nfunc rtt_ms(_p: int = 1) -> float:\n\treturn rtt\n"
++	gs.reload()
++	var n := Node.new()
++	n.set_script(gs)
++	return n
++
++
++func _body() -> Node3D:
++	var gs := GDScript.new()
++	gs.source_code = "extends Node3D\nvar motion = null\nconst MO := preload(\"res://fps/merge021/motion.gd\")\nfunc apply_net_state(s: Dictionary) -> void:\n\tglobal_position = s.get(\"p\", global_position)\n\tmotion.net_snapshot(MO.now_s(), global_position, float(s.get(\"y\", 0.0)), float(s.get(\"ts\", -1.0)), float(s.get(\"hm\", -1.0)))\n"
++	gs.reload()
++	var n := Node3D.new()
++	n.set_script(gs)
++	return n
++
++
++## speed m/s along x; returns [claim ms, netclock-only claim ms, newest host ms, host record pos at claim (or null), drawn pos]
++func _stream(speed: float) -> Array:
++	var w = W.new()
++	w.session = _session()
++	var cw = CW.new()
++	w.cw = cw
++	var body := _body()
++	root.add_child(body)
++	var m = MO.new()
++	body.motion = m
++	cw.by_id[NID] = body
++	var host = W.new()   # the host's record of the same captures (hist / hist_ms as _host_snapshot keeps them)
++	var t0 := Time.get_ticks_msec() + 20
++	var base: Dictionary = {}
++	var newest := 0
++	for k in 100:
++		var cap := t0 + 50 * k
++		var wait := cap + 15 - Time.get_ticks_msec()
++		if wait > 0:
++			OS.delay_msec(wait)
++		var srv_ms := cap + HOST_EPOCH
++		var pos := Vector3(10.0 + speed * 0.05 * k, 0.0, 5.0)
++		var rec := C.make(pos, 0.0, 0.0, Vector3(speed, 0.0, 0.0), 100.0, 0.0, C.F_ALIVE)
++		var cur := {NID: rec}
++		w._client_apply(cur, base, srv_ms, int(float(srv_ms) * 0.06), 1, 0, -1, true)
++		base = cur
++		host.hist[k + 1] = cur
++		host.hist_ms[k + 1] = srv_ms
++		if host.hist.has(k + 1 - KEEP):
++			host.hist.erase(k + 1 - KEEP)
++			host.hist_ms.erase(k + 1 - KEEP)
++		newest = srv_ms
++	OS.delay_msec(30)
++	var sm: Array = m._proxy_sample()
++	var claim: float = w.hit_seen_ms(NID)
++	var keep_ov := HC.override
++	HC.override = 0
++	var plain: float = w.hit_seen_ms(NID)
++	HC.override = keep_ov
++	var hp = host._host_pos_at(NID, claim)
++	var out := [claim, plain, float(newest), hp, sm[0]]
++	body.queue_free()
++	w.session.free()
++	cw.free()
++	w.free()
++	host.free()
++	return out
++
++
++func _run() -> void:
++	NC.reset()
++	HC.reset()
++	if not NC.on():
++		print("HOLDCLAIM SETUP netclock_v70 is off: holdclaim only refines the netclock claim")
++		quit(3)
++		return
++	var st := _stream(0.0)
++	var lo: float = float(st[2]) - float((KEEP - 1) * 50)
++	_row("HC-HOLD", float(st[0]) >= lo and float(st[0]) <= float(st[2]), "still 5 s: claim %.0f ms vs host window %.0f..%.0f (netclock alone %.0f, %.1f s back; holdclaim %s)" % [float(st[0]), lo, float(st[2]), float(st[1]), (float(st[2]) - float(st[1])) / 1000.0, str(HC.on())])
++	var hp = st[3]
++	_row("HC-HOST", hp != null and (hp as Vector3).distance_to(st[4] as Vector3) < 0.05, "host record at the claim: %s, drawn %s" % [str(hp), str(st[4])])
++	var mv := _stream(6.0)
++	_row("HC-MOVE", absf(float(mv[0]) - float(mv[1])) < 0.01 and float(mv[0]) >= 0.0, "walking: claim %.2f vs netclock %.2f" % [float(mv[0]), float(mv[1])])
++	var wsrc := FileAccess.get_file_as_string("res://fps/v67/net/world.gd")
++	var wire: bool = wsrc.contains("HoldClaimV70.note(_c_conf_ms, int(nid), srv_ms)") and wsrc.contains("_c_conf_ms.erase(nid2)") and wsrc.contains("return HoldClaimV70.claim(cw, _c_conf_ms, target_nid, c,")
++	_row("HC-WIRE", wire, "world notes the confirm ms, drops it on despawn, hit_seen_ms asks holdclaim")
++	print("HOLDCLAIM stats %s" % str(HC.stats))
++	print("HOLDCLAIM %s (%d fails)" % ["PASS" if fails.is_empty() else "FAIL", fails.size()])
++	quit(0 if fails.is_empty() else 1)
+diff --git a/tests/v70holdclaim/run.sh b/tests/v70holdclaim/run.sh
+new file mode 100755
+index 00000000..d52951df
+--- /dev/null
++++ b/tests/v70holdclaim/run.sh
+@@ -0,0 +1,8 @@
++#!/usr/bin/env bash
++# run.sh: HOLDCLAIM gauge ON, then its red (REACH_HOLDCLAIM_V70=off must FAIL). GODOT=path. Fiction: a video game.
++cd "$(dirname "$0")/../.."
++G="${GODOT:?GODOT=path}"
++"$G" --headless --path . --script res://tests/v70holdclaim/g_holdclaim.gd; on=$?
++REACH_HOLDCLAIM_V70=off "$G" --headless --path . --script res://tests/v70holdclaim/g_holdclaim.gd; off=$?
++echo "HOLDCLAIM RUN on rc $on (want 0), red rc $off (want 1)"
++[ $on -eq 0 ] && [ $off -eq 1 ]
