@@ -1,0 +1,274 @@
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c599e640..647d55e6 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -4401,6 +4401,17 @@
+     "data/v70/loadfinish.json"
+    ]
+   },
++  "wavebudget_v70": {
++   "owner": "Claude2 (CRV-05 risk 7, REFILL 17 G4)",
++   "born": 70,
++   "default": false,
++   "gauge": "tests/v70wavebudget/wavebudget.gd",
++   "red": "tests/v70wavebudget/wavebudget.gd:8 | red --control=off (the governor decides): SAME, DRAWS, PC, LAPTOP, LOGGED FAIL (13 ms 10+10 vs 16 ms 8+7)",
++   "expires": 73,
++   "files": [
++    "data/v70/wavebudget.json"
++   ]
++  },
+   "loadgate_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+diff --git a/data/v70/wavebudget.json b/data/v70/wavebudget.json
+new file mode 100644
+index 00000000..f22f3220
+--- /dev/null
++++ b/data/v70/wavebudget.json
+@@ -0,0 +1,12 @@
++{
++ "_comment": "V70 WAVEBUDGET (CRV-05 risk 7, R7_OPTIONS option A, REFILL 17 G4). The endless heavy wave (Dragonflies + Titan Beetles) is sized from the plan, not the clock: the ramp's want is cut to a fixed heavy budget per preset (PC or laptop, picked once from surv.is_laptop(); LAN joiners take the host's wave). The frame-time / draw governor is still measured and logged every cycle, but decides nothing. Same commands, same wave, on any PC. Fiction: a video game.",
++ "flags": {
++  "wavebudget_v70": false
++ },
++ "_off_reason": "awaiting Costa A/B/C pick (CRV-05 risk 7, CRV17C/QUEUE_NEXT/CRV05/R7_OPTIONS.md). Stays OFF until he picks A; then flip flags.wavebudget_v70 to true (PC row C21 sets heavies_max). B or C: this switch is removed. Env REACH_WAVEBUDGET_V70=on tries it now.",
++ "values": {
++  "heavies_max": 20,
++  "heavies_max_laptop": 5,
++  "_doc_heavies": "Dragonflies + Titan Beetles out at once. PC 20 = today's PC result under 14 ms (both pools of 10 full, 10 + 10). Laptop 5 = what today's governor hold gives the laptop (cap_alive 40: heavy_reserve slots (40 - 20) / 4 = 5, 3 + 2). The split is half and half, Dragonflies first; a side with less want hands its share back. PC row C21 (Tue 15 Dec) checks 20 at the 21-min survival host."
++ }
++}
+diff --git a/docs/v70_switches.md b/docs/v70_switches.md
+index 6af097f0..9a95be37 100644
+--- a/docs/v70_switches.md
++++ b/docs/v70_switches.md
+@@ -10,8 +10,8 @@ Status / PC row input: none given (column says '-')
+ 
+ | what | count |
+ |---|---|
+-| registered switches | 991 |
+-| v70 switches registered | 231; v70 ON in data (registered or not) 225 |
++| registered switches | 992 |
++| v70 switches registered | 232; v70 ON in data (registered or not) 225 |
+ | v70 ON with no test dir naming it | 4 |
+ | v70 ON with no env reader found | 0 |
+ | v70 ON with no PLAY_SAFE off line | 2 |
+@@ -254,6 +254,7 @@ none
+ | vstate_v70 | ON | ON | data/v70/survremote.json | (composed) fps/v70/survremote/survremote.gd | tests/v70netpair, tests/v70vsync | off line | CRV17 | Claude1 | 70 / 73 | - |
+ | vsync8_v70 | ON | ON | data/v70/survremote.json | (composed) fps/v70/survremote/survremote.gd | tests/v70vsync | off line | CRV17 | Claude1 | 70 / 73 | - |
+ | walkinlan_v70 | ON | ON | data/v70/walkinlan.json | fps/v70/walkinlan/walkinlan.gd | tests/v70walkinlan | off line |  | Claude1 | 70 / 73 | - |
++| wavebudget_v70 | OFF | OFF | data/v70/wavebudget.json | fps/v70/wavebudget/wavebudget.gd | tests/v70wavebudget | off line | CRV-05 | Claude2 | 70 / 73 | - |
+ | widefront_v70 | ON | ON | data/v70/widefront.json | fps/v70/widefront/widefront.gd | tests/v70widefront | off line |  | Claude2 | 70 / 73 | - |
+ | wreckaboard_v70 | ON | ON | data/v70/hookwire.json | fps/v70/hookwire/hookwire.gd | tests/v70hookwire | off line | CRV17C | Claude2 | 70 / 72 | - |
+ | wreckdig_v70 | ON | ON | data/v70/wreckdig.json | fps/v70/wreckdig/wreckdig.gd | tests/v70wreckdig | off line | V70 WRECKDIG (wreckdig_v70, env REACH_WR | Claude1 | 70 / 73 | - |
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index e33d9929..745939e9 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -621,6 +621,14 @@ func _cycle(en: Dictionary) -> void:
+ 	var busy_e := beetles_busy()
+ 	var resv: Dictionary = en.get("heavy_reserve", {})
+ 	var reserve := bool(resv.get("on", true)) and control() != "noreserve"
++	var wb_line := ""
++	var WB = load("res://fps/v70/wavebudget/wavebudget.gd")   # V70 WAVEBUDGET (CRV-05 risk 7 option A): on = the preset's fixed heavy budget sizes the wave, the clock decides nothing; off: the governor below, unchanged
++	if WB.on():
++		var cut: Vector2i = WB.fit(want_b, want_e, is_laptop())
++		wb_line = WB.note(room, want_b, want_e, cut)
++		want_b = cut.x
++		want_e = cut.y
++		room = true
+ 	if not room and reserve:   # pkg_3i HEAVYRESERVE (Claude1 16:36Z 3 Dec): the heavies have reserved slots in the cap; under a governor hold they still come, up to the slots ((cap - min_infantry) / infantry_per_heavy, shared), and each one out takes infantry_per_heavy infantry slots (inf_cap())
+ 		stats.reserve_cycles = int(stats.get("reserve_cycles", 0)) + 1
+ 		stats.governor_holds = int(stats.governor_holds) + 1   # still a governor hold (the heavies come only into their reserved slots)
+@@ -654,8 +662,8 @@ func _cycle(en: Dictionary) -> void:
+ 	stats.bombers_sent = int(stats.bombers_sent) + sent_b
+ 	stats.beetles_sent = int(stats.beetles_sent) + sent_e
+ 	stats.endless_launches = int(stats.endless_launches) + sent_b + sent_e
+-	say("SURVIVAL %s ENDLESS cycle %d: +%d Spirits queued, +%d Dragonflies (%d up, want %d), +%d Titan Beetles (%d out, want %d), frame %.1f ms, draws %d%s" % [
+-		mmss(clock), cycle, int(en.get("ships_per_cycle", 2)), sent_b, busy_b, want_b, sent_e, busy_e, want_e, ms, dr, "" if room else " GOVERNOR HOLD"])
++	say("SURVIVAL %s ENDLESS cycle %d: +%d Spirits queued, +%d Dragonflies (%d up, want %d), +%d Titan Beetles (%d out, want %d), frame %.1f ms, draws %d%s%s" % [
++		mmss(clock), cycle, int(en.get("ships_per_cycle", 2)), sent_b, busy_b, want_b, sent_e, busy_e, want_e, ms, dr, "" if room else " GOVERNOR HOLD", wb_line])
+ 
+ 
+ # ---- pkg_3 (V67 talk table): timed flyers / vehicles, the warning, the hold at the cap with ranks ---------------------------------------------------
+diff --git a/fps/v70/wavebudget/wavebudget.gd b/fps/v70/wavebudget/wavebudget.gd
+new file mode 100644
+index 00000000..ebbb8f5f
+--- /dev/null
++++ b/fps/v70/wavebudget/wavebudget.gd
+@@ -0,0 +1,73 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 WAVEBUDGET switch (CRV-05 risk 7, R7_OPTIONS option A): the endless heavy wave is sized from a fixed budget per preset, not the host's frame time.
++# switch: wavebudget_v70 = OFF (data/v70/wavebudget.json)
++# test: tests/v70wavebudget
++# PLAY_SAFE: REACH_WAVEBUDGET_V70=off
++# job: CRV-05
++## V70 WAVEBUDGET switch (CRV-05 risk 7, R7_OPTIONS option A): the endless heavy wave is sized from a fixed budget per preset, not the host's frame time.
++## Env REACH_WAVEBUDGET_V70=on|off wins; otherwise data/v70/wavebudget.json flags.wavebudget_v70 (OFF: awaiting Costa's A/B/C pick). Read once.
++## On: surv.gd _cycle() cuts the ramp's want (Dragonflies, Titan Beetles) to heavies_max (heavies_max_laptop on the laptop profile) and always has room;
++## the governor's frame ms and draws are still logged, with what it would have said, but decide nothing. Off: today's governor + heavy reserve, unchanged.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/wavebudget.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var _vals := {}
++static var stats := {"cycles": 0, "would_hold": 0, "cut": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var d = _doc()
++		var env := OS.get_environment("REACH_WAVEBUDGET_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("wavebudget_v70", false)) else 0
++	return _v == 1
++
++
++static func _doc():
++	var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++	_vals = (d.get("values", {}) as Dictionary) if d is Dictionary else {}
++	_vals["_read"] = true
++	return d
++
++
++## the preset's heavy budget (Dragonflies + Titan Beetles out at once)
++static func budget(laptop: bool) -> int:
++	if not _vals.has("_read"):
++		_doc()
++	return maxi(0, int(_vals.get("heavies_max_laptop" if laptop else "heavies_max", 5 if laptop else 20)))
++
++
++## the ramp's want cut to the budget: half each, Dragonflies first; a side that wants less hands its share back. Returns Vector2i(bombers, beetles).
++static func fit(want_b: int, want_e: int, laptop: bool) -> Vector2i:
++	var n := budget(laptop)
++	var sb := mini(want_b, int((n + 1) / 2.0))
++	var se := mini(want_e, n - sb)
++	sb = mini(want_b, n - se)
++	return Vector2i(sb, se)
++
++
++## one endless cycle on: count it and say what the governor would have done (the log keeps the numbers; they decide nothing)
++static func note(room_by_clock: bool, want_b: int, want_e: int, cut: Vector2i) -> String:
++	stats.cycles = int(stats.cycles) + 1
++	if not room_by_clock:
++		stats.would_hold = int(stats.would_hold) + 1
++	if cut.x < want_b or cut.y < want_e:
++		stats.cut = int(stats.cut) + 1
++	return ", budget %d/%d (wavebudget_v70%s)" % [cut.x + cut.y, want_b + want_e, "" if room_by_clock else "; governor would hold"]
++
++
++## gauges: forget the cached read (env or data changed)
++static func reset() -> void:
++	_v = -1
++	_vals = {}
++	stats = {"cycles": 0, "would_hold": 0, "cut": 0}
+diff --git a/tests/v70wavebudget/wavebudget.gd b/tests/v70wavebudget/wavebudget.gd
+new file mode 100644
+index 00000000..effc87d5
+--- /dev/null
++++ b/tests/v70wavebudget/wavebudget.gd
+@@ -0,0 +1,96 @@
++## V70 WAVEBUDGET gauge (CRV-05 risk 7, R7_OPTIONS option A). Headless: godot --headless --path . --script res://tests/v70wavebudget/wavebudget.gd [-- --control=off]
++## The real surv.gd _cycle() on a stand-in survival node (cap 80, PC profile unless said), 10 stand-in Dragonflies + 10 Titan Beetles, endless at 21:00 (ramp want 13 + 13).
++##   SAME     the same cycle with the host's frame at 13 ms and at 16 ms sends the same heavies   [governor: 10 + 10 vs 8 + 7]
++##   DRAWS    the same cycle at 500 and at 1,200 draws sends the same heavies                       [governor: 10 + 10 vs 8 + 7]
++##   PC       the PC preset sends its budget, 20 (10 + 10), at 16 ms                                 [governor: 15]
++##   LAPTOP   REACH_SURVIVAL_PROFILE=laptop sends 5 (3 + 2) at 13 ms and at 16 ms                    [governor: 20 vs 15]
++##   LOGGED   at 16 ms the cycle line still shows the frame ms and "governor would hold"; stats.would_hold counts it
++## The data ships OFF (awaiting Costa's A/B/C pick): this gauge forces the switch on. Red: --control=off (the governor decides): SAME, DRAWS, PC, LAPTOP, LOGGED FAIL.
++## Fiction: a video game.
++extends SceneTree
++
++const WB := preload("res://fps/v70/wavebudget/wavebudget.gd")
++
++
++func _stub(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++var heavysrc: GDScript
++
++
++## one endless cycle at 21:00 on a fresh stand-in survival node; returns [bombers sent, beetles sent, the cycle's log line]
++func _cycle(ms: float, draws: int, laptop: bool) -> Array:
++	OS.set_environment("REACH_SURVIVAL_PROFILE", "laptop" if laptop else "default")
++	var sv := Node.new()
++	sv.set_script(load("res://fps/v67/survival/surv.gd"))
++	sv.cap = 40 if laptop else 80
++	sv.clock = 21.0 * 60.0
++	sv.endless_on = true
++	sv.endless_at = 20.0 * 60.0
++	sv.cycle = 1
++	for i in 10:
++		sv.bombers.append(heavysrc.new())
++		sv.beetles.append(heavysrc.new())
++	sv._frame_ms = [ms, ms, ms]
++	sv._draws = [draws, draws, draws]
++	sv._cycle(sv.sec("endless"))
++	var sb := 0
++	var se := 0
++	for b in sv.bombers:
++		sb += 1 if b.flying else 0
++	for e in sv.beetles:
++		se += 1 if e.flying else 0
++	var line := String(sv.log_rows[-1]) if sv.log_rows.size() > 0 else ""
++	sv.free()
++	return [sb, se, line]
++
++
++func _run() -> void:
++	var control := ""
++	for a in OS.get_cmdline_user_args():
++		if a.begins_with("--control="):
++			control = a.trim_prefix("--control=")
++	heavysrc = _stub("extends RefCounted\nvar flying := false\nfunc is_free() -> bool:\n\treturn not flying\nfunc busy() -> bool:\n\treturn flying\nfunc launch() -> void:\n\tflying = true\n")
++	WB.reset()
++	WB.override = 0 if control == "off" else 1
++	print("WAVEBUDGET arm=%s (data default %s, budget PC %d, laptop %d)" % ["off" if control == "off" else "on", "on" if _data_on() else "off", WB.budget(false), WB.budget(true)])
++	var fails: Array = []
++	var a13: Array = _cycle(13.0, 500, false)
++	var a16: Array = _cycle(16.0, 500, false)
++	var same: bool = a13[0] == a16[0] and a13[1] == a16[1]
++	_row("SAME", same, "13 ms -> %d + %d, 16 ms -> %d + %d" % [a13[0], a13[1], a16[0], a16[1]], fails)
++	var d1: Array = _cycle(13.0, 1200, false)
++	_row("DRAWS", a13[0] == d1[0] and a13[1] == d1[1], "500 draws -> %d + %d, 1200 draws -> %d + %d" % [a13[0], a13[1], d1[0], d1[1]], fails)
++	_row("PC", a16[0] + a16[1] == WB.budget(false) and a16[0] == 10 and a16[1] == 10, "16 ms -> %d + %d (budget %d)" % [a16[0], a16[1], WB.budget(false)], fails)
++	var l13: Array = _cycle(13.0, 500, true)
++	var l16: Array = _cycle(16.0, 500, true)
++	_row("LAPTOP", l13[0] == 3 and l13[1] == 2 and l16[0] == 3 and l16[1] == 2, "13 ms -> %d + %d, 16 ms -> %d + %d (budget %d)" % [l13[0], l13[1], l16[0], l16[1], WB.budget(true)], fails)
++	var ln := String(a16[2])
++	_row("LOGGED", ln.contains("frame 16.0 ms") and ln.contains("governor would hold") and int(WB.stats.would_hold) >= 1, "line: %s | would_hold %d" % [ln, int(WB.stats.would_hold)], fails)
++	OS.set_environment("REACH_SURVIVAL_PROFILE", "")
++	WB.override = -1
++	if fails.is_empty():
++		print("WAVEBUDGET PASS 5/5")
++		quit(0)
++	else:
++		print("WAVEBUDGET FAIL %s" % " ".join(fails))
++		quit(1)
++
++
++func _data_on() -> bool:
++	var d = JSON.parse_string(FileAccess.get_file_as_string(WB.PATH))
++	return d is Dictionary and bool(d.get("flags", {}).get("wavebudget_v70", false))
++
++
++func _row(name: String, ok: bool, why: String, fails: Array) -> void:
++	print("  %s %s: %s" % [name, "PASS" if ok else "FAIL", why])
++	if not ok:
++		fails.append(name)

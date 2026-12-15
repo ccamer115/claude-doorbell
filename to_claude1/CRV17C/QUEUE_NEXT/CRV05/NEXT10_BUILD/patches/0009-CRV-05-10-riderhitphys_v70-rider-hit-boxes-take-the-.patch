@@ -1,0 +1,225 @@
+From 24ec6a5a5349dc9d914bd2f98f463974aeb7af16 Mon Sep 17 00:00:00 2001
+From: c <c@x>
+Date: Tue, 15 Dec 2026 00:48:45 +0000
+Subject: [PATCH 09/14] CRV-05 #10 riderhitphys_v70: rider hit boxes take the
+ seated pose on the sim tick
+
+---
+ data/v70/riderhitphys.json              |  6 ++
+ data/v70/swreg.json                     | 12 ++++
+ fps/merge02/soldier.gd                  |  4 +-
+ fps/v70/riderhitphys/riderhitphys.gd    | 44 +++++++++++++
+ tests/v70riderhitphys/g_riderhitphys.gd | 85 +++++++++++++++++++++++++
+ 5 files changed, 150 insertions(+), 1 deletion(-)
+ create mode 100644 data/v70/riderhitphys.json
+ create mode 100644 fps/v70/riderhitphys/riderhitphys.gd
+ create mode 100644 tests/v70riderhitphys/g_riderhitphys.gd
+
+diff --git a/data/v70/riderhitphys.json b/data/v70/riderhitphys.json
+new file mode 100644
+index 00000000..f715ba60
+--- /dev/null
++++ b/data/v70/riderhitphys.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 RIDERHITPHYS (CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). A soldier riding a vehicle seat had his hit boxes (hitbox_sim_v63 rig) set from the drawn seated pose only in _process, once per RENDERED frame: after boarding, every physics tick before the next drawn frame (several when the host catches up ticks after a hitch) tested hits against his old standing pose, and a host that draws fewer frames lags more (CRV-05 Determinism: soldier.gd:507-513 'Rider hit transforms depend on render cadence'). The seated pose itself is static (SeatV58.pose_figure at boarding, ride_render only moves the model), so on: the rider's rig copies it on the PHYSICS tick, where the walking rig is posed, and the per-frame copy stops; hits on a rider no longer depend on how many frames were drawn. Off: copied per drawn frame as before. Reader fps/v70/riderhitphys/riderhitphys.gd. DEFAULT ON. PLAY_SAFE: set REACH_RIDERHITPHYS_V70=off. Gauge tests/v70riderhitphys/g_riderhitphys.gd (red: env REACH_RIDERHITPHYS_V70=off). Fiction: a video game.",
++ "flags": {
++  "riderhitphys_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 2df43493..24bbde32 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9467,6 +9467,18 @@
+     "data/v70/vrowsonce.json"
+    ],
+    "note": "gauge tests/v70vrowsonce/g_vrowsonce.gd (red: REACH_VROWSONCE_V70=off)"
++  },
++  "riderhitphys_v70": {
++   "owner": "Claude2 (CRV-05 NEXT10 thread)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70riderhitphys/g_riderhitphys.gd",
++   "red": "tests/v70riderhitphys/g_riderhitphys.gd:3 | ##   REACH_RIDERHITPHYS_V70=off godot ... -s res://tests/v70riderhitphys/g_riderhitphys.gd   (red: RH-TICK FAIL, exit 1)",
++   "expires": 73,
++   "files": [
++    "data/v70/riderhitphys.json"
++   ],
++   "note": "gauge tests/v70riderhitphys/g_riderhitphys.gd (red: REACH_RIDERHITPHYS_V70=off)"
+   }
+  },
+  "controls": {
+diff --git a/fps/merge02/soldier.gd b/fps/merge02/soldier.gd
+index 9c600137..aba14ca4 100644
+--- a/fps/merge02/soldier.gd
++++ b/fps/merge02/soldier.gd
+@@ -26,6 +26,7 @@ const SkinSoldierV66 := preload("res://fps/v66/skinsoldier/skinsoldier.gd")   #
+ const SkinFoldV66 := preload("res://fps/v66/skinfold/skinfold.gd")   # J-122 FOLD
+ const DeathClipsV66 := preload("res://fps/v66/deathclips/deathclips.gd")   # J-66 DEATHCLIPS (deathclips_v66, #66): baked death clips; off = as before
+ const CrewV58 := preload("res://fps/v58/crew_v58.gd")      # V58 VEHCREW (crew_ai_v58): a soldier riding a vehicle seat
++const RiderHitPhysV70 := preload("res://fps/v70/riderhitphys/riderhitphys.gd")   ## CRV-05 NEXT10 #10
+ const HitFeedV59 := preload("res://fps/v59/feela/hitfeed.gd")   # V59 FEELA HITFEED (hitmarkers_v59, hitsound_v59)
+ const FeelBusF1 := preload("res://fps/v64/feel/feel_bus.gd")   # V64 FEEL1
+ const PerfCostV61 := preload("res://fps/v61/perf/soldier_cost.gd")   # V61 PERF (perf_v61)
+@@ -500,6 +501,7 @@ func tick(dt: float) -> void:
+ 		_tint(hurt_flash > 0.0)      # the pose is built per rendered frame (motion.render); only the hit tint stays here
+ 	if hitrig_v63 != null and not CrewV58.riding(self) and BrainsV66.pose_due(director, self): # V63 DETERM (hitbox_sim_v63): the hit boxes posed from the sim state, once per tick; BRAINTHREADS hitlod_v66: far from every enemy, less often
+ 		hitrig_v63.pose()   # V63 DETERM
++	RiderHitPhysV70.tick(self)   # V70 RIDERHITPHYS (CRV-05): a rider's hit boxes take the seated pose on the sim tick (off: nothing here, copied per drawn frame)
+ 	hurt_flash = maxf(0.0, hurt_flash - dt)
+ 
+ 
+@@ -509,7 +511,7 @@ func _process(delta: float) -> void:
+ 		if director != null and director.get_node_or_null("CrowdV66") != null:
+ 			director.get_node("CrowdV66").let_go(self)   # RV-4: a far soldier the crowd hid gets his own model back before he is drawn on the seat
+ 		CrewV58.ride_render(self)
+-		if hitrig_v63 != null:   # V63 DETERM: a rider's boxes keep the drawn seated pose
++		if hitrig_v63 != null and not RiderHitPhysV70.on():   # V63 DETERM: a rider's boxes keep the drawn seated pose (V70 RIDERHITPHYS on: copied on the sim tick instead)
+ 			hitrig_v63.copy_drawn()   # V63 DETERM
+ 		return
+ 	if not alive and DeathClipsV66.on():
+diff --git a/fps/v70/riderhitphys/riderhitphys.gd b/fps/v70/riderhitphys/riderhitphys.gd
+new file mode 100644
+index 00000000..ee612ac8
+--- /dev/null
++++ b/fps/v70/riderhitphys/riderhitphys.gd
+@@ -0,0 +1,44 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 RIDERHITPHYS (riderhitphys_v70, CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++# switch: riderhitphys_v70 = ON (data/v70/riderhitphys.json)
++# test: tests/v70riderhitphys
++# PLAY_SAFE: REACH_RIDERHITPHYS_V70=off
++# job: CRV-05
++## V70 RIDERHITPHYS (riderhitphys_v70, CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## A soldier riding a vehicle seat had his hit boxes (hitbox_sim_v63 rig) set from the drawn seated pose only in _process, once per RENDERED frame: after boarding, every physics tick before the next drawn frame (several when the host catches up ticks after a hitch) tested hits against his old standing pose, and a host that draws fewer frames lags more (CRV-05 Determinism: soldier.gd:507-513 'Rider hit transforms depend on render cadence'). The seated pose itself is static (SeatV58.pose_figure at boarding, ride_render only moves the model), so on: the rider's rig copies it on the PHYSICS tick, where the walking rig is posed, and the per-frame copy stops; hits on a rider no longer depend on how many frames were drawn. Off: copied per drawn frame as before.
++## Default ON in data/v70/riderhitphys.json; env REACH_RIDERHITPHYS_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
++extends RefCounted
++
++const PATH := "res://data/v70/riderhitphys.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"hits": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_RIDERHITPHYS_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("riderhitphys_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## soldier._physics_process, where the walking rig is posed: a rider's rig takes the seated pose on the sim tick (on). True when it copied.
++static func tick(s) -> bool:
++	if not on() or s == null or s.get("hitrig_v63") == null or not (s as Node).has_meta("crew_ride_v58"):
++		return false
++	s.hitrig_v63.copy_drawn()
++	stats.hits = int(stats.hits) + 1
++	return true
+diff --git a/tests/v70riderhitphys/g_riderhitphys.gd b/tests/v70riderhitphys/g_riderhitphys.gd
+new file mode 100644
+index 00000000..71c15bb6
+--- /dev/null
++++ b/tests/v70riderhitphys/g_riderhitphys.gd
+@@ -0,0 +1,85 @@
++## V70 RIDERHITPHYS gauge (riderhitphys_v70, CRV-05 NEXT10 #10, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++##   godot --headless --path <tree> -s res://tests/v70riderhitphys/g_riderhitphys.gd                        (ON: every row PASS, exit 0)
++##   REACH_RIDERHITPHYS_V70=off godot ... -s res://tests/v70riderhitphys/g_riderhitphys.gd   (red: RH-TICK FAIL, exit 1)
++## Real code: the hitbox_sim_v63 rig (fps/v63/determ/hitrig.gd copy_drawn) on a stand-in soldier (model joints + the rig's mirror chain; the
++## full merge02 soldier needs a director), and riderhitphys.tick, which soldier.tick calls where the walking rig is posed.
++## RH-TICK   a soldier who just boarded (model posed seated, crew_ride_v58 set) has his hit boxes in the seated pose after ONE sim tick with
++##           no drawn frame in between (off: still the standing pose until _process runs)
++## RH-WALK   a soldier on foot: tick does nothing (the walking rig stays hitrig.pose's)
++## RH-WIRE   soldier.tick calls RiderHitPhysV70.tick(self) and the per-frame copy in _process stands down when on
++## Exit: PASS 0, FAIL 1, set-up stop 3.
++extends SceneTree
++
++const HR := preload("res://fps/v63/determ/hitrig.gd")
++const RH := preload("res://fps/v70/riderhitphys/riderhitphys.gd")
++var fails: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(n: String, ok: bool, d: String) -> void:
++	print("RIDERHITPHYS ROW %s %s %s" % [n, "PASS" if ok else "FAIL", d])
++	if not ok:
++		fails.append(n)
++
++
++func _soldier() -> Node3D:
++	var gs := GDScript.new()
++	gs.source_code = "extends Node3D\nvar hitrig_v63 = null\nvar model: Node3D = null\n"
++	gs.reload()
++	var s := Node3D.new()
++	s.set_script(gs)
++	return s
++
++
++func _same(hr) -> bool:
++	for pr in hr.chain:
++		if not (pr[0] as Node3D).transform.is_equal_approx((pr[1] as Node3D).transform):
++			return false
++	return true
++
++
++func _run() -> void:
++	var s := _soldier()
++	root.add_child(s)
++	var model := Node3D.new()
++	s.add_child(model)
++	s.model = model
++	var hr = HR.new()
++	hr.s = s
++	hr.root = Node3D.new()
++	s.add_child(hr.root)
++	var parent_d: Node3D = model
++	var parent_m: Node3D = hr.root
++	for nm in ["Hips", "Torso", "LegL", "ShinL"]:
++		var d := Node3D.new()
++		d.name = nm
++		parent_d.add_child(d)
++		var m := Node3D.new()
++		m.name = nm
++		parent_m.add_child(m)
++		hr.chain.append([d, m])
++		parent_d = d
++		parent_m = m
++	s.hitrig_v63 = hr
++	if hr.chain.size() != 4 or not _same(hr):
++		print("RIDERHITPHYS SETUP rig stand-in not built")
++		quit(3)
++		return
++	# on foot: tick leaves the rig alone
++	(hr.chain[2][0] as Node3D).rotation = Vector3(0.4, 0.0, 0.0)
++	var walked: bool = RH.tick(s)
++	_row("RH-WALK", not walked and not _same(hr), "on foot: tick copied=%s" % str(walked))
++	# boarding: SeatV58.pose_figure poses the model seated, crew_ride_v58 is set; then one sim tick, no drawn frame
++	(hr.chain[0][0] as Node3D).position = Vector3(0.0, -0.45, 0.1)
++	(hr.chain[2][0] as Node3D).rotation = Vector3(-1.45, 0.0, 0.0)
++	(hr.chain[3][0] as Node3D).rotation = Vector3(1.5, 0.0, 0.0)
++	s.set_meta("crew_ride_v58", {"veh": null, "role": "passenger"})
++	RH.tick(s)
++	_row("RH-TICK", _same(hr), "rider's hit boxes seated after one sim tick, no drawn frame: %s" % str(_same(hr)))
++	var src := FileAccess.get_file_as_string("res://fps/merge02/soldier.gd")
++	_row("RH-WIRE", src.contains("RiderHitPhysV70.tick(self)") and src.contains("if hitrig_v63 != null and not RiderHitPhysV70.on():"), "soldier.tick calls it; _process copy stands down when on")
++	print("RIDERHITPHYS %s (%d fails)" % ["PASS" if fails.is_empty() else "FAIL", fails.size()])
++	quit(0 if fails.is_empty() else 1)
+-- 
+2.43.0
+

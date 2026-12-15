@@ -1,0 +1,252 @@
+From fda3f45dcff821ba03fe00211ab4f8f2efcfb1f3 Mon Sep 17 00:00:00 2001
+From: c <c@x>
+Date: Tue, 15 Dec 2026 00:45:08 +0000
+Subject: [PATCH 05/14] CRV-05 #8 preloadfail_v70: retry failed preloads once,
+ name lasting failures
+
+---
+ data/v70/preloadfail.json             |  6 +++
+ data/v70/swreg.json                   | 12 +++++
+ fps/v66/preload/preload.gd            | 20 ++++++++-
+ fps/v70/preloadfail/preloadfail.gd    | 63 +++++++++++++++++++++++++++
+ tests/v70preloadfail/g_preloadfail.gd | 57 ++++++++++++++++++++++++
+ 5 files changed, 156 insertions(+), 2 deletions(-)
+ create mode 100644 data/v70/preloadfail.json
+ create mode 100644 fps/v70/preloadfail/preloadfail.gd
+ create mode 100644 tests/v70preloadfail/g_preloadfail.gd
+
+diff --git a/data/v70/preloadfail.json b/data/v70/preloadfail.json
+new file mode 100644
+index 00000000..937311e9
+--- /dev/null
++++ b/data/v70/preloadfail.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 PRELOADFAIL (CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). The desert preload counted a failed load (a worker-thread load that came back FAILED, a script that did not load, a request that was refused) as finished work and never said which path: the loading screen could lift with real assets missing and the log only showed a number (CRV-05 Correctness: preload.gd:249 'Some request failures count as finished work'). On: each failure is retried once with a plain main-thread load (a worker-thread failure of a loadable file then still lands in the cache), and a path that still fails is NAMED: stats.failed_paths and one 'PRELOAD failed:' line at the end. Off: counted, unnamed, not retried. Reader fps/v70/preloadfail/preloadfail.gd. DEFAULT ON. PLAY_SAFE: set REACH_PRELOADFAIL_V70=off. Gauge tests/v70preloadfail/g_preloadfail.gd (red: env REACH_PRELOADFAIL_V70=off). Fiction: a video game.",
++ "flags": {
++  "preloadfail_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index df3cbc15..cbcb98f7 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9431,6 +9431,18 @@
+     "data/v70/cmdtick.json"
+    ],
+    "note": "gauge tests/v70cmdtick/g_cmdtick.gd (red: REACH_CMDTICK_V70=off)"
++  },
++  "preloadfail_v70": {
++   "owner": "Claude2 (CRV-05 NEXT10 thread)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70preloadfail/g_preloadfail.gd",
++   "red": "tests/v70preloadfail/g_preloadfail.gd:3 | ##   REACH_PRELOADFAIL_V70=off godot ... -s res://tests/v70preloadfail/g_preloadfail.gd   (red: PF-RETRY + PF-NAME FAIL, exit 1)",
++   "expires": 73,
++   "files": [
++    "data/v70/preloadfail.json"
++   ],
++   "note": "gauge tests/v70preloadfail/g_preloadfail.gd (red: REACH_PRELOADFAIL_V70=off)"
+   }
+  },
+  "controls": {
+diff --git a/fps/v66/preload/preload.gd b/fps/v66/preload/preload.gd
+index ee7b14f8..083aaa4a 100644
+--- a/fps/v66/preload/preload.gd
++++ b/fps/v66/preload/preload.gd
+@@ -24,6 +24,7 @@ extends Node
+ const PATH := "res://data/v66/preload.json"
+ const SEEN := "res://data/v66/preload_seen.json"
+ const THREADED := ["PackedScene", "AudioStream", "Texture", "Mesh", "Material", "Resource"]
++const PreloadFailV70 := preload("res://fps/v70/preloadfail/preloadfail.gd")   ## CRV-05 NEXT10 #8
+ 
+ static var _doc: Dictionary = {}
+ static var _loaded := false
+@@ -185,7 +186,12 @@ func setup(g: Node) -> void:
+ 			todo_threaded.append(p4)
+ 			stats.threaded = int(stats.threaded) + 1
+ 		else:
+-			stats.failed = int(stats.failed) + 1
++			var rr = PreloadFailV70.retry(String(p4))   # V70 PRELOADFAIL (CRV-05): one main-thread retry, a lasting failure is named (off: null)
++			if rr != null:
++				keep.append(rr)
++				stats.loaded = int(stats.loaded) + 1
++			else:
++				stats.failed = int(stats.failed) + 1
+ 	_make_stage()
+ 	print("PRELOAD start: %d paths (%d scripts on the main thread, %d on worker threads); cap %.0f s" % [paths.size(), todo_scripts.size(), todo_threaded.size(), cap_ms / 1000.0])
+ 
+@@ -232,6 +238,7 @@ func _process(_dt: float) -> void:
+ 			stats.scripts = int(stats.scripts) + 1
+ 			stats.loaded = int(stats.loaded) + 1
+ 		else:
++			PreloadFailV70.retry(p)   # V70 PRELOADFAIL (CRV-05): a script that did not load is named (its retry fails the same way)
+ 			stats.failed = int(stats.failed) + 1
+ 	# 1b worker-thread loads that have finished
+ 	var still: Array = []
+@@ -246,7 +253,13 @@ func _process(_dt: float) -> void:
+ 		elif st == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+ 			still.append(p2)
+ 		else:
+-			stats.failed = int(stats.failed) + 1
++			var rt = PreloadFailV70.retry(String(p2))   # V70 PRELOADFAIL (CRV-05): a worker-thread failure gets one main-thread retry (off: null)
++			if rt != null:
++				keep.append(rt)
++				stats.loaded = int(stats.loaded) + 1
++				_after_load(p2, rt)
++			else:
++				stats.failed = int(stats.failed) + 1
+ 	todo_threaded = still
+ 	# 2 draws: free the ones that have been drawn, then put up the next few
+ 	for pair in live:
+@@ -353,6 +366,8 @@ func _finish() -> void:
+ 		stage3 = null
+ 	set_process(false)
+ 	print("PRELOAD done (%s) in %d ms: %s" % [String(stats.why), int(stats.ms), str(stats)])
++	if PreloadFailV70.report() != "":   # V70 PRELOADFAIL (CRV-05): name what is still missing (off: nothing)
++		print(PreloadFailV70.report())
+ 
+ 
+ static func reset() -> void:
+@@ -364,5 +379,6 @@ static func reset() -> void:
+ 	inst = null
+ 	done = false
+ 	keep.clear()
++	PreloadFailV70.clear()   # V70 PRELOADFAIL
+ 	for k in stats.keys():
+ 		stats[k] = "" if k == "why" else 0
+diff --git a/fps/v70/preloadfail/preloadfail.gd b/fps/v70/preloadfail/preloadfail.gd
+new file mode 100644
+index 00000000..eb55b2c6
+--- /dev/null
++++ b/fps/v70/preloadfail/preloadfail.gd
+@@ -0,0 +1,63 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 PRELOADFAIL (preloadfail_v70, CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++# switch: preloadfail_v70 = ON (data/v70/preloadfail.json)
++# test: tests/v70preloadfail
++# PLAY_SAFE: REACH_PRELOADFAIL_V70=off
++# job: CRV-05
++## V70 PRELOADFAIL (preloadfail_v70, CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## The desert preload counted a failed load (a worker-thread load that came back FAILED, a script that did not load, a request that was refused) as finished work and never said which path: the loading screen could lift with real assets missing and the log only showed a number (CRV-05 Correctness: preload.gd:249 'Some request failures count as finished work'). On: each failure is retried once with a plain main-thread load (a worker-thread failure of a loadable file then still lands in the cache), and a path that still fails is NAMED: stats.failed_paths and one 'PRELOAD failed:' line at the end. Off: counted, unnamed, not retried.
++## Default ON in data/v70/preloadfail.json; env REACH_PRELOADFAIL_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
++extends RefCounted
++
++const PATH := "res://data/v70/preloadfail.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"hits": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_PRELOADFAIL_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("preloadfail_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++static var failed_paths: Array = []   ## paths that failed after the retry (on only)
++const MAX_NAMED := 64
++
++
++## preload.gd at each failure site: one main-thread retry (on); a Resource back = loaded after all, null = still failed (named). Off: null.
++static func retry(p: String) -> Resource:
++	if not on():
++		return null
++	var r: Resource = load(p) if ResourceLoader.exists(p) else null
++	if r != null:
++		stats.hits = int(stats.hits) + 1
++		return r
++	if failed_paths.size() < MAX_NAMED and not failed_paths.has(p):
++		failed_paths.append(p)
++	return null
++
++
++## preload.gd _finish: the line that names what is missing ("" when nothing failed or off)
++static func report() -> String:
++	if not on() or failed_paths.is_empty():
++		return ""
++	return "PRELOAD failed: %d path(s) still missing after a retry: %s" % [failed_paths.size(), ", ".join(PackedStringArray(failed_paths))]
++
++
++static func clear() -> void:
++	failed_paths.clear()
++	stats.hits = 0
+diff --git a/tests/v70preloadfail/g_preloadfail.gd b/tests/v70preloadfail/g_preloadfail.gd
+new file mode 100644
+index 00000000..0f5057ef
+--- /dev/null
++++ b/tests/v70preloadfail/g_preloadfail.gd
+@@ -0,0 +1,57 @@
++## V70 PRELOADFAIL gauge (preloadfail_v70, CRV-05 NEXT10 #8, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++##   godot --headless --path <tree> -s res://tests/v70preloadfail/g_preloadfail.gd                       (ON: every row PASS, exit 0)
++##   REACH_PRELOADFAIL_V70=off godot ... -s res://tests/v70preloadfail/g_preloadfail.gd   (red: PF-RETRY + PF-NAME FAIL, exit 1)
++## Real code: preloadfail.retry / report (what preload.gd calls at its three failure sites and in _finish) and a REAL worker-thread
++## failure (ResourceLoader.load_threaded_request on a broken scene file under user://).
++## PF-THREAD  the broken file really comes back THREAD_LOAD_FAILED (set-up check; exit 3 if the engine does not fail it)
++## PF-NAME    after its retry the broken path is named in report() (off: nothing named, the failure is only a count)
++## PF-RETRY   a loadable file whose worker-thread load is counted failed comes back from the retry as a Resource (off: null = lost)
++## PF-WIRE    preload.gd calls retry at its 3 failure sites and prints report() in _finish
++## Exit: PASS 0, FAIL 1, set-up stop 3.
++extends SceneTree
++
++const PF := preload("res://fps/v70/preloadfail/preloadfail.gd")
++const BAD := "user://v70preloadfail/broken.tscn"
++const GOOD := "user://v70preloadfail/good.tres"
++var fails: Array = []
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(n: String, ok: bool, d: String) -> void:
++	print("PRELOADFAIL ROW %s %s %s" % [n, "PASS" if ok else "FAIL", d])
++	if not ok:
++		fails.append(n)
++
++
++func _run() -> void:
++	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://v70preloadfail"))
++	var f := FileAccess.open(BAD, FileAccess.WRITE)
++	f.store_string("[gd_scene load_steps=2 format=3]\n[node name=\"X\" type=\"Node3D\" parent=\"no/such\"\n garbage ][[[ \n")
++	f.close()
++	var g := FileAccess.open(GOOD, FileAccess.WRITE)   # a small loadable file of our own (cloud trees lack the art pngs)
++	g.store_string("[gd_resource type=\"BoxMesh\" format=3]\n\n[resource]\nsize = Vector3(1, 2, 3)\n")
++	g.close()
++	var st := ResourceLoader.THREAD_LOAD_IN_PROGRESS
++	if ResourceLoader.load_threaded_request(BAD, "", true) == OK:
++		var t0 := Time.get_ticks_msec()
++		while st == ResourceLoader.THREAD_LOAD_IN_PROGRESS and Time.get_ticks_msec() - t0 < 10000:
++			await process_frame
++			st = ResourceLoader.load_threaded_get_status(BAD)
++	var thread_failed := st == ResourceLoader.THREAD_LOAD_FAILED or st == ResourceLoader.THREAD_LOAD_INVALID_RESOURCE
++	_row("PF-THREAD", thread_failed, "worker status %d (2 = FAILED, 3 = LOADED)" % st)
++	if not thread_failed:
++		print("PRELOADFAIL SETUP the broken file did not fail; rows below would prove nothing")
++		quit(3)
++		return
++	PF.clear()
++	var r1 = PF.retry(BAD)
++	_row("PF-NAME", r1 == null and PF.report().contains("broken.tscn"), "report: '%s'" % PF.report())
++	var r2 = PF.retry(GOOD)
++	_row("PF-RETRY", r2 != null, "retry of a loadable file: %s" % str(r2))
++	var src := FileAccess.get_file_as_string("res://fps/v66/preload/preload.gd")
++	_row("PF-WIRE", src.count("PreloadFailV70.retry(") == 3 and src.contains("print(PreloadFailV70.report())"), "retry sites %d, report in _finish %s" % [src.count("PreloadFailV70.retry("), str(src.contains("print(PreloadFailV70.report())"))])
++	print("PRELOADFAIL %s (%d fails)" % ["PASS" if fails.is_empty() else "FAIL", fails.size()])
++	quit(0 if fails.is_empty() else 1)
+-- 
+2.43.0
+

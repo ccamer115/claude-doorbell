@@ -1,0 +1,257 @@
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 6b9857fe..919dfafc 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -7081,6 +7081,15 @@
+     "data/v70/tacsort.json"
+    ]
+   },
++  "tactick_v70": {
++   "owner": "Claude2 (CRV-05 Determinism: tactical map on the physics tick, 15 Dec)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/tactick.json"
++   ]
++  },
+   "tacwasd_v66": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 66,
+diff --git a/data/v70/tactick.json b/data/v70/tactick.json
+new file mode 100644
+index 00000000..c6440837
+--- /dev/null
++++ b/data/v70/tactick.json
+@@ -0,0 +1,6 @@
++{
++  "_comment": "V70 TACTICK (CRV-05 Determinism, 15 Dec 2026). Read only by fps/v70/tactick/tactick.gd. tactick_v70 on: the tactical map's squad waypoint queues and contacts book tick on the physics tick, not the render frame, so the same fight hands out the same orders at the same tick at any frame rate. Env REACH_TACTICK_V70=on|off overrides. Fiction: a video game.",
++  "flags": {
++    "tactick_v70": true
++  }
++}
+diff --git a/fps/v66/desert/tacmap3d.gd b/fps/v66/desert/tacmap3d.gd
+index e4656d11..6ec6d450 100644
+--- a/fps/v66/desert/tacmap3d.gd
++++ b/fps/v66/desert/tacmap3d.gd
+@@ -16,6 +16,7 @@ const FogDarkV70 := preload("res://fps/v70/fogdark/fogdark.gd")   # V70 FOGDARK
+ const HeatMapV70 := preload("res://fps/v70/heatmap/heatmap.gd")   # V70 HEATMAP (heatmap_v70, RED i135): seen-movement heat
+ const TacFlyerV70 := preload("res://fps/v70/tacflyer/tacflyer.gd")   # V70 TACFLYER (tacflyer_v70, RED i135): spotted flyers' fading paths
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const TacTickV70 := preload("res://fps/v70/tactick/tactick.gd")   # V70 TACTICK (tactick_v70, CRV-05 Determinism)
+ const Loader := preload("res://sim/v66/desert/loader.gd")
+ const Contacts := preload("res://fps/v66/desert/tacmap3d_contacts.gd")
+ const TERRAIN_SHADER := preload("res://fps/v66/desert/tacmap3d_terrain.gdshader")
+@@ -843,12 +844,28 @@ func gather() -> Dictionary:
+ 	return {"sensors": sens, "enemies": en, "tagged": tagged}
+ 
+ 
++## V70 TACTICK (tactick_v70, CRV-05): on, the game-side half (waypoint queues + contacts book) runs on the fixed physics tick
++func _physics_process(dt: float) -> void:
++	if game == null or game.player == null or not TacTickV70.on():
++		return
++	_sim_step(dt)
++
++
+ func _process(dt: float) -> void:
+ 	if game == null or game.player == null:
+ 		return
+-	clock += dt
+ 	if warm_left > 0 and not is_open:
+ 		_warm()
++	if not TacTickV70.on():   # V70 TACTICK off: the render frame drives orders and contacts, as before
++		_sim_step(dt)
++	if not is_open:
++		return
++	_draw_step(dt)
++
++
++## the game-side half: the map clock, TACORDERS waypoint queues, the contacts book and its heat/fog/flyer notes
++func _sim_step(dt: float) -> void:
++	clock += dt
+ 	if orders != null:
+ 		orders.tick(dt)   # TACORDERS: waypoints go on with the map closed
+ 	if clock >= contact_next:   # the contacts book runs while the map is closed too (cheap, twice a second), so last-seen memory is right when you open it
+@@ -873,8 +890,10 @@ func _process(dt: float) -> void:
+ 		prof.contacts_us += dt_us
+ 		prof.contacts_n += 1
+ 		prof["contacts_max_us"] = maxi(int(prof.get("contacts_max_us", 0)), dt_us)
+-	if not is_open:
+-		return
++
++
++## the drawing half (map open): pan, camera, overlays on the render frame
++func _draw_step(dt: float) -> void:
+ 	PerfLoadV70.ld("res://fps/v66/tacwasd/tacwasd.gd").pan3d(self, dt)   # V66 TACWASD 3d (#72): W/A/S/D held pan [V70 PERFLOAD: loaded once]
+ 	var t1 := Time.get_ticks_usec()
+ 	var vsz := get_viewport().get_visible_rect().size
+diff --git a/fps/v70/tactick/tactick.gd b/fps/v70/tactick/tactick.gd
+new file mode 100644
+index 00000000..309f9c7e
+--- /dev/null
++++ b/fps/v70/tactick/tactick.gd
+@@ -0,0 +1,27 @@
++## V70 TACTICK (tactick_v70, CRV-05 Determinism finding "contact updates depend on frame clocks", tacmap3d.gd:849, 15 Dec 2026).
++## The tactical map's game-side work, the squad waypoint queues (TACORDERS: the next MOVE is handed out when a squad arrives) and the
++## contacts book (last-seen memory, heat, flyer paths), ran in Control._process with the RENDER frame's dt, so when a waypoint order went
++## out and when a contact was booked depended on the frame rate (a 30 fps and a 144 fps machine gave different order times for the same
++## fight). On: they run in _physics_process on the fixed tick; drawing, warm-up and WASD pan stay on the render frame.
++## Data: data/v70/tactick.json. Env REACH_TACTICK_V70=on|off (off = render clock, as before). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/tactick.json"
++static var _v = null
++
++
++static func on() -> bool:
++	if _v != null:
++		return bool(_v)
++	var env := OS.get_environment("REACH_TACTICK_V70").to_lower()
++	if env == "on" or env == "off":
++		_v = env == "on"
++		return bool(_v)
++	var on_v := false
++	var f := FileAccess.open(PATH, FileAccess.READ)
++	if f != null:
++		var doc = JSON.parse_string(f.get_as_text())
++		if doc is Dictionary:
++			on_v = bool(((doc as Dictionary).get("flags", {}) as Dictionary).get("tactick_v70", false))
++	_v = on_v
++	return on_v
+diff --git a/fps/v70/tactick/tactick.gd.uid b/fps/v70/tactick/tactick.gd.uid
+new file mode 100644
+index 00000000..3d693cc9
+--- /dev/null
++++ b/fps/v70/tactick/tactick.gd.uid
+@@ -0,0 +1 @@
++uid://cye3c1hdsxbeu
+diff --git a/tests/v70tactick/stub_game.gd b/tests/v70tactick/stub_game.gd
+new file mode 100644
+index 00000000..c738e6a2
+--- /dev/null
++++ b/tests/v70tactick/stub_game.gd
+@@ -0,0 +1,5 @@
++## V70 TACTICK gauge stand-in for the game node the tactical map reads (player, vehicles, soldiers). Test code only. Fiction: a video game.
++extends Node
++var player: Node3D = null
++var vehicles: Array = []
++var soldiers = null
+diff --git a/tests/v70tactick/stub_game.gd.uid b/tests/v70tactick/stub_game.gd.uid
+new file mode 100644
+index 00000000..c910e684
+--- /dev/null
++++ b/tests/v70tactick/stub_game.gd.uid
+@@ -0,0 +1 @@
++uid://cex3n6hr8yy3m
+diff --git a/tests/v70tactick/stub_orders.gd b/tests/v70tactick/stub_orders.gd
+new file mode 100644
+index 00000000..37203f51
+--- /dev/null
++++ b/tests/v70tactick/stub_orders.gd
+@@ -0,0 +1,15 @@
++## V70 TACTICK gauge stand-in for TACORDERS: records the map tick on which each order tick lands and its own clock. Test code only. Fiction: a video game.
++extends RefCounted
++var clock := 0.0
++var calls := 0
++var hand_out: Array = []   ## the ticks a waypoint would be handed out: every 0.5 s of order clock (arrival checks in the real queue)
++var next_at := 0.5
++var tick_ref = null
++
++
++func tick(dt: float) -> void:
++	clock += dt
++	calls += 1
++	if clock >= next_at:
++		next_at += 0.5
++		hand_out.append(int(tick_ref.call()))
+diff --git a/tests/v70tactick/stub_orders.gd.uid b/tests/v70tactick/stub_orders.gd.uid
+new file mode 100644
+index 00000000..4e709d8e
+--- /dev/null
++++ b/tests/v70tactick/stub_orders.gd.uid
+@@ -0,0 +1 @@
++uid://0uqhxpmfr62i
+diff --git a/tests/v70tactick/tt_gauge.gd b/tests/v70tactick/tt_gauge.gd
+new file mode 100644
+index 00000000..ae384482
+--- /dev/null
++++ b/tests/v70tactick/tt_gauge.gd
+@@ -0,0 +1,71 @@
++extends SceneTree
++## V70 TACTICK gauge (tactick_v70, CRV-05 Determinism: the tactical map's orders and contacts ran on the render clock). Fiction: a video game. Test code only.
++## The REAL TacMap3D (fps/v66/desert/tacmap3d.gd) with its real contacts book, a stand-in game (player only) and a stand-in order queue, driven by
++## hand for 600 physics ticks at 60 Hz under three render cadences: A one frame a tick (60 fps), B 144 fps (2-3 frames a tick), C 30 fps with a
++## 50 ms hitch every 2 s. Row TACTICK: the ticks on which waypoints are handed out, the contact-book updates and the map clock per tick must be
++## identical in A, B and C.          red: REACH_TACTICK_V70=off (the render frame drives them): must FAIL.
++##   godot --headless --path . --script res://tests/v70tactick/tt_gauge.gd
++const TM := preload("res://fps/v66/desert/tacmap3d.gd")
++const TT := preload("res://fps/v70/tactick/tactick.gd")
++const Contacts := preload("res://fps/v66/desert/tacmap3d_contacts.gd")
++const Loader := preload("res://sim/v66/desert/loader.gd")
++const StubGame := preload("res://tests/v70tactick/stub_game.gd")
++const StubOrders := preload("res://tests/v70tactick/stub_orders.gd")
++const TICKS := 600
++const PDT := 1.0 / 60.0
++
++
++func _arm(kind: String) -> Dictionary:
++	var g := StubGame.new()
++	g.player = Node3D.new()
++	g.add_child(g.player)
++	root.add_child(g)
++	g.player.global_position = Vector3(0, 0, 0)
++	var tm = TM.new()   # not added to the tree: the engine never calls it; this loop is the only clock
++	tm.game = g
++	tm.V = Loader.json("tacmap3d.json").get("values", {})
++	tm.contacts = Contacts.new()
++	tm.contacts.setup(tm.V)
++	tm.warm_left = 0
++	var tick := [0]
++	var o = StubOrders.new()
++	o.tick_ref = func(): return tick[0]
++	tm.orders = o
++	var books: Array = []
++	var clocks: Array = []
++	var render_t := 0.0   # wall time of the next render frame
++	var phys_t := 0.0
++	var hitch_every := 120
++	for i in TICKS:
++		tick[0] = i
++		var before: float = tm.contact_next
++		tm._physics_process(PDT)
++		phys_t += PDT
++		# render frames that fall inside this tick
++		var fdt := PDT if kind == "A" else (1.0 / 144.0 if kind == "B" else 1.0 / 30.0)
++		while render_t < phys_t - 1e-9:
++			var d := fdt
++			if kind == "C" and i > 0 and i % hitch_every == 0 and render_t + fdt >= phys_t - PDT:
++				d += 0.05
++			tm._process(d)
++			render_t += d
++		if tm.contact_next != before:
++			books.append(i)
++		clocks.append(snappedf(float(tm.clock), 0.000001))
++	var out := {"hand": o.hand_out.duplicate(), "books": books, "clock_sum": snappedf(float(clocks.reduce(func(a, b): return a + b, 0.0)), 0.001), "calls": o.calls}
++	tm.free()
++	g.queue_free()
++	return out
++
++
++func _initialize() -> void:
++	print("TACTICK gauge: switch reads %s (env REACH_TACTICK_V70='%s')" % ["ON" if TT.on() else "OFF", OS.get_environment("REACH_TACTICK_V70")])
++	var a := _arm("A")
++	var b := _arm("B")
++	var c := _arm("C")
++	var same: bool = a.hand == b.hand and a.hand == c.hand and a.books == b.books and a.books == c.books and a.clock_sum == b.clock_sum and a.clock_sum == c.clock_sum
++	var live: bool = a.hand.size() >= 15 and a.books.size() >= 15   # the arms really handed out orders and booked contacts
++	print("TACTICK %s: 60 fps %d hand-outs %d books clock %.3f | 144 fps %d %d %.3f | 30 fps+hitch %d %d %.3f%s" % [
++		"PASS" if same and live else "FAIL", a.hand.size(), a.books.size(), a.clock_sum, b.hand.size(), b.books.size(), b.clock_sum,
++		c.hand.size(), c.books.size(), c.clock_sum, "" if same else (" | first hand-outs A %s B %s C %s" % [str(a.hand.slice(0, 4)), str(b.hand.slice(0, 4)), str(c.hand.slice(0, 4))])])
++	quit(0 if same and live else 1)
+diff --git a/tests/v70tactick/tt_gauge.gd.uid b/tests/v70tactick/tt_gauge.gd.uid
+new file mode 100644
+index 00000000..2c65de68
+--- /dev/null
++++ b/tests/v70tactick/tt_gauge.gd.uid
+@@ -0,0 +1 @@
++uid://cgkrhfsd74hpe

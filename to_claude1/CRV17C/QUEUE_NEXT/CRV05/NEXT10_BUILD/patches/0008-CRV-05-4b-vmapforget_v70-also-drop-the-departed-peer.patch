@@ -1,0 +1,92 @@
+From 31243ea5dab54c751240690d9143e02cb826b6ec Mon Sep 17 00:00:00 2001
+From: c <c@x>
+Date: Tue, 15 Dec 2026 00:47:30 +0000
+Subject: [PATCH 08/14] CRV-05 #4b vmapforget_v70: also drop the departed
+ peer's sent_last/corr_due rows
+
+---
+ data/v70/vmapforget.json            |  2 +-
+ fps/v67/vehnet/vehnet.gd            |  3 ++-
+ fps/v70/vmapforget/vmapforget.gd    | 12 +++++++++++-
+ tests/v70vmapforget/g_vmapforget.gd |  5 +++++
+ 4 files changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/data/v70/vmapforget.json b/data/v70/vmapforget.json
+index 030cd752..09c6868a 100644
+--- a/data/v70/vmapforget.json
++++ b/data/v70/vmapforget.json
+@@ -1,5 +1,5 @@
+ {
+- "_comment": "V70 VMAPFORGET (CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). The host's VMAP book (vehnet.mapped: peer -> true once the vehicle map went) was never cleared when a player left, so it grew by one row per join for the whole game (CRV-05 Memory: the vehicle send cache keeps peer rows across departures). On: release_peer for a player who LEFT (why \"\", world._on_peer_left) also forgets that peer's VMAP row; a respawn or reset (why set) keeps it (same player, map already sent). Reader fps/v70/vmapforget/vmapforget.gd. DEFAULT ON. PLAY_SAFE: set REACH_VMAPFORGET_V70=off. Gauge tests/v70vmapforget/g_vmapforget.gd (red: env REACH_VMAPFORGET_V70=off). Fiction: a video game.",
++ "_comment": "V70 VMAPFORGET (CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). The host's VMAP book (vehnet.mapped: peer -> true once the vehicle map went) was never cleared when a player left, so it grew by one row per join for the whole game (CRV-05 Memory: the vehicle send cache keeps peer rows across departures). On: release_peer for a player who LEFT (why \"\", world._on_peer_left) also forgets that peer's VMAP row and its \"peer|index\" rows in the snapshot send books (sent_last, corr_due); a respawn or reset (why set) keeps it (same player, map already sent). Reader fps/v70/vmapforget/vmapforget.gd. DEFAULT ON. PLAY_SAFE: set REACH_VMAPFORGET_V70=off. Gauge tests/v70vmapforget/g_vmapforget.gd (red: env REACH_VMAPFORGET_V70=off). Fiction: a video game.",
+  "flags": {
+   "vmapforget_v70": true
+  }
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index 646d4bac..df71c850 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -354,8 +354,9 @@ func _revoke(st: Dictionary, why: String) -> void:
+ func release_peer(pid: int, r, why: String) -> void:
+ 	if why == "":
+ 		_seen_fire.erase(pid)
+-		if VmapForgetV70.on():   # V70 VMAPFORGET (CRV-05): a player who left loses the VMAP row too (off: kept for the whole game)
++		if VmapForgetV70.on():   # V70 VMAPFORGET (CRV-05): a player who left loses the VMAP row and its "peer|index" send rows too (off: kept for the whole game)
+ 			mapped.erase(pid)
++			VmapForgetV70.forget_rows(sent_last, corr_due, pid)
+ 	var at: Vector3 = r.body.global_position if r != null and is_instance_valid(r.body) else Vector3.ZERO
+ 	for k in riders.keys():
+ 		if int(riders[k].peer) == pid:
+diff --git a/fps/v70/vmapforget/vmapforget.gd b/fps/v70/vmapforget/vmapforget.gd
+index b3e45051..2686ab1d 100644
+--- a/fps/v70/vmapforget/vmapforget.gd
++++ b/fps/v70/vmapforget/vmapforget.gd
+@@ -5,7 +5,7 @@
+ # PLAY_SAFE: REACH_VMAPFORGET_V70=off
+ # job: CRV-05
+ ## V70 VMAPFORGET (vmapforget_v70, CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
+-## The host's VMAP book (vehnet.mapped: peer -> true once the vehicle map went) was never cleared when a player left, so it grew by one row per join for the whole game (CRV-05 Memory: the vehicle send cache keeps peer rows across departures). On: release_peer for a player who LEFT (why "", world._on_peer_left) also forgets that peer's VMAP row; a respawn or reset (why set) keeps it (same player, map already sent).
++## The host's VMAP book (vehnet.mapped: peer -> true once the vehicle map went) was never cleared when a player left, so it grew by one row per join for the whole game (CRV-05 Memory: the vehicle send cache keeps peer rows across departures). On: release_peer for a player who LEFT (why "", world._on_peer_left) also forgets that peer's VMAP row and its "peer|index" rows in the snapshot send books (sent_last, corr_due); a respawn or reset (why set) keeps it (same player, map already sent).
+ ## Default ON in data/v70/vmapforget.json; env REACH_VMAPFORGET_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
+ extends RefCounted
+ 
+@@ -33,3 +33,13 @@ static func on() -> bool:
+ static func reset() -> void:
+ 	_v = -1
+ 	override = -1
++
++
++## vehnet.release_peer (a player who left): drop that peer's "peer|index" rows from the send books (sent_last, corr_due)
++static func forget_rows(sent_last: Dictionary, corr_due: Dictionary, pid: int) -> void:
++	var pre := "%d|" % pid
++	for book in [sent_last, corr_due]:
++		for k in (book as Dictionary).keys():
++			if String(k).begins_with(pre):
++				(book as Dictionary).erase(k)
++				stats.hits = int(stats.hits) + 1
+diff --git a/tests/v70vmapforget/g_vmapforget.gd b/tests/v70vmapforget/g_vmapforget.gd
+index 61696f51..2a41ec5f 100644
+--- a/tests/v70vmapforget/g_vmapforget.gd
++++ b/tests/v70vmapforget/g_vmapforget.gd
+@@ -5,6 +5,7 @@
+ ## VF-LEFT   a player who left (why "") has no VMAP row afterwards
+ ## VF-RESET  a respawn/reset (why set) keeps the row (the map was sent; the same player stays)
+ ## VF-GROW   50 join/leave cycles leave 0 rows (off: 50)
++## VF-ROWS   the same leave drops that peer's "peer|index" rows in sent_last and corr_due, and keeps another peer's (off: kept)
+ ## VF-WIRE   world._on_peer_left still calls release_peer(pid, r, "")
+ ## Exit: PASS 0, FAIL 1, set-up stop 3.
+ extends SceneTree
+@@ -32,6 +33,10 @@ func _run() -> void:
+ 	vn.mapped[7] = true
+ 	vn.release_peer(7, null, "")
+ 	_row("VF-LEFT", not vn.mapped.has(7), "mapped after leave: %s" % str(vn.mapped.keys()))
++	vn.sent_last = {"9|0": [Vector3.ZERO], "9|1": [Vector3.ZERO], "19|0": [Vector3.ZERO]}
++	vn.corr_due = {"9|1": true, "19|1": true}
++	vn.release_peer(9, null, "")
++	_row("VF-ROWS", vn.sent_last.keys() == ["19|0"] and vn.corr_due.keys() == ["19|1"], "after peer 9 left: sent_last %s corr_due %s" % [str(vn.sent_last.keys()), str(vn.corr_due.keys())])
+ 	vn.mapped[8] = true
+ 	vn.release_peer(8, null, "player reset")
+ 	_row("VF-RESET", vn.mapped.has(8), "mapped after reset: %s" % str(vn.mapped.keys()))
+-- 
+2.43.0
+

@@ -1,0 +1,49 @@
+From 77e2ec6cda57ac51ac88d5526da7ab59e8d842bf Mon Sep 17 00:00:00 2001
+From: c <c@x>
+Date: Tue, 15 Dec 2026 01:26:54 +0000
+Subject: [PATCH] CRV-05 G6 review LOWs: preloadfail warm draw at the
+ refused-request site; logkeep keeps the older .prev until the rename lands
+
+---
+ fps/v66/preload/preload.gd |  1 +
+ fps/v70/logkeep/logkeep.gd | 13 +++++++++++--
+ 2 files changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/fps/v66/preload/preload.gd b/fps/v66/preload/preload.gd
+index 083aaa4a..5222063e 100644
+--- a/fps/v66/preload/preload.gd
++++ b/fps/v66/preload/preload.gd
+@@ -190,6 +190,7 @@ func setup(g: Node) -> void:
+ 			if rr != null:
+ 				keep.append(rr)
+ 				stats.loaded = int(stats.loaded) + 1
++				_after_load(String(p4), rr)   # V70 PRELOADFAIL G6 review: a recovered effect still gets its warm draw
+ 			else:
+ 				stats.failed = int(stats.failed) + 1
+ 	_make_stage()
+diff --git a/fps/v70/logkeep/logkeep.gd b/fps/v70/logkeep/logkeep.gd
+index edd506ab..9ec60e0e 100644
+--- a/fps/v70/logkeep/logkeep.gd
++++ b/fps/v70/logkeep/logkeep.gd
+@@ -47,7 +47,16 @@ static func keep(p: String) -> void:
+ 		return
+ 	var a := ProjectSettings.globalize_path(p)
+ 	var b := ProjectSettings.globalize_path(prev_path(p))
+-	if FileAccess.file_exists(prev_path(p)):
+-		DirAccess.remove_absolute(b)
++	var tmp := b + ".old"   # G6 review: the older .prev is only dropped once the new one is in place (a failed rename keeps it)
++	var had_prev := FileAccess.file_exists(prev_path(p))
++	if had_prev:
++		if FileAccess.file_exists(prev_path(p) + ".old"):
++			DirAccess.remove_absolute(tmp)
++		if DirAccess.rename_absolute(b, tmp) != OK:
++			return
+ 	if DirAccess.rename_absolute(a, b) == OK:
+ 		stats.hits = int(stats.hits) + 1
++		if had_prev:
++			DirAccess.remove_absolute(tmp)
++	elif had_prev:
++		DirAccess.rename_absolute(tmp, b)
+-- 
+2.43.0
+

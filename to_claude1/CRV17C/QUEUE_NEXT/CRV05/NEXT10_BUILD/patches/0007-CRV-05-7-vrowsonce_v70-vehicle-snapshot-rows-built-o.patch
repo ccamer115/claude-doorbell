@@ -1,0 +1,308 @@
+From 150884252a03cc4b35d6a78e7c957068e56b1b5e Mon Sep 17 00:00:00 2001
+From: c <c@x>
+Date: Tue, 15 Dec 2026 00:47:23 +0000
+Subject: [PATCH 07/14] CRV-05 #7 vrowsonce_v70: vehicle snapshot rows built
+ once per tick for all joiners
+
+---
+ data/v70/swreg.json               |  12 ++++
+ data/v70/vrowsonce.json           |   6 ++
+ fps/v67/vehnet/vehnet.gd          |  30 +++++---
+ fps/v70/vrowsonce/vrowsonce.gd    |  53 ++++++++++++++
+ tests/v70vrowsonce/g_vrowsonce.gd | 113 ++++++++++++++++++++++++++++++
+ 5 files changed, 205 insertions(+), 9 deletions(-)
+ create mode 100644 data/v70/vrowsonce.json
+ create mode 100644 fps/v70/vrowsonce/vrowsonce.gd
+ create mode 100644 tests/v70vrowsonce/g_vrowsonce.gd
+
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c9872789..2df43493 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9455,6 +9455,18 @@
+     "data/v70/survctl.json"
+    ],
+    "note": "gauge tests/v70survctl/g_survctl.gd (red: REACH_SURVCTL_V70=off)"
++  },
++  "vrowsonce_v70": {
++   "owner": "Claude2 (CRV-05 NEXT10 thread)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70vrowsonce/g_vrowsonce.gd",
++   "red": "tests/v70vrowsonce/g_vrowsonce.gd:3 | ##   REACH_VROWSONCE_V70=off godot ... -s res://tests/v70vrowsonce/g_vrowsonce.gd   (red: VR-ONCE FAIL, exit 1)",
++   "expires": 73,
++   "files": [
++    "data/v70/vrowsonce.json"
++   ],
++   "note": "gauge tests/v70vrowsonce/g_vrowsonce.gd (red: REACH_VROWSONCE_V70=off)"
+   }
+  },
+  "controls": {
+diff --git a/data/v70/vrowsonce.json b/data/v70/vrowsonce.json
+new file mode 100644
+index 00000000..65d29192
+--- /dev/null
++++ b/data/v70/vrowsonce.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 VROWSONCE (CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). The host built every vehicle row again for each joiner: for 7 joiners, each snapshot tick read each vehicle's pose, hidden bit, velocity (with two load() lookups) and seat flags 7 times (CRV-05 Built for the full game: vehnet.gd:399/472 'The host maps a fleet to each peer and traverses it again on each send'). On: one pass per snapshot tick builds the shared part of each row (pose, rotation, hidden bit, velocity, occupied/remote/wreck flags) and each joiner's send reads it; the per-joiner parts (own vehicle skipped, correction flag and re-anchor, unchanged-row skip) stay per joiner. Rows are the same as off (gauge compares them). Reader fps/v70/vrowsonce/vrowsonce.gd. DEFAULT ON. PLAY_SAFE: set REACH_VROWSONCE_V70=off. Gauge tests/v70vrowsonce/g_vrowsonce.gd (red: env REACH_VROWSONCE_V70=off). Fiction: a video game.",
++ "flags": {
++  "vrowsonce_v70": true
++ }
++}
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index 6d23b598..646d4bac 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -27,6 +27,7 @@ const NetCapV70 := preload("res://fps/v70/netcap/netcap.gd")   # MON_2 NETCAP
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
+ const DriveWallV70 := preload("res://fps/v70/drivewall/drivewall.gd")   ## CRV17C E1
+ const VmapForgetV70 := preload("res://fps/v70/vmapforget/vmapforget.gd")   ## CRV-05 NEXT10 #4
++const VRowsOnceV70 := preload("res://fps/v70/vrowsonce/vrowsonce.gd")   ## CRV-05 NEXT10 #7
+ 
+ const T_VMAP := 28
+ const T_VSNAP := 29
+@@ -66,6 +67,7 @@ var list: Array = []                  ## the vehicle table (both machines build
+ var tick_n := 0
+ # host
+ var mapped: Dictionary = {}           ## peer -> true once VMAP went
++var _rowc: Dictionary = {}             ## V70 VROWSONCE: vehicle index -> shared row part, only during one snapshot tick
+ var sent_last: Dictionary = {}        ## "peer|index" -> [pos, quat, ms]
+ var seats: Dictionary = {}            ## index -> {peer, role}
+ var riders: Dictionary = {}           ## LAN15: "index|peer" -> {i, peer, role}: joiners in a craft's door / passenger seats (the host or another joiner may fly it)
+@@ -465,11 +467,22 @@ func _host_tick(_dt: float) -> void:
+ 	# snapshots
+ 	var every := maxi(1, int(round(float(Engine.physics_ticks_per_second) / float(val("snap_hz", 20)))))
+ 	if tick_n % every == 0 and control != "nosnap":
++		_rowc = VRowsOnceV70.build(self)   # V70 VROWSONCE (CRV-05): the shared part of each row, once per snapshot tick (off: {} = built per joiner)
+ 		for pid in w.remotes:
+ 			_send_snap(int(pid))
++		_rowc = {}
+ 
+ 
+ func _send_snap(pid: int) -> void:
++	var rows := _snap_rows(pid)
++	if rows.is_empty():
++		return
++	for dg in load("res://fps/v70/vsnapchunk/vsnapchunk.gd").pack(rows, T_VSNAP, now_ms(), _put_state):   # V70 VSNAPCHUNK (vsnapchunk_v70, Q29): whole VSNAPs of <= 1,200 B each (off: one datagram, first 255 rows, as before)
++		session.send(pid, dg, 1, false)
++
++
++## the rows of one joiner's VSNAP (V70 VROWSONCE split this out of _send_snap so a gauge can compare rows; the body is the old loop)
++func _snap_rows(pid: int) -> Array:
+ 	var rows := []
+ 	var keep := int(float(val("keepalive_s", 1.0)) * 1000.0)
+ 	for i in list.size():
+@@ -480,9 +493,10 @@ func _send_snap(pid: int) -> void:
+ 		var corr := corr_due.has(key)
+ 		if drive.has(i) and int(drive[i].peer) == pid and not corr:
+ 			continue            # the joiner's own vehicle: it is the one who knows where it is
+-		var pos: Vector3 = (v as Node3D).global_position
+-		var q: Quaternion = (v as Node3D).global_basis.get_rotation_quaternion()
+-		var hb: int = load("res://fps/v68/survnet/survnet.gd").flag_bits(v)   # V68 SURVNET: the hidden bit (0 when off)
++		var rc = _rowc.get(i)   # V70 VROWSONCE: [pos, quat, hidden bit, velocity, flags] built once this tick (off: null, read here as before)
++		var pos: Vector3 = rc[0] if rc != null else (v as Node3D).global_position
++		var q: Quaternion = rc[1] if rc != null else (v as Node3D).global_basis.get_rotation_quaternion()
++		var hb: int = int(rc[2]) if rc != null else load("res://fps/v68/survnet/survnet.gd").flag_bits(v)   # V68 SURVNET: the hidden bit (0 when off)
+ 		var last = sent_last.get(key)
+ 		if last != null and not corr and now_ms() - int(last[2]) < keep and pos.distance_to(last[0]) < 0.01 and q.angle_to(last[1]) < 0.002 and int(last[3]) == hb:
+ 			continue
+@@ -497,13 +511,11 @@ func _send_snap(pid: int) -> void:
+ 			drive[i].last_ok_ms = now_ms()
+ 			drive[i].erase("last_ok_seq")   # CRV17C FF1 follow-up (driveseq_v70): a host re-anchor: the next gap is the receive gap
+ 			drive[i].corr_until_ms = now_ms() + _corr_window_ms(pid)
+-		var flags := (F_OCC if v.get("occupied") == true and (seats.has(i) or not _local_rider(v)) else 0) | (F_REMOTE if seats.has(i) else 0) | (F_WRECK if v.get("vd_wreck") == true else 0) | (F_CORR if corr else 0) | hb
+-		rows.append([i, flags, pos, q, load("res://fps/v68/survnet/survnet.gd").vel_of(self, i, v)])   # V68 SURVNET: a posed craft's velocity from its track (off: linear_velocity or zero, as before)
++		var base: int = int(rc[4]) if rc != null else (F_OCC if v.get("occupied") == true and (seats.has(i) or not _local_rider(v)) else 0) | (F_REMOTE if seats.has(i) else 0) | (F_WRECK if v.get("vd_wreck") == true else 0)
++		var flags := base | (F_CORR if corr else 0) | hb
++		rows.append([i, flags, pos, q, rc[3] if rc != null else load("res://fps/v68/survnet/survnet.gd").vel_of(self, i, v)])   # V68 SURVNET: a posed craft's velocity from its track (off: linear_velocity or zero, as before)
+ 		corr_due.erase(key)
+-	if rows.is_empty():
+-		return
+-	for dg in load("res://fps/v70/vsnapchunk/vsnapchunk.gd").pack(rows, T_VSNAP, now_ms(), _put_state):   # V70 VSNAPCHUNK (vsnapchunk_v70, Q29): whole VSNAPs of <= 1,200 B each (off: one datagram, first 255 rows, as before)
+-		session.send(pid, dg, 1, false)
++	return rows
+ 
+ 
+ ## lan_11b (G-PAD red, 13 Dec): a pad vehicle this joiner just bought is seated by the buy itself (the host's own buy seats its player the same way,
+diff --git a/fps/v70/vrowsonce/vrowsonce.gd b/fps/v70/vrowsonce/vrowsonce.gd
+new file mode 100644
+index 00000000..4d37994f
+--- /dev/null
++++ b/fps/v70/vrowsonce/vrowsonce.gd
+@@ -0,0 +1,53 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 VROWSONCE (vrowsonce_v70, CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++# switch: vrowsonce_v70 = ON (data/v70/vrowsonce.json)
++# test: tests/v70vrowsonce
++# PLAY_SAFE: REACH_VROWSONCE_V70=off
++# job: CRV-05
++## V70 VROWSONCE (vrowsonce_v70, CRV-05 NEXT10, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## The host built every vehicle row again for each joiner: for 7 joiners, each snapshot tick read each vehicle's pose, hidden bit, velocity (with two load() lookups) and seat flags 7 times (CRV-05 Built for the full game: vehnet.gd:399/472 'The host maps a fleet to each peer and traverses it again on each send'). On: one pass per snapshot tick builds the shared part of each row (pose, rotation, hidden bit, velocity, occupied/remote/wreck flags) and each joiner's send reads it; the per-joiner parts (own vehicle skipped, correction flag and re-anchor, unchanged-row skip) stay per joiner. Rows are the same as off (gauge compares them).
++## Default ON in data/v70/vrowsonce.json; env REACH_VROWSONCE_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old code.
++extends RefCounted
++
++const PATH := "res://data/v70/vrowsonce.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var stats := {"hits": 0}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		var env := OS.get_environment("REACH_VROWSONCE_V70").strip_edges().to_lower()
++		if env in ["on", "1", "true"]:
++			_v = 1
++		elif env in ["off", "0", "false"]:
++			_v = 0
++		else:
++			var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++			_v = 1 if d is Dictionary and bool((d.get("flags", {}) as Dictionary).get("vrowsonce_v70", false)) else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## vehnet._host_tick, before the per-joiner snapshot sends: the shared part of every row, by vehicle index (empty when off).
++## [pos, quat, hidden bit, velocity, occupied|remote|wreck flags]; the caller clears it after the sends.
++static func build(vn) -> Dictionary:
++	if not on():
++		return {}
++	var sn = load("res://fps/v68/survnet/survnet.gd")
++	var out := {}
++	for i in vn.list.size():
++		var v = vn.list[i]
++		if not is_instance_valid(v):
++			continue
++		var hb: int = sn.flag_bits(v)
++		var fl: int = (vn.F_OCC if v.get("occupied") == true and (vn.seats.has(i) or not vn._local_rider(v)) else 0) | (vn.F_REMOTE if vn.seats.has(i) else 0) | (vn.F_WRECK if v.get("vd_wreck") == true else 0)
++		out[i] = [(v as Node3D).global_position, (v as Node3D).global_basis.get_rotation_quaternion(), hb, sn.vel_of(vn, i, v), fl]
++	stats.hits = int(stats.hits) + 1
++	return out
+diff --git a/tests/v70vrowsonce/g_vrowsonce.gd b/tests/v70vrowsonce/g_vrowsonce.gd
+new file mode 100644
+index 00000000..7da663d4
+--- /dev/null
++++ b/tests/v70vrowsonce/g_vrowsonce.gd
+@@ -0,0 +1,113 @@
++## V70 VROWSONCE gauge (vrowsonce_v70, CRV-05 NEXT10 #7, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++##   godot --headless --path <tree> -s res://tests/v70vrowsonce/g_vrowsonce.gd                    (ON: every row PASS, exit 0)
++##   REACH_VROWSONCE_V70=off godot ... -s res://tests/v70vrowsonce/g_vrowsonce.gd   (red: VR-ONCE FAIL, exit 1)
++## Real code: vehnet.gd _snap_rows (the body of _send_snap) on a host vehnet with 40 vehicles in the tree (some rigid, some posed with a track,
++## one hidden, one wreck, one remote-seated, one driven by joiner 101 with a correction due to joiner 102) and 7 joiners, rows built with
++## vrowsonce.build (what _host_tick does) vs without (the old per-joiner reads).
++## VR-SAME  every joiner's rows are identical with and without the once-per-tick cache (pose, rotation, flags incl. hidden/corr, velocity)
++## VR-ONCE  a counting vehicle's "occupied" is read once per snapshot tick for 7 joiners (off: 7 times)
++## VR-COST  host time for 200 snapshot ticks x 7 joiners x 40 vehicles, cache vs no cache (printed; cloud number, PC row owed)
++## Exit: PASS 0, FAIL 1, set-up stop 3.
++extends SceneTree
++
++const VN := preload("res://fps/v67/vehnet/vehnet.gd")
++const VR := preload("res://fps/v70/vrowsonce/vrowsonce.gd")
++const PEERS := [101, 102, 103, 104, 105, 106, 107]
++var fails: Array = []
++var vn
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _row(n: String, ok: bool, d: String) -> void:
++	print("VROWSONCE ROW %s %s %s" % [n, "PASS" if ok else "FAIL", d])
++	if not ok:
++		fails.append(n)
++
++
++func _counter() -> Node3D:
++	var gs := GDScript.new()
++	gs.source_code = "extends Node3D\nvar reads := 0\nvar occupied: bool:\n\tget:\n\t\treads += 1\n\t\treturn true\n"
++	gs.reload()
++	var n := Node3D.new()
++	n.set_script(gs)
++	return n
++
++
++func _setup() -> void:
++	vn = VN.new()
++	root.add_child(vn)
++	vn.game = Node.new()
++	root.add_child(vn.game)
++	for i in 40:
++		var v: Node3D
++		if i == 0:
++			v = _counter()
++		elif i % 3 == 0:
++			v = RigidBody3D.new()
++			(v as RigidBody3D).freeze = true
++		else:
++			v = Node3D.new()
++		root.add_child(v)
++		v.global_position = Vector3(i * 7.0, 1.0 + i, -i * 3.0)
++		v.rotation = Vector3(0.0, i * 0.3, 0.05 * i)
++		if i == 4:
++			v.visible = false
++		if i == 6:
++			v.set("vd_wreck", true)
++		vn.list.append(v)
++		vn.hist[i] = [[1000, v.global_position - Vector3(1, 0, 0)], [1050, v.global_position - Vector3(0.5, 0, 0)], [1100, v.global_position]]
++	vn.seats[3] = {"peer": 101, "role": "gunner"}
++	vn.drive[5] = {"peer": 101}
++	vn.drive[7] = {"peer": 102}
++
++
++func _rows_all(cache: bool) -> Array:
++	vn.sent_last = {}
++	vn.corr_due = {"102|7": true}
++	vn._rowc = VR.build(vn) if cache else {}
++	var out: Array = []
++	for pid in PEERS:
++		out.append(vn._snap_rows(pid))
++	vn._rowc = {}
++	return out
++
++
++func _run() -> void:
++	_setup()
++	await process_frame
++	VR.override = 1
++	var a := _rows_all(true)
++	VR.override = 0
++	var b := _rows_all(false)
++	VR.override = -1
++	var same := str(a) == str(b)
++	var n_rows := 0
++	for r in a:
++		n_rows += (r as Array).size()
++	_row("VR-SAME", same and n_rows > 0, "rows for 7 joiners: %d, cache == no cache: %s" % [n_rows, str(same)])
++	var c = vn.list[0]
++	c.reads = 0
++	vn.sent_last = {}
++	vn._rowc = VR.build(vn)
++	for pid in PEERS:
++		vn._snap_rows(pid)
++	vn._rowc = {}
++	_row("VR-ONCE", int(c.reads) == 1, "'occupied' reads for one tick, 7 joiners: %d (old code: 7)" % int(c.reads))
++	var t := {}
++	for mode in [1, 0]:
++		VR.override = mode
++		var t0 := Time.get_ticks_usec()
++		for k in 200:
++			vn.sent_last = {}
++			vn._rowc = VR.build(vn)
++			for pid in PEERS:
++				vn._snap_rows(pid)
++			vn._rowc = {}
++		t[mode] = Time.get_ticks_usec() - t0
++	VR.override = -1
++	print("VROWSONCE ROW VR-COST INFO 200 ticks x 7 joiners x 40 vehicles: cache %.1f ms, no cache %.1f ms (%.1f us vs %.1f us a tick; cloud, PC row owed)" % [t[1] / 1000.0, t[0] / 1000.0, t[1] / 200.0, t[0] / 200.0])
++	print("VROWSONCE %s (%d fails)" % ["PASS" if fails.is_empty() else "FAIL", fails.size()])
++	quit(0 if fails.is_empty() else 1)
+-- 
+2.43.0
+

@@ -17,3 +17,6 @@ CRV17C/QUEUE_NEXT/F7_MORNING_PACK/MORNING_PACK_2026-12-15.md
 Every count and path was checked against its source file at 00:15Z. v6 is described as "being finished" because its sha was not cut yet. Update the line when the stack thread rings.
 ## Questions / blockers
 None.
+
+## Refresh G7 (refill 17), 01:25Z 15 Dec
+Added CRV-05 risks 1-6, 8-10 + NEXT10 (8 fixes + 2 OK deletes), Costa 01:02Z/01:03Z answers (C20 cap row, deletes, poolclamp 10, wavemix next), 95 PC rows, held wavebudget (A/B/C) and squadreturn (28 Dec). v7 sha pending.

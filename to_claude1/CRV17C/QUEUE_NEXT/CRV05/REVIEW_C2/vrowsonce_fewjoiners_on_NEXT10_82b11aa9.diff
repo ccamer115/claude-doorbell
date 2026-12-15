@@ -1,0 +1,34 @@
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index df71c850..b67911c0 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -468,7 +468,7 @@ func _host_tick(_dt: float) -> void:
+ 	# snapshots
+ 	var every := maxi(1, int(round(float(Engine.physics_ticks_per_second) / float(val("snap_hz", 20)))))
+ 	if tick_n % every == 0 and control != "nosnap":
+-		_rowc = VRowsOnceV70.build(self)   # V70 VROWSONCE (CRV-05): the shared part of each row, once per snapshot tick (off: {} = built per joiner)
++		_rowc = VRowsOnceV70.build(self) if w.remotes.size() >= 2 else {}   # V70 VROWSONCE (CRV-05): the shared part of each row, once per snapshot tick (off: {} = built per joiner); G6 review: only with 2+ joiners (0 or 1 joiner: the shared build costs more than it saves, cloud 172 / +54 us a tick)
+ 		for pid in w.remotes:
+ 			_send_snap(int(pid))
+ 		_rowc = {}
+diff --git a/tests/v70vrowsonce/g_vrowsonce.gd b/tests/v70vrowsonce/g_vrowsonce.gd
+index 7da663d4..3e18c111 100644
+--- a/tests/v70vrowsonce/g_vrowsonce.gd
++++ b/tests/v70vrowsonce/g_vrowsonce.gd
+@@ -6,6 +6,7 @@
+ ## vrowsonce.build (what _host_tick does) vs without (the old per-joiner reads).
+ ## VR-SAME  every joiner's rows are identical with and without the once-per-tick cache (pose, rotation, flags incl. hidden/corr, velocity)
+ ## VR-ONCE  a counting vehicle's "occupied" is read once per snapshot tick for 7 joiners (off: 7 times)
++## VR-WIRE  vehnet._host_tick builds the cache only with 2+ joiners (G6 review: 0 or 1 joiner, the build cost more than it saved)
+ ## VR-COST  host time for 200 snapshot ticks x 7 joiners x 40 vehicles, cache vs no cache (printed; cloud number, PC row owed)
+ ## Exit: PASS 0, FAIL 1, set-up stop 3.
+ extends SceneTree
+@@ -96,6 +97,8 @@ func _run() -> void:
+ 		vn._snap_rows(pid)
+ 	vn._rowc = {}
+ 	_row("VR-ONCE", int(c.reads) == 1, "'occupied' reads for one tick, 7 joiners: %d (old code: 7)" % int(c.reads))
++	var vsrc := FileAccess.get_file_as_string("res://fps/v67/vehnet/vehnet.gd")
++	_row("VR-WIRE", vsrc.contains("_rowc = VRowsOnceV70.build(self) if w.remotes.size() >= 2 else {}"), "vehnet snapshot tick builds the shared rows only for 2+ joiners")
+ 	var t := {}
+ 	for mode in [1, 0]:
+ 		VR.override = mode

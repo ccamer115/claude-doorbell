@@ -1,0 +1,269 @@
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 6b9857fe..3bec0e29 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -8014,6 +8014,15 @@
+     "data/v66/vehsweep.json"
+    ]
+   },
++  "vehxtick_v70": {
++   "owner": "Claude2 (CRV-05 Determinism: host vehicle extrapolation in ticks, 15 Dec)",
++   "born": 70,
++   "default": true,
++   "expires": 73,
++   "files": [
++    "data/v70/vehxtick.json"
++   ]
++  },
+   "vfx2_v65": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 65,
+diff --git a/data/v70/vehxtick.json b/data/v70/vehxtick.json
+new file mode 100644
+index 00000000..9d8fa582
+--- /dev/null
++++ b/data/v70/vehxtick.json
+@@ -0,0 +1,6 @@
++{
++  "_comment": "V70 VEHXTICK (CRV-05 Determinism, 15 Dec 2026). Read only by fps/v70/vehxtick/vehxtick.gd. vehxtick_v70 on: the host extrapolates a joiner-driven vehicle by the host physics ticks since its state arrived, not wall-clock ms, so host frame timing no longer moves the authoritative copy. Env REACH_VEHXTICK_V70=on|off overrides. Fiction: a video game.",
++  "flags": {
++    "vehxtick_v70": true
++  }
++}
+diff --git a/fps/v67/vehnet/vehnet.gd b/fps/v67/vehnet/vehnet.gd
+index 6c664fd9..d174519a 100644
+--- a/fps/v67/vehnet/vehnet.gd
++++ b/fps/v67/vehnet/vehnet.gd
+@@ -25,6 +25,7 @@ extends Node
+ 
+ const NetCapV70 := preload("res://fps/v70/netcap/netcap.gd")   # MON_2 NETCAP
+ const SafeBuf := preload("res://fps/v67/net/safe_buf.gd")
++const VehXTickV70 := preload("res://fps/v70/vehxtick/vehxtick.gd")   # V70 VEHXTICK (vehxtick_v70, CRV-05 Determinism)
+ const DriveWallV70 := preload("res://fps/v70/drivewall/drivewall.gd")   ## CRV17C E1
+ 
+ const T_VMAP := 28
+@@ -407,17 +408,7 @@ func _host_tick(_dt: float) -> void:
+ 				b.put_utf8_string(load("res://fps/v68/survnet/survnet.gd").vkey(self, v))   # V68 SURVNET: keyed rows (off: the row id, as before)
+ 			session.send(int(pid), b.data_array, 0, true)
+ 	_prune_seats(w)
+-	# joiner-driven vehicles: the joiner's newest state (a little ahead by its speed, at most extrap_ms)
+-	for i in drive.keys():
+-		var d: Dictionary = drive[i]
+-		if i >= list.size() or not is_instance_valid(list[i]):
+-			continue
+-		var v: Node3D = list[i]
+-		if load("res://fps/v66/crash/airdmg.gd").state(v) != "ok":
+-			continue   # host crash motion until the crash manager releases the crew
+-		var age: float = clampf(float(now_ms() - int(d.rx_ms)) / 1000.0, 0.0, float(val("extrap_ms", 200)) / 1000.0)
+-		v.global_transform = Transform3D(Basis(d.rot as Quaternion), (d.pos as Vector3) + (d.vel as Vector3) * age)
+-		_set_motion(v, d.vel)
++	_drive_extrap()
+ 	# joiners' bodies ride in their seats (hidden; the world ticked them already this tick)
+ 	for i in seats:
+ 		var st: Dictionary = seats[i]
+@@ -466,6 +457,20 @@ func _host_tick(_dt: float) -> void:
+ 			_send_snap(int(pid))
+ 
+ 
++## joiner-driven vehicles: the joiner's newest state (a little ahead by its speed, at most extrap_ms). V70 VEHXTICK: the age in host ticks
++func _drive_extrap() -> void:
++	for i in drive.keys():
++		var d: Dictionary = drive[i]
++		if i >= list.size() or not is_instance_valid(list[i]):
++			continue
++		var v: Node3D = list[i]
++		if load("res://fps/v66/crash/airdmg.gd").state(v) != "ok":
++			continue   # host crash motion until the crash manager releases the crew
++		var age: float = VehXTickV70.age(d, now_ms(), float(val("extrap_ms", 200)) / 1000.0)   # V70 VEHXTICK (off: wall ms since arrival, as before)
++		v.global_transform = Transform3D(Basis(d.rot as Quaternion), (d.pos as Vector3) + (d.vel as Vector3) * age)
++		_set_motion(v, d.vel)
++
++
+ func _send_snap(pid: int) -> void:
+ 	var rows := []
+ 	var keep := int(float(val("keepalive_s", 1.0)) * 1000.0)
+@@ -490,6 +495,7 @@ func _send_snap(pid: int) -> void:
+ 			drive[i].vel = Vector3.ZERO
+ 			drive[i].spin = Vector3.ZERO
+ 			drive[i].rx_ms = now_ms()
++			VehXTickV70.stamp(drive[i])   # V70 VEHXTICK: the arrival tick too
+ 			drive[i].last_ok_pos = pos
+ 			drive[i].last_ok_ms = now_ms()
+ 			drive[i].erase("last_ok_seq")   # CRV17C FF1 follow-up (driveseq_v70): a host re-anchor: the next gap is the receive gap
+@@ -570,6 +576,7 @@ func _host_seat(from: int, b: StreamPeerBuffer) -> void:
+ 		if role == "driver":
+ 			var p0: Vector3 = (v as Node3D).global_position
+ 			drive[i] = {"peer": from, "pos": p0, "rot": (v as Node3D).global_basis.get_rotation_quaternion(), "vel": Vector3.ZERO, "spin": Vector3.ZERO, "rx_ms": now_ms(), "seq": 0, "last_ok_pos": p0, "last_ok_ms": now_ms(), "corr_until_ms": 0}
++			VehXTickV70.stamp(drive[i])   # V70 VEHXTICK: the arrival tick too
+ 			_kinematic(v, true)
+ 	print("VEHNET host: %s's seat claim on %s (%s): %s" % [String(r.name) if r != null else "?", _rid(v) if v != null else "?", role, "yes" if ok else "no (%s)" % why])
+ 	var a := StreamPeerBuffer.new()
+@@ -953,6 +960,7 @@ func _host_drive(from: int, b: StreamPeerBuffer) -> void:
+ 		d.vel = Vector3.ZERO
+ 		d.spin = Vector3.ZERO
+ 		d.rx_ms = now
++		VehXTickV70.stamp(d)   # V70 VEHXTICK: the arrival tick too
+ 		d.last_ok_pos = auth
+ 		d.last_ok_ms = now
+ 		load("res://fps/v70/driveseq/driveseq.gd").anchor(d, seq)
+@@ -968,6 +976,7 @@ func _host_drive(from: int, b: StreamPeerBuffer) -> void:
+ 	d.vel = stt[2]
+ 	d.spin = spin
+ 	d.rx_ms = now
++	VehXTickV70.stamp(d)   # V70 VEHXTICK: the arrival tick too
+ 	d.last_ok_pos = stt[0]
+ 	d.last_ok_ms = now
+ 	load("res://fps/v70/driveseq/driveseq.gd").anchor(d, seq)   # CRV17C FF1 follow-up (driveseq_v70)
+diff --git a/fps/v70/vehxtick/vehxtick.gd b/fps/v70/vehxtick/vehxtick.gd
+new file mode 100644
+index 00000000..a744c71a
+--- /dev/null
++++ b/fps/v70/vehxtick/vehxtick.gd
+@@ -0,0 +1,40 @@
++## V70 VEHXTICK (vehxtick_v70, CRV-05 Determinism "extrapolation uses time since arrival", vehnet.gd:418, 15 Dec 2026).
++## The host places each joiner-driven vehicle at the joiner's newest state pushed ahead by its speed for the time since that state arrived.
++## That time was wall-clock milliseconds, so the same packets on the same host ticks put the vehicle in a different place when the host's
++## frames ran early, late or hitched (the authoritative copy every other machine sees, and what hits test against). On: the age is counted in
++## host physics ticks since the state arrived (Engine physics frames / ticks per second), capped by the same extrap_ms; the wall stamp is kept
++## for everything else (refusal windows, keepalive). Data: data/v70/vehxtick.json. Env REACH_VEHXTICK_V70=on|off (off = wall clock, as before).
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/vehxtick.json"
++static var _v = null
++
++
++static func on() -> bool:
++	if _v != null:
++		return bool(_v)
++	var env := OS.get_environment("REACH_VEHXTICK_V70").to_lower()
++	if env == "on" or env == "off":
++		_v = env == "on"
++		return bool(_v)
++	var on_v := false
++	var f := FileAccess.open(PATH, FileAccess.READ)
++	if f != null:
++		var doc = JSON.parse_string(f.get_as_text())
++		if doc is Dictionary:
++			on_v = bool(((doc as Dictionary).get("flags", {}) as Dictionary).get("vehxtick_v70", false))
++	_v = on_v
++	return on_v
++
++
++## at every place the host stamps a drive state's arrival (rx_ms): the physics frame it arrived on too
++static func stamp(d: Dictionary) -> void:
++	d["rx_tick"] = Engine.get_physics_frames()
++
++
++## seconds to push the state ahead by: host ticks since arrival (on) or wall ms since arrival (off), capped at cap_s
++static func age(d: Dictionary, now_ms: int, cap_s: float) -> float:
++	if on() and d.has("rx_tick"):
++		return clampf(float(Engine.get_physics_frames() - int(d.rx_tick)) / float(Engine.physics_ticks_per_second), 0.0, cap_s)
++	return clampf(float(now_ms - int(d.rx_ms)) / 1000.0, 0.0, cap_s)
+diff --git a/fps/v70/vehxtick/vehxtick.gd.uid b/fps/v70/vehxtick/vehxtick.gd.uid
+new file mode 100644
+index 00000000..e7d99986
+--- /dev/null
++++ b/fps/v70/vehxtick/vehxtick.gd.uid
+@@ -0,0 +1 @@
++uid://bveu70qcik2iv
+diff --git a/tests/v70vehxtick/fake_vehnet.gd b/tests/v70vehxtick/fake_vehnet.gd
+new file mode 100644
+index 00000000..5e450dee
+--- /dev/null
++++ b/tests/v70vehxtick/fake_vehnet.gd
+@@ -0,0 +1,7 @@
++## V70 VEHXTICK gauge: the REAL vehnet.gd with only its wall clock replaced (now_ms reads the gauge's fake wall time). Test code only. Fiction: a video game.
++extends "res://fps/v67/vehnet/vehnet.gd"
++var fake_ms := 0
++
++
++func now_ms() -> int:
++	return fake_ms
+diff --git a/tests/v70vehxtick/fake_vehnet.gd.uid b/tests/v70vehxtick/fake_vehnet.gd.uid
+new file mode 100644
+index 00000000..6a1d65e3
+--- /dev/null
++++ b/tests/v70vehxtick/fake_vehnet.gd.uid
+@@ -0,0 +1 @@
++uid://h32ykfum8868
+diff --git a/tests/v70vehxtick/vx_gauge.gd b/tests/v70vehxtick/vx_gauge.gd
+new file mode 100644
+index 00000000..07986673
+--- /dev/null
++++ b/tests/v70vehxtick/vx_gauge.gd
+@@ -0,0 +1,67 @@
++extends SceneTree
++## V70 VEHXTICK gauge (vehxtick_v70, CRV-05 Determinism: the host extrapolated joiner-driven vehicles by wall time since arrival, vehnet.gd:418).
++## The REAL vehnet.gd host path (_drive_extrap, the stamps of a drive state's arrival) on one Node3D vehicle; only now_ms() is faked. A drive state
++## (moving 20 m/s) arrives every 3rd physics tick for 180 ticks; the host extrapolates every tick. Two arms with the SAME arrivals on the SAME
++## ticks: A host frames on time (16.67 ms each), B the same frames with wall-clock jitter (+-6 ms) and a 120 ms hitch every second.
++## Row VEHXTICK: the vehicle's position on every tick must be identical in A and B (and it must move: the extrapolation really ran).
++## red: REACH_VEHXTICK_V70=off (wall-clock age, the old code): must FAIL.   godot --headless --fixed-fps 60 --path . --script res://tests/v70vehxtick/vx_gauge.gd
++const FakeVN := preload("res://tests/v70vehxtick/fake_vehnet.gd")
++const VX := preload("res://fps/v70/vehxtick/vehxtick.gd")
++const TICKS := 180
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _arm(jitter: bool) -> Array:
++	var vn = FakeVN.new()
++	var car := Node3D.new()
++	root.add_child(car)
++	vn.list = [car]
++	var rng := RandomNumberGenerator.new()
++	rng.seed = 7
++	var wall := 0.0
++	var out: Array = []
++	var seq := 0
++	for i in TICKS:
++		await physics_frame
++		wall += 1000.0 / 60.0
++		if jitter:
++			wall += rng.randf_range(-6.0, 6.0)
++			if i % 60 == 59:
++				wall += 120.0
++		vn.fake_ms = int(wall)
++		if i % 3 == 0:   # a drive state arrives (the joiner sends at 20 Hz): stamped like the host's receive handler does
++			seq += 1
++			var d: Dictionary = vn.drive.get(0, {"peer": 2})
++			d.pos = Vector3(20.0 * float(seq) / 20.0, 0, 0)
++			d.rot = Quaternion.IDENTITY
++			d.vel = Vector3(20.0, 0, 0)
++			d.seq = seq
++			d.rx_ms = vn.now_ms()
++			VX.stamp(d)
++			vn.drive[0] = d
++		vn._drive_extrap()
++		out.append(car.global_position.x)
++	car.queue_free()
++	vn.free()
++	return out
++
++
++func _run() -> void:
++	print("VEHXTICK gauge: switch reads %s (env REACH_VEHXTICK_V70='%s')" % ["ON" if VX.on() else "OFF", OS.get_environment("REACH_VEHXTICK_V70")])
++	var a: Array = await _arm(false)
++	var b: Array = await _arm(true)
++	var first := -1
++	var worst := 0.0
++	for i in TICKS:
++		var dd: float = absf(float(a[i]) - float(b[i]))
++		worst = maxf(worst, dd)
++		if first < 0 and dd > 0.0:
++			first = i
++	var moved: bool = float(a[TICKS - 1]) > 50.0
++	var ok := first < 0 and moved
++	print("VEHXTICK %s: %d host ticks, on-time vs jittered+hitched host frames: first different tick %d, worst %.3f m, end x %.2f / %.2f m" % [
++		"PASS" if ok else "FAIL", TICKS, first, worst, float(a[TICKS - 1]), float(b[TICKS - 1])])
++	quit(0 if ok else 1)
+diff --git a/tests/v70vehxtick/vx_gauge.gd.uid b/tests/v70vehxtick/vx_gauge.gd.uid
+new file mode 100644
+index 00000000..8c45c2cb
+--- /dev/null
++++ b/tests/v70vehxtick/vx_gauge.gd.uid
+@@ -0,0 +1 @@
++uid://cf3b34dojcv5d

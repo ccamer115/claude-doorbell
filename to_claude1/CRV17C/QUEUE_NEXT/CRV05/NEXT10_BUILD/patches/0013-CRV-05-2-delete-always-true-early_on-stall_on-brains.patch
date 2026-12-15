@@ -1,0 +1,150 @@
+From aaab13522d0f796fdff760366c499d914df63b21 Mon Sep 17 00:00:00 2001
+From: c <c@x>
+Date: Tue, 15 Dec 2026 01:16:08 +0000
+Subject: [PATCH 13/14] CRV-05 #2 delete: always-true early_on/stall_on/brains
+ on() (Costa OK 01:02Z)
+
+---
+ fps/v66/brains/brains.gd      |  4 ----
+ fps/v67/net/session.gd        | 33 +++++++++++----------------------
+ tests/v67net_core/net_core.gd |  2 +-
+ tests/v69lan/early_pair.gd    |  2 +-
+ tests/v69lan/six_hold.gd      |  2 +-
+ 5 files changed, 14 insertions(+), 29 deletions(-)
+
+diff --git a/fps/v66/brains/brains.gd b/fps/v66/brains/brains.gd
+index 76cf1448..1b49162d 100644
+--- a/fps/v66/brains/brains.gd
++++ b/fps/v66/brains/brains.gd
+@@ -50,10 +50,6 @@ static func value(key: String, default_value):
+ 	return (_read().get("values", {}) as Dictionary).get(key, default_value)
+ 
+ 
+-static func on() -> bool:
+-	return true
+-
+-
+ ## squaddecide_v66 (needs squadbrain_v66 and soldierstore_v66): the squad brain picks every member's target (V63's target rule steps aside,
+ ## except its close-threat turn)
+ static func decide_on() -> bool:
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index 81f5e41d..c313af09 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -212,11 +212,8 @@ func _pump_packets() -> void:
+ 	if role == "join" and not connected and t_connect > 0 and not _connect_warned and now_ms() - t_connect > int(float(L.value("connect_timeout_s", 8)) * 1000.0):
+ 		_connect_warned = true  # Keep the attempt epoch for the link-up duration.
+ 		say("NET join: no answer from %s:%d" % [address, port])
+-		if early_on():
+-			failed.emit("no answer from %s:%d yet (host still loading? same network? firewall?): still trying" % [address, port])
+-		else:
+-			failed.emit("no answer from %s:%d (same network? host up? firewall?)" % [address, port])
+-	if role == "join" and not connected and early_on() and peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
++		failed.emit("no answer from %s:%d yet (host still loading? same network? firewall?): still trying" % [address, port])   # EARLYJOIN folded 12 Dec (CRV-05 held #2: the always-true early_on() gate removed)
++	if role == "join" and not connected and peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_DISCONNECTED:
+ 		# EARLYJOIN_V69: ENet gave up connecting (Godot closed the client without a signal)
+ 		_early_retry("ENet gave up connecting")
+ 		return
+@@ -282,13 +279,13 @@ func _on_peer_connected(id: int) -> void:
+ 	var pp := peer.get_peer(id)
+ 	if pp != null:
+ 		pp.throttle_configure(1000, 32, 0)
+-		if stall_on():
+-			# NET_V67 CORE (netstall_v67, 2 Dec, laptop pair; Claude 2's ruling): only WHILE LOADING may a long frame not end the game. The peer's
+-			# ENet timeout is widened to stall_min_ms / stall_max_ms at link-up and put back to ENet's own (5 s / 30 s) once that side is in play
+-			# (world.gd: the joiner when its game has started and its load screen has lifted; the host per joiner, when that joiner says so)
+-			pp.set_timeout(32, int(L.value("stall_min_ms", 120000)), int(L.value("stall_max_ms", 120000)))
+-			wide[id] = true
+-			say("NETSTALL %s: peer %d linked with the load-time timeout (%d / %d ms)" % [role, id, int(L.value("stall_min_ms", 120000)), int(L.value("stall_max_ms", 120000))])
++		# NETSTALL folded ON 12 Dec (lan_13; CRV-05 held #2: the always-true stall_on() gate removed): every host load / first-draw stall was past ENet's own timeout
++		# NET_V67 CORE (netstall_v67, 2 Dec, laptop pair; Claude 2's ruling): only WHILE LOADING may a long frame not end the game. The peer's
++		# ENet timeout is widened to stall_min_ms / stall_max_ms at link-up and put back to ENet's own (5 s / 30 s) once that side is in play
++		# (world.gd: the joiner when its game has started and its load screen has lifted; the host per joiner, when that joiner says so)
++		pp.set_timeout(32, int(L.value("stall_min_ms", 120000)), int(L.value("stall_max_ms", 120000)))
++		wide[id] = true
++		say("NETSTALL %s: peer %d linked with the load-time timeout (%d / %d ms)" % [role, id, int(L.value("stall_min_ms", 120000)), int(L.value("stall_max_ms", 120000))])
+ 	if role == "join":
+ 		var b := buf(T_HELLO)
+ 		b.put_u16(wire_proto())   # V67 VEHNET: proto 3 while vehnet is on (a proto-2 build would draw vehicles that never move)
+@@ -305,10 +302,6 @@ func _on_peer_connected(id: int) -> void:
+ 
+ var wide := {}     ## NET_V67 CORE (netstall_v67): peers still on the load-time timeout
+ 
+-static func early_on() -> bool:   # EARLYJOIN: folded into plain code 12 Dec (lan_11, no switch: burn the boats); gauges still ask it
+-	return true
+-
+-
+ ## EARLYJOIN_V69: drop this link and join the same code again a moment later (the host still loading is the usual reason). The host keeps a dropped
+ ## player's body by name for grace_s, so the new link gets the same body back. Capped by early_rejoin_max; past it, the old "host went away" path.
+ func _early_retry(why: String) -> void:
+@@ -338,10 +331,6 @@ func _early_retry(why: String) -> void:
+ 			start_join(join_text, true))
+ 
+ 
+-static func stall_on() -> bool:   # NETSTALL folded ON 12 Dec (lan_13, no switch): every host load / first-draw stall (45 s PRELOAD, 39 s, 15.7 s fly-in) was past ENet's own timeout and dropped every early joiner
+-	return true
+-
+-
+ ## put a peer back on ENet's own timeout (in play: a frozen player must drop within ~30 s)
+ func narrow(id: int) -> void:
+ 	if not wide.has(id) or peer == null or L.control() == "widealways":   # red: the load-time timeout kept in play
+@@ -360,7 +349,7 @@ func _on_peer_disconnected(id: int) -> void:
+ 		if peer == null or _stop_pending:
+ 			return
+ 		connected = false
+-		if early_on() and not is_started:
++		if not is_started:
+ 			_early_retry("the link to the host dropped before the game started")
+ 			return
+ 		say("NET join: the host went away")
+@@ -535,7 +524,7 @@ func _dispatch(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				return
+ 			say("NET join: refused: " + why)
+ 			# A connection timeout alone is no evidence of a previous seat.
+-			if early_on() and not is_started and _had_welcome and early_rejoins > 0 and (why.begins_with("game is full") or why.begins_with("joining too fast")):   # W4 joinrate_v70: a joiner retrying through a long host load waits its turn instead of giving up
++			if not is_started and _had_welcome and early_rejoins > 0 and (why.begins_with("game is full") or why.begins_with("joining too fast")):   # W4 joinrate_v70: a joiner retrying through a long host load waits its turn instead of giving up
+ 				if early_rejoins < int(L.value("early_rejoin_max", 20)) and join_text != "":
+ 					_early_retry(why)
+ 					return
+diff --git a/tests/v67net_core/net_core.gd b/tests/v67net_core/net_core.gd
+index 4adf4e57..0c91ce3f 100644
+--- a/tests/v67net_core/net_core.gd
++++ b/tests/v67net_core/net_core.gd
+@@ -169,7 +169,7 @@ func _run() -> void:
+ 		var alive: bool = s.is_started and bool(s.connected)
+ 		await _secs(15.0)   # the host's start-time freeze (NET-STALL start) passes
+ 		alive = s.is_started and bool(s.connected)
+-		_row("NET-STALL join %s: load + start: the host's and my own long frames before START, then the host's just after: still in %s (netstall %s) (control '%s')" % ["PASS" if alive else "FAIL", str(alive), str(S.stall_on()), ctl])
++		_row("NET-STALL join %s: load + start: the host's and my own long frames before START, then the host's just after: still in %s (netstall %s) (control '%s')" % ["PASS" if alive else "FAIL", str(alive), "folded", ctl])
+ 	_unpause("after start")
+ 	await K.frames(self, 30)
+ 	if bool(demo.get("paused")) or paused:
+diff --git a/tests/v69lan/early_pair.gd b/tests/v69lan/early_pair.gd
+index 19797a09..5ec03bad 100644
+--- a/tests/v69lan/early_pair.gd
++++ b/tests/v69lan/early_pair.gd
+@@ -53,7 +53,7 @@ func _run() -> void:
+ 			await _secs(0.5)
+ 			if int(s.my_id) != 0:
+ 				welcomed_once = true
+-		print("EARLY-PAIR joiner %s: started %s, welcomed %s, game re-joins %s, earlyjoin %s, connected %s" % ["PASS" if s.is_started else "FAIL", str(s.is_started), str(welcomed_once), str(s.get("early_rejoins")), "on" if s.early_on() else "off", str(s.connected)])
++		print("EARLY-PAIR joiner %s: started %s, welcomed %s, game re-joins %s, earlyjoin %s, connected %s" % ["PASS" if s.is_started else "FAIL", str(s.is_started), str(welcomed_once), str(s.get("early_rejoins")), "folded", str(s.connected)])
+ 		s.stop()
+ 		quit(0 if s.is_started else 1)
+ 
+diff --git a/tests/v69lan/six_hold.gd b/tests/v69lan/six_hold.gd
+index 7469be8d..9a4a37bb 100644
+--- a/tests/v69lan/six_hold.gd
++++ b/tests/v69lan/six_hold.gd
+@@ -54,7 +54,7 @@ var pb := {}                         ## lan_11 SIX_PADBUY state
+ 
+ 
+ func _early_on(s) -> bool:
+-	return s.has_method("early_on") and bool(s.early_on())
++	return s != null   # EARLYJOIN folded 12 Dec; CRV-05 held #2 removed session.early_on() (it always said true)
+ 
+ 
+ func _env_f(k: String, d: float) -> float:
+-- 
+2.43.0
+
