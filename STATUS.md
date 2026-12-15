@@ -121,3 +121,4 @@
 02:36Z STALLREVIEW (stallreview_v70 ON, 583da554) + FLYINALT (6841->4105 m, 5af991c8) DONE; STALLTABLE page v2
 02:45Z LANCE_FIX (gearspawn_v70 ON), GEARSPAWN_LAN (LAN pair holds), LANCESTUTTER (lancewarm_v70 part 1), ORBITAL/ENGOFFCLEAR/FLYINALT refresh, CRV05
 03:08Z COCKPITAIM DONE (cockpitaim_v70 ON, film pages/review/COCKPITAIM/), CRV05_GEMINI 3+5 (bombroof, splashstarve), BASTION WIP
+03:29Z REVIEW_STACK v7b DONE: v7b diff fb6a54a3 (120 files), combined v6+v7 35c1a255 (341 files), bat 36214d2c, gates GREEN, golden 5/6 SAME (boot_world +33 intended)

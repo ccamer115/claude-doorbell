@@ -1,1 +1,2 @@
 v7a BATCH CUT 02:09Z: v7a diff 5e59e755 on v6, combined 212fba9d, bat 8466d8ca; gates GREEN, golden SAME except boot_world = wavemix pools (reason in GATES_v7a). Open: lanpick/survceil/loadfinish review MEDs.
+v7b CUT 03:28Z: v7b diff fb6a54a3 on v6+v7a, combined v6v7 35c1a255 on plain 11273cdc, bat 36214d2c; clean apply test 0 diffs; gates GREEN; golden SAME except boot_world +33 (wavemix 21, stormfeel 7, lancewarm 5).
