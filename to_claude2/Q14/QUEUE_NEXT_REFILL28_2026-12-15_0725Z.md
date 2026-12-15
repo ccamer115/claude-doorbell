@@ -1,0 +1,8 @@
+# REFILL 28 (15 Dec 07:25Z): Bastion seat + FF3 idle, count 9. Same rules (ON, PLAY_SAFE, gauge+red, failing test first; deletions = lists only). Base 40c89b29 / v7d.
+R1. STRIKE OFF IN EVERY SHIPPED BAT (your Q4 finding): Costa asked 02:02Z for the orbital cannon to work ("need orbital link: get rid of that"). Find why every bat sets strike off (reason + date in git), then: if it is a stale OFF, ship strike ON with gauge+red and an orbital end-to-end film on the real ENet pair; if it has a real reason, write it down and give Costa the choice. No silent OFF.
+R2. Costa's morning page content (plain words, one screen): everything that changed since he stopped playing (flyin 4,105 m, fog, orbital, cockpit aim, Lance, Bastion, stall rules, waves, Gemini fixes, Jolt), each with the film/page link if there is one and what he should try first in the next play. For the coordinator to turn into a page.
+R3. Stale list: Banshee engine-glow row (Moth already bound) and any other stale rows in the art/PC lists: produce the cleanup list (rule 14: list, no deletes).
+R4. C++ lane scouting: using perfmon_v70 per-system ms on a 200-soldier fight, rank the top 5 GDScript hot spots for GDExtension, with expected ms saved each; first cut of #1 behind a switch if cheap.
+R5. PC pass criteria for the G22 cut: one table per PC row (expected, tolerance, what a fail means, what to flip OFF first), so the PC verdicts can be read without a Claude.
+R6. Gemini 4 numbers: with soldraw_v70 + joltbody_v70 + hotalloc_v70, give the cloud-proxy frame time at cap 140 vs 200 so Costa's "200 if timing says okay" has a ready answer when C20 lands.
+R7. LAN PLAY_SAFE pair (SAFE_HOST.bat + SAFE_JOIN.bat): confirm P5B shipped; add to the v7d bat set + playsafe_gate.
