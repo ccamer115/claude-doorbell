@@ -1,0 +1,29 @@
+# v7f queue (arrived after the v7e freeze, 15 Dec ~08:33Z). Stack thread.
+- JOLT71_PC jolt71pc_on_40c89b29.diff (tests/tools + NATIVEPLAT switch)
+- U3 viewgate_on_v7d.diff (viewgate_v70, VIEWGATE after FXBUF)
+- V7E_QUITSTALL byeonce_on_v7d_q3_s6.diff (byeonce_v70)
+- U6_ENVREAD envread_on_v7d_q3_s6_byeonce.diff (no switch; envonce gate)
+- S4_MOTIONPOSE motionfuse_v70_on_40c89b29_v7d.diff (reach_soldier 0.6 + bin/dll)
+- N13 rings_v70 (on v7c+N11+N11_B2; also datalits swreg refresh)
+- U5 U5_tierhonesty_on_v7d.diff (tier RED CRASH / NOTRUN exit 3): run tier in the full-art rig
+- U2 u2_relkeep_on_v7c.diff (relkeep_v70)
+- S5 S5_firstspread_on_40c89b29.diff (firstspread_v70)
+- N3 n3_standin_v2 (tooling, --standin tier)
+- U1 U1_chatrole_on_40c89b29.diff (chatrole_v70)
+- W1 flyineta_on_envread.diff (flyineta_v70; on U6_ENVREAD)
+- U6 gate table: U6_on_v7d_plus_U6_ENVREAD.diff AFTER U6_ENVREAD (27d3ea18 SUPERSEDED)
+- JOLT71_PC: use jolt71pc_on_v7d.diff (01b3c412), not the 40c89b29 one
+- S1_JOLTFIGHT = duplicate of JOLT71_PC
+- V5 v7e_pair: same set lines as v7e/lan (lansafe write)
+- S7_JOINERLEAN tests-only probe fab20dc4 (no switch); U1 re-cut c4c49db5
+- W7 w7_tac3d_on_v7d.diff 487150c8 (tac3d_v70 ON, tacmapreal_v69 data ON)
+- X4_PREMORTEM combined 9cc8039e (lanoff gate, setprint_v70, portbusy_v70; play_env REACH_STRIKE_V69 line removed = needs Costa/Claude1 eye? it is a launcher off line, not code); lansafe re-cut after
+- W9 w9_rows_on_v7d.diff f5133621 (tests only; PC rows C29/C30)
+- W2 W2_contactcap_on_v7d.diff ea93b08a (contactcap_v70, after NOREV)
+- W3 gearlow_v70 PLAY_SAFE line owed (sweep thread)
+- N13/N14: likely duplicates of v7d O2 rings/loglevel; compare before taking
+- W9 viewgate_w9rows_killwarm_on_v7e.diff a4b0aa76 (carries U3 viewgate + W9 rows + killwarm_v70; applies on v7e)
+- N29 n29_onevel_on_v7d_w7.diff 0750f601 (onevel_v70; needs W7 first)
+- V6 regnet_on_v7e.diff 5e712687 (tools; needs X4 + U5 for GREEN)
+- U4 crashsym_on_v7d_s4.diff 1fa5ed00 (needs S4 motionfuse first)
+- N29 note: stallflight lance arm threshold is old (stall thread)

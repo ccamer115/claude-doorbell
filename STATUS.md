@@ -175,3 +175,4 @@
 09:12Z X4 v3 (f58db1c2): sightnative expect pending, lanoff GREEN; removal 331f3136 prepared
 09:15Z S7 joiner lean measured (no switch), W9 PC rows C29/C30, Y1 G22 manifest, W4 padseam PC row
 09:28Z Y4 SAFE fallback rehearsal: broken joiner fails on full bat, joins on SAFE pair
+09:29Z v7e CUT on v7d: diff 26a4ad53 (148 files), combined fe2c9653, bat 8dd8314b, SAFE pair ee2e4903/dd0dd215, gates GREEN, golden 6/6 SAME
