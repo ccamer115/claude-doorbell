@@ -1,0 +1,490 @@
+diff --git a/ci/v70_tier.py b/ci/v70_tier.py
+index ce76e15..b409ca4 100644
+--- a/ci/v70_tier.py
++++ b/ci/v70_tier.py
+@@ -21,6 +21,8 @@ Row columns 6+ (optional, J4): needs, space-separated: `rig` (ignored rig files:
+   auto-detected, or `--with rig`), `pc` (a PC/LAN rig this cloud cannot give: never run unless `--with pc`), `timeout=N` (seconds, per run),
+   `onfail=REGEX` (no spaces: ON is a FAIL when its output matches, for gauges whose row lines say "SIX-JOIN host FAIL" in their own form).
+   A row whose needs are not met prints `V70TIER NOTRUN` and is counted apart: not OK, not bad (the summary names it).
++  N3 `--standin` (test trees only): first writes a deterministic stand-in for every missing gitignored art file (tools/v70/standin), so
++  the CLOUD-ONLY rows (K1) run clean. Any tree holding stand-ins says so on the RESULT line ("STANDIN n ...: green for LOGIC only").
+ Host-command rows (J4): an ON/red column starting with `@` runs that argv from the tree root instead of Godot (leading KEY=VAL words are
+   env for that run; GODOT stays in the env), e.g. the goldens: `@GOLDEN_DIRECT=1 python3 tests/golden/run_golden.py check --tests ...`.
+ """
+@@ -158,6 +160,9 @@ def main():
+     have = set(x for x in arg('--with', '').split(',') if x)
+     if 'rig' not in have and rig_present():
+         have.add('rig')
++    sti = standin_prepare(godot) if '--standin' in sys.argv else standin_count()   # N3: stand-in art (test-only flag)
++    if sti < 0:
++        return 3
+ 
+     def job(r):
+         sw, on, red, env, rmatch, needs = r
+@@ -184,9 +189,41 @@ def main():
+     bad = sum(1 for s in res if s not in ('OK', 'NOTRUN'))
+     if os.environ.get('V70TIER_CONTROL') == 'oldparser':
+         print('V70TIER note: V70TIER_CONTROL=oldparser armed: verdicts used the pre-J4 rule (red control of this tool)')
+-    print('V70TIER RESULT %s (%d rows, %d OK, %d bad, %d not run: needs not met)' % ('GREEN' if bad == 0 else 'RED', len(res), len(res) - bad - nr, bad, nr))
++    st = (' STANDIN %d stand-in art files: green for LOGIC only, the art rows stay owed on a tree with the real art' % sti) if sti else ''
++    print('V70TIER RESULT %s (%d rows, %d OK, %d bad, %d not run: needs not met)%s' % ('GREEN' if bad == 0 else 'RED', len(res), len(res) - bad - nr, bad, nr, st))
+     return 0 if bad == 0 else 1
+ 
+ 
++STANDIN_MAN = os.path.join('_standin', 'MANIFEST.json')
++
++
++def standin_count():
++    """N3: how many stand-in art files this tree holds (0 = none: the tree's own art, or the cloud's missing art)"""
++    if not os.path.exists(STANDIN_MAN):
++        return 0
++    try:
++        return len(json.load(open(STANDIN_MAN)).get('files', {}))
++    except (OSError, ValueError):
++        return 0
++
++
++def standin_prepare(godot):
++    """N3 --standin (test trees only): tools/v70/standin writes a deterministic stand-in for each missing art file, then Godot imports
++    them. Returns the stand-in count, or -1 on a set-up stop (exit 3)."""
++    py = [sys.executable, '-I', 'tools/v70/standin/standin.py']
++    steps = [py + ['make', '.', '--test-tree'],
++             [godot, '--headless', '--path', '.', '--script', 'res://tools/v70/standin/standin_res.gd'],
++             [godot, '--headless', '--path', '.', '--import'],
++             py + ['check', '.']]
++    for s in steps:
++        p = subprocess.run(s, capture_output=True, text=True, errors='replace', timeout=3600)
++        last = [x for x in (p.stdout + p.stderr).splitlines() if 'STANDIN' in x][-1:] or ['rc %d' % p.returncode]
++        print('V70TIER standin step: %s -> %s' % (' '.join(s[1:4]) if s[0] == godot else ' '.join(s[3:5]), last[0]), flush=True)
++        if p.returncode != 0 and '--import' not in s:   # the import pass may print warnings and exit non-zero; check (last) proves the files
++            print('V70TIER SETUP: the stand-in step failed (exit 3, nothing judged)')
++            return -1
++    return standin_count()
++
++
+ if __name__ == '__main__':
+     sys.exit(main())
+diff --git a/tools/v70/standin/standin.py b/tools/v70/standin/standin.py
+new file mode 100644
+--- /dev/null
++++ b/tools/v70/standin/standin.py
+@@ -0,0 +1,339 @@
++#!/usr/bin/env python3
++"""V70 STANDIN (N3, Claude2 15 Dec 2026). Fiction: a video game. Test tooling only: no game code, data or switch changes.
++The cloud tree has every tracked file but none of the gitignored art (*.glb / *.png / *.wav / *.jpg sources behind tracked .import files,
++and a few .scn / .tscn / .res skins). load() of such a path returns null, so 14 v70 tier rows print SCRIPT ERRORs and read red although
++their gauges PASS (K1 TRIAGE: CLOUD-ONLY). This tool writes a tiny, deterministic stand-in for each missing file so those rows can run clean:
++  .glb  a 1 m box, one node "StandIn" (same bytes every run)       .png  4x4 grey/magenta checker
++  .wav  0.05 s of silence, 16-bit mono 22050 Hz                      .jpg/.scn/.tscn/.res  written by Godot (standin_res.gd, see make)
++Usage (from the game tree root):
++  python3 -I tools/v70/standin/standin.py scan  [<tree>]                 list what is missing (by type); writes nothing
++  python3 -I tools/v70/standin/standin.py make  [<tree>] --test-tree      write the stand-ins + _standin/MANIFEST.json, then run
++        GODOT=<exe> "$GODOT" --headless --path <tree> --script res://tools/v70/standin/standin_res.gd   (the Godot-made types)
++        and "$GODOT" --headless --path <tree> --import
++  python3 -I tools/v70/standin/standin.py check [<tree>]                 every manifest file still has the bytes it was written with
++  python3 -I tools/v70/standin/standin.py selftest                        two makes into temp trees give identical bytes; refusals hold
++Guards: `make` needs --test-tree (the flag says "this tree is a test tree"); it never overwrites an existing file; every stand-in path is
++a path git already ignores (the real art's own path), so a stand-in can never be committed. Never run it on a tree with the real art
++(the PC): there is nothing missing there, and the tool would write nothing anyway.
++A tier run on stand-ins is green for LOGIC only: ci/v70_tier.py --standin prints that in its summary; the art rows stay owed on the PC.
++"""
++import hashlib
++import json
++import os
++import struct
++import sys
++import tempfile
++import zlib
++
++SKIP_DIRS = (".godot", ".git", "_standin")
++PY_TYPES = (".glb", ".png", ".wav")
++GD_TYPES = (".jpg", ".scn", ".tscn", ".res")
++
++
++def _walk(tree):
++    for dp, dn, fn in os.walk(tree):
++        dn[:] = sorted(d for d in dn if d not in SKIP_DIRS and not d.startswith(".git"))
++        for f in sorted(fn):
++            yield os.path.join(dp, f)
++
++
++def missing(tree):
++    """sorted list of (res path, kind, type hint) for every missing source the tree references"""
++    out = {}
++    for p in _walk(tree):
++        rel = os.path.relpath(p, tree).replace(os.sep, "/")
++        if rel.endswith(".import"):
++            src = rel[:-7]
++            if not os.path.exists(os.path.join(tree, src)):
++                out[src] = ("import", "")
++        elif rel.endswith((".tscn", ".tres")):
++            try:
++                text = open(p, encoding="utf-8", errors="ignore").read()
++            except OSError:
++                continue
++            for line in text.splitlines():
++                if not line.startswith("[ext_resource"):
++                    continue
++                i = line.find('path="res://')
++                if i < 0:
++                    continue
++                path = line[i + 12:line.index('"', i + 12)]
++                ty = ""
++                j = line.find('type="')
++                if j >= 0:
++                    ty = line[j + 6:line.index('"', j + 6)]
++                if not os.path.exists(os.path.join(tree, path)) and not os.path.exists(os.path.join(tree, path + ".import")):
++                    out.setdefault(path, ("ext", ty))
++    return sorted((k, v[0], v[1]) for k, v in out.items())
++
++
++# ------------------------------------------------------------ deterministic writers
++# V70 STANDIN rig: empty child nodes the game looks up by name on a body or gun it loads (soldier.gd parts[] reads Hips.position; the guns'
++# Muzzle/Grip), so a box stand-in at a path the data does not map to a placeholder still spawns a soldier with no SCRIPT ERROR.
++BOX_NODES = ("Hips", "Torso", "Head", "ArmL", "ArmR", "LegL", "LegR", "Hand", "Muzzle", "Grip")
++
++
++def glb_box():
++    v = [(-.5, -.5, -.5), (.5, -.5, -.5), (.5, .5, -.5), (-.5, .5, -.5), (-.5, -.5, .5), (.5, -.5, .5), (.5, .5, .5), (-.5, .5, .5)]
++    idx = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 7, 6, 3, 6, 2, 0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5]
++    pos = b"".join(struct.pack("<3f", *p) for p in v)
++    ind = b"".join(struct.pack("<H", i) for i in idx)
++    ind += b"\0" * (-len(ind) % 4)
++    binb = pos + ind
++    gl = {"asset": {"version": "2.0", "generator": "reach standin v70"}, "scene": 0, "scenes": [{"nodes": [0]}],
++          "nodes": [{"name": "StandIn", "mesh": 0, "children": list(range(1, 1 + len(BOX_NODES)))}] + [{"name": n} for n in BOX_NODES],
++          "meshes": [{"name": "StandIn", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1, "material": 0}]}],
++          "materials": [{"name": "standin", "pbrMetallicRoughness": {"baseColorFactor": [0.8, 0.2, 0.8, 1.0]}}],
++          "buffers": [{"byteLength": len(binb)}],
++          "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": len(pos), "target": 34962},
++                          {"buffer": 0, "byteOffset": len(pos), "byteLength": 72, "target": 34963}],
++          "accessors": [{"bufferView": 0, "componentType": 5126, "count": 8, "type": "VEC3", "min": [-.5, -.5, -.5], "max": [.5, .5, .5]},
++                        {"bufferView": 1, "componentType": 5123, "count": 36, "type": "SCALAR"}]}
++    js = json.dumps(gl, separators=(",", ":"), sort_keys=True).encode()
++    js += b" " * (-len(js) % 4)
++    body = struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(binb), 0x004E4942) + binb
++    return struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
++
++
++def png_checker():
++    rows = b""
++    for y in range(4):
++        rows += b"\0" + b"".join((b"\xcc\x33\xcc\xff" if (x + y) % 2 else b"\x80\x80\x80\xff") for x in range(4))
++
++    def chunk(t, d):
++        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
++    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
++
++
++def wav_silence():
++    n = 1102
++    data = b"\0\0" * n
++    return b"RIFF" + struct.pack("<I", 36 + len(data)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, 22050, 44100, 2, 16) + b"data" + struct.pack("<I", len(data)) + data
++
++
++WRITERS = {".glb": glb_box, ".png": png_checker, ".wav": wav_silence}
++
++
++def rig_glbs(tree):
++    """V70 STANDIN rig (N3 full tier, 15 Dec: golden_cloud damage_table NOTRUN on box stand-ins, soldier.gd reads parts["Hips"]).
++    Soldier bodies and guns get the repo's own placeholder (tools/merge02/make_ph_assets.py: boxes WITH the node names Hips/Torso/Head/
++    ArmL/ArmR/LegL/LegR/Hand, guns Muzzle/Grip) instead of a one-node box: at assets/merge02/ph/, at every path the data maps a ph_*.glb
++    to (a7_models, the v572 kit models, cov_models ...; found by walking data/**/*.json), and at the d06_t1 Astra gun path ph_loader.gd
++    reads. Returns {rel path: bytes}; {} when the tree has no generator."""
++    import glob
++    import importlib.util
++    gen = os.path.join(tree, "tools", "merge02", "make_ph_assets.py")
++    if not os.path.exists(gen):
++        return {}
++    tmp = tempfile.mkdtemp(prefix="standin_ph_")
++    spec = importlib.util.spec_from_file_location("standin_make_ph", gen)
++    mod = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(mod)
++    mod.OUT = __import__("pathlib").Path(tmp)
++    out = sys.stdout
++    sys.stdout = open(os.devnull, "w")
++    try:
++        mod.main()
++    finally:
++        sys.stdout.close()
++        sys.stdout = out
++    ph = {f: open(os.path.join(tmp, f), "rb").read() for f in os.listdir(tmp) if f.endswith(".glb")}
++    rig = {"assets/merge02/ph/" + f: b for f, b in ph.items()}
++    for f, b in ph.items():
++        if f.startswith("ph_gun_"):
++            rig["assets/candidates/astra/d06_t1/gun_" + f[len("ph_gun_"):]] = b
++
++    def walk(o):
++        if isinstance(o, dict):
++            for k, v in o.items():
++                if isinstance(k, str) and k in ph and isinstance(v, str) and v.startswith("res://") and v.endswith(".glb"):
++                    rig.setdefault(v[len("res://"):], ph[k])
++                else:
++                    walk(v)
++        elif isinstance(o, list):
++            for x in o:
++                walk(x)
++    for jf in sorted(glob.glob(os.path.join(tree, "data", "**", "*.json"), recursive=True)):
++        try:
++            walk(json.load(open(jf, encoding="utf-8")))
++        except (ValueError, OSError, UnicodeDecodeError):
++            pass
++    return rig
++
++
++def make(tree, test_tree):
++    if not test_tree:
++        print("STANDIN REFUSED: make needs --test-tree (stand-ins belong in a test tree only)")
++        return 2
++    rows = missing(tree)
++    man_p = os.path.join(tree, "_standin", "MANIFEST.json")
++    man = json.load(open(man_p)) if os.path.exists(man_p) else {"_note": "V70 STANDIN: test-only stand-ins (tools/v70/standin). Fiction: a video game.", "files": {}, "godot_todo": []}
++    wrote = 0
++    todo = set(man.get("godot_todo", []))
++    rig = rig_glbs(tree)
++    upgraded = 0
++    box = glb_box()
++    for path in sorted(p for p in man["files"] if p.lower().endswith(".glb")):   # a .glb stand-in this tool wrote earlier (bytes unchanged)
++        b = rig.get(path, box)                                                  # is re-made as this version writes it (placeholder / box)
++        full = os.path.join(tree, path)
++        if path in man["files"] and os.path.exists(full) and hashlib.sha256(open(full, "rb").read()).hexdigest() == man["files"][path] \
++                and man["files"][path] != hashlib.sha256(b).hexdigest():
++            with open(full, "wb") as f:
++                f.write(b)
++            man["files"][path] = hashlib.sha256(b).hexdigest()
++            upgraded += 1
++    for path, kind, ty in rows:
++        ext = os.path.splitext(path)[1].lower()
++        full = os.path.join(tree, path)
++        if os.path.exists(full):
++            continue   # never overwrite
++        if ext in WRITERS:
++            os.makedirs(os.path.dirname(full), exist_ok=True)
++            b = rig[path] if path in rig else WRITERS[ext]()
++            with open(full, "wb") as f:
++                f.write(b)
++            man["files"][path] = hashlib.sha256(b).hexdigest()
++            wrote += 1
++        elif ext in GD_TYPES:
++            todo.add("%s|%s" % (path, ty))
++    man["godot_todo"] = sorted(todo)
++    man["local_exclude"] = _exclude(tree, sorted(set(man["files"]) | set(t.split("|")[0] for t in todo)))
++    os.makedirs(os.path.dirname(man_p), exist_ok=True)
++    with open(man_p, "w") as f:
++        json.dump(man, f, indent=1, sort_keys=True)
++    print("STANDIN make: %d written by python (%d rigged placeholders on offer, %d earlier boxes upgraded), %d left for standin_res.gd, manifest %s"
++          % (wrote, len(rig), upgraded, len(todo), man_p))
++    return 0
++
++
++def _exclude(tree, paths):
++    """stand-in paths git does not already ignore (6 drbc12/drbfan skin .tscn on 15 Dec) go into .git/info/exclude (local only, never
++    committed), so no stand-in can be committed. Not a git tree: listed only."""
++    import subprocess
++    try:
++        p = subprocess.run(["git", "-C", tree, "check-ignore", "--stdin", "-v", "-n"], input="\n".join(paths + ["_standin/MANIFEST.json"]) + "\n",
++                           capture_output=True, text=True, timeout=120)
++        gd = subprocess.run(["git", "-C", tree, "rev-parse", "--git-path", "info/exclude"], capture_output=True, text=True, timeout=30)
++    except (OSError, subprocess.SubprocessError):
++        return []
++    if gd.returncode != 0:
++        return []
++    loose = [ln.split("\t", 1)[1] for ln in p.stdout.splitlines() if ln.startswith("::\t")]
++    if loose:
++        ex = os.path.join(tree, gd.stdout.strip()) if not os.path.isabs(gd.stdout.strip()) else gd.stdout.strip()
++        have = open(ex).read().splitlines() if os.path.exists(ex) else []
++        add = ["/" + x for x in loose if "/" + x not in have]
++        if add:
++            os.makedirs(os.path.dirname(ex), exist_ok=True)
++            with open(ex, "a") as f:
++                f.write("# V70 STANDIN (tools/v70/standin): test-only stand-ins git does not ignore\n" + "\n".join(add) + "\n")
++    return loose
++
++
++def check(tree):
++    man_p = os.path.join(tree, "_standin", "MANIFEST.json")
++    if not os.path.exists(man_p):
++        print("STANDIN check: no manifest (no stand-ins in this tree)")
++        return 0
++    man = json.load(open(man_p))
++    bad = [p for p, h in man["files"].items() if not os.path.exists(os.path.join(tree, p)) or hashlib.sha256(open(os.path.join(tree, p), "rb").read()).hexdigest() != h]
++    print("STANDIN check: %d files, %d changed or gone%s" % (len(man["files"]), len(bad), (": " + ", ".join(bad[:5])) if bad else ""))
++    return 1 if bad else 0
++
++
++def selftest():
++    fails = []
++    trees = []
++    for _ in range(2):
++        t = tempfile.mkdtemp(prefix="standin_")
++        for rel in ("a/x.glb", "a/y.png", "b/z.wav", "c/w.jpg"):
++            os.makedirs(os.path.join(t, os.path.dirname(rel)), exist_ok=True)
++            open(os.path.join(t, rel + ".import"), "w").write("[remap]\n")
++        os.makedirs(os.path.join(t, "keep"), exist_ok=True)
++        open(os.path.join(t, "keep/real.png"), "wb").write(b"REAL")
++        open(os.path.join(t, "keep/real.png.import"), "w").write("[remap]\n")
++        trees.append(t)
++    if make(trees[0], False) != 2:
++        fails.append("REFUSE (no --test-tree)")
++    if os.path.exists(os.path.join(trees[0], "a/x.glb")):
++        fails.append("REFUSE wrote a file")
++    for t in trees:
++        make(t, True)
++    for rel in ("a/x.glb", "a/y.png", "b/z.wav"):
++        a = open(os.path.join(trees[0], rel), "rb").read()
++        b = open(os.path.join(trees[1], rel), "rb").read()
++        if a != b or not a:
++            fails.append("SAME " + rel)
++    if open(os.path.join(trees[0], "keep/real.png"), "rb").read() != b"REAL":
++        fails.append("NOOVERWRITE")
++    man = json.load(open(os.path.join(trees[0], "_standin/MANIFEST.json")))
++    if man["godot_todo"] != ["c/w.jpg|"]:
++        fails.append("TODO %s" % man["godot_todo"])
++    glb = open(os.path.join(trees[0], "a/x.glb"), "rb").read()
++    if glb[:4] != b"glTF" or struct.unpack("<I", glb[8:12])[0] != len(glb):
++        fails.append("GLB header")
++    if any(('"%s"' % n).encode() not in glb for n in BOX_NODES):
++        fails.append("GLB box nodes")
++    # rig: a soldier body path the data maps to ph_unsc_marine.glb gets the repo's placeholder, an earlier box is upgraded, an unmapped
++    # glb stays a box (red: without the generator the same path is only a box). Every box carries the BOX_NODES names.
++    gen = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "merge02", "make_ph_assets.py")
++    if os.path.exists(gen):
++        for with_gen in (True, False):
++            t = tempfile.mkdtemp(prefix="standin_rig_")
++            if with_gen:
++                os.makedirs(os.path.join(t, "tools", "merge02"))
++                open(os.path.join(t, "tools", "merge02", "make_ph_assets.py"), "w").write(open(gen).read())
++            os.makedirs(os.path.join(t, "data"))
++            json.dump({"m": {"ph_unsc_marine.glb": "res://art/marine.glb"}}, open(os.path.join(t, "data", "x.json"), "w"))
++            for rel in ("art/marine.glb", "art/other.glb"):
++                os.makedirs(os.path.join(t, "art"), exist_ok=True)
++                open(os.path.join(t, rel + ".import"), "w").write("[remap]\n")
++            make(t, True)
++            mb = open(os.path.join(t, "art/marine.glb"), "rb").read()
++            placed = mb != glb_box() and b'"Hips"' in mb
++            if placed != with_gen:
++                fails.append("RIG %s placeholder %s" % ("gen" if with_gen else "nogen(red)", placed))
++            if open(os.path.join(t, "art/other.glb"), "rb").read() != glb_box():
++                fails.append("RIG other not a box")
++            if with_gen:   # upgrade: put the box back (as an earlier make wrote it) and make again
++                man = json.load(open(os.path.join(t, "_standin/MANIFEST.json")))
++                open(os.path.join(t, "art/marine.glb"), "wb").write(glb_box())
++                man["files"]["art/marine.glb"] = hashlib.sha256(glb_box()).hexdigest()
++                json.dump(man, open(os.path.join(t, "_standin/MANIFEST.json"), "w"))
++                make(t, True)
++                if b'"Hips"' not in open(os.path.join(t, "art/marine.glb"), "rb").read() or check(t) != 0:
++                    fails.append("RIG upgrade")
++    else:
++        fails.append("RIG no generator next to this tool")
++    print("STANDIN selftest %s" % ("PASS" if not fails else "FAIL " + ", ".join(fails)))
++    return 1 if fails else 0
++
++
++def main():
++    a = [x for x in sys.argv[1:] if not x.startswith("--")]
++    if not a:
++        print(__doc__)
++        return 2
++    cmd = a[0]
++    tree = a[1] if len(a) > 1 else "."
++    if cmd == "scan":
++        rows = missing(tree)
++        by = {}
++        for p, k, t in rows:
++            by[os.path.splitext(p)[1].lower()] = by.get(os.path.splitext(p)[1].lower(), 0) + 1
++        for p, k, t in rows:
++            print("STANDIN missing %s (%s%s)" % (p, k, (" " + t) if t else ""))
++        print("STANDIN scan: %d missing %s" % (len(rows), json.dumps(by, sort_keys=True)))
++        return 0
++    if cmd == "make":
++        return make(tree, "--test-tree" in sys.argv)
++    if cmd == "check":
++        return check(tree)
++    if cmd == "selftest":
++        return selftest()
++    print(__doc__)
++    return 2
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tools/v70/standin/standin_res.gd b/tools/v70/standin/standin_res.gd
+new file mode 100644
+index 0000000..4f113a5
+--- /dev/null
++++ b/tools/v70/standin/standin_res.gd
+@@ -0,0 +1,74 @@
++extends SceneTree
++## V70 STANDIN (N3), the Godot-made stand-ins: reads _standin/MANIFEST.json godot_todo (written by standin.py make) and writes each file
++## with Godot's own savers: .jpg = a 4x4 grey image, .scn / .tscn = a PackedScene whose root is a Node3D "StandIn" with a 1 m box,
++## .res = by the referencing ext_resource type (Texture2DArray: one 4x4 layer; else an empty Resource). Never overwrites a file.
++## Adds each file's sha256 to the manifest. Test tooling only. Fiction: a video game.
++##   godot --headless --path <tree> --script res://tools/v70/standin/standin_res.gd
++const MAN := "res://_standin/MANIFEST.json"
++
++
++func _img() -> Image:
++	var im := Image.create(4, 4, false, Image.FORMAT_RGBA8)
++	for y in 4:
++		for x in 4:
++			im.set_pixel(x, y, Color(0.8, 0.2, 0.8) if (x + y) % 2 == 1 else Color(0.5, 0.5, 0.5))
++	return im
++
++
++func _scene() -> PackedScene:
++	var root := Node3D.new()
++	root.name = "StandIn"
++	var mi := MeshInstance3D.new()
++	mi.name = "StandInBox"
++	mi.mesh = BoxMesh.new()
++	root.add_child(mi)
++	mi.owner = root
++	var ps := PackedScene.new()
++	ps.pack(root)
++	root.free()
++	return ps
++
++
++func _initialize() -> void:
++	if not FileAccess.file_exists(MAN):
++		print("STANDIN RES: no manifest (run standin.py make first); RESULT SKIP")
++		quit(3)
++		return
++	var man: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(MAN))
++	var files: Dictionary = man.get("files", {})
++	var done := 0
++	var failed := 0
++	for item in man.get("godot_todo", []):
++		var path := String(item).get_slice("|", 0)
++		var ty := String(item).get_slice("|", 1)
++		var res := "res://" + path
++		if FileAccess.file_exists(res):
++			continue
++		DirAccess.make_dir_recursive_absolute(res.get_base_dir())
++		var err := OK
++		match path.get_extension().to_lower():
++			"jpg", "jpeg":
++				err = _img().save_jpg(res, 0.9)
++			"scn", "tscn":
++				err = ResourceSaver.save(_scene(), res)
++			"res":
++				if ty == "Texture2DArray":
++					var ta := Texture2DArray.new()
++					ta.create_from_images([_img()])
++					err = ResourceSaver.save(ta, res)
++				else:
++					err = ResourceSaver.save(Resource.new(), res)
++			_:
++				err = ERR_UNAVAILABLE
++		if err == OK:
++			files[path] = FileAccess.get_sha256(res)
++			done += 1
++		else:
++			failed += 1
++			print("STANDIN RES could not write %s (%s): error %d" % [path, ty, err])
++	man["files"] = files
++	var f := FileAccess.open(MAN, FileAccess.WRITE)
++	f.store_string(JSON.stringify(man, " ", true))
++	f.close()
++	print("STANDIN RES: %d written, %d failed, %d files in the manifest" % [done, failed, files.size()])
++	quit(0 if failed == 0 else 1)

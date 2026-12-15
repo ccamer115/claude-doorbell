@@ -1,0 +1,1 @@
+V5 DONE 08:46Z 15 Dec (Claude2 cloud): DEMO_FIRST10_SCRIPT.md (first 10 min, every step flagged measured/code/guess) + v7e_pair/SAFE_HOST.bat 3809b57c, SAFE_JOIN.bat 2b58fc6e (R7 pair was RED vs v7e bat: 5 off lines missing; new pair lansafe check GREEN 574/0). P5 runbook safe-mode line now points here. Not run on PC; no full 10-min safe run timed.

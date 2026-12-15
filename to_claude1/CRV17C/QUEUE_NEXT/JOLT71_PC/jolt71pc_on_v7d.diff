@@ -1,0 +1,352 @@
+diff -ruN a/tests/v66desert/des_skirmish.gd b/tests/v66desert/des_skirmish.gd
+--- a/tests/v66desert/des_skirmish.gd	2026-12-15 08:48:55.931934195 +0000
++++ b/tests/v66desert/des_skirmish.gd	2026-12-15 08:48:55.933628293 +0000
+@@ -2,6 +2,7 @@
+ ## Fiction: a video game.
+ ##   godot --headless --fixed-fps 60 --path . --script res://tests/v66desert/des_skirmish.gd -- --n=24 --secs=120 --seed=1
+ ##        [--track=res://logs/v66desert/sk.jsonl] [--judge] [--route=kilo|spire|mixed] [--perf] [--control=...]
++##        [--fight [--close=M]] [--control=nofire]   JOLT71-PC: a fighting row (DESKIRMISH-FIGHT: shots > 0 and kills > 0; red nofire)
+ ## Squads of 6: UNSC Marines leave Firebase Anvil, Covenant (an Elite + Grunts/Jackals) leave Outpost Kilo (2.5 km) and walk to each other's
+ ## base by the desert walk grids, floor walk on the height map (desnav_v66 + deswalk_v66 forced on here; every other switch as the data has it).
+ ## Gauges printed: DESWALK-MODE (map steps, 0 move_and_slide while on the map), DESWALK-FLOOR (every living soldier within 3 cm of the sampler's
+@@ -33,6 +34,8 @@
+ var tr = null
+ var fails := 0
+ var frames_us := PackedInt32Array()
++var fight := false     ## JOLT71-PC (15 Dec): --fight = the two sides start --close (default 120 m) apart and must fight: DESKIRMISH-FIGHT asserts shots > 0 and kills > 0
++var nofire := false    ## --control=nofire (the fight gauge's red): every soldier's gun stays in reload, nobody fires
+ 
+ 
+ func _initialize() -> void:
+@@ -47,9 +50,13 @@
+ 		elif s == "--perf": perf = true
+ 		elif s.begins_with("--close="): close_m = float(s.substr(8))
+ 		elif s == "--profile": profile = true
++		elif s == "--fight": fight = true
++		elif s == "--control=nofire": nofire = true
+ 	for k in ["REACH_DESNAV_V66", "REACH_DESWALK_V66"]:   # on unless the caller set it (a control turns the walk off)
+ 		if OS.get_environment(k) == "":
+ 			OS.set_environment(k, "on")
++	if fight and close_m <= 0.0:
++		close_m = 120.0
+ 	Cfg.override_doc = {"seed": seed_v}
+ 	Dir.autospawn = false
+ 	create_timer(maxf(600.0, secs * 6.0)).timeout.connect(func():
+@@ -132,6 +139,11 @@
+ 		var a := Time.get_ticks_usec()
+ 		await physics_frame
+ 		var us := Time.get_ticks_usec() - a
++		if nofire:   # the red: no gun ever leaves reload (test only)
++			for s in d.soldiers:
++				if is_instance_valid(s) and s.get("weapon") != null:
++					s.weapon.reload_left = 1.0e6
++					s.weapon.burst_left = 0
+ 		if profile:
+ 			var pt: Dictionary = load("res://fps/v61/perf/hooks.gd").take()
+ 			if i > 480:
+@@ -169,6 +181,11 @@
+ 				map_n += 1
+ 	var slides: int = _slides() - slides0
+ 	print("DESKIRMISH done: %.0f sim s in %.0f wall s, alive %d of %d, on the map %d, kills %d, shots %d" % [secs, wall, alive, d.soldiers.size(), map_n, int(d.stats.kills), int(d.stats.shots)])
++	if fight or nofire:
++		var fight_ok := int(d.stats.shots) > 0 and int(d.stats.kills) > 0
++		print("DESKIRMISH-FIGHT: %s (shots %d, kills %d, sides %.0f m apart%s)" % ["PASS" if fight_ok else "FAIL", int(d.stats.shots), int(d.stats.kills), close_m, ", red --control=nofire" if nofire else ""])
++		if not fight_ok:
++			fails += 1
+ 	var bst: Dictionary = load("res://fps/v66/brains/brains.gd").stats   # OFF backlog (squadbrain_v66 / squaddecide_v66, 14 Dec): the squad brain's own counters
+ 	print("DESKIRMISH brains: squadbrain %s squaddecide %s | squad_learned %d squad_assigned %d squad_used %d" % [str(load("res://fps/v66/brains/brains.gd").squad_on()), str(load("res://fps/v66/brains/brains.gd").decide_on()), int(bst.get("squad_learned", 0)), int(bst.get("squad_assigned", 0)), int(bst.get("squad_used", 0))])
+ 	var mode_ok: bool = DesWalk.stats.map_steps > 0 and map_n == alive
+@@ -238,7 +255,7 @@
+ 		for k in ["squads", "mind", "soldiers", "crew"]:
+ 			txt += "%s %.0f %% (%.2f ms/frame), " % [k, 100.0 * float(prof.get(k, 0)) / fr, float(prof.get(k, 0)) / 1000.0 / maxf(1, t_n)]
+ 		print("DESKIRMISH profile (share of the physics frame): " + txt + "nav queries %d (%.2f ms/frame)" % [int(d.nav.stats.queries), float(d.nav.stats.us_total) / 1000.0 / maxf(1, t_n)])
+-	if not (mode_ok and floor_ok and closed_n == 0 and prog_bad == 0):
++	if not (mode_ok and floor_ok and closed_n == 0 and (prog_bad == 0 or fight or nofire)):   # --fight: squads stop to fight, so PROGRESS is info only
+ 		fails += 1
+ 	if tr != null:
+ 		print("DESKIRMISH track rows %d -> %s" % [tr.close(), track_path])
+diff -ruN a/tests/v70joltbody/PC_ROW_JOLT71.bat b/tests/v70joltbody/PC_ROW_JOLT71.bat
+--- a/tests/v70joltbody/PC_ROW_JOLT71.bat	2026-12-15 08:48:55.950920427 +0000
++++ b/tests/v70joltbody/PC_ROW_JOLT71.bat	2026-12-15 08:48:55.952565484 +0000
+@@ -1,54 +1,69 @@
+-@echo off
+-rem V70 JOLT71 PC re-run of row 7.1 (joltbody_v70 + goldenengine_v70; Costa wants Jolt ON). One command:
+-rem   set GODOT=path\to\Godot_v4.7.2.exe   then   tests\v70joltbody\PC_ROW_JOLT71.bat [JOLTDIR]
+-rem JOLTDIR = the Jolt copy (default ..\..\..\Experiments\v63_jolt_copy\source, the one tools/v63/jolt/jolt_copy.sh makes). It is refreshed first
+-rem (git bash: bash tools/v63/jolt/jolt_copy.sh refresh). Run from the game folder (v7 applied), quiet PC, nothing else running. Fiction: a video game.
+-rem Rows (results in logs\JOLT71_ROW\SUMMARY.txt):
+-rem   A  joltbody gauge in the Jolt copy: JOLTBODY: PASS (exit 0); red REACH_JOLTBODY_V70=off: JOLTBODY: FAIL JB-STATIC
+-rem   B  goldenengine gauge: GOLDENENGINE: PASS; red REACH_GOLDENENGINE_V70=off: FAIL GE-JOLT,GE-SPLIT
+-rem   C  timing, headless des_skirmish 100 soldiers 120 s seed 1 (row 7.1's run), ABAB: Godot Physics / Jolt + joltbody ON / Jolt + joltbody OFF.
+-rem      PASS: Jolt ON frame mean <= 1.05 x Godot mean (7.1 had 3.56 vs 2.88 ms); Jolt OFF should show the old gap (the red).
+-rem   D  goldens: Jolt copy check 6/6 PASS (flight_tape against tests\golden\data\jolt\, recorded in the cloud from a Jolt run; if the PC's Jolt dump
+-rem      differs, run "python -I tests\golden\run_golden.py record --tests flight_tape" in the Jolt copy, then check again) + self-test flight_tape
+-rem      SEEN RED; build tree (Godot Physics) check 6/6 PASS as before.
+-if "%GODOT%"=="" (echo set GODOT=path\to\godot.exe first & exit /b 1)
+-set J=%1
+-if "%J%"=="" set J=..\..\..\Experiments\v63_jolt_copy\source
+-set OUT=%CD%\logs\JOLT71_ROW
+-if not exist "%OUT%" mkdir "%OUT%"
+-if exist "%OUT%\SUMMARY.txt" del "%OUT%\SUMMARY.txt"
+-set GOLDEN_DIRECT=1
+-echo == 0 refresh the Jolt copy %J%
+-bash tools/v63/jolt/jolt_copy.sh refresh > "%OUT%\0_refresh.txt" 2>&1
+-bash tools/v63/jolt/jolt_copy.sh check >> "%OUT%\0_refresh.txt" 2>&1
+-echo == A joltbody gauge
+-pushd "%J%"
+-"%GODOT%" --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v70joltbody/jb_gauge.gd > "%OUT%\A_jb_on.txt" 2>&1
+-setlocal & set "REACH_JOLTBODY_V70=off" & "%GODOT%" --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v70joltbody/jb_gauge.gd > "%OUT%\A_jb_off_red.txt" 2>&1 & endlocal
+-echo == B goldenengine gauge
+-python -I tests\v70goldenengine\ge_gauge.py > "%OUT%\B_ge_on.txt" 2>&1
+-setlocal & set "REACH_GOLDENENGINE_V70=off" & python -I tests\v70goldenengine\ge_gauge.py > "%OUT%\B_ge_off_red.txt" 2>&1 & endlocal
+-popd
+-echo == C timing (ABAB)
+-for %%P in (1 2) do call :pass %%P
+-echo == D goldens
+-pushd "%J%"
+-python -I tests\golden\run_golden.py check > "%OUT%\D_jolt_check.txt" 2>&1
+-python -I tests\golden\run_golden.py self-test --tests flight_tape > "%OUT%\D_jolt_selftest.txt" 2>&1
+-popd
+-python -I tests\golden\run_golden.py check > "%OUT%\D_godot_check.txt" 2>&1
+-powershell -NoProfile -Command "Get-ChildItem '%OUT%\*.txt' | Where-Object { $_.Name -ne 'SUMMARY.txt' } | Sort-Object Name | ForEach-Object { '== ' + $_.Name; Select-String -Path $_.FullName -Pattern '^JOLTBODY:','^GOLDENENGINE:','^JOLTPROBE','DESKIRMISH perf','^\[[a-z_]+\] ','^GOLDEN engine' | ForEach-Object { $_.Line } }" > "%OUT%\SUMMARY.txt"
+-echo done: %OUT%\SUMMARY.txt
+-type "%OUT%\SUMMARY.txt"
+-exit /b 0
+-:pass
+-call :sk GODOT . on %1
+-call :sk JOLT_ON "%J%" on %1
+-call :sk JOLT_OFF "%J%" off %1
+-exit /b 0
+-:sk
+-echo == des_skirmish %1 pass %4
+-pushd %2
+-setlocal & set "REACH_JOLTBODY_V70=%3" & set "GODOT_LOCK_MODE=exclusive" & "%GODOT%" --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v66desert/des_skirmish.gd -- --n=100 --secs=120 --seed=1 --perf > "%OUT%\C_%1_pass%4.txt" 2>&1 & endlocal
+-popd
+-exit /b 0
++@echo off
++rem V70 JOLT71 PC re-run of row 7.1 (joltbody_v70 + goldenengine_v70; Costa wants Jolt ON). One command:
++rem v2 (JOLT71-PC, 15 Dec, for PC HEAD 29f0868c / 40c89b29): row C now FIGHTS (--fight: the sides start 120 m apart; the old row's squads
++rem started 2.5 km apart and walked ~150 m in 120 s, so nobody fired: shots 0, kills 0). C0 is its red. E = NATIVESTAMP, platform-aware.
++rem   set GODOT=path\to\Godot_v4.7.2.exe   then   tests\v70joltbody\PC_ROW_JOLT71.bat [JOLTDIR]
++rem JOLTDIR = the Jolt copy (default ..\..\..\Experiments\v63_jolt_copy\source, the one tools/v63/jolt/jolt_copy.sh makes). It is refreshed first
++rem (git bash: bash tools/v63/jolt/jolt_copy.sh refresh). Run from the game folder (v7 applied), quiet PC, nothing else running. Fiction: a video game.
++rem Rows (results in logs\JOLT71_ROW\SUMMARY.txt):
++rem   A  joltbody gauge in the Jolt copy: JOLTBODY: PASS (exit 0); red REACH_JOLTBODY_V70=off: JOLTBODY: FAIL JB-STATIC
++rem   B  goldenengine gauge: GOLDENENGINE: PASS; red REACH_GOLDENENGINE_V70=off: FAIL GE-JOLT,GE-SPLIT
++rem   C0 the fight gauge: des_skirmish --fight 60 s: DESKIRMISH-FIGHT: PASS (shots > 0 and kills > 0);
++rem      red --control=nofire (no gun leaves reload): DESKIRMISH-FIGHT: FAIL (shots 0)
++rem   C  timing, headless des_skirmish --fight 100 soldiers 120 s seed 1, ABAB: Godot Physics / Jolt + joltbody ON / Jolt + joltbody OFF.
++rem      Every C run must print DESKIRMISH-FIGHT: PASS (a run that did not fight is no timing).
++rem      PASS: Jolt ON frame mean <= 1.05 x Godot mean; Jolt OFF should show a gap (the red). See EXPECT lines in the handback.
++rem   E  NATIVESTAMP check (Windows: only the stamped .dll must be in bin\): NATIVESTAMP RESULT GREEN (an honest PC build not yet recorded:
++rem      python -I tools\v70\nativestamp\native_stamp.py stamp . <lib> --add --builder pc bin\<lib>.windows.*.dll, then check again);
++rem      red REACH_NATIVEPLAT_V70=off: RED "...linux...so missing" (the 15 Dec PC RED); selftest: SELFTEST GREEN
++rem   D  goldens: Jolt copy check 6/6 PASS (flight_tape against tests\golden\data\jolt\, recorded in the cloud from a Jolt run; if the PC's Jolt dump
++rem      differs, run "python -I tests\golden\run_golden.py record --tests flight_tape" in the Jolt copy, then check again) + self-test flight_tape
++rem      SEEN RED; build tree (Godot Physics) check 6/6 PASS as before.
++if "%GODOT%"=="" (echo set GODOT=path\to\godot.exe first & exit /b 1)
++set J=%1
++if "%J%"=="" set J=..\..\..\Experiments\v63_jolt_copy\source
++set OUT=%CD%\logs\JOLT71_ROW
++if not exist "%OUT%" mkdir "%OUT%"
++if exist "%OUT%\SUMMARY.txt" del "%OUT%\SUMMARY.txt"
++set GOLDEN_DIRECT=1
++echo == 0 refresh the Jolt copy %J%
++bash tools/v63/jolt/jolt_copy.sh refresh > "%OUT%\0_refresh.txt" 2>&1
++bash tools/v63/jolt/jolt_copy.sh check >> "%OUT%\0_refresh.txt" 2>&1
++echo == A joltbody gauge
++pushd "%J%"
++"%GODOT%" --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v70joltbody/jb_gauge.gd > "%OUT%\A_jb_on.txt" 2>&1
++setlocal & set "REACH_JOLTBODY_V70=off" & "%GODOT%" --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v70joltbody/jb_gauge.gd > "%OUT%\A_jb_off_red.txt" 2>&1 & endlocal
++echo == B goldenengine gauge
++python -I tests\v70goldenengine\ge_gauge.py > "%OUT%\B_ge_on.txt" 2>&1
++setlocal & set "REACH_GOLDENENGINE_V70=off" & python -I tests\v70goldenengine\ge_gauge.py > "%OUT%\B_ge_off_red.txt" 2>&1 & endlocal
++popd
++echo == C0 fight gauge
++setlocal & set "GODOT_LOCK_MODE=exclusive" & "%GODOT%" --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v66desert/des_skirmish.gd -- --n=100 --secs=60 --seed=1 --fight > "%OUT%\C0_fight_on.txt" 2>&1 & endlocal
++setlocal & set "GODOT_LOCK_MODE=exclusive" & "%GODOT%" --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v66desert/des_skirmish.gd -- --n=100 --secs=60 --seed=1 --fight --control=nofire > "%OUT%\C0_fight_nofire_red.txt" 2>&1 & endlocal
++echo == C timing (ABAB)
++for %%P in (1 2) do call :pass %%P
++echo == D goldens
++pushd "%J%"
++python -I tests\golden\run_golden.py check > "%OUT%\D_jolt_check.txt" 2>&1
++python -I tests\golden\run_golden.py self-test --tests flight_tape > "%OUT%\D_jolt_selftest.txt" 2>&1
++popd
++python -I tests\golden\run_golden.py check > "%OUT%\D_godot_check.txt" 2>&1
++echo == E nativestamp
++python -I tools\v70\nativestamp\native_stamp.py check . > "%OUT%\E_nativestamp.txt" 2>&1
++setlocal & set "REACH_NATIVEPLAT_V70=off" & python -I tools\v70\nativestamp\native_stamp.py check . > "%OUT%\E_nativestamp_red.txt" 2>&1 & endlocal
++python -I tools\v70\nativestamp\native_stamp.py selftest > "%OUT%\E_nativestamp_selftest.txt" 2>&1
++powershell -NoProfile -Command "Get-ChildItem '%OUT%\*.txt' | Where-Object { $_.Name -ne 'SUMMARY.txt' } | Sort-Object Name | ForEach-Object { '== ' + $_.Name; Select-String -Path $_.FullName -Pattern '^JOLTBODY:','^GOLDENENGINE:','^JOLTPROBE','DESKIRMISH perf','DESKIRMISH done','^DESKIRMISH-FIGHT','^NATIVESTAMP','^SELFTEST','^\[[a-z_]+\] ','^GOLDEN engine' | ForEach-Object { $_.Line } }" > "%OUT%\SUMMARY.txt"
++echo done: %OUT%\SUMMARY.txt
++type "%OUT%\SUMMARY.txt"
++exit /b 0
++:pass
++call :sk GODOT . on %1
++call :sk JOLT_ON "%J%" on %1
++call :sk JOLT_OFF "%J%" off %1
++exit /b 0
++:sk
++echo == des_skirmish %1 pass %4
++pushd %2
++setlocal & set "REACH_JOLTBODY_V70=%3" & set "GODOT_LOCK_MODE=exclusive" & "%GODOT%" --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v66desert/des_skirmish.gd -- --n=100 --secs=120 --seed=1 --perf --fight > "%OUT%\C_%1_pass%4.txt" 2>&1 & endlocal
++popd
++exit /b 0
+diff -ruN a/tests/v70joltbody/PC_ROW_JOLT71.sh b/tests/v70joltbody/PC_ROW_JOLT71.sh
+--- a/tests/v70joltbody/PC_ROW_JOLT71.sh	2026-12-15 08:48:55.961601771 +0000
++++ b/tests/v70joltbody/PC_ROW_JOLT71.sh	2026-12-15 08:48:55.964798501 +0000
+@@ -1,7 +1,11 @@
+ #!/usr/bin/env bash
+ # JOLT71 PC re-run of row 7.1 (joltbody_v70 + goldenengine_v70). Fiction: a video game. Run from the build tree (v7 applied), quiet PC, nothing else running.
+ #   bash tests/v70joltbody/PC_ROW_JOLT71.sh            (steps 1-4; about 25 min)
++# v2 (JOLT71-PC, 15 Dec, PC HEAD 29f0868c / 40c89b29): row C now FIGHTS (--fight: sides start 120 m apart; the old row's squads started
++#   2.5 km apart and walked ~150 m in 120 s, so nobody fired). C0 = fight gauge + its red. E = NATIVESTAMP, platform-aware.
+ # Pass criteria:
++#   C0 des_skirmish --fight 60 s: DESKIRMISH-FIGHT: PASS (shots > 0 and kills > 0); red --control=nofire: DESKIRMISH-FIGHT: FAIL (shots 0)
++#   E  NATIVESTAMP: PASS for this platform's binaries; red REACH_NATIVEPLAT_V70=off: RED (other platforms' binaries required); selftest GREEN
+ #   A  Jolt gauge: JOLTBODY: PASS (exit 0); red REACH_JOLTBODY_V70=off: JOLTBODY: FAIL JB-STATIC (exit 1)
+ #   B  golden gauge: GOLDENENGINE: PASS; red REACH_GOLDENENGINE_V70=off: FAIL GE-JOLT,GE-SPLIT
+ #   C  timing (exclusive): des_skirmish 100 soldiers, Jolt + joltbody ON frame mean <= 1.05 x Godot Physics mean (PC 7.1 had 3.56 vs 2.88 ms);
+@@ -18,11 +22,18 @@
+ REACH_JOLTBODY_V70=off G "$J" jb_off --headless --fixed-fps 60 --audio-driver Dummy --script res://tests/v70joltbody/jb_gauge.gd | grep -E "JOLTBODY:"
+ echo "== B goldenengine gauge"
+ ( cd "$J" && python -I tests/v70goldenengine/ge_gauge.py; REACH_GOLDENENGINE_V70=off python -I tests/v70goldenengine/ge_gauge.py | tail -1 )
++echo "== C0 fight gauge + red"
++G . sk_fight --headless --fixed-fps 60 --audio-driver Dummy --script res://tests/v66desert/des_skirmish.gd -- --n=100 --secs=60 --seed=1 --fight | grep -E "DESKIRMISH done|^DESKIRMISH-FIGHT"
++G . sk_nofire --headless --fixed-fps 60 --audio-driver Dummy --script res://tests/v66desert/des_skirmish.gd -- --n=100 --secs=60 --seed=1 --fight --control=nofire | grep -E "^DESKIRMISH-FIGHT"
+ echo "== C timing (exclusive): Godot, Jolt ON, Jolt OFF"
+ for row in "godot:.:" "jolt_on:$J:on" "jolt_off:$J:off"; do
+   IFS=: read -r name tree sw <<< "$row"
+-  REACH_JOLTBODY_V70="${sw:-on}" LOCK=exclusive G "$tree" "sk_$name" --headless --fixed-fps 60 --audio-driver Dummy --script res://tests/v66desert/des_skirmish.gd -- --n=100 --secs=120 --seed=1 --perf | grep -E "DESKIRMISH perf" | sed "s/^/$name: /"
++  REACH_JOLTBODY_V70="${sw:-on}" LOCK=exclusive G "$tree" "sk_$name" --headless --fixed-fps 60 --audio-driver Dummy --script res://tests/v66desert/des_skirmish.gd -- --n=100 --secs=120 --seed=1 --perf --fight | grep -E "DESKIRMISH perf|^DESKIRMISH-FIGHT" | sed "s/^/$name: /"
+ done
+ echo "== D goldens"
+ ( cd "$J" && python -I tests/golden/run_golden.py check && python -I tests/golden/run_golden.py self-test --tests flight_tape )
+ python -I tests/golden/run_golden.py check
++echo "== E nativestamp (platform-aware) + red + selftest"
++python -I tools/v70/nativestamp/native_stamp.py check . | tail -2
++REACH_NATIVEPLAT_V70=off python -I tools/v70/nativestamp/native_stamp.py check . | tail -2
++python -I tools/v70/nativestamp/native_stamp.py selftest | tail -1
+diff -ruN a/tools/v70/nativestamp/native_stamp.py b/tools/v70/nativestamp/native_stamp.py
+--- a/tools/v70/nativestamp/native_stamp.py	2026-12-15 08:48:56.456664827 +0000
++++ b/tools/v70/nativestamp/native_stamp.py	2026-12-15 08:48:55.943349276 +0000
+@@ -21,6 +21,9 @@
+   python -I tools/v70/nativestamp/native_stamp.py selftest                                 reds seen failing (1.0 DLL vs 1.1 source, edited source, missing)
+ For rule_checks.py: run `check <cut dir's source tree>` against the cut's bin/ (see README) and treat exit 1 as RED. env REACH_NATIVESTAMP_V70=off
+ makes check print the lines but exit 0 (the old behaviour: nothing checked).
++V70 NATIVEPLAT (JOLT71-PC, 15 Dec 2026; PC RED: a Windows bin/ has no linux .so): check wants only the stamped binaries of the platform it
++runs on (.dll windows, .so linux, .dylib macos; --platform=<p> to check another machine's cut); other platforms' builds are skipped unless
++present (then still checked). env REACH_NATIVEPLAT_V70=off = every stamped binary of every platform must be in bin/ (the red).
+ """
+ import hashlib, json, os, re, shutil, sys, tempfile
+ 
+@@ -69,8 +72,39 @@
+     return json.load(open(p, encoding="utf-8")) if os.path.isfile(p) else {"libs": {}}
+ 
+ 
++BIN_EXT = (".dll", ".so", ".dylib")
++
++
++def bin_platform(name):
++    """the platform a built binary is for, from its name (godot-cpp: <lib>.<platform>.<target>.<arch>.<ext>) or its extension"""
++    n = name.lower()
++    if ".windows." in n or n.endswith(".dll"):
++        return "windows"
++    if ".macos." in n or n.endswith(".dylib") or ".framework" in n:
++        return "macos"
++    if ".linux." in n or n.endswith(".so"):
++        return "linux"
++    return "?"
++
++
++def host_platform():
++    """V70 NATIVEPLAT (JOLT71-PC, 15 Dec): the platform this check is for. --platform=<p> wins (a cut checked on another machine), else
++    the machine's own (Windows -> windows, macOS -> macos, else linux)."""
++    for x in sys.argv:
++        if x.startswith("--platform="):
++            return x.split("=", 1)[1].lower()
++    return "windows" if sys.platform.startswith(("win", "cygwin", "msys")) else ("macos" if sys.platform == "darwin" else "linux")
++
++
++def platform_on():
++    """V70 NATIVEPLAT: on (default) = only this platform's stamped binaries must be in bin/; env REACH_NATIVEPLAT_V70=off = every stamped
++    binary of every platform must be there (the PC RED of 15 Dec: a Windows bin/ has no linux .so)."""
++    return os.environ.get("REACH_NATIVEPLAT_V70", "").strip().lower() not in ("off", "0", "false")
++
++
+ def check(game, libs=None, allow_missing=False):
+     st = load(game)
++    plat = host_platform() if platform_on() else "all"
+     names = libs or sorted(set(st.get("libs", {})) | set(native_libs(game)))   # N16 nativepin: a native/ library nobody stamped is RED (reach_ai was)
+     if not names:
+         print("NATIVESTAMP RED no %s" % STAMP)
+@@ -87,9 +121,13 @@
+                 why.append("source %s != stamped %s (rebuild + stamp)" % (now[:12], str(row.get("src_sha"))[:12]))
+             ver = src_version(game, lib)
+             seen = 0
++            other = 0
+             for name, want in sorted(row.get("bin", {}).items()):
+                 builds = _builds(want)
+                 p = os.path.join(game, "bin", name)
++                if plat != "all" and bin_platform(name) != plat and not os.path.isfile(p):
++                    other += 1   # V70 NATIVEPLAT: another platform's build, not expected in this bin/ (checked if present)
++                    continue
+                 if not os.path.isfile(p):
+                     if not allow_missing:
+                         why.append("%s missing" % name)
+@@ -102,13 +140,16 @@
+                 if ver and ver.encode() not in open(p, "rb").read():
+                     why.append("%s does not carry '%s' (source version)" % (name, ver))
+             for f in sorted(os.listdir(os.path.join(game, "bin")) if os.path.isdir(os.path.join(game, "bin")) else []):
+-                if f.startswith(lib + ".") and f.endswith((".dll", ".so")) and f not in row.get("bin", {}):
++                if f.startswith(lib + ".") and f.endswith(BIN_EXT) and f not in row.get("bin", {}):
+                     why.append("%s in bin/ is not stamped" % f)
+         if row is not None:
+             why += dllsha_disagree(game, lib, row)   # N16 nativepin: bin/DLL_SHA256.txt (the PC's record) must name a recorded build
++        if row is not None and not why and seen == 0 and not allow_missing:
++            why.append("no %s binary stamped for this platform (build + stamp --add, or --platform=<p>)" % plat)
+         ok = not why
+         ok_all &= ok
+-        print("NATIVESTAMP %s %s %s" % (lib, "GREEN" if ok else "RED", "; ".join(why) if why else "source %s, %d binaries match" % (row["src_sha"][:12], seen)))
++        print("NATIVESTAMP %s %s %s" % (lib, "GREEN" if ok else "RED", "; ".join(why) if why else "source %s, %d %s binaries match%s" % (
++            row["src_sha"][:12], seen, plat, (", %d other-platform builds not checked" % other) if other else "")))
+     return ok_all
+ 
+ 
+@@ -227,6 +268,36 @@
+         open(dll, "wb").write(b"MZ..reach_x 1.0 (old)..")
+         assert stamp_add(t, "reach_x", "pc", [dll]) == 1, "--add refuses a binary without the source version"
+         print("red as meant: --add refuses a 1.0 binary (the G19 guard holds)")
++        # V70 NATIVEPLAT: a Windows bin/ with only DLLs, a Linux bin/ with only the .so, against one stamp holding both
++        so = os.path.join(t, "bin", "reach_x.linux.template_debug.x86_64.so")
++        open(dll, "wb").write(b"MZ..reach_x 1.1 (cast fix)..")
++        open(so, "wb").write(b"ELF..reach_x 1.1 (cast fix)..")
++        stamp(t, "reach_x", [dll, so])
++        os.remove(so)
++        sys.argv.append("--platform=windows")
++        assert check(t), "windows bin/ without the linux .so must be green"
++        sys.argv.remove("--platform=windows")
++        print("ok: windows bin/ with no .so is GREEN (other-platform build skipped)")
++        os.environ["REACH_NATIVEPLAT_V70"] = "off"
++        sys.argv.append("--platform=windows")
++        red = check(t)
++        sys.argv.remove("--platform=windows")
++        os.environ.pop("REACH_NATIVEPLAT_V70")
++        assert not red, "REACH_NATIVEPLAT_V70=off must be RED on the missing .so (the PC RED of 15 Dec)"
++        print("red as meant: REACH_NATIVEPLAT_V70=off wants the linux .so on windows")
++        open(so, "wb").write(b"ELF..reach_x 1.1 (cast fix)..")
++        os.remove(dll)
++        sys.argv.append("--platform=linux")
++        assert check(t), "linux bin/ without the DLL must be green"
++        os.remove(so)
++        assert not check(t), "linux bin/ with no linux build must be RED"
++        sys.argv.remove("--platform=linux")
++        print("red as meant: the own platform's binary missing")
++        open(dll, "wb").write(b"MZ..reach_x 1.0 (old)..")
++        sys.argv.append("--platform=windows")
++        assert not check(t), "a stale DLL is still RED on windows"
++        sys.argv.remove("--platform=windows")
++        print("red as meant: stale 1.0 DLL still RED with the platform rule")
+         open(dll, "wb").write(b"MZ..reach_x 1.1 (cast fix)..")
+         stamp(t, "reach_x", [dll])
+         open(os.path.join(t, DLLSHA), "w").write("%s  reach_x.windows.template_release.x86_64.dll\n" % ("0" * 64))

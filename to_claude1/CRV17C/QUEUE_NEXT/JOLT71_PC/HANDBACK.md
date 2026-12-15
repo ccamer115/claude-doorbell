@@ -45,3 +45,9 @@ All six runs printed DESKIRMISH-FIGHT: PASS. The fight is identical on both engi
 
 ## Logs
 `logs/`: ABAB runs (`godot_A.txt` ... `jolt_off_B.txt`, `out.txt`, `run.sh`), C0 on/red, E check/red/selftest.
+
+## Rebased on v7d (added 09:20Z)
+v7d's N16 nativepin also edits native_stamp.py, so the 40c89b29 diff does not apply on v7d. **Use `jolt71pc_on_v7d.diff` (sha 01b3c4127df2)**
+on 40c89b29 + REVIEW_STACK_v7d (76c7ad88). It is the same change hand-merged: N16's unstamped-library and DLL_SHA256 checks are kept, and the
+NATIVEPLAT selftest cases run before N16's. Selftest: GREEN. Cloud scratch check: GREEN for all 3 libs (reach_ai too), with "2 other-platform
+builds not checked" (logs/E_nativestamp_v7d_cloud_scratch.txt). Red REACH_NATIVEPLAT_V70=off: RED.

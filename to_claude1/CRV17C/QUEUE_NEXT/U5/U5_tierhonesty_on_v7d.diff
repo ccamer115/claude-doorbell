@@ -1,0 +1,215 @@
+diff --git a/ci/v70_tier.py b/ci/v70_tier.py
+index ce76e15e..f278b699 100644
+--- a/ci/v70_tier.py
++++ b/ci/v70_tier.py
+@@ -95,6 +95,39 @@ def judge(out, rc):
+     return not fail and bool(PASSRE.search(out)), fail
+ 
+ 
++def judge_red(out, rc, rmatch=None, crash_ok=False):
++    """U5 (refill 30): the red run's state. 'BITES' = the gauge itself judged FAIL (or printed the row's red_match) and ended normally
++    (rc 0 or 1); 'CRASH' = it died instead (SCRIPT ERROR / Parse Error, rc not 0/1, a signal, TIMEOUT): a red that crashes proves nothing
++    about the gauge, so it is a FAIL of the row unless the row declares needs 'redcrash' (the off arm IS the crash being guarded);
++    'INERT' = it ran clean and did not fail."""
++    if os.environ.get('V70TIER_CONTROL') == 'crashbites':   # U5 red control: the pre-U5 rule (any FAIL incl. a crash = bites)
++        return 'BITES' if (bool(rmatch.search(out)) if rmatch is not None else judge(out, rc)[1]) else 'INERT'
++    crashed = rc == 'TIMEOUT' or bool(HARDFAIL.search(out)) or rc not in (0, 1)
++    if crashed and not crash_ok:
++        return 'CRASH'
++    if rmatch is not None:
++        return 'BITES' if rmatch.search(out) else 'INERT'
++    if crashed:
++        return 'BITES'
++    verdict = None
++    for m in SUMRE.finditer(out):
++        verdict = m.group(1).upper()
++    if verdict is not None:
++        return 'BITES' if verdict in ('FAIL', 'RED') else 'INERT'
++    return 'BITES' if (rc == 1 or FAILRE.search(out)) else 'INERT'
++
++
++def result_colour(states):
++    """U5: GREEN only when every row ran and is OK; rows not run (needs not met) make the run NOTRUN (exit 3), never GREEN; any bad row RED (exit 1)."""
++    nr = sum(1 for s in states if s == 'NOTRUN')
++    bad = sum(1 for s in states if s not in ('OK', 'NOTRUN'))
++    if bad:
++        return 'RED', 1, nr, bad
++    if nr:
++        return 'NOTRUN', 3, nr, bad
++    return 'GREEN', 0, nr, bad
++
++
+ def run(godot, args, env, tag, outdir, timeout):
+     e = dict(os.environ); e.update(env); e.setdefault('REACH_NOGRAB', '1')
+     for k in ('REACH_NET_V67', 'REACH_NET_CODE_V67', 'REACH_NET_NAME_V67'):
+@@ -136,6 +169,23 @@ def selftest(fixdir):
+         old = 'PASS' if o1 else ('FAIL' if f1 else 'NEITHER')
+         n += 1; bad += got != want
+         print('V70TIER SELFTEST %-5s %-36s want %-7s got %-7s (pre-J4 rule: %s)' % ('ok' if got == want else 'RED', f, want, got, old))
++    for f in sorted(os.listdir(fixdir)):   # U5: red-run fixtures '# want-red: BITES|CRASH|INERT rc N [match REGEX] [redcrash]'
++        if not f.endswith('.red'):
++            continue
++        txt = open(os.path.join(fixdir, f), encoding='utf-8').read()
++        m = re.match(r'#\s*want-red:\s*(BITES|CRASH|INERT)\s+rc\s+(-?\d+|TIMEOUT)(?:\s+match\s+(\S+))?(\s+redcrash)?', txt)
++        if not m:
++            print('V70TIER SELFTEST RED fixture %s has no "# want-red: <BITES|CRASH|INERT> rc <n>" first line' % f); bad += 1; continue
++        rc = m.group(2) if m.group(2) == 'TIMEOUT' else int(m.group(2))
++        got = judge_red(txt.split('\n', 1)[1], rc, re.compile(m.group(3)) if m.group(3) else None, bool(m.group(4)))
++        n += 1; bad += got != m.group(1)
++        print('V70TIER SELFTEST %-5s %-36s want %-7s got %-7s (red run)' % ('ok' if got == m.group(1) else 'RED', f, m.group(1), got))
++    for states, want in ((['OK', 'OK'], 'GREEN'), (['OK', 'NOTRUN'], 'NOTRUN'), (['NOTRUN'], 'NOTRUN'), (['OK', 'RED CRASH', 'NOTRUN'], 'RED')):
++        got = result_colour(states)[0]
++        if os.environ.get('V70TIER_CONTROL') == 'notrungreen':
++            got = 'GREEN' if not [x for x in states if x not in ('OK', 'NOTRUN')] else 'RED'
++        n += 1; bad += got != want
++        print('V70TIER SELFTEST %-5s %-36s want %-7s got %-7s (run colour)' % ('ok' if got == want else 'RED', '+'.join(states), want, got))
+     if os.environ.get('V70TIER_CONTROL') == 'oldparser':
+         print('V70TIER SELFTEST note: V70TIER_CONTROL=oldparser armed: judged with the pre-J4 rule (this run must be RED)')
+     print('V70TIER SELFTEST RESULT %s (%d fixtures, %d wrong)' % ('GREEN' if bad == 0 and n else 'RED', n, bad))
+@@ -161,7 +211,7 @@ def main():
+ 
+     def job(r):
+         sw, on, red, env, rmatch, needs = r
+-        miss = [x for x in needs if '=' not in x and x not in have]
++        miss = [x for x in needs if '=' not in x and x != 'redcrash' and x not in have]   # U5: redcrash is a row flag, not a machine need
+         if miss:
+             print('V70TIER %-10s %-28s needs %s (not here; run with --with %s on a machine that has it)' % ('NOTRUN', sw, ' '.join(needs), ','.join(miss)), flush=True)
+             return 'NOTRUN'
+@@ -171,21 +221,22 @@ def main():
+         if 'onfail' in opt and re.search(opt['onfail'], a[4], re.M):   # a row-level FAIL line this gauge prints in its own words
+             a = (False, True) + a[2:]
+         b = run(godot, red, env, sw + '_red', outdir, to)
+-        red_bites = bool(rmatch.search(b[4])) if rmatch is not None else b[1]
+-        state = 'OK' if a[0] and red_bites else ('ON FAIL' if not a[0] else 'RED INERT')
+-        if a[2] == 'TIMEOUT' or b[2] == 'TIMEOUT':
+-            state = 'TIMEOUT' if state != 'OK' else state
++        rs = judge_red(b[4], b[2], rmatch, 'redcrash' in needs)   # U5: a red that crashes is not a red that bites
++        state = 'OK' if a[0] and rs == 'BITES' else ('ON FAIL' if not a[0] else ('RED CRASH' if rs == 'CRASH' else 'RED INERT'))
++        if a[2] == 'TIMEOUT' and state != 'OK':
++            state = 'TIMEOUT'
+         print('V70TIER %-10s %-28s on rc %s %ss | red rc %s %ss' % (state, sw, a[2], a[3], b[2], b[3]), flush=True)
+         return state
+ 
+     with ThreadPoolExecutor(int(arg('-j', '3'))) as ex:
+         res = list(ex.map(job, todo))
+-    nr = sum(1 for s in res if s == 'NOTRUN')
+-    bad = sum(1 for s in res if s not in ('OK', 'NOTRUN'))
++    colour, code, nr, bad = result_colour(res)
+     if os.environ.get('V70TIER_CONTROL') == 'oldparser':
+         print('V70TIER note: V70TIER_CONTROL=oldparser armed: verdicts used the pre-J4 rule (red control of this tool)')
+-    print('V70TIER RESULT %s (%d rows, %d OK, %d bad, %d not run: needs not met)' % ('GREEN' if bad == 0 else 'RED', len(res), len(res) - bad - nr, bad, nr))
+-    return 0 if bad == 0 else 1
++    if os.environ.get('V70TIER_CONTROL') == 'notrungreen':   # U5 red control: the pre-U5 colour (rows not run counted as green)
++        colour, code = ('GREEN', 0) if bad == 0 else ('RED', 1)
++    print('V70TIER RESULT %s (%d rows, %d OK, %d bad, %d not run: needs not met)' % (colour, len(res), len(res) - bad - nr, bad, nr))
++    return code
+ 
+ 
+ if __name__ == '__main__':
+diff --git a/ci/v70_tier.tsv b/ci/v70_tier.tsv
+index b9d77573..49f6b082 100644
+--- a/ci/v70_tier.tsv
++++ b/ci/v70_tier.tsv
+@@ -4,6 +4,9 @@
+ # judge FAIL, or, when a 5th column is given, its output must match that regex (gauges whose red mode prints PASS when the attack gets through).
+ # Rows that need art, a PC, a LAN pair or a long timing run are not here: they are PC rows (GAUGE_RUN.md classes CLOUD-ART/CLOUD-RIG/PAIR/TIMING/TIMEOUT).
+ # Left out: rockcell_v70 (its gauge prints RCGAUGE SKIP headless: needs a renderer, so it is a PC/laptop row).
++# U5 (refill 30): a red run that crashes (SCRIPT ERROR / Parse Error / rc not 0-1 / signal / timeout) is RED CRASH, not a bite. needs word 'redcrash'
++# declares a row whose off arm IS the crash its switch guards: poseguard_v70 (native abort, rc -6, without the pose guard) and saveblobsha_v70
++# (its gauge prints RESULT FAIL, then restoring the damaged saves it fed with the check off throws the script errors the check prevents).
+ aatgt_v70	--headless --path . --script res://tests/v70aatgt/ri_aatgt.gd	--headless --path . --script res://tests/v70aatgt/ri_aatgt.gd	REACH_AATGT_V70=off
+ aidiff_v70	--headless --path . --script res://tests/v70aidiff/aidiff.gd	--headless --path . --script res://tests/v70aidiff/aidiff.gd -- --control=off	-
+ aifiremove_v70	--headless --path . --script res://tests/v70aifiremove/aifiremove.gd	--headless --path . --script res://tests/v70aifiremove/aifiremove.gd -- --control=off	-
+@@ -77,7 +80,7 @@ netlast_v70	--headless --path . --script res://tests/v70a6fix/a6fix.gd	--headles
+ payloadmig_v70	--headless --path . --script res://tests/v70savesafe/g_savesafe.gd	--headless --path . --script res://tests/v70savesafe/g_savesafe.gd	REACH_PAYLOADMIG_V70=off
+ perfload_v70	--headless --path . --script res://tests/v70perfload/ri_perfload.gd	--headless --path . --script res://tests/v70perfload/ri_perfload.gd	REACH_PERFLOAD_V70=off
+ playerid_v70	--headless --path . --script res://tests/v70playerid/g_playerid.gd	--headless --path . --script res://tests/v70playerid/g_playerid.gd	REACH_PLAYERID_V70=off
+-poseguard_v70	--headless --path . --script res://tests/v70poseguard/poseguard.gd	--headless --path . --script res://tests/v70poseguard/poseguard.gd	REACH_POSEGUARD_V70=off
++poseguard_v70	--headless --path . --script res://tests/v70poseguard/poseguard.gd	--headless --path . --script res://tests/v70poseguard/poseguard.gd	REACH_POSEGUARD_V70=off	-	redcrash
+ poseskip_v70	--headless --path . --script res://tests/v70poseskip/poseskip.gd	--headless --path . --script res://tests/v70poseskip/poseskip.gd -- --control=off --control=dropkey	-
+ pumpbudget_v70	--headless --path . --script res://tests/v70pumpbudget/g_pumpbudget.gd	--headless --path . --script res://tests/v70pumpbudget/g_pumpbudget.gd	REACH_PUMPBUDGET_V70=off
+ reapcap_v70	--headless --path . --script res://tests/v70reapcap/reapcap.gd	--headless --path . --script res://tests/v70reapcap/reapcap.gd -- --control=off	-
+@@ -91,7 +94,7 @@ rockfade_v70	--headless --path . --script res://tests/v70rockfade/ri_rockfade.gd
+ rotaryfire_v70	--headless --path . --script res://tests/v66gunlook/g_binds.gd	--headless --path . --script res://tests/v66gunlook/g_binds.gd -- --control=off --control=wide --control=nofire --control=leak	-
+ salvoclaim_v70	--headless --path . --script res://tests/v70salvoclaim/g_salvoclaim.gd	--headless --path . --script res://tests/v70salvoclaim/g_salvoclaim.gd	REACH_SALVOCLAIM_V70=off
+ salvofire_v70	--headless --path . --script res://tests/v66gunlook/g_binds.gd	--headless --path . --script res://tests/v66gunlook/g_binds.gd -- --control=off --control=wide --control=nofire --control=leak	-
+-saveblobsha_v70	--headless --path . --script res://tests/v70saveblobsha/saveblobsha.gd	--headless --path . --script res://tests/v70saveblobsha/saveblobsha.gd -- --control=off	-
++saveblobsha_v70	--headless --path . --script res://tests/v70saveblobsha/saveblobsha.gd	--headless --path . --script res://tests/v70saveblobsha/saveblobsha.gd -- --control=off	-	-	redcrash
+ seatbool_v70	--headless --path . --script res://tests/v70seatbool/g_seatbool.gd	--headless --path . --script res://tests/v70seatbool/g_seatbool.gd	REACH_SEATBOOL_V70=off
+ seatconfirm_v70	--headless --path . --script res://tests/v70seatconfirm/g_seatconfirm.gd	--headless --path . --script res://tests/v70seatconfirm/g_seatconfirm.gd -- red	-
+ seatrace_v70	--headless --path . --script res://tests/v70seatrace/seatrace.gd	--headless --path . --script res://tests/v70seatrace/seatrace.gd -- --control=off	-
+diff --git a/ci/v70_tier_fixtures/red_bites_clean.red b/ci/v70_tier_fixtures/red_bites_clean.red
+new file mode 100644
+index 00000000..ac086631
+--- /dev/null
++++ b/ci/v70_tier_fixtures/red_bites_clean.red
+@@ -0,0 +1,3 @@
++# want-red: BITES rc 1
++GAUGE G1 FAIL: red arm
++GAUGE RESULT RED
+diff --git a/ci/v70_tier_fixtures/red_declared_crash.red b/ci/v70_tier_fixtures/red_declared_crash.red
+new file mode 100644
+index 00000000..a2168863
+--- /dev/null
++++ b/ci/v70_tier_fixtures/red_declared_crash.red
+@@ -0,0 +1,2 @@
++# want-red: BITES rc 134 redcrash
++GAUGE off arm: native crash (this switch guards it)
+diff --git a/ci/v70_tier_fixtures/red_inert.red b/ci/v70_tier_fixtures/red_inert.red
+new file mode 100644
+index 00000000..1bb06363
+--- /dev/null
++++ b/ci/v70_tier_fixtures/red_inert.red
+@@ -0,0 +1,3 @@
++# want-red: INERT rc 0
++GAUGE G1 PASS
++GAUGE RESULT GREEN
+diff --git a/ci/v70_tier_fixtures/red_match_bites.red b/ci/v70_tier_fixtures/red_match_bites.red
+new file mode 100644
+index 00000000..ff79fd13
+--- /dev/null
++++ b/ci/v70_tier_fixtures/red_match_bites.red
+@@ -0,0 +1,2 @@
++# want-red: BITES rc 0 match ATTACK-GOT-THROUGH
++GAUGE ATTACK-GOT-THROUGH PASS
+diff --git a/ci/v70_tier_fixtures/red_scripterror_crash.red b/ci/v70_tier_fixtures/red_scripterror_crash.red
+new file mode 100644
+index 00000000..da5b6017
+--- /dev/null
++++ b/ci/v70_tier_fixtures/red_scripterror_crash.red
+@@ -0,0 +1,3 @@
++# want-red: CRASH rc 1
++SCRIPT ERROR: Invalid call. Nonexistent function x in base Nil.
++GAUGE RESULT RED
+diff --git a/ci/v70_tier_fixtures/red_segfault.red b/ci/v70_tier_fixtures/red_segfault.red
+new file mode 100644
+index 00000000..ab7d033a
+--- /dev/null
++++ b/ci/v70_tier_fixtures/red_segfault.red
+@@ -0,0 +1,2 @@
++# want-red: CRASH rc 139
++GAUGE G1 running
+diff --git a/ci/v70_tier_fixtures/red_timeout.red b/ci/v70_tier_fixtures/red_timeout.red
+new file mode 100644
+index 00000000..d7b0f44c
+--- /dev/null
++++ b/ci/v70_tier_fixtures/red_timeout.red
+@@ -0,0 +1,2 @@
++# want-red: CRASH rc TIMEOUT
++GAUGE G1 running
+diff --git a/ci/verify.sh b/ci/verify.sh
+index c6d94bbd..7cc1a930 100644
+--- a/ci/verify.sh
++++ b/ci/verify.sh
+@@ -46,7 +46,10 @@ for _a in "$@"; do
+     _rc=0
+     python3 -I ci/v70_tier.py --selftest || _rc=1
+     python3 -I tools/v70/respath/respath.py check || _rc=1
+-    GODOT="$GODOT" python3 -I ci/v70_tier.py -j "$_j" ${VERIFY_V70_OUT:+--out "$VERIFY_V70_OUT"} || _rc=1
++    # U5 (refill 30): the tier exits 3 when every row that ran is OK but some rows could not run here (needs not met): that is NOTRUN, not PASS.
++    GODOT="$GODOT" python3 -I ci/v70_tier.py -j "$_j" ${VERIFY_V70_OUT:+--out "$VERIFY_V70_OUT"}; _t=$?
++    if [[ $_t -eq 3 && $_rc -eq 0 ]]; then echo "VERIFY: NOTRUN (v70 tier: every row that ran is OK; rows not run here are listed above as NOTRUN)"; exit 3; fi
++    [[ $_t -ne 0 ]] && _rc=1
+     echo "VERIFY: $([[ $_rc -eq 0 ]] && echo PASS || echo FAIL) (v70 tier)"; exit $_rc
+   fi
+ done

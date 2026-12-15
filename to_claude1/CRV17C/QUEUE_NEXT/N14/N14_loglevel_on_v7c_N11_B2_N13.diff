@@ -1,0 +1,857 @@
+diff --git a/client/diagnostics/recorder.gd b/client/diagnostics/recorder.gd
+index bf09b21e..2eea0ad6 100644
+--- a/client/diagnostics/recorder.gd
++++ b/client/diagnostics/recorder.gd
+@@ -276,12 +276,43 @@ func write_line(s: String) -> void:
+ ## V34 Step 0.3 — the body, bracketed by the wrapper above.
+ func _write_line_timed(s: String) -> void:
+ 	_mutex.lock()
++	_write_locked(s)
++	_mutex.unlock()
++
++
++## the line itself, under the caller's lock
++func _write_locked(s: String) -> void:
+ 	last_line = s
+ 	_ring_push(s)
+ 	if _file != null:
+ 		_file.store_line(s)
+ 		_file.flush()
+ 		lines_written += 1
++
++
++## V70 LOGLEVEL (loglevel_v70, N14): the crash dump's own lock, never waited on. Another thread holding it at the crash (a heartbeat line
++## half written, a crumb) used to hang the dump for ever, so no crash file. Off: the blocking lock, as before.
++static func loglevel_on() -> bool:
++	return bool(load("res://fps/v70/loglevel/loglevel.gd").on())
++
++
++func _trail_try() -> Array:
++	if not loglevel_on():
++		return trail()
++	if not _mutex.try_lock():
++		return ["<trail skipped: another thread held the recorder's lock at the crash>"]
++	var out: Array = RingsV70.to_array(_ring)
++	_mutex.unlock()
++	return out
++
++
++func _write_line_try(s: String) -> void:
++	if not loglevel_on():
++		write_line(s)
++		return
++	if not _mutex.try_lock():
++		return   # the crash file is written; the heartbeat line waits for nobody
++	_write_locked(s)
+ 	_mutex.unlock()
+ 
+ 
+@@ -390,8 +421,10 @@ func crash_dump(why: String) -> String:
+ 	var snap: Dictionary = {
+ 		"why": why, "when": Time.get_datetime_string_from_system(),
+ 		"frames": frames, "last_heartbeat": last_line,
+-		"trail": trail(),
++		"trail": _trail_try(),   # V70 LOGLEVEL: never waits on the lock (off: trail())
+ 	}
++	if loglevel_on():   # V70 LOGLEVEL: the last net/survival log lines (said or silent at the level in force)
++		snap["decisions"] = load("res://fps/v70/loglevel/loglevel.gd").decisions_try()
+ 	snap.merge(utc_fields())   # V70 RECUTC: "when_utc" + "tz_bias_min" (off: none)
+ 	# The snapshot proper: the smallest set of numbers that lets
+ 	# `tools/headless_battle.gd` run the same thing again.
+@@ -437,7 +470,7 @@ func crash_dump(why: String) -> String:
+ 		f.store_string(JSON.stringify(snap, "  "))
+ 		f.flush()
+ 		f.close()
+-	write_line("CRASH %s -> %s" % [why, p])
++	_write_line_try("CRASH %s -> %s" % [why, p])   # V70 LOGLEVEL: try_lock (off: write_line)
+ 	return p
+ 
+ 
+diff --git a/data/v70/loglevel.json b/data/v70/loglevel.json
+new file mode 100644
+index 00000000..497464e6
+--- /dev/null
++++ b/data/v70/loglevel.json
+@@ -0,0 +1,12 @@
++{
++ "_comment": "REFILL29 S10 / N2 N14 LOGLEVEL (loglevel_v70, Claude2 cloud, review F98): one log reader (d/i/w/e + verdict) for the net and survival prints, level set once at boot (env REACH_LOG_LEVEL=d|i|w|e wins), a ring of the last net decisions in the crash JSON, and a crash dump that never waits on the recorder's lock. Reader fps/v70/loglevel/loglevel.gd. OFF (env REACH_LOGLEVEL_V70=off, PLAY_SAFE): plain prints, no ring, the crash dump locks as before. Gauge tests/v70loglevel/run.sh. Fiction: a video game.",
++ "flags": {
++  "loglevel_v70": true
++ },
++ "values": {
++  "level": "i",
++  "_doc_level": "The level in force when env REACH_LOG_LEVEL is not set: d (debug and up), i (info and up: every net/survival line that printed before still prints, word for word), w (warnings and errors only), e (errors only). Gauge verdict lines print at every level.",
++  "decisions_max": 64,
++  "_doc_decisions_max": "How many of the newest net/survival log lines (said or silent) the crash JSON keeps under \"decisions\"."
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 624b7526..877cc2ab 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -10308,6 +10308,24 @@
+     "fps/v70/rings/rings.gd",
+     "client/diagnostics/recorder.gd"
+    ]
++  },
++  "loglevel_v70": {
++   "owner": "Claude2 (cloud thread Review stall and gravity; REFILL29 S10 N14)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70loglevel/run.sh",
++   "red": "tests/v70loglevel/run.sh:20 | loglevel off (REACH_LOGLEVEL_V70=off) -> TRYLOCK FAIL (crash_dump waits on the recorder lock another thread holds: no crash file in 3 s), LEVEL/DEFAULT/DECISIONS FAIL (no level gate, no decisions ring); SITES still PASS.",
++   "expires": 73,
++   "files": [
++    "data/v70/loglevel.json",
++    "fps/v70/loglevel/loglevel.gd",
++    "client/diagnostics/recorder.gd",
++    "fps/v67/net/world.gd",
++    "fps/v67/net/session.gd",
++    "fps/v67/net/boot.gd",
++    "fps/v67/net/beacon.gd",
++    "fps/v67/survival/surv.gd"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/docs/v70_switches.md b/docs/v70_switches.md
+index 195103b5..7ae3b4f1 100644
+--- a/docs/v70_switches.md
++++ b/docs/v70_switches.md
+@@ -2,7 +2,7 @@
+ 
+ Written by `python -I tools/v70/swdoc/swdoc.py write` from data/v70/swreg.json and the tree (data/**/*.json flags, fps/client/sim .gd env readers, tests/). Rerun after any switch change; `swdoc.py check` is RED when this file is stale. Fiction: a video game.
+ 
+-PLAY_SAFE input: `PLAY_SAFE_11273cdc_v7c_O1_N13.bat`
++PLAY_SAFE input: `PLAY_SAFE_11273cdc_v7c_O1_N13_N14.bat`
+ 
+ Status / PC row input: none given (column says '-')
+ 
+@@ -10,8 +10,8 @@ Status / PC row input: none given (column says '-')
+ 
+ | what | count |
+ |---|---|
+-| registered switches | 1058 |
+-| v70 switches registered | 298; v70 ON in data (registered or not) 292 |
++| registered switches | 1059 |
++| v70 switches registered | 299; v70 ON in data (registered or not) 293 |
+ | v70 ON with no test dir naming it | 4 |
+ | v70 ON with no env reader found | 0 |
+ | v70 ON with no PLAY_SAFE off line | 1 |
+@@ -183,6 +183,7 @@ none
+ | loadgate2_v70 | ON | ON | data/v70/loadgate2.json | fps/v70/loadgate2/loadgate2.gd | tests/v70loadfinish, tests/v70loadgate2 | off line | MON_3 | Claude1 | 70 / 73 | - |
+ | loadgate_v70 | ON | ON | data/v70/loadgate.json | fps/v70/loadgate/loadgate.gd | tests/v70loadfinish, tests/v70loadgate, tests/v70loadgate2 | off line | CRV17C F2 | Claude1 | 70 / 73 | - |
+ | logkeep_v70 | ON | ON | data/v70/logkeep.json | fps/v70/logkeep/logkeep.gd | tests/v70logkeep | off line | CRV-05 | Claude2 | 70 / 73 | - |
++| loglevel_v70 | ON | ON | data/v70/loglevel.json | fps/v70/loglevel/loglevel.gd | tests/v70loglevel | off line | REFILL29 | Claude2 | 70 / 73 | - |
+ | longray_v70 | ON | ON | data/v70/longray.json | fps/v70/longray/longray.gd | tests/v70longray | off line | CRV17C F7 | Claude1 | 70 / 73 | - |
+ | longrun_v70 | ON | ON | data/v70/longrun.json | fps/v70/longrun/longrun.gd | tests/v70longrun | off line | CRV05 | Claude2 | 70 / 73 | - |
+ | marinelan_v70 | ON | ON | data/v70/marinelan.json | fps/v70/marinelan/marinelan.gd | tests/v70ff3m, tests/v70followlan, tests/v70marinelan +1 | off line |  | Claude1 | 70 / 73 | - |
+diff --git a/fps/v67/net/beacon.gd b/fps/v67/net/beacon.gd
+index 48ccbc95..d3d20951 100644
+--- a/fps/v67/net/beacon.gd
++++ b/fps/v67/net/beacon.gd
+@@ -5,6 +5,7 @@
+ extends Node
+ 
+ const L := preload("res://fps/v67/net/loader.gd")
++const LogV70 := preload("res://fps/v70/loglevel/loglevel.gd")   # V70 LOGLEVEL (loglevel_v70, N14): d/i/w/e lines, level set at boot
+ const MAGIC := "RCHB1"
+ const MAX_LEN := 200
+ 
+@@ -49,7 +50,7 @@ func _use_hint(why: String) -> void:
+ 	if hint == "" or hint_used or session == null or not is_instance_valid(session):
+ 		return
+ 	hint_used = true
+-	print("NET beacon: %s: joining the mailbox address %s" % [why, hint])
++	LogV70.i("NET beacon: %s: joining the mailbox address %s" % [why, hint])
+ 	session.call("start_join", hint)
+ 
+ 
+@@ -66,19 +67,19 @@ func _ready() -> void:
+ 				var bc := "%s.%s.%s.255" % [parts[0], parts[1], parts[2]]
+ 				if not bc in _targets:
+ 					_targets.append(bc)
+-		print("NET beacon: host broadcasting on %d to %s" % [beacon_port(), ", ".join(_targets)])
++		LogV70.i("NET beacon: host broadcasting on %d to %s" % [beacon_port(), ", ".join(_targets)])
+ 	else:
+ 		var err := udp.bind(beacon_port(), "*")
+ 		if err != OK:
+-			print("NET beacon: joiner could not listen on %d (err %d): type the host's code" % [beacon_port(), err])
++			LogV70.i("NET beacon: joiner could not listen on %d (err %d): type the host's code" % [beacon_port(), err])
+ 			udp = null
+ 			set_process(false)
+ 			_use_hint.call_deferred("no beacon port")   # V70 BEACONFIRST: no listening possible: the mailbox address at once
+ 			return
+ 		if hint != "":
+-			print("NET beacon: joiner listening on %d for a host first (mailbox address %s kept as a fallback, %d ms)" % [beacon_port(), hint, int(load("res://fps/v70/beaconfirst/beaconfirst.gd").wait_ms())])
++			LogV70.i("NET beacon: joiner listening on %d for a host first (mailbox address %s kept as a fallback, %d ms)" % [beacon_port(), hint, int(load("res://fps/v70/beaconfirst/beaconfirst.gd").wait_ms())])
+ 		else:
+-			print("NET beacon: joiner listening on %d for a host" % beacon_port())
++			LogV70.i("NET beacon: joiner listening on %d for a host" % beacon_port())
+ 
+ 
+ func _process(_dt: float) -> void:
+@@ -128,7 +129,7 @@ func _join_tick() -> void:
+ 			var k := "%s:%d" % [ip, p]
+ 			if not skipped.has(k):
+ 				skipped[k] = f[1]
+-				print("NET beacon: host %s at %s speaks net %s, this build %d: a different build, not joining it" % [f[3], k, f[1], mine])
++				LogV70.i("NET beacon: host %s at %s speaks net %s, this build %d: a different build, not joining it" % [f[3], k, f[1], mine])
+ 				if session.has_signal("failed"):
+ 					session.emit_signal("failed", "found %s, but it runs a different build (net %s, this one %d): still looking" % [f[3], f[1], mine])
+ 			continue
+@@ -142,11 +143,11 @@ func _join_tick() -> void:
+ 		var ch: Dictionary = load("res://fps/v70/beaconpick/beaconpick.gd").choose(cands, hint)
+ 		if String(ch.pick) != "":
+ 			var c: Dictionary = cands[ch.pick]
+-			print("NET beacon: %d game(s) heard, joining %s (%s)" % [cands.size(), String(ch.pick), String(ch.why)])
++			LogV70.i("NET beacon: %d game(s) heard, joining %s (%s)" % [cands.size(), String(ch.pick), String(ch.why)])
+ 			_join_found(String(ch.pick), String(c.name), str(c.players), str(c.cap))
+ 		elif String(ch.why) != pick_said:
+ 			pick_said = String(ch.why)
+-			print("NET beacon: not joining on its own: " + pick_said)
++			LogV70.i("NET beacon: not joining on its own: " + pick_said)
+ 			if session.has_signal("failed"):
+ 				session.emit_signal("failed", "found " + pick_said)
+ 		cands.clear()   # listen again: the next window can see a game close (one left = joined)
+@@ -163,13 +164,13 @@ func _join_found(k: String, f3: String, f4: String, f5: String) -> void:
+ 		if hint_used and session.get("peer") != null:
+ 			# V70 BEACONFIRST: the mailbox join never got a WELCOME. Same host: keep that attempt. Another address: the beacon wins.
+ 			if String(session.get("address")) == ip and int(session.get("port")) == p:
+-				print("NET beacon: found host %s at %s, the mailbox address already points there: keeping that join" % [f[3], found])
++				LogV70.i("NET beacon: found host %s at %s, the mailbox address already points there: keeping that join" % [f[3], found])
+ 				return
+ 			took_over += 1
+-			print("NET beacon: found host %s at %s (%s/%s players); the mailbox address %s never answered: joining the beacon's host" % [f[3], found, f[4], f[5], hint])
++			LogV70.i("NET beacon: found host %s at %s (%s/%s players); the mailbox address %s never answered: joining the beacon's host" % [f[3], found, f[4], f[5], hint])
+ 			session.call("stop")
+ 		else:
+-			print("NET beacon: found host %s at %s (%s/%s players), joining" % [f[3], found, f[4], f[5]])
++			LogV70.i("NET beacon: found host %s at %s (%s/%s players), joining" % [f[3], found, f[4], f[5]])
+ 		session.call("start_join", found)
+ 
+ 
+diff --git a/fps/v67/net/boot.gd b/fps/v67/net/boot.gd
+index 5b7eb97b..8bb00f32 100644
+--- a/fps/v67/net/boot.gd
++++ b/fps/v67/net/boot.gd
+@@ -9,6 +9,7 @@
+ extends RefCounted
+ 
+ const L := preload("res://fps/v67/net/loader.gd")
++const LogV70 := preload("res://fps/v70/loglevel/loglevel.gd")   # V70 LOGLEVEL (loglevel_v70, N14): d/i/w/e lines, level set at boot
+ 
+ static var session: Node = null
+ static var lobby: CanvasLayer = null
+@@ -65,7 +66,7 @@ static func attach(game: Node) -> void:
+ 	else:
+ 		_join_side(game, OS.get_environment("REACH_NET_CODE_V67").strip_edges())
+ 	game.tree_exiting.connect(func(): shutdown())
+-	print("NET_V67 on: %s (port %d, snapshots %d Hz, control '%s')" % [L.mode(), L.port(), int(L.value("snap_hz", 20)), L.control()])
++	LogV70.i("NET_V67 on: %s (port %d, snapshots %d Hz, control '%s')" % [L.mode(), L.port(), int(L.value("snap_hz", 20)), L.control()])
+ 
+ 
+ ## the joiner's start (split out of attach for the beaconfirst_v70 gauge; off = the old lines exactly)
+@@ -163,13 +164,13 @@ static func soft_pause(game: Node, value: bool) -> bool:
+ 		world.host_hold = true
+ 		game.call("cancel_inputs")
+ 		load("res://fps/v59/escmenu/pointer.gd").set_mode(Input.MOUSE_MODE_VISIBLE, "net_v67")
+-		print("NET soft pause on (%s): the world runs on, this body stands" % L.mode())
++		LogV70.i("NET soft pause on (%s): the world runs on, this body stands" % L.mode())
+ 		return true
+ 	if world.host_hold and not bool(game.get("paused")):
+ 		world.host_hold = false
+ 		if not bool(game.get("qa_mode")):
+ 			load("res://fps/v59/escmenu/pointer.gd").set_mode(Input.MOUSE_MODE_CAPTURED, "net_v67")
+-		print("NET soft pause off (%s)" % L.mode())
++		LogV70.i("NET soft pause off (%s)" % L.mode())
+ 		return true
+ 	return false
+ 
+diff --git a/fps/v67/net/session.gd b/fps/v67/net/session.gd
+index ef8f1c2d..3f4dc08d 100644
+--- a/fps/v67/net/session.gd
++++ b/fps/v67/net/session.gd
+@@ -32,6 +32,9 @@ static var proto_override := 0              ## gauge only (NET-PROTO: an old bui
+ ## Keep old 2..4 and rebuild 5..7 distinct from the sequenced VFIRE build 8..10.
+ const REBUILD_STEP := 6
+ const PerfLoadV70 := preload("res://fps/v70/perfload/perfload.gd")   # V70 PERFLOAD (perfload_v70; ticklint)
++const LogV70 := preload("res://fps/v70/loglevel/loglevel.gd")   # V70 LOGLEVEL (loglevel_v70, N14): d/i/w/e lines, level set at boot
++
++
+ static func wire_proto() -> int:
+ 	if proto_override > 0:
+ 		return proto_override
+@@ -267,7 +270,7 @@ func send(to: int, bytes: PackedByteArray, channel: int, reliable: bool) -> bool
+ 	peer.set_target_peer(1 if role == "join" else to)
+ 	var err := peer.put_packet(bytes)
+ 	if err != OK and OS.get_environment("NET_PRED_DUMP") == "1":
+-		print("NETSEND error %d type %d" % [err, bytes[0]])
++		LogV70.i("NETSEND error %d type %d" % [err, bytes[0]])
+ 	if err == OK:
+ 		var t := bytes[0]
+ 		payload_out[t] = int(payload_out.get(t, 0)) + bytes.size()
+@@ -717,4 +720,4 @@ func start_game() -> void:
+ 
+ 
+ static func say(line: String) -> void:
+-	print(line)
++	LogV70.i(line)
+diff --git a/fps/v67/net/world.gd b/fps/v67/net/world.gd
+index 80fcb536..da97c65b 100644
+--- a/fps/v67/net/world.gd
++++ b/fps/v67/net/world.gd
+@@ -30,6 +30,7 @@ const CmdBudgetV70 := preload("res://fps/v70/cmdbudget/cmdbudget.gd")   # CRV04
+ const DataLitsV70 := preload("res://fps/v70/datalits/datalits.gd")   # V70 DATALITS (datalits_v70, F116 batch 1): hot-loop literals from data/v70/datalits.json
+ const FrozenFixV70 := preload("res://fps/v70/frozenfix/frozenfix.gd")   # V70 FROZENFIX (CRV17C A4)
+ const JoinSpawnV70 := preload("res://fps/v70/joinspawn/joinspawn.gd")   # V70 JOINSPAWN (MON_3 item 4)
++const LogV70 := preload("res://fps/v70/loglevel/loglevel.gd")   # V70 LOGLEVEL (loglevel_v70, N14): d/i/w/e lines, level set at boot
+ 
+ const T_SNAP := 40
+ const T_INPUT := 41
+@@ -258,7 +259,7 @@ func note_cmd(cmd: Dictionary) -> void:
+ 	if not sca.is_empty():
+ 		session.send(1, sca, S.CH_SNAP, false)
+ 	if OS.get_environment("NET_PRED_DUMP") == "1" and in_seq % 5 == 0:
+-		print("CSEND seq %d t %d frame %d" % [in_seq, now_ms(), Engine.get_physics_frames()])
++		LogV70.i("CSEND seq %d t %d frame %d" % [in_seq, now_ms(), Engine.get_physics_frames()])
+ 
+ 
+ static func _cmd_of(r: Dictionary) -> Dictionary:
+@@ -280,7 +281,7 @@ func _process(_dt: float) -> void:
+ 		stalls.append([t, t - _last_frame_ms])
+ 		if NetCapV70.on():   # MON_2 NETCAP
+ 			NetCapV70.trim(stalls)
+-		print("NETSTALL %s: a %d ms frame (game started %s, %d remotes)" % [role, t - _last_frame_ms, str(session != null and session.is_started), remotes.size()])
++		LogV70.i("NETSTALL %s: a %d ms frame (game started %s, %d remotes)" % [role, t - _last_frame_ms, str(session != null and session.is_started), remotes.size()])
+ 	_last_frame_ms = t
+ 	if role == "host" and not _pending_narrow.is_empty() and session != null and session.is_started and _host_start_ms >= 0:
+ 		if t - _host_start_ms >= int(float(L.value("play_grace_s", 60.0)) * 1000.0):
+@@ -377,7 +378,7 @@ func _on_peer_left(pid: int) -> void:
+ 		held[nm] = {"nid": nid, "body": body, "hp": float(r.get("hp", 100.0)), "gen": gen, "frozen": bool(r.get("frozen", false))}   # rebuild (Astra): a body held during the opening drop stays frozen until a floor
+ 		if HeldToken.on():
+ 			held[nm]["token"] = String(r.get("token", ""))    # V70 HELDTOKEN: whose machine this body is kept for
+-	print("NETREJOIN host: %s dropped, body %d held %.0f s" % [nm, nid, float(L.value("grace_s", 30))])
++	LogV70.i("NETREJOIN host: %s dropped, body %d held %.0f s" % [nm, nid, float(L.value("grace_s", 30))])
+ 	get_tree().create_timer(float(L.value("grace_s", 30))).timeout.connect(func():
+ 		if held.has(nm) and int(held[nm].gen) != gen:
+ 			return      # taken back and dropped again since: the newer hold has its own timer
+@@ -411,7 +412,7 @@ func _add_remote(pid: int) -> void:
+ 	if dn != null and load("res://fps/v67/dropin/dropin.gd").holding(game):   # NETFIX: the host's body sits at the drop-in hold pose in the air; the joiner goes where play starts
+ 		var land: Vector3 = dn.spawn_at if String(dn.state) == "play" else dn._spawn_point()
+ 		at = land + off
+-		print("NET host: %s joined during the host's drop-in (%s): body placed at the landing spot" % [nm, String(dn.state)])
++		LogV70.i("NET host: %s joined during the host's drop-in (%s): body placed at the landing spot" % [nm, String(dn.state)])
+ 	if RemoteWatchV70.on():   # V70 REMOTEWATCH: the body's ground tiles exist before the floor ray (off: the ray finds only tiles some other body made)
+ 		body.global_position = at + Vector3.UP * 0.3
+ 		RemoteWatchV70.add(game, body)
+@@ -434,7 +435,7 @@ func _add_remote(pid: int) -> void:
+ 	proxy_dir.note_spawn(nid, spawned[nid])
+ 	proxy_dir.note_state(nid, {"p": body.global_position, "y": body.rotation.y})
+ 	_target_proxy(nid)
+-	print("NET host: %s's body is net id %d at %s" % [nm, nid, str(at.snapped(Vector3.ONE * 0.01))])
++	LogV70.i("NET host: %s's body is net id %d at %s" % [nm, nid, str(at.snapped(Vector3.ONE * 0.01))])
+ 
+ 
+ ## a joiner body's spawn offset from the host (world space). Player net ids are handed out once and never reused, so two bodies never share a slot.
+@@ -464,7 +465,7 @@ func held_is_theirs(pid: int, nm: String) -> bool:
+ 	var tok := String(session.roster.get(pid, {}).get("token", ""))
+ 	if HeldToken.owns(held[nm], tok):
+ 		return true
+-	print("HELDTOKEN host: %s (peer %d) is not the machine body %d is held for: a new body; the held one waits for its owner" % [nm, pid, int(held[nm].nid)])
++	LogV70.i("HELDTOKEN host: %s (peer %d) is not the machine body %d is held for: a new body; the held one waits for its owner" % [nm, pid, int(held[nm].nid)])
+ 	return false
+ 
+ 
+@@ -478,14 +479,14 @@ func _rejoin(pid: int, nm: String) -> void:
+ 	if HeldToken.on():
+ 		remotes[pid]["token"] = String(h.get("token", ""))
+ 	if bool(h.get("frozen", false)):
+-		print("NETREJOIN host: %s back during the drop: body %d stays frozen until a floor is under it" % [nm, nid])
++		LogV70.i("NETREJOIN host: %s back during the drop: body %d stays frozen until a floor is under it" % [nm, nid])
+ 	load("res://fps/v70/ff3mfix/ff3mfix.gd").rejoin_points(int(spawned[nid].get("peer", -1)), pid)   # J-20261214-41 ff3mfix_v70: the killcredit seat net:<old peer> moves to the new peer (off: a fresh seat)
+ 	load("res://fps/v70/ff3mfix/ff3mfix.gd").carry_marines(game, int(spawned[nid].get("peer", -1)), pid)   # R2F ff3mfix_v70 part 5: his Marines follow the new peer id (off: orphaned under the old id)
+ 	spawned[nid]["peer"] = pid
+ 	for k in spawned:
+ 		_send_spawn(pid, int(k))
+ 	_send_spawn(0, nid)      # the others: the same net id, its new peer
+-	print("NETREJOIN host: %s back as peer %d: body %d at %s, hp %.0f" % [nm, pid, nid, str(body.global_position.snapped(Vector3.ONE * 0.01)), float(h.hp)])
++	LogV70.i("NETREJOIN host: %s back as peer %d: body %d at %s, hp %.0f" % [nm, pid, nid, str(body.global_position.snapped(Vector3.ONE * 0.01)), float(h.hp)])
+ 
+ 
+ ## NET_V67 CORE (item 5): the host's proxy of a joiner's body is what the AI shoots at: made now, an id that no soldier has (-2000 - net id), and
+@@ -524,7 +525,7 @@ func on_proxy_hit(nid: int, dmg: float, shooter_id: int) -> void:
+ 		r.hp = maxf(0.0, float(r.get("hp", 100.0)) - dmg)
+ 		r["hits_taken"] = int(r.get("hits_taken", 0)) + 1
+ 		if OS.get_environment("NET_CORE_LOG") == "1":
+-			print("NETTARGET host: %s hit by %d for %.1f, hp %.0f" % [String(r.name), shooter_id, dmg, float(r.hp)])
++			LogV70.i("NETTARGET host: %s hit by %d for %.1f, hp %.0f" % [String(r.name), shooter_id, dmg, float(r.hp)])
+ 		if float(r.hp) <= 0.0:
+ 			load("res://fps/v70/respawnauth/respawnauth.gd").note_death(r)   # V70 RESPAWNAUTH (CRV04 A1): the host's own record of this death (off: nothing)
+ 			# the joiner's own game puts its body back at the start (vitals.damage -> reset_player("demo")); the host's copy goes to the same place
+@@ -548,7 +549,7 @@ func on_proxy_hit(nid: int, dmg: float, shooter_id: int) -> void:
+ 				var p = load("res://fps/systems/recovery.gd").supported_pose(r.body, to)
+ 				(r.body as Node3D).global_position = p if p is Vector3 else to
+ 				(r.body as CharacterBody3D).velocity = Vector3.ZERO
+-				print("NETRESPAWN host: %s back at %s (%s)" % [String(r.name), str(((r.body as Node3D).global_position).snapped(Vector3.ONE * 0.1)), String(t.get("how", "game start"))])
++				LogV70.i("NETRESPAWN host: %s back at %s (%s)" % [String(r.name), str(((r.body as Node3D).global_position).snapped(Vector3.ONE * 0.1)), String(t.get("how", "game start"))])
+ 		return
+ 
+ 
+@@ -563,7 +564,7 @@ func _host_tick(dt: float) -> void:
+ 		if not is_instance_valid(body):
+ 			continue
+ 		if log_now:   # NETFIX2: one line a second per joiner body
+-			print("NETBODY %d pos %s on_floor %s vel %s frozen %s" % [int(r.net_id), str(body.global_position.snapped(Vector3.ONE * 0.01)), str(body.is_on_floor()), str(body.velocity.snapped(Vector3.ONE * 0.01)), str(r.get("frozen", false))])
++			LogV70.i("NETBODY %d pos %s on_floor %s vel %s frozen %s" % [int(r.net_id), str(body.global_position.snapped(Vector3.ONE * 0.01)), str(body.is_on_floor()), str(body.velocity.snapped(Vector3.ONE * 0.01)), str(r.get("frozen", false))])
+ 		var HoldWalkV70 = load("res://fps/v70/holdwalk/holdwalk.gd")   # J-20261214-20 HOLDWALK: a held joiner walks while the fly-in's base drop holds the floor
+ 		var walk_held := false   # J-20261214-20 HOLDWALK: this held body runs its inputs this tick (kept at its held height)
+ 		if bool(r.get("frozen", false)):
+@@ -585,7 +586,7 @@ func _host_tick(dt: float) -> void:
+ 					body.reset_physics_interpolation()
+ 					r.frozen = false
+ 					HoldWalkV70.clear(r)   # HOLDWALK: the held height goes with the hold
+-					print("NET host: body %d unfrozen on the floor at %s" % [int(r.net_id), str(body.global_position.snapped(Vector3.ONE * 0.01))])
++					LogV70.i("NET host: body %d unfrozen on the floor at %s" % [int(r.net_id), str(body.global_position.snapped(Vector3.ONE * 0.01))])
+ 				elif JoinSpawnV70.miss(r, body, game, _join_offset(int(r.net_id), game.player.global_basis) if game != null and is_instance_valid(game.get("player")) else Vector3.ZERO):   # V70 JOINSPAWN (MON_3 item 4): no floor for wait_s: moved to the fallback spawn (off: stays frozen)
+ 					pass
+ 			if not walk_held:
+@@ -599,11 +600,11 @@ func _host_tick(dt: float) -> void:
+ 		if InputKeepV70.on():   # MON_2 INPUTKEEP: the same cut, but a jump press in the cut inputs goes into the oldest kept one (off: thrown away)
+ 			for dropped in InputKeepV70.cut(q, q_max, B_JUMP):
+ 				if OS.get_environment("NET_PRED_DUMP") == "1":
+-					print("HDROP seq %d b %d" % [int(dropped.seq), int(dropped.b)])
++					LogV70.i("HDROP seq %d b %d" % [int(dropped.seq), int(dropped.b)])
+ 		while q.size() > q_max:
+ 			var dropped: Dictionary = q.pop_front()
+ 			if OS.get_environment("NET_PRED_DUMP") == "1":
+-				print("HDROP seq %d b %d" % [int(dropped.seq), int(dropped.b)])
++				LogV70.i("HDROP seq %d b %d" % [int(dropped.seq), int(dropped.b)])
+ 		var ran := 0
+ 		var run_cap: int = CmdBudgetV70.allow(r, DataLitsV70.i("net_host_inputs_per_tick", 4))   # V70 CMDBUDGET (CRV04 A2): inputs earned by wall time, a small bank for catch-up (off: 4)
+ 		while not q.is_empty() and ran < run_cap:
+@@ -618,7 +619,7 @@ func _host_tick(dt: float) -> void:
+ 				HoldWalkV70.keep_up(r, body)   # HOLDWALK: the floor under him is up in the sky: never below the height he was held at
+ 			ran += 1
+ 			if OS.get_environment("NET_PRED_DUMP") == "1" and (int(inp.b) != 0 or not body.is_on_floor()):
+-				print("HSEQ %d b %d y %.3f floor %s" % [int(inp.seq), int(inp.b), body.global_position.y, str(body.is_on_floor())])
++				LogV70.i("HSEQ %d b %d y %.3f floor %s" % [int(inp.seq), int(inp.b), body.global_position.y, str(body.is_on_floor())])
+ 		CmdBudgetV70.spent(r, ran)
+ 		r["starved"] = int(r.get("starved", 0)) + (1 if ran == 0 else 0)
+ 		r["caught_up"] = int(r.get("caught_up", 0)) + (1 if ran > 1 else 0)
+@@ -665,7 +666,7 @@ func squad_members(squad_id: String) -> Dictionary:
+ func _apply_order(o: Dictionary) -> String:
+ 	var own_why: String = preload("res://fps/v70/netauth2/netauth2.gd").squad_why(int(o.get("peer", 0)), String(o.kind), String(o.squad), game, load("res://fps/v67/vehnet/vehnet.gd").node) if int(o.get("peer", 0)) > 1 else ""   # U3 squadowner_v70 (ruling V4): only a squad's owner commands it (off: any joiner, any squad)
+ 	if own_why != "":
+-		print("NETORDER host refused %s %s from %s: %s" % [String(o.kind), String(o.squad), String(o.get("who", "?")), own_why])
++		LogV70.i("NETORDER host refused %s %s from %s: %s" % [String(o.kind), String(o.squad), String(o.get("who", "?")), own_why])
+ 		return own_why
+ 	if String(o.kind).find("#") > 0:   # LANVEH (Step 5.3): a joiner's pad buy or tac-map vehicle order
+ 		var pid := int(o.peer)
+@@ -682,7 +683,7 @@ func _apply_order(o: Dictionary) -> String:
+ 		remote.vehicle_order_id = int(o.id)
+ 		remote.vehicle_kind = String(o.kind)
+ 		remote.vehicle_result = lres
+-		print("NETORDER host applied %s %s from %s: %s (held %d ms on the host)" % [String(o.kind), String(o.squad), String(o.who), lres if lres != "" else "taken", now_ms() - int(o.rx)])
++		LogV70.i("NETORDER host applied %s %s from %s: %s (held %d ms on the host)" % [String(o.kind), String(o.squad), String(o.who), lres if lres != "" else "taken", now_ms() - int(o.rx)])
+ 		return lres
+ 	var d = game.get("soldiers")
+ 	var at: Vector3 = o.at
+@@ -694,7 +695,7 @@ func _apply_order(o: Dictionary) -> String:
+ 	if NetCapV70.on():   # MON_2 NETCAP
+ 		NetCapV70.trim(order_log)
+ 	var res: String = load("res://fps/v58/squad_v58.gd").give(d, String(o.squad), String(o.kind), at, "player", "net:%s" % String(o.who))
+-	print("NETORDER host applied %s %s at %s from %s: %s (held %d ms on the host)" % [String(o.kind), String(o.squad), str(at.round()), String(o.who), res if res != "" else "taken", now_ms() - int(o.rx)])
++	LogV70.i("NETORDER host applied %s %s at %s from %s: %s (held %d ms on the host)" % [String(o.kind), String(o.squad), str(at.round()), String(o.who), res if res != "" else "taken", now_ms() - int(o.rx)])
+ 	return res
+ 
+ 
+@@ -903,12 +904,12 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 					last_q = int(rm.q.back().seq)
+ 				for rec in recs:
+ 					if OS.get_environment("NET_PRED_DUMP") == "1" and int(rec.b) & B_JUMP:
+-						print("HRX seq %d b %d last_q %d qlen %d" % [int(rec.seq), int(rec.b), last_q, (rm.q as Array).size()])
++						LogV70.i("HRX seq %d b %d last_q %d qlen %d" % [int(rec.seq), int(rec.b), last_q, (rm.q as Array).size()])
+ 					if int(rec.seq) > last_q:
+ 						if int(rec.seq) > last_q + 1:
+ 							rm["lost_inputs"] = int(rm.get("lost_inputs", 0)) + int(rec.seq) - last_q - 1
+ 							if OS.get_environment("NET_PRED_DUMP") == "1":
+-								print("HGAP %d..%d lost" % [last_q + 1, int(rec.seq) - 1])
++								LogV70.i("HGAP %d..%d lost" % [last_q + 1, int(rec.seq) - 1])
+ 						rm.q.append(rec)
+ 						last_q = int(rec.seq)
+ 				load("res://fps/v70/rxkeep/rxkeep.gd").trim(rm.q, B_JUMP)   # CRV17C EE1 (inputflood_v70): the 12-input cut at once (off: only on the host tick); CRV-05 RXKEEP (rxkeep_v70): a dropped jump rides in the oldest kept input (off: inputflood's plain cut)
+@@ -1022,7 +1023,7 @@ func _on_packet(from: int, t: int, b: StreamPeerBuffer) -> void:
+ 				load("res://fps/v69/lanveh/lanveh.gd").on_ack(game, String(o2.kind), res)   # LANVEH (Step 5.3): the answer to a pad buy
+ 				if res != "" and game.get("possession") != null and L.control() != "noreason":
+ 					game.possession.message = "Order refused: %s" % res      # NET_V67 CORE: the host's reason, on this screen
+-				print("NETORDER %s %s landed on the host after %.0f ms (press->send %d, wire %.0f, host held %d): %s" % [String(o2.kind), String(o2.squad), land, int(o2.sent) - int(o2.press), rt * 0.5, hold, res if res != "" else "taken"])
++				LogV70.i("NETORDER %s %s landed on the host after %.0f ms (press->send %d, wire %.0f, host held %d): %s" % [String(o2.kind), String(o2.squad), land, int(o2.sent) - int(o2.press), rt * 0.5, hold, res if res != "" else "taken"])
+ 
+ 
+ # =================================================================================================================================================
+@@ -1155,7 +1156,7 @@ func _reconcile(r: PackedInt32Array, ack_in: int) -> void:
+ 		p.rotation.y = C.dq_yaw(r[C.R_YAW])
+ 		p.reset_physics_interpolation()
+ 		p.sync_camera()
+-		print("NET join: my body is net id %d at %s" % [my_net_id, str(host_pos.snapped(Vector3.ONE * 0.01))])
++		LogV70.i("NET join: my body is net id %d at %s" % [my_net_id, str(host_pos.snapped(Vector3.ONE * 0.01))])
+ 		return
+ 	if load("res://fps/v67/vehnet/vehnet.gd").skip_reconcile():   # V67 VEHNET: seated (or just stood up), the vehicle carries the body
+ 		return
+@@ -1173,7 +1174,7 @@ func _reconcile(r: PackedInt32Array, ack_in: int) -> void:
+ 	if NetCapV70.on():   # MON_2 NETCAP
+ 		NetCapV70.trim(pred_err)
+ 	if OS.get_environment("NET_PRED_DUMP") == "1":
+-		print("PREDDUMP seq %d err %.3f off %s pending %d" % [ack_in, err, str(off.snapped(Vector3.ONE * 0.001)), pending.size()])
++		LogV70.i("PREDDUMP seq %d err %.3f off %s pending %d" % [ack_in, err, str(off.snapped(Vector3.ONE * 0.001)), pending.size()])
+ 	if err > float(L.value("snap_err_m", 0.5)):
+ 		corrections.snap += 1
+ 		# put where the host says (with its speed), then the inputs the host has not seen yet, replayed
+@@ -1205,7 +1206,7 @@ func _client_after_tick(dt: float) -> void:
+ 	if have_body and game.player != null and pending.has(in_seq) and pending[in_seq].pos == Vector3.INF:
+ 		pending[in_seq].pos = game.player.global_position      # where the game's own tick put the body for this input
+ 		if OS.get_environment("NET_PRED_DUMP") == "1" and (not game.player.is_on_floor() or int(sent_inputs.back().b) != 0):
+-			print("CSEQ %d b %d y %.3f floor %s" % [in_seq, int(sent_inputs.back().b), game.player.global_position.y, str(game.player.is_on_floor())])
++			LogV70.i("CSEQ %d b %d y %.3f floor %s" % [in_seq, int(sent_inputs.back().b), game.player.global_position.y, str(game.player.is_on_floor())])
+ 	while pending.size() > 240:
+ 		var ks := pending.keys()
+ 		ks.sort()
+@@ -1265,7 +1266,7 @@ func send_order(squad_id: String, kind: String, at: Vector3, press_ms: int) -> b
+ 	if not session.send(1, b.data_array, S.CH_CTRL, true):
+ 		orders_out.erase(_order_id)
+ 		return false
+-	print("NETORDER tx %s %s at %s (order %d)" % [kind, squad_id, str(at.round()), _order_id])
++	LogV70.i("NETORDER tx %s %s at %s (order %d)" % [kind, squad_id, str(at.round()), _order_id])
+ 	return true
+ 
+ 
+@@ -1553,7 +1554,7 @@ func _host_hit(from: int, sb) -> void:
+ 	if hit_log.size() > 400:
+ 		hit_log.pop_front()
+ 	if OS.get_environment("NET_CORE_LOG") == "1" or why != "applied":
+-		print("NETHIT host %s: claim %d from %s on %d (%s, %.0f dmg)" % [why, int(c.seq), String(r.name), int(c.nid), String(c.part), float(c.dmg)])
++		LogV70.i("NETHIT host %s: claim %d from %s on %d (%s, %.0f dmg)" % [why, int(c.seq), String(r.name), int(c.nid), String(c.part), float(c.dmg)])
+ 
+ 
+ ## MON_2 joinhit_v70 (CRV17C REFILL 25 o2hit port): a grenade / shell / craft or door-gun round claim: the rifle rule's soldier checks, then fps/v70/joinhit check by kind.
+diff --git a/fps/v67/survival/surv.gd b/fps/v67/survival/surv.gd
+index fbd71e25..1bde5c24 100644
+--- a/fps/v67/survival/surv.gd
++++ b/fps/v67/survival/surv.gd
+@@ -30,6 +30,7 @@ const BombRoofV70 := preload("res://fps/v70/bombroof/bombroof.gd")   # V70 BOMBR
+ const WaveMixV70 := preload("res://fps/v70/wavemix/wavemix.gd")   # V70 WAVEMIX (wavemix_v70, Costa 01:03Z 15 Dec)
+ const WaveVarV70 := preload("res://fps/v70/wavevar/wavevar.gd")   # V70 WAVEVAR (wavevar_v70, REFILL 18 H1)
+ const DataLitsV70 := preload("res://fps/v70/datalits/datalits.gd")   # V70 DATALITS (datalits_v70, F116 batch 1): a missing table key is loud
++const LogV70 := preload("res://fps/v70/loglevel/loglevel.gd")   # V70 LOGLEVEL (loglevel_v70, N14): d/i/w/e lines, level set at boot
+ const PATH := "res://data/v67/survival_waves.json"
+ const NODE_NAME := "SurvivalV67"
+ 
+@@ -254,7 +255,7 @@ func say(line: String) -> void:
+ 	log_rows.append(line)
+ 	if ReapCapV70.on():   # V70 REAPCAP (CRV17 item 3): the run's log keeps its newest rows only
+ 		ReapCapV70.trim(log_rows)
+-	print(line)
++	LogV70.i(line)
+ 
+ 
+ func _build_plan() -> void:
+diff --git a/fps/v70/loglevel/loglevel.gd b/fps/v70/loglevel/loglevel.gd
+new file mode 100644
+index 00000000..05b8f24d
+--- /dev/null
++++ b/fps/v70/loglevel/loglevel.gd
+@@ -0,0 +1,117 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 LOGLEVEL (loglevel_v70, REFILL29 S10 / N2 N14, review F98). Fiction: a video game.
++# switch: loglevel_v70 = ON (data/v70/loglevel.json)
++# test: tests/v70loglevel
++# PLAY_SAFE: REACH_LOGLEVEL_V70=off
++# job: -
++## V70 LOGLEVEL (loglevel_v70, REFILL29 S10 / N2 N14, review F98). Fiction: a video game.
++## One log reader for the net and survival lanes: LogV70.d / i / w / e (debug, info, warn, error) and verdict (gauge verdict lines, never gated).
++## The level is set once at boot: env REACH_LOG_LEVEL=d|i|w|e wins, else data/v70/loglevel.json values.level ("i": every line that printed
++## before still prints, word for word). At "w" the info lines are silent (counted in stats.quiet). Every line (said or silent) also goes into
++## a small ring of the last net/AI decisions (values.decisions_max, 64) that the flight recorder's crash dump writes as "decisions".
++## The crash dump itself (client/diagnostics/recorder.gd) takes the recorder's lock with try_lock while this switch is on: a crash while
++## another thread is writing a heartbeat line still writes its file (the trail is marked skipped) instead of waiting on the lock for ever.
++## Switch: flags.loglevel_v70 (default ON), read once; env REACH_LOGLEVEL_V70=on|off wins. OFF: every call is a plain print (no level, no
++## decisions ring) and the crash dump blocks on the lock as before. Gauge hooks: override (1 on, 0 off), level_override ("d".."e"), reset().
++## Gauge: tests/v70loglevel.
++extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
++const RingsV70 := preload("res://fps/v70/rings/rings.gd")   # V70 RINGS (N13): the decisions ring
++
++const PATH := "res://data/v70/loglevel.json"
++const NAME := "loglevel_v70"
++const LEVELS := {"d": 0, "i": 1, "w": 2, "e": 3}
++static var override := -1        ## gauges: 1 on, 0 off, -1 = env, then data
++static var level_override := ""  ## gauges: "d" / "i" / "w" / "e"; empty in play
++static var stats := {"said": 0, "quiet": 0, "verdicts": 0}
++static var _v := -1
++static var _level := -1
++static var _ring = null
++static var _mx := Mutex.new()
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		_v = 1 if SwReadV70.flag(NAME, PATH, false, false, "REACH_LOGLEVEL_V70") else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	override = -1
++	level_override = ""
++	stats = {"said": 0, "quiet": 0, "verdicts": 0}
++	_v = -1
++	_level = -1
++	_mx.lock()
++	_ring = null
++	_mx.unlock()
++
++
++static func _values() -> Dictionary:
++	var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++	return d.values if d is Dictionary and d.get("values") is Dictionary else {}
++
++
++## the level in force (read once: env REACH_LOG_LEVEL, then data, else "i")
++static func level() -> int:
++	if level_override != "":
++		return int(LEVELS.get(level_override, 1))
++	if _level < 0:
++		var w := OS.get_environment("REACH_LOG_LEVEL").strip_edges().to_lower()
++		if not LEVELS.has(w):
++			w = String(_values().get("level", "i")).to_lower()
++		_level = int(LEVELS.get(w, 1))
++	return _level
++
++
++static func d(msg: String) -> void:
++	_say(0, msg)
++
++
++static func i(msg: String) -> void:
++	_say(1, msg)
++
++
++static func w(msg: String) -> void:
++	_say(2, msg)
++
++
++static func e(msg: String) -> void:
++	_say(3, msg)
++
++
++## a gauge's verdict line: its own channel, printed at every level
++static func verdict(msg: String) -> void:
++	stats.verdicts = int(stats.verdicts) + 1
++	print(msg)
++
++
++static func _say(lv: int, msg: String) -> void:
++	if not on():
++		print(msg)
++		return
++	_crumb(msg)
++	if lv < level():
++		stats.quiet = int(stats.quiet) + 1
++		return
++	stats.said = int(stats.said) + 1
++	print(msg)
++
++
++static func _crumb(msg: String) -> void:
++	_mx.lock()
++	if _ring == null:
++		_ring = RingsV70.Ring.new(maxi(1, int(_values().get("decisions_max", 64))))
++	_ring.push("%d %s" % [Time.get_ticks_msec(), msg])
++	_mx.unlock()
++
++
++## the decisions ring, oldest first, for a crash dump: never waits on the lock (a crash mid-push gives one marker line instead)
++static func decisions_try() -> Array:
++	if not _mx.try_lock():
++		return ["<decisions skipped: a line was being added at the crash>"]
++	var out: Array = _ring.to_array() if _ring != null else []
++	_mx.unlock()
++	return out
+diff --git a/tests/v70loglevel/g_loglevel.gd b/tests/v70loglevel/g_loglevel.gd
+new file mode 100644
+index 00000000..b473ab2e
+--- /dev/null
++++ b/tests/v70loglevel/g_loglevel.gd
+@@ -0,0 +1,139 @@
++## V70 LOGLEVEL gauge (loglevel_v70, REFILL29 S10 / N2 N14, review F98). Headless: godot --headless --path . --script res://tests/v70loglevel/g_loglevel.gd
++## The arm is the env: REACH_LOGLEVEL_V70 unset/on = the gauge; =off = the red arm (run.sh runs both). Fiction: a video game.
++##   TRYLOCK   the REAL FlightRecorder.crash_dump() run on a worker thread while a second thread holds the recorder's lock: within 3 s the
++##             crash JSON is on disk, with the trail marked skipped and the "decisions" ring in it. Red arm: the dump waits on the lock -> no
++##             file within 3 s -> FAIL (the holder then lets go, so the run still ends).
++##   LEVEL     level w: an info line is silent (stats.quiet), a warn line and a verdict line print (run.sh greps stdout for each probe).
++##   DEFAULT   the data level (i): an info line prints word for word, once (run.sh greps it).
++##   DECISIONS the newest log lines (said or silent) come back from decisions_try() in order, the oldest dropped past decisions_max.
++##   SITES     no raw print( left in fps/v67/net/*.gd and fps/v67/survival/*.gd (every line goes through LogV70). Same in both arms.
++## Verdict line (through LogV70.verdict) "LOGLEVEL RESULT: PASS|FAIL (<n> fails)"; exit 0 = PASS. A row that did not print fails COUNT.
++extends SceneTree
++
++const LG := preload("res://fps/v70/loglevel/loglevel.gd")
++const REC := "res://client/diagnostics/recorder.gd"
++const ROWS_WANT := {"TRYLOCK": 1, "LEVEL": 1, "DEFAULT": 1, "DECISIONS": 1, "SITES": 1}
++
++var fails := 0
++var rows := {}
++var rec = null
++var hold := true
++var held := false
++var dumped := ""
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _check(name: String, ok: bool, line: String) -> void:
++	rows[name] = int(rows.get(name, 0)) + 1
++	if not ok:
++		fails += 1
++	LG.verdict("LOGLEVEL %-9s %s  %s" % [name, "PASS" if ok else "FAIL", line])
++
++
++func _holder() -> void:
++	rec._mutex.lock()
++	held = true
++	while hold:
++		OS.delay_msec(5)
++	rec._mutex.unlock()
++
++
++func _dumper() -> void:
++	dumped = rec.crash_dump("LOGLEVEL-GAUGE")
++
++
++func _trylock() -> void:
++	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("user://logs"))
++	rec = load(REC).new()
++	LG.i("LOGLEVEL-PROBE-DECISION net order applied")
++	var th := Thread.new()
++	th.start(_holder)
++	var t0 := Time.get_ticks_msec()
++	while not held and Time.get_ticks_msec() - t0 < 2000:
++		OS.delay_msec(2)
++	var td := Thread.new()
++	td.start(_dumper)
++	t0 = Time.get_ticks_msec()
++	while dumped == "" and Time.get_ticks_msec() - t0 < 3000:
++		OS.delay_msec(10)
++	var in_time := dumped
++	var ms := Time.get_ticks_msec() - t0
++	hold = false
++	th.wait_to_finish()
++	td.wait_to_finish()
++	var p := in_time if in_time != "" else dumped
++	var doc = JSON.parse_string(FileAccess.get_file_as_string(p)) if p != "" and FileAccess.file_exists(p) else null
++	var trail_skip: bool = doc is Dictionary and str(doc.get("trail", [])).contains("trail skipped")
++	var dec: bool = doc is Dictionary and str(doc.get("decisions", [])).contains("LOGLEVEL-PROBE-DECISION")
++	_check("TRYLOCK", in_time != "" and doc is Dictionary and trail_skip and dec,
++		"crash_dump with the lock held by another thread: file %s in %d ms (want within 3000), trail marked skipped %s, decisions carry the probe %s" % [
++			"written" if in_time != "" else "NOT written (waited on the lock)", ms, str(trail_skip), str(dec)])
++	if p != "":
++		DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
++	rec.free()
++
++
++func _level() -> void:
++	LG.level_override = "w"
++	var s0: Dictionary = LG.stats.duplicate()
++	LG.i("LOGLEVEL-PROBE-I-SILENT")
++	LG.w("LOGLEVEL-PROBE-W-SAID")
++	LG.verdict("LOGLEVEL-PROBE-VERDICT-SAID")
++	var q := int(LG.stats.quiet) - int(s0.quiet)
++	var said := int(LG.stats.said) - int(s0.said)
++	var v := int(LG.stats.verdicts) - int(s0.verdicts)
++	_check("LEVEL", q == 1 and said == 1 and v == 1, "level w: info silent %d (want 1), warn said %d (want 1), verdicts %d (want 1); run.sh: stdout lacks I-SILENT, has W-SAID and VERDICT-SAID" % [q, said, v])
++	LG.level_override = ""
++
++
++func _default() -> void:
++	var s0 := int(LG.stats.said)
++	LG.i("LOGLEVEL-PROBE-DEFAULT-SAID")
++	_check("DEFAULT", LG.level() == 1 and int(LG.stats.said) - s0 == 1, "data level %d (want 1 = i): an info line said %d (want 1)" % [LG.level(), int(LG.stats.said) - s0])
++
++
++func _decisions() -> void:
++	var cap := 64
++	for k in 70:
++		LG.d("LOGLEVEL-PROBE-DEC-%d" % k)
++	var got: Array = LG.decisions_try()
++	var ok := got.size() == cap and String(got[-1]).ends_with("LOGLEVEL-PROBE-DEC-69") and String(got[0]).ends_with("LOGLEVEL-PROBE-DEC-6")
++	_check("DECISIONS", ok, "70 debug lines (silent at i): ring %d (want %d), oldest '%s', newest '%s' (want DEC-6 .. DEC-69)" % [
++		got.size(), cap, String(got[0]) if got.size() > 0 else "-", String(got[-1]) if got.size() > 0 else "-"])
++
++
++func _sites() -> void:
++	var raw := 0
++	var where: Array = []
++	for dir in ["res://fps/v67/net", "res://fps/v67/survival"]:
++		for f in DirAccess.get_files_at(dir):
++			if not f.ends_with(".gd"):
++				continue
++			var src := FileAccess.get_file_as_string(dir + "/" + f)
++			var re := RegEx.create_from_string("(?m)^\\s*print\\(")
++			var n := re.search_all(src).size()
++			if n > 0:
++				raw += n
++				where.append("%s x%d" % [f, n])
++	_check("SITES", raw == 0, "raw print( left in fps/v67/net + fps/v67/survival: %d %s (want 0)" % [raw, str(where)])
++
++
++func _run() -> void:
++	LG.reset()
++	var env := OS.get_environment("REACH_LOGLEVEL_V70")
++	LG.verdict("LOGLEVEL gauge: env REACH_LOGLEVEL_V70=%s -> switch %s" % [env if env != "" else "(unset)", "ON" if LG.on() else "OFF (red arm)"])
++	_trylock()
++	_level()
++	_default()
++	_decisions()
++	_sites()
++	for n in ROWS_WANT:
++		if int(rows.get(n, 0)) != int(ROWS_WANT[n]):
++			fails += 1
++			LG.verdict("LOGLEVEL COUNT     FAIL  %s printed %d rows (want %d): a row did not run" % [n, int(rows.get(n, 0)), int(ROWS_WANT[n])])
++	LG.reset()
++	LG.verdict("LOGLEVEL RESULT: %s (%d fails)" % ["PASS" if fails == 0 else "FAIL", fails])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70loglevel/run.sh b/tests/v70loglevel/run.sh
+new file mode 100644
+index 00000000..ad05b678
+--- /dev/null
++++ b/tests/v70loglevel/run.sh
+@@ -0,0 +1,25 @@
++#!/bin/sh
++# V70 LOGLEVEL gauge + red (loglevel_v70, REFILL29 S10 / N2 N14). GODOT=<binary> sh tests/v70loglevel/run.sh   (exit 0 = gauge PASS and red FAIL)
++# ON arm (env unset = data default ON): TRYLOCK, LEVEL, DEFAULT, DECISIONS, SITES pass; stdout lacks the silent info probe and has the warn,
++# verdict and default probes once each. Red arm REACH_LOGLEVEL_V70=off: TRYLOCK FAILS (the crash dump waits on the held lock, no file in 3 s),
++# LEVEL, DEFAULT and DECISIONS FAIL (no level, no ring); SITES still passes. Fiction: a video game.
++G=${GODOT:-godot}
++T=${TMPDIR:-/tmp}/v70loglevel.$$
++unset REACH_LOGLEVEL_V70 REACH_LOG_LEVEL
++"$G" --headless --path . --script res://tests/v70loglevel/g_loglevel.gd > "$T.on" 2>&1
++on=$?
++grep '^LOGLEVEL ' "$T.on"
++[ $on -eq 0 ] || { echo "LOGLEVEL run.sh: RED (ON arm failed)"; exit 1; }
++grep -q 'LOGLEVEL-PROBE-I-SILENT' "$T.on" && { echo "LOGLEVEL run.sh: RED (ON arm: an info line printed at level w)"; exit 1; }
++for p in LOGLEVEL-PROBE-W-SAID LOGLEVEL-PROBE-VERDICT-SAID LOGLEVEL-PROBE-DEFAULT-SAID; do
++	[ "$(grep -c "^$p\$" "$T.on")" -eq 1 ] || { echo "LOGLEVEL run.sh: RED (ON arm: $p not printed exactly once, word for word)"; exit 1; }
++done
++REACH_LOGLEVEL_V70=off "$G" --headless --path . --script res://tests/v70loglevel/g_loglevel.gd > "$T.off" 2>&1
++off=$?
++grep '^LOGLEVEL ' "$T.off"
++[ $off -ne 0 ] || { echo "LOGLEVEL run.sh: RED (red arm did not fail)"; exit 1; }
++for row in TRYLOCK LEVEL DEFAULT DECISIONS; do
++	grep -q "^LOGLEVEL $row *FAIL" "$T.off" || { echo "LOGLEVEL run.sh: RED (red arm: $row did not FAIL)"; exit 1; }
++done
++rm -f "$T.on" "$T.off"
++echo "LOGLEVEL run.sh: GREEN (ON passes, red arm fails as it must)"
