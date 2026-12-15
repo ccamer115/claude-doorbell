@@ -131,3 +131,4 @@
 04:17Z I7 squadreturn delete diff READY for Costa rule-14 OK (not applied)
 04:40Z REFILL20 DONE: J2+J6 swread ON, J4 tier verdict, J5 swreg expiry gate + lists, J8 survcapdata ON, J10 perfmon ON, J11 hotalloc ON + ticklint
 04:40Z BASTION G21b + REFILL19 I3 DONE: PC_BASTION_ROWS.bat; films pages/review/BASTION/; R6 2 cm floor row FAILS (Astra art)
+04:50Z REFILL20 J4/J5/J7 DONE on v7b b41d8750 (no deletes; lists await Costa OK; honest tier RED 21/114 in cloud)
