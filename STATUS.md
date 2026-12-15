@@ -128,3 +128,4 @@
 03:54Z FLYINFOG DONE (flyinfog_v70 ON, film pages/review/FLYINFOG/), H1 wavevar DONE, LANPICK_BINDFIX lanonecard ON, LOADFINISH_NODRAW bgnodraw, SURVCEIL_FLOOR survceilfloor, Gemini 09 longrun / I10 crashtrail / I6 / I7
 04:04Z REFILL19 I2 DONE: blind CRV-05 re-score v7b 93/190 (48.9/100), 12 ranked fixes, 6 new reds (I2_RESCORE/RESCORE_v7b.md)
 04:16Z GEMINI4 soldraw_v70 ON (200 near soldiers 4061->701 draws), Gemini 9 fixedgun ON, BASTION R6 film (pages), REFILL19/20 claims (I1 I4 I5 I6 I8 J2 J4-J11) WIP
+04:17Z I7 squadreturn delete diff READY for Costa rule-14 OK (not applied)
