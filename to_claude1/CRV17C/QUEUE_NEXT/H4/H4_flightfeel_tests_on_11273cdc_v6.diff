@@ -1,0 +1,124 @@
+diff --git a/tests/v69stallflight/stallflight.gd b/tests/v69stallflight/stallflight.gd
+index 6ab17ddf..8eee77a9 100644
+--- a/tests/v69stallflight/stallflight.gd
++++ b/tests/v69stallflight/stallflight.gd
+@@ -14,6 +14,9 @@ extends SceneTree
+ ##               the dive buys flying speed, the pilot pulls out; the height that cost is printed.                                   red: --set=transition_max_s=25
+ ##   boost       Costa 9 Dec (dropships): from a standstill in FLIGHT nothing boosts until the pilot holds Shift; then the boost pushes to 80 % of stall
+ ##               speed and stops there; the craft still stalls and has to dive for the rest; the height the entry costs is printed. reds: --set=boost_to_stall_frac=0, --control=autoboost
++##   mothentry   H4 (15 Dec, COSTA_CALLS_1215 F2): the Moth (--craft=banshee) boarded standing still starts in HOVER and holds its height, Z puts it in
++##               FLIGHT, then nothing carries it: it drops, the nose falls, the pilot pulls out from 2.4 x stall speed; the time and height the entry costs
++##               are printed. A note (no verdict): Shift + W in HOVER on a fresh Moth, the boost ticks counted.                                                     red: --control=noz (Z never pressed)
+ ##   transition  the optional lift-jet transition (transition_max_s 25, off by default): from a standstill at full throttle the lift jets carry it (under 15 m lost) until flying speed, then are OFF:
+ ##               shut the throttle afterwards and it stalls.                                                                         red: --control=holdup
+ ##   slowlevel   CRV17C B5 (n03, "the Drawbridge won't fly slower than 90 m/s"): a pilot holds height and asks for 70 m/s (1.1 x the Drawbridge's 63.6 m/s stall;
+@@ -105,7 +108,7 @@ const ALIAS := {"drawbridge": "dropship", "pelican": "dropship", "bombard": "lon
+ var sets: Dictionary = {}
+ const MUST := {"unit": ["UNIT-OWNSTALL", "UNIT-ALTFADE", "UNIT-THRUST", "UNIT-STALL", "UNIT-PULL", "UNIT-SUPPORT"], "off": ["OFF-SAME"], "handsoff": ["HANDSOFF-NOSE"], "dive": ["DIVE-GAIN"],
+ 	"climb": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-FALLTHROUGH", "CLIMB-RECOVER"], "climb_pilot": ["CLIMB-BLEED", "CLIMB-STALL", "CLIMB-PUSH", "CLIMB-PILOT-OUT"], "nostop": ["NOSTOP-MOVING", "NOSTOP-STALL"], "topspeed": ["TOP-REACH", "TOP-CAP"],
+-	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "extra": ["EXTRA-PUSH", "EXTRA-STOPS"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "oomph": ["OOMPH-NOSTALL", "OOMPH-SPEED", "OOMPH-HEIGHT"], "hithover": ["HITHOVER-CONTACT", "HITHOVER-DAMAGE", "HITHOVER-SOFT"], "hitplane": ["HITPLANE-CONTACT", "HITPLANE-DAMAGE", "HITPLANE-NOCRAWL", "HITPLANE-NOBACK"], "boost_fixedwing": ["BOOST-FIXEDWING-NONE"], "skip": ["SKIP-DATA", "SKIP-OLDMODEL", "SKIP-OTHERS-FLY"], "slowlevel": ["SLOW-SPEED", "SLOW-LEVEL", "SLOW-NOSTALL"], "lance": ["LANCE-STALL", "LANCE-CLIMB", "LANCE-TURN"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"]}
++	"transition": ["TRANS-CARRY", "TRANS-OFF", "TRANS-STALL"], "nohelp": ["NOHELP-DROP", "NOHELP-FLY"], "flyseq": ["SEQ-STALL", "SEQ-THROUGH", "SEQ-DIVE", "SEQ-OUT"], "extra": ["EXTRA-PUSH", "EXTRA-STOPS"], "entry": ["ENTRY-PULL", "ENTRY-LEVEL", "ENTRY-HOLD"], "oomph": ["OOMPH-NOSTALL", "OOMPH-SPEED", "OOMPH-HEIGHT"], "hithover": ["HITHOVER-CONTACT", "HITHOVER-DAMAGE", "HITHOVER-SOFT"], "hitplane": ["HITPLANE-CONTACT", "HITPLANE-DAMAGE", "HITPLANE-NOCRAWL", "HITPLANE-NOBACK"], "boost_fixedwing": ["BOOST-FIXEDWING-NONE"], "skip": ["SKIP-DATA", "SKIP-OLDMODEL", "SKIP-OTHERS-FLY"], "slowlevel": ["SLOW-SPEED", "SLOW-LEVEL", "SLOW-NOSTALL"], "lance": ["LANCE-STALL", "LANCE-CLIMB", "LANCE-TURN"], "boost": ["BOOST-NEEDS-SHIFT", "BOOST-ON", "BOOST-CAP", "BOOST-STILL-STALLS", "BOOST-FLY"], "mothentry": ["MOTH-BOARD-HOVER", "MOTH-HOVER-HOLDS", "MOTH-Z-FLIGHT", "MOTH-DROP", "MOTH-FLY"]}
+ 
+ 
+ func _initialize() -> void:
+@@ -136,6 +139,12 @@ func _initialize() -> void:
+ 			var more = cw.add_rows(tun)
+ 			if more is Dictionary:
+ 				tun = more
++	if not tun.has(craft_id) and ResourceLoader.exists("res://fps/v59/banshee/loader.gd"):   # H4 (15 Dec): the Moth rows (banshee, space_banshee), laid in the way demo.gd lays them
++		var bl = load("res://fps/v59/banshee/loader.gd")
++		if bl != null and bl.has_method("add_rows"):
++			var more2 = bl.add_rows(tun)
++			if more2 is Dictionary:
++				tun = more2
+ 	if not tun.has(craft_id):
+ 		print("STALLFLIGHT-%s: SKIP craft '%s' has no tuning row in this tree (rows: %s)" % [arm.to_upper(), craft_id, ", ".join(tun.keys())])
+ 		quit(0)
+@@ -212,6 +221,7 @@ func _run() -> void:
+ 		"flyseq": await arm_flyseq()
+ 		"slowlevel": await arm_slowlevel()
+ 		"lance": await arm_lance()
++		"mothentry": await arm_mothentry()
+ 		"trace": await arm_trace()
+ 		_:
+ 			print("STALLFLIGHT-%s: FAIL (unknown arm)" % arm.to_upper())
+@@ -231,7 +241,7 @@ func spawn(height: float, speed: float, pitch: float, bank := 0.0, lever := -1.0
+ 	c.name = ("Pelican" if craft_id == "dropship" else craft_id.capitalize()) + str(game.get_child_count())
+ 	game.add_child(c)
+ 	var row: Dictionary = (tuning["pelican"] as Dictionary).duplicate()
+-	if not ResourceLoader.exists(String(row.get("model", "res://fps/assets/models/dropship.glb"))):   # a source tree without the art (the cloud copy): an empty stand-in model
++	if not ResourceLoader.exists(String(row.get("model", "res://fps/assets/models/dropship.glb"))) or OS.get_environment("SF_CLOUD_STUB") == "1":   # a source tree without the art (the cloud copy): an empty stand-in model
+ 		row["model"] = "res://tests/v69stallflight/stub_model.tscn"
+ 		if not notes.has("stand-in model (no art in this tree)"):
+ 			notes.append("stand-in model (no art in this tree)")
+@@ -813,6 +823,70 @@ func arm_nohelp() -> void:
+ 	_check("NOHELP-FLY", t_fly > 0 and out and String(rig.rec[-1].crawl) == "", "flying speed after %.1f s (hands off, the nose fell by itself), nose back to level %.1f s after the start (a measured pull from 2.4 x stall speed, never past 10 deg of angle of attack), %.0f m under where it began" % [t_fly / 60.0, rig.rec.size() / 60.0, 6000.0 - low])
+ 
+ 
++## H4 (15 Dec): the Moth's HOVER -> FLIGHT entry, as a pilot flies it: board standing still (NOHANDOVER: HOVER), hold 2 s, Z (the dropmode key, pressed as
++## the game reads it), hands off until 2.4 x stall speed, a measured pull to level. Then a note: Shift + W 2 s in HOVER on a fresh Moth (Costa 13 Dec: no hover boost).
++func arm_mothentry() -> void:
++	await spawn(6000.0, 0.0, 0.0, 0.0, 1.0)
++	await _f(30)
++	var dm = rig.craft.get("dropmode_v65")
++	var m0 := String(dm.get("mode")) if dm != null else "none"
++	_check("MOTH-BOARD-HOVER", m0 == "hover", "boarded standing still, the mode is %s (HOVER expected: Z for FLIGHT)" % m0)
++	var y0 := float(rig.craft.global_position.y)
++	await _f(120)
++	var y1 := float(rig.craft.global_position.y)
++	_check("MOTH-HOVER-HOLDS", absf(y1 - y0) < 3.0, "2 s in HOVER, hands off: height %+.1f m" % (y1 - y0))
++	if control != "noz":
++		Input.action_press("dropmode_v65")
++		await _f(3)
++		Input.action_release("dropmode_v65")
++	await _f(10)
++	var m1 := String(dm.get("mode")) if dm != null else "none"
++	_check("MOTH-Z-FLIGHT", m1 == "flight", "Z pressed: the mode is %s, the craft says '%s'%s" % [m1, String(rig.craft.flight_message), " [Z never pressed: red]" if control == "noz" else ""])
++	var n0 := rig.rec.size()
++	var yz := y1
++	var low := yz
++	var t_fly := -1
++	var pulling := false
++	var out := false
++	var vs := 60.0
++	var sup_max := 0.0
++	for i in 3600:
++		await physics_frame
++		var r: Dictionary = rig.rec[-1]
++		vs = float(rig.craft.get_meta("sf69", {}).get("vs", vs))
++		low = minf(low, float(r.y))
++		sup_max = maxf(sup_max, float(r.sup))
++		if t_fly < 0 and float(r.v) >= 1.2 * vs and not bool(r.stalled):
++			t_fly = i
++		if t_fly >= 0 and not pulling and float(r.v) >= 2.4 * vs:
++			pulling = true
++			rig.pull = 0.01
++			rig.ease = 10.0
++		if pulling and float(r.nose) >= 0.0 and float(r.v) >= vs and not bool(r.stalled):
++			out = true
++			break
++	var r1: Dictionary = rig.rec[mini(n0 + 60, rig.rec.size() - 1)]
++	_check("MOTH-DROP", sup_max <= 0.0 and yz - float(r1.y) > 3.0, "first second in FLIGHT: %.1f m lost, lift carried %d %% (nothing carries it)" % [yz - float(r1.y), int(sup_max * 100.0)])
++	_check("MOTH-FLY", t_fly > 0 and out and String(rig.rec[-1].crawl) == "", "flying speed %.1f s after Z (stall speed %.1f m/s), level again %.1f s after Z at %.0f m/s, %.0f m under the hover height" % [t_fly / 60.0, vs, (rig.rec.size() - n0) / 60.0, float(rig.rec[-1].v), yz - low])
++	# a fresh Moth, boarded standing still: Shift + W held 2 s in HOVER (Costa 13 Dec: no hover boost for the Moth)
++	rig.pull = 0.0
++	rig.ease = 0.0
++	await spawn(6000.0, 0.0, 0.0, 0.0, 1.0)
++	await _f(150)
++	var hb := 0
++	var vh0 := (rig.craft.velocity as Vector3).length()
++	rig.shift = true
++	Input.action_press("forward")
++	for i in 120:
++		await physics_frame
++		if bool(rig.craft.get("boost_active")):
++			hb += 1
++	Input.action_release("forward")
++	rig.shift = false
++	var vh1 := (rig.craft.velocity as Vector3).length()
++	notes.append("HOVER Shift + W 2 s: boost ticks %d (no hover boost, Costa 13 Dec), speed %.1f -> %.1f m/s, nose %+.0f deg (a note: the Moth's W in HOVER tilts the nose and never reaches the boost with hovernoboost off either, so no red bites here)" % [hb, vh0, vh1, float(rig.rec[-1].nose)])
++
++
+ func arm_transition() -> void:
+ 	if not sets.has("transition_max_s"):
+ 		SF.override["transition_max_s"] = 25.0
