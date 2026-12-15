@@ -1,0 +1,85 @@
+From 4cee60127a39c1ea96c49cd97d9a2843eacbd1d7 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 09:11:24 +0000
+Subject: [PATCH 4/4] X4 v3 lanoff: sightnative pending the PC row (not RED)
+
+---
+ data/v70/lanoff.json       |  6 ++++++
+ tools/v70/lanoff/lanoff.py | 16 ++++++++++------
+ 2 files changed, 16 insertions(+), 6 deletions(-)
+
+diff --git a/data/v70/lanoff.json b/data/v70/lanoff.json
+index c93fb3ef..b58014d6 100644
+--- a/data/v70/lanoff.json
++++ b/data/v70/lanoff.json
+@@ -16,6 +16,12 @@
+    "date": "2026-12-15",
+    "expect": "removal",
+    "source": "Claude1 COORD_LANOFF_ANSWER_0910Z option (b)"
++  },
++  "sightnative_v68": {
++   "reason": "no written reason for the LAN off line (data ON, single-player ON); the PC decides with PC_ROW_SIGHTNATIVE_LAN (X4 prepared_not_applied) in the G22 rows: PASS = apply the prepared removal diff, FAIL = the failing row becomes this reason",
++   "date": "2026-12-15",
++   "expect": "pending",
++   "source": "Claude1 COORD_SIGHTNATIVE_0912Z"
+   }
+  }
+ }
+diff --git a/tools/v70/lanoff/lanoff.py b/tools/v70/lanoff/lanoff.py
+index 54d7a2f4..1c8c9a2e 100644
+--- a/tools/v70/lanoff/lanoff.py
++++ b/tools/v70/lanoff/lanoff.py
+@@ -6,7 +6,8 @@ single-player play tested (found 15 Dec: REACH_STRIKE_V69=off in the list since
+ offaudit only covers switches that are off in DATA; this covers switches that are on in data but off in the LAN launcher list.
+ Rule: every off line in the list's env whose switch is ON in data needs an entry in data/v70/lanoff.json "switches" with a reason and a date
+ (YYYY-MM-DD for the deciding row, or 'none (kept off)' for a ruling that stands). An entry for a switch the list no longer turns off is stale (RED),
+-except an entry with "expect": "removal" (the line is due to go in a known cut: once it is gone the gate says so, GREEN, and the entry can go).
++except an entry with "expect": "removal" (the line is due to go in a known cut: once it is gone the gate says so, GREEN, and the entry can go)
++or "expect": "pending" (a PC row decides: not RED while it waits; if the row fails its reason replaces the entry, if it passes the line and the entry go).
+   python3 -I tools/v70/lanoff/lanoff.py check <game> [--drop <switch>]   RED (exit 1) on an unexplained off line; --drop = red control
+   python3 -I tools/v70/lanoff/lanoff.py selftest                          planted gaps must be RED
+ Env REACH_LANOFF_V70=off: check prints but exits 0 (the old state: nothing checked)."""
+@@ -20,6 +21,7 @@ LIST = "data/v70/play_env.json"
+ REASONS = "data/v70/lanoff.json"
+ DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+ OFF = ("off", "0", "false")
++EXPECT = ("removal", "pending")
+ 
+ 
+ def arg(a, name, default=None):
+@@ -50,8 +52,8 @@ def audit(game, drop=None):
+         offs_on.add(name)
+         e = ent.get(name) or {}
+         reason, date = str(e.get("reason", "")).strip(), str(e.get("date", "")).strip()
+-        if str(e.get("expect", "")) == "removal" and reason and (DATE.match(date) or date == "none (kept off)"):
+-            st = "expected removal: " + reason + " (" + date + ")"
++        if str(e.get("expect", "")) in EXPECT and reason and (DATE.match(date) or date == "none (kept off)"):
++            st = "expected %s: %s (%s)" % ("removal" if e.get("expect") == "removal" else "pending PC row", reason, date)
+         elif not reason:
+             st = "RED: ON in data, OFF for LAN, no reason"
+             bad.append(name)
+@@ -61,9 +63,9 @@ def audit(game, drop=None):
+         else:
+             st = "ok: " + reason + " (" + date + ")"
+         rows.append((envk, ", ".join(s["files"]), st))
+-    stale = sorted(k for k in ent if k not in offs_on and str(ent[k].get("expect", "")) != "removal")
+-    for k in sorted(k for k in ent if k not in offs_on and str(ent[k].get("expect", "")) == "removal"):
+-        rows.append(("REACH_" + k.upper(), "-", "removed as expected (%s): drop the entry" % str(ent[k].get("source", ""))))
++    stale = sorted(k for k in ent if k not in offs_on and str(ent[k].get("expect", "")) not in EXPECT)
++    for k in sorted(k for k in ent if k not in offs_on and str(ent[k].get("expect", "")) in EXPECT):
++        rows.append(("REACH_" + k.upper(), "-", "expected: the line is gone (%s): drop the entry" % str(ent[k].get("source", ""))))
+     return rows, bad, stale
+ 
+ 
+@@ -101,6 +103,8 @@ def selftest():
+             ("stale entry", [["REACH_A_V70", "on"]], {"a_v70": {"reason": "x", "date": "2026-12-16"}}, 1),
+             ("expected removal, still in the list", [["REACH_A_V70", "off"]], {"a_v70": {"reason": "x", "date": "2026-12-16", "expect": "removal"}}, 0),
+             ("expected removal, gone", [["REACH_A_V70", "on"]], {"a_v70": {"reason": "x", "date": "2026-12-16", "expect": "removal"}}, 0),
++            ("pending PC row, still in the list", [["REACH_A_V70", "off"]], {"a_v70": {"reason": "x", "date": "2026-12-16", "expect": "pending"}}, 0),
++            ("unknown expect word", [["REACH_A_V70", "off"]], {"a_v70": {"reason": "", "date": "2026-12-16", "expect": "maybe"}}, 1),
+             ("expected removal, no date", [["REACH_A_V70", "off"]], {"a_v70": {"reason": "x", "expect": "removal"}}, 1),
+         ]
+         for name, env, rs, want in cases:
+-- 
+2.43.0
+

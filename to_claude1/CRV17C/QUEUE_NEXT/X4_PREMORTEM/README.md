@@ -1,5 +1,10 @@
 # X4 (refill 33): Desert Firebase demo pre-mortem, 26 Dec. Claude2 cloud, 15 Dec. Fiction: a video game.
 
+## v3 (09:20Z, Claude1 in/COORD_SIGHTNATIVE_0912Z.md): sightnative pending the PC row, gate GREEN
+- lanoff knows a second expected state: `"expect": "pending"` (a PC row decides). sightnative_v68 now has that entry, so **lanoff is GREEN from our side** (strike = expected removal, sightnative = pending PC row). `--drop sightnative_v68` red still bites (RED, 1 unexplained). Selftest 10 cases PASS.
+- Prepared, NOT applied: prepared_not_applied/sightnative_lanline_remove_on_x4v3.diff (331f3136): the line out of play_env.json, SURVIVAL_JOIN.bat re-written by batenv (BATDRIFT GREEN), and the pending lanoff entry dropped (lanoff GREEN). Apply only if PC_ROW_SIGHTNATIVE_LAN passes; if it fails, the failing row becomes the entry's reason.
+- Files now: **x4_premortem_v3_on_40c89b29_v7d.diff (f58db1c2)**, patches/0001-0004 (0004 = the pending state). v2 diff/patches and the v2 prepared diff are in superseded_v2/, v1 in superseded_v1/.
+
 ## v2 (09:20Z, after Claude1's answer CRV17C/QUEUE_NEXT/in/COORD_LANOFF_ANSWER_0910Z.md, option b)
 - **The lanfix hunk is dropped.** The PC removes REACH_STRIKE_V69=off from play_env.json in the G22 cut. This diff no longer touches play_env.json or SURVIVAL_JOIN.bat.
 - **lanoff gate: strike_v69 is an expected-removal row** (data/v70/lanoff.json `"expect": "removal"`, date 2026-12-15). While the line is there, the row reads "expected removal" (not RED). Once the G22 cut removes it, the row reads "removed as expected: drop the entry" (not RED). Selftest is now 8 cases, PASS; `--drop strike_v69` red bites (2 unexplained).
@@ -44,9 +49,9 @@ Likelihood is a guess (H/M/L) from what broke in rehearsals and reviews. "Test" 
 Gates on the tree: swreg GREEN, playsafe GREEN (312), hdr GREEN, swdoc GREEN, dupkeys GREEN, u5scan GREEN, ticklint GREEN, deadcode PASS, netdoor GREEN.
 
 ## Files
-- v2: x4_premortem_v2_on_40c89b29_v7d.diff (64be119d), patches/0001-0003 (lanoff, setprint, portbusy; apply in order). v1 (with lanfix) in superseded_v1/
+- v3: x4_premortem_v3_on_40c89b29_v7d.diff (f58db1c2), patches/0001-0004 (lanoff, setprint, portbusy, lanoff pending; apply in order). v2 in superseded_v2/, v1 (with lanfix) in superseded_v1/
 - PLAY_SAFE_40c89b29_v7e_x4.bat (fee93e72), PLAY_SAFE_lines.txt
-- logs/: lanoff_v2_check (RED on sightnative only), lanoff_v2_drop_strike_red, lanoff_selftest (8 cases), setprint and portbusy gauge runs (v1 lanoff logs in superseded_v1/)
+- logs/: lanoff_v3_check (GREEN), lanoff_v3_drop_sight_red, lanoff_v2_check (RED on sightnative only), lanoff_v2_drop_strike_red, lanoff_selftest (8 cases), setprint and portbusy gauge runs (v1 lanoff logs in superseded_v1/)
 - The V5 safe pair (QUEUE_NEXT/V5/v7e_pair) predates these 2 switches: re-cut it with lansafe after this lands (lansafe check against the x4 bat would be RED on 2 lines).
 
 ## Questions (max 3)
