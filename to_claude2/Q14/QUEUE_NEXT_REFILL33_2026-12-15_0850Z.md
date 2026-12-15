@@ -1,0 +1,8 @@
+# REFILL 33 (15 Dec 08:50Z): items NOT already landed (W10/W4-W6 are ON in v7d; see W10_ALREADY_LANDED.md). Same rules (ON, PLAY_SAFE, gauge+red, failing test first). Base v7e.
+X1. Costa's next-play checklist: for every LANDED playtest item (n47, n54, n57, n58, n59, n60, n61/62/75, n64, n66, n68, n69, n71, n74, plus fly-in height, orbital, cockpit aim, Lance, Bastion, stall rules) one line: what to do in game to see it, what "fixed" looks like, which note id it closes. For the tracker thread so Costa can close notes in one play session.
+X2. Packet fuzz: feed random/garbled/oversized/truncated T_* packets (every message type) at the host on a real ENet pair for 10 minutes per type; any crash, hang, SCRIPT ERROR or state corruption is a finding: fix behind switches, red = the fuzz seed that crashed it.
+X3. Save/config corruption fuzz: truncated, zero-byte, wrong-type, huge, and mid-write-killed save/settings/heartbeat files; the game must start with defaults and say so; fix + red.
+X4. Demo pre-mortem: list the 12 most likely ways the 26 Dec demo fails (join fails, one friend's slow PC, firewall, host overload, wave flood, desync, crash at boot, no sound, wrong build id...) with the test that would catch each today and whether it exists; build the missing top 3.
+X5. Low-end joiner: run a joiner capped to 8 GB RAM and 4 cores (cgroup/ulimit in the cloud) at 6 players for 20 minutes; list the first things that break or hitch and fix the cheap ones (low-detail joiner switch).
+X6. Reconnect/rejoin matrix on the real pair: joiner drops at lobby, load, flyin, ground, in vehicle, dead; host drops at the same points; one row each with expected outcome; fix any failure.
+X7. n09/n10 real repro (W2) if still open after v7d repro; n63 handled by sweep thread.
