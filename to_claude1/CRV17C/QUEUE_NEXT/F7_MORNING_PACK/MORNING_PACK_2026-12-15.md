@@ -1,10 +1,10 @@
 # Morning pack, Tue 15 Dec (for Costa and the Gemini review)
-Refreshed 04:00Z Tue 15 Dec (11 pm ET Mon; v7b and the Gemini fixes added) by Claude2. Fiction: a video game. One page; details are in the files named in brackets. Earlier 00:15Z copy: superseded_0015Z_MORNING_PACK.md.
+Refreshed 05:30Z Tue 15 Dec (12:30 am ET; v7c added) by Claude2. Fiction: a video game. One page; details are in the files named in brackets. Earlier 00:15Z copy: superseded_0015Z_MORNING_PACK.md.
 
 ## 1. What landed
 - The PC is on **HEAD 11273cdc**. Order: fec5a422, cdd5b0f4, e7219965, 9eafa8af, 11273cdc.
 - **Stack v6** on 11273cdc: REVIEW_STACK/v6/REVIEW_STACK_v6_on_11273cdc.diff (fce9b2ab), bat PLAY_SAFE_11273cdc_v6.bat (a69934f9). 21 gates green, 6 goldens unchanged. Holds squadhold_v70 (your 23:20Z call) and the three deletes you OK'd at 23:52Z.
-- **Stack v7b** is cut (REVIEW_STACK/v7/): v7b diff fb6a54a3 on v6+v7a, combined v6+v7 35c1a255 on plain 11273cdc, bat PLAY_SAFE_11273cdc_v7.bat (36214d2c). v7a (5e59e755) holds the CRV-05 fixes below plus wavemix and wavebudget; v7b adds 15 more ON switches, including the first Gemini fixes (section 3). The 4 code deletes you OK'd are listed in STACK_ORDER_v7a.md.
+- **Stack v7c** is the latest cut (REVIEW_STACK/v7/): v7c diff f7195b1b on v7b, combined v6+v7c a9510084 on plain 11273cdc, bat PLAY_SAFE_11273cdc_v7c.bat (0dc2c56b). v7c adds 29 ON switches, including every Gemini fix listed below (crashtrail, joinerai, proxyrig, longrun, fixedgun) plus wavevar, lanonecard, hostgone, autorejoin, the Bastion set and perf guards. PC rows: STACK_ORDER_v7c.md. Earlier: v7b fb6a54a3 (bat 36214d2c), v7a 5e59e755 (CRV-05 fixes, wavemix, wavebudget; the 4 code deletes you OK'd are in STACK_ORDER_v7a.md).
 - Every change ships ON with a gauge, a red seen failing, and an off line in PLAY_SAFE.
 
 ## 2. Overnight: the CRV-05 review fixes (all ON, each with gauge + red)
@@ -31,13 +31,13 @@ Its top 10 were checked against our work (CRV05_GEMINI/DEDUP.md): none was alrea
 | 2 pilot leaves mid-flight, riders trapped | pilotlost | v7b |
 | 3 bombs fall through roofs and bridges | bombroof | v7b |
 | 5 blasts near dense walls do no splash | splashstarve | v7b |
-| 6 joiners left out of the AI (friendly fire, ignored in vehicles) | joinerai | CRV05_GEMINI/I6, needs a reach_soldier DLL rebuild |
-| 7 joiner hit boxes frozen past 60 m | proxyrig | CRV05_GEMINI/I7 |
+| 6 joiners left out of the AI (friendly fire, ignored in vehicles) | joinerai | v7c |
+| 7 joiner hit boxes frozen past 60 m | proxyrig | v7c |
 | 8 Alt-Tab soft-locks the host | focusmenu: losing focus opens the Esc menu | v7b |
-| 9 three-hour run slows down (churn, a marker list that grows) | longrun: host FX node churn -88%, new materials -92% (15-min cloud soak), marker list capped; fixedgun: aircraft gun rounds land on the fixed step, same at any frame rate | CRV05_GEMINI/09_LONGRUN, 09_FIXEDGUN |
-| 10 no native crash handler, relaunch wipes the log | crashtrail: crash file + minidump, died logs kept, C++ bound fixes | CRV05_GEMINI/I10, new DLLs |
+| 9 three-hour run slows down (churn, a marker list that grows) | longrun: host FX node churn -88%, new materials -92% (15-min cloud soak), marker list capped; fixedgun: aircraft gun rounds land on the fixed step, same at any frame rate | v7c |
+| 10 no native crash handler, relaunch wipes the log | crashtrail: crash file + minidump, died logs kept, C++ bound fixes | v7c |
 - **Your call (fixedgun):** aircraft guns fire slower than their data says, because a shot waits for a whole 60 Hz step. Rate 10 gives about 8.6 rounds/s, 8 gives 7.5, 6 gives 5.5 (computed from the code, not measured). Same at every frame rate. Left as is: say if guns should fire at their full data rate.
-- The PC swaps in the new reach_soldier DLL before any native row. A single set already carries both crashtrail and joinerai (I10_CRASHTRAIL/dll_with_I6_joinerai).
+- The PC swaps in the crashtrail + joinerai reach_soldier DLL set (I10_CRASHTRAIL/dll_with_I6_joinerai) before any native row.
 
 ## 4. Your answers tonight
 - **01:02Z, soldier cap:** 200 if the timing holds. PC row **C20** tests 140 vs 200 with 7 full squads. Pass moves the cap to 200; until then it stays 140.
@@ -48,7 +48,7 @@ Its top 10 were checked against our work (CRV05_GEMINI/DEDUP.md): none was alrea
 
 ## 5. What the PC runs at 13:00Z (8 am ET)
 - One command: `Q14R7/Y9/RUN_PC_ROWS.bat` (now **95 rows**, PC_ROWS_TUE.ps1). Single rows: `python -I tools\v70\c1rows\c1rows.py <rows>`.
-- **First:** goldens 6/6, gates, the DLL swap and check (reach_sight 1.2, the new reach_soldier 0.5 from I10_CRASHTRAIL, `native_stamp.py check .`), then `ci/verify.sh --v70`.
+- **First:** goldens 6/6, gates, the DLL swap and check (reach_sight 1.2, the crashtrail + joinerai reach_soldier set from I10_CRASHTRAIL/dll_with_I6_joinerai, `native_stamp.py check .`), then `ci/verify.sh --v70`.
 - **Gemini rows:** bombroof, splashstarve, focusmenu (Alt-Tab in a LAN game), crewseat, pilotlost (STACK_ORDER_v7b.md) crashtrail CT1-CT4 (I10_CRASHTRAIL/HANDBACK.md: the Windows minidump check), longrun (look row, 30-60 min churn row, boot_world re-record) and fixedgun (Falcon/Trebuchet feel at 144 Hz and 30 fps).
 - **Timing (quiet PC):** AIBUDGET 100/200, SPLITS_AB, SEATCAP_AB, **C20 soldier cap 140 vs 200** (Q14R7/PCTIME/SOLDIERCAP_AB.bat), brainmiss on/off at 200 soldiers, vrowsonce host frame in a 7-seat game, wavemix ramp, the wavebudget PC budget.
 - **Your eyes only:** Crossbow, Drawbridge, Trebuchet look checks and the gun binds feel.

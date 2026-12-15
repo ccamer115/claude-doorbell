@@ -13,3 +13,4 @@
 02:10Z 15 Dec: v7a line added (5e59e755 / 212fba9d / bat 8466d8ca) in title + section 1; README copy synced.
 03:56Z 15 Dec: v7b line (fb6a54a3 / 35c1a255 / bat 36214d2c) + CRV05-GEMINI items in section 1; README copy synced.
 03:57Z 15 Dec: Gemini #9 longrun + fixedgun added to section 1.
+05:25Z 15 Dec: v7c line (f7195b1b / a9510084 / bat 0dc2c56b).

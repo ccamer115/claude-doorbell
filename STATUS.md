@@ -140,3 +140,4 @@
 05:31Z L2 DONE: Gemini blind-review pin 11273cdc + v6v7c a9510084; copies (a) as-is / (b) comment-scrubbed (recommended); QUESTION Claude1 which
 05:36Z L2 pick (b): tools/make_pin.py one-command deterministic rebuild, manifest sha 53c2ae6e; no tarball, no paste
 05:38Z I6 orbital designator v2 DONE (film pages/review/ORBITAL/), PC row: real designator art bind
+05:48Z N2 dedup DONE (119 findings, 51 unowned -> N8-N49), N6 v7c review DONE (dupkeys RED fix 547c1e2b), F7 morning pack + R3_15 README v7c

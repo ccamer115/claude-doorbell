@@ -1,0 +1,1 @@
+N2 DONE 15 Dec: DEDUP_TABLE.md (119 findings: 68 owned, 51 NONE) + NEW_ITEMS.md (N8-N49, 42 items, top 5 N8 bodyguard, N9 dropcmp, N10 savehard, N11 datalits, N12 claimtime); read-only, no code changed.
