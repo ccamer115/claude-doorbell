@@ -1,0 +1,72 @@
+diff --git a/data/v70/dropcmp.json b/data/v70/dropcmp.json
+new file mode 100644
+index 00000000..c1092586
+--- /dev/null
++++ b/data/v70/dropcmp.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "V70 DROPCMP (N9, CRV-05 F27, Claude2 cloud, 15 Dec 2026). The dropship open-air test (fps/actors/dropship/controller.gd cp66_clear, the path used when bombardlag_v67 is off) read `g.get(\"desert_v66\") == from.y - h < reach`. GDScript does not chain comparisons: that is (desert_v66 == gap) < reach, and bool == float is a SCRIPT ERROR, so cp66_clear stopped there and returned false (never open air) on every flight step, with a script error each time, on the desert and off it. On: the intended rule from the comment above the line: on the desert, ground within reach below the hull centre = not open air. Reader fps/v70/dropcmp/dropcmp.gd. DEFAULT ON. PLAY_SAFE: set REACH_DROPCMP_V70=off. Gauge tests/v70dropcmp/g_dropcmp.gd (red: env REACH_DROPCMP_V70=off). Fiction: a video game.",
++ "flags": {
++  "dropcmp_v70": true
++ }
++}
+diff --git a/fps/actors/dropship/controller.gd b/fps/actors/dropship/controller.gd
+index 8677b1d2..7ec1e8f9 100644
+--- a/fps/actors/dropship/controller.gd
++++ b/fps/actors/dropship/controller.gd
+@@ -17,6 +17,7 @@ const AirbalV68 := preload("res://fps/v68/airbal/airbal.gd")   # V68 AIRBAL (air
+ const FlightModel := preload("res://fps/vehicles/flight_model.gd")   # S3 FLIGHT (rebuild Step 6d): hover, flight and crash ticks
+ const FlightPlane := preload("res://fps/vehicles/flight_plane.gd")
+ const HawkFloatV70 := preload("res://fps/v70/hawkfloat/hawkfloat.gd")   # V70 HAWKFLOAT (hawkfloat_v70)
++const DropCmpV70 := preload("res://fps/v70/dropcmp/dropcmp.gd")   # V70 DROPCMP (dropcmp_v70, N9)
+ var tuning: Dictionary
+ var craft_anim: Node   # V58 ANIMVEH
+ var sit_drop := 0.0   # V61 LOOK2 (bansheesit_v61): how far the model, hull and seat are lowered so the belly rests on the floor (0 = V60)
+@@ -752,6 +753,8 @@ func cp66_clear(step: float, xf: Transform3D = global_transform) -> bool:
+ 	if velocity.length_squared() > 0.01 and not space.intersect_ray(PhysicsRayQueryParameters3D.create(from, from + velocity.normalized() * reach, 1, [get_rid()])).is_empty():
+ 		return false
+ 	var g := get_parent()
++	if DropCmpV70.on():   # V70 DROPCMP (dropcmp_v70, N9): desert ground within reach below = not open air (off: the old chained comparison, a SCRIPT ERROR that returns false)
++		return not DropCmpV70.ground_near(g, from, reach)
+ 	if g != null and g.get("desert_v66") == from.y - float(load("res://sim/v66/desert/terrain.gd").height_at(from.x, from.z)) < reach:
+ 		return false
+ 	return true
+diff --git a/fps/v70/dropcmp/dropcmp.gd b/fps/v70/dropcmp/dropcmp.gd
+new file mode 100644
+index 00000000..0cba5815
+--- /dev/null
++++ b/fps/v70/dropcmp/dropcmp.gd
+@@ -0,0 +1,33 @@
++## V70 DROPCMP (dropcmp_v70, N9 / CRV-05 F27, Claude2 cloud, 15 Dec 2026). Fiction: a video game.
++## controller.gd cp66_clear (reached when bombardlag_v67 is off) had `g.get("desert_v66") == from.y - h < reach`. GDScript does not chain
++## comparisons: it is (desert_v66 == gap) < reach, and bool == float is a SCRIPT ERROR, so cp66_clear stopped there and returned false
++## ("not open air") on every call, with a script error each time. On: the rule the comment above it states: the desert's own ground
++## within reach below the hull centre = not open air (no desert = the rays decide alone).
++## Default ON in data/v70/dropcmp.json; env REACH_DROPCMP_V70=on|off wins (PLAY_SAFE: off). Off = exactly the old line.
++extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
++
++const PATH := "res://data/v70/dropcmp.json"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:
++		_v = 1 if SwReadV70.flag("dropcmp_v70", PATH, false, false, "REACH_DROPCMP_V70") else 0
++	return _v == 1
++
++
++static func reset() -> void:
++	_v = -1
++	override = -1
++
++
++## True when g is on the desert and the ground under `from` is less than `reach` below it.
++static func ground_near(g: Object, from: Vector3, reach: float) -> bool:
++	if g == null or not bool(g.get("desert_v66")):
++		return false
++	var h := float(load("res://sim/v66/desert/terrain.gd").height_at(from.x, from.z))
++	return (from.y - h) < reach

@@ -1,0 +1,181 @@
+diff --git a/tests/v70l6/l6_run.sh b/tests/v70l6/l6_run.sh
+new file mode 100755
+index 00000000..4cc2399e
+--- /dev/null
++++ b/tests/v70l6/l6_run.sh
+@@ -0,0 +1,59 @@
++#!/usr/bin/env bash
++# L6 (refill 22): host + 4 warm joiners (tests/v69lan/six_hold.gd, SIX_N=6: the host waits for six) + 1 FRESH joiner (tests/v70l6/ri_fresh.gd)
++# that joins once the 4 are in, on 127.0.0.1. GODOT=path. Usage: tests/v70l6/l6_run.sh <label> <port> [render]
++# render = the fresh joiner draws (xvfb + Vulkan; set VK_ICD_FILENAMES for a software ICD in the cloud) so draw calls are read; else headless.
++# CPU: L6_PIN=1 pins the fresh joiner to the last core and the other five to the rest (the cloud has 4 cores for six Godots).
++# Memory per peer: VmRSS of every process every 5 s -> logs/l6_<label>/mem.tsv. Survival env from SURVIVAL_JOIN.bat. Fiction: a video game.
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++label="${1:?label}"; port="${2:?port}"; mode="${3:-head}"
++G="${GODOT:?GODOT=path}"; O=logs/l6_$label; rm -rf $O; mkdir -p $O
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < tools/buildloop/bats_lan/SURVIVAL_JOIN.bat
++unset REACH_NET_NAME_V67
++export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port" SIX_N=6 SIX_HOLD_S="${L6_HOLD_S:-480}" SIX_FIGHT_S="${L6_FIGHT_S:-420}" SIX_SHOTS_HZ="${L6_SHOTS_HZ:-4}" SIX_JOIN_WAIT_S=900 SIX_LINGER_S=30
++nc=$(nproc); last=$((nc - 1)); rest="0-$((nc - 2))"
++pin_rest=""; pin_fresh=""
++[ "${L6_PIN:-1}" = 1 ] && command -v taskset >/dev/null && { pin_rest="taskset -c $rest"; pin_fresh="taskset -c $last"; }
++pids=(); names=()
++start() { # name role extra-env...
++  local nm=$1 role=$2; shift 2; local sd=$O/scratch_$nm; mkdir -p $sd/s $sd/v
++  ( export REACH_SETTINGS_DIR=$sd/s REACH_SAVES_ROOT_V53=$sd/v "$@"
++    if [ "$role" = host ]; then exec $pin_rest timeout 1800 "$G" --headless --path . --script res://tests/v69lan/six_hold.gd
++    else exec $pin_rest timeout 1800 "$G" --headless --path . --script res://tests/v69lan/six_hold.gd; fi ) > $O/$nm.txt 2>&1 &
++  pids+=($!); names+=($nm)
++}
++J="REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port"
++start host host REACH_NET_V67=host REACH_NET_CODE_V67=
++for i in $(seq 1 900); do grep -q "SIXHOLD host loaded" $O/host.txt 2>/dev/null && break; sleep 1; done
++echo "L6SH $(date -u +%T) host loaded"
++for k in 1 2 3 4; do start j$k join $J REACH_NET_NAME_V67=Warm$k; sleep 10; done
++for i in $(seq 1 600); do [ "$(grep -l "SIXHOLD join.* loaded" $O/j*.txt 2>/dev/null | wc -l)" -ge 4 ] && break; sleep 1; done
++sleep 60
++echo "L6SH $(date -u +%T) fresh joiner starts ($mode)"
++sdf=$O/scratch_fresh; mkdir -p $sdf/s $sdf/v
++if [ "$mode" = render ]; then
++  ( export REACH_SETTINGS_DIR=$sdf/s REACH_SAVES_ROOT_V53=$sdf/v $J REACH_NET_NAME_V67=Fresh
++    if command -v xvfb-run >/dev/null; then exec $pin_fresh timeout 1500 xvfb-run -a -s "-screen 0 1280x720x24" "$G" --path . --rendering-driver vulkan --script res://tests/v70l6/ri_fresh.gd
++    else exec timeout 1500 "$G" --path . --script res://tests/v70l6/ri_fresh.gd; fi ) > $O/fresh.txt 2>&1 &   # the PC: a real window
++else
++  ( export REACH_SETTINGS_DIR=$sdf/s REACH_SAVES_ROOT_V53=$sdf/v $J REACH_NET_NAME_V67=Fresh
++    exec $pin_fresh timeout 1500 "$G" --headless --path . --script res://tests/v70l6/ri_fresh.gd ) > $O/fresh.txt 2>&1 &
++fi
++fp=$!; pids+=($fp); names+=(fresh)
++echo -e "t\t$(IFS=$'\t'; echo "${names[*]}")" > $O/mem.tsv
++t=0
++while kill -0 $fp 2>/dev/null; do
++  row="$t"
++  for p in "${pids[@]}"; do
++    gp=$(pgrep -P $p -f Godot | head -1); [ -z "$gp" ] && gp=$(pgrep -f "Godot" -P $(pgrep -P $p | head -1) 2>/dev/null | head -1)
++    [ -z "$gp" ] && gp=$p
++    r=$(awk '/VmRSS/{print int($2/1024)}' /proc/$gp/status 2>/dev/null); row="$row\t${r:-0}"
++  done
++  echo -e "$row" >> $O/mem.tsv; sleep 5; t=$((t + 5))
++done
++echo "L6SH $(date -u +%T) fresh joiner done"
++for p in "${pids[@]}"; do kill $p 2>/dev/null; done; sleep 3
++for p in "${pids[@]}"; do pkill -P $p 2>/dev/null; done
++grep -a "^L6 SUM\|^L6 SPIKE\|^L6 phase" $O/fresh.txt
+diff --git a/tests/v70l6/ri_fresh.gd b/tests/v70l6/ri_fresh.gd
+new file mode 100644
+index 00000000..ba4636e0
+--- /dev/null
++++ b/tests/v70l6/ri_fresh.gd
+@@ -0,0 +1,110 @@
++extends SceneTree
++## L6 (refill 22): a FRESH joiner's first minutes on a 6-player LAN. Test code only (measuring). Fiction: a video game.
++## Boots the game as a joiner (REACH_NET_V67=join from the env), plays nothing, and for L6_SECS (default 420) from launch records every frame:
++## wall ms, and for each hitch (> 33.4 ms, perfmon_v70's hitch_ms) what changed in that frame (nodes, objects, static memory, physics ms,
++## net phase, perfmon systems). Phases: boot -> loaded (desert load screen lifted) -> welcomed (session my_id set) -> first 300 s in game.
++## Every 5 s one L6 sample line (fps, nodes, objects, mem MB, draws when rendered, perfmon line). At the end: L6 SUM, the top 10 spikes, hitches
++## per phase. Draw calls read only when not headless (RenderingServer info).
++const B := preload("res://fps/v67/net/boot.gd")
++var demo: Node
++var t0 := 0
++var last_us := 0
++var phase := "boot"
++var t_loaded := -1.0
++var t_welcome := -1.0
++var spikes: Array = []
++var hitch := {"boot": 0, "load_to_welcome": 0, "first_60s": 0, "60_300s": 0}
++var frames := {"boot": 0, "load_to_welcome": 0, "first_60s": 0, "60_300s": 0}
++var worst := {"boot": 0.0, "load_to_welcome": 0.0, "first_60s": 0.0, "60_300s": 0.0}
++var prev := {}
++var next_sample := 5.0
++var secs := 420.0
++var head := true
++var draws_max := 0
++var draws_sum := 0.0
++var draws_n := 0
++
++func _initialize() -> void:
++	root.size = Vector2i(1280, 720)
++	secs = float(OS.get_environment("L6_SECS")) if OS.get_environment("L6_SECS") != "" else 420.0
++	head = DisplayServer.get_name() == "headless"
++	t0 = Time.get_ticks_msec()
++	last_us = Time.get_ticks_usec()
++	demo = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(demo)
++	process_frame.connect(_tick)
++	print("L6 start headless %s secs %.0f" % [str(head), secs])
++
++func _t() -> float:
++	return (Time.get_ticks_msec() - t0) / 1000.0
++
++func _loaded() -> bool:
++	var dl = root.find_child("DesLoadV66", true, false)
++	if dl == null:
++		return bool(demo.get("desert_v66"))
++	var sc = dl.get("screen")
++	return sc == null or not is_instance_valid(sc) or bool(sc.get("lifted"))
++
++func _snap() -> Dictionary:
++	return {"nodes": int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)), "objects": int(Performance.get_monitor(Performance.OBJECT_COUNT)),
++		"mem": Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, "phys_ms": Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0,
++		"proc_ms": Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, "res": int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT))}
++
++func _bucket(t: float) -> String:
++	if t_loaded < 0.0:
++		return "boot"
++	if t_welcome < 0.0:
++		return "load_to_welcome"
++	return "first_60s" if t - t_welcome < 60.0 else "60_300s"
++
++func _tick() -> void:
++	var now := Time.get_ticks_usec()
++	var ms := (now - last_us) / 1000.0
++	last_us = now
++	var t := _t()
++	if t_loaded < 0.0 and demo != null and _loaded():
++		t_loaded = t
++		print("L6 phase loaded at %.1f s" % t)
++	var s = B.session
++	if t_welcome < 0.0 and s != null and int(s.get("my_id") if s.get("my_id") != null else 0) != 0 and t_loaded >= 0.0:
++		t_welcome = t
++		print("L6 phase welcomed at %.1f s (id %d)" % [t, int(s.my_id)])
++	if demo != null and demo.get("paused") and t_loaded >= 0.0:
++		load("res://tests/v66common/unpause_v66.gd").unpause(demo)
++	var b := _bucket(t)
++	if t_welcome >= 0.0 and t - t_welcome > 300.0:
++		b = "after"
++	var cur := _snap()
++	if frames.has(b):
++		frames[b] = int(frames[b]) + 1
++		worst[b] = maxf(float(worst[b]), ms)
++		if ms > 33.4:
++			hitch[b] = int(hitch[b]) + 1
++			var pm = load("res://fps/v70/perfmon/perfmon.gd").live if ResourceLoader.exists("res://fps/v70/perfmon/perfmon.gd") else null
++			spikes.append({"t": snappedf(t, 0.01), "ms": snappedf(ms, 0.1), "phase": b, "d_nodes": int(cur.nodes) - int(prev.get("nodes", cur.nodes)),
++				"d_objects": int(cur.objects) - int(prev.get("objects", cur.objects)), "d_res": int(cur.res) - int(prev.get("res", cur.res)),
++				"d_mem_mb": snappedf(float(cur.mem) - float(prev.get("mem", cur.mem)), 0.01), "phys_ms": snappedf(float(cur.phys_ms), 0.1), "proc_ms": snappedf(float(cur.proc_ms), 0.1),
++				"sys": (pm.sys_ms.duplicate() if pm != null else {}), "since_welcome": snappedf(t - t_welcome, 0.1) if t_welcome >= 0.0 else -1.0})
++	if not head:
++		var dc := int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
++		if t_welcome >= 0.0 and dc > 0:
++			draws_max = maxi(draws_max, dc)
++			draws_sum += dc
++			draws_n += 1
++	prev = cur
++	if t >= next_sample:
++		next_sample += 5.0
++		var pm2 = load("res://fps/v70/perfmon/perfmon.gd").live if ResourceLoader.exists("res://fps/v70/perfmon/perfmon.gd") else null
++		var dcs := "" if head else " draws %d" % int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
++		print("L6 sample t %.0f phase %s fps %.0f nodes %d objects %d mem %.0f MB%s connected %s | %s" % [t, b, Engine.get_frames_per_second(), int(cur.nodes), int(cur.objects), float(cur.mem), dcs,
++			str(s.get("connected")) if s != null else "-", (pm2.line() if pm2 != null and pm2.has_method("line") else "no perfmon")])
++	if t >= secs or (t_welcome >= 0.0 and t - t_welcome > 305.0):
++		_end()
++
++func _end() -> void:
++	process_frame.disconnect(_tick)
++	spikes.sort_custom(func(a, b): return float(a.ms) > float(b.ms))
++	print("L6 SUM loaded %.1f s welcomed %.1f s; frames %s; hitches(>33.4ms) %s; worst ms %s; draws max %d avg %.0f (n %d); mem %.0f MB" % [t_loaded, t_welcome, str(frames), str(hitch), str(worst), draws_max, draws_sum / maxf(1.0, draws_n), draws_n, float(_snap().mem)])
++	for i in mini(10, spikes.size()):
++		print("L6 SPIKE %d %s" % [i + 1, JSON.stringify(spikes[i])])
++	quit(0)

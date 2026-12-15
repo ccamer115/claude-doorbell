@@ -1,0 +1,1 @@
+L6 DONE 06:07Z 15 Dec (cloud): fresh joiner on 6-player LAN (v6v7c): 0 memory growth (~1 GB/peer), draws median 263 max 423 (stand-ins), top spikes = firstshot serve 1.1 s (headless path), physics 338 ms after body arrival, FX warm 264 ms; host 3 fps in cloud -> PC rows owed. Probe diff 4681e9fb.

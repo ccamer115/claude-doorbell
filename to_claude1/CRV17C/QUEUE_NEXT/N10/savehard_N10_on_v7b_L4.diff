@@ -1,0 +1,509 @@
+diff --git a/client/hud/settings.gd b/client/hud/settings.gd
+index 739e4386..f97a4be3 100644
+--- a/client/hud/settings.gd
++++ b/client/hud/settings.gd
+@@ -58,7 +58,7 @@ static func get_bool(section: String, key: String) -> bool:
+ 		return d
+ 	if _cfg == null:
+ 		_cfg = ConfigFile.new()
+-		_cfg.load(path)
++		load("res://fps/v70/savehard/savehard.gd").load_cfg(_cfg, path)   # N10 SAVEHARD (savehard_v70): the .tmp when the file is missing / torn (off: plain load)
+ 	return bool(_cfg.get_value(section, key, d))
+ 
+ 
+@@ -68,9 +68,9 @@ static func set_bool(section: String, key: String, v: bool) -> void:
+ 	if not _live():
+ 		return
+ 	_cfg = ConfigFile.new()   # V47 L7: re-read before writing, so another writer's keys (dev_view.gd's [dev_view]) are never clobbered by a stale copy
+-	_cfg.load(path)
++	load("res://fps/v70/savehard/savehard.gd").load_cfg(_cfg, path)   # N10 SAVEHARD (savehard_v70): .tmp fallback (off: plain load)
+ 	_cfg.set_value(section, key, v)
+-	load("res://fps/systems/safe_cfg.gd").save(_cfg, path)   # crash fixes 1.2: tmp file + rename
++	load("res://fps/v70/savehard/savehard.gd").check(load("res://fps/systems/safe_cfg.gd").save(_cfg, path), path)   # crash fixes 1.2: tmp file + rename; N10 SAVEHARD: return code logged
+ 
+ 
+ ## V47 L7 (R-T10): a number setting (the UI zoom, [ui] zoom). Same rules as get_bool:
+@@ -83,7 +83,7 @@ static func get_float(section: String, key: String, d: float) -> float:
+ 		return d
+ 	if _cfg == null:
+ 		_cfg = ConfigFile.new()
+-		_cfg.load(path)
++		load("res://fps/v70/savehard/savehard.gd").load_cfg(_cfg, path)   # N10 SAVEHARD (savehard_v70): the .tmp when the file is missing / torn (off: plain load)
+ 	return float(_cfg.get_value(section, key, d))
+ 
+ 
+@@ -92,9 +92,9 @@ static func set_float(section: String, key: String, v: float) -> void:
+ 	if not _live():
+ 		return
+ 	_cfg = ConfigFile.new()   # re-read before writing (see set_bool)
+-	_cfg.load(path)
++	load("res://fps/v70/savehard/savehard.gd").load_cfg(_cfg, path)   # N10 SAVEHARD (savehard_v70): .tmp fallback (off: plain load)
+ 	_cfg.set_value(section, key, v)
+-	load("res://fps/systems/safe_cfg.gd").save(_cfg, path)   # crash fixes 1.2: tmp file + rename
++	load("res://fps/v70/savehard/savehard.gd").check(load("res://fps/systems/safe_cfg.gd").save(_cfg, path), path)   # crash fixes 1.2: tmp file + rename; N10 SAVEHARD: return code logged
+ 
+ 
+ ## Gauges: forget this process's toggles and the cached file.
+diff --git a/data/v70/savehard.json b/data/v70/savehard.json
+new file mode 100644
+index 00000000..f743c607
+--- /dev/null
++++ b/data/v70/savehard.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "N10 SAVEHARD (savehard_v70, Claude2 cloud, 15 Dec 2026; F85). Settings survive a crash and a bad edit: a missing/unreadable settings .cfg loads from its .tmp; loaded values are type-checked; volume sliders save 0.5 s after the last move (flushed on close); writers log return codes; the survival hit-box cache and the navbake .bin are written tmp + rename; cfg11 always uses safe_cfg. Reader fps/v70/savehard/savehard.gd. DEFAULT ON. PLAY_SAFE: set REACH_SAVEHARD_V70=off. Gauge tests/v70savehard/g_savehard.gd (red: -- off). Fiction: a video game.",
++ "flags": {
++  "savehard_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index 2c73ff19..ce9bb07f 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9949,6 +9949,25 @@
+     "tools/friend/make_friend_build.py",
+     "tools/v70/verstamp/verstamp_gate.py"
+    ]
++  },
++  "savehard_v70": {
++   "owner": "Claude2 (N2 N10 / refill 25 O1, 15 Dec)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70savehard/g_savehard.gd",
++   "red": "tests/v70savehard/g_savehard.gd:9 | ## Red (-- off): TMP, REAL, TYPE, DEBOUNCE (50 writes), SAFEW (torn file) and ERRLOG FAIL. Verdict: \"SAVEHARD PASS|FAIL bad=<n>\".",
++   "expires": 73,
++   "files": [
++    "data/v70/savehard.json",
++    "fps/v70/savehard/savehard.gd",
++    "fps/systems/demo.gd",
++    "client/hud/settings.gd",
++    "fps/v70/settingsmerge/settingsmerge.gd",
++    "fps/v70/heldtoken/heldtoken.gd",
++    "fps/v67/survival/ship_pilot.gd",
++    "fps/v67/navbake/navbake.gd",
++    "fps/v70/crv/cfg11.gd"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/systems/demo.gd b/fps/systems/demo.gd
+index ff69c7af..8f6ea299 100644
+--- a/fps/systems/demo.gd
++++ b/fps/systems/demo.gd
+@@ -581,6 +581,8 @@ func apply_input(event: InputEvent) -> void:
+ 					possession.seat.request_pitch(dy)
+ 
+ func _notification(what: int) -> void:
++	if (what==NOTIFICATION_WM_CLOSE_REQUEST or what==NOTIFICATION_EXIT_TREE) and load("res://fps/v70/savehard/savehard.gd").pending("fps_settings"):   # N10 SAVEHARD: a slider save still waiting is written now
++		save_settings()
+ 	if what==NOTIFICATION_WM_CLOSE_REQUEST and not closing and not merged:
+ 		close_demo.call_deferred()
+ 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT and player != null and not qa_mode:
+@@ -708,21 +710,22 @@ func set_volume(bus: String, value: float) -> void:
+ 	var index := AudioServer.get_bus_index(bus)
+ 	if index>=0:
+ 		AudioServer.set_bus_volume_db(index,linear_to_db(maxf(0.0001,value)))
+-	save_settings()
++	load("res://fps/v70/savehard/savehard.gd").request(self, "fps_settings", save_settings)   # N10 SAVEHARD: one save 0.5 s after the last slider move (off: a save per move)
+ 
+ func load_settings() -> void:
+ 	var c := ConfigFile.new()
+-	if c.load(preload("res://fps/v59/screens/loader.gd").user_path("fps_settings.cfg"))==OK:
+-		sensitivity = c.get_value("controls","sensitivity",sensitivity)
+-		invert = c.get_value("controls","invert",invert)
+-		invert_air_v66 = c.get_value("controls","invert_air_v66",invert_air_v66)   # V66 BFFLIGHT
++	var sh = load("res://fps/v70/savehard/savehard.gd")   # N10 SAVEHARD (savehard_v70): .tmp fallback + typed values (off: plain load, values as they came)
++	if sh.load_cfg(c, preload("res://fps/v59/screens/loader.gd").user_path("fps_settings.cfg"))==OK:
++		sensitivity = sh.num(c.get_value("controls","sensitivity",sensitivity), sensitivity, 0.00005, 0.05)
++		invert = sh.flag(c.get_value("controls","invert",invert), invert)
++		invert_air_v66 = sh.flag(c.get_value("controls","invert_air_v66",invert_air_v66), invert_air_v66)   # V66 BFFLIGHT
+ 		load("res://fps/v66/heli2/heli2.gd").load_from(c)   # V66 HELI2 (#87): the old-scheme option
+ 		load("res://fps/v66/yawmouse/yawmouse.gd").load_from(c)   # V66 YAWMOUSE (#80): load
+ 		motion_setting = clampi(int(c.get_value("controls","motion",motion_setting)), 0, 2)   # crash fixes 1.2: clamped; the heli2 line above was loaded twice
+-		fx_quality = c.get_value("effects","detail",fx_quality)
++		fx_quality = sh.choice(c.get_value("effects","detail",fx_quality), fx_quality, 0, 3)
+ 		var v_in = c.get_value("audio","volumes",volumes)
+ 		if v_in is Dictionary:
+-			volumes = v_in
++			volumes = sh.volumes(v_in, volumes)
+ 
+ func save_settings() -> void:
+ 	var c: ConfigFile = load("res://fps/v70/settingsmerge/settingsmerge.gd").base(preload("res://fps/v59/screens/loader.gd").user_path("fps_settings.cfg"))   # V70 SETTINGSMERGE: keep the file's other sections (off: a new, empty file)
+@@ -735,7 +738,8 @@ func save_settings() -> void:
+ 	c.set_value("controls","motion",clampi(int(motion_setting), 0, 2))   # crash fixes 1.2 (the heli2 line above was saved twice)
+ 	c.set_value("effects","detail",fx_quality)
+ 	c.set_value("audio","volumes",volumes)
+-	load("res://fps/systems/safe_cfg.gd").save(c, preload("res://fps/v59/screens/loader.gd").user_path("fps_settings.cfg"))   # crash fixes 1.2: tmp + rename
++	load("res://fps/v70/savehard/savehard.gd").clear("fps_settings")   # N10 SAVEHARD: this save covers a waiting slider save
++	load("res://fps/v70/savehard/savehard.gd").check(load("res://fps/systems/safe_cfg.gd").save(c, preload("res://fps/v59/screens/loader.gd").user_path("fps_settings.cfg")), "fps_settings.cfg")   # crash fixes 1.2: tmp + rename; N10 SAVEHARD: the return code is logged
+ 
+ 
+ # V59 ESCMENU BEGIN (escmenu_v59): R23 has no menu of its own any more (its pause panel never shows). It tells the one Esc menu what it needs.
+diff --git a/fps/v67/navbake/navbake.gd b/fps/v67/navbake/navbake.gd
+index aeba7879..0a31f67c 100644
+--- a/fps/v67/navbake/navbake.gd
++++ b/fps/v67/navbake/navbake.gd
+@@ -103,12 +103,10 @@ static func save(d: Node, tactics: RefCounted) -> void:
+ 		cells.append((p.cell as Vector2i).y)
+ 		cb.append_array(p.c)
+ 		sb.append_array(p.s)
+-	var f := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
+-	if f == null:
+-		print("NAVBAKE_V67 could not write %s (error %d)" % [path, FileAccess.get_open_error()])
++	var werr: Error = load("res://fps/v70/savehard/savehard.gd").write_var_zstd(path, {"ver": VER, "key": _key_cache, "n": pts.size(), "cells": cells, "c": cb, "s": sb})   # N10 SAVEHARD (savehard_v70): tmp + rename (off: the old in-place write)
++	if werr != OK:
++		print("NAVBAKE_V67 could not write %s (error %d)" % [path, werr])
+ 		return
+-	f.store_var({"ver": VER, "key": _key_cache, "n": pts.size(), "cells": cells, "c": cb, "s": sb})
+-	f.close()
+ 	print("NAVBAKE_V67 saved %d points to %s (copy it to %s to ship it)" % [pts.size(), ProjectSettings.globalize_path(path), RES_DIR])
+ 	_key_cache = ""
+ 
+diff --git a/fps/v67/survival/ship_pilot.gd b/fps/v67/survival/ship_pilot.gd
+index f9c1448b..7b71febd 100644
+--- a/fps/v67/survival/ship_pilot.gd
++++ b/fps/v67/survival/ship_pilot.gd
+@@ -147,10 +147,7 @@ static func prepare(sv: Node, sh: Dictionary) -> Dictionary:
+ 					var q := box.position + Vector3(box.size.x * ix, box.size.y * iy, box.size.z * iz)
+ 					pl2.append([q.x, q.y, q.z])
+ 		parts.append(pl2)
+-	var f2 := FileAccess.open(COL_PATH, FileAccess.WRITE)
+-	if f2 != null:
+-		f2.store_string(JSON.stringify({"_doc": "J-126 survival_v67: the dropship's hit boxes, made at run start from the model's own box (data/v67/survival_waves.json hit_boxes_f). Fiction: a video game.", "gear": [], "gearTops": [], "parts": parts}))
+-		f2.close()
++	load("res://fps/v70/savehard/savehard.gd").write_text(COL_PATH, JSON.stringify({"_doc": "J-126 survival_v67: the dropship's hit boxes, made at run start from the model's own box (data/v67/survival_waves.json hit_boxes_f). Fiction: a video game.", "gear": [], "gearTops": [], "parts": parts}))   # N10 SAVEHARD (savehard_v70): tmp + rename (off: the old in-place write)
+ 	row["collisionData"] = COL_PATH
+ 	sv.say("SURVIVAL: %s hull %s, box %s (after the turn), %d hit boxes, unload %s" % [String(sh.get("display", "Spirit")), glb.get_file(), str(box), parts.size(), String(sh.get("unload", "clamshell"))])
+ 	return {"row": row, "box": box, "turn_deg": turn}
+diff --git a/fps/v70/crv/cfg11.gd b/fps/v70/crv/cfg11.gd
+index fa6b194f..d3e3eecb 100644
+--- a/fps/v70/crv/cfg11.gd
++++ b/fps/v70/crv/cfg11.gd
+@@ -12,6 +12,6 @@ extends RefCounted
+ 
+ 
+ static func save(c: ConfigFile, path: String) -> Error:
+-	if load("res://fps/v70/crv/crv.gd").on("crv11_safecfg"):
++	if load("res://fps/v70/crv/crv.gd").on("crv11_safecfg") or load("res://fps/v70/savehard/savehard.gd").on():   # N10 SAVEHARD: always safe_cfg
+ 		return load("res://fps/systems/safe_cfg.gd").save(c, path)
+ 	return c.save(path)
+diff --git a/fps/v70/heldtoken/heldtoken.gd b/fps/v70/heldtoken/heldtoken.gd
+index e92a6330..02f9fd15 100644
+--- a/fps/v70/heldtoken/heldtoken.gd
++++ b/fps/v70/heldtoken/heldtoken.gd
+@@ -41,7 +41,7 @@ static func my_token() -> String:
+ 			_tok = t
+ 			return _tok
+ 	_tok = Crypto.new().generate_random_bytes(8).hex_encode()
+-	load("res://fps/systems/safe_cfg.gd").save_text(_tok, TOKEN_FILE)   # CRV04 C2 (heldatomic_v70): tmp + rename (off: the old in-place write)
++	load("res://fps/v70/savehard/savehard.gd").check(load("res://fps/systems/safe_cfg.gd").save_text(_tok, TOKEN_FILE), TOKEN_FILE)   # N10 SAVEHARD: return code logged; CRV04 C2 (heldatomic_v70): tmp + rename (off: the old in-place write)
+ 	return _tok
+ 
+ 
+diff --git a/fps/v70/savehard/savehard.gd b/fps/v70/savehard/savehard.gd
+new file mode 100644
+index 00000000..582ae9f0
+--- /dev/null
++++ b/fps/v70/savehard/savehard.gd
+@@ -0,0 +1,191 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: N10 SAVEHARD (savehard_v70, Claude2 cloud, 15 Dec 2026; F85 Astra/Gemini/C2). Fiction: a video game.
++# switch: savehard_v70 = ON (data/v70/savehard.json)
++# test: tests/v70savehard
++# PLAY_SAFE: REACH_SAVEHARD_V70=off
++# job: -
++## N10 SAVEHARD (savehard_v70, Claude2 cloud, 15 Dec 2026; F85 Astra/Gemini/C2). Fiction: a video game.
++## Settings files survive a crash and a bad edit:
++##   - a settings .cfg whose main file is missing or unreadable is loaded from its "<path>.tmp" (safe_cfg writes the tmp, then renames; Godot's
++##     Windows rename removes the target first, so a kill in that window leaves only the .tmp) - demo.load_settings, client/hud/settings.gd,
++##     settingsmerge.base;
++##   - loaded values are type-checked (a garbage "sensitivity" keeps the default instead of becoming a String the mouse code multiplies);
++##   - the volume sliders save once, 0.5 s after the last move (was: one full file rewrite per slider step), flushed on close;
++##   - writers log their return codes (heldtoken token, client settings, cfg11) and count failures;
++##   - the survival dropship hit-box cache and the navbake .bin are written tmp + rename; cfg11 always goes through safe_cfg.
++## OFF = exactly the old reads and writes. Default ON in data/v70/savehard.json; env REACH_SAVEHARD_V70=on|off wins (PLAY_SAFE: off).
++## Gauge tests/v70savehard/g_savehard.gd (red: -- off).
++extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
++
++const PATH := "res://data/v70/savehard.json"
++const DEBOUNCE_S := 0.5
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var recovered := 0   ## telemetry: files loaded from their .tmp
++static var write_errors := 0   ## telemetry: writes that returned an error
++static var test_crash_half := false   ## gauges: the next safe write stops half-way through its .tmp
++static var _gen := {}
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("savehard_v70", PATH, false, false, "REACH_SAVEHARD_V70") else 0
++	return _v == 1
++
++
++## ConfigFile.load with the .tmp fallback (on). Returns the load's Error (OK when the .tmp was used).
++static func load_cfg(c: ConfigFile, path: String) -> Error:
++	var err := c.load(path)
++	if err == OK or not on():
++		return err
++	var tmp := path + ".tmp"
++	if not FileAccess.file_exists(tmp):
++		return err
++	var t := ConfigFile.new()
++	if t.load(tmp) != OK:
++		return err
++	c.clear()
++	if c.parse(t.encode_to_text()) != OK:
++		return err
++	recovered += 1
++	print("SAVEHARD_V70 %s was missing or unreadable (error %d); loaded its .tmp from the last save" % [path, err])
++	return OK
++
++
++## A loaded number: `v` if it is a number (clamped), else `d` (on). Off: `v` as it came.
++static func num(v, d: float, lo: float, hi: float):
++	if not on():
++		return v
++	if v is float or v is int:
++		return clampf(float(v), lo, hi)
++	return d
++
++
++## A loaded bool: `v` if it is a bool, else `d` (on). Off: `v` as it came.
++static func flag(v, d: bool):
++	if not on():
++		return v
++	return v if v is bool else d
++
++
++## A loaded int choice: `v` clamped if it is a number, else `d` (on). Off: `v` as it came.
++static func choice(v, d: int, lo: int, hi: int):
++	if not on():
++		return v
++	if v is float or v is int:
++		return clampi(int(v), lo, hi)
++	return d
++
++
++## Loaded volumes: only String -> number entries, clamped to 0..1 (on); a wrong type keeps `d`. Off: `v` if it is a Dictionary.
++static func volumes(v, d: Dictionary) -> Dictionary:
++	if not (v is Dictionary):
++		return d
++	if not on():
++		return v
++	var out := d.duplicate()
++	for k in v:
++		if k is String and (v[k] is float or v[k] is int):
++			out[k] = clampf(float(v[k]), 0.0, 1.0)
++	return out
++
++
++## Log a writer's return code (on: a warning + the counter). Returns `err` unchanged.
++static func check(err: Error, what: String) -> Error:
++	if err != OK and on():
++		write_errors += 1
++		push_warning("SAVEHARD_V70 could not write %s (error %d); the old file is kept" % [what, err])
++	return err
++
++
++## Run `save` once, DEBOUNCE_S after the last request for `key` (on); off: at once. `owner` must be in the tree for the timer.
++static func request(owner: Node, key: String, save: Callable) -> void:
++	if not on() or owner == null or not owner.is_inside_tree():
++		save.call()
++		return
++	var g := int(_gen.get(key, 0)) + 1
++	_gen[key] = g
++	owner.get_tree().create_timer(DEBOUNCE_S, true).timeout.connect(func() -> void:
++		if int(_gen.get(key, 0)) == g:
++			_gen.erase(key)
++			save.call())
++
++
++## A request still waiting for its timer (the owner flushes it on close).
++static func pending(key: String) -> bool:
++	return _gen.has(key)
++
++
++## Forget a waiting request (the owner is saving now).
++static func clear(key: String) -> void:
++	_gen.erase(key)
++
++
++## Write text through tmp + rename (on); off: the old in-place write.
++static func write_text(path: String, text: String) -> Error:
++	if not on():
++		var f := FileAccess.open(path, FileAccess.WRITE)
++		if f == null:
++			return FileAccess.get_open_error()
++		if test_crash_half:
++			test_crash_half = false
++			f.store_string(text.substr(0, int(text.length() / 2.0)))
++			f.close()
++			return ERR_BUSY
++		f.store_string(text)
++		f.close()
++		return OK
++	return check(_swap(path, func(p: String) -> Error:
++		var f := FileAccess.open(p, FileAccess.WRITE)
++		if f == null:
++			return FileAccess.get_open_error()
++		if test_crash_half:
++			test_crash_half = false
++			f.store_string(text.substr(0, int(text.length() / 2.0)))
++			f.close()
++			return ERR_BUSY
++		f.store_string(text)
++		f.close()
++		return OK), path)
++
++
++## store_var into a zstd-compressed file through tmp + rename (on); off: the old in-place compressed write.
++static func write_var_zstd(path: String, value) -> Error:
++	if not on():
++		var f := FileAccess.open_compressed(path, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
++		if f == null:
++			return FileAccess.get_open_error()
++		f.store_var(value)
++		f.close()
++		return OK
++	return check(_swap(path, func(p: String) -> Error:
++		var f := FileAccess.open_compressed(p, FileAccess.WRITE, FileAccess.COMPRESSION_ZSTD)
++		if f == null:
++			return FileAccess.get_open_error()
++		f.store_var(value)
++		f.close()
++		return OK), path)
++
++
++static func _swap(path: String, write_to: Callable) -> Error:
++	var tmp := path + ".tmp"
++	var err: Error = write_to.call(tmp)
++	if err != OK:
++		return err
++	var abs_tmp := ProjectSettings.globalize_path(tmp)
++	if DirAccess.rename_absolute(abs_tmp, ProjectSettings.globalize_path(path)) == OK:
++		return OK
++	if not FileAccess.file_exists(path):
++		return write_to.call(path)
++	return ERR_CANT_CREATE
++
++
++static func reset() -> void:
++	_v = -1
++	recovered = 0
++	write_errors = 0
++	test_crash_half = false
++	_gen.clear()
+diff --git a/fps/v70/settingsmerge/settingsmerge.gd b/fps/v70/settingsmerge/settingsmerge.gd
+index bbab8c44..7571161d 100644
+--- a/fps/v70/settingsmerge/settingsmerge.gd
++++ b/fps/v70/settingsmerge/settingsmerge.gd
+@@ -27,5 +27,5 @@ static func on() -> bool:
+ static func base(path: String) -> ConfigFile:
+ 	var c := ConfigFile.new()
+ 	if on() and FileAccess.file_exists(path):
+-		c.load(path)   # a damaged file loads as empty: the save then writes our keys, as before
++		load("res://fps/v70/savehard/savehard.gd").load_cfg(c, path)   # N10 SAVEHARD (savehard_v70): a torn file falls back to its .tmp (off: plain load). A damaged file loads as empty: the save then writes our keys, as before
+ 	return c
+diff --git a/tests/v70savehard/g_savehard.gd b/tests/v70savehard/g_savehard.gd
+new file mode 100644
+index 00000000..6c95f184
+--- /dev/null
++++ b/tests/v70savehard/g_savehard.gd
+@@ -0,0 +1,93 @@
++extends SceneTree
++## N10 SAVEHARD gauge (savehard_v70, F85). Fiction: a video game. Run: godot --headless --path . -s res://tests/v70savehard/g_savehard.gd [-- off]
++## TMP      only "<file>.tmp" is on disk (the crash window of safe_cfg's tmp + rename): load_cfg loads it.
++## REAL     the real client settings reader (client/hud/settings.gd, path pointed at a scratch file) reads a value from the .tmp.
++## TYPE     a garbage "sensitivity" ("abc") keeps the default; a volumes entry that is not a number keeps the default; numbers are clamped.
++## DEBOUNCE 50 slider moves (requests one frame apart) write the file once, 0.5 s after the last move.
++## SAFEW    a write killed half-way leaves the old file whole (write_text: tmp + rename).
++## ERRLOG   a failed write is counted and logged.
++## Red (-- off): TMP, REAL, TYPE, DEBOUNCE (50 writes), SAFEW (torn file) and ERRLOG FAIL. Verdict: "SAVEHARD PASS|FAIL bad=<n>".
++const SH := preload("res://fps/v70/savehard/savehard.gd")
++const DIR := "user://_v70savehard_gauge"
++var bad := 0
++var writes := 0
++
++
++func _row(name: String, ok: bool, msg: String) -> void:
++	print("SAVEHARD %-8s %s  %s" % [name, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		bad += 1
++
++
++func _initialize() -> void:
++	SH.reset()
++	SH.override = 0 if "off" in OS.get_cmdline_user_args() else 1
++	DirAccess.make_dir_recursive_absolute(DIR)
++	_run.call_deferred()
++
++
++func _fresh(p: String) -> void:
++	for q in [p, p + ".tmp"]:
++		if FileAccess.file_exists(q):
++			DirAccess.remove_absolute(ProjectSettings.globalize_path(q))
++
++
++func _run() -> void:
++	# TMP
++	var p := DIR + "/fps_settings.cfg"
++	_fresh(p)
++	var t := ConfigFile.new()
++	t.set_value("controls", "sensitivity", 0.003)
++	t.save(p + ".tmp")
++	var c := ConfigFile.new()
++	var err := SH.load_cfg(c, p)
++	_row("TMP", err == OK and is_equal_approx(float(c.get_value("controls", "sensitivity", 0.0)), 0.003), "only the .tmp on disk: load %d, sensitivity %s" % [err, str(c.get_value("controls", "sensitivity", "-"))])
++	# REAL: client/hud/settings.gd
++	var S = load("res://client/hud/settings.gd")
++	var sp := DIR + "/settings.cfg"
++	_fresh(sp)
++	var t2 := ConfigFile.new()
++	t2.set_value("ui", "gauge_v70", 7.5)
++	t2.save(sp + ".tmp")
++	var old_path: String = S.path
++	S.path = sp
++	S.force_live = true
++	S.reset()
++	var got := float(S.get_float("ui", "gauge_v70", 1.0))
++	S.path = old_path
++	S.force_live = false
++	S.reset()
++	_row("REAL", is_equal_approx(got, 7.5), "client settings get_float from the .tmp: %s" % got)
++	# TYPE
++	var s1 = SH.num("abc", 0.002, 0.00005, 0.05)
++	var s2 = SH.num(0.9, 0.002, 0.00005, 0.05)
++	var v: Dictionary = SH.volumes({"Master": "loud", "Effects": 3.0}, {"Master": 0.8, "Effects": 0.65})
++	_row("TYPE", typeof(s1) == TYPE_FLOAT and is_equal_approx(float(s1), 0.002) and is_equal_approx(float(s2), 0.05) and is_equal_approx(float(v["Master"]), 0.8) and is_equal_approx(float(v["Effects"]), 1.0),
++		"sensitivity 'abc' -> %s, 0.9 -> %s, volumes %s" % [str(s1), str(s2), str(v)])
++	# DEBOUNCE
++	var owner := Node.new()
++	root.add_child(owner)
++	for i in 50:
++		SH.request(owner, "gauge", func() -> void: writes += 1)
++		await process_frame
++	var t0 := Time.get_ticks_msec()
++	while Time.get_ticks_msec() - t0 < 800:
++		await process_frame
++	_row("DEBOUNCE", writes == 1, "50 slider moves -> %d writes" % writes)
++	owner.queue_free()
++	# SAFEW
++	var wp := DIR + "/cache.json"
++	_fresh(wp)
++	var f := FileAccess.open(wp, FileAccess.WRITE)
++	f.store_string("{\"old\": \"whole file\"}")
++	f.close()
++	SH.test_crash_half = true
++	SH.write_text(wp, "{\"new\": \"a much longer replacement that the kill cuts in half\"}")
++	var after := FileAccess.get_file_as_string(wp)
++	_row("SAFEW", after == "{\"old\": \"whole file\"}", "after a kill mid-write the file reads '%s'" % after)
++	# ERRLOG
++	var e0: int = SH.write_errors
++	SH.check(ERR_CANT_CREATE, "gauge file")
++	_row("ERRLOG", SH.write_errors == e0 + 1, "a failed write counted: %d -> %d" % [e0, SH.write_errors])
++	print("SAVEHARD %s bad=%d" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)

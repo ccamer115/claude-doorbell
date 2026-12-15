@@ -1,0 +1,422 @@
+diff --git a/data/v70/fxbuf.json b/data/v70/fxbuf.json
+new file mode 100644
+index 00000000..796081aa
+--- /dev/null
++++ b/data/v70/fxbuf.json
+@@ -0,0 +1,6 @@
++{
++ "_comment": "N33 FXBUF (fxbuf_v70, Claude2 cloud, 15 Dec 2026; F37). effects.render_frame uploads one buffer per particle batch per frame instead of two RenderingServer calls per particle. Same transforms, colours and counts. Reader fps/v70/fxbuf/fxbuf.gd. DEFAULT ON. PLAY_SAFE: set REACH_FXBUF_V70=off. Gauge tests/v70fxbuf/g_fxbuf.gd (red: -- off). Fiction: a video game.",
++ "flags": {
++  "fxbuf_v70": true
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index ce9bb07f..759f76d1 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9968,6 +9968,20 @@
+     "fps/v67/navbake/navbake.gd",
+     "fps/v70/crv/cfg11.gd"
+    ]
++  },
++  "fxbuf_v70": {
++   "owner": "Claude2 (N2 N33 / refill 25 O4, 15 Dec)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70fxbuf/g_fxbuf.gd",
++   "red": "tests/v70fxbuf/g_fxbuf.gd:10 | ## Red (-- off): both frames use the old calls: CALLS FAIL (0 uploads); DISK FAIL (41 asks). Verdict: \"FXBUF PASS|FAIL bad=<n>\".",
++   "expires": 73,
++   "files": [
++    "data/v70/fxbuf.json",
++    "fps/v70/fxbuf/fxbuf.gd",
++    "fps/systems/effects.gd",
++    "fps/v58/b8rest_v58.gd"
++   ]
+   }
+  },
+  "controls": {
+diff --git a/fps/systems/effects.gd b/fps/systems/effects.gd
+index ff44d529..d98be104 100644
+--- a/fps/systems/effects.gd
++++ b/fps/systems/effects.gd
+@@ -4,6 +4,7 @@ extends Node3D
+ const MAX_PARTICLES := 1100
+ const MAX_MARKS := 28
+ const MAX_LIGHTS := 8
++const FxBufV70 := preload("res://fps/v70/fxbuf/fxbuf.gd")   # N33 FXBUF (fxbuf_v70)
+ const BATCH_CAP := 1100
+ const V58 := preload("res://fps/v58/loader.gd")   # V58 WORLD
+ const WfxImpact := preload("res://fps/v64/wfx/impact3d.gd")   # V64 WFX (impact3d_v64): 3D puffs, soft cards, projected decals
+@@ -473,9 +474,11 @@ func active_lights() -> int:
+ 	return count
+ 
+ var _warm_left := 4   # V57_2 HANGAR B3: frames left of the batch warm-up
++var _fxbuf70 := {}   # N33 FXBUF (fxbuf_v70): batch id -> its instance buffer
+ func render_frame() -> void:
+ 	var camera: Camera3D = game.get_viewport().get_camera_3d()
+ 	if camera==null:return
++	var fb70: bool = FxBufV70.on()   # N33 FXBUF (fxbuf_v70): one buffer upload per batch (off: two RS calls per particle)
+ 	var counts := {}
+ 	for id in batches:counts[id]=0
+ 	for item in particles:
+@@ -498,8 +501,11 @@ func render_frame() -> void:
+ 		if id=="smoke":fade*=smoothstep(0,0.12,u)
+ 		tint.a*=fade
+ 		var mm: MultiMesh = batches[id].multimesh
+-		mm.set_instance_transform(index,Transform3D(basis,p))
+-		mm.set_instance_color(index,tint)
++		if fb70:
++			FxBufV70.put(FxBufV70.buf_for(_fxbuf70,id,mm.instance_count),index,Transform3D(basis,p),tint)   # N33 FXBUF
++		else:
++			mm.set_instance_transform(index,Transform3D(basis,p))
++			mm.set_instance_color(index,tint)
+ 		counts[id]=index+1
+ 	if _warm_left>0 and load("res://fps/merge02/hangar_v572.gd").on("fxwarm_v572"):
+ 		# V57_2 HANGAR B3 (fxwarm_v572): the first time a batch draws, the renderer builds its shader (100-500 ms in the Compatibility renderer): that landed in the middle of the first
+@@ -508,9 +514,14 @@ func render_frame() -> void:
+ 		for id in batches:
+ 			if counts[id]==0:
+ 				var wmm: MultiMesh = batches[id].multimesh
+-				wmm.set_instance_transform(0,Transform3D(camera.global_basis.scaled(Vector3(0.002,0.002,0.002)),camera.global_position-camera.global_basis.z*2.0))
+-				wmm.set_instance_color(0,Color(1,1,1,0.02))
++				if fb70:
++					FxBufV70.put(FxBufV70.buf_for(_fxbuf70,id,wmm.instance_count),0,Transform3D(camera.global_basis.scaled(Vector3(0.002,0.002,0.002)),camera.global_position-camera.global_basis.z*2.0),Color(1,1,1,0.02))   # N33 FXBUF
++				else:
++					wmm.set_instance_transform(0,Transform3D(camera.global_basis.scaled(Vector3(0.002,0.002,0.002)),camera.global_position-camera.global_basis.z*2.0))
++					wmm.set_instance_color(0,Color(1,1,1,0.02))
+ 				counts[id]=1
++	if fb70:
++		for id in batches:FxBufV70.upload(batches[id].multimesh,FxBufV70.buf_for(_fxbuf70,id,batches[id].multimesh.instance_count),counts[id])   # N33 FXBUF: one upload per drawn batch
+ 	for id in batches:batches[id].multimesh.visible_instance_count=counts[id]
+ 	if unflat or j50_fence:   # J-50 FENCE
+ 		_unflat_render()
+diff --git a/fps/v58/b8rest_v58.gd b/fps/v58/b8rest_v58.gd
+index 9fc3954d..507f17c0 100644
+--- a/fps/v58/b8rest_v58.gd
++++ b/fps/v58/b8rest_v58.gd
+@@ -11,6 +11,7 @@
+ extends Node
+ const GrowCapV70 := preload("res://fps/v70/growcap/growcap.gd")   # V70 GROWCAP (growcap_v70, T2 unbounded-growth caps)
+ const LongRunV70 := preload("res://fps/v70/longrun/longrun.gd")   # V70 LONGRUN (longrun_v70, CRV05-Gemini #9): NPC carriers parked and reused
++const FxBufV70 := preload("res://fps/v70/fxbuf/fxbuf.gd")   # N33 FXBUF (fxbuf_v70): manifest answers cached, live counts kept
+ 
+ const V58 := preload("res://fps/v58/loader.gd")
+ const BASE := "res://assets/candidates/astra/n07_b8"
+@@ -24,6 +25,8 @@ var last_muzzle: Dictionary = {}               ## shooter id -> clock of its las
+ var counters := {"npc_muzzle": 0, "npc_tracer": 0, "npc_bolt": 0, "npc_impact": 0, "blast": 0, "stuck": 0, "casing": 0, "hangar": 0, "refused": 0}
+ var last_id := {}                               ## kind -> last carrier id (the gauge reads it)
+ var _clock := 0.0
++var _has70 := {}                                ## N33 FXBUF: carrier id -> manifest on disk (asked once per id)
++var _n70 := {}                                  ## N33 FXBUF: kind -> carriers in `live` (kept on every append / remove)
+ 
+ 
+ static func get_for(g: Node) -> Node:
+@@ -55,7 +58,7 @@ func _cfg() -> Dictionary:
+ 
+ 
+ func _make(id: String, lod: int = 0) -> Node3D:
+-	if binder == null or id == "" or not FileAccess.file_exists(BASE + "/" + id + "/I1/manifest.json"):
++	if binder == null or id == "" or not _has_manifest(id):
+ 		counters["refused"] += 1
+ 		return null
+ 	return binder.make(BASE, id, lod)
+@@ -98,7 +101,32 @@ func _life_of(m: Node3D, fallback: float) -> float:
+ 	return fallback
+ 
+ 
++## N33 FXBUF (fxbuf_v70): the manifest check asks the disk once per carrier id (off: every carrier, as before).
++func _has_manifest(id: String) -> bool:
++	if not FxBufV70.on():
++		FxBufV70.disk_asks += 1
++		return FileAccess.file_exists(BASE + "/" + id + "/I1/manifest.json")
++	if not _has70.has(id):
++		FxBufV70.disk_asks += 1
++		_has70[id] = FileAccess.file_exists(BASE + "/" + id + "/I1/manifest.json")
++	return _has70[id]
++
++
++## N33 FXBUF: `live` changes only through these two (the count per kind follows).
++func _live_put(e: Dictionary) -> void:
++	live.append(e)
++	_n70[e["kind"]] = int(_n70.get(e["kind"], 0)) + 1
++
++
++func _live_cut(i: int) -> void:
++	var k: String = live[i]["kind"]
++	live.remove_at(i)
++	_n70[k] = int(_n70.get(k, 0)) - 1
++
++
+ func _live_count(kind: String) -> int:
++	if FxBufV70.on():   # N33 FXBUF: the kept count (off: the scan below)
++		return int(_n70.get(kind, 0))
+ 	var n := 0
+ 	for e in live:
+ 		if e["kind"] == kind:
+@@ -107,7 +135,7 @@ func _live_count(kind: String) -> int:
+ 
+ 
+ func _add(m: Node3D, kind: String, life: float, opts: Dictionary = {}) -> void:
+-	live.append({"node": m, "age": 0.0, "life": life, "kind": kind, "opts": opts})
++	_live_put({"node": m, "age": 0.0, "life": life, "kind": kind, "opts": opts})   # N33 FXBUF (was live.append)
+ 	last_id[kind] = String((m.get_meta("n07_cfg") as Dictionary).get("id", ""))
+ 
+ 
+@@ -170,7 +198,7 @@ func bolt_node(gun: String, heavy: bool) -> Node3D:
+ 	var holder := Node3D.new()
+ 	holder.name = "B8Bolt"
+ 	holder.add_child(m)
+-	live.append({"node": holder, "age": 0.0, "life": 1.0e9, "kind": "npc_bolt", "opts": {"model": m}})
++	_live_put({"node": holder, "age": 0.0, "life": 1.0e9, "kind": "npc_bolt", "opts": {"model": m}})   # N33 FXBUF (was live.append)
+ 	last_id["npc_bolt"] = id
+ 	counters["npc_bolt"] += 1
+ 	return holder
+@@ -245,7 +273,7 @@ func casing(gun_id: String, muzzle: Node3D, carry: Vector3) -> bool:
+ 		return false
+ 	if _live_count("casing") >= int(cfg.get("casing_max", 24)):
+ 		(live[_first_index("casing")]["node"] as Node).queue_free()
+-		live.remove_at(_first_index("casing"))
++		_live_cut(_first_index("casing"))   # N33 FXBUF (was live.remove_at)
+ 	var m := _make(id, 2)
+ 	if m == null:
+ 		return false
+@@ -298,7 +326,7 @@ func _process(dt: float) -> void:
+ 		var e: Dictionary = live[i]
+ 		var n = e["node"]
+ 		if not is_instance_valid(n):
+-			live.remove_at(i)
++			_live_cut(i)   # N33 FXBUF (was live.remove_at)
+ 			continue
+ 		e["age"] = float(e["age"]) + dt
+ 		var kind: String = e["kind"]
+@@ -307,7 +335,7 @@ func _process(dt: float) -> void:
+ 			continue
+ 		if float(e["age"]) >= float(e["life"]):
+ 			_drop(n, kind)   # V70 LONGRUN (off: queue_free)
+-			live.remove_at(i)
++			_live_cut(i)   # N33 FXBUF (was live.remove_at)
+ 			continue
+ 		if kind == "npc_tracer":
+ 			continue
+diff --git a/fps/v70/fxbuf/fxbuf.gd b/fps/v70/fxbuf/fxbuf.gd
+new file mode 100644
+index 00000000..b23fc4ef
+--- /dev/null
++++ b/fps/v70/fxbuf/fxbuf.gd
+@@ -0,0 +1,58 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: N33 FXBUF (fxbuf_v70, Claude2 cloud, 15 Dec 2026; F37 C2/Gemini). Fiction: a video game.
++# switch: fxbuf_v70 = ON (data/v70/fxbuf.json)
++# test: tests/v70fxbuf
++# PLAY_SAFE: REACH_FXBUF_V70=off
++# job: -
++## N33 FXBUF (fxbuf_v70, Claude2 cloud, 15 Dec 2026; F37 C2/Gemini). Fiction: a video game.
++## effects.render_frame drew every particle with two RenderingServer calls (set_instance_transform + set_instance_color): up to 2 x 1,100 calls
++## per batch per frame in a firefight. On: each batch keeps one PackedFloat32Array (16 floats an instance: the 3x4 transform row by row, then
++## the colour) and uploads it with ONE buffer set per batch per frame. Same transforms, same colours, same visible count.
++## Same switch, same finding (F37): b8rest_v58 asked the disk for a carrier's manifest at EVERY carrier made, and counted live carriers of a kind
++## by scanning its whole live list at every bind: on, the manifest answer is kept per carrier id and the count per kind is kept on every append / remove.
++## OFF = the old per-instance calls, the per-carrier file_exists and the scan. Default ON in data/v70/fxbuf.json; env REACH_FXBUF_V70=on|off wins (PLAY_SAFE: off).
++## Gauge tests/v70fxbuf/g_fxbuf.gd (red: -- off).
++extends RefCounted
++const SwReadV70 := preload("res://fps/v70/swread/swread.gd")   # J6 SWREAD (swread_v70): one switch reader
++
++const PATH := "res://data/v70/fxbuf.json"
++const STRIDE := 16
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _v := -1
++static var uploads := 0   ## telemetry: buffer uploads (on) / instance calls (off) this process
++static var disk_asks := 0   ## telemetry: b8rest manifest file_exists calls (on: one per carrier id; off: one per carrier)
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	if _v < 0:   # J6 SWREAD (swread_v70): the one shared reader, same rule (env, then data, else false)
++		_v = 1 if SwReadV70.flag("fxbuf_v70", PATH, false, false, "REACH_FXBUF_V70") else 0
++	return _v == 1
++
++
++## A batch's buffer (instance_count x STRIDE floats), made once per batch.
++static func buf_for(store: Dictionary, id: String, count: int) -> PackedFloat32Array:
++	if not store.has(id):
++		var a := PackedFloat32Array()
++		a.resize(count * STRIDE)
++		store[id] = a
++	return store[id]
++
++
++## Write one instance (Godot's MultiMesh buffer layout for TRANSFORM_3D + colours).
++static func put(a: PackedFloat32Array, i: int, t: Transform3D, c: Color) -> void:
++	var o := i * STRIDE
++	var b := t.basis
++	a[o] = b.x.x; a[o + 1] = b.y.x; a[o + 2] = b.z.x; a[o + 3] = t.origin.x
++	a[o + 4] = b.x.y; a[o + 5] = b.y.y; a[o + 6] = b.z.y; a[o + 7] = t.origin.y
++	a[o + 8] = b.x.z; a[o + 9] = b.y.z; a[o + 10] = b.z.z; a[o + 11] = t.origin.z
++	a[o + 12] = c.r; a[o + 13] = c.g; a[o + 14] = c.b; a[o + 15] = c.a
++
++
++## Upload a batch's buffer once (only when it draws something this frame).
++static func upload(mm: MultiMesh, a: PackedFloat32Array, used: int) -> void:
++	if used <= 0:
++		return
++	RenderingServer.multimesh_set_buffer(mm.get_rid(), a)
++	uploads += 1
+diff --git a/tests/v70fxbuf/g_fxbuf.gd b/tests/v70fxbuf/g_fxbuf.gd
+new file mode 100644
+index 00000000..1b87cd93
+--- /dev/null
++++ b/tests/v70fxbuf/g_fxbuf.gd
+@@ -0,0 +1,139 @@
++extends SceneTree
++## N33 FXBUF gauge (fxbuf_v70, F37). Fiction: a video game. Needs a real renderer (the dummy one keeps no MultiMesh data):
++##   xvfb-run -a godot --rendering-driver opengl3 --path . -s res://tests/v70fxbuf/g_fxbuf.gd [-- off]
++## The game's own effects.gd (stub game + camera, as tests/j50/bench_j50.gd) gets 600 particles over 6 batches, then render_frame runs twice on
++## the same particles: once with the per-instance calls (fxbuf off) and once with the one-buffer upload (on).
++## SAME   every drawn instance's transform and colour match between the two paths (1e-5), and the visible counts match.
++## CALLS  the "on" frame uploads at most one buffer per batch (and makes no per-instance call).
++## DISK   b8rest_v58 makes 40 carriers over 4 ids (+1 id with no manifest): the disk is asked once per id (5), not once per carrier (41); refusals stay the same.
++## LIVE   after 300 random carrier adds / cuts, every kind's kept count equals a scan of `live`, and every capped bind answers the same as with the scan.
++## Red (-- off): both frames use the old calls: CALLS FAIL (0 uploads); DISK FAIL (41 asks). Verdict: "FXBUF PASS|FAIL bad=<n>".
++const FxGame := preload("res://fps/systems/effects.gd")
++const FB := preload("res://fps/v70/fxbuf/fxbuf.gd")
++var bad := 0
++
++
++class StubCombat extends Node:
++	var projectiles: Array = []
++	var last_hit := {}
++	var capitals := {}
++class StubRover extends Node3D:
++	var drift_angle := 0.0
++	var linear_velocity := Vector3.ZERO
++	var contact_count := 0
++class StubGame extends Node3D:
++	var aircraft: Array = []
++	var combat
++	var fx
++	var player = null
++	var rover: Node3D = StubRover.new()
++	var motion_setting := 0
++
++
++func _row(name: String, ok: bool, msg: String) -> void:
++	print("FXBUF %-5s %s  %s" % [name, "PASS" if ok else "FAIL", msg])
++	if not ok:
++		bad += 1
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _snap(fx) -> Dictionary:
++	var out := {}
++	for id in fx.batches:
++		var mm: MultiMesh = fx.batches[id].multimesh
++		var rows := []
++		for i in mm.visible_instance_count:
++			rows.append([mm.get_instance_transform(i), mm.get_instance_color(i)])
++		out[id] = rows
++	return out
++
++
++func _run() -> void:
++	var off := "off" in OS.get_cmdline_user_args()
++	var world := Node3D.new(); root.add_child(world)
++	var cam := Camera3D.new(); world.add_child(cam); cam.current = true
++	cam.look_at_from_position(Vector3(10, 5, 20), Vector3(0, 2, 0))
++	var g := StubGame.new(); world.add_child(g)
++	g.combat = StubCombat.new(); g.add_child(g.combat)
++	var fx = FxGame.new(); g.add_child(fx); g.fx = fx; fx.setup(g); fx._warm_left = 0
++	await process_frame
++	var ids: Array = fx.batches.keys()
++	var rng := RandomNumberGenerator.new(); rng.seed = 70
++	for i in 600:
++		var id: String = ids[i % mini(6, ids.size())]
++		fx.stamp(id, Vector3(rng.randf_range(-20, 20), rng.randf_range(0, 8), rng.randf_range(-20, 20)), rng.randf_range(0.2, 3.0), rng.randf_range(1.0, 4.0),
++			Color(rng.randf(), rng.randf(), rng.randf(), rng.randf_range(0.3, 1.0)), Vector3(rng.randf_range(-1, 1), 0, 0) if i % 3 == 0 else Vector3.ZERO, rng.randf_range(1.0, 2.0), rng.randf_range(-1, 1))
++	for p in fx.particles:
++		p.left = float(p.life) * 0.6
++	FB.override = 0
++	fx.render_frame()
++	await process_frame
++	var a := _snap(fx)
++	FB.override = 0 if off else 1
++	var up0: int = FB.uploads
++	for id in fx.batches:   # wipe the drawn slots so the second frame must write them itself
++		var mm: MultiMesh = fx.batches[id].multimesh
++		for i in mm.visible_instance_count:
++			mm.set_instance_transform(i, Transform3D())
++			mm.set_instance_color(i, Color(0, 0, 0, 0))
++	fx.render_frame()
++	await process_frame
++	var b := _snap(fx)
++	var n := 0
++	var diff := 0
++	for id in a:
++		if (a[id] as Array).size() != (b[id] as Array).size():
++			diff += 1000
++			continue
++		for i in (a[id] as Array).size():
++			n += 1
++			var ta: Transform3D = a[id][i][0]; var tb: Transform3D = b[id][i][0]
++			var ca: Color = a[id][i][1]; var cb: Color = b[id][i][1]
++			if not (ta.origin.is_equal_approx(tb.origin) and ta.basis.x.is_equal_approx(tb.basis.x) and ta.basis.y.is_equal_approx(tb.basis.y) and ta.basis.z.is_equal_approx(tb.basis.z) and ca.is_equal_approx(cb)):
++				diff += 1
++	_row("SAME", n > 0 and diff == 0, "%d drawn instances compared, %d differ" % [n, diff])
++	var ups: int = FB.uploads - up0
++	_row("CALLS", ups > 0 and ups <= fx.batches.size(), "one frame: %d buffer uploads for %d batches (off path: 2 calls per particle)" % [ups, fx.batches.size()])
++	_b8_rows(world)
++	print("FXBUF %s bad=%d" % ["PASS" if bad == 0 else "FAIL", bad])
++	quit(0 if bad == 0 else 1)
++
++
++func _b8_rows(world: Node3D) -> void:
++	var g := Node3D.new(); world.add_child(g)
++	var b8 = (load("res://fps/v58/b8rest_v58.gd") as GDScript).new()
++	g.add_child(b8); b8.game = g; var sb := GDScript.new()   # b8rest's binder is a GDScript with static make()
++	sb.source_code = "extends RefCounted\nstatic func make(_b: String, _i: String, _l: int) -> Node3D:\n\treturn Node3D.new()\n"
++	sb.reload()
++	b8.binder = sb
++	var ids := ["casing_rifle", "casing_shotgun", "casing_sidearm", "carbine_bolt"]
++	var a0: int = FB.disk_asks
++	var made := 0
++	for i in 40:
++		var m: Node3D = b8._make(ids[i % 4], 0)
++		if m != null:
++			made += 1
++			m.free()
++	var none_ok: bool = b8._make("no_such_carrier_v70", 0) == null
++	var asks: int = FB.disk_asks - a0
++	_row("DISK", made == 40 and none_ok and asks == 5, "40 carriers over 4 ids + 1 missing id: %d made, missing refused %s, %d disk asks (one per id = 5)" % [made, none_ok, asks])
++	var rng := RandomNumberGenerator.new(); rng.seed = 33
++	var kinds := ["npc_muzzle", "npc_tracer", "casing", "hangar", "npc_impact"]
++	var badn := 0
++	for i in 300:
++		if b8.live.size() > 0 and rng.randf() < 0.45:
++			b8._live_cut(rng.randi_range(0, b8.live.size() - 1))
++		else:
++			b8._live_put({"node": null, "age": 0.0, "life": 1.0, "kind": kinds[rng.randi_range(0, 4)], "opts": {}})
++		for k in kinds:
++			var n := 0
++			for e in b8.live:
++				if e["kind"] == k:
++					n += 1
++			if b8._live_count(k) != n:
++				badn += 1
++	_row("LIVE", badn == 0, "300 adds / cuts x 5 kinds: %d kept counts differ from a scan of live (%d left live)" % [badn, b8.live.size()])
++	b8.live.clear()
+diff --git a/tools/v70/growscan/baseline.tsv b/tools/v70/growscan/baseline.tsv
+index a5006a47..6ab14385 100644
+--- a/tools/v70/growscan/baseline.tsv
++++ b/tools/v70/growscan/baseline.tsv
+@@ -14,6 +14,8 @@ fps/merge02/tactics.gd	pf2_stats	fixed string keys (a counter/stat record): boun
+ fps/v58/arms_v58.gd	scenes	load cache keyed by scene path: a fixed set of rack/weapon scenes
+ fps/v58/arms_v58.gd	voices	6 players made once in _ready (for i in range(6))
+ fps/v58/b8rest_v58.gd	last_id	keyed by fixed kind names (npc_bolt, blast, stuck, per-kind): a handful of keys
++fps/v58/b8rest_v58.gd	_has70	N33 FXBUF: keyed by carrier id from data/v58 astra2 b8 config (35 manifests on disk): bounded by the data set
++fps/v58/b8rest_v58.gd	_n70	N33 FXBUF: keyed by fixed kind names (npc_muzzle, npc_tracer, npc_bolt, npc_impact, casing, hangar, blast, stuck): a handful of keys
+ fps/v65/vfx2/host.gd	_snd69	sound cache keyed by file path: a fixed set of sounds
+ fps/v65/vfx2/host.gd	tank	FOLLOW-UP (RANKED row 20): one proxy fx per vehicle instance that ever fired a tank shell, kept after the vehicle dies; tens per match, needs a freed-vehicle prune that also frees the proxy nodes (not a pure key prune)
+ fps/v65/vfx2/host.gd	timelines	parse cache keyed by vfx package id: a fixed set of packages

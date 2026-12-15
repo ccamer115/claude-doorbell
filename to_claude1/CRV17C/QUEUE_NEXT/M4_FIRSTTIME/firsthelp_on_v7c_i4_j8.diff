@@ -1,0 +1,615 @@
+diff --git a/data/v70/firsthelp.json b/data/v70/firsthelp.json
+new file mode 100644
+index 00000000..830ad823
+--- /dev/null
++++ b/data/v70/firsthelp.json
+@@ -0,0 +1,12 @@
++{
++ "_comment": "V70 FIRSTHELP (firsthelp_v70, REFILL 23 M4, 15 Dec): cheap first-time-player fixes from the cloud walk (fps/v70/firsthelp/firsthelp.gd). Off (REACH_FIRSTHELP_V70=off) = the old HUD, shop and readout.",
++ "flags": {
++  "firsthelp_v70": true
++ },
++ "values": {
++  "shop_word": "shop",
++  "req_word": "vehicles",
++  "shop_hint": "VEHICLES AND CRAFT: press %s for requisition",
++  "fps_pos": [12, 72]
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index d46ed957..47f78aa6 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9972,6 +9972,27 @@
+     "tests/v70survcapdata/run.sh"
+    ],
+    "note": "The survival cap comes from data only (no code 60 against data 80); a missing/bad key is logged and falls back to 80."
++  },
++  "firsthelp_v70": {
++   "owner": "Claude2 (REFILL 23 M4; cloud thread Add armour and transports to survival waves)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70firsthelp/run.sh",
++   "red": "tests/v70firsthelp/g_firsthelp.gd:7 | (off = firsthelp_v70 off: FH1-FH5 must FAIL)",
++   "expires": 73,
++   "files": [
++    "data/v70/firsthelp.json",
++    "fps/v70/firsthelp/firsthelp.gd",
++    "fps/v67/hudimp/hudimp.gd",
++    "fps/v67/hudimp/hudimp_draw.gd",
++    "fps/ui/hud.gd",
++    "fps/points/shop.gd",
++    "fps/v66/desert/desert_game_node.gd",
++    "tests/v70firsthelp/g_firsthelp.gd",
++    "tests/v70firsthelp/run.sh",
++    "tests/v70m4/walk_m4.gd"
++   ],
++   "note": "First-time-player fixes from the M4 cloud walk: no HUD reticle/weapon panel/health bar over the requisition panel or field shop; [H] controls name B shop + U vehicles and drop Targets N; the field shop names the requisition key; the desfps readout moves below the top-left tag."
+   }
+  },
+  "controls": {
+diff --git a/fps/points/shop.gd b/fps/points/shop.gd
+index 8c722c0b..b6616002 100644
+--- a/fps/points/shop.gd
++++ b/fps/points/shop.gd
+@@ -6,6 +6,8 @@ extends Control
+ const Style := preload("res://client/hud/style.gd")
+ const ThemeV58 := preload("res://fps/ui/hud_theme_v58.gd")
+ const Ledger := preload("res://fps/points/ledger.gd")
++const FirstHelpV70 := preload("res://fps/v70/firsthelp/firsthelp.gd")   # V70 FIRSTHELP (firsthelp_v70, M4): first-time-player fixes; off = the old lines
++
+ 
+ var points: Node = null          ## fps/points/points.gd instance
+ var panel: PanelContainer
+@@ -75,6 +77,13 @@ func _ready() -> void:
+ 	status_label.name = "StatusLabel"
+ 	status_label.add_theme_color_override("font_color", Style.ACCENT)
+ 	box.add_child(status_label)
++	var fh70 := FirstHelpV70.shop_hint()   # V70 FIRSTHELP (firsthelp_v70): where craft come from (off: no line)
++	if fh70 != "":
++		var hl := Label.new()
++		hl.name = "FirstHelpHint"
++		hl.text = fh70
++		hl.add_theme_color_override("font_color", Style.ACCENT)
++		box.add_child(hl)
+ 	close_button = Button.new()
+ 	close_button.name = "shop_close"
+ 	close_button.pressed.connect(_on_close)
+diff --git a/fps/ui/hud.gd b/fps/ui/hud.gd
+index 32c18f69..cede26c7 100644
+--- a/fps/ui/hud.gd
++++ b/fps/ui/hud.gd
+@@ -17,6 +17,7 @@ var tuning_open := false
+ var tuner: PanelContainer
+ const ThemeV58 := preload("res://fps/ui/hud_theme_v58.gd")   # V58 HUDKEYS (hud_theme_v58): the HUD in the game's own theme
+ const FpsV58 := preload("res://fps/v58/loader.gd")
++const FirstHelpV70 := preload("res://fps/v70/firsthelp/firsthelp.gd")   # V70 FIRSTHELP (firsthelp_v70, M4): first-time-player fixes; off = the old lines
+ const HelpKeysV58 := preload("res://fps/v58/helpkeys_v58.gd")   # V58 FIXOWED: the V58 rows of the help box
+ const MergedCfg := preload("res://fps/bridge/merged_cfg.gd")
+ const ScreensV581 := preload("res://fps/v581/screens/loader.gd")   # V58_1 SCREENS (screens_v581)
+@@ -243,6 +244,7 @@ func update() -> void:
+ 		details += " · F1-F4 speed"
+ 	if InputMap.has_action("spot_v64"):   # V64 FEEL2S (spot_v64): the spot key on the one on-foot key line (Rule 8), its live binding
+ 		details += " · %s spot" % HelpKeysV58.key_label("spot_v64")   # V64 FEEL2S
++	details += FirstHelpV70.keys_line(game)   # V70 FIRSTHELP (firsthelp_v70): " · B shop · U vehicles" (off: "")
+ 	if mode == "ROVER" and game.possession.seat != null and game.possession.seat.has_method("hud_line"):
+ 		details = game.possession.seat.hud_line()   # V58 VEHICLES: Mongoose / Ghost read their own speed, seat and guns
+ 	elif mode == "ROVER":
+@@ -278,6 +280,8 @@ func update() -> void:
+ 			details = "NOCLIP · %.0f m/s · Shift ×3 · Wheel speed\nWASD fly · Space/Ctrl vertical · "+KeymapV572.dev_label()+" safe return · Esc named teleports" % game.dev.speed
+ 	elif game.rifle != null:
+ 		details += "\nRIFLE  %02d / %03d   %s   |   Targets %d" % [game.rifle.ammo,game.rifle.reserve,game.rifle.hud_note(),game.rifle.hits]   # V58 SMP2: RELOADING where it always said it, and the other named states of the weapon machine (SWAPPING, THROWING, VENTING)
++		if not FirstHelpV70.show_targets():   # V70 FIRSTHELP (firsthelp_v70): the test range's hit count is not shown in play (off: kept)
++			details = details.trim_suffix("   |   Targets %d" % game.rifle.hits)
+ 	health_bar.value = game.vitals.health
+ 	health_bar.visible = not game.paused and mode=="ON_FOOT"
+ 	hurt_overlay.color.a = game.vitals.hurt_left*0.28 if not game.paused else 0.0
+diff --git a/fps/v66/desert/desert_game_node.gd b/fps/v66/desert/desert_game_node.gd
+index b40c7d85..b41640d5 100644
+--- a/fps/v66/desert/desert_game_node.gd
++++ b/fps/v66/desert/desert_game_node.gd
+@@ -3,6 +3,8 @@ extends Node3D
+ 
+ const RockAllV70 := preload("res://fps/v70/rockall/rockall.gd")   # V70 ROCKALL (MON_3 item 1)
+ const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const FirstHelpV70 := preload("res://fps/v70/firsthelp/firsthelp.gd")   # V70 FIRSTHELP (firsthelp_v70, M4): first-time-player fixes; off = the old lines
++
+ const RimParkV67 := preload("res://fps/v67/desertrim/rimpark.gd")   # V67S4e RIMPARK
+ const SurvPadV67 := preload("res://fps/v67/survpad/survpad.gd")   # V67S4e SURVCLEAR / SURVPAD (Costa 14:06Z)
+ const View := preload("res://fps/v66/desert/terrain_view.gd")
+@@ -813,7 +815,7 @@ func _physics_process(dt: float) -> void:
+ 				cl.layer = 120
+ 				add_child(cl)
+ 				_fps_label = Label.new()
+-				_fps_label.position = Vector2(12, 8)
++				_fps_label.position = FirstHelpV70.fps_pos()   # V70 FIRSTHELP (firsthelp_v70): below the top-left tag (off: 12, 8)
+ 				_fps_label.add_theme_font_size_override("font_size", 16)
+ 				_fps_label.add_theme_color_override("font_color", Color(1, 1, 0.6))
+ 				_fps_label.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+diff --git a/fps/v67/hudimp/hudimp.gd b/fps/v67/hudimp/hudimp.gd
+index 7af1f12c..608f5b45 100644
+--- a/fps/v67/hudimp/hudimp.gd
++++ b/fps/v67/hudimp/hudimp.gd
+@@ -15,6 +15,7 @@
+ ## Put-back (test_old_model PUTBACK row): force_v66() = off, reset() = read the file again. Fiction: a video game.
+ extends RefCounted
+ 
++const FirstHelpV70 := preload("res://fps/v70/firsthelp/firsthelp.gd")   # V70 FIRSTHELP (firsthelp_v70, M4): first-time-player fixes; off = the old lines
+ const SFeel70 := preload("res://fps/v70/stormfeel/stormfeel.gd")   # V70 STORMFEEL (stormfeel_v70): the low-height ALT warning
+ const PATH := "res://data/v67/hud_impeccable.json"
+ 
+@@ -295,6 +296,7 @@ static func state(h) -> Dictionary:
+ 	_h_down = hd
+ 	st.help = _help_open and st.mode != "ads"
+ 	st.help_text = nm(_details)
++	st.menu = FirstHelpV70.menu_open(g)   # V70 FIRSTHELP (firsthelp_v70): requisition / shop open (off: false)
+ 	return st
+ 
+ 
+diff --git a/fps/v67/hudimp/hudimp_draw.gd b/fps/v67/hudimp/hudimp_draw.gd
+index 648391f2..917fa215 100644
+--- a/fps/v67/hudimp/hudimp_draw.gd
++++ b/fps/v67/hudimp/hudimp_draw.gd
+@@ -220,16 +220,19 @@ func paint(canvas: CanvasItem, st: Dictionary) -> void:
+ 			_compass(st)
+ 			_points(st)
+ 			_feed(st)
+-		_bar(st, mode)
++		var menu_v70 := bool(st.get("menu", false))   # V70 FIRSTHELP (firsthelp_v70): a menu is open: no bar, weapon panel or reticle over it (off: false)
++		if not menu_v70:
++			_bar(st, mode)
+ 		_radar(st, mode)
+ 		if mode != "ads":
+ 			_controls(st)
+ 		if mode == "vehicle":
+ 			_vehicle(st)
+-			_vweapon(st)
++			if not menu_v70:
++				_vweapon(st)
+ 			_exit_chip(st)
+ 			_lock(st)
+-		else:
++		elif not menu_v70:
+ 			_weapon(st, mode)
+ 		if mode == "killed":
+ 			_killed(st)
+@@ -238,7 +241,8 @@ func paint(canvas: CanvasItem, st: Dictionary) -> void:
+ 		_damage(st)
+ 		if String(HudImp.control) == "fake":   # tests only (pkg_2): the invented line in EVERY state, so the in-game red does not need a seat
+ 			txt(C(800, 190) - Vector2(80.0 * s, 0.0), "[SPACE] DEPLOY NOW", 15, BONE, 0.04)
+-		_reticle(st)
++		if not menu_v70:
++			_reticle(st)
+ 	HudImp.stats.frames = int(HudImp.stats.frames) + 1
+ 	HudImp.stats.last_frame = Engine.get_process_frames()
+ 	HudImp.stats.state = mode if not bool(st.get("paused", false)) else "paused"
+diff --git a/fps/v70/firsthelp/firsthelp.gd b/fps/v70/firsthelp/firsthelp.gd
+new file mode 100644
+index 00000000..c8df359b
+--- /dev/null
++++ b/fps/v70/firsthelp/firsthelp.gd
+@@ -0,0 +1,96 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 FIRSTHELP (firsthelp_v70, REFILL 23 M4, 15 Dec): four cheap fixes from the cloud first-time-player walk (tests/v70m4/walk_m4.gd). Fiction: a video...
++# switch: firsthelp_v70 = ON (data/v70/firsthelp.json)
++# test: tests/v70firsthelp, tests/v70m4
++# PLAY_SAFE: REACH_FIRSTHELP_V70=off
++# job: -
++## V70 FIRSTHELP (firsthelp_v70, REFILL 23 M4, 15 Dec): four cheap fixes from the cloud first-time-player walk (tests/v70m4/walk_m4.gd). Fiction: a video game.
++##   MENU   while the requisition panel (U) or the field shop (B) is open, the HUD layer (hudimp, layer 30, above the menus) no longer paints the reticle,
++##          the weapon / vehicle-weapon panel or the health bar over the menu (walk: the crosshair sat on the YES box and the ammo panel hid "CLOSE (Esc / U)")
++##   KEYS   the [H] controls line on foot names the shop and requisition keys ("B shop · U vehicles", live bindings) and drops the test-range "Targets N"
++##   SHOP   the field shop says where craft come from (it sells kit only; the walk found no way from B to a vehicle)
++##   FPS    the desfps readout moves below the top-left tag (it was printed over "MERIDIAN ARMED DEFENSE")
++## Switch: data/v70/firsthelp.json flags.firsthelp_v70 (ON), env REACH_FIRSTHELP_V70=on|off. Off = every hook gives the old result.
++extends RefCounted
++
++const PATH := "res://data/v70/firsthelp.json"
++const NAME := "firsthelp_v70"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _d = null
++static var stats := {"menu_frames": 0, "keys_lines": 0, "shop_hints": 0, "fps_moves": 0}
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func value(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++## gauges: forget the cached read
++static func reset() -> void:
++	_d = null
++	stats = {"menu_frames": 0, "keys_lines": 0, "shop_hints": 0, "fps_moves": 0}
++
++
++## MENU: true while the requisition panel or the field shop is open (off: always false)
++static func menu_open(g) -> bool:
++	if not on() or g == null or not is_instance_valid(g):
++		return false
++	var req = (g as Node).get_node_or_null("ReqV58")
++	var up := req != null and req.has_method("is_open") and bool(req.is_open())
++	var pts = g.get("points_v58")
++	if not up and pts != null and bool(pts.get("shop_open")):
++		up = true
++	if up:
++		stats.menu_frames = int(stats.menu_frames) + 1
++	return up
++
++
++## KEYS: the extra keys for the on-foot controls line ("" when off)
++static func keys_line(g) -> String:
++	if not on():
++		return ""
++	var parts: Array = []
++	if g != null and g.get("points_v58") != null:
++		parts.append("%s %s" % [String(load("res://fps/points/points.gd").shop_key_label()), String(value("shop_word", "shop"))])
++	parts.append("%s %s" % [String(load("res://fps/v58/req/cfg.gd").key_label()), String(value("req_word", "vehicles"))])
++	stats.keys_lines = int(stats.keys_lines) + 1
++	return " · " + " · ".join(parts)
++
++
++## KEYS: keep the test range's "Targets N" on the rifle line? (off: yes, as before)
++static func show_targets() -> bool:
++	return not on()
++
++
++## SHOP: the line under the field shop's items ("" when off)
++static func shop_hint() -> String:
++	if not on():
++		return ""
++	stats.shop_hints = int(stats.shop_hints) + 1
++	return String(value("shop_hint", "VEHICLES AND CRAFT: press %s for requisition")) % String(load("res://fps/v58/req/cfg.gd").key_label())
++
++
++## FPS: where the desfps readout sits (off: the old 12, 8)
++static func fps_pos() -> Vector2:
++	if not on():
++		return Vector2(12, 8)
++	var p: Array = value("fps_pos", [12, 72])
++	stats.fps_moves = int(stats.fps_moves) + 1
++	return Vector2(float(p[0]), float(p[1]))
+diff --git a/tests/v70firsthelp/g_firsthelp.gd b/tests/v70firsthelp/g_firsthelp.gd
+new file mode 100644
+index 00000000..5f946e47
+--- /dev/null
++++ b/tests/v70firsthelp/g_firsthelp.gd
+@@ -0,0 +1,95 @@
++## V70 FIRSTHELP gauge (firsthelp_v70, REFILL 23 M4). Headless, stand-in game node (a Node with a ReqV58 child and a points_v58 stand-in). Fiction: a video game.
++## FH1 MENU   requisition open -> menu_open true; shop open -> true; both shut -> false
++## FH2 KEYS   the on-foot controls line names "B shop" and "U vehicles"; the test range's Targets count is hidden
++## FH3 SHOP   the field shop line names the requisition key
++## FH4 FPS    the readout sits below the top-left tag (y >= 60)
++## FH5 PAINT  hudimp_draw paints no reticle and no weapon panel while st.menu is true, and does with it false (a real paint on a Control's draw)
++## Run: godot --headless --path . -s res://tests/v70firsthelp/g_firsthelp.gd [-- off]   (off = firsthelp_v70 off: FH1-FH5 must FAIL)
++extends SceneTree
++
++const FH := preload("res://fps/v70/firsthelp/firsthelp.gd")
++const HudImp := preload("res://fps/v67/hudimp/hudimp.gd")
++
++
++class Req extends Node:
++	var open := false
++	func is_open() -> bool:
++		return open
++
++
++class Pts extends RefCounted:
++	var shop_open := false
++
++
++class G extends Node:
++	var points_v58 = Pts.new()
++
++
++class Canvas extends Control:
++	var st: Dictionary = {}
++	var done := false
++	func _draw() -> void:
++		var p = load("res://fps/v67/hudimp/hudimp_draw.gd").new()
++		p.paint(self, st)
++		done = true
++
++
++var fails := 0
++
++
++func row(id: String, ok: bool, what: String) -> void:
++	print("%s %s  %s" % [id, "PASS" if ok else "FAIL", what])
++	if not ok:
++		fails += 1
++
++
++func _initialize() -> void:
++	_run.call_deferred()
++
++
++func _paint(menu: bool) -> Dictionary:
++	var c := Canvas.new()
++	c.size = Vector2(1600, 900)
++	c.st = {"vp": Vector2(1600, 900), "t": 0.0, "paused": false, "mode": "foot", "health": 100.0, "shield_f": -1.0, "hull": -1.0, "bar_label": "ON FOOT",
++		"bearing": 0.0, "obj": {}, "points": {}, "feed": [], "dmg": [], "edge": [], "radar": [], "radar_obj": null,
++		"weapon": {"name": "ASSAULT RIFLE", "ammo": 30, "reserve": 180, "slot": 1, "other": "SIDEARM", "frag": 2, "plasma": 2},
++		"vehicle": {}, "vweapon": {}, "lock": {}, "reticle": {"show": true, "pos": Vector2(800, 450), "red": false, "fine": false}, "killed": {}, "toast": {},
++		"prompt": "", "help": false, "help_text": "", "exit": "", "control": "", "menu": menu}
++	root.add_child(c)
++	c.queue_redraw()
++	for i in 3:
++		await process_frame
++	var out := {"reticles": int(HudImp.stats.reticles), "weapon": (HudImp.stats.rects as Dictionary).has("weapon"), "texts": HudImp.stats.texts.size()}
++	c.queue_free()
++	return out
++
++
++func _run() -> void:
++	var off := "off" in OS.get_cmdline_user_args()
++	FH.override = 0 if off else 1
++	var g := G.new()
++	var r := Req.new()
++	r.name = "ReqV58"
++	g.add_child(r)
++	root.add_child(g)
++	var shut := FH.menu_open(g)
++	r.open = true
++	var req_up := FH.menu_open(g)
++	r.open = false
++	g.points_v58.shop_open = true
++	var shop_up := FH.menu_open(g)
++	g.points_v58.shop_open = false
++	row("FH1 MENU", req_up and shop_up and not shut, "req open %s, shop open %s, shut %s" % [req_up, shop_up, shut])
++	var kl := FH.keys_line(g)
++	row("FH2 KEYS", kl.contains("B shop") and kl.contains("U vehicles") and not FH.show_targets(), "line '%s', targets shown %s" % [kl, FH.show_targets()])
++	var sh := FH.shop_hint()
++	row("FH3 SHOP", sh.contains("U") and sh.to_lower().contains("requisition"), "hint '%s'" % sh)
++	var fp := FH.fps_pos()
++	row("FH4 FPS", fp.y >= 60.0, "readout at %s" % str(fp))
++	var a := await _paint(FH.menu_open(g))   # nothing open: the HUD paints as before
++	r.open = true
++	var b := await _paint(FH.menu_open(g))   # requisition open
++	r.open = false
++	row("FH5 PAINT", int(a.reticles) >= 1 and bool(a.weapon) and int(b.reticles) == 0 and not bool(b.weapon), "menu shut: reticles %d weapon %s | menu open: reticles %d weapon %s" % [a.reticles, a.weapon, b.reticles, b.weapon])
++	print("FIRSTHELP %s (%d rows failed)%s" % ["PASS" if fails == 0 else "FAIL", fails, "  [red: switch off]" if off else ""])
++	quit(0 if fails == 0 else 1)
+diff --git a/tests/v70firsthelp/run.sh b/tests/v70firsthelp/run.sh
+new file mode 100644
+index 00000000..b90c519d
+--- /dev/null
++++ b/tests/v70firsthelp/run.sh
+@@ -0,0 +1,10 @@
++#!/bin/sh
++# V70 FIRSTHELP gauge + red. GODOT=<binary> sh tests/v70firsthelp/run.sh   (exit 0 = gauge PASS and red FAIL)
++cd "$(dirname "$0")/../.."
++G=${GODOT:-godot}
++"$G" --headless --path . -s res://tests/v70firsthelp/g_firsthelp.gd 2>&1 | grep -e '^FH' -e '^FIRSTHELP' -e 'SCRIPT ERROR'
++on=$("$G" --headless --path . -s res://tests/v70firsthelp/g_firsthelp.gd 2>&1 | grep -c '^FIRSTHELP PASS')
++"$G" --headless --path . -s res://tests/v70firsthelp/g_firsthelp.gd -- off 2>&1 | grep -e '^FH' -e '^FIRSTHELP' | sed 's/^/RED /'
++red=$("$G" --headless --path . -s res://tests/v70firsthelp/g_firsthelp.gd -- off 2>&1 | grep -c '^FIRSTHELP FAIL')
++if [ "$on" = 1 ] && [ "$red" = 1 ]; then echo "FIRSTHELP run.sh: GREEN (red failed as it must)"; exit 0; fi   # TESTSKIP-OK: exit 0 only when ON passed and the -- off red failed
++echo "FIRSTHELP run.sh: RED (on $on, red-failed $red)"; exit 1
+diff --git a/tests/v70m4/walk_m4.gd b/tests/v70m4/walk_m4.gd
+new file mode 100644
+index 00000000..4801b7d2
+--- /dev/null
++++ b/tests/v70m4/walk_m4.gd
+@@ -0,0 +1,205 @@
++## V70 M4 first-time-player walk (REFILL 23 M4). Test code only. Fiction: a video game.
++## The PLAY.bat route (fps/scenes/main.tscn, no gauge env), windowed (xvfb in the cloud). Real key events (tools/realinput). At each step: a still
++## (user dir or --out=<dir>) and every visible Label/Button text on screen (M4TEXT lines), so a reader can see what a first-timer sees.
++## Steps: LOAD (every 3 s while the load screen is up), FIRST (first frame in play, nothing pressed), WAIT10 (10 s later, still nothing pressed),
++## H (the controls key the HUD names), SHOP (B), BUY (the first craft button the shop shows, by a real click), AFTERBUY (+8 s), ESC, DEATH (the body
++## killed through its own damage call), DEATH+3, RESPAWN (+12 s).
++## Run: xvfb-run godot --rendering-driver opengl3 --path . -s res://tests/v70m4/walk_m4.gd -- --out=/abs/dir
++extends SceneTree
++
++const RI := preload("res://tools/realinput/ri.gd")
++var out := "user://m4"
++var game: Node = null
++var n := 0
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("--out="):
++			out = String(a).substr(6)
++	DirAccess.make_dir_recursive_absolute(out)
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	create_timer(2400.0).timeout.connect(func():
++		print("M4 watchdog")
++		quit(3))
++	_run.call_deferred()
++
++
++func shot(tag: String) -> void:
++	await process_frame
++	await process_frame
++	var img := root.get_texture().get_image()
++	if img != null:
++		img.save_jpg("%s/%02d_%s.jpg" % [out, n, tag], 0.85)
++	var texts: Array = []
++	for c in root.find_children("*", "", true, false):
++		if (c is Label or c is Button or c is RichTextLabel) and (c as CanvasItem).is_visible_in_tree():
++			var t := String(c.text).strip_edges().replace("\n", " / ")
++			if t != "" and t.length() < 200:
++				texts.append(t)
++	print("M4STEP %02d %s" % [n, tag])
++	print("M4TEXT %02d %s" % [n, " | ".join(texts.slice(0, 60))])
++	n += 1
++
++
++func _click(c: Button) -> void:
++	print("M4 click '%s' at %s" % [c.text, str(c.get_global_rect().get_center())])
++	RI.button(MOUSE_BUTTON_LEFT, true, c.get_global_rect().get_center())
++	await RI.frames(self, 3)
++	RI.button(MOUSE_BUTTON_LEFT, false, c.get_global_rect().get_center())
++
++
++func _click_first(why: String) -> Button:
++	var names: Array = []
++	var pick: Button = null
++	for c in root.find_children("*", "Button", true, false):
++		if (c as Button).is_visible_in_tree():
++			var t := String((c as Button).text).strip_edges()
++			names.append("%s%s" % [t, " (off)" if (c as Button).disabled else ""])
++			if pick == null and not (c as Button).disabled and not t.begins_with("CLOSE") and (t != "" or why == "vehicle"):
++				pick = c
++	print("M4 %s buttons: %s" % [why, str(names)])
++	if pick != null:
++		await _click(pick)
++	return pick
++
++
++func _menu_open() -> bool:
++	return load("res://tests/v66common/unpause_v66.gd").esc_open()
++
++
++## the cloud's xvfb window never has focus, so the focus-loss rule keeps opening the Esc menu (a PC window keeps focus): closed by the probes' own helper
++func _cloud_unfocus() -> void:
++	if _menu_open():
++		print("M4 note: Esc menu open (cloud focus loss); closed")
++		await RI.tap(self, KEY_ESCAPE)   # a real Esc, as the player would
++		await create_timer(0.8).timeout
++
++
++func _run() -> void:
++	var LS = load("res://client/v60/loadscreen/loadscreen.gd")
++	for i in 10:
++		await process_frame
++	var t := 0.0
++	while LS.active() and t < 240.0:
++		if int(t) % 6 == 0:
++			await shot("LOAD")
++		await create_timer(1.0, true, false, true).timeout
++		t += 1.0
++	await shot("FIRST")
++	if _menu_open():
++		await _cloud_unfocus()
++		await shot("FIRST_CLOSED")
++	await create_timer(10.0, true, false, true).timeout
++	await shot("DROPIN10")
++	await _cloud_unfocus()
++	await RI.tap(self, KEY_H)
++	await create_timer(1.0).timeout
++	await shot("DROPIN_H")
++	await _cloud_unfocus()
++	await RI.tap(self, KEY_H)
++	await _cloud_unfocus()
++	await RI.tap(self, KEY_B)
++	await create_timer(1.5).timeout
++	await shot("DROPIN_B")
++	await _cloud_unfocus()
++	await RI.tap(self, KEY_B)
++	print("M4 dropin clear: ", await load("res://tests/v67surv/dropin_wait.gd").clear(self, game))
++	await create_timer(3.0).timeout
++	await _cloud_unfocus()
++	if OS.get_environment("M4_REQONLY") == "1":   # part 2 alone: the requisition buy after the drop-in
++		await _req_part()
++		print("M4 DONE")
++		quit(0)
++		return
++	await shot("ONFOOT")
++	await _cloud_unfocus()
++	await RI.tap(self, KEY_H)
++	await create_timer(1.0).timeout
++	await shot("H")
++	await _cloud_unfocus()
++	await RI.tap(self, KEY_H)
++	await _cloud_unfocus()
++	await RI.tap(self, KEY_B)
++	await create_timer(1.5).timeout
++	await shot("SHOP")
++	var btn: Button = null
++	var names: Array = []
++	for c in root.find_children("*", "Button", true, false):
++		if (c as Button).is_visible_in_tree():
++			names.append("%s%s" % [String((c as Button).text).strip_edges(), " (off)" if (c as Button).disabled else ""])
++			if not (c as Button).disabled and btn == null and String((c as Button).text).strip_edges() != "":
++				btn = c
++	print("M4 shop buttons: ", names)
++	if btn != null:
++		print("M4 click '%s' at %s" % [btn.text, str(btn.get_global_rect().get_center())])
++		RI.button(MOUSE_BUTTON_LEFT, true, btn.get_global_rect().get_center())
++		await RI.frames(self, 3)
++		RI.button(MOUSE_BUTTON_LEFT, false, btn.get_global_rect().get_center())
++		await create_timer(1.5).timeout
++		await shot("BUY")
++	await _cloud_unfocus()
++	await RI.tap(self, KEY_B)
++	await create_timer(8.0).timeout
++	await shot("AFTERBUY")
++	await RI.tap(self, KEY_ESCAPE)
++	await create_timer(1.0).timeout
++	await shot("ESC")
++	await RI.tap(self, KEY_ESCAPE)
++	await create_timer(1.0).timeout
++	var v = game.get("vitals")
++	print("M4 vitals %s health %s" % [str(v), str(v.health if v != null else "?")])
++	if v != null:
++		v.damage(150.0, "Amalgam plasma (M4 walk)")   # the body's own damage call, as an Amalgam bolt or bomb lands it
++	await shot("DEATH")
++	await create_timer(3.0).timeout
++	await shot("DEATH3")
++	await create_timer(12.0).timeout
++	await shot("RESPAWN")
++	await _cloud_unfocus()
++	await _req_part()
++	print("M4 DONE")
++	quit(0)
++
++
++func _hud_line(tag: String) -> void:
++	var st: Dictionary = load("res://fps/v67/hudimp/hudimp.gd").stats
++	print("M4HUD %s reticles %d weapon_panel %s" % [tag, int(st.reticles), str((st.rects as Dictionary).has("weapon") or (st.rects as Dictionary).has("vweapon"))])
++
++
++func _req_part() -> void:
++	await _cloud_unfocus()
++	if OS.get_environment("M4_REQONLY") == "1":   # the field shop as well, for the firsthelp_v70 line
++		await RI.tap(self, KEY_H)
++		await create_timer(1.0).timeout
++		await shot("FH_H")
++		await RI.tap(self, KEY_H)
++		await RI.tap(self, KEY_B)
++		await create_timer(1.5).timeout
++		await shot("FH_SHOP")
++		await _hud_line("shop")
++		await RI.tap(self, KEY_B)
++		await create_timer(1.0).timeout
++		await _hud_line("closed")
++		await _cloud_unfocus()
++	await RI.tap(self, KEY_U)   # the requisition key (data/v58/req.json "key"), as the terminal sign names it
++	await create_timer(1.5).timeout
++	await shot("REQ_U")
++	await _hud_line("req")
++	var vb: Button = await _click_first("vehicle")
++	if vb != null:
++		await create_timer(1.5).timeout
++		await shot("REQ_PICK")
++		for c in root.find_children("*", "Button", true, false):
++			if (c as Button).is_visible_in_tree() and String((c as Button).text).strip_edges() == "YES":
++				await _click(c)
++				break
++		await create_timer(10.0).timeout
++		await shot("REQ_SPAWNED")
++		await _cloud_unfocus()
++		await create_timer(10.0).timeout
++		await shot("REQ_SPAWNED20")
++		var pos = game.get("possession")
++		print("M4 after buy mode=%s" % [str(pos.mode if pos != null else "?")])
