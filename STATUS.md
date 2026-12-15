@@ -126,3 +126,4 @@
 03:48Z H4 READY for PC: RUN_FLIGHTFEEL.bat (9 craft + Moth HOVER->FLIGHT, results.json), diff 7ab15387 on STALLREVIEW
 03:49Z JOLT71 DONE: joltbody_v70 ON (soldier bodies static on Jolt; cloud step 0.31->0.11 ms) + goldenengine_v70 ON (Jolt flight_tape golden; drift = Drawbridge sand graze tick ~531). Diff 8c629b07, PC_ROW_JOLT71.bat
 03:54Z FLYINFOG DONE (flyinfog_v70 ON, film pages/review/FLYINFOG/), H1 wavevar DONE, LANPICK_BINDFIX lanonecard ON, LOADFINISH_NODRAW bgnodraw, SURVCEIL_FLOOR survceilfloor, Gemini 09 longrun / I10 crashtrail / I6 / I7
+04:04Z REFILL19 I2 DONE: blind CRV-05 re-score v7b 93/190 (48.9/100), 12 ranked fixes, 6 new reds (I2_RESCORE/RESCORE_v7b.md)
