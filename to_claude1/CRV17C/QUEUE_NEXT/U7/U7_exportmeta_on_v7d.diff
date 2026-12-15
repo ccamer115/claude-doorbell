@@ -1,0 +1,72 @@
+diff --git a/export_presets.cfg b/export_presets.cfg
+index 0bf4ef94..2723051b 100644
+--- a/export_presets.cfg
++++ b/export_presets.cfg
+@@ -36,7 +36,7 @@ application/file_version="70.0.0.0"
+ application/product_version="70.0.0.0"
+ application/company_name=""
+ application/product_name="Project Reach"
+-application/file_description="Project Reach V58 friend test build (R&D only, not for redistribution)"
++application/file_description="Project Reach V70 friend test build (R&D only, not for redistribution)"
+ application/copyright=""
+ application/trademarks=""
+ application/export_angle=0
+diff --git a/tools/friend/make_friend_build.py b/tools/friend/make_friend_build.py
+index 97743108..e113d5e4 100644
+--- a/tools/friend/make_friend_build.py
++++ b/tools/friend/make_friend_build.py
+@@ -19,12 +19,15 @@ SPLIT = os.path.join(PROJ, "data", "v58", "split.json")
+ 
+ 
+ def sync_export_version(version):
+-    """V70 VERSTAMP: export_presets.cfg file/product version follow data/v58/split.json build_version (the one source)."""
++    """V70 VERSTAMP: export_presets.cfg file/product version and the description's release line (V<major>) follow data/v58/split.json build_version (the one source)."""
+     import re
+     path = os.path.join(PROJ, "export_presets.cfg")
+     with open(path, encoding="utf-8") as f:
+         text = f.read()
+     new = re.sub(r'(application/(?:file|product)_version=)"[^"]*"', lambda m: '%s"%s.0"' % (m.group(1), version), text)
++    # U7 (refill 30): the description's release line ("V58" was left behind) follows the same major number
++    major = version.split(".")[0]
++    new = re.sub(r'(application/file_description="[^"]*?)\bV\d+\b', lambda m: '%sV%s' % (m.group(1), major), new)
+     if new != text:
+         with open(path, "w", encoding="utf-8", newline="") as f:
+             f.write(new)
+diff --git a/tools/v70/verstamp/verstamp_gate.py b/tools/v70/verstamp/verstamp_gate.py
+index 833aee4f..99aa5606 100644
+--- a/tools/v70/verstamp/verstamp_gate.py
++++ b/tools/v70/verstamp/verstamp_gate.py
+@@ -3,6 +3,7 @@
+ 
+ One version source: data/v58/split.json values.build_version. RED when a copy disagrees:
+   - export_presets.cfg application/file_version and product_version must be build_version + ".0";
++  - export_presets.cfg application/file_description (and export_path) must name the same release line V<major> wherever they name one (U7);
+   - build_stamp must not name another release line (e.g. "V68-..." while build_version is 70.x);
+   - client/merge02/net/version_v58.gd and fps/v70/verstamp/verstamp.gd must hold no version literal (N.N.N);
+   - build_version's major must be at least --line (default 70: the V70 cut).
+@@ -33,6 +34,11 @@ def problems(root, line=70):
+         for got in re.findall(r'application/%s="([^"]*)"' % key, cfg):
+             if got != ver + ".0":
+                 out.append("export_presets.cfg %s %s != %s.0" % (key, got, ver))
++    for key in ("application/file_description", "export_path"):   # U7: the export metadata's release line follows build_version
++        for got in re.findall(r'%s="([^"]*)"' % re.escape(key), cfg):
++            for v in re.findall(r"\bV(\d+)\b", got.replace("_V", " V")):
++                if int(v) != major:
++                    out.append("export_presets.cfg %s names V%s but build_version is %s" % (key, v, ver))
+     for rel in NO_LITERAL:
+         p = os.path.join(root, rel)
+         if not os.path.exists(p):
+@@ -65,6 +71,13 @@ def selftest(root):
+         if problems(tmp):
+             print("VERSTAMP SELFTEST FAIL: tree copy not green")
+             return 1
++        ep = os.path.join(tmp, "export_presets.cfg")
++        cfg0 = open(ep, encoding="utf-8").read()
++        open(ep, "w", encoding="utf-8").write(re.sub(r'(application/file_description="[^"]*?)\bV\d+\b', r"\g<1>V58", cfg0))
++        if not any("file_description" in p for p in problems(tmp)):
++            print("VERSTAMP SELFTEST FAIL: a V58 export description was not caught")
++            return 1
++        open(ep, "w", encoding="utf-8").write(cfg0)
+         sp = os.path.join(tmp, "data/v58/split.json")
+         s = open(sp).read()
+         doc = json.loads(s)

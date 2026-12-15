@@ -1,0 +1,244 @@
+diff --git a/tests/v70pairsoak/ps_soak.gd b/tests/v70pairsoak/ps_soak.gd
+index 19546d5c..c31bb3d4 100644
+--- a/tests/v70pairsoak/ps_soak.gd
++++ b/tests/v70pairsoak/ps_soak.gd
+@@ -637,6 +637,17 @@ func _leaks(w) -> void:   # R2F: what the host still holds for peers, gone or he
+ 		w.proxy_dir.get_child_count() if w.proxy_dir != null else -1, seats_n, riders_n, drive_n, seats_gone, str(mar), mar_gone,
+ 		book_n, book_gone, F3.left.size(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
+ 		int(Performance.get_monitor(Performance.OBJECT_COUNT)), Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0])
++	if OS.get_environment("PS_PERFMON") != "":   # P6 SOAK6 (tests only): perfmon_v70's readout + longrun pool stats + marker_rows, at the LEAK cadence
++		var PM = load("res://fps/v70/perfmon/perfmon.gd")
++		var LR = load("res://fps/v70/longrun/longrun.gd")
++		var mk := -1
++		for hn in get_root().find_children("*", "", true, false):
++			if hn.get("marker_rows") is Array:
++				mk = maxi(mk, (hn.get("marker_rows") as Array).size())
++		var pm_line := (PM.live.line() as String).replace("\n", " | ") if PM.live != null and is_instance_valid(PM.live) else "no monitor (perfmon off or not attached)"
++		print("PSH PERFMON t %.0f nodes %d objs %d res %d mem_mb %.0f marker_rows %d longrun %s :: %s" % [_hs(), int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)),
++			int(Performance.get_monitor(Performance.OBJECT_COUNT)), int(Performance.get_monitor(Performance.OBJECT_RESOURCE_COUNT)),
++			Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0, mk, str(LR.stats), pm_line])
+ 	if OS.get_environment("PS_CHURN") != "":   # CRV05-Gemini #9 (tests only): nodes added and fresh materials/meshes since the last LEAK line
+ 		var CH = load("res://tests/v70churn/churn.gd")
+ 		CH.start(self)
+diff --git a/tests/v70soak6/PC_ROW_SOAK6.bat b/tests/v70soak6/PC_ROW_SOAK6.bat
+new file mode 100644
+index 00000000..46579a9e
+--- /dev/null
++++ b/tests/v70soak6/PC_ROW_SOAK6.bat
+@@ -0,0 +1,83 @@
++@echo off
++rem P6 SOAK6 PC row: 6 players, 3 hours, perfmon_v70 as the readout (Claude2 cloud 15 Dec 2026). Fiction: a video game.
++rem   set GODOT=path\to\Godot_v4.7.2.exe   then, from the game folder:   tests\v70soak6\PC_ROW_SOAK6.bat [MINUTES] [PORT]
++rem The host runs WINDOWED (real frame times in its PSH PERFMON lines); the 5 joiners run headless on the same PC (they cost CPU: this is the
++rem host-under-load row, not a 6-PC LAN). J1-J4 play scripted plans; J5 leaves at its cycle 4 and rejoins once. Env = SURVIVAL_JOIN.bat's list.
++rem Needs Python 3 for the judge. Logs: logs\s6_pc\ (host.txt holds every PSH line, 20 s apart). PASS = S6 RESULT GREEN + the frame rows
++rem in P6_SOAK_PLAN.md (perfmon p99 in the last hour within +20% of the first steady hour; hitches flat).
++setlocal
++if "%GODOT%"=="" (echo set GODOT=path\to\godot.exe first & exit /b 1)
++set "MIN=%~1"
++if "%MIN%"=="" set "MIN=180"
++set "PORT=%~2"
++if "%PORT%"=="" set "PORT=27960"
++set "OUT=logs\s6_pc"
++if exist "%OUT%" rmdir /s /q "%OUT%"
++mkdir "%OUT%"
++rem the shipped LAN env: every plain REACH_ set line of SURVIVAL_JOIN.bat, copied to a .cmd we call (role lines are set again per process)
++powershell -NoProfile -Command "Get-Content 'tools\buildloop\bats_lan\SURVIVAL_JOIN.bat' | Where-Object { $_ -match '^set .REACH_' } | Set-Content '%OUT%\env.cmd'"
++call "%OUT%\env.cmd"
++set "REACH_STRIKE_V69=on"
++set "PS_CHURN=1"
++set "PS_PERFMON=1"
++set "REACH_NOGRAB=1"
++set "REACH_NET_PORT_V67=%PORT%"
++set /a FIGHT=MIN*60
++set /a WAITS=FIGHT+1200
++echo %date% %time% host start, %MIN% min> "%OUT%\script.txt"
++call :role host host "" "" 1
++call :waitfor "PSH loaded" "%OUT%\host.txt" 900
++call :role J1 A "rifle,grenade,tank,rifle,craft,rifle,strike,rifle,buy" Friend1 0
++call :role J2 A "rifle,chat,rifle,grenade,rifle,swap,rifle" Friend2 0
++call :role J3 A "grenade,rifle,craftsoldier,rifle,rifle,chat" Friend3 0
++call :role J4 A "rifle,buy,rifle,tank,rifle,grenade" Friend4 0
++call :role J5a B "rifle,chat,grenade,leave" Friend5 0
++call :waitfor "PSB SUM" "%OUT%\J5a.txt" 1800
++timeout /t 25 /nobreak > nul
++call :role J5b B "rifle,strike,buy,grenade,rifle" Friend5 0
++call :waitfor "PSH SUM" "%OUT%\host.txt" %WAITS%
++echo %date% %time% host summary>> "%OUT%\script.txt"
++timeout /t 20 /nobreak > nul
++taskkill /fi "WINDOWTITLE eq s6_*" /t /f > nul 2>&1
++python -I tests\v70soak6\s6_judge.py "%OUT%" > "%OUT%\JUDGE.txt"
++type "%OUT%\JUDGE.txt"
++endlocal
++exit /b 0
++
++:role
++rem :role <name> <PS_ROLE> "<plan>" <net name> <windowed 1|0>: writes logs\s6_pc\run_<name>.cmd and starts it
++set "R=%OUT%\run_%~1.cmd"
++> "%R%" echo @echo off
++>> "%R%" echo set "PS_ROLE=%~2"
++>> "%R%" echo set "REACH_SETTINGS_DIR=%TEMP%\s6_%~1"
++>> "%R%" echo set "REACH_SAVES_ROOT_V53=%TEMP%\s6_%~1_saves"
++if "%~1"=="host" goto hostlines
++>> "%R%" echo set "REACH_NET_V67=join"
++>> "%R%" echo set "REACH_NET_CODE_V67=127.0.0.1:%PORT%"
++>> "%R%" echo set "REACH_NET_NAME_V67=%~4"
++>> "%R%" echo set "PS_PLAN=%~3"
++goto rolerun
++:hostlines
++>> "%R%" echo set "REACH_NET_V67=host"
++>> "%R%" echo set "REACH_NET_CODE_V67="
++>> "%R%" echo set "REACH_NET_NAME_V67=Host"
++>> "%R%" echo set "PS_HOST_ROSTER=6"
++>> "%R%" echo set "PS_FIGHT_S=%FIGHT%"
++:rolerun
++set "HL=--headless"
++if "%~5"=="1" set "HL="
++>> "%R%" echo "%GODOT%" %HL% --path . --script res://tests/v70pairsoak/ps_soak.gd ^> "%OUT%\%~1.txt" 2^>^&1
++echo %date% %time% %~1 start>> "%OUT%\script.txt"
++start "s6_%~1" /min cmd /c "%R%"
++if not "%~1"=="host" timeout /t 20 /nobreak > nul
++exit /b 0
++
++:waitfor
++rem :waitfor "text" "file" seconds (5 s steps)
++set /a WN=0
++:waitloop
++findstr /c:%1 %2 > nul 2>&1 && exit /b 0
++set /a WN+=5
++if %WN% geq %3 exit /b 1
++timeout /t 5 /nobreak > nul
++goto waitloop
+diff --git a/tests/v70soak6/s6.sh b/tests/v70soak6/s6.sh
+new file mode 100755
+index 00000000..3d03cb7a
+--- /dev/null
++++ b/tests/v70soak6/s6.sh
+@@ -0,0 +1,41 @@
++#!/usr/bin/env bash
++# s6.sh <port> [minutes] [tag]: P6 SOAK6 (Claude2 cloud 15 Dec 2026). Host + 5 headless joiners on 127.0.0.1 for <minutes> (default 180) of
++# survival fight, the tests/v70pairsoak/ps_soak.gd roles: host; J1-J4 play (rifle/grenade/tank/craft/strike/buy plans, then rifle); J5 leaves
++# at its cycle 4 and rejoins (the rejoin path, once). Env = the shipped LAN bat (tools/buildloop/bats_lan/SURVIVAL_JOIN.bat) on every process,
++# perfmon_v70 + longrun_v70 as in data (ON). Readout every 20 s on the host: PSH LEAK (roster/seats/book/nodes/objs/mem), PSH PERFMON
++# (perfmon line + resources + marker_rows + longrun pool stats), PSH CHURN (nodes added / fresh materials since the last line).
++# S6_SAFE_BAT=<SAFE_JOIN.bat> runs the same soak on the LAN PLAY_SAFE env instead (the A/B arm). Logs logs/s6_<tag>/. GODOT=path. Fiction: a video game.
++# Judge with tests/v70soak6/s6_judge.py logs/s6_<tag> (expected ranges in its header).
++set -uo pipefail
++cd "$(dirname "$0")/../.."
++port="$1"; mins="${2:-180}"; tag="${3:-run}"
++G="${GODOT:?GODOT=path}"; O=logs/s6_$tag; rm -rf "$O"; mkdir -p "$O"
++bat="${S6_SAFE_BAT:-tools/buildloop/bats_lan/SURVIVAL_JOIN.bat}"
++while IFS= read -r line; do line="${line%$'\r'}"
++  [[ "$line" =~ ^set\ \"?(REACH_[A-Z0-9_]+)=([^\"]*)\"?$ ]] && export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
++done < "$bat"
++export REACH_STRIKE_V69=on PS_CHURN=1 PS_PERFMON=1
++env | grep -E "^REACH_" | sort > "$O/env.txt"
++unset REACH_NET_NAME_V67; export REACH_NOGRAB=1 REACH_NET_PORT_V67="$port"
++sd=$(mktemp -d)
++F='^PS|^NETREJOIN|^NET host|SCRIPT ERROR|^SURVIVAL END|^NETCHAT'
++run() { local nm=$1; shift; ( export "$@"; exec timeout $(( mins * 60 + 1800 )) "$G" --headless --path . --script res://tests/v70pairsoak/ps_soak.gd ) 2>&1 | grep -a -E --line-buffered "$F" >> "$O/$nm.txt" & }
++note() { echo "S6SH $(date -u +%H:%M:%S) $*" | tee -a "$O/script.txt"; }
++note "host start, $mins min fight"
++run host PS_ROLE=host REACH_SETTINGS_DIR=$sd/h REACH_SAVES_ROOT_V53=$sd/hs REACH_NET_V67=host REACH_NET_CODE_V67= REACH_NET_NAME_V67=Host PS_HOST_ROSTER=6 PS_FIGHT_S=$(( mins * 60 ))
++for i in $(seq 1 900); do grep -q "PSH loaded" "$O/host.txt" 2>/dev/null && break; sleep 1; done
++J="REACH_NET_V67=join REACH_NET_CODE_V67=127.0.0.1:$port"
++plans=("rifle,grenade,tank,rifle,craft,rifle,strike,rifle,buy" "rifle,chat,rifle,grenade,rifle,swap,rifle" "grenade,rifle,craftsoldier,rifle,rifle,chat" "rifle,buy,rifle,tank,rifle,grenade")
++for n in 1 2 3 4; do
++  run J$n PS_ROLE=A REACH_SETTINGS_DIR=$sd/j$n REACH_SAVES_ROOT_V53=$sd/j${n}s $J REACH_NET_NAME_V67=Friend$n PS_PLAN=${plans[$((n-1))]}
++  note "J$n joining"; sleep 20
++done
++run J5a PS_ROLE=B REACH_SETTINGS_DIR=$sd/j5 REACH_SAVES_ROOT_V53=$sd/j5s $J REACH_NET_NAME_V67=Friend5 PS_PLAN=rifle,chat,grenade,leave
++note "J5 joining (leaves at cycle 4)"
++for i in $(seq 1 1800); do grep -q "PSB SUM" "$O/J5a.txt" 2>/dev/null && break; grep -q "PSH SUM" "$O/host.txt" && break; sleep 1; done
++sleep 25; note "J5 rejoining"
++run J5b PS_ROLE=B REACH_SETTINGS_DIR=$sd/j5 REACH_SAVES_ROOT_V53=$sd/j5s $J REACH_NET_NAME_V67=Friend5 PS_PLAN=rifle,strike,buy,grenade,rifle
++for i in $(seq 1 $(( mins * 60 + 1200 ))); do grep -q "PSH SUM" "$O/host.txt" 2>/dev/null && break; sleep 1; done
++note "host summary"; sleep 20
++pkill -f "s6_$tag" 2>/dev/null; pkill -f "tests/v70pairsoak/ps_soak.gd" 2>/dev/null; sleep 2
++python3 -I tests/v70soak6/s6_judge.py "$O"
+diff --git a/tests/v70soak6/s6_judge.py b/tests/v70soak6/s6_judge.py
+new file mode 100644
+index 00000000..91e2ccb3
+--- /dev/null
++++ b/tests/v70soak6/s6_judge.py
+@@ -0,0 +1,80 @@
++#!/usr/bin/env python3
++"""P6 SOAK6 judge (Claude2 cloud 15 Dec 2026). Fiction: a video game.
++  python3 -I s6_judge.py <logs/s6_tag>   -> one row per check, then S6 RESULT GREEN|RED (exit 0|1). Reads host.txt (PSH LEAK / PERFMON / CHURN lines, every 20 s).
++Growth is the least-squares slope over the steady part (from WARM_S after the last joiner arrived to the end), per hour.
++EXPECTED RANGES (host, 6 players, longrun_v70 + growcap_v70 ON). Set from the cloud trial (s6.sh 30 min, see P6_SOAK_PLAN.md) with headroom; the
++PC 3 h run replaces them with its own numbers if it passes them (counts are engine counts, so cloud ~= PC; memory and frame ms are NOT: PC only).
++"""
++import os, re, sys
++WARM_S = 600.0
++RANGES = {   # name: (max growth per hour, why)
++    "nodes":  (3000.0, "live scene nodes: churn is pooled (longrun); the soldier/vehicle count is capped, so the live count plateaus"),
++    "objs":   (20000.0, "all Objects (incl. RefCounted): growcap/sharecap bound the books; plateau with noise"),
++    "res":    (2000.0, "Resources (materials/meshes): longrun reuses carrier materials; fresh ones are freed"),
++    "mem_mb": (150.0, "static memory MB/h (cloud headless; PC number replaces it)"),
++}
++LIMITS = {"marker_rows": 5000, "churn_nodes_per_s": 40.0}
++def rows(path, key):
++    out = []
++    for ln in open(path, errors="replace"):
++        if ln.startswith(key):
++            m = re.match(r"\S+ \S+ t (\d+)", ln)
++            if m:
++                out.append((float(m.group(1)), ln))
++    return out
++def num(ln, name):
++    m = re.search(r"\b%s (-?[\d.]+)" % re.escape(name), ln)
++    return float(m.group(1)) if m else None
++def slope(pts):
++    n = len(pts)
++    if n < 3:
++        return None
++    mx = sum(p[0] for p in pts) / n; my = sum(p[1] for p in pts) / n
++    den = sum((p[0] - mx) ** 2 for p in pts)
++    return sum((p[0] - mx) * (p[1] - my) for p in pts) / den if den else None
++def main(d):
++    h = os.path.join(d, "host.txt")
++    bad = 0
++    def row(ok, name, txt):
++        nonlocal bad
++        if ok is False:
++            bad += 1
++        print("S6 %s %s %s" % ({True: "PASS", False: "FAIL", None: "INFO"}[ok], name, txt))
++    leak, pm, ch = rows(h, "PSH LEAK"), rows(h, "PSH PERFMON"), rows(h, "PSH CHURN")
++    if not leak:
++        row(False, "S6-DATA", "no PSH LEAK lines in %s" % h); return 1
++    t_last = leak[-1][0]
++    joins = [float(x) for x in re.findall(r"PSH all in at host s ([\d.]+)", open(h, errors="replace").read())]
++    t0 = (joins[-1] if joins else leak[0][0]) + WARM_S
++    row(None, "S6-SPAN", "%d LEAK lines, host t %.0f..%.0f s; steady part from t %.0f s (%.1f h)" % (len(leak), leak[0][0], t_last, t0, max(0.0, t_last - t0) / 3600.0))
++    if t_last - t0 < 600:
++        row(False, "S6-SPAN", "less than 10 min of steady run: too short to judge growth"); return 1
++    src = {"nodes": leak, "objs": leak, "mem_mb": leak, "res": pm}
++    for k, (mx, why) in RANGES.items():
++        pts = [(t / 3600.0, num(ln, k)) for t, ln in src[k] if t >= t0 and num(ln, k) is not None]
++        s = slope(pts)
++        if s is None:
++            row(False if k != "res" else None, "S6-%s" % k.upper(), "no data"); continue
++        row(s <= mx, "S6-%s" % k.upper(), "%+.0f per hour (max %+.0f); first %.0f last %.0f; %s" % (s, mx, pts[0][1], pts[-1][1], why))
++    mk = [num(ln, "marker_rows") for t, ln in pm if num(ln, "marker_rows") is not None]
++    if mk:
++        row(max(mk) <= LIMITS["marker_rows"], "S6-MARKERS", "marker_rows max %d (limit %d, longrun cuts at keep x 1.25)" % (max(mk), LIMITS["marker_rows"]))
++    cn = []
++    for (t, ln), (t2, _) in zip(ch[1:], ch[:-1]):
++        a = num(ln, "added")
++        if a is not None and t - t2 > 0:
++            cn.append(a / (t - t2))
++    if cn:
++        row(sum(cn) / len(cn) <= LIMITS["churn_nodes_per_s"], "S6-CHURN", "nodes added %.1f/s mean (limit %.0f; v7a without longrun was ~88/s)" % (sum(cn) / len(cn), LIMITS["churn_nodes_per_s"]))
++    last = leak[-1][1]
++    rem = num(last, "remotes"); gone = (num(last, "seats_gone") or 0) + (num(last, "marines_gone") or 0) + (num(last, "book_gone") or 0)
++    row(rem is not None and rem >= 5, "S6-PLAYERS", "remotes at the end %s (want 5: J1-J4 + J5 rejoined)" % rem)
++    row(gone == 0, "S6-ORPHANS", "seats/marines/book left by gone peers at the end: %d" % gone)
++    if pm:
++        row(None, "S6-PERFMON", pm[-1][1].split(" :: ", 1)[-1].strip()[:300])
++    se = sum(1 for ln in open(h, errors="replace") if "SCRIPT ERROR" in ln)
++    row(None, "S6-ERRORS", "host SCRIPT ERROR lines %d (cloud stand-in art adds some; compare with the A/B arm)" % se)
++    print("S6 RESULT %s (%d failing)" % ("GREEN" if not bad else "RED", bad))
++    return 0 if not bad else 1
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1]))

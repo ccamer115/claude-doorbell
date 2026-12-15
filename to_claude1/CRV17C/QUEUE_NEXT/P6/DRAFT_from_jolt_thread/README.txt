@@ -1,0 +1,1 @@
+Draft (not run, no ranges yet) left by the Jolt thread when P6 moved to FF3 (07:47Z 15 Dec). On v7c.1: six_soak.sh (host ch_host fill + 5 joiners, B leaves/rejoins every 30 min, 3 h), six_judge.py (slopes per hour after 20 min warm-up vs ranges.json, which is NOT written), ps_soak.gd PS_PERFMON hook (perfmon line + longrun stats + marker_rows). Use or ignore.
