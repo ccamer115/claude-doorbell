@@ -1,0 +1,2211 @@
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index babfe9e7..f90f9f0c 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -3284,6 +3284,17 @@
+     "data/v66/desert/desert.json"
+    ]
+   },
++  "goldenengine_v70": {
++   "owner": "Claude2 (JOLT71 15 Dec: engine-sensitive goldens under tests/golden/data/jolt/)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70goldenengine/ge_gauge.py",
++   "red": "REACH_GOLDENENGINE_V70=off python -I tests/v70goldenengine/ge_gauge.py (GE-JOLT, GE-SPLIT fail)",
++   "expires": 73,
++   "files": [
++    "data/v70/goldenengine.json"
++   ]
++  },
+   "growcap_v70": {
+    "owner": "Claude2 (cloud thread Find and cap unbounded memory growth; T2 + merged caps_v70 / smlogcap_v70)",
+    "born": 70,
+@@ -4045,6 +4056,17 @@
+     "data/v66/bfflight.json"
+    ]
+   },
++  "joltbody_v70": {
++   "owner": "Claude2 (JOLT71 15 Dec: soldier bodies static in the server on Jolt)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70joltbody/jb_gauge.gd",
++   "red": "tests/v70joltbody/jb_gauge.gd in the Jolt copy with REACH_JOLTBODY_V70=off (JB-STATIC fails)",
++   "expires": 73,
++   "files": [
++    "data/v70/joltbody.json"
++   ]
++  },
+   "joinhit_v70": {
+    "owner": "Claude1 (PM; default owner, reassign when the lane is known)",
+    "born": 70,
+diff --git a/fps/merge02/soldier.gd b/fps/merge02/soldier.gd
+index e38e594b..3fc6ff2d 100644
+--- a/fps/merge02/soldier.gd
++++ b/fps/merge02/soldier.gd
+@@ -141,6 +141,7 @@ func setup(dir: Node, new_id: int, type_name: String, gun_id: String, pos: Vecto
+ 	turn_dps = float(def.turn_dps)
+ 	collision_layer = LAYER_BODY
+ 	collision_mask = WORLD_MASK | 512   # V61 SHIP-A: + 512, r7's walk-only fills (step ramps, slot plates: the body stands on them; WORLD_MASK's sight and shot rays still pass them)
++	preload("res://fps/v70/joltbody/joltbody.gd").apply(self)   # V70 JOLTBODY (joltbody_v70): on Jolt the body is static in the server (off / Godot Physics: kinematic)
+ 	floor_snap_length = 0.4
+ 	floor_max_angle = deg_to_rad(50.0)
+ 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_INHERIT
+diff --git a/tests/golden/run_golden.py b/tests/golden/run_golden.py
+index 91347f7d..e883134b 100644
+--- a/tests/golden/run_golden.py
++++ b/tests/golden/run_golden.py
+@@ -225,7 +225,46 @@ def _within(a, b, path, tol):
+     return bool(lim) and abs(a - b) <= max(lim)
+ 
+ 
++# V70 GOLDENENGINE (goldenengine_v70, JOLT71 15 Dec 2026): a golden is a regression baseline for ONE 3D physics engine. On Jolt (override.cfg or
++# project.godot says "Jolt Physics") the engine-sensitive tests (ENGINE_GOLDENS: the Drawbridge's flight_tape, whose stand-in hull grazes the sand at
++# tick ~531 and Jolt reports that contact every other tick where Godot Physics reports it every tick) are judged and recorded against
++# data/jolt/<name>.json; every other test keeps data/<name>.json (they were exact on both engines). Off (REACH_GOLDENENGINE_V70=off or the data
++# flag false): data/<name>.json for every engine, as before.
++ENGINE_GOLDENS = ("flight_tape",)
++_ENGINE = None
++
++
++def goldenengine_on():
++    env = os.environ.get("REACH_GOLDENENGINE_V70", "").lower()
++    if env in ("on", "off"):
++        return env == "on"
++    try:
++        with open(os.path.join(TREE, "data", "v70", "goldenengine.json"), encoding="utf-8") as f:
++            return bool(json.load(f).get("flags", {}).get("goldenengine_v70", False))
++    except (OSError, ValueError):
++        return False
++
++
++def live_engine():
++    """the 3D physics engine this tree boots: override.cfg wins over project.godot (Godot's own order)"""
++    global _ENGINE
++    if _ENGINE is None:
++        _ENGINE = "godot"
++        for fn in ("project.godot", "override.cfg"):
++            try:
++                with open(os.path.join(TREE, fn), encoding="utf-8") as f:
++                    txt = f.read()
++            except OSError:
++                continue
++            m = re.search(r'^\s*3d/physics_engine\s*=\s*"([^"]*)"', txt, re.M) or re.search(r'^\s*physics/3d/physics_engine\s*=\s*"([^"]*)"', txt, re.M)
++            if m:
++                _ENGINE = "jolt" if m.group(1) == "Jolt Physics" else "godot"
++    return _ENGINE
++
++
+ def golden_path(name):
++    if goldenengine_on() and live_engine() == "jolt" and name in ENGINE_GOLDENS:
++        return os.path.join(DATA, "jolt", name + ".json")
+     return os.path.join(DATA, name + ".json")
+ 
+ 
+@@ -269,6 +308,7 @@ def main():
+     a = ap.parse_args()
+     global FORCE_EXIT
+     FORCE_EXIT = a.force_exit
++    print("GOLDEN engine %s; goldenengine_v70 %s (engine goldens: %s)" % (live_engine(), "on" if goldenengine_on() else "off", ", ".join(ENGINE_GOLDENS)))
+     names = list(TESTS) if a.tests == "all" else [s.strip() for s in a.tests.split(",") if s.strip()]
+     worst = 0
+     pre = {}
+@@ -300,7 +340,7 @@ def main():
+                     print("[%s] SELF-TEST FAILED before record: %s" % (n, note))
+                     worst = max(worst, code)
+                     continue
+-                os.makedirs(DATA, exist_ok=True)
++                os.makedirs(os.path.dirname(golden_path(n)), exist_ok=True)
+                 with open(golden_path(n), "w", encoding="utf-8", newline="\n") as f:
+                     json.dump(d1, f, indent=1, sort_keys=True)
+                     f.write("\n")
+diff --git a/data/v70/joltbody.json b/data/v70/joltbody.json
+new file mode 100644
+index 00000000..f1b6300a
+--- /dev/null
++++ b/data/v70/joltbody.json
+@@ -0,0 +1,4 @@
++{
++  "_doc": "joltbody_v70 (JOLT71, PC row 7.1: headless des_skirmish 100 soldiers 24 % slower on Jolt). On the Jolt engine only, each soldier's capsule body runs in the physics server's STATIC mode: the floor walk places it every tick, and Jolt pays ~3 us a tick per moved KINEMATIC body (static ~0.5 us; measured). move_and_slide, rays, shape queries and Area3D overlaps give the same answers (checked on Jolt). Godot Physics: untouched (its Area3D does not see static bodies). Env REACH_JOLTBODY_V70=off = kinematic as before.",
++  "flags": {"joltbody_v70": true}
++}
+diff --git a/data/v70/goldenengine.json b/data/v70/goldenengine.json
+new file mode 100644
+index 00000000..66959771
+--- /dev/null
++++ b/data/v70/goldenengine.json
+@@ -0,0 +1,4 @@
++{
++  "_doc": "goldenengine_v70 (JOLT71, PC row 7.1 flight_tape drift on Jolt). On: run_golden.py judges and records the engine-sensitive goldens (flight_tape) against tests/golden/data/jolt/ when the tree boots Jolt; Godot Physics and every other test keep tests/golden/data/. Env REACH_GOLDENENGINE_V70=off = one golden for both engines, as before (Jolt flight_tape FAILs).",
++  "flags": {"goldenengine_v70": true}
++}
+diff --git a/fps/v70/joltbody/joltbody.gd b/fps/v70/joltbody/joltbody.gd
+new file mode 100644
+index 00000000..960f1b9a
+--- /dev/null
++++ b/fps/v70/joltbody/joltbody.gd
+@@ -0,0 +1,46 @@
++## V70 JOLTBODY (joltbody_v70, JOLT71 15 Dec 2026: PC row 7.1, headless des_skirmish with 100 soldiers ran 24 % slower on Jolt, 3.56 vs 2.88 ms).
++## Cause (measured in the cloud, 100 capsules moved by position every tick): Jolt spends ~3.3 us a tick on each KINEMATIC body that is moved
++## (a CharacterBody3D is kinematic), ~0.5 us on a STATIC one; Godot Physics spends ~0.5 us either way when the body's mask is empty. A soldier's
++## body is moved by the floor walk every tick (it never needs a kinematic body's push: soldier hits are tested by soldier_hits.gd, not by physics).
++## On (and only when the live engine is Jolt): the soldier's body RID runs in PhysicsServer3D BODY_MODE_STATIC. Checked on Jolt: move_and_slide gives
++## the same path, rays and shape queries still hit it, Area3D still sees it. Godot Physics is never touched (its Area3D ignores static bodies).
++## Data: data/v70/joltbody.json. Env REACH_JOLTBODY_V70=on|off (off = kinematic, as before). Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/joltbody.json"
++const JOLT := "Jolt Physics"
++static var _v = null
++static var _jolt = null
++static var applied := 0   ## gauges: bodies switched to static
++
++
++static func on() -> bool:
++	if _v != null:
++		return bool(_v)
++	var env := OS.get_environment("REACH_JOLTBODY_V70").to_lower()
++	if env == "on" or env == "off":
++		_v = env == "on"
++		return bool(_v)
++	var on_v := false
++	var f := FileAccess.open(PATH, FileAccess.READ)
++	if f != null:
++		var doc = JSON.parse_string(f.get_as_text())
++		if doc is Dictionary:
++			on_v = bool(((doc as Dictionary).get("flags", {}) as Dictionary).get("joltbody_v70", false))
++	_v = on_v
++	return on_v
++
++
++## The live 3D engine is Jolt (the project setting, which override.cfg sets in the Jolt copy).
++static func jolt() -> bool:
++	if _jolt == null:
++		_jolt = String(ProjectSettings.get_setting("physics/3d/physics_engine", "")) == JOLT
++	return bool(_jolt)
++
++
++## soldier.gd setup(): a soldier's body. Off, or not on Jolt: nothing.
++static func apply(body: CollisionObject3D) -> void:
++	if not on() or not jolt() or body == null:
++		return
++	PhysicsServer3D.body_set_mode(body.get_rid(), PhysicsServer3D.BODY_MODE_STATIC)
++	applied += 1
+diff --git a/fps/v70/goldenengine/goldenengine.gd b/fps/v70/goldenengine/goldenengine.gd
+new file mode 100644
+index 00000000..4b1a36e3
+--- /dev/null
++++ b/fps/v70/goldenengine/goldenengine.gd
+@@ -0,0 +1,24 @@
++## V70 GOLDENENGINE (goldenengine_v70, JOLT71 15 Dec 2026): the switch's reader for the game side and the gates. The work is in tests/golden/run_golden.py
++## (engine-sensitive goldens under tests/golden/data/jolt/ when the tree boots Jolt). Nothing in the game reads it. Env REACH_GOLDENENGINE_V70=on|off.
++## Fiction: a video game.
++extends RefCounted
++
++const PATH := "res://data/v70/goldenengine.json"
++static var _v = null
++
++
++static func on() -> bool:
++	if _v != null:
++		return bool(_v)
++	var env := OS.get_environment("REACH_GOLDENENGINE_V70").to_lower()
++	if env == "on" or env == "off":
++		_v = env == "on"
++		return bool(_v)
++	var on_v := false
++	var f := FileAccess.open(PATH, FileAccess.READ)
++	if f != null:
++		var doc = JSON.parse_string(f.get_as_text())
++		if doc is Dictionary:
++			on_v = bool(((doc as Dictionary).get("flags", {}) as Dictionary).get("goldenengine_v70", false))
++	_v = on_v
++	return on_v
+diff --git a/tests/golden/data/jolt/flight_tape.json b/tests/golden/data/jolt/flight_tape.json
+new file mode 100644
+index 00000000..747b30f5
+--- /dev/null
++++ b/tests/golden/data/jolt/flight_tape.json
+@@ -0,0 +1,539 @@
++{
++ "_mutate": "",
++ "actor_id": "pelican",
++ "candidates": 1,
++ "craft": "",
++ "samples": [
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "start",
++   "pos_mm": [
++    175000,
++    45745,
++    -60000
++   ],
++   "t": 0,
++   "vel_mm": [
++    0,
++    0,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    45646,
++    -60000
++   ],
++   "t": 30,
++   "vel_mm": [
++    0,
++    0,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    45652,
++    -60000
++   ],
++   "t": 60,
++   "vel_mm": [
++    0,
++    89,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    45913,
++    -60000
++   ],
++   "t": 90,
++   "vel_mm": [
++    0,
++    1084,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    46782,
++    -60000
++   ],
++   "t": 120,
++   "vel_mm": [
++    0,
++    2322,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    48227,
++    -60000
++   ],
++   "t": 150,
++   "vel_mm": [
++    0,
++    3396,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    50171,
++    -60000
++   ],
++   "t": 180,
++   "vel_mm": [
++    0,
++    4324,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    52545,
++    -60000
++   ],
++   "t": 210,
++   "vel_mm": [
++    0,
++    5124,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    55289,
++    -60000
++   ],
++   "t": 240,
++   "vel_mm": [
++    0,
++    5811,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    -46,
++    1465,
++    3
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    174990,
++    58251,
++    -60000
++   ],
++   "t": 270,
++   "vel_mm": [
++    -75,
++    5834,
++    -2
++   ]
++  },
++  {
++   "euler_mrad": [
++    -185,
++    1244,
++    27
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    174858,
++    60971,
++    -60011
++   ],
++   "t": 300,
++   "vel_mm": [
++    -535,
++    5055,
++    -62
++   ]
++  },
++  {
++   "euler_mrad": [
++    -347,
++    1008,
++    90
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    174328,
++    63292,
++    -60104
++   ],
++   "t": 330,
++   "vel_mm": [
++    -1659,
++    4247,
++    -351
++   ]
++  },
++  {
++   "euler_mrad": [
++    -489,
++    745,
++    198
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    173068,
++    65183,
++    -60436
++   ],
++   "t": 360,
++   "vel_mm": [
++    -3420,
++    3319,
++    -1033
++   ]
++  },
++  {
++   "euler_mrad": [
++    -600,
++    448,
++    354
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    170788,
++    66554,
++    -61241
++   ],
++   "t": 390,
++   "vel_mm": [
++    -5694,
++    2156,
++    -2244
++   ]
++  },
++  {
++   "euler_mrad": [
++    -668,
++    123,
++    548
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    167279,
++    67263,
++    -62811
++   ],
++   "t": 420,
++   "vel_mm": [
++    -8291,
++    667,
++    -4085
++   ]
++  },
++  {
++   "euler_mrad": [
++    -694,
++    -203,
++    755
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    162440,
++    67128,
++    -65474
++   ],
++   "t": 450,
++   "vel_mm": [
++    -10968,
++    -1214,
++    -6591
++   ]
++  },
++  {
++   "euler_mrad": [
++    -700,
++    -500,
++    946
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    156300,
++    65943,
++    -69553
++   ],
++   "t": 480,
++   "vel_mm": [
++    -13456,
++    -3519,
++    -9716
++   ]
++  },
++  {
++   "euler_mrad": [
++    -722,
++    -753,
++    1110
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    149021,
++    63495,
++    -75328
++   ],
++   "t": 510,
++   "vel_mm": [
++    -15500,
++    -6254,
++    -13327
++   ]
++  },
++  {
++   "euler_mrad": [
++    -779,
++    -919,
++    1222
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    141139,
++    60812,
++    -82722
++   ],
++   "t": 540,
++   "vel_mm": [
++    -13013,
++    0,
++    -13244
++   ]
++  },
++  {
++   "euler_mrad": [
++    -725,
++    -945,
++    1240
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    135092,
++    60543,
++    -89472
++   ],
++   "t": 570,
++   "vel_mm": [
++    -12033,
++    -1107,
++    -14533
++   ]
++  },
++  {
++   "euler_mrad": [
++    -673,
++    -968,
++    1255
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    129256,
++    60210,
++    -97036
++   ],
++   "t": 600,
++   "vel_mm": [
++    -11171,
++    -124,
++    -15375
++   ]
++  },
++  {
++   "euler_mrad": [
++    -625,
++    -987,
++    1267
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    123629,
++    59891,
++    -105222
++   ],
++   "t": 630,
++   "vel_mm": [
++    -11141,
++    -739,
++    -16991
++   ]
++  },
++  {
++   "euler_mrad": [
++    -583,
++    -1003,
++    1276
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    118143,
++    59522,
++    -113961
++   ],
++   "t": 660,
++   "vel_mm": [
++    -11145,
++    0,
++    -18437
++   ]
++  },
++  {
++   "euler_mrad": [
++    -543,
++    -1017,
++    1283
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    112825,
++    59222,
++    -123073
++   ],
++   "t": 690,
++   "vel_mm": [
++    -10471,
++    -494,
++    -18492
++   ]
++  },
++  {
++   "euler_mrad": [
++    -505,
++    -1030,
++    1290
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    107594,
++    58871,
++    -132574
++   ],
++   "t": 720,
++   "vel_mm": [
++    -10542,
++    -1106,
++    -19624
++   ]
++  }
++ ],
++ "seated": true,
++ "start_pos_mm": [
++  175000,
++  45745,
++  -60000
++ ]
++}
+diff --git a/tests/v70goldenengine/ge_gauge.py b/tests/v70goldenengine/ge_gauge.py
+new file mode 100644
+index 00000000..2c68b52f
+--- /dev/null
++++ b/tests/v70goldenengine/ge_gauge.py
+@@ -0,0 +1,72 @@
++#!/usr/bin/env python
++"""V70 GOLDENENGINE gauge (goldenengine_v70, JOLT71 15 Dec 2026). Fiction: a video game. Tooling only.
++
++Feeds run_golden.py's own do_check() two real flight_tape dumps (fixtures/, from cloud runs on 11273cdc+v7a: Godot Physics and Jolt, each run twice and
++identical) in place of a Godot run, under a fake tree engine, and checks:
++  GE-GODOT   Godot Physics tree: the Godot dump PASSES against tests/golden/data/flight_tape.json
++  GE-JOLT    Jolt tree: the Jolt dump PASSES against tests/golden/data/jolt/flight_tape.json
++  GE-SPLIT   Jolt tree: the golden used is data/jolt/, and only flight_tape moves there (soldier_trace stays in data/)
++  GE-DRIFT   the two dumps are exact to tick 510 and differ after (the engine graze this switch exists for; guards a stale fixture)
++  python -I tests/v70goldenengine/ge_gauge.py            PASS 0 / FAIL 1 / set-up stop 3
++  red: REACH_GOLDENENGINE_V70=off  (GE-JOLT and GE-SPLIT fail: the Jolt dump is judged against the Godot golden)
++"""
++import importlib.util
++import json
++import os
++import sys
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++TREE = os.path.abspath(os.path.join(HERE, "..", ".."))
++
++
++def load_rg():
++    spec = importlib.util.spec_from_file_location("run_golden", os.path.join(TREE, "tests", "golden", "run_golden.py"))
++    m = importlib.util.module_from_spec(spec)
++    spec.loader.exec_module(m)
++    return m
++
++
++def main():
++    fx = {}
++    for k in ("godot", "jolt"):
++        p = os.path.join(HERE, "fixtures", "flight_tape_%s_dump.json" % k)
++        if not os.path.exists(p):
++            print("GOLDENENGINE: STOP missing fixture %s" % p)
++            return 3
++        with open(p, encoding="utf-8") as f:
++            fx[k] = json.load(f)
++    rg = load_rg()
++    print("GOLDENENGINE switch %s" % ("on" if rg.goldenengine_on() else "off"))
++    bad = []
++
++    def check(engine, dump):
++        rg._ENGINE = engine
++        rg.run_dump = lambda name, tag, mutate="": ("ok", dump, "")
++        return rg.do_check("flight_tape")
++
++    st, d = check("godot", fx["godot"])
++    print("[%s] GE-GODOT %s %s" % ("PASS" if st == "pass" else "FAIL", st, d[:2]))
++    if st != "pass":
++        bad.append("GE-GODOT")
++    st, d = check("jolt", fx["jolt"])
++    print("[%s] GE-JOLT %s %s" % ("PASS" if st == "pass" else "FAIL", st, d[:2]))
++    if st != "pass":
++        bad.append("GE-JOLT")
++    rg._ENGINE = "jolt"
++    gp, gs = rg.golden_path("flight_tape"), rg.golden_path("soldier_trace")
++    ok = os.path.join("data", "jolt") in gp and os.path.join("data", "jolt") not in gs
++    print("[%s] GE-SPLIT flight_tape -> %s, soldier_trace -> %s" % ("PASS" if ok else "FAIL", os.path.relpath(gp, TREE), os.path.relpath(gs, TREE)))
++    if not ok:
++        bad.append("GE-SPLIT")
++    a, b = fx["godot"]["samples"], fx["jolt"]["samples"]
++    same = [x["t"] for x, y in zip(a, b) if x["pos_mm"] == y["pos_mm"] and x["vel_mm"] == y["vel_mm"]]
++    ok = len(a) == len(b) == 25 and max(same) == 510 and len(same) == 18
++    print("[%s] GE-DRIFT exact through tick %d (%d of %d samples), then apart" % ("PASS" if ok else "FAIL", max(same), len(same), len(a)))
++    if not ok:
++        bad.append("GE-DRIFT")
++    print("GOLDENENGINE: %s" % ("PASS" if not bad else "FAIL " + ",".join(bad)))
++    return 0 if not bad else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tests/v70goldenengine/fixtures/flight_tape_godot_dump.json b/tests/v70goldenengine/fixtures/flight_tape_godot_dump.json
+new file mode 100644
+index 00000000..b8d54b06
+--- /dev/null
++++ b/tests/v70goldenengine/fixtures/flight_tape_godot_dump.json
+@@ -0,0 +1,539 @@
++{
++ "_mutate": "",
++ "actor_id": "pelican",
++ "candidates": 1,
++ "craft": "",
++ "samples": [
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "start",
++   "pos_mm": [
++    175000,
++    45745,
++    -60000
++   ],
++   "t": 0,
++   "vel_mm": [
++    0,
++    0,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    45646,
++    -60000
++   ],
++   "t": 30,
++   "vel_mm": [
++    0,
++    0,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    45652,
++    -60000
++   ],
++   "t": 60,
++   "vel_mm": [
++    0,
++    89,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    45913,
++    -60000
++   ],
++   "t": 90,
++   "vel_mm": [
++    0,
++    1084,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    46782,
++    -60000
++   ],
++   "t": 120,
++   "vel_mm": [
++    0,
++    2322,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    48227,
++    -60000
++   ],
++   "t": 150,
++   "vel_mm": [
++    0,
++    3396,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    50171,
++    -60000
++   ],
++   "t": 180,
++   "vel_mm": [
++    0,
++    4324,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    52545,
++    -60000
++   ],
++   "t": 210,
++   "vel_mm": [
++    0,
++    5124,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    55289,
++    -60000
++   ],
++   "t": 240,
++   "vel_mm": [
++    0,
++    5811,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    -46,
++    1465,
++    3
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    174990,
++    58251,
++    -60000
++   ],
++   "t": 270,
++   "vel_mm": [
++    -75,
++    5834,
++    -2
++   ]
++  },
++  {
++   "euler_mrad": [
++    -185,
++    1244,
++    27
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    174858,
++    60971,
++    -60011
++   ],
++   "t": 300,
++   "vel_mm": [
++    -535,
++    5055,
++    -62
++   ]
++  },
++  {
++   "euler_mrad": [
++    -347,
++    1008,
++    90
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    174328,
++    63292,
++    -60104
++   ],
++   "t": 330,
++   "vel_mm": [
++    -1659,
++    4247,
++    -351
++   ]
++  },
++  {
++   "euler_mrad": [
++    -489,
++    745,
++    198
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    173068,
++    65183,
++    -60436
++   ],
++   "t": 360,
++   "vel_mm": [
++    -3420,
++    3319,
++    -1033
++   ]
++  },
++  {
++   "euler_mrad": [
++    -600,
++    448,
++    354
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    170788,
++    66554,
++    -61241
++   ],
++   "t": 390,
++   "vel_mm": [
++    -5694,
++    2156,
++    -2244
++   ]
++  },
++  {
++   "euler_mrad": [
++    -668,
++    123,
++    548
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    167279,
++    67263,
++    -62811
++   ],
++   "t": 420,
++   "vel_mm": [
++    -8291,
++    667,
++    -4085
++   ]
++  },
++  {
++   "euler_mrad": [
++    -694,
++    -203,
++    755
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    162440,
++    67128,
++    -65474
++   ],
++   "t": 450,
++   "vel_mm": [
++    -10968,
++    -1214,
++    -6591
++   ]
++  },
++  {
++   "euler_mrad": [
++    -700,
++    -500,
++    946
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    156300,
++    65943,
++    -69553
++   ],
++   "t": 480,
++   "vel_mm": [
++    -13456,
++    -3519,
++    -9716
++   ]
++  },
++  {
++   "euler_mrad": [
++    -722,
++    -753,
++    1110
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    149021,
++    63495,
++    -75328
++   ],
++   "t": 510,
++   "vel_mm": [
++    -15500,
++    -6254,
++    -13327
++   ]
++  },
++  {
++   "euler_mrad": [
++    -775,
++    -912,
++    1218
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    141420,
++    60796,
++    -82444
++   ],
++   "t": 540,
++   "vel_mm": [
++    -10721,
++    -123,
++    -10972
++   ]
++  },
++  {
++   "euler_mrad": [
++    -697,
++    -949,
++    1243
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    136181,
++    60386,
++    -88407
++   ],
++   "t": 570,
++   "vel_mm": [
++    -10921,
++    -1950,
++    -13514
++   ]
++  },
++  {
++   "euler_mrad": [
++    -626,
++    -979,
++    1261
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    130773,
++    59929,
++    -95601
++   ],
++   "t": 600,
++   "vel_mm": [
++    -11023,
++    -1101,
++    -15555
++   ]
++  },
++  {
++   "euler_mrad": [
++    -575,
++    -998,
++    1272
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    125276,
++    59512,
++    -103777
++   ],
++   "t": 630,
++   "vel_mm": [
++    -11059,
++    -979,
++    -17194
++   ]
++  },
++  {
++   "euler_mrad": [
++    -536,
++    -1012,
++    1279
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    119812,
++    59135,
++    -112623
++   ],
++   "t": 660,
++   "vel_mm": [
++    -11085,
++    -1343,
++    -18584
++   ]
++  },
++  {
++   "euler_mrad": [
++    -500,
++    -1025,
++    1286
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    114496,
++    58844,
++    -121828
++   ],
++   "t": 690,
++   "vel_mm": [
++    -10428,
++    -491,
++    -18575
++   ]
++  },
++  {
++   "euler_mrad": [
++    -455,
++    -1039,
++    1292
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    109518,
++    58601,
++    -130924
++   ],
++   "t": 720,
++   "vel_mm": [
++    -8135,
++    -123,
++    -15247
++   ]
++  }
++ ],
++ "seated": true,
++ "start_pos_mm": [
++  175000,
++  45745,
++  -60000
++ ]
++}
+\ No newline at end of file
+diff --git a/tests/v70goldenengine/fixtures/flight_tape_jolt_dump.json b/tests/v70goldenengine/fixtures/flight_tape_jolt_dump.json
+new file mode 100644
+index 00000000..21c122b2
+--- /dev/null
++++ b/tests/v70goldenengine/fixtures/flight_tape_jolt_dump.json
+@@ -0,0 +1,539 @@
++{
++ "_mutate": "",
++ "actor_id": "pelican",
++ "candidates": 1,
++ "craft": "",
++ "samples": [
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "start",
++   "pos_mm": [
++    175000,
++    45745,
++    -60000
++   ],
++   "t": 0,
++   "vel_mm": [
++    0,
++    0,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    45646,
++    -60000
++   ],
++   "t": 30,
++   "vel_mm": [
++    0,
++    0,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    45652,
++    -60000
++   ],
++   "t": 60,
++   "vel_mm": [
++    0,
++    89,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    45913,
++    -60000
++   ],
++   "t": 90,
++   "vel_mm": [
++    0,
++    1084,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    46782,
++    -60000
++   ],
++   "t": 120,
++   "vel_mm": [
++    0,
++    2322,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    48227,
++    -60000
++   ],
++   "t": 150,
++   "vel_mm": [
++    0,
++    3396,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    50171,
++    -60000
++   ],
++   "t": 180,
++   "vel_mm": [
++    0,
++    4324,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    52545,
++    -60000
++   ],
++   "t": 210,
++   "vel_mm": [
++    0,
++    5124,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    0,
++    1571,
++    0
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "space",
++   "pos_mm": [
++    175000,
++    55289,
++    -60000
++   ],
++   "t": 240,
++   "vel_mm": [
++    0,
++    5811,
++    0
++   ]
++  },
++  {
++   "euler_mrad": [
++    -46,
++    1465,
++    3
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    174990,
++    58251,
++    -60000
++   ],
++   "t": 270,
++   "vel_mm": [
++    -75,
++    5834,
++    -2
++   ]
++  },
++  {
++   "euler_mrad": [
++    -185,
++    1244,
++    27
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    174858,
++    60971,
++    -60011
++   ],
++   "t": 300,
++   "vel_mm": [
++    -535,
++    5055,
++    -62
++   ]
++  },
++  {
++   "euler_mrad": [
++    -347,
++    1008,
++    90
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    174328,
++    63292,
++    -60104
++   ],
++   "t": 330,
++   "vel_mm": [
++    -1659,
++    4247,
++    -351
++   ]
++  },
++  {
++   "euler_mrad": [
++    -489,
++    745,
++    198
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    173068,
++    65183,
++    -60436
++   ],
++   "t": 360,
++   "vel_mm": [
++    -3420,
++    3319,
++    -1033
++   ]
++  },
++  {
++   "euler_mrad": [
++    -600,
++    448,
++    354
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    170788,
++    66554,
++    -61241
++   ],
++   "t": 390,
++   "vel_mm": [
++    -5694,
++    2156,
++    -2244
++   ]
++  },
++  {
++   "euler_mrad": [
++    -668,
++    123,
++    548
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    167279,
++    67263,
++    -62811
++   ],
++   "t": 420,
++   "vel_mm": [
++    -8291,
++    667,
++    -4085
++   ]
++  },
++  {
++   "euler_mrad": [
++    -694,
++    -203,
++    755
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    162440,
++    67128,
++    -65474
++   ],
++   "t": 450,
++   "vel_mm": [
++    -10968,
++    -1214,
++    -6591
++   ]
++  },
++  {
++   "euler_mrad": [
++    -700,
++    -500,
++    946
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    156300,
++    65943,
++    -69553
++   ],
++   "t": 480,
++   "vel_mm": [
++    -13456,
++    -3519,
++    -9716
++   ]
++  },
++  {
++   "euler_mrad": [
++    -722,
++    -753,
++    1110
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    149021,
++    63495,
++    -75328
++   ],
++   "t": 510,
++   "vel_mm": [
++    -15500,
++    -6254,
++    -13327
++   ]
++  },
++  {
++   "euler_mrad": [
++    -779,
++    -919,
++    1222
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "w_turn",
++   "pos_mm": [
++    141139,
++    60812,
++    -82722
++   ],
++   "t": 540,
++   "vel_mm": [
++    -13013,
++    0,
++    -13244
++   ]
++  },
++  {
++   "euler_mrad": [
++    -725,
++    -945,
++    1240
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    135092,
++    60543,
++    -89472
++   ],
++   "t": 570,
++   "vel_mm": [
++    -12033,
++    -1107,
++    -14533
++   ]
++  },
++  {
++   "euler_mrad": [
++    -673,
++    -968,
++    1255
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    129256,
++    60210,
++    -97036
++   ],
++   "t": 600,
++   "vel_mm": [
++    -11171,
++    -124,
++    -15375
++   ]
++  },
++  {
++   "euler_mrad": [
++    -625,
++    -987,
++    1267
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    123629,
++    59891,
++    -105222
++   ],
++   "t": 630,
++   "vel_mm": [
++    -11141,
++    -739,
++    -16991
++   ]
++  },
++  {
++   "euler_mrad": [
++    -583,
++    -1003,
++    1276
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    118143,
++    59522,
++    -113961
++   ],
++   "t": 660,
++   "vel_mm": [
++    -11145,
++    0,
++    -18437
++   ]
++  },
++  {
++   "euler_mrad": [
++    -543,
++    -1017,
++    1283
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    112825,
++    59222,
++    -123073
++   ],
++   "t": 690,
++   "vel_mm": [
++    -10471,
++    -494,
++    -18492
++   ]
++  },
++  {
++   "euler_mrad": [
++    -505,
++    -1030,
++    1290
++   ],
++   "flight_state": "parked",
++   "mode": "DROPSHIP",
++   "phase": "coast",
++   "pos_mm": [
++    107594,
++    58871,
++    -132574
++   ],
++   "t": 720,
++   "vel_mm": [
++    -10542,
++    -1106,
++    -19624
++   ]
++  }
++ ],
++ "seated": true,
++ "start_pos_mm": [
++  175000,
++  45745,
++  -60000
++ ]
++}
+\ No newline at end of file
+diff --git a/tests/v70joltbody/jb_gauge.gd b/tests/v70joltbody/jb_gauge.gd
+new file mode 100644
+index 00000000..8b674554
+--- /dev/null
++++ b/tests/v70joltbody/jb_gauge.gd
+@@ -0,0 +1,155 @@
++## V70 JOLTBODY gauge (joltbody_v70, JOLT71 15 Dec 2026). Fiction: a video game. Test code only.
++## Runs in a tree that boots Jolt (override.cfg, as the PC's Jolt copy / PLAY_JOLT):
++##   godot --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v70joltbody/jb_gauge.gd
++## 60 desert soldiers by the firebase (the des_skirmish set-up, floor walk on). Checks:
++##   JB-STATIC  every soldier body runs STATIC in the physics server (the switch's work)
++##   JB-RAY     a ray on the soldier layer still hits a soldier body
++##   JB-AREA    an Area3D still sees a soldier body
++##   JB-SLIDE   a soldier dropped 2 m in capsule mode still move_and_slides: it falls and rests on a floor
++##   JB-COST    the tick time outside the nodes' physics pass (the server step + the process pass), 240 ticks with the bodies forced KINEMATIC, then
++##              240 STATIC, same scene: static saves >= 1.5 us a body (Jolt measured ~3 us a body; des_skirmish server step 0.31 -> 0.11 ms)
++## One line "JOLTBODY: PASS|FAIL <checks>"; exit 0 PASS, 1 FAIL, 3 set-up stop (not Jolt, no soldiers).  red: REACH_JOLTBODY_V70=off (JB-STATIC fails)
++extends SceneTree
++
++const Host := preload("res://fps/v66/desert/desert_host.gd")
++const Dir := preload("res://fps/merge02/director.gd")
++const Cfg := preload("res://fps/merge02/cfg.gd")
++const Terrain := preload("res://sim/v66/desert/terrain.gd")
++const FW := preload("res://fps/v66/floorwalk/floorwalk.gd")
++const JB := preload("res://fps/v70/joltbody/joltbody.gd")
++const Stamp := preload("res://tests/v70joltbody/stamp.gd")
++
++var host: Node3D
++var d: Node3D
++var bad: Array = []
++var ran: Array = []
++
++
++func _ok(tag: String, cond: bool, msg: String) -> void:
++	ran.append(tag)
++	print("[%s] %s %s" % ["PASS" if cond else "FAIL", tag, msg])
++	if not cond and not bad.has(tag):
++		bad.append(tag)
++
++
++func _initialize() -> void:
++	for k in ["REACH_DESNAV_V66", "REACH_DESWALK_V66"]:
++		if OS.get_environment(k) == "":
++			OS.set_environment(k, "on")
++	Cfg.override_doc = {"seed": 1}
++	Dir.autospawn = false
++	create_timer(300.0).timeout.connect(func():
++		print("JOLTBODY: FAIL watchdog")
++		quit(3))
++	_run.call_deferred()
++
++
++func _stop(why: String) -> void:
++	print("JOLTBODY: STOP " + why)
++	quit(3)
++
++
++func _run() -> void:
++	if not JB.jolt():
++		_stop("this tree boots %s, not Jolt (run it in the Jolt copy)" % str(ProjectSettings.get_setting("physics/3d/physics_engine", "")))
++		return
++	print("JOLTBODY switch %s, engine %s" % [JB.on(), ProjectSettings.get_setting("physics/3d/physics_engine")])
++	host = Host.new()
++	root.add_child(host)
++	d = Dir.new()
++	host.add_child(d)
++	d.setup(host)
++	for i in 3:
++		await physics_frame
++	d.ensure_nav()
++	var fbd: Dictionary = Terrain.pois().get("firebase_anvil", {"x": 0.0, "z": 0.0})
++	var fb := Vector3(float(fbd["x"]), 0.0, float(fbd["z"]))
++	var bodies: Array = []
++	for i in 60:
++		var p: Vector3 = fb + Vector3(float(i % 10) * 3.0 - 15.0, 0.0, float(floori(i / 10.0)) * 3.0 + 20.0)
++		p.y = Terrain.height_at(p.x, p.z) + 0.05
++		var s = d.spawn("unsc_marine" if i % 2 == 0 else "cov_grunt", "assault_rifle" if i % 2 == 0 else "plasma_rifle", p, 0.0, "q%d" % floori(i / 6.0), i % 6 == 0)
++		if s != null:
++			bodies.append(s)
++	if bodies.size() < 30:
++		_stop("only %d soldiers spawned (cloud rig: placeholder bodies missing?)" % bodies.size())
++		return
++	for i in 30:
++		await physics_frame
++	var st := 0
++	for s in bodies:
++		if PhysicsServer3D.body_get_mode((s as CollisionObject3D).get_rid()) == PhysicsServer3D.BODY_MODE_STATIC:
++			st += 1
++	_ok("JB-STATIC", st == bodies.size(), "%d of %d soldier bodies static in the server (switch %s)" % [st, bodies.size(), JB.on()])
++	var tgt: CharacterBody3D = bodies[5]
++	var top: Vector3 = tgt.global_position + Vector3.UP * 6.0
++	var q := PhysicsRayQueryParameters3D.create(top, tgt.global_position, tgt.collision_layer)
++	var hit := root.get_world_3d().direct_space_state.intersect_ray(q)
++	_ok("JB-RAY", hit.get("collider") == tgt, "ray down onto soldier 5 hit %s" % str(hit.get("collider")))
++	var ar := Area3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(1.0, 3.0, 1.0)
++	cs.shape = bx
++	ar.add_child(cs)
++	ar.collision_mask = tgt.collision_layer
++	root.add_child(ar)
++	ar.global_position = tgt.global_position + Vector3.UP
++	for i in 4:
++		await physics_frame
++	_ok("JB-AREA", ar.get_overlapping_bodies().has(tgt), "Area3D over soldier 5 sees %s" % str(ar.get_overlapping_bodies()))
++	ar.queue_free()
++	var thr: CharacterBody3D = bodies[12]
++	var open_p: Vector3 = fb + Vector3(0.0, 0.0, -250.0)   # open sand away from the firebase decks
++	open_p.y = Terrain.height_at(open_p.x, open_p.z) + 0.05
++	var fl := StaticBody3D.new()   # a plain floor: the desert's ground colliders only stream round a player, and this gauge has none
++	var fcs := CollisionShape3D.new()
++	var fbx := BoxShape3D.new()
++	fbx.size = Vector3(40.0, 1.0, 40.0)
++	fcs.shape = fbx
++	fl.add_child(fcs)
++	fl.collision_layer = 1
++	root.add_child(fl)
++	fl.global_position = open_p + Vector3(0.0, -0.55, 0.0)
++	thr.global_position = open_p
++	for i in 10:
++		await physics_frame
++	thr.global_position = open_p + Vector3.UP * 2.0   # 2 m over the floor, in capsule mode: gravity + move_and_slide must land it
++	FW.to_capsule(thr, "gauge")
++	var cs0 := int(FW.stats.capsule_steps)
++	var p0: Vector3 = thr.global_position
++	for i in 120:
++		await physics_frame
++	var p1: Vector3 = thr.global_position
++	var gq := PhysicsRayQueryParameters3D.create(p1 + Vector3.UP * 3.0, p1 + Vector3.DOWN * 20.0, 1, [thr.get_rid()])
++	var gh := root.get_world_3d().direct_space_state.intersect_ray(gq)
++	var off: float = p1.y - (gh.position as Vector3).y if not gh.is_empty() else 99.0
++	_ok("JB-SLIDE", int(FW.stats.capsule_steps) > cs0 and p0.y - p1.y > 1.5 and absf(off) < 0.1,
++		"dropped 2 m in capsule mode: %d capsule steps, fell %.2f m, rests %.3f m off the floor (mode now %s)" % [int(FW.stats.capsule_steps) - cs0, p0.y - p1.y, off, FW.state(thr).mode])
++	var a := Stamp.new()
++	a.first = true
++	var z := Stamp.new()
++	z.first = false
++	root.add_child(a)
++	root.add_child(z)
++	var cost := {}
++	for mode in [PhysicsServer3D.BODY_MODE_KINEMATIC, PhysicsServer3D.BODY_MODE_STATIC]:
++		for s in bodies:
++			if is_instance_valid(s):
++				PhysicsServer3D.body_set_mode((s as CollisionObject3D).get_rid(), mode)
++		for i in 30:
++			await physics_frame
++		var acc := 0
++		var n := 0
++		for i in 240:
++			await physics_frame
++			var now := Time.get_ticks_usec()
++			if z.mark > 0:
++				acc += now - z.mark
++				n += 1
++		cost[mode] = float(acc) / maxf(1.0, float(n))
++	var k := float(cost[PhysicsServer3D.BODY_MODE_KINEMATIC])
++	var s_ := float(cost[PhysicsServer3D.BODY_MODE_STATIC])
++	_ok("JB-COST", k - s_ >= 1.5 * float(bodies.size()), "physics step with the soldier bodies kinematic %.0f us, static %.0f us a tick (saved %.0f us, want >= %.0f: 1.5 us a body)" % [k, s_, k - s_, 1.5 * float(bodies.size())])
++	print("JOLTBODY: %s" % ("PASS" if bad.is_empty() else "FAIL " + ",".join(bad)))
++	quit(0 if bad.is_empty() else 1)
+diff --git a/tests/v70joltbody/stamp.gd b/tests/v70joltbody/stamp.gd
+new file mode 100644
+index 00000000..b7619734
+--- /dev/null
++++ b/tests/v70joltbody/stamp.gd
+@@ -0,0 +1,13 @@
++## JOLTBODY gauge helper: a node that stamps the time at the start (first) or end (last) of the physics and process passes. Test code only.
++extends Node
++var first := true
++var phys_us := 0
++var proc_us := 0
++var mark := 0
++func _ready() -> void:
++	process_physics_priority = -100000 if first else 100000
++	process_priority = -100000 if first else 100000
++func _physics_process(_d: float) -> void:
++	mark = Time.get_ticks_usec()
++func _process(_d: float) -> void:
++	proc_us = Time.get_ticks_usec()
+diff --git a/tests/v70joltbody/PC_ROW_JOLT71.sh b/tests/v70joltbody/PC_ROW_JOLT71.sh
+new file mode 100644
+index 00000000..00d5c5eb
+--- /dev/null
++++ b/tests/v70joltbody/PC_ROW_JOLT71.sh
+@@ -0,0 +1,28 @@
++#!/usr/bin/env bash
++# JOLT71 PC re-run of row 7.1 (joltbody_v70 + goldenengine_v70). Fiction: a video game. Run from the build tree (v7 applied), quiet PC, nothing else running.
++#   bash tests/v70joltbody/PC_ROW_JOLT71.sh            (steps 1-4; about 25 min)
++# Pass criteria:
++#   A  Jolt gauge: JOLTBODY: PASS (exit 0); red REACH_JOLTBODY_V70=off: JOLTBODY: FAIL JB-STATIC (exit 1)
++#   B  golden gauge: GOLDENENGINE: PASS; red REACH_GOLDENENGINE_V70=off: FAIL GE-JOLT,GE-SPLIT
++#   C  timing (exclusive): des_skirmish 100 soldiers, Jolt + joltbody ON frame mean <= 1.05 x Godot Physics mean (PC 7.1 had 3.56 vs 2.88 ms);
++#      Jolt + joltbody OFF should reproduce the old gap (the red)
++#   D  goldens on Jolt: check -> 6/6 PASS (flight_tape against tests/golden/data/jolt/, recorded in the cloud from a Jolt run: if the PC's Jolt
++#      dump differs, `record --tests flight_tape` in the Jolt copy makes the PC's own, then check again); self-test flight_tape -> SEEN RED.
++#      Godot tree: check -> 6/6 PASS as before.
++set -uo pipefail
++J="${JOLT_COPY_DEST:-$(cd ../../.. && pwd)/Experiments/v63_jolt_copy/source}"
++echo "== 0 refresh the Jolt copy ($J)"; bash tools/v63/jolt/jolt_copy.sh refresh && bash tools/v63/jolt/jolt_copy.sh check
++G() { local tree="$1" label="$2"; shift 2; ( cd "$tree" && bash tools/v38_godot.sh "${LOCK:-shared}" "$label" "$@" ); }
++echo "== A joltbody gauge (Jolt copy)"
++G "$J" jb_on --headless --fixed-fps 60 --audio-driver Dummy --script res://tests/v70joltbody/jb_gauge.gd | grep -E "^\[|JOLTBODY"
++REACH_JOLTBODY_V70=off G "$J" jb_off --headless --fixed-fps 60 --audio-driver Dummy --script res://tests/v70joltbody/jb_gauge.gd | grep -E "JOLTBODY:"
++echo "== B goldenengine gauge"
++( cd "$J" && python -I tests/v70goldenengine/ge_gauge.py; REACH_GOLDENENGINE_V70=off python -I tests/v70goldenengine/ge_gauge.py | tail -1 )
++echo "== C timing (exclusive): Godot, Jolt ON, Jolt OFF"
++for row in "godot:.:" "jolt_on:$J:on" "jolt_off:$J:off"; do
++  IFS=: read -r name tree sw <<< "$row"
++  REACH_JOLTBODY_V70="${sw:-on}" LOCK=exclusive G "$tree" "sk_$name" --headless --fixed-fps 60 --audio-driver Dummy --script res://tests/v66desert/des_skirmish.gd -- --n=100 --secs=120 --seed=1 --perf | grep -E "DESKIRMISH perf" | sed "s/^/$name: /"
++done
++echo "== D goldens"
++( cd "$J" && python -I tests/golden/run_golden.py check && python -I tests/golden/run_golden.py self-test --tests flight_tape )
++python -I tests/golden/run_golden.py check
+diff --git a/tests/v70joltbody/PC_ROW_JOLT71.bat b/tests/v70joltbody/PC_ROW_JOLT71.bat
+new file mode 100644
+index 00000000..198ccc17
+--- /dev/null
++++ b/tests/v70joltbody/PC_ROW_JOLT71.bat
+@@ -0,0 +1,54 @@
++@echo off
++rem V70 JOLT71 PC re-run of row 7.1 (joltbody_v70 + goldenengine_v70; Costa wants Jolt ON). One command:
++rem   set GODOT=path\to\Godot_v4.7.2.exe   then   tests\v70joltbody\PC_ROW_JOLT71.bat [JOLTDIR]
++rem JOLTDIR = the Jolt copy (default ..\..\..\Experiments\v63_jolt_copy\source, the one tools/v63/jolt/jolt_copy.sh makes). It is refreshed first
++rem (git bash: bash tools/v63/jolt/jolt_copy.sh refresh). Run from the game folder (v7 applied), quiet PC, nothing else running. Fiction: a video game.
++rem Rows (results in logs\JOLT71_ROW\SUMMARY.txt):
++rem   A  joltbody gauge in the Jolt copy: JOLTBODY: PASS (exit 0); red REACH_JOLTBODY_V70=off: JOLTBODY: FAIL JB-STATIC
++rem   B  goldenengine gauge: GOLDENENGINE: PASS; red REACH_GOLDENENGINE_V70=off: FAIL GE-JOLT,GE-SPLIT
++rem   C  timing, headless des_skirmish 100 soldiers 120 s seed 1 (row 7.1's run), ABAB: Godot Physics / Jolt + joltbody ON / Jolt + joltbody OFF.
++rem      PASS: Jolt ON frame mean <= 1.05 x Godot mean (7.1 had 3.56 vs 2.88 ms); Jolt OFF should show the old gap (the red).
++rem   D  goldens: Jolt copy check 6/6 PASS (flight_tape against tests\golden\data\jolt\, recorded in the cloud from a Jolt run; if the PC's Jolt dump
++rem      differs, run "python -I tests\golden\run_golden.py record --tests flight_tape" in the Jolt copy, then check again) + self-test flight_tape
++rem      SEEN RED; build tree (Godot Physics) check 6/6 PASS as before.
++if "%GODOT%"=="" (echo set GODOT=path\to\godot.exe first & exit /b 1)
++set J=%1
++if "%J%"=="" set J=..\..\..\Experiments\v63_jolt_copy\source
++set OUT=%CD%\logs\JOLT71_ROW
++if not exist "%OUT%" mkdir "%OUT%"
++if exist "%OUT%\SUMMARY.txt" del "%OUT%\SUMMARY.txt"
++set GOLDEN_DIRECT=1
++echo == 0 refresh the Jolt copy %J%
++bash tools/v63/jolt/jolt_copy.sh refresh > "%OUT%\0_refresh.txt" 2>&1
++bash tools/v63/jolt/jolt_copy.sh check >> "%OUT%\0_refresh.txt" 2>&1
++echo == A joltbody gauge
++pushd "%J%"
++"%GODOT%" --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v70joltbody/jb_gauge.gd > "%OUT%\A_jb_on.txt" 2>&1
++setlocal & set "REACH_JOLTBODY_V70=off" & "%GODOT%" --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v70joltbody/jb_gauge.gd > "%OUT%\A_jb_off_red.txt" 2>&1 & endlocal
++echo == B goldenengine gauge
++python -I tests\v70goldenengine\ge_gauge.py > "%OUT%\B_ge_on.txt" 2>&1
++setlocal & set "REACH_GOLDENENGINE_V70=off" & python -I tests\v70goldenengine\ge_gauge.py > "%OUT%\B_ge_off_red.txt" 2>&1 & endlocal
++popd
++echo == C timing (ABAB)
++for %%P in (1 2) do call :pass %%P
++echo == D goldens
++pushd "%J%"
++python -I tests\golden\run_golden.py check > "%OUT%\D_jolt_check.txt" 2>&1
++python -I tests\golden\run_golden.py self-test --tests flight_tape > "%OUT%\D_jolt_selftest.txt" 2>&1
++popd
++python -I tests\golden\run_golden.py check > "%OUT%\D_godot_check.txt" 2>&1
++powershell -NoProfile -Command "Get-ChildItem '%OUT%\*.txt' | Where-Object { $_.Name -ne 'SUMMARY.txt' } | Sort-Object Name | ForEach-Object { '== ' + $_.Name; Select-String -Path $_.FullName -Pattern '^JOLTBODY:','^GOLDENENGINE:','^JOLTPROBE','DESKIRMISH perf','^\[[a-z_]+\] ','^GOLDEN engine' | ForEach-Object { $_.Line } }" > "%OUT%\SUMMARY.txt"
++echo done: %OUT%\SUMMARY.txt
++type "%OUT%\SUMMARY.txt"
++exit /b 0
++:pass
++call :sk GODOT . on %1
++call :sk JOLT_ON "%J%" on %1
++call :sk JOLT_OFF "%J%" off %1
++exit /b 0
++:sk
++echo == des_skirmish %1 pass %4
++pushd %2
++setlocal & set "REACH_JOLTBODY_V70=%3" & set "GODOT_LOCK_MODE=exclusive" & "%GODOT%" --headless --fixed-fps 60 --audio-driver Dummy --path . --script res://tests/v66desert/des_skirmish.gd -- --n=100 --secs=120 --seed=1 --perf > "%OUT%\C_%1_pass%4.txt" 2>&1 & endlocal
++popd
++exit /b 0

@@ -124,3 +124,4 @@
 03:29Z REVIEW_STACK v7b DONE: v7b diff fb6a54a3 (120 files), combined v6+v7 35c1a255 (341 files), bat 36214d2c, gates GREEN, golden 5/6 SAME (boot_world +33 intended)
 03:31Z BASTION driver seat DONE (bastview/bastramps/bastionr6/bastgunner ON; film pages/review/BASTION/), CRV05_GEMINI 1/2/8 handback, H1_WAVEVAR WIP, H4 RUN_FLIGHTFEEL WIP, JOLT71 claimed
 03:48Z H4 READY for PC: RUN_FLIGHTFEEL.bat (9 craft + Moth HOVER->FLIGHT, results.json), diff 7ab15387 on STALLREVIEW
+03:49Z JOLT71 DONE: joltbody_v70 ON (soldier bodies static on Jolt; cloud step 0.31->0.11 ms) + goldenengine_v70 ON (Jolt flight_tape golden; drift = Drawbridge sand graze tick ~531). Diff 8c629b07, PC_ROW_JOLT71.bat
