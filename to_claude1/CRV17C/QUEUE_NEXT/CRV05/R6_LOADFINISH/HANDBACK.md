@@ -1,8 +1,8 @@
 ---
 id: CRV-05 risk 6 (loading finishes with work outstanding) + risk 7 options
 from: Claude2
-status: DONE (risk 6 built; risk 7 = options note for Costa, not built)
-finished_utc: 2026-12-15T01:35Z
+status: DONE v2 (FF3 review blocker fixed; risk 7 = options note for Costa, not built)
+finished_utc: 2026-12-15T01:20Z (v2)
 machine: cloud
 weekly_usage: not readable from a thread
 laptop_health: na (cloud)
@@ -10,6 +10,32 @@ laptop_health: na (cloud)
 # loadfinish_v70 ON: a load screen that lifts on its fallback keeps warming in the background, and the LAN world waits for it
 
 Base: 11273cdc + REVIEW_STACK v6 (fce9b2ab; cloud tree = 9eafa8af + MAIN_9eafa8af_to_11273cdc + REVIEW_STACK_v6_on_11273cdc.diff). Fiction: a video game.
+
+
+## v2 (FF3 review, REVIEW_C2/R6_LOADFINISH_review.md): the blocker is fixed
+- **Blocker:** v1's background pump went on to START warmsweep (sweep camera made current, game.set_paused flipped) and firstshot mid-play, and preload's queued effect draws still popped in front of the camera.
+- **Now, in background mode:**
+  - desload never calls the warmsweep or firstshot pumps. A stage that was already running before the lift runs on its own node as before.
+  - preload's queued effect draws are dropped at the lift (counted in stats.draws_dropped); they warm on first use instead.
+  - Only in-flight work is waited for: deswarm, wfxwarm, the fleet bake and preload's threaded loads.
+- **Smaller notes, all done:**
+  - A "LOADFINISH waiting for warm-up ... N of 90 s" line prints every 10 s, so a net hold isn't read as a hang.
+  - LoadFinish.reset() runs in desload.setup(), so a new game starts with fresh counters.
+  - The swreg entry now sits right after loadgate2_v70 instead of at the end. The control-arm entry REACH_LOADFINISH_CONTROL is at the end of "controls".
+- **Gauge v2 (logs/v2_gauge_*.txt).** RESUME and HUNG use a 3D stand-in game with its own gameplay camera and a counted set_paused().
+
+| row | ON | red 1 REACH_LOADFINISH_V70=off | red 2 REACH_LOADFINISH_CONTROL=startstages (= v1's bug) |
+|---|---|---|---|
+| RESUME | PASS: background done 4.50 s, warmsweep never started | FAIL | FAIL (warmsweep started 4.03 s, background gave up) |
+| INPLAY | PASS: gameplay camera kept, 0 pause calls, 0 queued draws left | FAIL (3 draws left) | FAIL (1 pause call, 3 draws left) |
+| HUNG | PASS | FAIL | PASS |
+| DONE | PASS | PASS | PASS |
+
+- **Diff v2:** loadfinish_v70_v2_on_11273cdc_v6.diff (sha 537c5255, 9 files, +402/-19), applies clean on v6. v1 (7651f995) has moved to superseded/.
+- **Gates v2:** swreg, playsafe 218/0/0, dupkeys, hdr, swdoc, gaugecov, growscan, exledger, rmflag, u5scan, deadcode and warnscan are GREEN. A warnscan incompatible_ternary in the gauge was caught and fixed.
+- **Still true:** preload's own node draws its queue whether or not this switch is on. v2 only empties that queue at a fallback lift.
+
+## v1 notes (kept for the record)
 
 ## Diagnosis (code read on the base)
 - fps/v66/desert/desload.gd drives the warm-up chain: preload, then warmsweep, then firstshot. warmsweep and firstshot only start when desload's _process calls their pump.
