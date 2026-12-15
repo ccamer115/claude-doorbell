@@ -1,0 +1,919 @@
+diff --git a/data/v70/dropoff.json b/data/v70/dropoff.json
+new file mode 100644
+index 00000000..5bbe35c8
+--- /dev/null
++++ b/data/v70/dropoff.json
+@@ -0,0 +1,13 @@
++{
++ "_comment": "V70 DROPOFF (REFILL 19 I4): the Millipede ground transport drives in to the base edge (stop_m, just outside widefront's 110 m front ring), its squad steps out with a front-arc goal, then after leave_after_s it drives back out and goes back to its pool at hide_r_m (no player within hide_clear_m), so the 3-Millipede pool keeps running; every trip's squad gets its own name. Numbers are GUESSES for Costa to tune. Reader fps/v70/dropoff/dropoff.gd (millipede_drive.gd). Env REACH_DROPOFF_V70=on|off wins; off = stop 260 m out and hold there. Fiction: a video game.",
++ "flags": {
++  "dropoff_v70": true
++ },
++ "values": {
++  "dropoff_stop_m": 150.0,
++  "leave_after_s": 15.0,
++  "leave_r_m": 700.0,
++  "hide_r_m": 550.0,
++  "hide_clear_m": 250.0
++ }
++}
+diff --git a/data/v70/shellfeel.json b/data/v70/shellfeel.json
+new file mode 100644
+index 00000000..ec3151da
+--- /dev/null
++++ b/data/v70/shellfeel.json
+@@ -0,0 +1,13 @@
++{
++ "_comment": "V70 SHELLFEEL (REFILL 19 I4, the armour's shell feel): a wave Bombardier's (AI) plasma mortar leaves on the solver's lob at the solver's speed so it lands on its aim point (scatter_m fixed scatter), the drive fires only inside shell_reach_k x the round's 45-degree reach, and its burst shakes the player's camera by distance. A player in the seat keeps the bore rule (no arc assist, Costa). Numbers are GUESSES for Costa to tune. Reader fps/v70/shellfeel/shellfeel.gd (vehicle_v58.gd, tank_drive.gd). Env REACH_SHELLFEEL_V70=on|off wins; off = every shell at full speed along the bore. Fiction: a video game.",
++ "flags": {
++  "shellfeel_v70": true
++ },
++ "values": {
++  "scatter_m": 6.0,
++  "shell_reach_k": 0.92,
++  "shake_full_m": 12.0,
++  "shake_zero_m": 70.0,
++  "shake_max": 0.85
++ }
++}
+diff --git a/data/v70/swreg.json b/data/v70/swreg.json
+index c3c6eefe..bea3821f 100644
+--- a/data/v70/swreg.json
++++ b/data/v70/swreg.json
+@@ -9921,6 +9921,41 @@
+     "tests/v70bgnodraw/run.sh"
+    ],
+    "note": "After a loadfinish lift, preload never queues or draws an effect scene in front of the gameplay camera (loads still finish and are held)."
++  },
++  "dropoff_v70": {
++   "owner": "Claude2 (REFILL 19 I4; cloud thread Add armour and transports to survival waves)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70i4/run.sh",
++   "red": "tests/v70i4/g_i4.gd:2 | (red=dropoff: DO1, DO3, DO4, DO5 must FAIL)",
++   "expires": 73,
++   "files": [
++    "data/v70/dropoff.json",
++    "fps/v70/dropoff/dropoff.gd",
++    "fps/v70/wavemix/millipede_drive.gd",
++    "fps/v70/wavemix/tank_drive.gd",
++    "tests/v70i4/g_i4.gd",
++    "tests/v70i4/run.sh",
++    "tests/v70i4/probe_i4.gd"
++   ],
++   "note": "Millipede unloads at the base edge (150 m), drives back out and returns to its pool; a squad name per trip."
++  },
++  "shellfeel_v70": {
++   "owner": "Claude2 (REFILL 19 I4; cloud thread Add armour and transports to survival waves)",
++   "born": 70,
++   "default": true,
++   "gauge": "tests/v70i4/run.sh",
++   "red": "tests/v70i4/g_i4.gd:2 | (red=shellfeel: SF1, SF3, SF4 must FAIL)",
++   "expires": 73,
++   "files": [
++    "data/v70/shellfeel.json",
++    "fps/v70/shellfeel/shellfeel.gd",
++    "fps/v58/vehicle_v58.gd",
++    "fps/v70/wavemix/tank_drive.gd",
++    "tests/v70i4/g_i4.gd",
++    "tests/v70i4/run.sh"
++   ],
++   "note": "An AI wave Bombardier's mortar leaves on the solver's lob at its speed (lands on the aim), fires only in reach, its burst shakes the player's camera; a player at the wheel keeps the bore rule."
+   }
+  },
+  "controls": {
+diff --git a/fps/v58/vehicle_v58.gd b/fps/v58/vehicle_v58.gd
+index a051398a..8164e353 100644
+--- a/fps/v58/vehicle_v58.gd
++++ b/fps/v58/vehicle_v58.gd
+@@ -55,6 +55,7 @@ const WheelCamberV66 := preload("res://fps/v66/c1/wheelcamber.gd")
+ const WraithShotV66 := preload("res://fps/v66/c1/wraithshot.gd")
+ const SeatPromptV66 := preload("res://fps/v66/seatprompt/seatprompt.gd")
+ const WfxShareV66 := preload("res://fps/v66/wfxshare/share.gd")
++const ShellFeelV70 := preload("res://fps/v70/shellfeel/shellfeel.gd")   ## REFILL 19 I4 (shellfeel_v70): an AI wave drive's mortar lands on its lob
+ 
+ var row: Dictionary = {}
+ var actor_id := ""
+@@ -1101,6 +1102,10 @@ func _launch_shell(xf: Transform3D) -> void:
+ 		speed = float(rounds_cfg.get("speed", 100.0))   # barrel nowhere near the solution (at its stop): the shell leaves along the bore at full speed
+ 	speed = float(rounds_cfg.get("speed", 100.0))
+ 	dir = _vd_dir(xf.origin, bore)
++	var sf_v70: Dictionary = ShellFeelV70.lob(self, xf.origin, aim_point, sol, shells_fired)   # V70 SHELLFEEL (shellfeel_v70): an AI wave drive's shell leaves on the solver's lob at its speed (off / a player: {})
++	if not sf_v70.is_empty():
++		speed = float(sf_v70.speed)
++		dir = sf_v70.dir
+ 	_vd_note(xf.origin, dir)   # V58 VEHDRIVE sensor
+ 	shells_fired += 1
+ 	shots_fired += 1
+@@ -1122,6 +1127,8 @@ func _launch_shell(xf: Transform3D) -> void:
+ 	add_child(mi)
+ 	mi.global_position = xf.origin
+ 	shells.append({"pos": xf.origin, "vel": dir * speed, "node": mi, "age": 0.0, "path": [xf.origin], "v0": dir * speed})
++	if not sf_v70.is_empty():
++		shells.back()["sf_ai"] = true   # V70 SHELLFEEL: its burst shakes the player's camera
+ 	load("res://fps/v67/vehnet/vehnet.gd").note_fire(self, 1, xf.origin, dir * speed, false)   # LAN15: the other machines draw this shell
+ 	var _vf: Dictionary = Vfx2Glue.vehicle_shell(self, xf, dir, speed, (muzzle_i - 1) % maxi(muzzle_nodes.size(), 1))   # V65 VFX2 (vfx2_v65): the package draws the muzzle, flight, impact and sound
+ 	if _vf.is_empty():
+@@ -1185,6 +1192,7 @@ func _detonate(sh: Dictionary, at: Vector3, normal: Vector3, collider: Object) -
+ 		last_shell_v0 = sh.v0
+ 		last_shell_flight = float(sh.age)
+ 		last_blast = at
++		ShellFeelV70.burst(self, sh, at)   # V70 SHELLFEEL (shellfeel_v70): an AI shell's burst shakes the player's camera by distance (off: nothing)
+ 	var radius := float(rounds_cfg.get("radius", 6.0))
+ 	radius = float(ShellKillV66.radius(_tid(), radius))   # J-97 #23 (shellkill_v66): the bigger splash
+ 	if not ghost:
+diff --git a/fps/v70/dropoff/dropoff.gd b/fps/v70/dropoff/dropoff.gd
+new file mode 100644
+index 00000000..7edfc610
+--- /dev/null
++++ b/fps/v70/dropoff/dropoff.gd
+@@ -0,0 +1,47 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 DROPOFF (dropoff_v70, REFILL 19 I4 "troop-transport dropoff behaviour (unload at base edge, soldiers join the attack)"). Fiction: a video game.
++# switch: dropoff_v70 = ON (data/v70/dropoff.json)
++# test: tests/v70i4
++# PLAY_SAFE: REACH_DROPOFF_V70=off
++# job: -
++## V70 DROPOFF (dropoff_v70, REFILL 19 I4 "troop-transport dropoff behaviour (unload at base edge, soldiers join the attack)"). Fiction: a video game.
++## The Millipede ground transport (wavemix_v70) stopped 260 m out, put its squad down there, then sat ~250 m from the firebase as a gun vehicle
++## until no player was within 350 m, which at a defended base was never: its pool of 3 ran dry and later transports waited for good. Each trip
++## also reused one squad name per Millipede (surv_mx<wave>_<i>), so a second trip's squad joined the first one's name and front-arc goal.
++## On: it drives in to the base edge (stop_m, just outside widefront's 110 m front ring) and its squad steps out on both sides with a front-arc
++## goal like a Spirit's; after leave_after_s it turns round and drives back out, and at hide_r_m from the firebase (no player within
++## hide_clear_m) it goes back to its pool for the next trip. Every trip's squad has its own name. Off: as before.
++## data/v70/dropoff.json flags.dropoff_v70 (default ON); env REACH_DROPOFF_V70=on|off wins (read on every call; =off is the red and the PLAY_SAFE line).
++extends RefCounted
++
++const PATH := "res://data/v70/dropoff.json"
++const NAME := "dropoff_v70"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _d = null
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func value(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++## gauges: forget the cached read
++static func reset() -> void:
++	_d = null
+diff --git a/fps/v70/shellfeel/shellfeel.gd b/fps/v70/shellfeel/shellfeel.gd
+new file mode 100644
+index 00000000..463e8a0a
+--- /dev/null
++++ b/fps/v70/shellfeel/shellfeel.gd
+@@ -0,0 +1,123 @@
++# V70 HEADER (generated by tools/v70/hdr/v70hdr.py; comments only)
++# what: V70 SHELLFEEL (shellfeel_v70, REFILL 19 I4 "the armour's shell feel"): the AI Bombardier's plasma mortar. Fiction: a video game.
++# switch: shellfeel_v70 = ON (data/v70/shellfeel.json)
++# test: tests/v70i4
++# PLAY_SAFE: REACH_SHELLFEEL_V70=off
++# job: -
++## V70 SHELLFEEL (shellfeel_v70, REFILL 19 I4 "the armour's shell feel"): the AI Bombardier's plasma mortar. Fiction: a video game.
++## The tank gun's solver (vehicle_v58 _solve) raises the barrel to the lob and cuts the speed so the shell lands on the aim point, but the shot
++## then always left at the round's full speed (60 m/s): on flat ground a 35-degree lob carries ~347 m whatever the target, so a wave
++## Bombardier at its 220 m standoff threw every shell ~130 m over the base, and inside 500 m it fired at targets out of reach.
++## On, for a shell fired by an AI wave drive only (the crew door is a wavemix drive: a player in the seat keeps the bore rule, no arc assist):
++##   the shell leaves on the solver's lob at the solver's speed (lands on the aim point, plus a small fixed scatter so it can be dodged);
++##   the drive fires only inside shell_reach_k x the round's 45-degree reach;
++##   its burst shakes the player's camera by distance (full within shake_full_m, none past shake_zero_m), so a near miss is felt.
++## Off: as before. data/v70/shellfeel.json flags.shellfeel_v70 (default ON); env REACH_SHELLFEEL_V70=on|off wins (=off is the red and the PLAY_SAFE line).
++extends RefCounted
++
++const PATH := "res://data/v70/shellfeel.json"
++const NAME := "shellfeel_v70"
++static var override := -1   ## gauges: 1 on, 0 off, -1 = env, then data
++static var _d = null
++
++
++static func _data() -> Dictionary:
++	if _d == null:
++		var d = JSON.parse_string(FileAccess.get_file_as_string(PATH)) if FileAccess.file_exists(PATH) else null
++		_d = d if d is Dictionary else {}
++	return _d
++
++
++static func on() -> bool:
++	if override >= 0:
++		return override == 1
++	var env := OS.get_environment("REACH_" + NAME.to_upper()).strip_edges().to_lower()
++	if env in ["on", "1", "true"]:
++		return true
++	if env in ["off", "0", "false"]:
++		return false
++	return bool((_data().get("flags", {}) as Dictionary).get(NAME, false))
++
++
++static func value(k: String, d):
++	return (_data().get("values", {}) as Dictionary).get(k, d)
++
++
++## gauges: forget the cached read
++static func reset() -> void:
++	_d = null
++
++
++static var stats := {"lobs": 0, "held_out_of_reach": 0, "shakes": 0}
++
++
++## the shell's crew is an AI wave drive (wavemix tank or transport), not a player
++static func ai(veh: Node) -> bool:
++	if veh == null:
++		return false
++	var cr = veh.get("crew_v58")
++	if cr == null or not is_instance_valid(cr) or cr.get("kind") == null:
++		return false
++	return not (veh.is_inside_tree() and load("res://fps/v58/seat_v58.gd").player_drives(veh))   # a player at the wheel: the bore rule (no arc assist)
++
++
++## vehicle_v58 _launch_shell: {} = as before; else {"dir", "speed"} on the solver's lob
++static func lob(veh: Node, origin: Vector3, aim: Vector3, sol: Dictionary, n: int) -> Dictionary:
++	if not on() or not ai(veh) or aim == Vector3.ZERO:
++		return {}
++	var sc := float(value("scatter_m", 6.0))
++	var a := float(n) * 2.39996 + float(veh.get_instance_id() % 97)
++	var r := sc * fposmod(float(n) * 0.618034 + 0.31, 1.0)
++	var to := aim + Vector3(cos(a) * r, 0.0, sin(a) * r) - origin
++	var h := Vector3(to.x, 0.0, to.z)
++	if h.length() < 0.5:
++		return {}
++	var s2: Dictionary = veh.call("_solve", origin, origin + to)
++	var e := float(s2.elev)
++	var dir := h.normalized() * cos(e) + Vector3.UP * sin(e)
++	stats.lobs = int(stats.lobs) + 1
++	return {"dir": dir, "speed": float(s2.speed)}
++
++
++## the 45-degree reach of a round (speed^2 / g) x reach_k; INF when off
++static func reach(rounds: Dictionary) -> float:
++	if not on() or rounds.is_empty():
++		return INF
++	var v := float(rounds.get("speed", 100.0))
++	var g := maxf(0.1, float(rounds.get("gravity", 9.8)))
++	return v * v / g * float(value("shell_reach_k", 0.92))
++
++
++## tank_drive: fire only in reach (off: the old gate)
++static func in_reach(veh: Node, dist: float) -> bool:
++	if not on() or veh == null:
++		return true
++	var rc = veh.get("rounds_cfg")
++	if not (rc is Dictionary) or (rc as Dictionary).is_empty():
++		return true
++	if dist <= reach(rc):
++		return true
++	stats.held_out_of_reach = int(stats.held_out_of_reach) + 1
++	return false
++
++
++## camera shake for an AI shell's burst at `at` (0..1 trauma by the camera's distance)
++static func trauma(d: float) -> float:
++	var a := float(value("shake_full_m", 12.0))
++	var b := float(value("shake_zero_m", 70.0))
++	if d <= a:
++		return float(value("shake_max", 0.85))
++	return clampf(1.0 - (d - a) / maxf(1.0, b - a), 0.0, 1.0) * float(value("shake_max", 0.85))
++
++
++static func burst(veh: Node, sh: Dictionary, at: Vector3) -> void:
++	if not on() or not bool(sh.get("sf_ai", false)) or veh == null or not veh.is_inside_tree():
++		return
++	var cam := veh.get_viewport().get_camera_3d()
++	if cam == null:
++		return
++	var t := trauma(cam.global_position.distance_to(at))
++	if t <= 0.0:
++		return
++	load("res://fps/v67/survdrop/cfx01/shake.gd").add(cam, t)
++	stats.shakes = int(stats.shakes) + 1
+diff --git a/fps/v70/wavemix/millipede_drive.gd b/fps/v70/wavemix/millipede_drive.gd
+index 764741cd..f6ea2973 100644
+--- a/fps/v70/wavemix/millipede_drive.gd
++++ b/fps/v70/wavemix/millipede_drive.gd
+@@ -12,12 +12,15 @@
+ extends "res://fps/v70/wavemix/tank_drive.gd"
+ 
+ const WideFrontV70 := preload("res://fps/v70/widefront/widefront.gd")
++const DropoffV70 := preload("res://fps/v70/dropoff/dropoff.gd")   ## REFILL 19 I4 (dropoff_v70)
+ 
+ var roster: Array = []   ## [[type, gun]] still aboard
+ var squad := ""
+ var stop := Vector3.ZERO
+ var held_t := 0.0
+ var load_n := 0
++var trips := 0              ## dropoff_v70: launches of this Millipede (each trip's squad has its own name)
++var exit_pt := Vector3.ZERO ## dropoff_v70: where it drives back out to
+ 
+ 
+ func _init() -> void:
+@@ -25,7 +28,7 @@ func _init() -> void:
+ 
+ 
+ func busy() -> bool:
+-	return state == "walk" or state == "hold"
++	return state == "walk" or state == "hold" or state == "leave"
+ 
+ 
+ ## troops aboard (count toward the cap and the ceiling until they step out)
+@@ -46,23 +49,33 @@ func launch_with(e: Dictionary) -> void:
+ 			roster.append([String(tid), String(guns[j % maxi(1, guns.size())])])
+ 	load_n = roster.size()
+ 	squad = "surv_mx%d_%d" % [int(e.get("wave", 0)), idx]
++	trips += 1
++	if DropoffV70.on():   # V70 DROPOFF: one squad name per trip (off: one per Millipede and wave key, a later trip joined the first one's squad)
++		squad += "_t%d" % trips
+ 	launch()
+ 	var F: Vector3 = surv.xz(surv.val("firebase", [0, 0]))
+ 	var me: Vector3 = (v as Node3D).global_position
+ 	var dir := Vector3(me.x - F.x, 0, me.z - F.z).normalized()
+-	stop = F + dir * float(cfg.get("stop_m", 260.0))
++	stop = F + dir * (float(DropoffV70.value("dropoff_stop_m", 150.0)) if DropoffV70.on() else float(cfg.get("stop_m", 260.0)))   # V70 DROPOFF: at the base edge (off: 260 m out)
++	exit_pt = F + dir * float(DropoffV70.value("leave_r_m", 700.0))
+ 	stop.y = _g(stop)
+ 	held_t = 0.0
+ 
+ 
+ func drive_cmd(veh: Node, cmd: Dictionary) -> Dictionary:
++	if state == "leave":   # V70 DROPOFF: drive back out the way it came
++		return _steer_to(exit_pt)
+ 	if state != "walk":
+ 		var out: Dictionary = super.drive_cmd(veh, cmd)   # holding: aim and fire as the Beetle does, no move
+ 		out["move"] = Vector2.ZERO
+ 		return out
+-	var me: Vector3 = (v as Node3D).global_position
+ 	aim = _target() + Vector3(0, 1.2, 0)
+-	var to := Vector3(stop.x - me.x, 0, stop.z - me.z)
++	return _steer_to(stop)
++
++
++func _steer_to(goal: Vector3) -> Dictionary:
++	var me: Vector3 = (v as Node3D).global_position
++	var to := Vector3(goal.x - me.x, 0, goal.z - me.z)
+ 	var dist := to.length()
+ 	to += _separation(me) * maxf(dist, 1.0)
+ 	var fwd: Vector3 = -(v as Node3D).global_basis.z
+@@ -88,8 +101,21 @@ func tick_drive(dt: float) -> void:
+ 		if Vector2(me.x - stop.x, me.z - stop.z).length() <= float(cfg.get("arrive_m", 15.0)) + 10.0 and slow:
+ 			_unload()
+ 		return
++	if state == "leave":   # V70 DROPOFF: back to the pool once out of the fight and out of sight
++		var me2: Vector3 = (v as Node3D).global_position
++		var F2: Vector3 = surv.xz(surv.val("firebase", [0, 0]))
++		if Vector2(me2.x - F2.x, me2.z - F2.z).length() >= float(DropoffV70.value("hide_r_m", 550.0)) and not _player_near(float(DropoffV70.value("hide_clear_m", 250.0))):
++			_hide()
++			load("res://fps/v70/wavemix/wavemix.gd").count(surv, "transports_back")
++			surv.say("SURVIVAL %s WAVEMIX Millipede %d drove off, back to its pool (dropoff_v70)" % [surv.mmss(surv.clock), idx])
++		return
+ 	if state == "hold":
+ 		held_t += dt
++		if DropoffV70.on():   # V70 DROPOFF: after leave_after_s it turns for home (off: it holds as a gun vehicle until no player is near)
++			if held_t >= float(DropoffV70.value("leave_after_s", 15.0)):
++				state = "leave"
++				surv.say("SURVIVAL %s WAVEMIX Millipede %d leaves the base edge (dropoff_v70)" % [surv.mmss(surv.clock), idx])
++			return
+ 		if held_t >= float(cfg.get("stay_s", 90.0)) and not _player_near(float(cfg.get("hide_far_m", 350.0))):
+ 			_hide()
+ 			surv.say("SURVIVAL %s WAVEMIX Millipede %d back to its pool" % [surv.mmss(surv.clock), idx])
+diff --git a/fps/v70/wavemix/tank_drive.gd b/fps/v70/wavemix/tank_drive.gd
+index 2e830bc7..bcf9e419 100644
+--- a/fps/v70/wavemix/tank_drive.gd
++++ b/fps/v70/wavemix/tank_drive.gd
+@@ -101,7 +101,7 @@ func trace(dt: float) -> void:
+ 
+ 
+ func tick_drive(dt: float) -> void:
+-	if state != "walk" and state != "hold":
++	if state != "walk" and state != "hold" and state != "leave":   # leave: dropoff_v70's drive back out
+ 		return
+ 	trace(dt)
+ 	if VehDmg.wrecked(v):
+@@ -113,6 +113,15 @@ func tick_drive(dt: float) -> void:
+ 		v.crew_v58 = null
+ 
+ 
++## V70 SHELLFEEL (shellfeel_v70): the Beetle's drive, firing only inside the mortar's reach (off: the Beetle's gate as it is)
++func drive_cmd(veh: Node, cmd: Dictionary) -> Dictionary:
++	var out: Dictionary = super.drive_cmd(veh, cmd)
++	if bool(out.get("fire", false)) and kind == "tank":
++		var me: Vector3 = (v as Node3D).global_position
++		out["fire"] = load("res://fps/v70/shellfeel/shellfeel.gd").in_reach(v, Vector2(aim.x - me.x, aim.z - me.z).length())
++	return out
++
++
+ func _separation(me: Vector3) -> Vector3:
+ 	var sep_m := float(cfg.get("sep_m", 60.0))
+ 	var out := Vector3.ZERO
+diff --git a/tests/v70i4/g_i4.gd b/tests/v70i4/g_i4.gd
+new file mode 100644
+index 00000000..fef76588
+--- /dev/null
++++ b/tests/v70i4/g_i4.gd
+@@ -0,0 +1,222 @@
++## V70 I4 gauge: dropoff_v70 (Millipede drop-off) + shellfeel_v70 (the AI Bombardier's mortar). REFILL 19 I4. Fiction: a video game. Test code only.
++## Run: godot --headless --path . -s res://tests/v70i4/g_i4.gd [-- red=dropoff|shellfeel]   (red = that switch off: its rows must FAIL). Exit 0 PASS, 1 FAIL.
++## SHELLFEEL: the real vehicle_v58 _launch_shell / _step_shells / _detonate on a bare vehicle node in the tree (the real veh2 wraith rounds, a flat
++## StaticBody floor at y 0, the muzzle on the solver's elevation as the turret holds it when _round_ready), a stand-in AI crew (kind "tank").
++##   SF1 LOB     AI shell at a target 220 m away lands within 10 m of it               [off: full speed on the lob, ~130 m over]
++##   SF2 PLAYER  a player at the wheel: the shell still leaves at full speed (bore rule, no arc assist): lands > 60 m over, both arms
++##   SF3 REACH   the drive fires at 300 m, not at 400 m (round reach 60^2/9.8 x 0.92 = 338 m)  [off: fires at 400 m]
++##   SF4 SHAKE   an AI burst 25 m from the camera adds camera shake; 100 m away none        [off: no shake]
++## DROPOFF: the real millipede_drive.gd (launch() stubbed: no vehicle spawn) on a stand-in survival, director and hover body.
++##   DO1 STOP    launched 700 m out, it stops 150 m from the firebase (the base edge)        [off: 260 m]
++##   DO2 SQUAD   at the stop its 6 step out, squad goal on widefront's front ring (inside the stop), a squad name per trip
++##   DO3 LEAVE   15 s after the unload it turns for home (state leave, steering away)        [off: holds]
++##   DO4 POOL    550 m out with the player at the firebase: back to its pool, free for the next trip   [off: still busy]
++##   DO5 TRIP2   its second trip's squad is not the first one's                             [off: the same squad name]
++extends SceneTree
++
++const VehCls := preload("res://fps/v58/vehicle_v58.gd")
++const SF := preload("res://fps/v70/shellfeel/shellfeel.gd")
++const DO := preload("res://fps/v70/dropoff/dropoff.gd")
++var red := ""
++var bad := 0
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("red="):
++			red = String(a).substr(4)
++	for s in ["dropoff", "shellfeel"]:
++		OS.set_environment("REACH_%s_V70" % s.to_upper(), "off" if red == s else "on")
++	_go.call_deferred()
++
++
++func row(n: String, ok: bool, what: String) -> void:
++	if not ok:
++		bad += 1
++	print("I4ROW %-6s %s  %s" % [n, "ok  " if ok else "FAIL", what])
++
++
++func mk(src: String) -> GDScript:
++	var g := GDScript.new()
++	g.source_code = src
++	g.reload()
++	return g
++
++
++func _go() -> void:
++	var world := Node3D.new()
++	root.add_child(world)
++	var floor := StaticBody3D.new()
++	var cs := CollisionShape3D.new()
++	var bx := BoxShape3D.new()
++	bx.size = Vector3(4000, 2, 4000)
++	cs.shape = bx
++	floor.add_child(cs)
++	floor.position = Vector3(0, -1, 0)
++	world.add_child(floor)
++	var cam := Camera3D.new()
++	world.add_child(cam)
++	cam.position = Vector3(0, 2, 0)
++	cam.make_current()
++	await physics_frame
++	await physics_frame
++	await _shell_rows(world, cam)
++	await _drop_rows(world)
++	print("I4 %s bad=%d red=%s" % ["PASS" if bad == 0 else "FAIL", bad, red if red != "" else "none"])
++	quit(0 if bad == 0 else 1)
++
++
++# ------------------------------------------------------------------ shellfeel
++func _shot(world: Node3D, ai: bool, dist: float) -> float:
++	var crew_src := "extends Node\nvar kind := \"tank\"\nvar pd := false\nfunc player_drives(_v) -> bool:\n\treturn pd\n"
++	var veh = VehCls.new()
++	veh.name = "GaugeWraith"
++	world.add_child(veh)
++	veh.rounds_cfg = (load("res://fps/v58/loader.gd").value("veh2", "rounds", {}) as Dictionary).get("wraith", {})
++	var crew := Node.new()
++	crew.set_script(mk(crew_src))
++	crew.pd = not ai
++	world.add_child(crew)
++	veh.set("crew_v58", crew)
++	var origin := Vector3(0, 3, 0)
++	veh.aim_point = Vector3(dist, 0, 0)
++	var sol: Dictionary = veh._solve(origin, veh.aim_point)
++	var e := float(sol.elev)
++	var bore := Vector3(cos(e), sin(e), 0)
++	var xf := Transform3D(Basis.looking_at(-bore, Vector3.UP), origin)   # basis.z = the bore
++	veh._launch_shell(xf)
++	var steps := 0
++	while not veh.shells.is_empty() and steps < 60 * 20:
++		veh._step_shells(1.0 / 60.0)
++		steps += 1
++	var miss := Vector2(veh.last_blast.x - dist, veh.last_blast.z).length() if veh.get("last_blast") is Vector3 else 9999.0
++	var landed_x: float = veh.last_blast.x
++	veh.queue_free()
++	crew.queue_free()
++	await process_frame
++	return landed_x - dist if miss < 9000.0 else 9999.0
++
++
++func _shell_rows(world: Node3D, cam: Camera3D) -> void:
++	var over_ai := await _shot(world, true, 220.0)
++	row("SF1", absf(over_ai) <= 10.0, "AI shell at 220 m lands %+.1f m from its target (want within 10 m)" % over_ai)
++	var over_pl := await _shot(world, false, 220.0)
++	row("SF2", over_pl > 60.0, "player-driven shell at 220 m lands %+.1f m from the aim (want > +60 m: full speed on the bore, unchanged)" % over_pl)
++	var rv = VehCls.new()
++	rv.rounds_cfg = (load("res://fps/v58/loader.gd").value("veh2", "rounds", {}) as Dictionary).get("wraith", {})
++	var at300: bool = SF.in_reach(rv, 300.0)
++	var at400: bool = SF.in_reach(rv, 400.0)
++	row("SF3", at300 and not at400, "fires at 300 m: %s (want true), at 400 m: %s (want false; reach %.0f m)" % [str(at300), str(at400), SF.reach(rv.rounds_cfg)])
++	rv.free()
++	var veh = VehCls.new()
++	world.add_child(veh)
++	SF.burst(veh, {"sf_ai": true}, cam.global_position + Vector3(25, 0, 0))
++	var near_shake := cam.get_node_or_null("CFXShake") != null
++	var tr_near: float = (cam.get_node("CFXShake").trauma if near_shake else 0.0)
++	if near_shake:
++		cam.get_node("CFXShake").free()
++	SF.burst(veh, {"sf_ai": true}, cam.global_position + Vector3(100, 0, 0))
++	var far_shake := cam.get_node_or_null("CFXShake") != null
++	row("SF4", near_shake and not far_shake, "AI burst 25 m away: shake %s (trauma %.2f), 100 m away: shake %s (want yes / no)" % [str(near_shake), tr_near, str(far_shake)])
++	veh.queue_free()
++	await process_frame
++
++
++# ------------------------------------------------------------------ dropoff
++const SURV_SRC := """extends Node
++var game
++var clock := 600.0
++var stats := {"troops_landed": 0}
++var cycle := 0
++var beetles: Array = []
++func val(k, d):
++	if k == "firebase":
++		return [0, 0]
++	if k == "spire":
++		return [4240, 4240]
++	if k == "loadouts":
++		return {}
++	return d
++func xz(a) -> Vector3:
++	return Vector3(float(a[0]), 0.0, float(a[1]))
++func say(t: String) -> void:
++	print("  (surv) ", t)
++func mmss(t: float) -> String:
++	return "%d:%02d" % [int(t) / 60, int(t) % 60]
++func pool_occupied() -> bool:
++	return false
++"""
++const DIR_SRC := """extends Node
++var squads := {}
++var n := 0
++class Sq extends RefCounted:
++	var goal := Vector3.ZERO
++	var members: Array = []
++func spawn(t: String, g: String, pos: Vector3, yaw: float, sq: String = "", lead := false):
++	if not squads.has(sq):
++		squads[sq] = Sq.new()
++	n += 1
++	squads[sq].members.append(n)
++	var s := Node3D.new()
++	add_child(s)
++	s.global_position = pos
++	return s
++"""
++const DRIVE_SRC := """extends "res://fps/v70/wavemix/millipede_drive.gd"
++func launch() -> void:
++	state = "walk"
++"""
++const BODY_SRC := """extends RigidBody3D
++var occupied := true
++var vd_wreck := false
++"""
++
++
++func _drop_rows(world: Node3D) -> void:
++	var sv := Node.new()
++	sv.set_script(mk(SURV_SRC))
++	var game := Node3D.new()
++	game.set_script(mk("extends Node3D\nvar soldiers\nvar player\nvar vehicles: Array = []\n"))
++	world.add_child(game)
++	var d := Node3D.new()
++	d.set_script(mk(DIR_SRC))
++	game.add_child(d)
++	game.soldiers = d
++	var pl := Node3D.new()
++	game.add_child(pl)
++	game.player = pl
++	sv.game = game
++	world.add_child(sv)
++	var m := Node.new()
++	m.set_script(mk(DRIVE_SRC))
++	sv.add_child(m)
++	m.surv = sv
++	m.idx = 0
++	m.cfg = (load("res://fps/v70/wavemix/wavemix.gd").val("transports") as Dictionary).duplicate()
++	var body := RigidBody3D.new()
++	body.set_script(mk(BODY_SRC))
++	body.gravity_scale = 0.0
++	world.add_child(body)
++	body.global_position = Vector3(700, 0, 0)
++	m.v = body
++	m.launch_with({"load": {"cov_elite": 2, "cov_grunt": 4}, "wave": 1000})
++	var stop_r: float = Vector2(m.stop.x, m.stop.z).length()
++	row("DO1", absf(stop_r - 150.0) < 1.0, "launched 700 m out: stops %.0f m from the firebase (want 150, the base edge)" % stop_r)
++	var sq1: String = m.squad
++	body.global_position = m.stop
++	m.tick_drive(0.1)
++	var sq = d.squads.get(sq1)
++	var goal_r := Vector2(sq.goal.x, sq.goal.z).length() if sq != null else -1.0
++	row("DO2", m.state == "hold" and sq != null and sq.members.size() == 6 and goal_r < stop_r and goal_r > 0.0, "at the stop: state %s, squad %s %d stepped out, its goal %.0f m from the firebase (want hold, 6, goal inside the %.0f m stop)" % [m.state, sq1, sq.members.size() if sq != null else 0, goal_r, stop_r])
++	for i in 160:
++		m.tick_drive(0.1)
++	var cmd: Dictionary = m.drive_cmd(body, {})
++	row("DO3", m.state == "leave" and m.busy(), "16 s after the unload: state %s, move %s (want leave)" % [m.state, str(cmd.get("move"))])
++	body.global_position = Vector3(560, 0, 0)
++	m.tick_drive(0.1)
++	row("DO4", m.state == "pool" and m.is_free(), "560 m out, the player at the firebase: state %s, free %s (want pool / true)" % [m.state, str(m.is_free())])
++	body.global_position = Vector3(700, 0, 0)
++	m.state = "pool"
++	m.launch_with({"load": {"cov_elite": 2, "cov_grunt": 4}, "wave": 1000})
++	row("DO5", m.squad != sq1, "second trip's squad %s vs first %s (want different)" % [m.squad, sq1])
++	await process_frame
+diff --git a/tests/v70i4/probe_i4.gd b/tests/v70i4/probe_i4.gd
+new file mode 100644
+index 00000000..d3f0681c
+--- /dev/null
++++ b/tests/v70i4/probe_i4.gd
+@@ -0,0 +1,242 @@
++## V70 I4 real-survival probe (dropoff_v70 + shellfeel_v70, REFILL 19 I4). Test code only. Fiction: a video game.
++## Boots the desert survival at the endless start (wavemix: Bombardiers + Millipedes), runs --secs game seconds and prints:
++##   I4SHELL  every wave-Bombardier shell burst: the miss (burst to the drive's aim point, flat metres) and the shooter's range to its aim
++##   I4DROP   each Millipede trip: unload range from the firebase, its squad's mean range at the unload / +20 s / +40 s, drive-off, back to the pool
++##   I4 RESULT summary line (numbers only; the judge is tests/v70i4/run_real.sh)
++## Run: REACH_SURVEND_CONTROL=nolose godot --path . -s res://tests/v70i4/probe_i4.gd -- --secs=240 [--film]
++extends SceneTree
++
++const Surv := preload("res://fps/v67/survival/surv.gd")
++const DropInWait := preload("res://tests/v67surv/dropin_wait.gd")
++const WM := preload("res://fps/v70/wavemix/wavemix.gd")
++
++var secs := 240.0
++var game: Node = null
++var surv: Node = null
++var blasts := {}      ## drive -> shell_blasts seen
++var misses: Array = []
++var ranges: Array = []
++var trips := {}       ## drive -> {state, squad, t_unload, d_unload, marks}
++var unloads: Array = []
++var sq_rows: Array = []
++var backs := 0
++var sq_t := 0.0
++var sq_seen := {}     ## squad -> [first range, first clock]
++var film := ""        ## --film=<dir>: frames of the drop-off and the mortar (windowed run only)
++var fcam: Camera3D = null
++var fn := 0
++var fk := 0
++
++
++func _initialize() -> void:
++	for a in OS.get_cmdline_user_args():
++		if String(a).begins_with("--secs="):
++			secs = float(String(a).substr(7))
++		if String(a).begins_with("--film="):
++			film = String(a).substr(7)
++	if OS.get_environment("REACH_SURVIVAL_V67") == "":
++		OS.set_environment("REACH_SURVIVAL_V67", "on")
++	if OS.get_environment("REACH_SURVIVAL_START_S") == "":
++		OS.set_environment("REACH_SURVIVAL_START_S", "1195")
++	create_timer(2400.0).timeout.connect(func():
++		print("I4 RESULT watchdog")
++		quit(3))
++	root.size = Vector2i(1280, 720)
++	game = (load("res://fps/scenes/main.tscn") as PackedScene).instantiate()
++	root.add_child(game)
++	_run.call_deferred()
++
++
++func _run() -> void:
++	var LS = load("res://client/v60/loadscreen/loadscreen.gd") if ResourceLoader.exists("res://client/v60/loadscreen/loadscreen.gd") else null
++	for i in 20:
++		await process_frame
++	var w := 0.0
++	while LS != null and LS.active() and w < 180.0:
++		await create_timer(0.5, true, false, true).timeout
++		w += 0.5
++	load("res://tests/v66common/unpause_v66.gd").unpause(game)
++	print("I4 start: ", await DropInWait.clear(self, game))
++	surv = Surv.get_for(game)
++	if surv == null:
++		print("I4 RESULT no survival node")
++		quit(1)
++		return
++	var t0: float = surv.clock
++	print("I4 clock %.0f s, dropoff %s, shellfeel %s" % [t0, str(load("res://fps/v70/dropoff/dropoff.gd").on()), str(load("res://fps/v70/shellfeel/shellfeel.gd").on())])
++	while surv.clock - t0 < secs:
++		await physics_frame
++		_watch()
++		if film != "":
++			_film()
++	var mm := 0.0
++	for m in misses:
++		mm += float(m)
++	var mean_miss: float = mm / maxf(1.0, misses.size())
++	var max_miss: float = misses.max() if not misses.is_empty() else -1.0
++	var inward := 0
++	for r in sq_rows:
++		if float(r[2]) >= 0.0 and float(r[2]) < float(r[1]) - 10.0:
++			inward += 1
++	print("I4 RESULT shells %d, mean miss %.1f m, worst %.1f m, shooter range mean %.0f m | trips %d, unload range %s, squads moved in by +40 s %d of %d, back to pool %d | shakes %d" % [misses.size(), mean_miss, max_miss, _mean(ranges), unloads.size(), str(unloads), inward, sq_rows.size(), backs, int(load("res://fps/v70/shellfeel/shellfeel.gd").stats.get("shakes", 0))])
++	quit(0)
++
++
++## film (event-driven): A rides beside Millipede 0 from 330 m out through its stop and step-out, B the 12 s after it turns for home; C stands
++## 45 m behind the firebase looking at a Bombardier in reach for 25 s (lobs come in, burst near the base, the camera shakes). Rendering is off
++## outside the segments (RenderingServer.render_loop_enabled) so the software-rendered run stays short. One frame per frame (run --fixed-fps 30).
++var fseg := ""
++var fseg_t := 0.0
++var fdone := {}
++func _film() -> void:
++	var F: Vector3 = surv.xz(surv.val("firebase", [0, 0]))
++	var Fg := Vector3(F.x, Terrain_h(F), F.z)
++	var drives: Array = WM.drives(surv)
++	var m = null
++	var b = null
++	for x in drives:
++		if x.kind == "transport" and x.idx == 0:
++			m = x
++		if x.kind == "tank" and x.state == "walk" and b == null and int(x.v.get("shells_fired")) > 0:   # the first Bombardier that has fired
++			b = x
++	if OS.get_environment("I4_FILM_ONLY") == "C":
++		fdone["A"] = true
++	var prev := fseg
++	if fseg == "" and not fdone.has("A") and m != null and m.state == "walk" and Vector2((m.v as Node3D).global_position.x - F.x, (m.v as Node3D).global_position.z - F.z).length() <= 330.0:
++		fseg = "A"
++	elif fseg == "A" and m != null and m.state == "leave":
++		fseg = "B"
++	elif fseg == "B" and surv.clock - fseg_t > 12.0:
++		fdone["A"] = true
++		fseg = ""
++	elif fseg == "" and fdone.has("A") and not fdone.has("C") and b != null:
++		fseg = "C"
++	elif fseg == "C" and surv.clock - fseg_t > 40.0:
++		fdone["C"] = true
++		fseg = ""
++	if fseg != prev:
++		fseg_t = surv.clock
++		print("I4FILM %s segment %s (frames so far %d)" % [surv.mmss(surv.clock), fseg if fseg != "" else "-", fn])
++	RenderingServer.render_loop_enabled = fseg != ""
++	if fseg == "":
++		if fdone.has("C"):
++			secs = 0.0   # the film is shot: end the run
++		return
++	if fcam == null:
++		for cl in root.find_children("*", "CanvasLayer", true, false):
++			(cl as CanvasLayer).visible = false   # a clean frame: the HUD off for the film
++		fcam = Camera3D.new()
++		fcam.fov = 60.0
++		fcam.far = 4000.0
++		root.add_child(fcam)
++	fcam.make_current()
++	if fseg == "A" or fseg == "B":
++		var mp: Vector3 = (m.v as Node3D).global_position
++		var to_f := Vector3(F.x - mp.x, 0, F.z - mp.z).normalized()
++		var side := to_f.cross(Vector3.UP).normalized()
++		fcam.global_position = mp + side * 32.0 + to_f * 18.0 + Vector3.UP * 12.0
++		fcam.look_at(mp + Vector3.UP * 2.0, Vector3.UP)
++	else:
++		if b == null:
++			return
++		var bp: Vector3 = (b.v as Node3D).global_position
++		var aimp: Vector3 = b.aim
++		var to_b := Vector3(bp.x - aimp.x, 0, bp.z - aimp.z).normalized()
++		var side2 := to_b.cross(Vector3.UP).normalized()
++		var ag := Vector3(aimp.x, (b.v as Node3D).global_position.y, aimp.z)
++		fcam.global_position = ag + side2 * 38.0 - to_b * 14.0 + Vector3.UP * 4.0   # beside the aim point: the lob drops in from the Bombardier's side and bursts in frame
++		fcam.look_at(ag + to_b * 30.0 + Vector3.UP * 14.0, Vector3.UP)
++	var img := root.get_texture().get_image()
++	if img != null:
++		img.save_jpg("%s/%s%05d.jpg" % [film, fseg, fn], 0.85)
++		fn += 1
++
++
++func Terrain_h(p: Vector3) -> float:
++	return float(load("res://sim/v66/desert/terrain.gd").height_at(p.x, p.z))
++
++
++func _mean(a: Array) -> float:
++	var s := 0.0
++	for x in a:
++		s += float(x)
++	return s / maxf(1.0, a.size())
++
++
++func _sq_range(sq: String, F: Vector3) -> float:
++	var d = game.get("soldiers")
++	if d == null or not d.squads.has(sq):
++		return -1.0
++	var n := 0
++	var s := 0.0
++	for id in d.squads[sq].members:
++		var so = d.by_id.get(id)
++		if so != null and is_instance_valid(so) and so.alive:
++			s += Vector2(so.global_position.x - F.x, so.global_position.z - F.z).length()
++			n += 1
++	return s / n if n > 0 else -1.0
++
++
++func _watch() -> void:
++	var F: Vector3 = surv.xz(surv.val("firebase", [0, 0]))
++	if surv.clock - sq_t >= 20.0:   # every 20 s: each survival squad's mean range from the firebase and its goal's (Spirit squads = the baseline)
++		sq_t = surv.clock
++		var d = game.get("soldiers")
++		if d != null:
++			for sq in d.squads:
++				if not String(sq).begins_with("surv_"):
++					continue
++				var r := _sq_range(String(sq), F)
++				if r < 0.0:
++					continue
++				if not sq_seen.has(sq):
++					sq_seen[sq] = [r, surv.clock]
++				var g: Vector3 = d.squads[sq].goal
++				var hist := {}
++				var nal := 0
++				var nearest := 1.0e9
++				for id in d.squads[sq].members:
++					var so = d.by_id.get(id)
++					if so != null and is_instance_valid(so) and so.alive:
++						nal += 1
++						nearest = minf(nearest, Vector2(so.global_position.x - F.x, so.global_position.z - F.z).length())
++						var st := String(so.brain.state) if so.brain != null else "?"
++						hist[st] = int(hist.get(st, 0)) + 1
++				print("I4SQ %s %s range %.0f m (nearest %.0f, first %.0f m at %s), alive %d of %d, squad %s, brains %s, goal %.0f m" % [surv.mmss(surv.clock), String(sq), r, nearest, float(sq_seen[sq][0]), surv.mmss(float(sq_seen[sq][1])), nal, d.squads[sq].members.size(), String(d.squads[sq].state), str(hist), Vector2(g.x - F.x, g.z - F.z).length()])
++	for x in WM.drives(surv):
++		if x.v == null or not is_instance_valid(x.v):
++			continue
++		if x.kind == "tank":
++			var b := int(x.v.get("shell_blasts"))
++			if b > int(blasts.get(x, 0)):
++				blasts[x] = b
++				var lb: Vector3 = x.v.get("last_blast")
++				var aim: Vector3 = x.aim
++				var me: Vector3 = (x.v as Node3D).global_position
++				var miss := Vector2(lb.x - aim.x, lb.z - aim.z).length()
++				var rng := Vector2(aim.x - me.x, aim.z - me.z).length()
++				misses.append(miss)
++				ranges.append(rng)
++				print("I4SHELL %s Bombardier %d burst %.0f m from its aim (range %.0f m, burst %.0f m from the firebase)" % [surv.mmss(surv.clock), x.idx, miss, rng, Vector2(lb.x - F.x, lb.z - F.z).length()])
++			continue
++		var tr: Dictionary = trips.get(x, {"state": "pool"})
++		if x.state != String(tr.state):
++			if x.state == "hold":
++				var me2: Vector3 = (x.v as Node3D).global_position
++				tr = {"state": "hold", "squad": x.squad, "t": surv.clock, "d": Vector2(me2.x - F.x, me2.z - F.z).length(), "r0": -2.0, "r20": -2.0, "r40": -2.0}
++				unloads.append(snappedf(float(tr.d), 1.0))
++			elif x.state == "leave":
++				print("I4DROP %s Millipede %d drives off" % [surv.mmss(surv.clock), x.idx])
++			elif x.state == "pool" and String(tr.state) == "leave":
++				backs += 1
++				print("I4DROP %s Millipede %d back to its pool" % [surv.mmss(surv.clock), x.idx])
++			tr["state"] = x.state
++			trips[x] = tr
++		if tr.has("squad"):
++			var dt: float = surv.clock - float(tr.t)
++			for k in [["r0", 0.5], ["r20", 20.0], ["r40", 40.0]]:
++				if float(tr[k[0]]) == -2.0 and dt >= float(k[1]):
++					tr[k[0]] = _sq_range(String(tr.squad), F)
++					if k[0] == "r40":
++						sq_rows.append([String(tr.squad), float(tr.r0), float(tr.r40)])
++						print("I4DROP %s Millipede %d squad %s: unload %.0f m out, squad mean range %.0f -> %.0f (+20 s) -> %.0f m (+40 s)" % [surv.mmss(surv.clock), x.idx, String(tr.squad), float(tr.d), float(tr.r0), float(tr.r20), float(tr.r40)])
+diff --git a/tests/v70i4/run.sh b/tests/v70i4/run.sh
+new file mode 100644
+index 00000000..62d00247
+--- /dev/null
++++ b/tests/v70i4/run.sh
+@@ -0,0 +1,14 @@
++#!/bin/sh
++# V70 I4 gauge + reds (dropoff_v70, shellfeel_v70). GODOT=<binary> sh tests/v70i4/run.sh   (exit 0 = ON PASS and each switch's red FAILS)
++cd "$(dirname "$0")/../.."
++G=${GODOT:-godot}
++"$G" --headless --path . -s res://tests/v70i4/g_i4.gd 2>&1 | grep -e '^I4ROW' -e '^I4 ' -e 'SCRIPT ERROR'
++on=$("$G" --headless --path . -s res://tests/v70i4/g_i4.gd 2>&1 | grep -c '^I4 PASS')
++bad=0
++for s in dropoff shellfeel; do
++  out=$("$G" --headless --path . -s res://tests/v70i4/g_i4.gd -- red=$s 2>&1 | grep -e '^I4ROW' -e '^I4 ')
++  echo "$out" | sed "s/^/RED-$s /"
++  if echo "$out" | grep -q '^I4 FAIL'; then echo "I4-RED $s FAILS as it must"; else echo "I4-RED $s DID NOT FAIL"; bad=$((bad+1)); fi
++done
++if [ "$on" = 1 ] && [ "$bad" = 0 ]; then echo "I4 run.sh: GREEN"; exit 0; fi   # TESTSKIP-OK: exit 0 only when ON passed and every red failed
++echo "I4 run.sh: RED (on $on, reds not failing $bad)"; exit 1
