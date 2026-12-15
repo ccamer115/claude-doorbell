@@ -136,3 +136,4 @@
 05:08Z L3 boolfix + L7 OFF audit DONE, proxyrig FARHEAD diagnosis
 05:24Z K1 (0 real bugs, tier 99/14 cloud) K2 (NOTRUN guards) M1 (switch manual 267) M2 (Costa decisions sheet, 9 items) DONE
 05:26Z REVIEW_STACK v7c DONE: v7c f7195b1b (309 files), combined v6v7c a9510084 (602), bat 0dc2c56b, 25 gates GREEN, golden 5/6 SAME; I4 dropoff+shellfeel ON; K5 fold B01 ready (not applied)
+05:27Z K4 DONE: PC_RUN_V7C.bat, 13 v7c rows unattended cheapest-first (~2.5-3 h), DLL-swap check first; untested on Windows
